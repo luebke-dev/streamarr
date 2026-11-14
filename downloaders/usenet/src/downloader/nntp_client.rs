@@ -707,11 +707,14 @@ impl SingleServerPool {
         // account over its connection limit (providers kill the session for
         // that). Waiting for the permits is fine: they are only busy while jobs
         // are actually downloading, and this is a background task.
-        let idle = { self.connections.lock().await.len() };
+        let idle = { self.connections.lock().await.len() }
+            .min(self.semaphore.available_permits());
         if idle == 0 {
             return;
         }
-        let permits = match self.semaphore.acquire_many(idle as u32).await {
+        // Never queue maintenance ahead of downloads. A pool enlarged by an
+        // earlier refill could otherwise request more than its total capacity.
+        let permits = match self.semaphore.try_acquire_many(idle as u32) {
             Ok(p) => p,
             Err(_) => return,
         };
@@ -723,12 +726,14 @@ impl SingleServerPool {
         // throughput collapsed to a few hundred KB/s.
         let drained: Vec<NntpClient> = {
             let mut conns = self.connections.lock().await;
-            std::mem::take(&mut *conns)
+            let count = idle.min(conns.len());
+            conns.drain(..count).collect()
         };
         if drained.is_empty() {
             return;
         }
 
+        let target = drained.len();
         // Probe them concurrently (no lock held) and keep the healthy ones.
         let mut tasks = Vec::with_capacity(drained.len());
         for (idx, mut client) in drained.into_iter().enumerate() {
@@ -752,7 +757,10 @@ impl SingleServerPool {
 
         // Top the pool back up so a lost connection does not permanently shrink
         // it — every slot that stays missing is throughput the next job loses.
-        while healthy.len() < self.config.connections {
+        // Replace only connections we actually removed. Other slots may be
+        // checked out by downloads; refilling to the full capacity duplicates
+        // those slots when their connections are returned.
+        while healthy.len() < target {
             match NntpClient::connect(&self.config, self.timeout).await {
                 Ok(mut client) => {
                     if client
@@ -1143,6 +1151,51 @@ impl<'a> Drop for NntpPoolGuard<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn idle_test_connection() -> NntpClient {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let stream = TcpStream::connect(listener.local_addr().unwrap()).await.unwrap();
+        let (mut server, _) = listener.accept().await.unwrap();
+        tokio::spawn(async move {
+            use tokio::io::AsyncReadExt;
+            let mut request = [0u8; 64];
+            let _ = server.read(&mut request).await;
+            let _ = server.write_all(b"111 20261114120000\r\n").await;
+        });
+        let (reader, writer) = stream.into_split();
+        NntpClient {
+            reader: Reader::Plain(BufReader::new(reader)),
+            writer: Writer::Plain(writer),
+            current_group: None,
+            timeout: Duration::from_secs(1),
+        }
+    }
+
+    #[tokio::test]
+    async fn keepalive_does_not_replace_checked_out_connections() {
+        let mut config = cfg(false);
+        config.connections = 3;
+        let pool = SingleServerPool::new(config, Duration::from_secs(1));
+        let _active = pool.semaphore.acquire_many(2).await.unwrap();
+        pool.connections.lock().await.push(idle_test_connection().await);
+        tokio::time::timeout(Duration::from_secs(2), pool.keepalive_all())
+            .await.expect("keepalive stalled");
+        assert_eq!(pool.connections.lock().await.len(), 1);
+        assert_eq!(pool.semaphore.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn keepalive_handles_previously_inflated_pool_without_deadlock() {
+        let mut config = cfg(false);
+        config.connections = 1;
+        let pool = SingleServerPool::new(config, Duration::from_secs(1));
+        for _ in 0..2 {
+            pool.connections.lock().await.push(idle_test_connection().await);
+        }
+        tokio::time::timeout(Duration::from_secs(2), pool.keepalive_all())
+            .await.expect("keepalive requested more permits than pool capacity");
+        assert_eq!(pool.semaphore.available_permits(), 1);
+    }
 
     fn cfg(optional: bool) -> UsenetConfig {
         UsenetConfig {
