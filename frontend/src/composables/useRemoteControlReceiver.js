@@ -51,9 +51,27 @@ const KNOWN_COMMANDS = new Set([
 
 const isFiniteNumber = (value) => typeof value === 'number' && Number.isFinite(value)
 
+export async function applyNativeRemoteCommand(player, command, payload = {}) {
+  if (command === 'pause') await player.setPaused(true)
+  else if (command === 'resume' || command === 'play') await player.setPaused(false)
+  else if (command === 'stop') await player.stop()
+  else if (command === 'seek') {
+    if (!isFiniteNumber(payload.position) || payload.position < 0) return false
+    await player.seek(payload.position, false)
+  } else if (command === 'volume') {
+    if (!isFiniteNumber(payload.level)) return false
+    await player.setTrackProperty('volume', Math.min(1, Math.max(0, payload.level)) * 100)
+  } else if (command === 'skip_forward' || command === 'skip_backward') {
+    const seconds = isFiniteNumber(payload.seconds) && payload.seconds > 0 ? payload.seconds : 10
+    await player.seek(command === 'skip_forward' ? seconds : -seconds, true)
+  } else return false
+  return true
+}
+
 export function useRemoteControlReceiver({
   wsStore,
   videoJsPlayer,
+  nativePlayer = null,
   router,
   remoteControlStore,
   transcodeStartPosition,
@@ -70,7 +88,7 @@ export function useRemoteControlReceiver({
 
   const realPlayerTime = (player) => computeRealPlayerTime(player, transcodeStartPosition)
 
-  const handleRemoteControlCommand = (data) => {
+  const handleRemoteControlCommand = async (data) => {
     const { command, payload } = data
     logger.debug('[useRemoteControlReceiver] command received:', command, payload)
 
@@ -78,6 +96,18 @@ export function useRemoteControlReceiver({
     // flip the UI into the "remote controlled" state for a no-op frame.
     if (!KNOWN_COMMANDS.has(command)) {
       logger.warn('[useRemoteControlReceiver] ignoring unknown command:', command)
+      return
+    }
+
+    if (nativePlayer?.state?.value?.active && ['pause', 'resume', 'play', 'stop', 'seek', 'volume', 'mute', 'skip_forward', 'skip_backward'].includes(command)) {
+      try {
+        if (!await applyNativeRemoteCommand(nativePlayer, command, payload || {})) return
+        remoteControlStore.isRemoteControlled = true
+        remoteControlStore.remoteController = data.from_device_id
+        if (command === 'stop') router.back()
+      } catch (error) {
+        logger.warn('[RemoteControl] Native command failed:', error)
+      }
       return
     }
 

@@ -1,0 +1,44 @@
+import { invoke } from '@tauri-apps/api/core'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { setServerUrl } from 'src/utils/authStorage'
+import { setLocalStorageItem } from 'src/utils/storageQuota'
+import { DEVICE_ID_KEY } from 'src/utils/deviceIdentity'
+
+export async function synchronizeDesktopConnection() {
+  if (!isDesktopApp()) return null
+  const connection = await invoke('desktop_connection')
+  const url = new URL(connection.server_url)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
+      typeof connection.device_id !== 'string' || !connection.device_id || connection.device_id.length > 128) {
+    throw new Error('Invalid desktop connection metadata')
+  }
+  setServerUrl(connection.server_url.replace(/\/+$/, ''))
+  setLocalStorageItem(DEVICE_ID_KEY, connection.device_id)
+  return connection
+}
+
+export async function registerDesktopControls(api) {
+  const connection = await invoke('desktop_connection')
+  const devices = (await api.get('/api/devices/me')).data.items || []
+  const device = devices.find((item) => item.device_id === connection.device_id)
+  if (!device) throw new Error('Native desktop device is not registered')
+  const path = `/api/devices/me/${device.guid}/capabilities`
+  const current = { ...(await api.get(path)).data }
+  delete current.device_guid
+  delete current.device_id
+  const measured = await invoke('capabilities')
+  return api.put(path, {
+    ...current,
+    supported_commands: ['play', 'play_media', 'play_command', 'pause', 'resume', 'stop', 'seek', 'volume', 'next', 'previous', 'skip_forward', 'skip_backward'],
+    supported_video_codecs: measured.video_codecs,
+    supported_audio_codecs: measured.audio_codecs,
+    supported_containers: measured.containers,
+    max_resolution: measured.max_resolution,
+    supports_media_control: true,
+    supports_remote_play_media: true,
+    supports_volume_control: true,
+    supports_play_queue: false,
+    app_name: measured.app_name,
+    app_version: measured.app_version,
+  })
+}

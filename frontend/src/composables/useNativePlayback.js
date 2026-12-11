@@ -188,6 +188,7 @@ export function useNativePlayback({ onProgress } = {}) {
 
   /** Starts playback of one item. */
   async function start(itemGuid, startOverride = null) {
+    await subscribe()
     state.value = { ...initialPlayerState(), active: true, itemGuid }
     summary.value = null
     lastReported = 0
@@ -216,6 +217,10 @@ export function useNativePlayback({ onProgress } = {}) {
       logger.warn('Wiedergabe konnte nicht beendet werden:', error)
       return null
     }
+  }
+
+  async function toggleFullscreen() {
+    return invoke('player_toggle_fullscreen')
   }
 
   async function setPaused(paused) {
@@ -284,6 +289,7 @@ export function useNativePlayback({ onProgress } = {}) {
     start,
     stop,
     setPaused,
+    toggleFullscreen,
     seek,
     setTrackProperty,
     fetchTracks,

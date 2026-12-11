@@ -13,6 +13,7 @@ import { getDeviceInfo, getOrCreateDeviceId } from 'src/utils/deviceIdentity'
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
+import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 
 export const useAuthStore = defineStore('auth', () => {
   // State
@@ -321,6 +322,8 @@ export const useAuthStore = defineStore('auth', () => {
 
   async function _performInitialization() {
     try {
+      const nativeConnection = await synchronizeDesktopConnection()
+      if (nativeConnection) deviceId.value = nativeConnection.device_id
       // Token aus Storage laden (native) bzw. Memory (web)
       loadTokensFromStorage()
 

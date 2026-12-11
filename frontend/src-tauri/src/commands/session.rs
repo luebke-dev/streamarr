@@ -31,6 +31,12 @@ pub struct SessionState {
     pub token_backend: String,
 }
 
+/// Non-secret connection metadata shared by native HTTP and WebSocket clients.
+#[tauri::command]
+pub fn desktop_connection(state: State<'_, AppState>) -> serde_json::Value {
+    serde_json::json!({"server_url": state.device_server().url, "device_id": state.device.device_id})
+}
+
 #[tauri::command]
 pub fn token_backend(state: State<'_, AppState>) -> Result<String, String> {
     let tokens = state.tokens.lock().unwrap();
@@ -189,6 +195,9 @@ pub fn detect_capabilities(display_width: u32) -> DetectedCapabilities {
     // HDR screen, and making the mode depend on window placement would be surprising.
     let hdr_display = hdr_displays.iter().any(|d| d.can_show_hdr10());
     let mpv = mpv_caps::detect();
+    #[cfg(feature = "libmpv")]
+    let hdr_renderer = false; // RGBA8 Wayland surface has no HDR metadata path yet.
+    #[cfg(not(feature = "libmpv"))]
     let hdr_renderer = mpv
         .as_ref()
         .map(|caps| caps.supports_hdr_passthrough())
@@ -583,6 +592,9 @@ mod tests {
             .iter()
             .any(|d| d.can_show_hdr10());
         let mpv = streamarr_desktop_player::mpv_caps::detect();
+        #[cfg(feature = "libmpv")]
+        let expected_hdr_renderer = false;
+        #[cfg(not(feature = "libmpv"))]
         let expected_hdr_renderer = mpv
             .as_ref()
             .map(|c| c.supports_hdr_passthrough())

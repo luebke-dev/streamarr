@@ -82,9 +82,8 @@
     />
 
     <!--
-      Native playback: the video is in mpv's own window, so this is the status screen
-      rather than a player. Only on the desktop, and only when the shell started a
-      playback.
+      Native playback: the video is rendered beneath this transparent overlay,
+      inside this same desktop window.
     -->
     <native-playback-view
       v-else-if="status === 'native-streaming'"
@@ -96,7 +95,7 @@
       @close="goBack"
       @toggle-pause="onNativeTogglePause"
       @seek="onNativeSeek"
-      @toggle-fullscreen="toggleFullscreen"
+      @toggle-fullscreen="nativePlayer.toggleFullscreen"
       @restart="restartNativePlayback"
       @select-audio="onSelectAudioTrack"
       @select-subtitle="onSelectSubtitleTrack"
@@ -705,6 +704,28 @@ const nativePlayer = useNativePlayback({
 })
 const updateProgressRef = { current: null }
 
+// Report native mpv state through the same device channel as the web player.
+// Throttle by integer position/state so per-frame native events do not flood it.
+let lastNativeStatus = ''
+watch(() => nativePlayer.state.value, (state) => {
+  const stamp = [state.active, state.loaded, state.paused, state.ended, state.itemGuid, Math.floor(state.position), Math.floor(state.duration)].join(':')
+  if (stamp === lastNativeStatus) return
+  const previouslyActive = lastNativeStatus.startsWith('true:')
+  lastNativeStatus = stamp
+  if (!state.active) {
+    if (previouslyActive) wsStore.clearPlaybackStatus()
+    return
+  }
+  wsStore.updatePlaybackStatus({
+    isPlaying: state.loaded && !state.paused && !state.ended,
+    mediaType: contentType.value,
+    mediaGuid: state.itemGuid || uuid.value,
+    mediaTitle: contentInfo.value?.title || contentInfo.value?.name || null,
+    position: state.position,
+    duration: state.duration,
+  })
+}, { deep: true })
+
 /**
  * mpv's track list, read when a native playback starts.
  *
@@ -917,6 +938,7 @@ const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl
   useRemoteControlReceiver({
     wsStore,
     videoJsPlayer,
+    nativePlayer,
     router,
     remoteControlStore,
     transcodeStartPosition,

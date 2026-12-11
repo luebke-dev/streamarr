@@ -223,6 +223,8 @@ pub struct VideoSurface {
     render: Option<MpvRenderContext>,
     width: i32,
     height: i32,
+    dirty: bool,
+    frames: u64,
 }
 
 impl VideoSurface {
@@ -275,6 +277,8 @@ impl VideoSurface {
             render: Some(render),
             width,
             height,
+            dirty: true,
+            frames: 0,
         })
     }
 
@@ -339,6 +343,10 @@ impl VideoSurface {
         instance
             .make_current(display, Some(surface), Some(surface), Some(context))
             .map_err(|e| format!("make_current: {e:?}"))?;
+        // No compositor roundtrip or vsync wait may hold up Pause/Stop/Resize.
+        instance
+            .swap_interval(display, 0)
+            .map_err(|e| format!("swap_interval: {e:?}"))?;
 
         Ok(Gl {
             display,
@@ -350,9 +358,8 @@ impl VideoSurface {
 
     /// Draws the current frame and presents it.
     ///
-    /// Waits for a Wayland frame callback afterwards, because `swap_buffers` returns
-    /// immediately: without the callback a "frame rate" measures how fast the CPU hands over
-    /// buffers rather than what the display shows.
+    /// Submits without a blocking frame callback/roundtrip. The production loop
+    /// uses mpv update flags and a bounded event wait to schedule further frames.
     ///
     /// The GL context must be current on the calling thread — it is, until [`Self::resize`]
     /// is called from elsewhere; callers must keep all calls on the thread that created the
@@ -363,17 +370,78 @@ impl VideoSurface {
             .ok_or("Renderer bereits abgebaut")?
             .render(0, self.width, self.height)
             .map_err(|e| e.to_string())?;
+        if matches!(self.frames, 30 | 120)
+            && std::env::var_os("STREAMARR_RENDER_DIAGNOSTICS").is_some()
+        {
+            if let Some(pointer) = self.egl.loader.egl.get_proc_address("glReadPixels") {
+                type ReadPixels = unsafe extern "C" fn(i32, i32, i32, i32, u32, u32, *mut c_void);
+                let read: ReadPixels = unsafe { std::mem::transmute(pointer) };
+                let mut pixels = vec![0u8; self.width as usize * self.height as usize * 4];
+                unsafe {
+                    read(
+                        0,
+                        0,
+                        self.width,
+                        self.height,
+                        0x1908,
+                        0x1401,
+                        pixels.as_mut_ptr().cast(),
+                    )
+                };
+                if let Some(path) = std::env::var_os("STREAMARR_RENDER_FRAME_PATH") {
+                    let mut image =
+                        format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
+                    for pixel in pixels.chunks_exact(4) {
+                        image.extend_from_slice(&pixel[..3]);
+                    }
+                    let _ = std::fs::write(path, image);
+                }
+                let mut channels = [false; 256];
+                for pixel in pixels.chunks_exact(4) {
+                    for byte in &pixel[..3] {
+                        channels[*byte as usize] = true;
+                    }
+                }
+                eprintln!(
+                    "RENDER CHECK framebuffer={}x{} distinct_channel_values={}",
+                    self.width,
+                    self.height,
+                    channels.iter().filter(|value| **value).count()
+                );
+            }
+        }
         self.egl
             .loader
             .egl
             .swap_buffers(self.egl.display, self.egl.surface)
             .map_err(|e| format!("swap_buffers: {e:?}"))?;
 
-        let qh = self.queue.handle();
-        let _callback = self.child.frame(&qh, ());
+        self.connection.flush().map_err(|e| format!("flush: {e}"))?;
         self.queue
-            .roundtrip(&mut wl::State)
-            .map_err(|e| format!("roundtrip: {e}"))?;
+            .dispatch_pending(&mut wl::State)
+            .map_err(|e| format!("dispatch: {e}"))?;
+        self.frames += 1;
+        if self.frames == 1 {
+            log::info!(
+                "Eingebettetes Videobild präsentiert ({}x{})",
+                self.width,
+                self.height
+            );
+        }
+        Ok(())
+    }
+
+    /// Render only when mpv has a new frame; the player loop owns this GL context.
+    pub fn render_pending(&mut self) -> Result<(), String> {
+        if self.dirty
+            || self
+                .render
+                .as_ref()
+                .is_some_and(|context| context.needs_update())
+        {
+            self.render_once()?;
+            self.dirty = false;
+        }
         Ok(())
     }
 
@@ -383,6 +451,7 @@ impl VideoSurface {
         unsafe { (self.wayland_egl.wl_egl_window_resize)(self.egl_window, width, height, 0, 0) };
         self.width = width;
         self.height = height;
+        self.dirty = true;
         Ok(())
     }
 
@@ -412,85 +481,81 @@ impl Drop for VideoSurface {
     }
 }
 
-/// Plays a generated source through the **production** modules and reports the frame rate.
-///
-/// The spike proved the mechanism with throwaway code; this proves the modules that will ship.
-/// It runs on one thread by design: the GL context belongs to the thread that made it, so the
-/// surface and the player live here together, and only mpv's own handle crosses a boundary.
-///
-/// Started by `STREAMARR_NATIVE_CHECK=1` and nothing else — a diagnostic that runs always would
-/// put a test pattern in front of a user.
-#[cfg(feature = "libmpv")]
-pub fn native_check<W>(
-    window: &W,
-    size: (u32, u32),
-    ui: &tauri::AppHandle,
-) -> Result<String, String>
-where
-    W: tauri::Manager<tauri::Wry> + HasWindowHandle + HasDisplayHandle,
-{
-    use std::time::Instant;
-    use streamarr_desktop_player::libmpv::InProcessPlayer;
-    use streamarr_desktop_player::mpv::PlayerOptions;
-    use tauri::Emitter;
+/// Render-only worker. Normal libmpv calls must stay on the control thread:
+/// they can wait for rendering and deadlock if performed by this worker.
+pub struct Renderer {
+    commands: std::sync::mpsc::Sender<Option<(u32, u32)>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
 
-    let handles = read_handles(window, size)?;
-
-    let mpv = crate::EARLY_LIBMPV
-        .get()
-        .cloned()
-        .ok_or("kein vor GTK angelegtes libmpv-Handle")?;
-
-    let mut surface = VideoSurface::create(&handles, &mpv, size)?;
-
-    // Tell the interface a picture is playing, which is what makes the page transparent. The
-    // event is the real contract the UI already listens to — the check reuses it rather than
-    // reaching into the webview, and `player:stopped` is deliberately not emitted afterwards
-    // because the picture is left on screen for someone to look at.
-    let _ = ui.emit(
-        "player:started",
-        serde_json::json!({
-            "item_guid": "native-check",
-            "notices": [],
-            "is_transcode": false,
-            "is_resuming": false,
-            "start_position": 0,
-        }),
-    );
-
-    let options = PlayerOptions {
-        // The whole point of the check: the picture must come through libmpv's renderer.
-        extra_args: Vec::new(),
-        ..PlayerOptions::default()
-    };
-    let player = InProcessPlayer::start(mpv, "av://lavfi:testsrc2=size=1280x720:rate=30", &options)
-        .map_err(|e| e.to_string())?;
-
-    let frames = 120;
-    let started = Instant::now();
-    let mut drawn = 0;
-    for _ in 0..frames {
-        surface.render_once()?;
-        drawn += 1;
-        if started.elapsed().as_secs_f64() > 10.0 {
-            break;
+impl Renderer {
+    pub fn start(
+        handles: WindowHandles,
+        mpv: std::sync::Arc<Libmpv>,
+        size: (u32, u32),
+    ) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+        let worker = std::thread::Builder::new()
+            .name("streamarr-render".into())
+            .spawn(move || {
+                let _locale = match streamarr_desktop_player::libmpv::NumericLocale::enter() {
+                    Ok(locale) => locale,
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error.to_string()));
+                        return;
+                    }
+                };
+                let mut surface = match VideoSurface::create(&handles, &mpv, size) {
+                    Ok(surface) => {
+                        let _ = ready_tx.send(Ok(()));
+                        surface
+                    }
+                    Err(error) => {
+                        let _ = ready_tx.send(Err(error));
+                        return;
+                    }
+                };
+                loop {
+                    match rx.recv_timeout(std::time::Duration::from_millis(8)) {
+                        Ok(Some(size)) => {
+                            if let Err(error) = surface.resize(size) {
+                                log::error!("Render resize: {error}");
+                                break;
+                            }
+                        }
+                        Ok(None) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    }
+                    if let Err(error) = surface.render_pending() {
+                        log::error!("Render frame: {error}");
+                        break;
+                    }
+                }
+                // Both the render context and EGL are destroyed here, on their creator thread.
+            })
+            .map_err(|error| error.to_string())?;
+        ready_rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|error| error.to_string())??;
+        Ok(Self {
+            commands: tx,
+            worker: Some(worker),
+        })
+    }
+    pub fn resize(&self, size: (u32, u32)) -> Result<(), String> {
+        self.commands
+            .send(Some(size))
+            .map_err(|error| error.to_string())
+    }
+}
+impl Drop for Renderer {
+    fn drop(&mut self) {
+        let _ = self.commands.send(None);
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
-    let seconds = started.elapsed().as_secs_f64();
-    let format = player
-        .property("video-format")
-        .unwrap_or_else(|| "?".into());
-
-    // Leaked deliberately: this is a diagnostic run, and tearing the surface down would remove
-    // the picture the user is meant to look at.
-    std::mem::forget((surface, player));
-
-    Ok(format!(
-        "{drawn} Bilder in {seconds:.2} s = {:.1} fps · Format {format} · Größe {}x{}",
-        drawn as f64 / seconds,
-        handles.width,
-        handles.height
-    ))
 }
 
 #[cfg(test)]

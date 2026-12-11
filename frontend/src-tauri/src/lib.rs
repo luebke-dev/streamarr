@@ -181,8 +181,12 @@ pub fn run() {
     // Single instance first: the plugin must see the command line before anything
     // else acts on it. A second launch would otherwise register the device a second
     // time and race the first instance for the token store.
-    builder = builder.plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+    builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
+        if argv.iter().any(|arg| arg == "--background") {
+            return;
+        }
         if let Some(window) = app.get_webview_window("main") {
+            let _ = window.show();
             let _ = window.set_focus();
             let _ = window.unminimize();
         }
@@ -217,25 +221,6 @@ pub fn run() {
             let state = AppState::load(config_root)?;
             app.manage(state);
 
-            // Diagnostic, off unless asked for: plays a generated source through the production
-            // modules so the frame rate comes from shipping code rather than from the spike.
-            #[cfg(feature = "libmpv")]
-            if std::env::var("STREAMARR_NATIVE_CHECK").ok().as_deref() == Some("1") {
-                if let Some(window) = app.get_webview_window("main") {
-                    let app_handle = app.handle().clone();
-                    let size = window
-                        .inner_size()
-                        .map(|s| (s.width, s.height))
-                        .unwrap_or((0, 0));
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(2500));
-                        match render::native_check(&window, size, &app_handle) {
-                            Ok(info) => log::info!("NATIVPRUEFUNG {info}"),
-                            Err(err) => log::error!("NATIVPRUEFUNG fehlgeschlagen: {err}"),
-                        }
-                    });
-                }
-            }
             // Couch mode's own state. Separate from `AppState` because it is
             // per-window session state rather than configuration: it holds the
             // focus and the repeat timers, both of which must start empty.
@@ -249,12 +234,23 @@ pub fn run() {
             if let Err(e) = commands::deeplink::install(app.handle()) {
                 log::warn!("Deep-Link-Einrichtung fehlgeschlagen: {e}");
             }
+            if std::env::args().any(|arg| arg == "--background") {
+                if let Some(window) = app.get_webview_window("main") {
+                    window.hide()?;
+                }
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
             // The window-state plugin persists geometry on exit; this only covers the
             // case of the main window being closed, which must end the app rather than
             // leave a process running with no visible window.
+            if window.label() == "main" {
+                if let WindowEvent::Resized(size) = event {
+                    let state = window.state::<AppState>();
+                    state.playback().resize(size.width, size.height);
+                }
+            }
             if let WindowEvent::CloseRequested { .. } = event {
                 if window.label() == "main" {
                     log::info!("Hauptfenster geschlossen — App wird beendet");
@@ -272,6 +268,7 @@ pub fn run() {
             commands::session::login,
             commands::session::logout,
             commands::session::session_state,
+            commands::session::desktop_connection,
             commands::session::capabilities,
             commands::session::token_backend,
             commands::session::register_capabilities,
@@ -286,6 +283,7 @@ pub fn run() {
             commands::playback::player_state,
             commands::playback::player_status,
             commands::playback::player_set_paused,
+            commands::playback::player_toggle_fullscreen,
             commands::playback::player_seek,
             commands::playback::player_set_property,
             commands::playback::player_stop,

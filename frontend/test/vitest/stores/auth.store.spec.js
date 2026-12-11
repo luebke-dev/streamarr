@@ -16,10 +16,12 @@ vi.mock('src/boot/axios', () => ({
 
 import { api } from 'src/boot/axios'
 import { useAuthStore } from 'src/stores/auth.js'
+import { clearAuthTokens, getAccessToken, saveAuthTokens } from 'src/utils/authStorage'
 
 beforeEach(() => {
   setActivePinia(createPinia())
   localStorage.clear()
+  clearAuthTokens()
   // Reset the Authorization header mock state
   api.defaults.headers.common = {}
   vi.clearAllMocks()
@@ -149,11 +151,12 @@ describe('language getters', () => {
 // ─── Token management ─────────────────────────────────────────────────────────
 
 describe('saveTokensToStorage', () => {
-  it('persists tokens in localStorage', () => {
+  it('keeps web access tokens in memory and does not persist credentials', () => {
     const store = useAuthStore()
     store.saveTokensToStorage('access-abc', 'refresh-xyz')
-    expect(localStorage.getItem('access_token')).toBe('access-abc')
-    expect(localStorage.getItem('refresh_token')).toBe('refresh-xyz')
+    expect(getAccessToken()).toBe('access-abc')
+    expect(localStorage.getItem('access_token')).toBeNull()
+    expect(localStorage.getItem('refresh_token')).toBeNull()
   })
 
   it('updates the store refs', () => {
@@ -163,21 +166,23 @@ describe('saveTokensToStorage', () => {
     expect(store.refreshToken).toBe('refresh-xyz')
   })
 
-  it('sets the Authorization header on the api instance', () => {
+  it('leaves default headers untouched so the request interceptor uses the current token', () => {
     const store = useAuthStore()
     store.saveTokensToStorage('access-abc', 'refresh-xyz')
-    expect(api.defaults.headers.common['Authorization']).toBe('Bearer access-abc')
+    expect(api.defaults.headers.common['Authorization']).toBeUndefined()
+    expect(getAccessToken()).toBe('access-abc')
   })
 })
 
 describe('loadTokensFromStorage', () => {
-  it('loads tokens from localStorage into the store', () => {
-    localStorage.setItem('access_token', 'stored-access')
-    localStorage.setItem('refresh_token', 'stored-refresh')
+  it('loads only the current in-memory access token into the web store', () => {
+    saveAuthTokens('stored-access', 'stored-refresh')
+    localStorage.setItem('access_token', 'obsolete-access')
+    localStorage.setItem('refresh_token', 'obsolete-refresh')
     const store = useAuthStore()
     store.loadTokensFromStorage()
     expect(store.accessToken).toBe('stored-access')
-    expect(store.refreshToken).toBe('stored-refresh')
+    expect(store.refreshToken).toBeNull()
   })
 
   it('leaves refs null when localStorage is empty', () => {
@@ -207,11 +212,11 @@ describe('clearTokensFromStorage', () => {
     expect(store.refreshToken).toBeNull()
   })
 
-  it('removes the Authorization header', () => {
+  it('clears the token read by the request interceptor', () => {
     const store = useAuthStore()
-    api.defaults.headers.common['Authorization'] = 'Bearer tok'
+    saveAuthTokens('tok', 'ref')
     store.clearTokensFromStorage()
-    expect(api.defaults.headers.common['Authorization']).toBeUndefined()
+    expect(getAccessToken()).toBeNull()
   })
 })
 
@@ -272,8 +277,9 @@ describe('handleLoginCallback', () => {
 
     await store.handleLoginCallback()
 
-    expect(localStorage.getItem('access_token')).toBe('access')
-    expect(localStorage.getItem('refresh_token')).toBe('refresh')
+    expect(getAccessToken()).toBe('access')
+    expect(localStorage.getItem('access_token')).toBeNull()
+    expect(localStorage.getItem('refresh_token')).toBeNull()
     expect(store.isAuthenticated).toBe(true)
     expect(store.user).toEqual({ id: 42 })
   })

@@ -291,11 +291,12 @@ pub fn install(app: &tauri::AppHandle) -> Result<(), String> {
     // this writes a desktop entry; registering twice is harmless.
     #[cfg(any(target_os = "linux", all(debug_assertions, windows)))]
     {
-        if let Err(e) = app.deep_link().register_all() {
-            // Not fatal: the app still works, logins through the browser simply cannot
-            // return. Reporting it is the point — silently not registering would present
-            // as "the browser login never comes back".
-            log::warn!("Deep-Link-Schema konnte nicht registriert werden: {e}");
+        // A runtime-container launcher installs its own host-side handler. Registering
+        // the raw executable here would bypass that launcher and miss native libraries.
+        if std::env::var_os("STREAMARR_EXTERNAL_DESKTOP_HANDLER").is_none() {
+            if let Err(e) = app.deep_link().register_all() {
+                log::warn!("Deep-Link-Schema konnte nicht registriert werden: {e}");
+            }
         }
     }
 
