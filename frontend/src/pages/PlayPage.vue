@@ -1,5 +1,5 @@
 <template>
-  <q-page class="play-page">
+  <q-page class="play-page" :data-tv-game="status === 'game-streaming' ? '' : undefined">
     <!-- Status screens: loading, downloading, error, no-release -->
     <PlayStatusScreen
       v-if="loading || status === 'downloading' || status === 'error' || status === 'no-release'"
@@ -767,6 +767,25 @@ const onNativeSeek = async (seconds) => {
   // Relative: without a visible position an absolute seek would be a guess.
   await nativePlayer.seek(seconds, true)
 }
+
+function handleTvPlayback(event) {
+  if (event.defaultPrevented || document.querySelector('.q-dialog__inner,.q-menu')) return
+  const native=status.value==='native-streaming'
+  if(!native && status.value!=='streamable')return
+  const action=event.detail
+  if(!['play','pause','toggle','stop','rewind','forward'].includes(action))return
+  event.preventDefault()
+  if(action==='stop')return goBack()
+  if(action==='rewind'||action==='forward'){
+    const seconds=action==='rewind'?-10:10
+    if(native)return onNativeSeek(seconds)
+    return handleSeek(Math.max(0,(videoJsPlayer.value?.currentTime?.()||0)+transcodeStartPosition.value+seconds))
+  }
+  if(native)return action==='toggle'?onNativeTogglePause():nativePlayer.setPaused(action==='pause')
+  if(action==='toggle'||(action==='play')!==isPlaying.value)togglePlayPause()
+}
+onMounted(()=>document.addEventListener('streamarr-tv',handleTvPlayback))
+onUnmounted(()=>document.removeEventListener('streamarr-tv',handleTvPlayback))
 
 const onSelectAudioTrack = async (trackId) => {
   await nativePlayer.selectAudioTrack(trackId)

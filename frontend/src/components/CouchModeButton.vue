@@ -1,16 +1,3 @@
-<!--
-  CouchModeButton — the couch interface's entry point in the toolbar.
-
-  Desktop only. A browser build has no controller, no shell and no window to make
-  fullscreen, so the button would be a control that cannot work; `v-if` rather
-  than disabling it keeps the web interface unchanged.
-
-  Entering the mode does not navigate anywhere. Couch mode is a *way of driving*
-  the interface that is already there — the arrow keys and the controller move the
-  focus, Enter opens what is focused. That is why this is a button and a focus
-  highlight rather than a separate page: a "big picture" route would be a second
-  implementation of every list in the app.
--->
 <template>
   <q-btn
     v-if="isSupported"
@@ -46,16 +33,10 @@
 </template>
 
 <script setup>
-import { onBeforeUnmount } from 'vue'
 import { useCouchMode } from 'src/composables/useCouchMode'
 
 const { active, pads, isSupported, toggle } = useCouchMode()
 
-// Leaving the page leaves the mode: a focus highlight on a view that is gone is
-// a state the user cannot see and did not ask for.
-onBeforeUnmount(() => {
-  if (active.value) toggle()
-})
 </script>
 
 <style scoped>

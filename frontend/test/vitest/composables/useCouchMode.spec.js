@@ -1,18 +1,8 @@
 /**
  * Couch / big-picture mode — the split between the UI and the shell.
  *
- * The geometry lives in the Rust core and is reached through the shell's
- * `couch_*` commands. What these tests pin down is the boundary, because that is
- * where the mistakes are:
- *
- *   * The UI reports the layout but never computes a neighbour. A UI-side
- *     "move right" would be a second implementation of `FocusGrid::move_focus`,
- *     and the two would drift.
- *   * A browser build must not evaluate any Tauri import. `@tauri-apps/api/core`
- *     throws outside a Tauri window, so a static import would break the web build
- *     rather than merely lack the feature.
- *   * The pad is read by the shell. A UI-side pad reader could only ever be
- *     driven by the window's own key events.
+ * Desktop geometry uses the native focus grid. Browser mode supports real DOM
+ * navigation without loading Tauri. Both share the same focus and pad lifecycle.
  */
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -108,14 +98,44 @@ describe('useCouchMode', () => {
     vi.useRealTimers()
   })
 
-  it('does nothing at all in a browser build', async () => {
+  it('supports browser navigation without importing the Tauri bridge', async () => {
     desktop = false
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     // Not one Tauri call: the module is not even imported, so the web build
     // cannot fail on a throwing import.
     expect(invoke).not.toHaveBeenCalled()
-    expect(api.isSupported.value).toBe(false)
+    expect(api.isSupported.value).toBe(true)
+  })
+
+  it('restores a browser tile after back and ignores navigation during gameplay', async () => {
+    desktop = false
+    document.body.innerHTML =
+      '<button data-couch-item="one">A</button><button data-couch-item="two">B</button>'
+    const buttons = [...document.querySelectorAll('button')]
+    buttons.forEach((el, i) => {
+      el.getBoundingClientRect = () => ({ left: i * 120, top: 0, width: 100, height: 70 })
+    })
+    const { useCouchMode } = await freshModule()
+    const { api } = await mountComposable(useCouchMode)
+    const { api: game } = await mountComposable(useCouchMode)
+    api.onRoute('/')
+    await api.setActive(true)
+    await api.move('right')
+    expect(document.activeElement).toBe(buttons[1])
+    api.onRoute('/media/a')
+    await api.reportLayout()
+    api.onRoute('/')
+    await api.reportLayout()
+    expect(document.activeElement).toBe(buttons[1])
+    const clicked = vi.fn()
+    buttons[1].addEventListener('click', clicked)
+    await api.activate()
+    game.setSuppressed(true)
+    await api.activate()
+    expect(clicked).toHaveBeenCalledTimes(1)
+    expect(document.querySelector('[data-tv-focus]')).toBeNull()
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('asks the shell for the pad count instead of assuming one', async () => {

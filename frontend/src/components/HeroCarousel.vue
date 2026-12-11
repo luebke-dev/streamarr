@@ -1,6 +1,8 @@
 <template>
   <div
     class="q-pb-md hero-carousel-wrapper"
+    @focusin="hasFocus = true"
+    @focusout="hasFocus = false"
     @mouseenter="pauseAutoplay"
     @mouseleave="resumeAutoplay"
   >
@@ -9,7 +11,7 @@
       swipeable
       animated
       v-model="slide"
-      :autoplay="autoplay"
+      :autoplay="autoplay && !hasFocus"
       ref="carousel"
       infinite
       :height="carouselHeight"
@@ -191,6 +193,7 @@ export default {
   setup(props) {
     const $q = useQuasar()
     const slide = ref(1)
+    const hasFocus = ref(false)
     const autoplay = ref(true)
 
     watch(
@@ -485,6 +488,7 @@ export default {
       slide,
       slides,
       autoplay,
+      hasFocus,
       isMobile,
       isTablet,
       isDesktop,

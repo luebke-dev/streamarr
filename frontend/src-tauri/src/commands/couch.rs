@@ -167,13 +167,18 @@ pub fn couch_state(couch: State<'_, CouchMode>) -> CouchState {
 /// The focus is **kept on the same id** when that id is still present, which is
 /// what stops a background refresh from throwing the user back to the first tile.
 #[tauri::command]
-pub fn set_couch_layout(items: Vec<ItemRect>, couch: State<'_, CouchMode>) -> CouchState {
+pub fn set_couch_layout(
+    items: Vec<ItemRect>,
+    focus_id: Option<String>,
+    couch: State<'_, CouchMode>,
+) -> CouchState {
     let items: Vec<FocusItem> = items.into_iter().map(ItemRect::into_focus_item).collect();
     let mut grid = couch.grid.lock().expect("couch grid");
     grid.relayout(items);
-    let focus = grid.current_id().map(str::to_string);
+    if let Some(id) = focus_id {
+        grid.focus(&id);
+    }
     drop(grid);
-    let _ = focus;
     couch.snapshot(0)
 }
 
@@ -345,6 +350,28 @@ pub fn couch_pad_input(now_ms: u64, couch: State<'_, CouchMode>) -> Vec<CouchInt
         let Some(pad_input) = pad_input_from_message(&message) else {
             continue;
         };
+        use streamarr_desktop_player::pad::{PadInput, StandardButton};
+        if let PadInput::Button {
+            button,
+            pressed: true,
+        } = &pad_input
+        {
+            let action = match button {
+                StandardButton::Y => Some("search"),
+                StandardButton::X => Some("play"),
+                StandardButton::L1 => Some("rewind"),
+                StandardButton::R1 => Some("forward"),
+                _ => None,
+            };
+            if let Some(action) = action {
+                out.push(CouchIntentView {
+                    action: action.into(),
+                    direction: None,
+                    steps: 0,
+                });
+                continue;
+            }
+        }
         let mut repeat = couch.repeat.lock().expect("repeat");
         let intent = streamarr_desktop_player::couch::intent_for(&pad_input, &mut repeat, now);
         let view = CouchIntentView::from_intent(&intent);

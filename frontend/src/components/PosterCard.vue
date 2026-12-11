@@ -3,7 +3,8 @@
     :class="[cardClass, { 'couch-focused': couchFocused }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
-    :data-couch-item="couchId || undefined"
+    :data-couch-item="couchId || (clickable ? title : undefined)"
+    :aria-label="title"
     :data-couch-decorative="couchDecorative ? 'true' : undefined"
     :aria-current="couchFocused ? 'true' : undefined"
     @click="handleClick"
@@ -307,8 +308,8 @@ export default {
   aspect-ratio: 2 / 3;
   width: 100%;
 
-  &:hover {
-    transform: scale(1.05);
+  &:hover, &:focus-visible, &[data-tv-focus] {
+    transform: scale(1.025);
     z-index: 10;
     box-shadow: 0 25px 50px rgba(0, 0, 0, 0.9);
     background: rgba(255, 255, 255, 0);
