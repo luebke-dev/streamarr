@@ -183,6 +183,7 @@ jobs:
             libssl-dev \
             libdbus-1-dev \
             libudev-dev \
+            libmpv-dev \
             libsdl2-dev \
             libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev \
@@ -273,6 +274,7 @@ jobs:
             libdbus-1-dev \
             pkg-config \
             rpm \
+            libmpv-dev \
             libsdl2-dev \
             libgstreamer1.0-dev \
             libgstreamer-plugins-base1.0-dev \
@@ -324,7 +326,7 @@ jobs:
           # does not have it — so this asserts the wiring actually reached the
           # artefact. A package without it installs, starts, and cannot play games,
           # which is the kind of defect that reaches a user.
-          if ! strings frontend/src-tauri/target/release/Streamarr | grep -q recvonly; then
+          if ! grep -aFq recvonly frontend/src-tauri/target/release/Streamarr; then
             echo "::error::Der Spielestream fehlt im Paket (build.features nicht wirksam?)"
             exit 1
           fi

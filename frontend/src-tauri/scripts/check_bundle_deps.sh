@@ -40,6 +40,7 @@ map_soname() {
     # come from the packages' own file lists, not from guessing: `libgstwebrtc`
     # is in `libgstreamer-plugins-bad1.0-0` and `gstreamer1-plugins-bad-free-libs`,
     # the rest in `libgstreamer1.0-0` / `libgstreamer-plugins-base1.0-0`.
+    libmpv.so.2) echo "libmpv2 mpv-libs" ;;
     libSDL2-2.0.so.0) echo "libsdl2-2.0-0 SDL2" ;;
     libgstreamer-1.0.so.0) echo "libgstreamer1.0-0 gstreamer1" ;;
     libgstbase-1.0.so.0) echo "libgstreamer1.0-0 gstreamer1" ;;
