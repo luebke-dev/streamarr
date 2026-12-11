@@ -60,7 +60,12 @@ class DownloadRefreshWorker:
         auto_download_media_item_task,
     ) -> None:
         async with sessionmanager.session() as db:
-            downloader = await self.downloader_service_cls(db).get_by_id(downloader_id)
+            # Worker clients need the internal model, including credentials.
+            # The public read schema deliberately omits those secrets.
+            downloader = await self.downloader_service_cls(db).get_model_by_id(downloader_id)
+            if downloader is None:
+                logger.info("Downloader %s was removed; skipping refresh", downloader_id)
+                return
             download_service = self.download_service_cls(db)
 
             try:
