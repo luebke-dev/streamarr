@@ -141,6 +141,7 @@ Quelle liefert 30 Bilder/s, der Takt kommt jetzt von mpv statt von der Schleife.
   für ein Fenster ohne Prozessgrenze und war die Entscheidung dieser ADR, nicht ein Unfall.
 * **Windows** hat keinen Renderer (WGL/D3D11); der Prozesspfad ist dort der einzige Weg und
   bleibt als dokumentierte Lücke.
-* **HDR** ist über die Optionsfläche übersetzt, aber mit dem neuen Renderer **nicht neu
-  gemessen** — `--target-colorspace-hint` und `gpu-next`-Verhalten sind unverändert weitergereicht,
-  ein eigener Nachweis steht aus.
+* **HDR** wird bei eingebetteter Wiedergabe unter Linux auf SDR abgebildet.
+  Die RGBA8-Oberfläche überträgt keine HDR-Metadaten. Die App meldet diesen
+  Renderer deshalb als SDR-fähig. Einzelheiten zur Prüfung stehen im
+  [Leitfaden zur Desktop-Wiedergabe](dolores-remote-playback.md).
