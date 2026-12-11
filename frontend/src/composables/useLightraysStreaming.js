@@ -14,12 +14,8 @@ export function useLightraysStreaming() {
   const statusText = ref('')
   const streaming = ref(false)
   // Controller status, surfaced so the UI can show whether a pad is active.
-  // "standard" is the browser's W3C mapping flag: when it is false the pad
-  // reports a Nintendo-style layout, so A/B and X/Y are swapped to keep the
-  // physical button positions right.
   const controllerConnected = ref(false)
   const controllerName = ref('')
-  const standardMapping = ref(true)
   const stats = ref({
     mbps: '0.0',
     fps: 0,
@@ -244,12 +240,13 @@ export function useLightraysStreaming() {
   }
 
   // ── Input ──
+  function inputTransport() {
+    if (dataChannel?.readyState === 'open') return dataChannel
+    return ws?.readyState === WebSocket.OPEN ? ws : null
+  }
+
   function sendInput(msg) {
-    if (dataChannel?.readyState === 'open') {
-      dataChannel.send(JSON.stringify(msg))
-    } else if (ws?.readyState === WebSocket.OPEN) {
-      ws.send(JSON.stringify({ type: 'input', ...msg }))
-    }
+    inputTransport()?.send(JSON.stringify(msg))
   }
 
   function onKeydown(e) {
@@ -268,95 +265,111 @@ export function useLightraysStreaming() {
     sendInput({ type: 'key', code: e.code, pressed: false })
   }
 
-  // ── Gamepad ──
-  // The container has no /dev/input and cannot create virtual devices under a
-  // nesting container runtime, so a connected controller is read here with the
-  // Gamepad API and forwarded as gamepad messages. lightrays turns those into
-  // RetroArch remote-gamepad UDP packets (see lightrays/src/gamepad.rs).
-  //
-  // Messages carry the raw *browser* button/axis indices from the W3C
-  // "standard gamepad" layout. Translating those to RetroPad ids is
-  // lightrays' job (input.rs::browser_gamepad_button), so there is exactly
-  // one place that knows the platform mapping and it can be unit-tested in
-  // Rust. The only adjustment made here is for pads that do NOT report the
-  // standard mapping: their A/B and X/Y sit in swapped corners, so the indices
-  // are swapped to preserve physical button positions.
+  // Lightrays uses W3C positions. Keep the two triggers separate from
+  // the four stick axes even when an Xbox pad exposes Linux joystick order.
   const GAMEPAD_AXIS_EPSILON = 0.01
   let gamepadRafId = null
-  let gamepadPrevButtons = []
-  let gamepadPrevAxes = []
   let gamepadIndex = null
+  let gamepadTransport = null
+  let previous = null
+  let suspended = false
+  let rawXbox = false
+  const xboxButtons = [0, 1, 2, 3, 4, 5, -1, -1, 6, 7, 9, 10, 11, 12, 13, 14]
+  const neutral = { buttons: Array(16).fill(false), sticks: [0, 0, 0, 0], triggers: [0, 0] }
 
-  function gamepadButtonIndices() {
-    // Identity for standard-mapping pads. For a non-standard pad the browser
-    // reports the physical layout directly, where indices 0/1 and 2/3 are
-    // crosswise to the standard A/B and X/Y, so swapping them keeps the
-    // physical button in the position the game expects.
-    return standardMapping.value
-      ? null
-      : [1, 0, 3, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+  function readGamepad(pad) {
+    const axis = (i) => Math.max(-1, Math.min(1, pad.axes[i] || 0))
+    const sticks = (rawXbox ? [0, 1, 3, 4] : [0, 1, 2, 3]).map(axis)
+    const buttons = neutral.buttons.map((_, i) => {
+      const button = pad.buttons[rawXbox ? xboxButtons[i] : i]
+      return Boolean(button?.pressed || button?.value > 0.5)
+    })
+    if (rawXbox && pad.axes.length >= 8) {
+      buttons.splice(12, 4, axis(7) < -0.5, axis(7) > 0.5, axis(6) < -0.5, axis(6) > 0.5)
+    }
+    const triggers = [0, 1].map((i) => {
+      const button = pad.buttons[6 + i]
+      const value = rawXbox ? (axis(i ? 5 : 2) + 1) / 2 : (button?.value ?? Number(buttons[6 + i]))
+      return Math.round(Math.max(0, Math.min(1, value)) * 255)
+    })
+    // The digital event also feeds RetroArch. Send analog pressure last
+    // because a digital edge writes 0/255 on the virtual Xbox device.
+    buttons[6] = triggers[0] > 64
+    buttons[7] = triggers[1] > 64
+    return { buttons, sticks, triggers }
+  }
+
+  function syncGamepad(state) {
+    const transport = inputTransport()
+    if (!transport) {
+      previous = null
+      return
+    }
+    if (transport !== gamepadTransport) previous = null
+    gamepadTransport = transport
+    state.buttons.forEach((pressed, index) => {
+      if (previous?.buttons[index] !== pressed) sendInput({ type: 'gamepadbutton', index, pressed })
+    })
+    if (transport === dataChannel) {
+      state.triggers.forEach((value, index) => {
+        if (previous?.triggers[index] !== value) sendInput({ type: 'gamepadtrigger', index, value })
+      })
+    }
+    const sticks = state.sticks.map((value, index) => {
+      const last = previous?.sticks[index]
+      if (last === value || (value !== 0 && Math.abs(last - value) < GAMEPAD_AXIS_EPSILON))
+        return last
+      sendInput({ type: 'gamepadaxis', stick: index < 2 ? 0 : 1, axis: index % 2, value })
+      return value
+    })
+    previous = { ...state, sticks }
+  }
+
+  function releaseGamepad() {
+    if (previous) syncGamepad(neutral)
+    previous = null
+    gamepadTransport = null
+  }
+
+  function onGamepadConnected({ gamepad }) {
+    if (gamepadIndex !== null) return
+    gamepadIndex = gamepad.index
+    controllerConnected.value = true
+    controllerName.value = gamepad.id || ''
+    rawXbox =
+      gamepad.mapping !== 'standard' &&
+      gamepad.axes.length >= 6 &&
+      /x-?box|045e/i.test(gamepad.id) &&
+      gamepad.buttons.length <= 15
+    startGamepadPolling()
+  }
+
+  function onGamepadDisconnected(event) {
+    if (event?.gamepad && event.gamepad.index !== gamepadIndex) return
+    releaseGamepad()
+    gamepadIndex = null
+    controllerConnected.value = false
+    controllerName.value = ''
   }
 
   function pollGamepad() {
-    gamepadRafId = null
-    // Keep the loop alive even when the stream is not up yet: a pad connected
-    // before playback would otherwise kill polling permanently, because the
-    // early return below never re-schedules. sendInput is a no-op until a
-    // transport is open, so polling early is harmless.
-    const pads = navigator.getGamepads?.() || []
-    let pad = null
-    if (gamepadIndex !== null && pads[gamepadIndex]) {
-      pad = pads[gamepadIndex]
-    } else {
-      for (const p of pads) {
-        if (p?.connected) {
-          pad = p
-          break
-        }
-      }
-    }
-    if (pad) {
-      if (gamepadIndex !== pad.index) {
-        gamepadIndex = pad.index
-        gamepadPrevButtons = []
-        gamepadPrevAxes = []
-        controllerConnected.value = true
-        controllerName.value = pad.id || ''
-      }
-      standardMapping.value = pad.mapping === 'standard'
-      const swap = gamepadButtonIndices()
-      for (let i = 0; i < pad.buttons.length && i < 17; i++) {
-        const pressed = pad.buttons[i]?.pressed || pad.buttons[i]?.value > 0.5
-        if (gamepadPrevButtons[i] !== pressed) {
-          gamepadPrevButtons[i] = pressed
-          sendInput({
-            type: 'gamepadbutton',
-            index: swap ? swap[i] : i,
-            pressed,
-          })
-        }
-      }
-      // Sticks: axes 0/1 = left stick, 2/3 = right stick. Axes 4/5 (triggers
-      // on some pads) are folded into L2/R2 as digital buttons by browsers
-      // exposing the standard mapping, so they need no separate handling.
-      for (let a = 0; a < pad.axes.length && a < 4; a++) {
-        const value = pad.axes[a]
-        const prev = gamepadPrevAxes[a]
-        if (prev === undefined || Math.abs(value - prev) >= GAMEPAD_AXIS_EPSILON) {
-          gamepadPrevAxes[a] = value
-          sendInput({
-            type: 'gamepadaxis',
-            stick: a < 2 ? 0 : 1,
-            axis: a % 2,
-            value,
-          })
-        }
-      }
-    } else if (controllerConnected.value) {
-      controllerConnected.value = false
-      gamepadIndex = null
-    }
     gamepadRafId = requestAnimationFrame(pollGamepad)
+    if (suspended || document.hidden) return
+    let pads
+    try {
+      pads = Array.from(navigator.getGamepads?.() || []).filter((p) => p?.connected)
+    } catch {
+      onGamepadDisconnected()
+      return
+    }
+    let pad = pads.find((p) => p.index === gamepadIndex)
+    if (!pad) {
+      if (gamepadIndex !== null) onGamepadDisconnected()
+      pad = pads[0]
+      if (!pad) return
+      onGamepadConnected({ gamepad: pad })
+    }
+    if (streaming.value) syncGamepad(readGamepad(pad))
   }
 
   function startGamepadPolling() {
@@ -365,28 +378,24 @@ export function useLightraysStreaming() {
     }
   }
 
+  function suspendGamepad() {
+    suspended = true
+    releaseGamepad()
+  }
+  function resumeGamepad() {
+    suspended = false
+  }
+  function visibilityChanged() {
+    if (document.hidden) suspendGamepad()
+    else if (document.hasFocus()) resumeGamepad()
+  }
+
   function stopGamepadPolling() {
     if (gamepadRafId !== null) {
       cancelAnimationFrame(gamepadRafId)
       gamepadRafId = null
     }
-    gamepadPrevButtons = []
-    gamepadPrevAxes = []
-    gamepadIndex = null
-    controllerConnected.value = false
-  }
-
-  function onGamepadConnected(e) {
-    controllerConnected.value = true
-    controllerName.value = e.gamepad?.id || ''
-    gamepadIndex = e.gamepad?.index ?? null
-    startGamepadPolling()
-  }
-
-  function onGamepadDisconnected() {
-    controllerConnected.value = false
-    controllerName.value = ''
-    gamepadIndex = null
+    onGamepadDisconnected()
   }
 
   function onMousemove(e) {
@@ -490,6 +499,10 @@ export function useLightraysStreaming() {
     videoEl?.addEventListener('mouseup', onMouseup)
     videoEl?.addEventListener('contextmenu', onContextmenu)
     videoEl?.addEventListener('wheel', onWheel, { passive: false })
+    suspended = document.hidden
+    window.addEventListener('blur', suspendGamepad)
+    window.addEventListener('focus', resumeGamepad)
+    document.addEventListener('visibilitychange', visibilityChanged)
     window.addEventListener('gamepadconnected', onGamepadConnected)
     window.addEventListener('gamepaddisconnected', onGamepadDisconnected)
     // A pad connected before the stream started fires no event, so pick it
@@ -514,6 +527,9 @@ export function useLightraysStreaming() {
     videoEl?.removeEventListener('mouseup', onMouseup)
     videoEl?.removeEventListener('contextmenu', onContextmenu)
     videoEl?.removeEventListener('wheel', onWheel)
+    window.removeEventListener('blur', suspendGamepad)
+    window.removeEventListener('focus', resumeGamepad)
+    document.removeEventListener('visibilitychange', visibilityChanged)
     window.removeEventListener('gamepadconnected', onGamepadConnected)
     window.removeEventListener('gamepaddisconnected', onGamepadDisconnected)
     stopGamepadPolling()
@@ -534,6 +550,7 @@ export function useLightraysStreaming() {
   }
 
   async function stopStream(keepStatus = false) {
+    releaseGamepad()
     statsInterval.stop()
     if (ws?.readyState === WebSocket.OPEN) {
       ws.close()

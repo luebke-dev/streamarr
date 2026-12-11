@@ -515,6 +515,7 @@ mod render_ctx {
     const PARAM_API_TYPE: c_int = 1;
     const PARAM_OPENGL_INIT_PARAMS: c_int = 2;
     const PARAM_OPENGL_FBO: c_int = 3;
+    const PARAM_FLIP_Y: c_int = 4;
 
     #[link(name = "mpv")]
     extern "C" {
@@ -606,10 +607,17 @@ mod render_ctx {
                 h: height,
                 internal_format: 0,
             };
+            // mpv uses a top-left origin. EGL presents framebuffer zero from
+            // the bottom left, unlike an offscreen texture (mpv/render.h).
+            let mut flip_y = c_int::from(fbo == 0);
             let mut params = [
                 MpvRenderParam {
                     type_: PARAM_OPENGL_FBO,
                     data: &mut target as *mut MpvOpenGlFbo as *mut c_void,
+                },
+                MpvRenderParam {
+                    type_: PARAM_FLIP_Y,
+                    data: &mut flip_y as *mut c_int as *mut c_void,
                 },
                 MpvRenderParam {
                     type_: PARAM_INVALID,
