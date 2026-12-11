@@ -32,8 +32,7 @@ import {
   buildSearchPayload,
   buildSearchQueryParams,
 } from 'src/composables/useSectionData'
-import { useMediaHelpers } from 'src/composables/useMediaHelpers'
-import { getItemType } from 'src/composables/useMediaFormatters'
+import { useMediaSection } from 'src/composables/useMediaSection'
 import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
@@ -45,19 +44,10 @@ const props = defineProps({
 defineEmits(['navigate-to-item'])
 
 const router = useRouter()
-const { getPosterUrl: getMediaPosterUrl, formatYear } = useMediaHelpers()
+const { getPosterUrl, getItemSubtitle, getItemType } = useMediaSection()
 
 const filters = computed(() => props.section.config?.filters || {})
 const sectionTitle = computed(() => props.section.title || 'Collection')
-
-function getPosterUrl(item) {
-  if (item.cover_url) return item.cover_url
-  return getMediaPosterUrl(item)
-}
-
-function getItemSubtitle(item) {
-  return formatYear(item.release_date || item.first_air_date)
-}
 
 function viewAll() {
   const params = buildSearchQueryParams(filters.value, { mediaType: props.mediaType })
@@ -67,7 +57,6 @@ function viewAll() {
 const { items, loading } = useSectionData({
   section: () => props.section,
   mediaType: () => props.mediaType,
-  mapRendered: (rendered) => rendered.filter((item) => getPosterUrl(item)),
   loader: async () => {
     // Always use search API — it supports all filters including availability and has_poster
     const searchPayload = buildSearchPayload(filters.value, {
@@ -80,7 +69,7 @@ const { items, loading } = useSectionData({
       {},
       { ttlMs: 2 * 60_000, staleTtlMs: 20 * 60_000 },
     )
-    return (response.data.hits || []).filter((item) => getPosterUrl(item))
+    return response.data.hits || []
   },
 })
 </script>

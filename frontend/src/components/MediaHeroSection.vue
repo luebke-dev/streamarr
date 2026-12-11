@@ -1,6 +1,7 @@
 <template>
   <div class="media-hero">
-    <q-img :src="backdropUrl" class="media-backdrop" :style="{ height: height }">
+    <div class="media-backdrop" :style="{ minHeight: height }">
+      <q-img v-if="backdropUrl" :src="backdropUrl" class="absolute-full" height="100%" no-spinner />
       <div class="absolute-full bg-gradient-overlay"></div>
 
       <!-- Back button slot (top-left) -->
@@ -18,10 +19,13 @@
         <slot name="next-navigation"></slot>
       </div>
 
-      <div class="absolute-bottom q-pa-xl">
+      <div class="hero-body">
         <div class="row items-end">
           <!-- Poster/Still Image -->
-          <div class="col-auto q-mr-xl">
+          <div
+            v-if="posterUrl && !posterUrl.startsWith('/icons/favicon')"
+            class="col-auto hero-cover"
+          >
             <q-img :src="posterUrl" class="media-poster-large" :style="posterStyle">
               <template v-slot:error>
                 <div class="absolute-full flex flex-center media-placeholder bg-grey-8">
@@ -42,7 +46,7 @@
               <slot name="pre-title"></slot>
 
               <!-- Main Title -->
-              <h1 class="text-white text-h5 q-mb-sm">{{ title }}</h1>
+              <h1 class="text-white text-h5 q-mt-none q-mb-sm">{{ title }}</h1>
 
               <!-- Original Title -->
               <div
@@ -68,7 +72,7 @@
           </div>
         </div>
       </div>
-    </q-img>
+    </div>
   </div>
 </template>
 
@@ -116,7 +120,7 @@ const props = defineProps({
    */
   height: {
     type: String,
-    default: '65vh',
+    default: 'clamp(340px, 52vh, 680px)',
   },
   /**
    * Width of the poster image
@@ -157,26 +161,28 @@ const posterStyle = computed(() => ({
 <style lang="scss" scoped>
 .media-hero {
   position: relative;
-  min-height: 50vh;
-  max-width: 1800px;
+  max-width: var(--library-width);
   margin: 0 auto;
   overflow: hidden;
 }
 
 .media-backdrop {
-  width: 100%;
-  object-fit: cover;
+  position: relative;
+  display: flex;
+  align-items: flex-end;
 }
-
+.hero-body {
+  position: relative;
+  width: 100%;
+  padding: 92px var(--library-gutter) 24px;
+}
+.hero-cover {
+  margin-right: clamp(24px, 3vw, 56px);
+}
 .bg-gradient-overlay {
   background:
-    linear-gradient(
-      to right,
-      rgba(0, 0, 0, 0.8) 0%,
-      rgba(0, 0, 0, 0.6) 50%,
-      rgba(0, 0, 0, 0.4) 100%
-    ),
-    linear-gradient(to bottom, rgba(0, 0, 0, 0.2) 0%, rgba(0, 0, 0, 0.8) 100%);
+    linear-gradient(0deg, #000, #0008 58%, transparent),
+    linear-gradient(90deg, #000d, transparent 90%);
 }
 
 .media-poster-large {
@@ -195,6 +201,11 @@ const posterStyle = computed(() => ({
 
 .media-info-hero {
   h1 {
+    font-size: clamp(1.7rem, 3vw, 3.5rem);
+    line-height: 1.12;
+    font-weight: 700;
+    text-wrap: balance;
+    overflow-wrap: anywhere;
     text-shadow: 2px 2px 4px rgba(0, 0, 0, 0.8);
   }
 }
@@ -276,43 +287,12 @@ const posterStyle = computed(() => ({
   }
 }
 
-// Responsive design
-@media (max-width: 1024px) {
-  .media-hero {
-    min-height: 50vh;
-  }
-}
-
 @media (max-width: 768px) {
-  .media-hero .absolute-bottom {
-    padding: 20px !important;
+  .hero-cover {
+    display: none;
   }
-
-  .media-poster-large {
-    width: 120px !important;
-    height: 180px !important;
-  }
-
-  .media-info-hero h1 {
-    font-size: 2rem !important;
-  }
-}
-
-@media (max-width: 480px) {
-  .media-hero .row {
-    flex-direction: column;
-    align-items: center;
-    text-align: center;
-    gap: 20px;
-  }
-
-  .media-poster-large {
-    width: 100px !important;
-    height: 150px !important;
-  }
-
-  .media-info-hero h1 {
-    font-size: 1.5rem !important;
+  .hero-body {
+    padding-top: 132px;
   }
 }
 </style>

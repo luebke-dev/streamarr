@@ -1,15 +1,14 @@
 <template>
-  <!--
-    The screen while mpv plays.
-
-    It is small on purpose, but no longer because "the video is somewhere else": since
-    ADR 003 the picture is behind this page, so the panel keeps to the bottom and says only
-    what the picture cannot — the title, transcoding, resume, and the track choices.
-    film. What the user needs is a way back, the title, and the two things that are
-    otherwise invisible — whether the server is transcoding, and whether playback resumed
-    from a stored position. A black screen would leave all three unanswered.
-  -->
-  <div class="native-playback" data-test="native-playback">
+  <div
+    class="native-playback"
+    data-test="native-playback"
+    :class="{ 'controls-hidden': !controlsVisible }"
+    @mousemove="showControls"
+    @touchstart="showControls"
+    @focusin="showControls"
+    @focusout="showControls"
+    @click="showControls"
+  >
     <div class="native-playback__inner">
       <h2 class="native-playback__title">{{ title }}</h2>
 
@@ -64,12 +63,7 @@
       </div>
 
       <div class="native-playback__actions">
-        <q-btn
-          color="primary"
-          :label="$t('common.close')"
-          no-caps
-          @click="$emit('close')"
-        />
+        <q-btn color="primary" :label="$t('common.close')" no-caps @click="$emit('close')" />
         <q-btn
           v-if="isResuming"
           outline
@@ -89,28 +83,46 @@
         choose, rather than hidden: a user looking for the control should find it
         and see that there is only one option.
       -->
-      <div v-if="tracks" class="native-playback__tracks" data-test="native-tracks">
+      <div
+        v-if="tracks"
+        class="native-playback__tracks"
+        @focusin="selectingTrack = true"
+        @focusout="selectingTrack = false"
+        data-test="native-tracks"
+      >
         <div class="native-playback__track">
           <label for="native-audio-track">{{ $t('playPage.nativePlayback.audioTrack') }}</label>
           <select
             id="native-audio-track"
             :value="tracks.selectedAudio ?? ''"
             data-test="native-audio-select"
-            @change="$emit('select-audio', $event.target.value === '' ? null : Number($event.target.value))"
+            @change="
+              $emit('select-audio', $event.target.value === '' ? null : Number($event.target.value))
+            "
           >
             <option v-for="track in tracks.audio" :key="track.id" :value="track.id">
-              {{ track.label }}<template v-if="track.external"> · {{ $t('playPage.nativePlayback.external') }}</template>
+              {{ track.label
+              }}<template v-if="track.external">
+                · {{ $t('playPage.nativePlayback.external') }}</template
+              >
             </option>
           </select>
         </div>
 
         <div class="native-playback__track">
-          <label for="native-subtitle-track">{{ $t('playPage.nativePlayback.subtitleTrack') }}</label>
+          <label for="native-subtitle-track">{{
+            $t('playPage.nativePlayback.subtitleTrack')
+          }}</label>
           <select
             id="native-subtitle-track"
             :value="tracks.selectedSubtitle ?? ''"
             data-test="native-subtitle-select"
-            @change="$emit('select-subtitle', $event.target.value === '' ? null : Number($event.target.value))"
+            @change="
+              $emit(
+                'select-subtitle',
+                $event.target.value === '' ? null : Number($event.target.value),
+              )
+            "
           >
             <!--
               An explicit "off" entry. mpv spells it `no`, and passing `auto`
@@ -119,7 +131,10 @@
             -->
             <option value="">{{ $t('playPage.nativePlayback.subtitlesOff') }}</option>
             <option v-for="track in tracks.subtitles" :key="track.id" :value="track.id">
-              {{ track.label }}<template v-if="track.external"> · {{ $t('playPage.nativePlayback.external') }}</template>
+              {{ track.label
+              }}<template v-if="track.external">
+                · {{ $t('playPage.nativePlayback.external') }}</template
+              >
             </option>
           </select>
         </div>
@@ -129,6 +144,9 @@
 </template>
 
 <script setup>
+import { computed, onMounted, ref } from 'vue'
+import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
+
 /**
  * What the player has to say, as structured facts.
  *
@@ -138,7 +156,7 @@
  * variant carries a `kind`, which is its translation key, plus whatever data the message
  * needs.
  */
-defineProps({
+const props = defineProps({
   title: { type: String, default: '' },
   notices: { type: Array, default: () => [] },
   isResuming: { type: Boolean, default: false },
@@ -153,6 +171,13 @@ defineProps({
    */
   tracks: { type: Object, default: null },
 })
+
+const selectingTrack = ref(false)
+const { controlsVisible, showControls } = useControlsAutoHide({
+  isPlayingRef: computed(() => !props.isPaused),
+  isDraggingRef: selectingTrack,
+})
+onMounted(showControls)
 
 defineEmits([
   'close',
@@ -175,78 +200,80 @@ function noticeParams(notice) {
   const seconds = total % 60
   const pad = (value) => String(value).padStart(2, '0')
   return {
-    position: hours > 0
-      ? `${hours}:${pad(minutes)}:${pad(seconds)}`
-      : `${minutes}:${pad(seconds)}`,
+    position: hours > 0 ? `${hours}:${pad(minutes)}:${pad(seconds)}` : `${minutes}:${pad(seconds)}`,
   }
 }
 </script>
 
 <style scoped>
-.native-playback__tracks {
+.native-playback {
+  position: fixed;
+  inset: 0;
   display: flex;
-  gap: 1rem;
+  align-items: flex-end;
+  color: white;
+}
+.native-playback__inner {
+  width: 100%;
+  max-height: 100%;
+  overflow: auto;
+  display: flex;
+  gap: 12px 24px;
+  align-items: center;
   flex-wrap: wrap;
-  justify-content: center;
-  margin-top: 1.25rem;
+  padding: 64px var(--library-gutter) 24px;
+  background: linear-gradient(transparent, #000d 50%);
+  transition: opacity 0.2s;
+}
+.controls-hidden {
+  cursor: none;
+}
+.controls-hidden .native-playback__inner {
+  opacity: 0;
+  pointer-events: none;
+}
+.native-playback__title {
+  flex: 1 1 240px;
+  font-size: 1.25rem;
+  font-weight: 600;
+  line-height: 1.3;
+  margin: 0;
+}
+.native-playback__hint,
+.native-playback__notice {
+  order: -1;
+  width: 100%;
+  margin: 0;
+  color: #ddd;
+  font-size: 0.95rem;
+  text-shadow: 0 1px 5px black;
+}
+.native-playback__tracks,
+.native-playback__transport,
+.native-playback__actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.native-playback__transport :deep(.q-btn) {
+  min-width: 44px;
+  min-height: 44px;
+  border-radius: 50%;
+}
+.native-playback__tracks {
+  order: 1;
 }
 .native-playback__track {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  min-width: 12rem;
-  text-align: left;
-}
-.native-playback__track label {
-  font-size: 0.8rem;
-  opacity: 0.75;
+  display: grid;
+  gap: 4px;
 }
 .native-playback__track select {
-  padding: 0.35rem 0.5rem;
-  border-radius: 4px;
-  border: 1px solid currentColor;
-  background: transparent;
-  color: inherit;
-}
-.native-playback {
-  display: flex;
-  /* Bottom, not centre: since ADR 003 the video is behind this page, so a centred
-     block of text would sit exactly where the picture is. */
-  align-items: flex-end;
-  justify-content: center;
-  min-height: 60vh;
-  padding: 2rem;
-}
-
-.native-playback__inner {
-  max-width: 32rem;
-  text-align: center;
-}
-
-.native-playback__title {
-  margin-bottom: 1rem;
-}
-
-.native-playback__notice {
-  opacity: 0.9;
-}
-
-.native-playback__hint {
-  opacity: 0.7;
-  font-size: 0.9rem;
-}
-
-.native-playback__transport {
-    display: flex;
-    gap: 0.5rem;
-    justify-content: center;
-    margin-top: 1.25rem;
-  }
-
-  .native-playback__actions {
-  display: flex;
-  gap: 0.75rem;
-  justify-content: center;
-  margin-top: 1.5rem;
+  max-width: min(80vw, 260px);
+  padding: 8px;
+  border-radius: 6px;
+  border: 1px solid #fff4;
+  background: #171717;
+  color: white;
 }
 </style>

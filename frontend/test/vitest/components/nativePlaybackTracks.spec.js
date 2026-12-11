@@ -152,3 +152,23 @@ describe('the transport controls', () => {
     expect(wrapper.emitted('toggle-fullscreen')).toHaveLength(1)
   })
 })
+
+describe('native playback controls', () => {
+  it('hides during playback, wakes up for the remote and stays visible while paused', async () => {
+    vi.useFakeTimers()
+    const wrapper = await mountView()
+    try {
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(wrapper.classes()).toContain('controls-hidden')
+      document.dispatchEvent(new CustomEvent('streamarr-tv', { detail: 'forward' }))
+      await wrapper.vm.$nextTick()
+      expect(wrapper.classes()).not.toContain('controls-hidden')
+      await wrapper.setProps({ isPaused: true })
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(wrapper.classes()).not.toContain('controls-hidden')
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+})

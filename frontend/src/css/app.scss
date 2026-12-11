@@ -51,3 +51,32 @@ body.tv-mode {
     font-size: 1.1rem;
   }
 }
+
+@media (min-width: 960px) {
+  body.tv-mode {
+    .library-nav a,
+    .section-title,
+    .continue-watching-card .text-subtitle2 {
+      font-size: clamp(1.15rem, 1.35vw, 1.75rem);
+    }
+    .section-title {
+      font-size: clamp(1.5rem, 2vw, 2.2rem);
+    }
+    .media-item {
+      width: clamp(200px, 16vw, 300px);
+    }
+    .continue-watching-item {
+      flex-basis: clamp(260px, 26vw, 460px);
+    }
+    .search-results-page .results-grid {
+      grid-template-columns: repeat(auto-fill, minmax(clamp(190px, 15vw, 280px), 1fr));
+    }
+    .media-actions .q-btn,
+    .carousel-actions .q-btn,
+    .custom-controls-overlay .controls-row .q-btn,
+    .native-playback__transport .q-btn {
+      min-height: 50px;
+      min-width: 50px;
+    }
+  }
+}

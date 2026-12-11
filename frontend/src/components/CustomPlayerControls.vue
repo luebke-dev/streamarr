@@ -3,6 +3,7 @@
     class="custom-controls-overlay"
     :class="{ 'controls-visible': controlsVisible, 'controls-hidden': !controlsVisible }"
     @mousemove="showControls"
+    @focusin="showControls"
     @mouseleave="scheduleHideControls"
     @touchstart="showControls"
     @click="handleOverlayClick"
@@ -53,7 +54,11 @@
             class="progress-preview"
             :style="{ left: hoverPercent + '%' }"
           >
-            <div v-if="hoverThumbnail" class="progress-preview__thumb" :style="hoverThumbnail"></div>
+            <div
+              v-if="hoverThumbnail"
+              class="progress-preview__thumb"
+              :style="hoverThumbnail"
+            ></div>
             <span class="progress-preview__time">{{ formatTime(hoverTime) }}</span>
           </div>
         </div>
@@ -69,7 +74,7 @@
       <div class="controls-row">
         <!-- Left: Play/Pause, Skip buttons -->
         <div class="controls-left">
-          <q-btn flat round dense color="white" @click="togglePlayPause">
+          <q-btn flat round dense color="white" data-tv-default @click="togglePlayPause">
             <q-icon :name="isPlaying ? 'mdi-pause' : 'mdi-play'" :size="iconSizeLg" />
           </q-btn>
           <!-- Previous Episode (for shows) -->
@@ -277,7 +282,6 @@ const { locale } = useI18n()
 const authStore = useAuthStore()
 
 // Player tuning constants
-const CONTROLS_HIDE_DELAY_MS = 3000
 const CENTER_ICON_FLASH_MS = 300
 const SKIP_SECONDS = 10
 const VOLUME_WHEEL_STEP = 0.05
@@ -366,10 +370,8 @@ const showInfoDialog = ref(false)
 const progressBar = ref(null)
 
 // Auto-hide controls after inactivity (only while playing and not dragging)
-const isPlayingRef = computed(() => isPlaying.value)
 const { controlsVisible, showControls, scheduleHideControls } = useControlsAutoHide({
-  delayMs: CONTROLS_HIDE_DELAY_MS,
-  isPlayingRef,
+  isPlayingRef: isPlaying,
   isDraggingRef: isDragging,
 })
 
@@ -684,9 +686,9 @@ watch(
   bottom: 0;
   left: 0;
   right: 0;
-  padding: 0 20px 20px;
+  padding: 64px var(--library-gutter) 24px;
   box-sizing: border-box;
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.7) 0%, transparent 100%);
+  background: linear-gradient(transparent, #000d 65%);
   transition: opacity 0.3s ease;
 }
 

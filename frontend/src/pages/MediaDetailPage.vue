@@ -1125,11 +1125,13 @@ export default {
 }
 
 .media-content {
-  max-width: 1400px;
+  max-width: var(--library-width);
+  padding-inline: var(--library-gutter);
   margin: 0 auto;
 }
 
 .media-description {
+  max-width: 84ch;
   .line-height-lg {
     line-height: 1.8;
   }
@@ -1143,13 +1145,6 @@ export default {
 
   &:last-child {
     margin-bottom: 0;
-  }
-}
-
-@media (max-width: 1024px) {
-  .media-content {
-    padding-left: 20px !important;
-    padding-right: 20px !important;
   }
 }
 </style>

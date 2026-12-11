@@ -5,7 +5,7 @@
     </div>
     <div class="login-wrapper q-pa-md">
       <div class="text-center q-mb-xl">
-        <q-icon name="mdi-television-play" size="4rem" color="primary" />
+        <img src="/icons/streamarr.svg" width="72" height="72" alt="Streamarr" />
         <h4 class="q-mt-md q-mb-none text-white">{{ $t('auth.loginTitle') }}</h4>
         <p class="text-grey-5">{{ $t('auth.loginSubtitle') }}</p>
       </div>

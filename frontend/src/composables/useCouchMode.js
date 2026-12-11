@@ -84,7 +84,9 @@ function discover() {
           elements
             .get(item.id)
             .matches?.('[data-tv-default], .hero-btn-primary, [data-test="native-toggle-pause"]'),
-        ) || valid.find((item) => elements.get(item.id).closest?.('.q-page-container'))
+        ) ||
+        valid.find((item) => elements.get(item.id).matches?.('[data-couch-item]')) ||
+        valid.find((item) => elements.get(item.id).closest?.('.q-page-container'))
       const target = desired || preferred || valid[0]
       waitingForContent = !preferred && scope === document && !desired
       if (target && elements.get(target.id) === current && !desired) return items

@@ -6,7 +6,8 @@ export function useMediaSection() {
   }
 
   function getItemSubtitle(item) {
-    return formatYear(item.release_date || item.first_air_date)
+    const date = item.release_date || item.first_air_date
+    return date ? formatYear(date) : ''
   }
 
   return { getItemType, getPosterUrl, getItemSubtitle }

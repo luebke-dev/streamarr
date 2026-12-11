@@ -4,7 +4,7 @@
       :items="items"
       :loading="loading"
       :item-type="itemType"
-      :trending-label="$t('common.trendingNow', 'Trending Now')"
+      :trending-label="itemType === 'game' ? $t('games') : $t('common.trendingNow')"
       :primary-button-label="$t('common.watch')"
       :primary-button-label-fn="getPlayButtonLabel"
       :subtitle-fn="getResumeSubtitle"
@@ -22,6 +22,8 @@ import { ref, onMounted, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiGet, cachedApiPost } from 'src/composables/useApiResponseCache'
 import { getShowResume } from 'src/services/mediaComponentsService'
+import { buildSearchPayload } from 'src/composables/useSectionData'
+import { getItemType } from 'src/composables/useMediaFormatters'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import HeroCarousel from 'src/components/HeroCarousel.vue'
 import { logger } from 'src/utils/logger'
@@ -61,18 +63,9 @@ const emptyIcon = computed(() => {
   return 'mdi-movie'
 })
 
-function getItemTypeSingular(item) {
-  if (!item) return 'movie'
-  const type = (item.media_type || item.type || '').toUpperCase()
-  if (type === 'MOVIES' || type === 'MOVIE') return 'movie'
-  if (type === 'SHOWS' || type === 'SHOW') return 'show'
-  if (type === 'GAMES' || type === 'GAME') return 'game'
-  return 'movie'
-}
-
 function getPlayButtonLabel(item) {
   if (!item) return t('common.play')
-  const type = getItemTypeSingular(item)
+  const type = getItemType(item)
   if (type === 'game') return t('common.playGame')
   if (type === 'book') return t('common.read')
   if (type === 'music') return t('common.listen')
@@ -85,7 +78,7 @@ function getPlayButtonLabel(item) {
 
 function getResumeSubtitle(item) {
   if (!item) return null
-  const type = getItemTypeSingular(item)
+  const type = getItemType(item)
   if (type === 'show' && showResumeInfo.value[item.guid]) {
     const info = showResumeInfo.value[item.guid]
     return `S${String(info.season).padStart(2, '0')}E${String(info.episode).padStart(2, '0')}`
@@ -100,7 +93,7 @@ function getPosterUrl(item) {
 }
 
 async function fetchShowResumeInfo() {
-  const shows = items.value.filter((item) => getItemTypeSingular(item) === 'show')
+  const shows = items.value.filter((item) => getItemType(item) === 'show')
   for (const show of shows) {
     if (showResumeInfo.value[show.guid]) continue
     try {
@@ -151,31 +144,18 @@ async function resolveListByUpdateSource(updateSource) {
   }
 }
 
+// Both the rendered layout and the editor's search return local hits with id.
+function carouselItems(rows) {
+  return (rows || [])
+    .filter((item) => item.backdrop_path || getPosterUrl(item))
+    .map((item) => (item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item))
+}
+
 async function loadFromDynamicSearch(filters) {
-  const searchPayload = {
-    per_page: 20,
-    page: 1,
-    search_type: filters.media_type ? filters.media_type.toLowerCase() : 'all',
-  }
-
-  if (filters.query) searchPayload.query = filters.query
-  if (filters.media_type) searchPayload.media_type = filters.media_type
-  if (filters.genre_id) searchPayload.genre_id = filters.genre_id
-  if (filters.genres && filters.genres.length) searchPayload.genres = filters.genres
-  if (filters.year_from) searchPayload.year_from = filters.year_from
-  if (filters.year_to) searchPayload.year_to = filters.year_to
-  if (filters.sort_by) searchPayload.sort_by = filters.sort_by
-  if (filters.sort_order) searchPayload.sort_order = filters.sort_order
-  if (filters.availability) searchPayload.availability = filters.availability
-  if (filters.has_poster !== undefined && filters.has_poster !== null)
-    searchPayload.has_poster = filters.has_poster
-  if (filters.has_description !== undefined && filters.has_description !== null)
-    searchPayload.has_description = filters.has_description
-
-  if (!searchPayload.media_type && props.mediaType) {
-    searchPayload.media_type = props.mediaType
-    searchPayload.search_type = props.mediaType.toLowerCase()
-  }
+  const searchPayload = buildSearchPayload(filters, {
+    mediaType: props.mediaType,
+    perPage: props.section.config?.max_items || 20,
+  })
 
   const response = await cachedApiPost(
     '/api/search/',
@@ -183,7 +163,7 @@ async function loadFromDynamicSearch(filters) {
     {},
     { ttlMs: 2 * 60_000, staleTtlMs: 30 * 60_000 },
   )
-  return (response.data.hits || []).filter((item) => getPosterUrl(item))
+  return carouselItems(response.data.hits)
 }
 
 async function loadFromTrending() {
@@ -241,7 +221,7 @@ async function loadFromTrending() {
 
 async function loadItems() {
   if (hasRenderedItems.value) {
-    items.value = (props.section.rendered_items || []).filter((item) => getPosterUrl(item))
+    items.value = carouselItems(props.section.rendered_items)
     loading.value = false
     fetchShowResumeInfo()
     return

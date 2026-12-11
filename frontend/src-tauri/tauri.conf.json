@@ -48,6 +48,7 @@
     "shortDescription": "A streaming media center.",
     "longDescription": "A streaming media center.",
     "icon": [
+      "../public/icons/favicon-512x512.png",
       "../public/icons/favicon-32x32.png",
       "../public/icons/favicon-128x128.png",
       "../public/icons/favicon-96x96.png",
