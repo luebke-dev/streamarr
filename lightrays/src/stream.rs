@@ -6,6 +6,7 @@
 //! All Python/PyO3 code has been removed — callbacks go through
 //! `tokio::sync::mpsc` channels instead of Python callables.
 
+use crate::encoder::VideoPreference;
 use crate::input;
 
 use glib::prelude::*;
@@ -21,7 +22,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
-use crate::encoder::{build_encoder_pipeline, select_encoder, H264_MAX_WIDTH};
+use crate::encoder::{build_encoder_pipeline, H264_MAX_WIDTH};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Signaling messages (sent from GStreamer threads → async WS handler)
@@ -155,6 +156,10 @@ pub(crate) struct SessionInner {
     /// `None` until `configure_gamepad` enables it, which only happens for a
     /// retro container. Sessions without it drop gamepad messages and never
     /// open a UDP socket.
+    video_preference: VideoPreference,
+    packet_size: u32,
+    audio_channels: u32,
+    virtual_pad: Vec<crate::virtual_pad::Pad>,
     pub(crate) gamepad: Option<crate::gamepad::RemoteGamepad>,
     /// Analog deadzone from the player's gaming preferences, applied to
     /// every incoming axis value before it is sent to the container.
@@ -176,7 +181,8 @@ impl SessionInner {
     /// Record an input event and return whether it is within the per-session
     /// rate budget. Runs under the `inner` lock held by the caller.
     pub(crate) fn note_and_allow_input(&mut self) -> bool {
-        self.input_activity.store(unix_secs_now(), Ordering::Relaxed);
+        self.input_activity
+            .store(unix_secs_now(), Ordering::Relaxed);
         let now = Instant::now();
         let elapsed = now.duration_since(self.input_last_refill).as_secs_f64();
         self.input_last_refill = now;
@@ -211,7 +217,12 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
     let is_gamepad = serde_json::from_str::<serde_json::Value>(json_str)
         .ok()
         .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
-        .is_some_and(|t| t == "gamepadbutton" || t == "gamepadaxis");
+        .is_some_and(|t| {
+            matches!(
+                t.as_str(),
+                "gamepadbutton" | "gamepadaxis" | "gamepadtrigger"
+            )
+        });
 
     let mut inner = inner_arc.lock();
     if !inner.note_and_allow_input() {
@@ -221,7 +232,24 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
     if is_gamepad {
         let deadzone = inner.gamepad_deadzone;
         if let Ok(data) = serde_json::from_str::<serde_json::Value>(json_str) {
+            let player = data.get("player").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
+            if data["type"] == "gamepadtrigger" {
+                if let (Some(pad), Some(index @ 0..=1), Some(value @ 0..=255)) = (
+                    inner.virtual_pad.get_mut(player),
+                    data["index"].as_u64(),
+                    data["value"].as_u64(),
+                ) {
+                    pad.trigger(index == 1, value as u8);
+                }
+                return;
+            }
             if let Some(event) = input::parse_gamepad_event(&data, deadzone) {
+                if let Some(pad) = inner.virtual_pad.get_mut(player) {
+                    pad.apply(event);
+                }
+                if player != 0 {
+                    return;
+                }
                 if let Some(gp) = inner.gamepad.as_mut() {
                     gp.apply(event);
                 }
@@ -291,6 +319,10 @@ impl StreamSession {
                 input_rate,
                 input_last_refill: Instant::now(),
                 input_activity: Arc::new(AtomicI64::new(unix_secs_now())),
+                video_preference: VideoPreference::H264,
+                packet_size: 1200,
+                audio_channels: 2,
+                virtual_pad: Vec::new(),
                 gamepad: None,
                 gamepad_deadzone: DEFAULT_GAMEPAD_DEADZONE,
             })),
@@ -372,9 +404,15 @@ impl StreamSession {
         inner.webrtc_stun_server = stun_server.to_string();
         inner.webrtc_turn_server = turn_server.to_string();
 
-        let (encoder_name, is_h265) = select_encoder(inner.width);
-        let encoder_fragment =
-            build_encoder_pipeline(&encoder_name, bitrate_kbps, inner.fps, is_h265);
+        let (encoder_name, is_h265) = inner.video_preference.select(inner.width);
+        let av1 = encoder_name == "nvav1enc";
+        let full =
+            inner.video_preference == VideoPreference::Hevc444 && encoder_name == "nvh265enc";
+        let encoder_fragment = if av1 || full {
+            crate::encoder::nv_pipeline(&encoder_name, bitrate_kbps, inner.fps, full)
+        } else {
+            build_encoder_pipeline(&encoder_name, bitrate_kbps, inner.fps, is_h265)
+        };
 
         // Pin the encoder's input resolution with a videoscale + caps filter.
         // The wayland compositor's caps don't switch instantly during a
@@ -385,7 +423,7 @@ impl StreamSession {
         // the pipeline-rebuild was supposed to avoid). With a fixed downstream
         // caps, videoscale absorbs the transient mismatch and the encoder
         // only ever sees one resolution.
-        let (out_w, out_h) = if inner.width > H264_MAX_WIDTH {
+        let (out_w, out_h) = if !av1 && !is_h265 && inner.width > H264_MAX_WIDTH {
             let scale = H264_MAX_WIDTH as f64 / inner.width as f64;
             let scaled_h = ((inner.height as f64 * scale) as u32) & !1; // even number
             log::info!(
@@ -401,8 +439,13 @@ impl StreamSession {
         };
         let scale_fragment = format!("videoscale ! video/x-raw,width={out_w},height={out_h} ! ");
 
-        // H.264 vs H.265 parse + RTP payloader
-        let (parse_pay, rtp_caps) = if is_h265 {
+        // Match RTP encoding-name to the selected bitstream.
+        let (parse_pay, rtp_caps) = if av1 {
+            (
+                "av1parse ! rtpav1pay pt=96".to_string(),
+                "application/x-rtp,media=video,encoding-name=AV1,payload=96".to_string(),
+            )
+        } else if is_h265 {
             (
                 "h265parse config-interval=-1 ! rtph265pay aggregate-mode=zero-latency config-interval=-1 pt=96".to_string(),
                 "application/x-rtp,media=video,encoding-name=H265,payload=96".to_string(),
@@ -426,6 +469,11 @@ impl StreamSession {
             "audiotestsrc wave=ticks is-live=true".to_string()
         };
 
+        let mtu = inner.packet_size;
+        let channels = inner.audio_channels;
+        let opus = if channels == 2 { "OPUS" } else { "MULTIOPUS" };
+        let audio_bitrate = channels * 64000;
+        let parse_pay = format!("{parse_pay} mtu={mtu}");
         let pipeline_str = format!(
             "appsrc name=wolf_wl_src is-live=true do-timestamp=true \
                format=time max-buffers=4 block=true \
@@ -437,11 +485,11 @@ impl StreamSession {
              {audio_source} \
              ! queue max-size-buffers=10 leaky=downstream \
              ! audioconvert ! audioresample \
-             ! audio/x-raw,rate=48000,channels=2,format=S16LE \
-             ! opusenc bitrate=128000 frame-size=10 \
+             ! audio/x-raw,rate=48000,channels={channels},format=S16LE \
+             ! opusenc bitrate={audio_bitrate} frame-size=10 \
              ! rtpopuspay pt=97 \
              ! queue max-size-buffers=10 leaky=downstream \
-             ! application/x-rtp,media=audio,encoding-name=OPUS,payload=97 \
+             ! application/x-rtp,media=audio,encoding-name={opus},payload=97 \
              ! webrtc."
         );
 
@@ -456,6 +504,18 @@ impl StreamSession {
             .by_name("webrtc")
             .ok_or_else(|| anyhow::anyhow!("webrtcbin not found in pipeline"))?;
 
+        // Video is linked first by parse_launch. Offer retransmissions before
+        // negotiation so the receiver can request missing RTP packets.
+        if let Some(video) = webrtcbin.static_pad("sink_0") {
+            if let Some(t) =
+                video.property::<Option<gst_webrtc::WebRTCRTPTransceiver>>("transceiver")
+            {
+                if t.find_property("do-nack").is_some() {
+                    t.set_property("do-nack", true);
+                }
+            }
+        }
+
         // Configure ICE servers
         crate::webrtc::configure_ice(
             &webrtcbin,
@@ -468,7 +528,8 @@ impl StreamSession {
 
         // Pad probes to measure framerate at various pipeline stages
         let encoder = pipeline
-            .by_name("vaapiencodeh264-0")
+            .by_name("streamarr_nvenc")
+            .or_else(|| pipeline.by_name("vaapiencodeh264-0"))
             .or_else(|| pipeline.by_name("vaapiencodeh265-0"))
             .or_else(|| pipeline.by_name("vah264lpenc0"))
             .or_else(|| pipeline.by_name("vah265lpenc0"));
@@ -614,7 +675,13 @@ impl StreamSession {
             .emit_by_name::<()>("set-remote-description", &[&answer, &promise]);
         promise.interrupt();
 
-        log::info!("Remote SDP answer set");
+        log::info!(
+            "Remote SDP answer set, RTX: {}, NACK: {}",
+            sdp_text.to_ascii_lowercase().contains(" rtx/90000"),
+            sdp_text
+                .lines()
+                .any(|l| l.starts_with("a=rtcp-fb:") && l.ends_with(" nack"))
+        );
         Ok(())
     }
 
@@ -642,6 +709,29 @@ impl StreamSession {
     /// recorded so the idle reaper sees data-channel/WS input (R-H1).
     pub fn send_input(&self, json_str: &str) {
         handle_input_message(&self.inner, json_str);
+    }
+
+    pub fn configure_media(&self, packet_size: u32, channels: u32) {
+        let mut inner = self.inner.lock();
+        inner.packet_size = packet_size;
+        inner.audio_channels = channels;
+    }
+    pub fn set_video_preference(&self, preference: VideoPreference) {
+        self.inner.lock().video_preference = preference;
+    }
+
+    pub fn feedback(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .virtual_pad
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(i, p)| p.feedback(i))
+            .collect()
+    }
+
+    pub fn set_pad(&self, pad: crate::virtual_pad::Pad) {
+        self.inner.lock().virtual_pad.push(pad);
     }
 
     /// Enable browser-gamepad input for this session.
@@ -676,6 +766,9 @@ impl StreamSession {
     /// holding a direction. Safe to call on a session without a gamepad.
     pub fn release_gamepad(&self) {
         let mut inner = self.inner.lock();
+        for pad in &mut inner.virtual_pad {
+            pad.release();
+        }
         if let Some(gp) = inner.gamepad.as_mut() {
             gp.release_all();
         }
@@ -944,6 +1037,7 @@ impl StreamSession {
 
         let mut inner = self.inner.lock();
 
+        inner.virtual_pad.clear();
         // Stop the compositor bus-watch thread before tearing the pipeline
         // down so it doesn't misread the shutdown EOS as a fatal error.
         inner.compositor_watch_stop.store(true, Ordering::SeqCst);

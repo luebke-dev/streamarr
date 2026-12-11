@@ -1628,6 +1628,7 @@ export default {
     gameStreaming: 'Spiel wird gestreamt',
     // Nativer Spielestream (Desktop-App): das Bild zeichnet die Shell.
     nativeGame: {
+      shortcuts: 'F11 Vollbild · Strg+Alt+Umschalt+Z Maus freigeben · M Mausmodus · S Statistik · Strg+Alt+Umschalt+Q Spiel beenden',
       phase: {
         launching: 'Spiel wird gestartet…',
         connecting: 'Verbindung zum Stream…',

@@ -1,15 +1,40 @@
 # Lightrays
 
-WebRTC desktop streaming server written in Rust. Streams a virtual Wayland compositor to browsers using GStreamer and WebRTC, with hardware-accelerated encoding (VA-API). Application containers (XFCE, Firefox, Steam, etc.) are managed via the Docker API using [Games on Whales](https://games-on-whales.github.io/) images.
+WebRTC desktop streaming server written in Rust. Streams a virtual Wayland compositor to browsers using GStreamer and WebRTC, with hardware-accelerated encoding (VA-API or NVENC). Application containers (XFCE, Firefox, Steam, etc.) are managed via the Docker API using [Games on Whales](https://games-on-whales.github.io/) images.
 
 ## Features
 
-- **WebRTC streaming** with H.264/H.265 hardware encoding (VA-API)
+- **WebRTC streaming** with H.264, HEVC and optional AV1 encoding
 - **Virtual Wayland compositor** (Smithay-based `gst-wayland-display`)
 - **Docker container management** via bollard (no Docker CLI needed)
 - **Keyboard, mouse & pointer lock** input forwarding over WebRTC data channels
 - **PulseAudio** per-session audio sinks
 - **Ultra-wide support** — automatic H.265 fallback for resolutions wider than 4096px
+
+## Native desktop streaming
+
+Build the Streamarr desktop client with the `gamestream` feature, SDL2 development
+files and GStreamer 1.22 or later. The Cloud Gaming section in user settings
+stores per-device video, audio, input and network preferences. Changes apply
+to the next launch. Run `game-live-check` with `GAME_CODEC` set to `auto`,
+`h264`, `hevc`, `av1` or `hevc444` to exercise a disposable session.
+
+- Auto prefers HEVC above 4096 pixels when available. H.264 scales to fit.
+  Preserve the `X-Streamarr-HEVC` header across the WebSocket proxy.
+- AV1 requires `nvav1enc`, `av1parse` and `rtpav1pay` on the server.
+  Install the GStreamer Rust RTP plugin on both systems. Check the client with
+  `gst-inspect-1.0 rtpav1depay` and verify that an AV1 decoder is available.
+  Linux packages may place `gst/libgstrsrtp.so` beside the desktop executable.
+- HEVC 4:4:4 uses NVIDIA Main 4:4:4 encoding and software decoding with
+  `avdec_h265`. It doubles the automatic bitrate within the 150 Mbit/s limit.
+  This mode can be CPU-bound on ultrawide displays. Video output is SDR.
+- With `LIGHTRAYS_VIRTUAL_PAD=1`, Lightrays needs access to uinput, the input
+  device nodes and their udev metadata. Each PC session can request one to
+  four Xbox-compatible pads. Only its virtual devices go to the game container.
+- `LIGHTRAYS_LOCAL_APPS` points to an optional, operator-managed read-only
+  JSON object keyed by media ID. Each entry supplies `owner`, `image`,
+  `home`, `binds` and a profile lock `group`. Treat this file as privileged
+  host configuration and keep private manifests out of source control.
 
 ## Quick Start
 

@@ -26,6 +26,7 @@
  * The same reasoning as `useNativePlayback`: one path, no disguise.
  */
 
+import { readPreferences, streamSize, videoRate } from 'src/utils/gamePreferences'
 import { ref, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
@@ -73,9 +74,7 @@ export function reduceGameOutcome(state, outcome) {
       next.errorStatus = outcome.status ?? null
       // The shell's own message, not a paraphrase: it knows whether the server
       // refused, the transport failed or the profile is missing.
-      next.error = outcome.advice
-        ? `${outcome.problem} ${outcome.advice}`
-        : outcome.problem
+      next.error = outcome.advice ? `${outcome.problem} ${outcome.advice}` : outcome.problem
       break
     case 'notInBuild':
       next.running = false
@@ -83,8 +82,8 @@ export function reduceGameOutcome(state, outcome) {
       // `gamestream` feature is a legitimate configuration, and a user told
       // "failed" would go looking for a bug that is not there.
       next.error =
-        'Dieser Build enthält kein Spiel-Streaming. Installiere die Paketversion, '
-        + 'oder baue mit dem Feature `gamestream`.'
+        'Dieser Build enthält kein Spiel-Streaming. Installiere die Paketversion, ' +
+        'oder baue mit dem Feature `gamestream`.'
       break
     default:
       next.running = false
@@ -137,11 +136,11 @@ export function useNativeGameStream({ onEnded } = {}) {
   function desiredSize() {
     if (typeof window === 'undefined') return { width: 1280, height: 720 }
     const dpr = window.devicePixelRatio || 1
-    const even = (value) => (value % 2 === 0 ? value : value + 1)
-    return {
-      width: Math.max(64, Math.min(7680, even(Math.round(window.innerWidth * dpr)))),
-      height: Math.max(64, Math.min(4320, even(Math.round(window.innerHeight * dpr)))),
-    }
+    const w = (window.screen?.width || window.innerWidth) * dpr
+    const h = (window.screen?.height || window.innerHeight) * dpr
+    const scale = Math.min(1, 5120 / w, 2160 / h)
+    const even = (value) => Math.max(64, 2 * Math.round((value * scale) / 2))
+    return { width: even(w), height: even(h) }
   }
 
   async function start(itemGuid, platform = null) {
@@ -152,12 +151,21 @@ export function useNativeGameStream({ onEnded } = {}) {
       }
       return null
     }
-    const { width, height } = desiredSize()
+    const options = readPreferences()
+    const { width, height } = streamSize(options, desiredSize())
     try {
       // The shell does the launch *and* the pipeline; this call returns as soon
       // as the thread is running, not when the first frame arrives.
       const outcome = await invoke('game_start', {
-        request: { mediaGuid: itemGuid, width, height, platform },
+        request: {
+          mediaGuid: itemGuid,
+          width,
+          height,
+          platform,
+          fps: options.fps,
+          bitrateKbps: videoRate(options, { width, height }),
+          options,
+        },
       })
       state.value = reduceGameOutcome(state.value, outcome)
       if (state.value.running) {
@@ -194,6 +202,7 @@ export function useNativeGameStream({ onEnded } = {}) {
           // The controllers go back to the couch interface.
           couch.setSuppressed(false)
           state.value = { ...state.value, running: false }
+          void releaseServer()
           onEnded?.(phase)
         }
       } catch (error) {
@@ -220,17 +229,9 @@ export function useNativeGameStream({ onEnded } = {}) {
    * that reader (`game_pad_input`), and the couch poll is stopped; when the
    * stream ends the two swap back.
    *
-   * A pull rather than a push because the page has no handle on the device: it
-   * can only ask the shell to drain its queue. 30 ms is under two frames at
-   * 60 Hz, which is below what a player can feel, and it costs one function call.
-   *
-   * Keyboard and mouse are *not* forwarded here, and that is a real limit rather
-   * than an oversight: the picture is in a window the shell created, key events
-   * go to whichever window holds the focus, and this page cannot send events it
-   * never receives. Forwarding them needs the shell's own window to handle its
-   * input.
+   * The shell handles keyboard and mouse directly in its SDL window.
    */
-  const PAD_POLL_MS = 30
+  const PAD_POLL_MS = 12
 
   function attachInput() {
     detachInput()
@@ -238,9 +239,9 @@ export function useNativeGameStream({ onEnded } = {}) {
       try {
         // Returns how many messages reached the game, so a caller could show
         // "controller connected" only when that is true rather than assumed.
-        state.value = {
-          ...state.value,
-          inputForwarded: await invoke('game_pad_input'),
+        const count = await invoke('game_pad_input')
+        if (state.value.running && count !== state.value.inputForwarded) {
+          state.value = { ...state.value, inputForwarded: count }
         }
       } catch (error) {
         logger.debug('Gamepad-Eingabe nicht weitergeleitet:', error)
@@ -288,6 +289,18 @@ export function useNativeGameStream({ onEnded } = {}) {
     }
   }
 
+  async function releaseServer() {
+    const id = state.value.sessionId
+    if (!id) return
+    state.value = { ...state.value, sessionId: null }
+    try {
+      const { stopGameSession } = await import('src/services/lightraysService')
+      await stopGameSession(id)
+    } catch (error) {
+      logger.warn('Spielsitzung konnte nicht freigegeben werden', error)
+    }
+  }
+
   async function stop() {
     stopWatching()
     detachInput()
@@ -300,10 +313,13 @@ export function useNativeGameStream({ onEnded } = {}) {
     } catch (error) {
       logger.warn('Spielestream konnte nicht beendet werden:', error)
       return false
+    } finally {
+      await releaseServer()
     }
   }
 
   onUnmounted(() => {
+    if (state.value.running) void stop()
     stopWatching()
     detachInput()
   })

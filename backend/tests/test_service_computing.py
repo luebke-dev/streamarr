@@ -16,6 +16,15 @@ from streamarr.services.computing import ComputingService, detect_hardware_accel
 
 
 class TestDetectHardwareAcceleration:
+    def test_nvenc_on_remote_docker_host(self, monkeypatch):
+        monkeypatch.setenv("FFMPEG_HW_ENCODER", "nvenc")
+        monkeypatch.setenv("ENABLE_HARDWARE_ACCEL", "true")
+        assert detect_hardware_acceleration() == {
+            "type": "nvenc", "devices": [], "encoder_suffix": "_nvenc",
+        }
+        monkeypatch.setenv("ENABLE_HARDWARE_ACCEL", "false")
+        assert detect_hardware_acceleration()["type"] is None
+
     def test_hw_accel_disabled(self):
         """ENABLE_HARDWARE_ACCEL=false returns empty result."""
         with patch.dict(os.environ, {"ENABLE_HARDWARE_ACCEL": "false"}):
@@ -108,7 +117,8 @@ class TestStartTranscoding:
         mock_provider.start_task.assert_called_once()
 
     @pytest.mark.asyncio
-    async def test_start_transcoding_with_hw_accel(self, db_session: AsyncSession):
+    @pytest.mark.parametrize("encoder", ["qsv", "nvenc"])
+    async def test_start_transcoding_with_hw_accel(self, db_session: AsyncSession, encoder):
         """start_transcoding with hardware acceleration enabled."""
         service = ComputingService(db_session)
 
@@ -132,9 +142,9 @@ class TestStartTranscoding:
         with patch("streamarr.services.system_settings.SystemSettingsService", return_value=mock_settings_svc), \
              patch("streamarr.services.transcoding_session.get_transcoding_session_service", return_value=mock_session_svc), \
              patch("streamarr.services.computing.detect_hardware_acceleration", return_value={
-                 "type": "qsv",
-                 "devices": ["/dev/dri/renderD128"],
-                 "encoder_suffix": "_qsv",
+                 "type": encoder,
+                 "devices": [],
+                 "encoder_suffix": f"_{encoder}",
              }), \
              patch("os.path.exists", return_value=False), \
              patch("os.makedirs"), \
@@ -163,6 +173,15 @@ class TestStartTranscoding:
             )
 
         assert task_id == "task-hw-456"
+        opts = mock_provider.start_task.call_args.kwargs
+        assert f"h264_{encoder}" in opts["command"]
+        if encoder == "nvenc":
+            assert opts["gpu_limit"] == 1
+            assert not opts["devices"]
+            assert "video" in opts["env"]["NVIDIA_DRIVER_CAPABILITIES"]
+        else:
+            assert opts["devices"][0]["PathOnHost"] == "/dev/dri/renderD128"
+            assert not opts["gpu_limit"]
 
     @pytest.mark.asyncio
     async def test_start_transcoding_in_docker(self, db_session: AsyncSession):

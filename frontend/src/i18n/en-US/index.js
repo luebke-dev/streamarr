@@ -2009,6 +2009,7 @@ export default {
     gameStreaming: 'Game is streaming',
     // Native game stream (desktop app): the picture is drawn by the shell.
     nativeGame: {
+      shortcuts: 'F11 fullscreen · Ctrl+Alt+Shift+Z release mouse · M mouse mode · S statistics · Ctrl+Alt+Shift+Q end session',
       phase: {
         launching: 'Starting the game…',
         connecting: 'Connecting to the stream…',

@@ -12,7 +12,9 @@ use bollard::container::{
     StatsOptions, StopContainerOptions,
 };
 use bollard::image::CreateImageOptions;
-use bollard::models::{DeviceMapping, EndpointSettings, HostConfig};
+#[cfg(test)]
+use bollard::models::EndpointSettings;
+use bollard::models::{DeviceMapping, HostConfig};
 use bollard::Docker;
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
@@ -56,6 +58,7 @@ pub struct ContainerConfig {
 
 /// Information needed by the Docker runner to set up a container.
 pub struct ContainerSession {
+    pub pad_devices: Vec<String>,
     pub session_id: String,
     pub width: u32,
     pub height: u32,
@@ -197,7 +200,7 @@ impl DockerRunner {
                 k
             }
         };
-        let host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
+        let mut host_app_state = format!("{}/apps_state/{}/{}", host_state_dir, owner_key, app_key);
 
         let local_state_dir =
             std::env::var("LIGHTRAYS_STATE_DIR").unwrap_or_else(|_| "/etc/lightrays".to_string());
@@ -217,9 +220,19 @@ impl DockerRunner {
             let _ = tokio::fs::remove_file(&lock).await;
         }
 
+        let local = crate::local_apps::resolve(app)?;
+        if let Some(profile) = &local {
+            host_app_state.clone_from(&profile.home);
+        }
+        let extra = local.as_ref().map(|p| &p.binds).unwrap_or(&app.mounts);
         let env = build_container_env(app, session, container_xdg);
-        let binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, &app.mounts);
-        let devices = build_device_mappings(&app.devices);
+        let mut binds = build_volume_binds(&host_xdg, container_xdg, &host_app_state, extra);
+        let mut mappings = app.devices.clone();
+        if !session.pad_devices.is_empty() {
+            binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
+            mappings.extend(session.pad_devices.iter().map(|p| format!("{p}:{p}:rw")));
+        }
+        let devices = build_device_mappings(&mappings);
         let (cap_add, security_opt, device_cgroup_rules, ipc_mode) =
             parse_host_config_overrides(&app.base_create_json);
 
@@ -238,6 +251,31 @@ impl DockerRunner {
 
         // Ensure image is available
         self.ensure_image(&app.image).await?;
+
+        // Serialize the check and start for private writable profiles.
+        static START: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+        let mut labels = HashMap::new();
+        let _guard = if let Some(profile) = &local {
+            let guard = START.lock().await;
+            let key = "streamarr.private-group";
+            for running in self
+                .docker
+                .list_containers(None::<ListContainersOptions<String>>)
+                .await?
+            {
+                let busy = running.labels.as_ref().and_then(|l| l.get(key)) == Some(&profile.group);
+                let legacy = running
+                    .names
+                    .iter()
+                    .flatten()
+                    .any(|name| name.starts_with("/Wolf") && !name.starts_with("/Wolf-UI_"));
+                anyhow::ensure!(!busy && !legacy, "private application data in use");
+            }
+            labels.insert(key.to_string(), profile.group.clone());
+            Some(guard)
+        } else {
+            None
+        };
 
         // Remove stale container in the reserved lightrays namespace only.
         if let Err(e) = self
@@ -273,6 +311,7 @@ impl DockerRunner {
 
         // Create and start
         let host_config = HostConfig {
+            runtime: nvidia_enabled().then(|| "nvidia".to_string()),
             network_mode: network_name.clone(),
             binds: Some(binds),
             devices: if devices.is_empty() {
@@ -303,6 +342,7 @@ impl DockerRunner {
         };
 
         let config = Config {
+            labels: Some(labels),
             image: Some(app.image.clone()),
             env: Some(env),
             host_config: Some(host_config),
@@ -542,7 +582,11 @@ impl DockerRunner {
     /// Best-effort: a failure to list or remove is logged and swallowed so
     /// the caller (startup path or reaper) never aborts. Returns the number
     /// of orphaned containers removed.
-    pub async fn sweep_orphan_containers(&self, active: &HashSet<String>, min_age_secs: i64) -> usize {
+    pub async fn sweep_orphan_containers(
+        &self,
+        active: &HashSet<String>,
+        min_age_secs: i64,
+    ) -> usize {
         let options = ListContainersOptions::<String> {
             all: true,
             ..Default::default()
@@ -688,6 +732,10 @@ pub(crate) fn sanitize_title(title: &str) -> String {
         .collect()
 }
 
+fn nvidia_enabled() -> bool {
+    std::env::var("LIGHTRAYS_NVIDIA").as_deref() == Ok("1")
+}
+
 /// Build the container environment variables map.
 pub(crate) fn build_container_env(
     app: &ContainerConfig,
@@ -701,6 +749,10 @@ pub(crate) fn build_container_env(
         }
     }
 
+    if nvidia_enabled() {
+        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), "all".into());
+        environment.insert("NVIDIA_DRIVER_CAPABILITIES".into(), "all".into());
+    }
     environment.insert("XDG_RUNTIME_DIR".into(), container_xdg.into());
     environment.insert("PUID".into(), "1000".into());
     environment.insert("PGID".into(), "1000".into());
@@ -1001,7 +1053,10 @@ mod tests {
     #[test]
     fn picks_the_joinable_network() {
         let nets = networks(&["app_default"]);
-        assert_eq!(pick_session_network(Some(&nets)).as_deref(), Some("app_default"));
+        assert_eq!(
+            pick_session_network(Some(&nets)).as_deref(),
+            Some("app_default")
+        );
     }
 
     #[test]
@@ -1015,7 +1070,10 @@ mod tests {
     #[test]
     fn prefers_a_real_network_over_host_and_none() {
         let nets = networks(&["host", "app_default", "none"]);
-        assert_eq!(pick_session_network(Some(&nets)).as_deref(), Some("app_default"));
+        assert_eq!(
+            pick_session_network(Some(&nets)).as_deref(),
+            Some("app_default")
+        );
     }
 
     #[test]

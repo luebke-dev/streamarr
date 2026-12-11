@@ -80,9 +80,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     if let Some(runtime) = runtime.as_ref() {
         let removed = runtime.reconcile_orphans(&empty_active, 0).await;
         if removed > 0 {
-            log::warn!(
-                "Startup reconciliation removed {removed} orphaned lightrays container(s)"
-            );
+            log::warn!("Startup reconciliation removed {removed} orphaned lightrays container(s)");
         }
     }
     let orphan_sinks = pulse::reconcile_orphans(&empty_active).await;
@@ -357,7 +355,9 @@ async fn session_timeout_reaper(state: Arc<AppState>, timeout_secs: u64) {
                 .reconcile_orphans(&active, ORPHAN_SWEEP_MIN_AGE_SECS)
                 .await;
             if removed > 0 {
-                log::warn!("Reaper reconciliation removed {removed} orphaned lightrays container(s)");
+                log::warn!(
+                    "Reaper reconciliation removed {removed} orphaned lightrays container(s)"
+                );
             }
         }
     }
@@ -372,7 +372,11 @@ async fn handle_launch(
     headers: HeaderMap,
     Json(req): Json<LaunchRequest>,
 ) -> impl IntoResponse {
-    let principal = match auth::verify_bearer(&headers, &state.config.jwt_secret, &state.config.jwt_audience) {
+    let principal = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
         Ok(principal) => principal,
         Err(e) => return e.into_response(),
     };
@@ -391,10 +395,8 @@ async fn handle_launch(
     // holding only a session's `lightrays:ws` ticket) gets a 403.
     if let Some(image) = launch.docker_image.as_deref() {
         if !principal.has_scope("lightrays:admin") && !principal.has_scope("lightrays:image") {
-            return forbidden(
-                "docker_image requires the lightrays:image or lightrays:admin scope",
-            )
-            .into_response();
+            return forbidden("docker_image requires the lightrays:image or lightrays:admin scope")
+                .into_response();
         }
         if let Err(e) =
             crate::launch::validate_image_registry(image, &state.config.allowed_registries)
@@ -417,11 +419,11 @@ async fn handle_launch(
             .into_response();
     }
 
-    let container_config =
-        match build_container_config(&state.config, &launch, &principal.subject) {
-            Ok(config) => config,
-            Err(e) => return e.into_response(),
-        };
+    let container_config = match build_container_config(&state.config, &launch, &principal.subject)
+    {
+        Ok(config) => config,
+        Err(e) => return e.into_response(),
+    };
 
     // Stop existing sessions conflicting with this launch. When the caller
     // supplies `app_id`, match on that (keeps per-user sessions isolated
@@ -525,6 +527,7 @@ async fn handle_launch(
     let mut audio_sink = None;
     let mut pulse_module_id = None;
 
+    stream.configure_media(launch.packet_size, launch.audio_channels);
     // Start compositor if needed
     if launch.start_compositor {
         let stream_clone = stream.clone();
@@ -570,7 +573,7 @@ async fn handle_launch(
         let timer = metrics::LAUNCH_STAGE_DURATION_SECONDS
             .with_label_values(&["pulse"])
             .start_timer();
-        match pulse::create_sink(&sink_name).await {
+        match pulse::create_sink(&sink_name, launch.audio_channels).await {
             Ok(module_id) => {
                 timer.observe_duration();
                 pulse_module_id = Some(module_id);
@@ -613,7 +616,32 @@ async fn handle_launch(
             log::warn!("Failed to provision session socket dir for {session_id}: {e}");
         }
 
+        let mut pad_devices = Vec::new();
+        if std::env::var("LIGHTRAYS_VIRTUAL_PAD").as_deref() == Ok("1")
+            && !container_config
+                .env
+                .iter()
+                .any(|e| e.starts_with("RETRO_ROM="))
+        {
+            let dir = std::path::Path::new(&xdg_runtime)
+                .join("sessions")
+                .join(&session_id);
+            for _ in 0..launch.controllers {
+                let dir = dir.clone();
+                match tokio::task::spawn_blocking(move || crate::virtual_pad::Pad::create(&dir))
+                    .await
+                {
+                    Ok(Ok((pad, nodes))) => {
+                        stream.set_pad(pad);
+                        pad_devices.extend(nodes);
+                    }
+                    Ok(Err(e)) => log::warn!("Virtual gamepad unavailable: {e}"),
+                    Err(e) => log::warn!("Virtual gamepad task failed: {e}"),
+                }
+            }
+        }
         let container_session = ContainerSession {
+            pad_devices,
             session_id: session_id.clone(),
             width: launch.width,
             height: launch.height,
@@ -785,7 +813,11 @@ async fn handle_stop(
     headers: HeaderMap,
     Json(req): Json<StopRequest>,
 ) -> impl IntoResponse {
-    let principal = match auth::verify_bearer(&headers, &state.config.jwt_secret, &state.config.jwt_audience) {
+    let principal = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
         Ok(principal) => principal,
         Err(e) => return e.into_response(),
     };
@@ -812,7 +844,11 @@ async fn handle_container_stats(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
-    let principal = match auth::verify_bearer(&headers, &state.config.jwt_secret, &state.config.jwt_audience) {
+    let principal = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
         Ok(principal) => principal,
         Err(e) => return e.into_response(),
     };
@@ -879,7 +915,12 @@ async fn handle_ws_upgrade(
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
-    let principal = match auth::verify_ws_token(&headers, &state.config.jwt_secret, &state.config.jwt_audience, &session_id) {
+    let principal = match auth::verify_ws_token(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+        &session_id,
+    ) {
         Ok(principal) => principal,
         Err(e) => return e.into_response(),
     };
@@ -896,12 +937,20 @@ async fn handle_ws_upgrade(
         return forbidden("Not authorized for this session").into_response();
     }
 
+    let preference = crate::encoder::VideoPreference::from_header(
+        headers.get("x-streamarr-hevc").map(|v| v.as_bytes()),
+    );
     ws.protocols(["lightrays"])
-        .on_upgrade(move |socket| handle_websocket(socket, session_id, state))
+        .on_upgrade(move |socket| handle_websocket(socket, session_id, state, preference))
         .into_response()
 }
 
-async fn handle_websocket(socket: WebSocket, session_id: String, state: Arc<AppState>) {
+async fn handle_websocket(
+    socket: WebSocket,
+    session_id: String,
+    state: Arc<AppState>,
+    preference: crate::encoder::VideoPreference,
+) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     // Look up session
@@ -984,6 +1033,7 @@ async fn handle_websocket(socket: WebSocket, session_id: String, state: Arc<AppS
         };
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
+        stream.set_video_preference(preference);
         stream.start_webrtc(
             bitrate,
             &audio_device,
@@ -1040,6 +1090,8 @@ async fn handle_websocket(socket: WebSocket, session_id: String, state: Arc<AppS
     // so the post-loop cleanup skips the reconnect grace window.
     let mut pipeline_error = false;
 
+    let mut feedback = tokio::time::interval(std::time::Duration::from_millis(8));
+    feedback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     // Message loop: multiplex between browser→server, GStreamer→browser, and container death
     loop {
         tokio::select! {
@@ -1058,6 +1110,11 @@ async fn handle_websocket(socket: WebSocket, session_id: String, state: Arc<AppS
                         break;
                     }
                     _ => {}
+                }
+            }
+            _ = feedback.tick() => {
+                for msg in session.stream.feedback() {
+                    if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
                 }
             }
             sig = sig_rx.recv() => {

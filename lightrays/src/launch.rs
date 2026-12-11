@@ -43,6 +43,9 @@ pub struct LaunchRequest {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub fps: Option<u32>,
+    pub controllers: Option<u32>,
+    pub audio_channels: Option<u32>,
+    pub packet_size: Option<u32>,
     pub bitrate_kbps: Option<u32>,
     // App / runtime profile config
     pub title: Option<String>,
@@ -88,6 +91,9 @@ pub struct ValidatedLaunch {
     pub width: u32,
     pub height: u32,
     pub fps: u32,
+    pub controllers: u32,
+    pub audio_channels: u32,
+    pub packet_size: u32,
     pub bitrate_kbps: u32,
     pub title: String,
     pub app_id: Option<String>,
@@ -115,7 +121,7 @@ const MAX_HEIGHT: u32 = 4320;
 const MIN_FPS: u32 = 15;
 const MAX_FPS: u32 = 120;
 const MIN_BITRATE_KBPS: u32 = 500;
-const MAX_BITRATE_KBPS: u32 = 50_000;
+const MAX_BITRATE_KBPS: u32 = 150_000;
 
 pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, JsonError> {
     reject_raw_docker_fields(req)?;
@@ -214,6 +220,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     let render_node = req
         .render_node
         .clone()
+        .or_else(|| std::env::var("LIGHTRAYS_RENDER_NODE").ok())
         .unwrap_or_else(|| "/dev/dri/renderD128".into());
     validate_render_node(&render_node)?;
 
@@ -229,6 +236,12 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
         width,
         height,
         fps,
+        controllers: validate_range("controllers", req.controllers.unwrap_or(1), 1, 4)?,
+        audio_channels: match req.audio_channels.unwrap_or(2) {
+            c @ (2 | 6 | 8) => c,
+            _ => return Err(bad_request("invalid channel count")),
+        },
+        packet_size: validate_range("packet_size", req.packet_size.unwrap_or(1200), 576, 1400)?,
         bitrate_kbps,
         title,
         app_id,
@@ -396,7 +409,9 @@ fn validate_app_mount(mount: &AppMount, allowed_prefixes: &[String]) -> Result<S
         return Err(bad_request("app_mounts host must be an absolute path"));
     }
     if path_has_dotdot(host) {
-        return Err(bad_request("app_mounts host must not contain a '..' segment"));
+        return Err(bad_request(
+            "app_mounts host must not contain a '..' segment",
+        ));
     }
     if !allowed_prefixes
         .iter()
@@ -528,16 +543,8 @@ fn build_gow_container_config(
     }
 
     // 2. lightrays-managed streaming contract overrides anything above.
-    env_set(
-        &mut env,
-        "GOW_REQUIRED_DEVICES",
-        "/dev/dri/* /dev/nvidia*",
-    );
-    env_set(
-        &mut env,
-        "XKB_DEFAULT_LAYOUT",
-        &launch.keyboard_layout,
-    );
+    env_set(&mut env, "GOW_REQUIRED_DEVICES", "/dev/dri/* /dev/nvidia*");
+    env_set(&mut env, "XKB_DEFAULT_LAYOUT", &launch.keyboard_layout);
     // In-container compositor. gamescope (default) pins the resolution at
     // launch, so the whole session is fixed-size; sway is a real WM, so the
     // Steam UI re-lays-out live when its output resolution changes (games can
@@ -563,10 +570,7 @@ fn build_gow_container_config(
             .docker_image
             .clone()
             .unwrap_or_else(|| config.gow_image.clone()),
-        env: env
-            .into_iter()
-            .map(|(k, v)| format!("{k}={v}"))
-            .collect(),
+        env: env.into_iter().map(|(k, v)| format!("{k}={v}")).collect(),
         devices: Vec::new(),
         // Standard binds are added by `build_volume_binds`; the sanctioned
         // app_mounts (empty for gow-steam) are appended after them there.
@@ -683,6 +687,9 @@ mod tests {
             width: Some(1920),
             height: Some(1080),
             fps: Some(60),
+            controllers: None,
+            audio_channels: None,
+            packet_size: None,
             bitrate_kbps: Some(10_000),
             title: Some("Steam".to_string()),
             runtime_profile: Some("gow-steam".to_string()),
@@ -782,8 +789,7 @@ mod tests {
     }
 
     fn env_value<'a>(env: &'a [String], key: &str) -> Option<&'a str> {
-        env.iter()
-            .find_map(|e| e.strip_prefix(&format!("{key}=")))
+        env.iter().find_map(|e| e.strip_prefix(&format!("{key}=")))
     }
 
     #[test]
@@ -823,7 +829,10 @@ mod tests {
         assert_eq!(env_value(&cfg.env, "RUN_SWAY"), None);
         // No duplicate keys leaked through the merge.
         assert_eq!(
-            cfg.env.iter().filter(|e| e.starts_with("RUN_GAMESCOPE=")).count(),
+            cfg.env
+                .iter()
+                .filter(|e| e.starts_with("RUN_GAMESCOPE="))
+                .count(),
             1
         );
         assert_eq!(
@@ -877,7 +886,10 @@ mod tests {
             &prefixes,
         )
         .expect("valid rw mount");
-        assert_eq!(rw, vec!["/srv/games/witcher:/home/retro/game:rw".to_string()]);
+        assert_eq!(
+            rw,
+            vec!["/srv/games/witcher:/home/retro/game:rw".to_string()]
+        );
         // Read-only mount flips the suffix.
         let ro = validate_app_mounts(&[mount("/srv/games/witcher", "/mnt/game", true)], &prefixes)
             .expect("valid ro mount");
@@ -948,10 +960,11 @@ mod tests {
             );
         }
         // A subdirectory of /home/retro (not the exact home) is allowed.
-        assert!(
-            validate_app_mounts(&[mount("/srv/games/x", "/home/retro/games", false)], &prefixes)
-                .is_ok()
-        );
+        assert!(validate_app_mounts(
+            &[mount("/srv/games/x", "/home/retro/games", false)],
+            &prefixes
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1060,5 +1073,24 @@ mod tests {
         assert_eq!(servers[1]["urls"], "turn:turn.example.com:3478");
         assert_eq!(servers[1]["username"], "user");
         assert_eq!(servers[1]["credential"], "pass");
+    }
+}
+
+#[test]
+fn desktop_limits() {
+    for (fields, valid) in [
+        (
+            r#"{"controllers":4,"audio_channels":6,"bitrate_kbps":72000,"packet_size":1200}"#,
+            true,
+        ),
+        (r#"{"controllers":5}"#, false),
+        (r#"{"packet_size":65535}"#, false),
+        (r#"{"audio_channels":3}"#, false),
+    ] {
+        let mut value: serde_json::Value = serde_json::from_str(fields).unwrap();
+        value["title"] = "test".into();
+        value["runtime_profile"] = "gow-app".into();
+        let req: LaunchRequest = serde_json::from_value(value).unwrap();
+        assert_eq!(validate_launch_request(&req).is_ok(), valid);
     }
 }
