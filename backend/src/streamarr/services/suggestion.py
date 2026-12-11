@@ -15,7 +15,7 @@ from sqlalchemy.orm import selectinload
 
 from streamarr.models.genre import Genre
 from streamarr.models.list import List, ListItem, ListType
-from streamarr.models.media import MediaItem, media_genre_table
+from streamarr.models.media import AvailabilityStatus, MediaItem, MediaType, media_genre_table
 from streamarr.models.person import MediaCast, Person
 from streamarr.models.viewing_history import ViewingHistory
 
@@ -82,7 +82,14 @@ class SuggestionService:
                     MediaItem.description.ilike(pattern),
                 ),
             )
-            .order_by(MediaItem.title.asc())
+            .order_by(
+                and_(
+                    MediaItem.media_type == MediaType.GAMES,
+                    MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
+                    MediaItem.title.ilike(pattern),
+                ).desc(),
+                MediaItem.title.asc(),
+            )
             .limit(limit)
         )
         return list(result.scalars().unique().all())

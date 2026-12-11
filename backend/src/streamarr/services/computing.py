@@ -277,6 +277,10 @@ def detect_hardware_acceleration() -> dict[str, Any]:
         )
         return result
 
+    # The Docker daemon, not the API container, supplies the NVIDIA device.
+    if os.getenv("FFMPEG_HW_ENCODER", "").lower() == "nvenc":
+        return {"type": "nvenc", "devices": [], "encoder_suffix": "_nvenc"}
+
     # Check for Intel GPU devices
     dri_devices = []
     if os.path.exists("/dev/dri"):
@@ -787,7 +791,7 @@ class ComputingService:
             hw_accel = detect_hardware_acceleration()
             # Override device if configured in settings
             hw_device = transcoding_settings.get("hardware_acceleration_device")
-            if hw_device and hw_accel.get("type"):
+            if hw_device and hw_accel.get("type") in ("qsv", "vaapi"):
                 hw_accel["devices"] = [hw_device]
         else:
             hw_accel = {"type": None, "devices": [], "encoder_suffix": ""}
@@ -855,6 +859,12 @@ class ComputingService:
         # backend user, not root. Opt back into root via FFMPEG_RUN_AS_ROOT.
         env = _ffmpeg_runtime_user()
 
+        use_nvenc = hw_accel.get("type") == "nvenc" and any(
+            arg in ("h264_nvenc", "hevc_nvenc", "av1_nvenc") for arg in cmd
+        )
+        if use_nvenc:
+            env["NVIDIA_DRIVER_CAPABILITIES"] = "compute,video,utility"
+
         # Prepare devices for hardware acceleration
         devices = None
         if hw_accel:
@@ -880,6 +890,7 @@ class ComputingService:
             env=env,
             volumes=volumes,
             devices=devices,
+            gpu_limit=1 if use_nvenc else None,
             entrypoint=_FFMPEG_ENTRYPOINT,
             user=_ffmpeg_container_user(),
             group_add=_ffmpeg_device_groups(hw_accel),
@@ -1109,6 +1120,8 @@ class ComputingService:
         if hw_type == "qsv":
             # QSV's global_quality is ICQ - the equivalent of x264's CRF.
             cmd.extend(["-global_quality", str(quality)])
+        elif hw_type == "nvenc":
+            cmd.extend(["-rc", "vbr", "-cq", str(quality), "-b:v", "0"])
 
     def _build_ffmpeg_command(
         self,

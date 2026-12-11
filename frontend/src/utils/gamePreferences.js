@@ -1,0 +1,67 @@
+const key = 'streamarr.desktop.game.v1'
+export const defaults = {
+  resolution: 'auto',
+  fps: 60,
+  bitrate: 0,
+  codec: 'auto',
+  decoder: 'auto',
+  fullscreen: true,
+  vsync: true,
+  pacing: false,
+  latency: 35,
+  packetSize: 1200,
+  audioChannels: 2,
+  muteUnfocused: false,
+  backgroundPad: false,
+  rumble: true,
+  controllers: 1,
+  swapFace: false,
+  padMouse: true,
+  relative: false,
+  swapMouse: false,
+  reverseScroll: false,
+  grabKeyboard: false,
+  keepAwake: true,
+  stats: false,
+  linear: true,
+  warnings: true,
+  mouseSpeed: 1,
+  deadzone: 0.15,
+}
+export function readPreferences() {
+  try {
+    return { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') }
+  } catch {
+    return { ...defaults }
+  }
+}
+export function writePreferences(settings) {
+  localStorage.setItem(key, JSON.stringify(settings))
+}
+export function streamSize(settings, display) {
+  const match = /^(\d+)x(\d+)$/.exec(settings.resolution)
+  if (match) return { width: Number(match[1]), height: Number(match[2]) }
+  return display
+}
+export function videoRate(settings, { width, height }) {
+  if (settings.bitrate > 0) return Math.round(settings.bitrate * 1000)
+  const rates = [
+    [230400, 1],
+    [409920, 2],
+    [921600, 5],
+    [2073600, 10],
+    [3686400, 20],
+    [8294400, 40],
+  ]
+  const area = width * height
+  let factor = 40
+  for (const [i, [pixels, mbps]] of rates.entries()) {
+    if (area > pixels) continue
+    const [prev, base] = rates[Math.max(0, i - 1)]
+    factor = i === 0 ? mbps : base + ((area - prev) * (mbps - base)) / (pixels - prev)
+    break
+  }
+  const time = settings.fps <= 60 ? settings.fps / 30 : 2 * Math.sqrt(settings.fps / 60)
+  if (settings.codec === 'hevc444') factor *= 2
+  return Math.min(150000, Math.max(1000, Math.round(factor * time) * 1000))
+}

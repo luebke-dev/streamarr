@@ -303,6 +303,7 @@ pub fn run() {
             commands::game::game_stats,
             commands::game::game_resize,
             commands::game::game_stop,
+            commands::game::game_toggle_fullscreen,
             commands::couch::set_couch_mode,
             commands::couch::couch_state,
             commands::couch::set_couch_layout,

@@ -2,9 +2,8 @@
 //!
 //! Runs on a dedicated OS thread (not a Tokio task) because GStreamer's
 //! blocking `try_pull_sample` doesn't cooperate with async runtimes.
-//! Samples are pushed by reference — the original code copied each buffer
-//! (~4 MB / frame at 1262×782 RGBx, ~230 MB/s at 60 fps) and starved the
-//! pipeline; pushing the borrowed sample keeps the encoder fed.
+//! Frame payloads stay shared. Only the buffer header is copied so that
+//! appsrc can timestamp each frame against the WebRTC pipeline clock.
 
 use gstreamer as gst;
 use gstreamer_app as gst_app;
@@ -43,14 +42,16 @@ pub fn run(compositor_sink: gst_app::AppSink, webrtc_src: gst_app::AppSrc, stop:
             if caps_str != current_caps {
                 log::info!("Compositor bridge caps: {}", caps_str);
                 current_caps = caps_str;
+                webrtc_src.set_caps(Some(caps));
             }
         }
 
-        // Push the original sample directly — it already contains buffer+caps.
-        // Rebuilding with buffer.to_owned() was copying ~4MB per frame
-        // (~230 MB/s at 60fps for 1262x782 RGBx), starving the pipeline.
-        if sample.buffer().is_some() {
-            match webrtc_src.push_sample(&sample) {
+        // The two live pipelines have different base times. Restamp on ingress.
+        if let Some(buffer) = sample.buffer() {
+            let mut frame = buffer.to_owned();
+            frame.make_mut().set_pts(None);
+            frame.make_mut().set_dts(None);
+            match webrtc_src.push_buffer(frame) {
                 Ok(_) => {
                     pushed += 1;
                 }

@@ -112,12 +112,16 @@
             </div>
           </div>
         </div>
+        <DesktopStreamSettings v-if="isDesktopApp()" />
       </q-card-section>
     </q-card>
   </div>
 </template>
 
 <script setup>
+import { isDesktopApp } from 'src/utils/desktopPlatform'
+import DesktopStreamSettings from './DesktopStreamSettings.vue'
+import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
@@ -177,13 +181,18 @@ async function save() {
   updating.value = true
   try {
     const saved = await authStore.updateGamingPreferences({ ...prefs.value })
+    if (isDesktopApp())
+      writePreferences({
+        ...readPreferences(),
+        mouseSpeed: saved.mouse_speed,
+        deadzone: saved.analog_deadzone,
+      })
     // Reflect server-side clamping / defaults back into the UI so the
     // slider stays in sync with what the backend actually stored.
     prefs.value = {
       keyboard_layout: saved.keyboard_layout || 'us',
       mouse_speed: typeof saved.mouse_speed === 'number' ? saved.mouse_speed : 1.0,
-      analog_deadzone:
-        typeof saved.analog_deadzone === 'number' ? saved.analog_deadzone : 0.15,
+      analog_deadzone: typeof saved.analog_deadzone === 'number' ? saved.analog_deadzone : 0.15,
       dpad_mode: saved.dpad_mode || 'dpad',
     }
   } catch (error) {

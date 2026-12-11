@@ -53,10 +53,14 @@ use streamarr_desktop_player::toolbar::LiveStats;
 /// A command for the game thread.
 #[derive(Debug)]
 pub enum GameCommand {
+    ToggleFullscreen,
     /// Send one input message.
     Input(InputMessage),
     /// Resize: asks the server to rebuild its pipeline.
-    Resize { width: u32, height: u32 },
+    Resize {
+        width: u32,
+        height: u32,
+    },
     /// Ask for a statistics snapshot.
     Stats(Sender<LiveStats>),
     /// Stop, tell the server, and clean up.
@@ -210,12 +214,74 @@ impl GameService {
     }
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GameOptions {
+    pub fullscreen: bool,
+    pub vsync: bool,
+    pub pacing: bool,
+    pub stats: bool,
+    pub warnings: bool,
+    pub linear: bool,
+    pub relative: bool,
+    pub grab_keyboard: bool,
+    pub reverse_scroll: bool,
+    pub swap_mouse: bool,
+    pub swap_face: bool,
+    pub rumble: bool,
+    pub background_pad: bool,
+    pub pad_mouse: bool,
+    pub mute_unfocused: bool,
+    pub keep_awake: bool,
+    pub controllers: u32,
+    pub audio_channels: u32,
+    pub packet_size: u32,
+    pub latency: u32,
+    pub codec: String,
+    pub decoder: String,
+    pub mouse_speed: f64,
+    pub deadzone: f64,
+}
+impl Default for GameOptions {
+    fn default() -> Self {
+        Self {
+            fullscreen: true,
+            vsync: true,
+            pacing: false,
+            stats: false,
+            warnings: true,
+            linear: true,
+            relative: false,
+            grab_keyboard: false,
+            reverse_scroll: false,
+            swap_mouse: false,
+            swap_face: false,
+            rumble: true,
+            background_pad: false,
+            pad_mouse: true,
+            mute_unfocused: false,
+            keep_awake: true,
+            controllers: 1,
+            audio_channels: 2,
+            packet_size: 1200,
+            latency: 35,
+            codec: "auto".into(),
+            decoder: "auto".into(),
+            mouse_speed: 1.,
+            deadzone: 0.15,
+        }
+    }
+}
+
 /// The launch request the UI sends.
 ///
 /// Mirrors `lightrays/src/launch.rs` — and `clamp_launch` from the core is
 /// applied before it goes out, so the server never sees a value it would reject.
 #[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct GameLaunchRequest {
+    #[serde(default)]
+    pub options: GameOptions,
     pub media_guid: String,
     /// Physical pixels; the UI measures its own window.
     pub width: u32,
@@ -254,7 +320,14 @@ impl GameLaunchRequest {
         // here means the user gets a stream instead of an error message about a
         // number they never chose.
         streamarr_desktop_player::protocol::clamp_launch(&mut request);
-        serde_json::to_string(&request).expect("Launch-Anfrage ist serialisierbar")
+        let mut body = serde_json::to_value(request).expect("Launch-Anfrage ist serialisierbar");
+        body["controllers"] = self.options.controllers.clamp(1, 4).into();
+        body["audio_channels"] = self.options.audio_channels.into();
+        body["packet_size"] = self.options.packet_size.clamp(576, 1400).into();
+        if let Some(platform) = &self.platform {
+            body["platform"] = platform.clone().into();
+        }
+        body.to_string()
     }
 }
 
@@ -298,6 +371,7 @@ mod tests {
 
     fn request(width: u32, height: u32) -> GameLaunchRequest {
         GameLaunchRequest {
+            options: GameOptions::default(),
             media_guid: "g1".to_string(),
             width,
             height,
@@ -341,7 +415,7 @@ mod tests {
         // so a drift shows up as a test failure rather than a launch error.
         assert_eq!(parsed["fps"], 60);
         assert!(parsed["bitrate_kbps"].as_u64().unwrap() >= 500);
-        assert!(parsed["bitrate_kbps"].as_u64().unwrap() <= 50_000);
+        assert!(parsed["bitrate_kbps"].as_u64().unwrap() <= 150_000);
     }
 
     #[test]
@@ -351,7 +425,7 @@ mod tests {
         req.bitrate_kbps = 1;
         let parsed: serde_json::Value = serde_json::from_str(&req.body("x")).expect("JSON");
         // The server's own range, read from the core constants rather than
-        // repeated: 15…120 fps and 500…50000 kbps.
+        // repeated: 15…120 fps and 500…150000 kbps.
         assert_eq!(parsed["fps"], 120);
         assert_eq!(parsed["bitrate_kbps"], 500);
     }
@@ -516,6 +590,34 @@ pub mod live {
         Platform, VideoCodec,
     };
 
+    #[derive(Default)]
+    struct Network {
+        seq: Option<u16>,
+        bytes: u64,
+        lost: u64,
+    }
+    impl Network {
+        fn record(&mut self, seq: u16, size: u64) {
+            self.bytes += size;
+            if let Some(prev) = self.seq {
+                let gap = seq.wrapping_sub(prev);
+                if gap == 0 || gap > 32768 {
+                    return;
+                }
+                self.lost += u64::from(gap - 1);
+            }
+            self.seq = Some(seq);
+        }
+    }
+    #[test]
+    fn sequence_wrap_and_late_packets() {
+        let mut n = Network::default();
+        for seq in [65534, 65535, 0, 2, 1, 3] {
+            n.record(seq, 100)
+        }
+        assert_eq!((n.bytes, n.lost), (600, 1));
+    }
+
     /// Runs one game stream until it stops.
     ///
     /// This is the whole of the wiring, and its shape is forced by three facts
@@ -542,7 +644,32 @@ pub mod live {
         server_override: Option<String>,
         ice: IceConfig,
     ) {
-        if let Err(err) = run_inner(endpoint, commands, state.clone(), server_override, ice) {
+        run_configured(
+            endpoint,
+            commands,
+            state,
+            server_override,
+            ice,
+            GameOptions::default(),
+        )
+    }
+    pub fn run_configured(
+        endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
+        commands: std::sync::mpsc::Receiver<GameCommand>,
+        state: Arc<Mutex<SessionState>>,
+        server_override: Option<String>,
+        ice: IceConfig,
+        options: GameOptions,
+    ) {
+        if let Err(err) = run_inner(
+            endpoint,
+            commands,
+            state.clone(),
+            server_override,
+            ice,
+            options,
+        ) {
+            log::error!("Spielstream abgebrochen: {err}");
             let mut guard = state.lock().unwrap();
             // Only reported when the stream is not already in a terminal state:
             // a failure while shutting down is not worth overwriting the reason
@@ -568,11 +695,38 @@ pub mod live {
         state: Arc<Mutex<SessionState>>,
         server_override: Option<String>,
         ice: IceConfig,
+        options: GameOptions,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use gstreamer as gst;
         use gstreamer::prelude::*;
 
         gst::init()?;
+        let full_chroma = options.codec == "hevc444";
+        if options.codec == "av1" && gst::ElementFactory::find("rtpav1depay").is_none() {
+            if let Some(dir) = std::env::current_exe()?.parent() {
+                let plugin = dir.join("gst/libgstrsrtp.so");
+                if plugin.is_file() {
+                    gst::Plugin::load_file(plugin)?;
+                }
+            }
+        }
+        if options.codec == "av1" {
+            let present = |name: &str| gst::ElementFactory::find(name).is_some();
+            let software = options.decoder != "hardware" && present("av1dec");
+            let hardware = options.decoder != "software"
+                && ["vaav1dec", "nvav1dec", "d3d11av1dec", "vtdec_av1"]
+                    .iter()
+                    .any(|name| present(name));
+            if !present("rtpav1depay") || !present("av1parse") || !(hardware || software) {
+                return Err(
+                    "AV1 ist mit diesem Decoder nicht verfügbar. Bitte HEVC oder Auto wählen."
+                        .into(),
+                );
+            }
+        }
+        if full_chroma && gst::ElementFactory::find("avdec_h265").is_none() {
+            return Err("Für HEVC 4:4:4 fehlt der Softwaredecoder avdec_h265.".into());
+        }
 
         let pipeline = gst::Pipeline::new();
         // With the server's ICE configuration, not without it. Until now the client
@@ -588,10 +742,32 @@ pub mod live {
         let webrtc = make_webrtcbin_with_ice("recvonly", &ice)?;
         pipeline.add(&webrtc)?;
 
-        // The input channel, owned by this thread. A `thread_local` would work
-        // too and would be less code; a plain local is used because every access
-        // happens right here, and the compiler can then check that for us.
-        let mut input = InputChannel::new();
+        let mut screen = crate::commands::game_window::Window::new(options.clone())?;
+        let creator = screen.canvas.texture_creator();
+        let mut texture = None;
+        let mut dimensions = (0, 0);
+        let (sink_tx, sink_rx) = std::sync::mpsc::channel::<gstreamer_app::AppSink>();
+        let mut sink = None;
+        let (channel_tx, channel_rx) = std::sync::mpsc::channel::<gst_webrtc::WebRTCDataChannel>();
+        let mut channel = None;
+        webrtc.set_property("latency", options.latency.clamp(10, 150));
+        webrtc.connect("on-new-transceiver", false, |values| {
+            if let Ok(t) = values[1].get::<gst::glib::Object>() {
+                if t.find_property("do-nack").is_some() {
+                    t.set_property("do-nack", true);
+                }
+            }
+            None
+        });
+        let network = Arc::new(Mutex::new(Network::default()));
+        let mut sample_time = std::time::Instant::now();
+        let mut rates = LiveStats::default();
+        let mut last_frames = 0;
+        let mut last_bytes = 0;
+        let mut last_lost = 0;
+        let mut last_focus = None;
+        let mut audio_volume = None;
+        let (volume_tx, volume_rx) = std::sync::mpsc::channel::<gst::Element>();
 
         // The outbound queue: GStreamer callbacks are not async, so they hand
         // serialised JSON to the websocket task.
@@ -669,73 +845,73 @@ pub mod live {
             let pipeline_weak = pipeline.downgrade();
             let plan_platform = Platform::current();
             let plan_display = DisplayServer::current();
-            let outbound = outbound_tx.clone();
             let frames_for_pad = frames.clone();
-            let size_for_pad = negotiated_size.clone();
+            let measure = network.clone();
+            let decoder = if full_chroma {
+                "software".into()
+            } else {
+                options.decoder.clone()
+            };
+            let pacing = options.pacing;
             webrtc.connect_pad_added(move |_webrtc, pad| {
-                let Some(caps) = pad.current_caps() else {
-                    return;
-                };
-                let Some(structure) = caps.structure(0) else {
-                    return;
-                };
-                let is_video = structure.name().starts_with("application/x-rtp")
-                    && structure.get::<String>("media").ok().as_deref() == Some("video");
-                if !is_video {
-                    return;
-                }
-                let Some(encoding) = structure.get::<String>("encoding-name").ok() else {
-                    return;
-                };
-                // Record what the server actually sends, for the stats panel.
-                if let (Ok(w), Ok(h)) = (
-                    structure.get::<i32>("width"),
-                    structure.get::<i32>("height"),
-                ) {
-                    if let Ok(mut slot) = size_for_pad.lock() {
-                        *slot = Some((w as u32, h as u32));
+                if pad.direction() != gst::PadDirection::Src { return; }
+                let Some(caps) = pad.current_caps() else { return; };
+                let Some(structure) = caps.structure(0) else { return; };
+                let Some(pipeline) = pipeline_weak.upgrade() else { return; };
+                let link = || -> Result<(), Box<dyn std::error::Error>> {
+                    if structure.get::<String>("media").ok().as_deref() == Some("audio") {
+                        let branch = gst::parse::bin_from_description(
+                            "queue max-size-time=60000000 leaky=downstream ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! volume name=streamarr_audio ! autoaudiosink sync=false", true)?;
+                        if let Some(volume)=branch.by_name("streamarr_audio"){let _=volume_tx.send(volume);}
+                        pipeline.add(&branch)?;
+                        pad.link(&branch.static_pad("sink").ok_or("Tonanschluss fehlt")?)?;
+                        branch.sync_state_with_parent()?;
+                        log::info!("Opus-Audio verbunden");
+                        return Ok(());
                     }
-                }
-                let Some(codec) = VideoCodec::from_encoding_name(&encoding) else {
-                    let _ = outbound.send(
-                        ClientMessage::Answer {
-                            sdp: format!("unbekannter Codec: {encoding}"),
+                    let encoding = structure.get::<String>("encoding-name")?;
+                    let codec = VideoCodec::from_encoding_name(&encoding).ok_or("Unbekannter Codec")?;
+                    let mut plan = DecodePlan::new(codec, plan_platform, plan_display, false);
+                    plan.full_chroma=full_chroma;
+                    match decoder.as_str(){
+                        "software"=>plan.decoder_candidates=vec![codec.software_decoder()],
+                        "hardware"=>plan.decoder_candidates.retain(|d|*d!=codec.software_decoder()),
+                        _=>{}
+                    }
+                    let monitor=measure.clone();
+                    pad.add_probe(gst::PadProbeType::BUFFER,move |_,info|{
+                        if let Some(buffer)=info.buffer(){
+                            if let Ok(data)=buffer.map_readable(){
+                                if data.len()>=12{
+                                    monitor.lock().unwrap().record(u16::from_be_bytes([data[2],data[3]]),data.len() as u64);
+                                }
+                            }
                         }
-                        .to_json(),
-                    );
-                    return;
+                        gst::PadProbeReturn::Ok
+                    });
+                    // webrtcbin already reorders RTP using its own jitter buffer.
+                    plan.stages.remove(0);
+                    plan.decoder_index -= 1;
+                    plan.stages.last_mut().unwrap().factory = "appsink".into();
+                    let first = attach_decode_branch(&pipeline, &plan, frames_for_pad.clone())?;
+                    let video = pipeline.by_name("streamarr-game-video").ok_or("Videosenke fehlt")?
+                        .downcast::<gstreamer_app::AppSink>().map_err(|_|"Videosenke ungültig")?;
+                    if pacing {video.set_property("sync",true);video.set_property("max-buffers",2u32);}
+                    sink_tx.send(video)?;
+                    pad.link(&first.static_pad("sink").ok_or("Videoanschluss fehlt")?)?;
+                    Ok(())
                 };
-                let Some(pipeline) = pipeline_weak.upgrade() else {
-                    return;
-                };
-                // Not headless: this is the app, and the picture has to appear.
-                let plan = DecodePlan::new(codec, plan_platform, plan_display, false);
-                let counter = frames_for_pad.clone();
-                if attach_decode_branch(&pipeline, &plan, counter).is_err() {
-                    log::error!("Der Empfangszweig konnte nicht gebaut werden");
-                }
+                if let Err(e) = link() { log::error!("WebRTC-Empfang: {e}"); }
             });
         }
-
-        // ── The server's input channel ──
-        //
-        // The *server* creates it; the client only listens. Creating one here as
-        // well produced two conflicting channel descriptions and an endless
-        // offer/answer loop (spike 0.1).
-        {
-            let outbound = outbound_tx.clone();
-            webrtc.connect("on-data-channel", false, move |values| {
-                let channel = values[1].get::<glib::Object>().ok()?;
-                let label: String = channel.property("label");
-                if label == INPUT_CHANNEL_LABEL {
-                    // Attached here, on the thread that owns the channel. A send
-                    // from anywhere else aborts inside GLib.
-                    INPUT_CHANNEL.with(|slot| *slot.borrow_mut() = Some(channel));
-                }
-                let _ = &outbound;
-                None
-            });
-        }
+        webrtc.connect("on-data-channel", false, move |values| {
+            let channel = values[1].get::<gst_webrtc::WebRTCDataChannel>().ok()?;
+            if channel.property::<String>("label") == INPUT_CHANNEL_LABEL {
+                let _ = channel_tx.send(channel);
+                log::info!("Eingabekanal verbunden");
+            }
+            None
+        });
 
         pipeline.set_state(gst::State::Playing)?;
 
@@ -762,6 +938,7 @@ pub mod live {
                 inbound_tx,
                 server_override,
                 reconnect_state,
+                options.codec,
             )
             .await
             {
@@ -779,6 +956,16 @@ pub mod live {
             while let Ok(message) = inbound_rx.try_recv() {
                 // Answered first, while the socket is in reach: `webrtcbin` makes the
                 // answer, and something has to carry it back.
+                if let ServerMessage::Rumble {
+                    player,
+                    low,
+                    high,
+                    duration,
+                } = &message
+                {
+                    screen.rumble(*player, *low, *high, *duration);
+                    continue;
+                }
                 if let ServerMessage::Offer { sdp } = &message {
                     answer_offer(&webrtc, sdp, &outbound_tx);
                 }
@@ -794,28 +981,121 @@ pub mod live {
                 drop(guard);
             }
 
-            // Then the shell's commands.
+            if let Ok(next) = channel_rx.try_recv() {
+                channel = Some(next);
+            }
+            if let Ok(next) = sink_rx.try_recv() {
+                sink = Some(next);
+            }
+            let send = |message: InputMessage| {
+                if let (Some(ch), Some(json)) = (&channel, InputChannel::encode(&message)) {
+                    if let Err(e) = ch.send_string_full(Some(&json)) {
+                        log::debug!("Eingabe: {e}");
+                    }
+                }
+            };
+            let send_pad = |player: usize, mut data: serde_json::Value| {
+                data["player"] = player.into();
+                if let Some(ch) = &channel {
+                    let _ = ch.send_string_full(Some(&data.to_string()));
+                }
+            };
+            if !screen.poll(send, send_pad)? {
+                *state.lock().unwrap() = SessionState::Stopped;
+                pipeline.set_state(gst::State::Null).ok();
+                return Ok(());
+            }
+            if let Ok(volume) = volume_rx.try_recv() {
+                audio_volume = Some(volume);
+                last_focus = None;
+            }
+            if let Some(volume) = &audio_volume {
+                let focus = screen.canvas.window().has_input_focus();
+                if options.mute_unfocused && last_focus != Some(focus) {
+                    volume.set_property("mute", !focus);
+                    last_focus = Some(focus);
+                }
+            }
+            if sample_time.elapsed().as_millis() >= 1000 {
+                let elapsed = sample_time.elapsed().as_secs_f64();
+                let now = frames.load(std::sync::atomic::Ordering::Relaxed);
+                let (bytes, lost) = {
+                    let n = network.lock().unwrap();
+                    (n.bytes, n.lost)
+                };
+                rates.fps = (now - last_frames) as f64 / elapsed;
+                rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
+                rates.packets_lost = lost;
+                screen.update_stats(dimensions, rates.fps, rates.mbps, lost, lost > last_lost);
+                last_frames = now;
+                last_bytes = bytes;
+                last_lost = lost;
+                sample_time = std::time::Instant::now();
+            }
+            if let Some(sample) = sink
+                .as_ref()
+                .and_then(|s| s.try_pull_sample(gst::ClockTime::ZERO))
+            {
+                use gstreamer_video::prelude::*;
+                let info = gstreamer_video::VideoInfo::from_caps(
+                    sample.caps().ok_or("Videoformat fehlt")?,
+                )?;
+                let frame = gstreamer_video::VideoFrameRef::from_buffer_ref_readable(
+                    sample.buffer().ok_or("Bild fehlt")?,
+                    &info,
+                )?;
+                let (w, h) = (info.width(), info.height());
+                if (w, h) != dimensions {
+                    log::info!("Spielausgabe: {}x{} {:?}", w, h, info.format());
+                    screen.show()?;
+                    screen.canvas.set_logical_size(w, h)?;
+                    texture = Some(creator.create_texture_streaming(
+                        if full_chroma {
+                            sdl2::pixels::PixelFormatEnum::RGB888
+                        } else {
+                            sdl2::pixels::PixelFormatEnum::IYUV
+                        },
+                        w,
+                        h,
+                    )?);
+                    if options.linear {
+                        texture
+                            .as_mut()
+                            .unwrap()
+                            .set_scale_mode(sdl2::render::ScaleMode::Linear);
+                    }
+                    dimensions = (w, h);
+                    *negotiated_size.lock().unwrap() = Some(dimensions);
+                }
+                if let Some(tex) = texture.as_mut() {
+                    let pitch = frame.plane_stride();
+                    if full_chroma {
+                        tex.update(None, frame.plane_data(0)?, pitch[0] as usize)?;
+                    } else {
+                        tex.update_yuv(
+                            None,
+                            frame.plane_data(0)?,
+                            pitch[0] as usize,
+                            frame.plane_data(1)?,
+                            pitch[1] as usize,
+                            frame.plane_data(2)?,
+                            pitch[2] as usize,
+                        )?;
+                    }
+                    screen.canvas.clear();
+                    screen.canvas.copy(tex, None, None)?;
+                    screen.draw_overlay();
+                    screen.canvas.present();
+                }
+            }
             while let Ok(command) = commands.try_recv() {
                 match command {
-                    GameCommand::Input(message) => {
-                        // Refused loudly when the channel is not there yet: silent
-                        // drops are how a held button disappears.
-                        let encoded = InputChannel::encode(&message);
-                        if let Some(json) = encoded {
-                            INPUT_CHANNEL.with(|slot| {
-                                if let Some(channel) = slot.borrow().as_ref() {
-                                    let channel = channel
-                                        .clone()
-                                        .downcast::<gst_webrtc::WebRTCDataChannel>()
-                                        .ok();
-                                    if let Some(channel) = channel {
-                                        let _ = channel.send_string_full(Some(&json));
-                                    }
-                                }
-                            });
-                            let _ = &mut input;
-                        }
-                    }
+                    GameCommand::ToggleFullscreen => screen.toggle_fullscreen()?,
+                    // SDL already reads this pad. Do not duplicate the webview poll.
+                    GameCommand::Input(
+                        InputMessage::GamepadButton { .. } | InputMessage::GamepadAxis { .. },
+                    ) if screen.has_controller() => {}
+                    GameCommand::Input(message) => send(message),
                     GameCommand::Resize { width, height } => {
                         let _ = outbound_tx.send(ClientMessage::Resize { width, height }.to_json());
                     }
@@ -830,7 +1110,7 @@ pub mod live {
                             frames: decoded,
                             resolution,
                             elapsed: started.elapsed(),
-                            ..LiveStats::default()
+                            ..rates
                         });
                     }
                     GameCommand::Stop => {
@@ -844,12 +1124,19 @@ pub mod live {
                 }
             }
 
-            // Give the pipeline its slice. `iteration` on the context rather than
-            // `MainLoop::run`: a blocking loop would never return to the command
-            // channel above, and the input channel's callbacks would never fire.
-            let context = glib::MainContext::default();
-            while context.pending() {
-                let _ = context.iteration(false);
+            if let Some(err) = pipeline
+                .bus()
+                .and_then(|bus| bus.pop_filtered(&[gst::MessageType::Error]))
+            {
+                if let gst::MessageView::Error(e) = err.view() {
+                    let msg = format!("{}: {:?}", e.error(), e.debug());
+                    pipeline.set_state(gst::State::Null).ok();
+                    return Err(msg.into());
+                }
+            }
+            if started.elapsed().as_secs() > 25 && dimensions == (0, 0) {
+                pipeline.set_state(gst::State::Null).ok();
+                return Err("Kein Bild nach 25 Sekunden".into());
             }
 
             // ── The picture is what makes it a stream ──
@@ -873,7 +1160,7 @@ pub mod live {
                 return Ok(());
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(8));
+            std::thread::sleep(std::time::Duration::from_millis(2));
         }
     }
 
@@ -1002,6 +1289,7 @@ pub mod live {
                     exit_code: *exit_code,
                 };
             }
+            ServerMessage::Rumble { .. } => {}
             ServerMessage::PipelineError => {
                 *state = SessionState::Failed {
                     reason: "Die Pipeline des Servers ist fehlgeschlagen.".to_string(),
@@ -1042,6 +1330,7 @@ pub mod live {
         inbound: std::sync::mpsc::Sender<ServerMessage>,
         server_override: Option<String>,
         state: Arc<Mutex<SessionState>>,
+        codec: String,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
         use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
@@ -1064,6 +1353,7 @@ pub mod live {
                 &mut outbound,
                 &inbound,
                 server_override.as_deref(),
+                &codec,
             )
             .await;
 
@@ -1118,6 +1408,7 @@ pub mod live {
         outbound: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
         inbound: &std::sync::mpsc::Sender<ServerMessage>,
         server_override: Option<&str>,
+        codec: &str,
     ) -> Option<String> {
         use futures_util::{SinkExt, StreamExt};
         use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -1135,6 +1426,21 @@ pub mod live {
             let mut request = url.to_string().into_client_request()?;
             {
                 let headers = request.headers_mut();
+                if codec == "av1" || codec == "hevc444" {
+                    headers.insert(
+                        "x-streamarr-hevc",
+                        HeaderValue::from_static(if codec == "av1" { "av1" } else { "444" }),
+                    );
+                } else if codec != "h264"
+                    && ["vah265dec", "nvh265dec", "avdec_h265"]
+                        .iter()
+                        .any(|name| gst::ElementFactory::find(name).is_some())
+                {
+                    headers.insert(
+                        "x-streamarr-hevc",
+                        HeaderValue::from_static(if codec == "hevc" { "force" } else { "1" }),
+                    );
+                }
                 headers.insert(
                     "sec-websocket-protocol",
                     HeaderValue::from_str(&subprotocol_header(ticket))?,
@@ -1166,14 +1472,17 @@ pub mod live {
         };
 
         loop {
-            // Outbound first, then incoming: `select!` would need both to be
-            // pollable and the `std` receiver is not.
-            while let Ok(out) = outbound.try_recv() {
-                if let Err(err) = ws.send(Message::Text(out)).await {
-                    return Some(format!("Senden fehlgeschlagen: {err}"));
+            let incoming = tokio::select! {
+                out = outbound.recv() => {
+                    let out = out?;
+                    if let Err(err) = ws.send(Message::Text(out)).await {
+                        return Some(format!("Senden fehlgeschlagen: {err}"));
+                    }
+                    continue;
                 }
-            }
-            let Some(message) = ws.next().await else {
+                incoming = ws.next() => incoming,
+            };
+            let Some(message) = incoming else {
                 // The socket closed without a close frame — a dropped connection,
                 // which is exactly what the retry policy exists for.
                 return Some("Die Verbindung wurde ohne Abschied geschlossen.".to_string());
@@ -1204,16 +1513,6 @@ pub mod live {
             }
         }
     }
-
-    #[cfg(feature = "gamestream")]
-    thread_local! {
-        /// The server-created input data channel.
-        ///
-        /// Thread-local on purpose: a `glib::Object` is thread-affine and cannot live
-        /// in a shared struct. Everything that touches it runs on the game thread.
-        static INPUT_CHANNEL: std::cell::RefCell<Option<glib::Object>> =
-            const { std::cell::RefCell::new(None) };
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1230,6 +1529,7 @@ use crate::AppState;
 pub enum GameStartOutcome {
     /// The stream started; `width`/`height` are the clamped size.
     Started {
+        #[serde(rename = "sessionId")]
         session_id: String,
         width: u32,
         height: u32,
@@ -1373,7 +1673,14 @@ async fn start_stream(
         .spawn(move || {
             let ice =
                 streamarr_desktop_player::game_pipeline::IceConfig::from_ice_servers(&ice_servers);
-            crate::commands::game::live::run(endpoint, rx, thread_state, server_override, ice);
+            crate::commands::game::live::run_configured(
+                endpoint,
+                rx,
+                thread_state,
+                server_override,
+                ice,
+                request.options,
+            );
         })
         .map_err(|err| format!("Der Spiel-Thread konnte nicht gestartet werden: {err}"))?;
 
@@ -1697,4 +2004,9 @@ mod reconnect_tests {
         assert!(session.state.holds_server_session());
         let _ = SessionState::Streaming;
     }
+}
+
+#[tauri::command]
+pub fn game_toggle_fullscreen(state: State<'_, AppState>) -> Result<(), String> {
+    state.games().send(GameCommand::ToggleFullscreen)
 }
