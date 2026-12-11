@@ -179,8 +179,25 @@ describe('useLightraysStreaming gamepad', () => {
     const tick = () => requestAnimationFrame.mock.calls.at(-1)[0]()
     tick()
     messages.length = 0
-    return { messages, pad, wrapper, tick, channel }
+    return { messages, pad, wrapper, tick, channel, stream }
   }
+
+  it('releases touch controls when a physical pad takes over', async () => {
+    const { stream, messages, wrapper } = await connect(null)
+    const touch = { buttons: Array(16).fill(false), sticks: [1, 0, 0, 0], triggers: [0, 255] }
+    touch.buttons[7] = true
+    stream.touchGamepad(touch)
+    expect(messages).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 255 })
+    expect(messages).toContainEqual({ type: 'gamepadaxis', stick: 0, axis: 0, value: 1 })
+    messages.length = 0
+    window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: makePad() }))
+    expect(messages).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 0 })
+    expect(messages).toContainEqual({ type: 'gamepadaxis', stick: 0, axis: 0, value: 0 })
+    messages.length = 0
+    stream.touchGamepad(touch)
+    expect(messages).toEqual([])
+    wrapper.unmount()
+  })
 
   it('keeps both sticks independent of RB and RT on standard Xbox pads', async () => {
     const { messages, pad, wrapper, tick } = await connect(makePad())

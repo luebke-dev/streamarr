@@ -65,3 +65,13 @@ export function videoRate(settings, { width, height }) {
   if (settings.codec === 'hevc444') factor *= 2
   return Math.min(150000, Math.max(1000, Math.round(factor * time) * 1000))
 }
+
+export function hasTouchGameControls() {
+  return navigator.maxTouchPoints > 0 && window.matchMedia('(pointer: coarse)').matches
+}
+
+// Keep the encoder in landscape when launching before rotating the phone.
+export function gameViewport(width, height, header, touch) {
+  if (!touch) return [width, height - header]
+  return [Math.max(width, height), Math.min(width, height)]
+}

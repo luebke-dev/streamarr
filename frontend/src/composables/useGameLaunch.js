@@ -1,3 +1,4 @@
+import { gameViewport, hasTouchGameControls } from 'src/utils/gamePreferences'
 import { ref } from 'vue'
 import { launchGameSession, getGamePlatforms } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
@@ -47,8 +48,14 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       const dpr = window.devicePixelRatio || 1
       const header = document.querySelector('.q-header')
       const headerH = header ? header.offsetHeight : 0
-      const rawWidth = Math.round(window.innerWidth * dpr)
-      const rawHeight = Math.round((window.innerHeight - headerH) * dpr)
+      const [viewportWidth, viewportHeight] = gameViewport(
+        window.innerWidth,
+        window.innerHeight,
+        headerH,
+        hasTouchGameControls(),
+      )
+      const rawWidth = Math.round(viewportWidth * dpr)
+      const rawHeight = Math.round(viewportHeight * dpr)
       const evenWidth = rawWidth % 2 === 0 ? rawWidth : rawWidth + 1
       const evenHeight = rawHeight % 2 === 0 ? rawHeight : rawHeight + 1
       const width = Math.max(64, Math.min(7680, evenWidth))

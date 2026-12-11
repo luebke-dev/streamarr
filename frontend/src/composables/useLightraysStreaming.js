@@ -331,8 +331,14 @@ export function useLightraysStreaming() {
     gamepadTransport = null
   }
 
+  function touchGamepad(state) {
+    if (controllerConnected.value || suspended || !streaming.value || document.hidden) return
+    syncGamepad(state)
+  }
+
   function onGamepadConnected({ gamepad }) {
     if (gamepadIndex !== null) return
+    releaseGamepad()
     gamepadIndex = gamepad.index
     controllerConnected.value = true
     controllerName.value = gamepad.id || ''
@@ -648,6 +654,7 @@ export function useLightraysStreaming() {
     stats,
     launchApp,
     connectWebSocket,
+    touchGamepad,
     bindInput,
     unbindInput,
     applyResolution,

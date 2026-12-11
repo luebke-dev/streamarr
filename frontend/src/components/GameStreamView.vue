@@ -1,24 +1,36 @@
 <template>
-  <div class="game-stream-wrapper">
+  <div class="game-stream-wrapper" :class="{ handheld: touchDevice }">
     <!-- Loading / Launching -->
     <div v-if="!streaming" class="flex flex-center loading-container">
       <div class="text-center">
         <q-spinner-dots size="56px" color="primary" class="q-mb-md" />
         <div class="text-body1 text-grey-3">{{ statusText || $t('playPage.launchingGame') }}</div>
-        <q-btn
-          flat
-          color="grey-6"
-          :label="$t('playPage.cancel')"
-          @click="onBack"
-          class="q-mt-xl"
-        />
+        <q-btn flat color="grey-6" :label="$t('playPage.cancel')" @click="onBack" class="q-mt-xl" />
       </div>
     </div>
 
     <!-- Stream View -->
     <div v-show="streaming" ref="streamContainerRef" class="stream-container">
+      <TouchGamepad
+        v-if="streaming && touchDevice && touchEnabled && !controllerConnected"
+        @input="stream.touchGamepad"
+      />
+      <q-btn
+        v-if="touchDevice"
+        class="toolbar-handle"
+        round
+        dense
+        :aria-label="$t('playPage.gameToolbar')"
+        :aria-expanded="toolbarVisible"
+        :icon="toolbarVisible ? 'mdi-chevron-up' : 'mdi-dots-horizontal'"
+        @click="toolbarVisible = !toolbarVisible"
+      />
       <!-- Toolbar (Ctrl+M) -->
-      <div class="stream-toolbar" :class="{ visible: toolbarVisible }">
+      <div
+        class="stream-toolbar"
+        :class="{ visible: toolbarVisible, mobile: touchDevice }"
+        :inert="!toolbarVisible"
+      >
         <q-btn flat dense size="sm" icon="mdi-fullscreen" tabindex="-1" @click="onFullscreen">
           <span class="gt-md q-ml-xs">{{ $t('playPage.gameFullscreen') }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gameFullscreen') }}</q-tooltip>
@@ -38,6 +50,7 @@
           flat
           dense
           size="sm"
+          v-if="!touchDevice"
           icon="mdi-mouse"
           tabindex="-1"
           @click="stream.togglePointerLock()"
@@ -55,7 +68,18 @@
         >
           <span class="gt-md q-ml-xs">{{ $t('playPage.gameDebug') }}</span>
         </q-btn>
-        <span class="stats-text text-caption text-grey-5 q-ml-sm">
+        <q-btn
+          v-if="touchDevice"
+          flat
+          dense
+          :disable="controllerConnected"
+          :aria-label="$t('playPage.gameTouch')"
+          :aria-pressed="touchEnabled && !controllerConnected"
+          :color="touchEnabled && !controllerConnected ? 'primary' : undefined"
+          :icon="controllerConnected ? 'mdi-gamepad-variant' : 'mdi-gesture-tap'"
+          @click="touchEnabled = !touchEnabled"
+        />
+        <span v-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
           {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
         </span>
         <q-space />
@@ -112,11 +136,16 @@
 </template>
 
 <script setup>
+import TouchGamepad from './TouchGamepad.vue'
 import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
 import { stopGameSession } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
+import { hasTouchGameControls } from 'src/utils/gamePreferences'
+
+const touchDevice = hasTouchGameControls()
+const touchEnabled = ref(true)
 const showDebug = ref(false)
 
 const props = defineProps({
@@ -228,6 +257,14 @@ async function onDisconnect() {
   background: #000;
 }
 
+.game-stream-wrapper.handheld {
+  position: fixed;
+  inset: 0;
+  z-index: 2100;
+  .stream-container {
+    height: 100%;
+  }
+}
 .loading-container {
   width: 100%;
   height: 100vh;
@@ -236,8 +273,9 @@ async function onDisconnect() {
 
 .stream-container {
   position: relative;
+  container-type: size;
   width: 100%;
-  height: calc(100vh - 50px); // subtract q-header height
+  height: calc(100dvh - 50px); // subtract q-header height
   background: #000;
   display: flex;
   align-items: center;
@@ -281,6 +319,24 @@ async function onDisconnect() {
   }
 }
 
+.toolbar-handle {
+  position: absolute;
+  right: max(8px, env(safe-area-inset-right));
+  top: max(6px, env(safe-area-inset-top));
+  z-index: 15;
+  color: white;
+  background: #08132999;
+}
+.stream-toolbar.mobile {
+  top: env(safe-area-inset-top);
+  padding: 2px 6px;
+  gap: 2px;
+  .q-btn {
+    min-width: 40px;
+    min-height: 40px;
+    font-size: 15px;
+  }
+}
 .stream-toolbar {
   position: absolute;
   top: 0;
