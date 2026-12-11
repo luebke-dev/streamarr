@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
+vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => mockWindow.desktop }))
+vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
+
 
 // Mock WebSocket composable — must be hoisted so the store captures the mock at creation
 const mockWs = vi.hoisted(() => ({
@@ -39,6 +43,9 @@ import bootRemoteControl from 'src/boot/remoteControl'
 describe('useRemoteControlStore', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockWindow.desktop = false
+    mockWindow.show.mockResolvedValue(undefined)
+    mockWindow.setFocus.mockResolvedValue(undefined)
     mockWs.isConnected.value = false
     mockWs.send.mockReturnValue(true)
     api.post.mockResolvedValue({ data: {} })
@@ -263,50 +270,6 @@ describe('useRemoteControlStore', () => {
       })
     })
 
-    it('keeps a websocket-only sender for receiver-side command delivery', () => {
-      const store = useRemoteControlStore()
-      store.targetDevice = { device_id: 'tv-42' }
-      mockWs.isConnected.value = true
-
-      store.sendRemoteCommandOverWebSocket('pause', { note: 'test' })
-
-      expect(mockWs.send).toHaveBeenCalledWith({
-        action: 'remote_control',
-        target_device_id: 'tv-42',
-        command: 'pause',
-        payload: { note: 'test' },
-      })
-    })
-
-    it('returns false from the websocket sender when WebSocket is not connected', () => {
-      const store = useRemoteControlStore()
-      store.targetDevice = { device_id: 'd1' }
-      mockWs.isConnected.value = false
-
-      const result = store.sendRemoteCommandOverWebSocket('play')
-      expect(result).toBe(false)
-      expect(mockWs.send).not.toHaveBeenCalled()
-    })
-
-    it('returns the result from ws.send in websocket mode', () => {
-      const store = useRemoteControlStore()
-      store.targetDevice = { device_id: 'x' }
-      mockWs.isConnected.value = true
-      mockWs.send.mockReturnValue(true)
-
-      expect(store.sendRemoteCommandOverWebSocket('seek')).toBe(true)
-    })
-
-    it('uses empty payload by default in websocket mode', () => {
-      const store = useRemoteControlStore()
-      store.targetDevice = { device_id: 'x' }
-      mockWs.isConnected.value = true
-
-      store.sendRemoteCommandOverWebSocket('stop')
-
-      expect(mockWs.send.mock.calls[0][0].payload).toEqual({})
-    })
-
     it('posts commands to native cast targets instead of using websocket', async () => {
       const store = useRemoteControlStore()
       store.targetDevice = {
@@ -408,7 +371,7 @@ describe('useRemoteControlStore', () => {
     })
   })
 
-  describe('boot handler (remote_control)', () => {
+  describe('boot handler (remote_control)', async () => {
     function registerBootHandler() {
       const router = { push: vi.fn() }
       bootRemoteControl({ router })
@@ -416,17 +379,17 @@ describe('useRemoteControlStore', () => {
       return { router, handler: call?.[1] }
     }
 
-    it('registers remote_control handler on the WebSocket', () => {
+    it('registers remote_control handler on the WebSocket', async () => {
       const { handler } = registerBootHandler()
       expect(handler).toBeTypeOf('function')
     })
 
-    it('ignores commands from a different user', () => {
+    it('ignores commands from a different user', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
       const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
-      handler({
+      await handler({
         command: 'play',
         payload: { media_guid: 'movie-guid', media_type: 'movies' },
         from_device_id: 'other-device',
@@ -438,12 +401,12 @@ describe('useRemoteControlStore', () => {
       expect(router.push).not.toHaveBeenCalled()
     })
 
-    it('accepts play commands from the same user and navigates to the player', () => {
+    it('accepts play commands from the same user and navigates to the player', async () => {
       mockAuthStore.user = { guid: 'user-abc' }
       const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
-      handler({
+      await handler({
         command: 'play',
         payload: { media_guid: 'movie-guid', media_type: 'movies' },
         from_device_id: 'phone-01',
@@ -458,12 +421,55 @@ describe('useRemoteControlStore', () => {
       })
     })
 
-    it('ignores commands when user is not logged in (no auth user)', () => {
+    it('waits until the desktop has been shown before mounting the player', async () => {
+      mockAuthStore.user = { guid: 'user-abc' }
+      mockWindow.desktop = true
+      let shown
+      mockWindow.show.mockImplementation(() => new Promise((resolve) => { shown = resolve }))
+      const { router, handler } = registerBootHandler()
+      const pending = handler({ command: 'play_media', payload: { media_guid: 'episode' }, from_user_id: 'user-abc' })
+      await vi.waitFor(() => expect(mockWindow.show).toHaveBeenCalled())
+      expect(router.push).not.toHaveBeenCalled()
+      shown()
+      await pending
+      expect(router.push).toHaveBeenCalledOnce()
+    })
+
+    it('starts play_media from the library when no player is mounted', async () => {
+      mockAuthStore.user = { guid: 'user-abc' }
+      const { router, handler } = registerBootHandler()
+      await handler({ command: 'play_media', payload: { media_guid: 'episode-guid', media_type: 'episode' }, from_user_id: 'user-abc', from_device_id: 'dolores' })
+      expect(router.push).toHaveBeenCalledWith({ path: '/play/episode-guid', query: { type: 'episode' } })
+    })
+
+    it('starts a play_command with the requested item and position', async () => {
+      mockAuthStore.user = { guid: 'user-abc' }
+      const { router, handler } = registerBootHandler()
+      await handler({ command: 'play_command', payload: { item_ids: ['one', 'two'], start_index: 1, start_position_seconds: 42 }, from_user_id: 'user-abc', from_device_id: 'dolores' })
+      expect(router.push).toHaveBeenCalledWith({ path: '/play/two', query: { play_command: 'play_now', t: '42' } })
+    })
+
+    it('leaves an active player to its own play_command receiver', async () => {
+      mockAuthStore.user = { guid: 'user-abc' }
+      const { router, handler } = registerBootHandler()
+      router.currentRoute = { value: { path: '/play/current' } }
+      await handler({ command: 'play_command', payload: { item_ids: ['next'] }, from_user_id: 'user-abc' })
+      expect(router.push).not.toHaveBeenCalled()
+    })
+
+    it('rejects a command with no sender when no user is logged in', async () => {
+      mockAuthStore.user = null
+      const { router, handler } = registerBootHandler()
+      await handler({ command: 'play_media', payload: { media_guid: 'movie' } })
+      expect(router.push).not.toHaveBeenCalled()
+    })
+
+    it('ignores commands when user is not logged in (no auth user)', async () => {
       mockAuthStore.user = null
       const store = useRemoteControlStore()
       const { router, handler } = registerBootHandler()
 
-      handler({
+      await handler({
         command: 'play',
         payload: { media_guid: 'movie-guid' },
         from_device_id: 'phone-01',

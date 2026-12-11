@@ -22,6 +22,7 @@ license = "proprietary"
 # the app gets no hardware decode (docs/plans/spike-01-gstreamer.md).
 
 [dependencies]
+libc = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 log = "0.4"

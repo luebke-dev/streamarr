@@ -112,7 +112,10 @@ mod tests {
         });
 
         assert_eq!(find(&pairs, "hwdec"), Some("auto-safe"));
-        assert_eq!(find(&pairs, "ao"), Some("auto"));
+        // Automatic selection is absence of an override, not a driver named auto.
+        assert_eq!(find(&pairs, "ao"), None);
+        let explicit = with(|o| o.ao = "pipewire".to_string());
+        assert_eq!(find(&explicit, "ao"), Some("pipewire"));
     }
 
     #[test]
@@ -174,6 +177,7 @@ mod handle {
     extern "C" {
         fn mpv_create() -> *mut c_void;
         fn mpv_initialize(ctx: *mut c_void) -> c_int;
+        fn mpv_load_config_file(ctx: *mut c_void, filename: *const c_char) -> c_int;
         fn mpv_set_option_string(
             ctx: *mut c_void,
             name: *const c_char,
@@ -275,7 +279,21 @@ mod handle {
         /// Applies the translated options in order, so last-wins still holds.
         pub fn apply_options(&self, pairs: &[(String, String)]) -> Result<(), LibmpvError> {
             for (name, value) in pairs {
-                self.set_option(name, value)?;
+                if name == "config-dir" {
+                    let path = std::path::Path::new(value).join("mpv.conf");
+                    if path.is_file() {
+                        let filename = cstring(&path.to_string_lossy(), "mpv_load_config_file")?;
+                        let code = unsafe { mpv_load_config_file(self.handle, filename.as_ptr()) };
+                        if code < 0 {
+                            return Err(describe("mpv_load_config_file", code));
+                        }
+                    }
+                    continue;
+                }
+                self.set_option(name, value).map_err(|mut error| {
+                    error.message = format!("option {name}: {}", error.message);
+                    error
+                })?;
             }
             Ok(())
         }
@@ -506,6 +524,7 @@ mod render_ctx {
             params: *mut MpvRenderParam,
         ) -> c_int;
         fn mpv_render_context_render(ctx: *mut c_void, params: *mut MpvRenderParam) -> c_int;
+        fn mpv_render_context_update(ctx: *mut c_void) -> u64;
         fn mpv_render_context_free(ctx: *mut c_void);
         fn mpv_error_string(code: c_int) -> *const c_char;
     }
@@ -572,6 +591,11 @@ mod render_ctx {
             Ok(Self { handle })
         }
 
+        /// Poll the render API for a frame that needs presenting.
+        pub fn needs_update(&self) -> bool {
+            unsafe { mpv_render_context_update(self.handle) & 1 != 0 }
+        }
+
         /// Draws the current frame into the bound framebuffer.
         ///
         /// `fbo` is 0 for the default framebuffer, which is what a window surface uses.
@@ -617,7 +641,8 @@ mod render_ctx {
         }
     }
 
-    unsafe impl Send for MpvRenderContext {}
+    // The context is deliberately !Send: creation, rendering and destruction all
+    // belong to the same render thread and its current EGL context.
 }
 
 #[cfg(feature = "libmpv")]
@@ -846,12 +871,8 @@ pub const OBSERVED_PROPERTIES: [&str; 6] = [
     "core-idle",
 ];
 
-/// Turns mpv's textual property value into the JSON value the IPC path produced.
-///
-/// The IPC path handed `PlayerState::apply_event` typed JSON — numbers for `time-pos`, a
-/// boolean for `pause`. Reading properties as text is simpler than one format per property,
-/// but the *types* still have to come out right, or `apply_event` sees a string where it
-/// expects a flag and quietly ignores it.
+/// Converts legacy text fixtures to JSON. Production observers use DOUBLE and FLAG
+/// directly, because mpv's human-readable strings follow the core thread's locale.
 pub fn json_from_property_text(text: &str) -> serde_json::Value {
     match text {
         // mpv spells flags as yes/no in its string representation.
@@ -870,7 +891,7 @@ mod events {
     use std::time::Duration;
 
     use super::handle::{Libmpv, LibmpvError};
-    use super::{json_from_property_text, OBSERVED_PROPERTIES};
+    use super::OBSERVED_PROPERTIES;
 
     #[repr(C)]
     struct MpvEvent {
@@ -901,8 +922,10 @@ mod events {
 
     const EVENT_NONE: c_int = 0;
     const EVENT_PROPERTY_CHANGE: c_int = 22;
-    /// `MPV_FORMAT_STRING`.
-    const FORMAT_STRING: c_int = 1;
+    const EVENT_END_FILE: c_int = 7;
+    const EVENT_FILE_LOADED: c_int = 8;
+    const FORMAT_FLAG: c_int = 3;
+    const FORMAT_DOUBLE: c_int = 5;
 
     impl Libmpv {
         /// Subscribes to the properties the state machine needs.
@@ -920,7 +943,11 @@ mod events {
                         self.as_raw(),
                         index as u64 + 1,
                         c_name.as_ptr(),
-                        FORMAT_STRING,
+                        if matches!(*name, "pause" | "eof-reached" | "core-idle") {
+                            FORMAT_FLAG
+                        } else {
+                            FORMAT_DOUBLE
+                        },
                     )
                 };
                 if code < 0 {
@@ -967,6 +994,18 @@ mod events {
                     // mpv signals "nothing happened within the timeout" this way.
                     return None;
                 }
+                if event.event_id == EVENT_FILE_LOADED {
+                    return Some(serde_json::json!({"event": "file-loaded"}));
+                }
+                if event.event_id == EVENT_END_FILE {
+                    // mpv_event_end_file begins with reason and error (client.h).
+                    let error = if event.data.is_null() {
+                        0
+                    } else {
+                        unsafe { *(event.data as *const c_int).add(1) }
+                    };
+                    return Some(serde_json::json!({"event": "end-file", "error": error}));
+                }
                 if event.event_id != EVENT_PROPERTY_CHANGE {
                     // Other events (file loaded, end file, …) are the caller's business via
                     // `property_string`; only the state properties travel this path today.
@@ -981,28 +1020,26 @@ mod events {
                     continue;
                 }
                 let change = unsafe { &*change };
-                if change.format != FORMAT_STRING || change.data.is_null() || change.name.is_null()
-                {
-                    // An unavailable property (format NONE) is a valid state, not an error.
+                if change.data.is_null() || change.name.is_null() {
                     continue;
                 }
                 let name = unsafe { CStr::from_ptr(change.name) }
                     .to_string_lossy()
                     .into_owned();
-                // The string belongs to mpv and is only valid until the next wait_event, so
-                // it is copied out immediately.
-                let raw = unsafe { *(change.data as *const *const c_char) };
-                if raw.is_null() {
-                    continue;
-                }
-                let text = unsafe { CStr::from_ptr(raw) }
-                    .to_string_lossy()
-                    .into_owned();
+                let data = match change.format {
+                    FORMAT_FLAG => {
+                        serde_json::Value::Bool(unsafe { *(change.data as *const c_int) } != 0)
+                    }
+                    FORMAT_DOUBLE => serde_json::json!(unsafe { *(change.data as *const f64) }),
+                    // NONE means unavailable. Never parse human-formatted strings: the
+                    // core may format them with GTK's decimal comma on another thread.
+                    _ => continue,
+                };
 
                 return Some(serde_json::json!({
                     "event": "property-change",
                     "name": name,
-                    "data": json_from_property_text(&text),
+                    "data": data,
                 }));
             }
         }
@@ -1171,6 +1208,45 @@ mod track_tests {
     }
 }
 
+/// Thread-scoped numeric locale required by libmpv. GTK may select a comma-decimal
+/// locale process-wide; do not change the UI locale while parsing player commands.
+#[cfg(all(feature = "libmpv", target_os = "linux"))]
+pub struct NumericLocale {
+    previous: libc::locale_t,
+    current: libc::locale_t,
+}
+#[cfg(all(feature = "libmpv", target_os = "linux"))]
+impl NumericLocale {
+    pub fn enter() -> Result<Self, LibmpvError> {
+        let current =
+            unsafe { libc::newlocale(libc::LC_NUMERIC_MASK, c"C".as_ptr(), std::ptr::null_mut()) };
+        if current.is_null() {
+            return Err(LibmpvError {
+                call: "newlocale",
+                message: "C numeric locale unavailable".into(),
+            });
+        }
+        let previous = unsafe { libc::uselocale(current) };
+        if previous.is_null() {
+            unsafe { libc::freelocale(current) };
+            return Err(LibmpvError {
+                call: "uselocale",
+                message: "Could not set thread numeric locale".into(),
+            });
+        }
+        Ok(Self { previous, current })
+    }
+}
+#[cfg(all(feature = "libmpv", target_os = "linux"))]
+impl Drop for NumericLocale {
+    fn drop(&mut self) {
+        unsafe {
+            libc::uselocale(self.previous);
+            libc::freelocale(self.current);
+        }
+    }
+}
+
 /// A playback session on an in-process libmpv, shaped like the process-based [`Mpv`].
 ///
 /// The point of the facade is that `playback.rs` already talks in terms of "send a command,
@@ -1191,6 +1267,8 @@ pub struct InProcessPlayer {
     /// Shared, not owned: the instance outlives a session, because the shell creates it once
     /// before GTK and every later playback reuses it.
     mpv: std::sync::Arc<Libmpv>,
+    #[cfg(target_os = "linux")]
+    _locale: NumericLocale,
 }
 
 #[cfg(feature = "libmpv")]
@@ -1201,15 +1279,34 @@ impl InProcessPlayer {
         url: &str,
         options: &crate::mpv::PlayerOptions,
     ) -> Result<Self, LibmpvError> {
+        let player = Self::prepare(mpv, options)?;
+        player.load(url)?;
+        Ok(player)
+    }
+
+    /// Apply options before the renderer can issue its first update.
+    pub fn prepare(
+        mpv: std::sync::Arc<Libmpv>,
+        options: &crate::mpv::PlayerOptions,
+    ) -> Result<Self, LibmpvError> {
+        #[cfg(target_os = "linux")]
+        let locale = NumericLocale::enter()?;
+        for _ in 0..256 {
+            if mpv.next_state_event(std::time::Duration::ZERO).is_none() {
+                break;
+            }
+        }
         mpv.apply_options(&option_pairs(options))?;
         mpv.observe_state_properties()?;
+        Ok(Self {
+            mpv,
+            #[cfg(target_os = "linux")]
+            _locale: locale,
+        })
+    }
 
-        let player = Self { mpv };
-        // `loadfile` rather than `play`: a stream URL with a token must not be re-parsed as an
-        // option. Quoting keeps a URL with `&` or `?` in one piece — a stream URL is exactly
-        // the case where that happens.
-        player.mpv.command(&format!("loadfile {}", quote(url)))?;
-        Ok(player)
+    pub fn load(&self, url: &str) -> Result<(), LibmpvError> {
+        self.mpv.command(&format!("loadfile {}", quote(url)))
     }
 
     /// Runs an IPC-shaped command, e.g. `{"command": ["set_property", "pause", true]}`.
@@ -1333,5 +1430,44 @@ mod session_tests {
             .and_then(|value| value.parse().ok())
             .expect("volume lesbar");
         assert!((volume - 33.0).abs() < 0.01, "volume war {volume}");
+    }
+}
+
+#[cfg(all(test, feature = "libmpv", target_os = "linux"))]
+mod numeric_locale_tests {
+    use super::{Libmpv, NumericLocale};
+
+    #[test]
+    fn decimal_resume_is_valid_under_a_german_ui_locale() {
+        // Only this test thread changes locale, so concurrent tests and GTK stay intact.
+        let mpv = Libmpv::create().unwrap();
+        let german = unsafe {
+            libc::newlocale(
+                libc::LC_NUMERIC_MASK,
+                c"de_DE.UTF-8".as_ptr(),
+                std::ptr::null_mut(),
+            )
+        };
+        if german.is_null() {
+            eprintln!(
+                "German locale unavailable; the isolated GTK acceptance test covers this case"
+            );
+            return;
+        }
+        let previous = unsafe { libc::uselocale(german) };
+        assert!(mpv.set_option("start", "870.000").is_err());
+        {
+            let _numeric = NumericLocale::enter().unwrap();
+            mpv.set_option("start", "870.000").unwrap();
+            mpv.command("set volume 42.5").unwrap();
+        }
+        assert!(
+            mpv.set_option("start", "870.000").is_err(),
+            "UI locale was not restored"
+        );
+        unsafe {
+            libc::uselocale(previous);
+            libc::freelocale(german);
+        }
     }
 }

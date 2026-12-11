@@ -11,8 +11,23 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
 
 let unsubscribe = null
+
+async function revealDesktop() {
+  if (!isDesktopApp()) return true
+  try {
+    const { getCurrentWindow } = await import('@tauri-apps/api/window')
+    const window = getCurrentWindow()
+    await window.show()
+    await window.setFocus()
+    return true
+  } catch (error) {
+    logger.warn('[RemoteControl] Could not reveal desktop window:', error)
+    return false
+  }
+}
 
 export default boot(({ router }) => {
   // Clean up any previous handler (hot reload safety)
@@ -25,29 +40,45 @@ export default boot(({ router }) => {
   const authStore = useAuthStore()
   const remoteControlStore = useRemoteControlStore()
 
-  unsubscribe = ws.on('remote_control', (data) => {
+  unsubscribe = ws.on('remote_control', async (data) => {
     const { command, payload, from_device_id, from_user_id } = data
 
     // Only accept commands from same user
-    if (from_user_id !== authStore.user?.guid) {
+    if (!authStore.user?.guid || from_user_id !== authStore.user.guid) {
       logger.warn('[RemoteControl Boot] Ignoring command from different user')
       return
     }
 
     logger.debug('[RemoteControl Boot] Command received:', command, payload)
 
-    if (command === 'play' && payload) {
-      const { media_type, media_guid } = payload
-
-      if (media_guid) {
-        remoteControlStore.isRemoteControlled = true
-        remoteControlStore.remoteController = from_device_id
-
-        router.push({
-          path: `/play/${media_guid}`,
-          query: { type: media_type || 'movie' },
-        })
-      }
+    if (!payload) return
+    // The player-specific receiver only exists on PlayPage. Remote starts must
+    // also work while the desktop is showing its library or settings.
+    if (command === 'play' || command === 'play_media') {
+      if (typeof payload.media_guid !== 'string' || !payload.media_guid) return
+      if (command === 'play_media' && router.currentRoute?.value?.path?.startsWith('/play/')) return
+      remoteControlStore.isRemoteControlled = true
+      remoteControlStore.remoteController = from_device_id
+      if (!await revealDesktop()) return
+      router.push({
+        path: `/play/${payload.media_guid}`,
+        query: { type: payload.media_type || 'movie' },
+      })
+    } else if (command === 'play_command') {
+      if (router.currentRoute?.value?.path?.startsWith('/play/')) return
+      const items = Array.isArray(payload.item_ids) ? payload.item_ids : []
+      const index = Number.isInteger(payload.start_index) && payload.start_index >= 0 ? payload.start_index : 0
+      const mediaId = items[index] || items[0]
+      if (typeof mediaId !== 'string' || !mediaId) return
+      const query = { play_command: payload.play_command || 'play_now' }
+      if (payload.media_source_id) query.media_source_id = payload.media_source_id
+      if (payload.start_position_seconds !== undefined) query.t = String(payload.start_position_seconds)
+      if (payload.audio_stream_index !== undefined) query.audio_stream_index = String(payload.audio_stream_index)
+      if (payload.subtitle_stream_index !== undefined) query.subtitle_stream_index = String(payload.subtitle_stream_index)
+      remoteControlStore.isRemoteControlled = true
+      remoteControlStore.remoteController = from_device_id
+      if (!await revealDesktop()) return
+      router.push({ path: `/play/${mediaId}`, query })
     }
   })
 

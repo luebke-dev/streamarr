@@ -225,8 +225,12 @@ impl PlayerOptions {
             "--no-terminal".to_string(),
             format!("--vo={}", self.vo),
             format!("--hwdec={}", self.hwdec),
-            format!("--ao={}", self.ao),
         ];
+
+        // Omit automatic audio selection: mpv has no output driver named "auto".
+        if self.ao != "auto" && !self.ao.is_empty() {
+            args.push(format!("--ao={}", self.ao));
+        }
 
         if !self.config_dir.as_os_str().is_empty() {
             args.push(format!("--config-dir={}", self.config_dir.display()));
@@ -1095,9 +1099,10 @@ mod tests {
     #[test]
     fn audio_output_defaults_to_the_real_device() {
         assert_eq!(PlayerOptions::default().ao, "auto");
-        assert!(PlayerOptions::default()
+        assert!(!PlayerOptions::default()
             .to_args()
-            .contains(&"--ao=auto".to_string()));
+            .iter()
+            .any(|arg| arg.starts_with("--ao=")));
     }
 
     /// The other half of the same rule: tests must be able to silence playback, and

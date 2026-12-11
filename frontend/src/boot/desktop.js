@@ -1,6 +1,10 @@
 import { defineBoot } from '#q-app/wrappers'
 import { isDesktopApp, openExternalUrl } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
+import { watch } from 'vue'
+import { useAuthStore } from 'src/stores/auth'
+import { api } from 'src/boot/axios'
+import { registerDesktopControls } from 'src/utils/desktopConnection'
 
 function isExternalNavigation(url) {
   if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
@@ -16,6 +20,12 @@ function findAnchor(target) {
 
 export default defineBoot(() => {
   if (!isDesktopApp()) return
+  const auth = useAuthStore()
+  watch(() => auth.isAuthenticated, (authenticated) => {
+    if (authenticated) registerDesktopControls(api).catch((error) => {
+      logger.warn('[Desktop] Capability registration failed:', error)
+    })
+  }, { immediate: true })
 
   document.addEventListener('click', (event) => {
     const anchor = findAnchor(event.target)

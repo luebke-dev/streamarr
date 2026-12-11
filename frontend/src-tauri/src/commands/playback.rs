@@ -59,6 +59,8 @@ pub enum PlayerCommand {
     /// which owns the IPC socket. A clone kept in the shared state would be one more thing
     /// to keep in sync, and it would be wrong exactly when a track is added mid-playback.
     TrackList(Sender<TrackList>),
+    /// Resizing stays on the GL-owning render thread.
+    Resize(u32, u32),
     /// Stop and end the thread.
     Stop,
 }
@@ -106,6 +108,8 @@ struct Running {
 #[derive(Default)]
 pub struct PlaybackService {
     current: Mutex<Option<Running>>,
+    start_gate: Mutex<()>,
+    viewport: Mutex<Option<(u32, u32)>>,
 }
 
 impl PlaybackService {
@@ -124,6 +128,14 @@ impl PlaybackService {
     pub fn summary(&self) -> Option<PlaybackSummary> {
         let guard = self.current.lock().unwrap();
         guard.as_ref().map(|running| running.summary.clone())
+    }
+
+    pub fn resize(&self, width: u32, height: u32) {
+        if width == 0 || height == 0 {
+            return;
+        }
+        *self.viewport.lock().unwrap() = Some((width, height));
+        let _ = self.send(PlayerCommand::Resize(width, height));
     }
 
     /// Sends a command, or reports that nothing is playing.
@@ -151,6 +163,11 @@ impl PlaybackService {
     }
 
     pub fn stop(&self) -> Option<(PlaybackSummary, PlayerState)> {
+        let _gate = self.start_gate.lock().unwrap();
+        self.stop_current()
+    }
+
+    fn stop_current(&self) -> Option<(PlaybackSummary, PlayerState)> {
         let mut guard = self.current.lock().unwrap();
         let mut running = guard.take()?;
         // A failed send means the thread already ended; either way the join below
@@ -299,6 +316,11 @@ fn start_player(
     item_guid: String,
     plan: PlaybackPlan,
 ) -> Result<PlaybackSummary, String> {
+    // One libmpv core owns one render context. Finish the previous renderer before
+    // creating another, including concurrent remote starts.
+    let service = state.playback();
+    let _start = service.start_gate.lock().unwrap();
+    service.stop_current();
     // The tunnel, when the profile pins an address. Without it mpv resolves the name
     // itself, which for a split-DNS deployment returns a dead address and the stream
     // never starts — with no error at all.
@@ -382,14 +404,37 @@ fn start_player(
 
     #[cfg(feature = "libmpv")]
     let (start_handles, start_size) = {
-        let window = app
-            .get_webview_window("main")
-            .ok_or("Kein Hauptfenster für die Videofläche")?;
-        let size = window
-            .inner_size()
-            .map(|s| (s.width, s.height))
-            .unwrap_or((0, 0));
-        (crate::render::read_handles(&window, size)?, size)
+        // GTK destroys/recreates its wl_surface when a hidden window is mapped.
+        // Read fresh handles on the GTK thread, after actual map/realize readiness,
+        // rather than borrowing an invalid pointer from a background window.
+        let (tx, rx) = std::sync::mpsc::sync_channel(1);
+        let app_handle = app.clone();
+        let fullscreen = options.fullscreen;
+        app.run_on_main_thread(move || {
+            use gtk::prelude::WidgetExt;
+            let result = (|| {
+                let window = app_handle
+                    .get_webview_window("main")
+                    .ok_or("Kein Hauptfenster für die Videofläche")?;
+                window.show().map_err(|e| e.to_string())?;
+                window
+                    .set_fullscreen(fullscreen)
+                    .map_err(|e| e.to_string())?;
+                let native = window.gtk_window().map_err(|e| e.to_string())?;
+                if !native.is_realized() || !native.is_mapped() {
+                    return Err("Das Wiedergabefenster ist noch nicht bereit".to_string());
+                }
+                let size = window
+                    .inner_size()
+                    .map(|s| (s.width, s.height))
+                    .map_err(|e| e.to_string())?;
+                Ok((crate::render::read_handles(&window, size)?, size))
+            })();
+            let _ = tx.send(result);
+        })
+        .map_err(|e| e.to_string())?;
+        rx.recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| "Wiedergabefenster antwortet nicht".to_string())??
     };
     #[cfg(feature = "libmpv")]
     // Cloned, not taken: the instance serves every playback of this app run.
@@ -476,6 +521,9 @@ fn start_player(
         _tunnel: tunnel,
         handle: Some(handle),
     });
+    if let Some((width, height)) = *service.viewport.lock().unwrap() {
+        let _ = service.send(PlayerCommand::Resize(width, height));
+    }
 
     // Let the UI know playback started, including whether it is a transcode — the user
     // should not have to guess why the server is busy.
@@ -496,7 +544,7 @@ enum Backend {
         player: streamarr_desktop_player::libmpv::InProcessPlayer,
         /// Owns the GL context, so it must live exactly as long as the picture does. Dropped
         /// with the backend, which is what removes the video surface from the window.
-        _surface: crate::render::VideoSurface,
+        _surface: crate::render::Renderer,
     },
 }
 
@@ -516,9 +564,16 @@ impl Backend {
         handles: &crate::render::WindowHandles,
         size: (u32, u32),
     ) -> Result<Self, String> {
-        let surface = crate::render::VideoSurface::create(handles, &mpv, size)?;
-        let player = streamarr_desktop_player::libmpv::InProcessPlayer::start(mpv, url, options)
-            .map_err(|e| format!("libmpv konnte die Wiedergabe nicht starten: {e}"))?;
+        let player =
+            streamarr_desktop_player::libmpv::InProcessPlayer::prepare(mpv.clone(), options)
+                .map_err(|e| format!("libmpv-Optionen konnten nicht angewandt werden: {e}"))?;
+        log::info!("Native Wiedergabe: Videofläche wird angelegt");
+        let surface = crate::render::Renderer::start(*handles, mpv, size)?;
+        log::info!("Native Wiedergabe: Videofläche bereit, Mediendatei wird geöffnet");
+        player
+            .load(url)
+            .map_err(|e| format!("libmpv konnte die Datei nicht öffnen: {e}"))?;
+        log::info!("Native Wiedergabe: Mediendatei an mpv übergeben");
         Ok(Self::InProcess {
             player,
             _surface: surface,
@@ -528,7 +583,9 @@ impl Backend {
     fn send(&mut self, command: &serde_json::Value) -> Result<(), String> {
         match self {
             #[cfg(not(feature = "libmpv"))]
-            Self::Process(mpv) => mpv.send(command).map_err(|e| e.to_string()),
+            Self::Process(mpv) => mpv
+                .send(command.get("command").unwrap_or(command))
+                .map_err(|e| e.to_string()),
             #[cfg(feature = "libmpv")]
             Self::InProcess { player, .. } => player.send(command).map_err(|e| e.to_string()),
         }
@@ -562,6 +619,24 @@ impl Backend {
             Self::Process(mpv) => mpv.next_event(timeout),
             #[cfg(feature = "libmpv")]
             Self::InProcess { player, .. } => player.next_event(timeout),
+        }
+    }
+
+    fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        match self {
+            #[cfg(not(feature = "libmpv"))]
+            Self::Process(_) => Ok(()),
+            #[cfg(feature = "libmpv")]
+            Self::InProcess { _surface, .. } => _surface.resize((width, height)),
+        }
+    }
+
+    fn render_pending(&mut self) -> Result<(), String> {
+        match self {
+            #[cfg(not(feature = "libmpv"))]
+            Self::Process(_) => Ok(()),
+            #[cfg(feature = "libmpv")]
+            Self::InProcess { .. } => Ok(()),
         }
     }
 
@@ -624,6 +699,13 @@ fn monitor(
                     let _ =
                         mpv.send(&serde_json::json!({ "command": ["set_property", name, value] }));
                 }
+                PlayerCommand::Resize(width, height) => {
+                    if width > 0 && height > 0 {
+                        if let Err(error) = mpv.resize(width, height) {
+                            log::warn!("Videofläche konnte nicht angepasst werden: {error}");
+                        }
+                    }
+                }
                 PlayerCommand::TrackList(reply) => {
                     // Read here, on the thread that owns the socket. A send failure means
                     // the caller gave up waiting, which is not an error worth logging.
@@ -632,8 +714,16 @@ fn monitor(
             }
         }
 
-        // A short timeout keeps commands responsive without busy-waiting.
-        if let Some(event) = mpv.next_event(std::time::Duration::from_millis(200)) {
+        // The native render API needs an explicit pump, on this same GL-owning
+        // thread. Without it video stalls even though loadfile was accepted.
+        if let Err(error) = mpv.render_pending() {
+            log::error!("Videoframe konnte nicht angezeigt werden: {error}");
+            let _ = app.emit("player:stopped", &state.lock().unwrap().clone());
+            mpv.stop();
+            return;
+        }
+        let timeout = if cfg!(feature = "libmpv") { 8 } else { 200 };
+        if let Some(event) = mpv.next_event(std::time::Duration::from_millis(timeout)) {
             let name = event
                 .get("event")
                 .and_then(serde_json::Value::as_str)
@@ -665,7 +755,22 @@ fn monitor(
                     guard.loaded = true;
                 }
                 let _ = app.emit("player:loaded", &summary);
+                let _ = app.emit("player:state", &state.lock().unwrap().clone());
             } else if name == "end-file" {
+                if event
+                    .get("error")
+                    .and_then(|value| value.as_i64())
+                    .unwrap_or(0)
+                    < 0
+                {
+                    log::error!(
+                        "mpv konnte die Mediendatei nicht laden (Fehler {:?})",
+                        event.get("error")
+                    );
+                    let _ = app.emit("player:stopped", &state.lock().unwrap().clone());
+                    mpv.stop();
+                    return;
+                }
                 // The state is marked as ended here; what to *store* for it is decided
                 // by `position_to_store`, where the end-margin rules live and are
                 // tested. Reporting the raw position would resume a film two minutes
@@ -875,6 +980,10 @@ pub fn player_seek(
 pub fn chosen_hdr_mode() -> HdrMode {
     let display_supports_hdr10 =
         streamarr_desktop_player::display_hdr::any_display_supports_hdr10();
+    // The embedded RGBA8/GLES surface does not submit HDR metadata to Wayland.
+    #[cfg(feature = "libmpv")]
+    let renderer_supports_passthrough = false;
+    #[cfg(not(feature = "libmpv"))]
     let renderer_supports_passthrough = streamarr_desktop_player::mpv_caps::detect()
         .map(|caps| caps.supports_hdr_passthrough())
         .unwrap_or(false);
@@ -906,6 +1015,16 @@ pub fn player_set_property(
     state
         .playback()
         .send(PlayerCommand::SetProperty(name, value))
+}
+
+/// Toggle the same top-level that hosts the embedded video.
+#[tauri::command]
+pub fn player_toggle_fullscreen(app: tauri::AppHandle) -> Result<bool, String> {
+    use tauri::Manager;
+    let window = app.get_webview_window("main").ok_or("Kein Hauptfenster")?;
+    let value = !window.is_fullscreen().map_err(|e| e.to_string())?;
+    window.set_fullscreen(value).map_err(|e| e.to_string())?;
+    Ok(value)
 }
 
 /// Stops playback.
@@ -1099,6 +1218,9 @@ mod tests {
         // have locked in the *absence* of a feature that is now implemented — and passed,
         // because it tested a hardcoded `false` rather than the code path.
         let display = streamarr_desktop_player::display_hdr::any_display_supports_hdr10();
+        #[cfg(feature = "libmpv")]
+        let renderer = false;
+        #[cfg(not(feature = "libmpv"))]
         let renderer = streamarr_desktop_player::mpv_caps::detect()
             .map(|c| c.supports_hdr_passthrough())
             .unwrap_or(false);
