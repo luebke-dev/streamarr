@@ -65,15 +65,15 @@ function submit() {
   width: min(94vw, 46rem);
   max-width: 94vw;
   padding: clamp(16px, 3vw, 32px);
-  background: #131b29;
+  background: #191919;
   color: white;
-  border-radius: 20px;
+  border-radius: 12px;
   input {
     width: 100%;
     font-size: 1.4rem;
-    background: #0a101b;
+    background: #101010;
     color: white;
-    border: 1px solid #53637b;
+    border: 1px solid #555;
     border-radius: 10px;
     padding: 12px 16px;
     margin-bottom: 16px;
@@ -90,7 +90,7 @@ function submit() {
     font-size: clamp(0.85rem, 1.4vw, 1.25rem);
   }
   .q-btn--flat {
-    background: #223047;
+    background: #303030;
   }
   @for $i from 2 through 4 {
     .span-#{$i} {
