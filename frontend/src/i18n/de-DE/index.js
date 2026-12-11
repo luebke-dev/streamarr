@@ -1623,6 +1623,8 @@ export default {
     downloadAndPlay: 'Herunterladen & spielen',
     gameDownloading: 'Das Spiel wird heruntergeladen — das kann einen Moment dauern.',
     tryAgain: 'Erneut versuchen',
+    gameToolbar: 'Spielleiste',
+    gameTouch: 'Touch-Steuerung',
     gameFullscreen: 'Vollbild',
     gamePointerLock: 'Maus sperren',
     gameMatchResolution: 'Auflösung anpassen',

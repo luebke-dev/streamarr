@@ -1,6 +1,6 @@
 {
   "appId": "media.streamarr.app",
-  "appName": "streamarr.media",
+  "appName": "Streamarr",
   "webDir": "www",
   "server": {
     "androidScheme": "https"

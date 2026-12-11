@@ -2004,6 +2004,8 @@ export default {
     downloadAndPlay: 'Download & play',
     gameDownloading: 'The game is downloading — this can take a moment.',
     tryAgain: 'Try again',
+    gameToolbar: 'Game toolbar',
+    gameTouch: 'Touch controls',
     gameFullscreen: 'Fullscreen',
     gamePointerLock: 'Lock Mouse',
     gameMatchResolution: 'Match resolution',
