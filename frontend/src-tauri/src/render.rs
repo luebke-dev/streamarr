@@ -391,8 +391,11 @@ impl VideoSurface {
                 if let Some(path) = std::env::var_os("STREAMARR_RENDER_FRAME_PATH") {
                     let mut image =
                         format!("P6\n{} {}\n255\n", self.width, self.height).into_bytes();
-                    for pixel in pixels.chunks_exact(4) {
-                        image.extend_from_slice(&pixel[..3]);
+                    // glReadPixels starts at the bottom, PPM files at the top.
+                    for row in pixels.chunks_exact(self.width as usize * 4).rev() {
+                        for pixel in row.chunks_exact(4) {
+                            image.extend_from_slice(&pixel[..3]);
+                        }
                     }
                     let _ = std::fs::write(path, image);
                 }

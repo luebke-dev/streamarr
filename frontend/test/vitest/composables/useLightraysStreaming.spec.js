@@ -51,7 +51,10 @@ describe('useLightraysStreaming gamepad', () => {
     vi.stubGlobal('navigator', {
       getGamepads: vi.fn(() => []),
     })
-    vi.stubGlobal('requestAnimationFrame', vi.fn(() => 1))
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 1),
+    )
     vi.stubGlobal('cancelAnimationFrame', vi.fn())
     // happy-dom has no WebSocket; sendInput reads WebSocket.OPEN when no data
     // channel is open, so the global must exist for the no-op path to run.
@@ -87,9 +90,7 @@ describe('useLightraysStreaming gamepad', () => {
     const { stream } = mountStreaming()
     stream.bindInput(makeVideo(), null)
 
-    window.dispatchEvent(
-      Object.assign(new Event('gamepadconnected'), { gamepad: makePad() }),
-    )
+    window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: makePad() }))
 
     expect(stream.controllerConnected.value).toBe(true)
     expect(stream.controllerName.value).toBe('Test Pad')
@@ -99,9 +100,7 @@ describe('useLightraysStreaming gamepad', () => {
     const { stream } = mountStreaming()
     stream.bindInput(makeVideo(), null)
 
-    window.dispatchEvent(
-      Object.assign(new Event('gamepadconnected'), { gamepad: makePad() }),
-    )
+    window.dispatchEvent(Object.assign(new Event('gamepadconnected'), { gamepad: makePad() }))
     expect(stream.controllerConnected.value).toBe(true)
 
     window.dispatchEvent(new Event('gamepaddisconnected'))
@@ -135,5 +134,120 @@ describe('useLightraysStreaming gamepad', () => {
     stream.bindInput(makeVideo(), null)
     stream.unbindInput()
     expect(globalThis.cancelAnimationFrame).toHaveBeenCalled()
+  })
+  async function connect(pad) {
+    const { stream, wrapper } = mountStreaming()
+    const messages = []
+    const channel = {
+      label: 'input',
+      readyState: 'open',
+      send: (msg) => messages.push(JSON.parse(msg)),
+    }
+    let socket, peer
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        static OPEN = 1
+        readyState = 1
+        send = vi.fn()
+        close = vi.fn()
+        constructor() {
+          socket = this
+        }
+      },
+    )
+    vi.stubGlobal(
+      'RTCPeerConnection',
+      class {
+        constructor() {
+          peer = this
+        }
+        close = vi.fn()
+        setRemoteDescription = vi.fn()
+        setLocalDescription = vi.fn()
+        createAnswer = vi.fn(async () => ({ sdp: 'answer' }))
+      },
+    )
+    vi.stubGlobal('RTCSessionDescription', class {})
+    navigator.getGamepads.mockReturnValue([pad])
+    stream.bindInput(makeVideo(), null)
+    stream.connectWebSocket('test', '', '', 'wss://streamarr.test/input')
+    socket.onmessage({ data: JSON.stringify({ type: 'offer', sdp: 'test' }) })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    peer.ondatachannel({ channel })
+    stream.streaming.value = true
+    const tick = () => requestAnimationFrame.mock.calls.at(-1)[0]()
+    tick()
+    messages.length = 0
+    return { messages, pad, wrapper, tick, channel }
+  }
+
+  it('keeps both sticks independent of RB and RT on standard Xbox pads', async () => {
+    const { messages, pad, wrapper, tick } = await connect(makePad())
+    pad.axes = [-1, 1, 1, -1]
+    tick()
+    expect(messages).toEqual([
+      { type: 'gamepadaxis', stick: 0, axis: 0, value: -1 },
+      { type: 'gamepadaxis', stick: 0, axis: 1, value: 1 },
+      { type: 'gamepadaxis', stick: 1, axis: 0, value: 1 },
+      { type: 'gamepadaxis', stick: 1, axis: 1, value: -1 },
+    ])
+    messages.length = 0
+    pad.buttons[5] = { pressed: true, value: 1 }
+    pad.buttons[7] = { pressed: true, value: 0.5 }
+    tick()
+    expect(messages).toEqual([
+      { type: 'gamepadbutton', index: 5, pressed: true },
+      { type: 'gamepadbutton', index: 7, pressed: true },
+      { type: 'gamepadtrigger', index: 1, value: 128 },
+    ])
+    wrapper.unmount()
+  })
+
+  it('maps raw Linux Xbox axes and stick clicks without generating shoulder input', async () => {
+    const raw = makePad({ mapping: '', axes: [0, 0, -1, 0, 0, -1, 0, 0] })
+    raw.id = 'Microsoft X-Box 360 pad'
+    raw.buttons.length = 11
+    const { messages, pad, wrapper, tick } = await connect(raw)
+    pad.axes[3] = 0.8
+    pad.axes[4] = -0.5
+    pad.buttons[10].pressed = true
+    tick()
+    expect(messages).toEqual([
+      { type: 'gamepadbutton', index: 11, pressed: true },
+      { type: 'gamepadaxis', stick: 1, axis: 0, value: 0.8 },
+      { type: 'gamepadaxis', stick: 1, axis: 1, value: -0.5 },
+    ])
+    messages.length = 0
+    pad.axes[5] = 0.5
+    tick()
+    expect(messages).toEqual([
+      { type: 'gamepadbutton', index: 7, pressed: true },
+      { type: 'gamepadtrigger', index: 1, value: 191 },
+    ])
+    wrapper.unmount()
+  })
+
+  it('releases held inputs on blur or unplug and resyncs on focus', async () => {
+    const { messages, pad, wrapper, tick } = await connect(
+      makePad({ buttons: { 5: true, 7: true }, axes: [0, 0, 1, 0] }),
+    )
+    const released = [
+      { type: 'gamepadbutton', index: 5, pressed: false },
+      { type: 'gamepadbutton', index: 7, pressed: false },
+      { type: 'gamepadtrigger', index: 1, value: 0 },
+      { type: 'gamepadaxis', stick: 1, axis: 0, value: 0 },
+    ]
+    window.dispatchEvent(new Event('blur'))
+    tick()
+    expect(messages).toEqual(released)
+    window.dispatchEvent(new Event('focus'))
+    tick()
+    expect(messages).toContainEqual({ type: 'gamepadbutton', index: 5, pressed: true })
+    messages.length = 0
+    pad.connected = false
+    tick()
+    expect(messages).toEqual(released)
+    wrapper.unmount()
   })
 })
