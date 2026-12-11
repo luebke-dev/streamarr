@@ -28,8 +28,7 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { useSectionData } from 'src/composables/useSectionData'
-import { useMediaHelpers } from 'src/composables/useMediaHelpers'
-import { getItemType } from 'src/composables/useMediaFormatters'
+import { useMediaSection } from 'src/composables/useMediaSection'
 import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
@@ -41,18 +40,9 @@ const props = defineProps({
 defineEmits(['navigate-to-item'])
 
 const { t } = useI18n()
-const { getPosterUrl: getMediaPosterUrl, formatYear } = useMediaHelpers()
+const { getPosterUrl, getItemSubtitle, getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('common.myFavorites'))
-
-function getPosterUrl(item) {
-  if (item.cover_url) return item.cover_url
-  return getMediaPosterUrl(item)
-}
-
-function getItemSubtitle(item) {
-  return formatYear(item.release_date || item.first_air_date)
-}
 
 function normalizeFavoriteItem(item) {
   return {
@@ -66,14 +56,12 @@ function matchesFavoriteType(item, targetType) {
   return item.item_type === targetType || getItemType(item) === targetType
 }
 
-
 const { items, loading } = useSectionData({
   section: () => props.section,
   mediaType: () => props.mediaType,
   // Preserve legacy behaviour: keep the previously loaded favorites on error.
   clearOnError: false,
-  mapRendered: (rendered) =>
-    rendered.map(normalizeFavoriteItem).filter((item) => getPosterUrl(item)),
+  mapRendered: (rendered) => rendered.map(normalizeFavoriteItem),
   loader: async () => {
     // No trailing slash — FastAPI's redirect_slashes turns "/favorites/" into a
     // 307 that some browser/axios combos handle poorly (auth header or query
@@ -97,9 +85,9 @@ const { items, loading } = useSectionData({
       const targetType = typeMap[mt]
       return allFavorites
         .map(normalizeFavoriteItem)
-        .filter((item) => matchesFavoriteType(item, targetType) && getPosterUrl(item))
+        .filter((item) => matchesFavoriteType(item, targetType))
     }
-    return allFavorites.map(normalizeFavoriteItem).filter((item) => getPosterUrl(item))
+    return allFavorites.map(normalizeFavoriteItem)
   },
 })
 </script>

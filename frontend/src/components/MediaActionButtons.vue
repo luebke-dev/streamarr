@@ -5,14 +5,15 @@
       v-if="showPlay"
       :color="playColor"
       :icon="playIcon"
-      :label="$q.screen.gt.lg ? playLabel : ''"
+      :label="playLabel"
+      :aria-label="playLabel"
+      data-tv-default
+      @tv-play="!playLoading && playIcon === 'mdi-play' && $emit('play')"
       :outline="playOutline"
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
       @click="$emit('play')"
       :loading="playLoading"
-    >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ playLabel }}</q-tooltip>
-    </q-btn>
+    />
 
     <!-- Add to List Button -->
     <q-btn
@@ -38,12 +39,7 @@
       @click="$emit('toggleFavorite')"
       :loading="favoriteLoading"
     >
-      <q-badge
-        v-if="isFavorited && monitored"
-        floating
-        color="primary"
-        rounded
-      >
+      <q-badge v-if="isFavorited && monitored" floating color="primary" rounded>
         <q-icon name="mdi-download-circle" size="14px" />
         <q-tooltip>{{ $t('favorites.monitoredTooltip') }}</q-tooltip>
       </q-badge>

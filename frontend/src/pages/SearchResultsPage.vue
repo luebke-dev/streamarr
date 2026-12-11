@@ -1,5 +1,5 @@
 <template>
-  <q-page class="search-results-page q-pa-md">
+  <q-page class="search-results-page q-py-md">
     <div class="search-results-container">
       <header class="search-header">
         <div class="search-header__title">
@@ -115,6 +115,18 @@
           </div>
 
           <template v-else>
+            <aside v-if="preview" class="search-preview">
+              <q-img
+                v-if="getPosterUrl(preview)"
+                :src="getPosterUrl(preview)"
+                class="preview-art"
+              />
+              <div class="col">
+                <h2 class="ellipsis">{{ preview.title }}</h2>
+                <span class="text-grey-4">{{ getSubtitle(preview) }}</span>
+                <p>{{ preview.description || preview.overview || preview.tagline }}</p>
+              </div>
+            </aside>
             <div class="results-grid">
               <PosterCard
                 v-for="(item, idx) in searchResults"
@@ -125,6 +137,9 @@
                 :subtitle="getSubtitle(item)"
                 :rating="item.rating"
                 :platforms="item.platforms"
+                :couch-id="String(resultKey(item, idx))"
+                @focusin="selected = item"
+                @mouseenter="selected = item"
                 @click="navigateToResult(item)"
               />
             </div>
@@ -254,6 +269,11 @@ const resultsHeading = computed(() =>
     : t('searchResultsPage.searchResults'),
 )
 
+const selected = ref(null)
+const preview = computed(() =>
+  searchResults.value.includes(selected.value) ? selected.value : searchResults.value[0],
+)
+
 function resultKey(item, idx) {
   return getResultKey(item) ?? idx
 }
@@ -329,10 +349,49 @@ function onSentinel(entry) {
 }
 
 .search-results-container {
-  max-width: 1440px;
+  max-width: var(--library-width);
+  padding: 0 var(--library-gutter);
   margin: 0 auto;
 }
 
+.search-preview {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  margin-bottom: 20px;
+  min-height: 148px;
+  padding: 12px 20px;
+  background: linear-gradient(100deg, #1d232c, #111 75%);
+  border-radius: 12px;
+  .preview-art {
+    width: 80px;
+    height: 120px;
+    border-radius: 6px;
+  }
+  .col {
+    min-width: 0;
+  }
+  h2 {
+    font-size: clamp(1.25rem, 1.65vw, 2rem);
+    font-weight: 600;
+    line-height: 1.3;
+    margin: 0;
+  }
+  p {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    max-width: 86ch;
+    margin: 6px 0 0;
+    line-height: 1.45;
+  }
+}
+@media (max-width: 700px) {
+  .search-preview {
+    display: none;
+  }
+}
 .search-header {
   display: flex;
   align-items: center;
@@ -376,7 +435,7 @@ function onSentinel(entry) {
 
 .results-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(148px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(clamp(148px, 11vw, 220px), 1fr));
   gap: 16px;
   align-items: start;
 }

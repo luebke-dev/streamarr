@@ -23,6 +23,25 @@
         class="genre-media-card"
         @click="$emit('navigate-to-item', item)"
       />
+      <q-btn
+        v-if="playable(item)"
+        no-caps
+        unelevated
+        color="primary"
+        icon="mdi-play"
+        class="full-width"
+        :label="$t('playPage.play')"
+        :aria-label="$t('playPage.play') + ' · ' + item.title"
+        @click="playGame(item)"
+      />
+      <div v-else-if="getItemType(item) === 'game'" class="text-grey-5 text-center">
+        {{
+          $t(
+            'viewingHistory.' +
+              (item.availability_status === 'downloadable' ? 'gameDownload' : 'gameUnknown'),
+          )
+        }}
+      </div>
     </template>
   </MediaRowSection>
 </template>
@@ -33,8 +52,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { useSectionData } from 'src/composables/useSectionData'
-import { useMediaHelpers } from 'src/composables/useMediaHelpers'
-import { getItemType } from 'src/composables/useMediaFormatters'
+import { useMediaSection } from 'src/composables/useMediaSection'
 import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
@@ -43,11 +61,11 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-defineEmits(['navigate-to-item'])
+const emit = defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
 const router = useRouter()
-const { getPosterUrl: getMediaPosterUrl, formatYear } = useMediaHelpers()
+const { getPosterUrl, getItemSubtitle, getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('pageLayouts.latestItems'))
 const effectiveMediaType = computed(
@@ -55,20 +73,11 @@ const effectiveMediaType = computed(
 )
 const maxItems = computed(() => props.section.config?.max_items || 20)
 
-function getPosterUrl(item) {
-  if (item.cover_url) return item.cover_url
-  return getMediaPosterUrl(item)
+function playable(item) {
+  return item.guid && getItemType(item) === 'game' && item.availability_status === 'available'
 }
-
-function getItemSubtitle(item) {
-  return formatYear(item.release_date || item.first_air_date)
-}
-
 function playGame(item) {
-  const type = String(item.media_type || item.type || effectiveMediaType.value).toLowerCase()
-  if (item.guid && ['game', 'games'].includes(type)) {
-    router.push({ path: '/play/' + item.guid, query: { type: 'game' } })
-  }
+  if (playable(item)) emit('play-item', item)
 }
 
 function viewAll() {
@@ -83,7 +92,6 @@ function viewAll() {
 const { items, loading } = useSectionData({
   section: () => props.section,
   mediaType: () => props.mediaType,
-  mapRendered: (rendered) => rendered.filter((item) => getPosterUrl(item)),
   loader: async () => {
     const params = { limit: maxItems.value }
     if (effectiveMediaType.value) params.media_type = effectiveMediaType.value
@@ -92,7 +100,7 @@ const { items, loading } = useSectionData({
       { params },
       { ttlMs: 2 * 60_000, staleTtlMs: 20 * 60_000 },
     )
-    return (response.data.items || []).filter((item) => getPosterUrl(item))
+    return response.data.items || []
   },
 })
 </script>

@@ -11,7 +11,10 @@
           @click="toggleLeftDrawer"
         />
 
-        <q-toolbar-title> {{ settingsStore.getSiteName }} </q-toolbar-title>
+        <q-toolbar-title class="row items-center no-wrap">
+          <img src="/icons/streamarr.svg" width="34" height="34" class="q-mr-sm" alt="" />
+          {{ settingsStore.getSiteName }}
+        </q-toolbar-title>
 
         <q-space />
 

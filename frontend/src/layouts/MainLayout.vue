@@ -14,7 +14,7 @@
         <!-- Normal mode: Show title and other elements -->
         <template v-if="!searchMode">
           <router-link to="/" class="stream-brand" :aria-label="settingsStore.getSiteName">
-            <img src="/icons/favicon-96x96.png" width="30" height="30" alt="" />
+            <img src="/icons/streamarr.svg" width="34" height="34" alt="" />
             <span>{{ settingsStore.getSiteName }}</span>
           </router-link>
           <nav class="library-nav" :aria-label="$t('drawer.libraries')">

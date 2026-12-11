@@ -11,17 +11,26 @@
     @keydown.enter="handleClick"
     @keydown.space.prevent="handleClick"
   >
-    <q-img :src="imageUrl" :alt="title" :class="imageClass" spinner spinner-color="primary">
-      <template v-slot:error>
-        <div class="absolute-full flex flex-center poster-placeholder bg-grey-8">
-          <div class="text-center text-white">
-            <q-icon :name="placeholderIcon" size="3em" color="grey-4" />
-            <div class="text-subtitle2 q-mt-sm">{{ title }}</div>
-            <div class="text-caption text-grey-5">{{ $t('player.noImageAvailable') }}</div>
-          </div>
-        </div>
-      </template>
-
+    <div
+      v-if="!imageUrl || imageUrl === failedUrl || imageUrl.startsWith('/icons/favicon')"
+      class="artwork-fallback"
+      :style="{ '--cover-hue': coverHue }"
+    >
+      <q-icon :name="placeholderIcon" size="2.25em" />
+      <span>{{ title }}</span>
+      <q-badge v-if="ageBadge" :color="ageBadgeColor" class="age-badge absolute">{{
+        ageBadge
+      }}</q-badge>
+    </div>
+    <q-img
+      v-else
+      @error="failedUrl = imageUrl"
+      :src="imageUrl"
+      :alt="title"
+      :class="imageClass"
+      spinner
+      spinner-color="primary"
+    >
       <!-- Parental-control badge (top-right) -->
       <q-badge v-if="ageBadge" :color="ageBadgeColor" text-color="white" floating class="age-badge">
         {{ ageBadge }}
@@ -71,7 +80,7 @@
 </template>
 
 <script>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export default {
@@ -198,6 +207,14 @@ export default {
       })
     })
 
+    const failedUrl = ref(null)
+    const coverHue = computed(() =>
+      Array.from(props.title || '').reduce(
+        (value, char) => (value * 31 + char.codePointAt(0)) % 360,
+        0,
+      ),
+    )
+
     const cardClass = computed(() => {
       const baseClass = 'poster-card'
       const typeClass = `${props.type}-card`
@@ -261,6 +278,8 @@ export default {
     }
 
     return {
+      failedUrl,
+      coverHue,
       cardClass,
       imageClass,
       placeholderIcon,
@@ -308,7 +327,9 @@ export default {
   aspect-ratio: 2 / 3;
   width: 100%;
 
-  &:hover, &:focus-visible, &[data-tv-focus] {
+  &:hover,
+  &:focus-visible,
+  &[data-tv-focus] {
     transform: scale(1.025);
     z-index: 10;
     box-shadow: 0 25px 50px rgba(0, 0, 0, 0.9);
@@ -371,7 +392,7 @@ export default {
 
   // Ensure images fill the card completely
   :deep(.q-img__image) {
-    object-fit: cover !important;
+    object-fit: contain !important;
   }
 
   :deep(.q-img__container) {
@@ -395,14 +416,25 @@ export default {
   }
 }
 
-.poster-placeholder {
-  background: linear-gradient(135deg, #2a2a2a 0%, #1a1a1a 100%);
-  border: 2px dashed rgba(255, 255, 255, 0.2);
-  border-radius: 8px;
+.artwork-fallback {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  text-align: center;
+  gap: 16px;
   height: 100%;
-
+  padding: 14px;
+  background:
+    linear-gradient(155deg, transparent 70%, #ffffff08 70% 74%, transparent 74% 77%, #ffffff0a 77%),
+    linear-gradient(145deg, hsl(var(--cover-hue) 46% 29%), #141519 87%);
+  color: white;
+  font-size: clamp(1rem, 1.15vw, 1.35rem);
+  font-weight: 600;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
   .q-icon {
-    margin-bottom: 8px;
+    color: hsl(var(--cover-hue) 58% 80%);
   }
 }
 

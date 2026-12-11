@@ -847,6 +847,8 @@ export default {
 
   // Viewing History
   viewingHistory: {
+    gameDownload: 'Download available',
+    gameUnknown: 'Status unknown',
     title: 'Viewing History',
     subtitle: 'Everything you have watched so far',
     drawerTitle: 'History',

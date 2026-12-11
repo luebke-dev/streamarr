@@ -146,6 +146,7 @@ import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
 import AddSectionButton from 'src/components/sections/AddSectionButton.vue'
 import SectionConfigDialog from 'src/components/sections/SectionConfigDialog.vue'
+import { getItemType } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 
 const route = useRoute()
@@ -190,7 +191,11 @@ let igdbRefreshTimer = null
 
 // Navigate to item detail page
 function navigateToItem(guidOrItem) {
-  const guid = typeof guidOrItem === 'string' ? guidOrItem : guidOrItem.guid
+  const guid =
+    typeof guidOrItem === 'string'
+      ? guidOrItem
+      : guidOrItem.guid || (guidOrItem.in_library && guidOrItem.id)
+  if (!guid) return
   router.push(`/media/${guid}`)
 }
 
@@ -198,7 +203,7 @@ function navigateToItem(guidOrItem) {
 async function playItem(item) {
   if (!item || !item.guid) return
 
-  const type = getItemTypeSingular(item)
+  const type = getItemType(item)
 
   if (type === 'show') {
     try {
@@ -231,17 +236,6 @@ async function playItem(item) {
 
   const playType = type === 'game' ? 'game' : 'movie'
   router.push(`/play/${item.guid}?type=${playType}`)
-}
-
-function getItemTypeSingular(item) {
-  if (!item) return 'movie'
-  const type = (item.media_type || item.type || '').toUpperCase()
-  if (type === 'MOVIES' || type === 'MOVIE') return 'movie'
-  if (type === 'SHOWS' || type === 'SHOW') return 'show'
-  if (type === 'GAMES' || type === 'GAME') return 'game'
-  if (type === 'MUSIC') return 'music'
-  if (type === 'BOOKS' || type === 'BOOK') return 'book'
-  return 'movie'
 }
 
 // Load page layout from API

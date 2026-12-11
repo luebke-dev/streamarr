@@ -38,7 +38,11 @@
             <!-- Bottom overlay with title and progress -->
             <div class="absolute-bottom content-overlay q-pa-sm">
               <div class="text-subtitle2 ellipsis-2-lines text-white">{{ getTitle(item) }}</div>
+              <div v-if="['game', 'games'].includes(item.content_type)" class="text-caption">
+                <q-icon name="mdi-gamepad-variant" /> {{ $t('viewingHistory.continuePlaying') }}
+              </div>
               <q-linear-progress
+                v-else
                 :value="item.progress_percentage / 100"
                 color="primary"
                 track-color="grey-8"
