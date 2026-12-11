@@ -1,26 +1,24 @@
-// Shared styles for media section components (genre rows, lists, etc.)
+:root {
+  --library-width: 2880px;
+  --library-gutter: clamp(16px, 3.5vw, 72px);
+}
 
 .section-container {
-  max-width: 1800px;
-  margin-left: auto;
-  margin-right: auto;
-  margin-bottom: 3rem;
-  padding: 0 3rem;
-
-  @media (max-width: 1024px) {
-    padding: 0 1.5rem;
-  }
+  max-width: var(--library-width);
+  margin: 0 auto clamp(24px, 3vw, 48px);
+  padding: 0 var(--library-gutter);
 }
 
 .section-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 1.5rem;
+  margin-bottom: 14px;
 }
 
 .section-title {
-  font-size: 1.5rem;
+  font-size: clamp(1.15rem, 1.6vw, 1.65rem);
+  line-height: 1.35;
   font-weight: 600;
   color: white;
   margin: 0;
@@ -63,7 +61,7 @@
 
 .media-item {
   flex: 0 0 auto;
-  width: 200px;
+  width: clamp(164px, 13vw, 230px);
 
   @media (max-width: 768px) {
     width: 150px;

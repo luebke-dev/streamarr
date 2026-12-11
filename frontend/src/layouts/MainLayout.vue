@@ -1,6 +1,6 @@
 <template>
   <q-layout view="lHh Lpr lFf" data-tv-shell>
-    <q-header class="stream-header">
+    <q-header class="bg-dark">
       <q-toolbar class="stream-toolbar">
         <q-btn
           flat
@@ -14,7 +14,7 @@
         <!-- Normal mode: Show title and other elements -->
         <template v-if="!searchMode">
           <router-link to="/" class="stream-brand" :aria-label="settingsStore.getSiteName">
-            <q-icon name="mdi-play-circle" size="30px" />
+            <img src="/icons/favicon-96x96.png" width="30" height="30" alt="" />
             <span>{{ settingsStore.getSiteName }}</span>
           </router-link>
           <nav class="library-nav" :aria-label="$t('drawer.libraries')">
@@ -193,6 +193,14 @@
           </q-item-section>
         </q-item>
       </q-list>
+      <div v-if="tvActive" class="tv-guide q-pa-md">
+        <span><kbd>OK / A</kbd>{{ $t('couch.open') }}</span>
+        <span><kbd>↩ / B</kbd>{{ $t('couch.back') }}</span>
+        <span><kbd>▶ / X</kbd>{{ $t('playPage.play') }}</span>
+        <span><kbd>Y</kbd>{{ $t('moviesPage.search') }}</span>
+        <span><kbd>☰</kbd>{{ $t('drawer.menu') }}</span>
+        <span><kbd>Esc</kbd>{{ $t('couch.exit') }}</span>
+      </div>
     </q-drawer>
 
     <q-page-container :style="audioPlayerPadding">
@@ -204,18 +212,6 @@
     </q-page-container>
 
     <AudioPlayer />
-    <div
-      v-if="tvActive && !route.path.startsWith('/play/') && !tvSearch"
-      class="tv-guide"
-      aria-hidden="true"
-    >
-      <span><kbd>OK / A</kbd>{{ $t('couch.open') }}</span>
-      <span><kbd>↩ / B</kbd>{{ $t('couch.back') }}</span>
-      <span><kbd>▶ / X</kbd>{{ $t('playPage.play') }}</span>
-      <span><kbd>Y</kbd>{{ $t('moviesPage.search') }}</span>
-      <span><kbd>☰</kbd>{{ $t('drawer.menu') }}</span>
-      <span><kbd>Esc</kbd>{{ $t('couch.exit') }}</span>
-    </div>
   </q-layout>
 </template>
 
@@ -580,15 +576,12 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
-.stream-header {
-  background: rgba(12, 17, 26, 0.97);
-  color: #f7f9ff;
-  border-bottom: 1px solid #ffffff14;
-}
 .stream-toolbar {
-  min-height: 64px;
+  max-width: var(--library-width);
+  margin: auto;
+  min-height: 60px;
+  padding: 0 var(--library-gutter);
   gap: 6px;
-  padding: 0 clamp(10px, 2vw, 36px);
 }
 .stream-brand,
 .library-nav a {
@@ -600,64 +593,46 @@ onUnmounted(() => {
 }
 .stream-brand {
   font-size: 1.2rem;
-  font-weight: 700;
+  font-weight: 600;
   gap: 8px;
-  margin-right: 1vw;
+  margin-right: 1.5vw;
   max-width: 22vw;
 }
 .stream-brand span {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.stream-brand .q-icon {
-  color: #71dfcd;
-}
 .library-nav {
   display: flex;
-  gap: 4px;
+  gap: clamp(16px, 2vw, 36px);
   overflow: auto;
   scrollbar-width: none;
-  align-items: center;
-  padding: 6px;
   min-width: 0;
 }
 .library-nav a {
-  padding: 9px 14px;
-  border-radius: 24px;
-  color: #c1cada;
+  min-height: 44px;
+  border-bottom: 2px solid transparent;
+  color: #bbb;
   font-weight: 500;
-  line-height: 1.3;
 }
 .library-nav a:hover,
 .library-nav .selected {
-  background: #26354a;
   color: white;
 }
 .library-nav .selected {
-  box-shadow: inset 0 -2px #71dfcd;
+  border-color: var(--q-primary);
 }
 .tv-guide {
-  position: fixed;
-  bottom: 16px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 1999;
-  display: flex;
-  gap: 20px;
-  align-items: center;
-  padding: 10px 20px;
-  border-radius: 32px;
-  background: #0b111ef5;
-  color: #e3eaf6;
-  box-shadow: 0 6px 26px #0005;
-  border: 1px solid #ffffff24;
-  pointer-events: none;
-  white-space: nowrap;
+  display: grid;
+  gap: 8px;
+  color: #ccc;
 }
 .tv-guide kbd {
-  font: 600 0.9em system-ui;
-  color: #98f0dc;
-  margin-right: 6px;
+  display: inline-block;
+  width: 60px;
+  font: inherit;
+  font-weight: 600;
+  color: white;
 }
 @media (max-width: 960px) {
   .library-nav {
@@ -669,9 +644,7 @@ onUnmounted(() => {
   .stream-toolbar {
     min-height: 52px;
     gap: 2px;
-  }
-  .tv-guide span:nth-child(n + 3) {
-    display: none;
+    padding: 0 8px;
   }
 }
 @media (max-width: 540px) {

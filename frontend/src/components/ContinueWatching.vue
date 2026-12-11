@@ -21,6 +21,7 @@
             :alt="getTitle(item)"
             :ratio="isMusicItem(item) ? 1 : 16 / 9"
             class="rounded-borders"
+            no-spinner
           >
             <!-- Dark gradient overlay -->
             <div class="absolute-full overlay-gradient"></div>
@@ -59,7 +60,7 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from 'stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useViewingHistory } from 'src/composables/useViewingHistory'
-import { getArtworkImageUrl } from 'src/composables/useMediaFormatters'
+import { getArtworkImageUrl, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
 import { logger } from 'src/utils/logger'
 
@@ -161,7 +162,10 @@ export default defineComponent({
           return getArtworkImageUrl(mi.poster_path, { size: 'w300' })
         }
       }
-      return getPosterUrl(item)
+      const media = item.media_item
+      if (media?.backdrop_path) return getMediaImageUrl(media)
+      const poster = getPosterUrl(item)
+      return poster?.startsWith('/icons/favicon') ? undefined : poster
     }
 
     return {
@@ -182,7 +186,8 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.continue-watching-section {
+.continue-watching-card {
+  background: linear-gradient(120deg, #30363d, #171a1f);
 }
 
 .continue-watching-scroll {
@@ -204,46 +209,8 @@ export default defineComponent({
 }
 
 .continue-watching-item {
-  flex: 0 0 calc(48% - 8px);
+  flex: 0 0 clamp(210px, 22vw, 360px);
   min-width: 0;
-}
-
-@media (min-width: 600px) {
-  .continue-watching-item {
-    flex: 0 0 calc(32% - 11px);
-  }
-}
-
-@media (min-width: 1024px) {
-  .continue-watching-item {
-    flex: 0 0 calc(24% - 12px);
-  }
-}
-
-@media (min-width: 1440px) {
-  .continue-watching-item {
-    flex: 0 0 calc(16.5% - 14px);
-  }
-}
-
-@media (min-width: 1920px) {
-  .continue-watching-item {
-    flex: 0 0 calc(14.5% - 14px);
-  }
-}
-
-.section-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 1.5rem;
-}
-
-.section-title {
-  font-size: 1.5rem;
-  font-weight: 600;
-  color: white;
-  margin: 0;
 }
 
 .continue-watching-card {
@@ -256,7 +223,7 @@ export default defineComponent({
 }
 
 .continue-watching-card:hover {
-  transform: scale(1.05);
+  transform: scale(1.025);
   box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
 }
 
@@ -274,7 +241,7 @@ export default defineComponent({
 }
 
 .overlay-gradient {
-  background: linear-gradient(to bottom, transparent 0%, transparent 40%, rgba(0, 0, 0, 0.8) 100%);
+  background: linear-gradient(to bottom, transparent 0%, transparent 32%, rgba(0, 0, 0, 0.94) 100%);
 }
 
 .play-icon {

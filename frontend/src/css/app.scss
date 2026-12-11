@@ -37,16 +37,17 @@ body.streamarr-native-video .q-header {
 // Keep remote focus visible through clipped horizontal rows and the fixed toolbar.
 body.tv-mode {
   [data-tv-focus] {
-    outline: 3px solid #92ffe1 !important;
+    outline: 3px solid white !important;
     outline-offset: -3px;
-    box-shadow: inset 0 0 0 5px #0e2736, 0 0 0 2px #092331 !important;
+    box-shadow: 0 0 0 2px var(--q-primary) !important;
     scroll-margin: 90px 20px;
     z-index: 2;
   }
-  .q-page-container { padding-bottom: 90px !important; }
-  .poster-overlay { opacity: 1; }
-  .section-title { font-size: clamp(1.2rem, 1.65vw, 2rem); }
-  .media-scrollable-row { scroll-behavior: auto; }
-  .q-btn { min-height: 44px; }
-  .q-drawer .q-item { min-height: 48px; font-size: 1.1rem; }
+  .media-scrollable-row {
+    scroll-behavior: auto;
+  }
+  .q-drawer .q-item {
+    min-height: 48px;
+    font-size: 1.1rem;
+  }
 }
