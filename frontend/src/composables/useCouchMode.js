@@ -1,400 +1,336 @@
-// useCouchMode — the big-picture interface's focus and controller handling.
-//
-// Phase 5 of the desktop-app plan. The geometry lives in the Rust core
-// (`frontend/src-tauri/player/src/couch.rs`, `pad.rs`) and is reached through the shell's
-// `couch_*` commands; this composable is the thin layer that reports the layout
-// and performs what the shell decides.
-//
-// Why the decisions are not made here, in one sentence: "move right" means *the
-// nearest item to the right*, which is not `index + 1` in any layout where rows
-// have different lengths. A second implementation in the UI would drift from the
-// one the pad reader uses, and the drift would show up as a controller that
-// moves somewhere different from where the arrow keys go.
-//
-// Everything here is therefore a translation: DOM rectangles out, shell commands
-// in, effects applied to the DOM.
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { navigationRoot, neighbour, padReader, remoteAction, targets } from 'src/utils/tvNavigation'
 
-// The shell calls, imported lazily so a browser build never evaluates them.
-// `@tauri-apps/api/core` throws outside a Tauri window, and a static import
-// would make the web build fail to start rather than merely lack the feature.
-let invokeFn = null
-let listenFn = null
+// Shared by the toolbar, lists and the game player. Exactly one input reader.
+const active = ref(false),
+  focusId = ref(null),
+  pads = ref(0),
+  isSupported = ref(false)
+const fullscreen = ref(false),
+  suppressed = ref(false)
+const explicit = new Map(),
+  historyFocus = new Map()
+let elements = new Map(),
+  current = null,
+  root = null,
+  returnFocus = null,
+  pending = null
+let invoke,
+  unlisten,
+  observer,
+  timer,
+  resizeTimer,
+  busy = false,
+  count = 0,
+  generation = 0
+let readPad = padReader()
+let waitingForContent = false
+let discardInput = false
+let route = '',
+  work = Promise.resolve()
+const directions = ['left', 'right', 'up', 'down']
+const shell = () => document.querySelector('[data-tv-shell]')
+const blocked = () =>
+  suppressed.value || document.hidden || Boolean(document.querySelector('[data-tv-game]'))
+const emit = (action) =>
+  !document.dispatchEvent(new CustomEvent('streamarr-tv', { detail: action, cancelable: true }))
 
-async function loadShell() {
-  if (invokeFn && listenFn) return true
-  try {
-    const core = await import('@tauri-apps/api/core')
-    const event = await import('@tauri-apps/api/event')
-    invokeFn = core.invoke
-    listenFn = event.listen
-    return true
-  } catch {
-    return false
-  }
+function clearFocus() {
+  current?.removeAttribute?.('data-tv-focus')
+  current = null
 }
-
-// How often the pad is polled for input while couch mode is on.
-//
-// 60 ms is a compromise with a reason: the repeat rule is time-based and lives in
-// the shell, so polling faster gains nothing but CPU, and polling slower adds
-// visible lag to the *first* press of a direction — the one that has no delay.
-const PAD_POLL_MS = 60
-
-// The state is module-level, because couch mode is one global mode rather than
-// per-component state.
-//
-// This is not a style choice. A per-call `ref` would mean two components using
-// the composable each get their own `active` flag, their own focus and — worse —
-// their own pad poll timer, all draining the same device queue in the shell.
-// Two pollers would also fight over the repeat clock: the shell sees each
-// reading twice, and a held direction moves twice as fast. Found while writing
-// the toolbar button, which would have been the second caller.
-const active = ref(false)
-const focusId = ref(null)
-const pads = ref(0)
-const available = ref(false)
-const fullscreenState = ref(false)
-
-// Element references are global for the same reason: the focus is one focus.
-const elements = new Map()
-
-let pollTimer = null
-let unlistenPad = null
-let startedAt = null
-let refCount = 0
-let hasResizeListener = false
-
-export function useCouchMode() {
-  // Kept below as local aliases so the rest of the module reads as before.
-
-  const isSupported = computed(() => available.value)
-
-  /** The DOM element behind an id, whichever way it was registered. */
-  function elementFor(id) {
-    const entry = elements.get(id)
-    if (!entry) return null
-    return entry.__explicit ? entry.el : entry
+function highlight(id, scroll = true) {
+  const el = elements.get(id)
+  if (!el?.isConnected) return
+  clearFocus()
+  current = el
+  focusId.value = id
+  el.setAttribute?.('data-tv-focus', '')
+  if (el.tabIndex < 0 && !el.hasAttribute?.('tabindex')) el.setAttribute?.('tabindex', '-1')
+  el.focus?.({ preventScroll: true })
+  if (scroll) el.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
+}
+function discover() {
+  const scope = navigationRoot()
+  if (scope !== root) {
+    if (root === document) returnFocus = focusId.value
+    if (scope === document && returnFocus) pending = returnFocus
+    root = scope
+    clearFocus()
   }
-
-  function registerElement(id, el) {
-    if (!el) {
-      elements.delete(id)
-      return
-    }
-    // Marked so `discover` leaves it alone: an explicit registration is not
-    // backed by an attribute, and pruning it would silently drop it.
-    elements.set(id, Object.assign(Object.create(null), { el, __explicit: true }))
-  }
-
-  /**
-   * Finds the focusable elements in the DOM and registers them.
-   *
-   * # Why a scan rather than explicit registration
-   *
-   * The first version exposed `registerElement` and expected every component to
-   * call it. Nothing ever did — so the layout reported to the shell was always
-   * **empty**, the focus grid had no items, `move_focus` returned `None`, and
-   * couch mode moved nothing. The mode looked implemented and did nothing, which
-   * is the worst state a feature can be in.
-   *
-   * A marker attribute is the fix: the UI says *what* is focusable
-   * (`data-couch-item="<id>"`), and this discovers it. Adding an attribute to a
-   * list item is a change nobody forgets, whereas a function call is a change
-   * nobody notices missing.
-   *
-   * `data-couch-decorative="true"` marks something that occupies space but is not
-   * reachable — a header or a spacer. It is reported so the shell keeps the
-   * geometry intact instead of letting the focus jump across the gap it leaves.
-   */
-  function discover() {
-    if (typeof document === 'undefined') return
-    const seen = new Set()
-    for (const el of document.querySelectorAll('[data-couch-item]')) {
-      const id = el.getAttribute('data-couch-item')
-      if (!id) continue
-      seen.add(id)
-      elements.set(id, el)
-    }
-    // Elements that vanished from the DOM must not stay in the layout, or the
-    // focus would move to something that is no longer on screen.
-    //
-    // Only *discovered* entries are pruned: an element registered explicitly
-    // through `registerElement` is the caller's to remove, and deleting it here
-    // would break the one path that does not go through an attribute.
-    for (const [id, entry] of [...elements.entries()]) {
-      if (entry?.__explicit) continue
-      if (!seen.has(id)) elements.delete(id)
-    }
-  }
-
-  // The rectangles the shell needs. Measured from the DOM because the UI alone
-  // knows its layout, and rounded because `getBoundingClientRect` returns
-  // sub-pixel values that must not decide which of two tiles is nearer.
-  function measureLayout() {
-    // Discovered first: the caller cannot be relied upon to register, and an
-    // empty layout is indistinguishable from a broken one.
-    discover()
-    const items = []
-    for (const [id, entry] of elements) {
-      // Two shapes: a discovered DOM element, or an explicitly registered one.
-      const el = entry?.__explicit ? entry.el : entry
-      if (!el?.isConnected) continue
-      const rect = el.getBoundingClientRect?.()
-      if (!rect || rect.width <= 0 || rect.height <= 0) continue
-      items.push({
-        id,
-        x: rect.left,
-        y: rect.top,
-        width: rect.width,
-        height: rect.height,
-        // A tile that is present but not navigable — a header, a spacer. It
-        // occupies space so the focus does not jump across the gap it leaves.
-        decorative:
-          entry?.__explicit === true
-            ? Boolean(el.dataset?.couchDecorative === 'true')
-            : el.getAttribute?.('data-couch-decorative') === 'true',
-      })
-    }
-    return items
-  }
-
-  async function reportLayout() {
-    if (!available.value) return
-    await invokeFn('set_couch_layout', { items: measureLayout() })
-  }
-
-  // Applies what the shell decided. The shell returns *effects*, not a new focus
-  // position, because only the UI knows how "activate" is expressed.
-  function applyEffect(effect) {
-    if (!effect || effect.kind === 'none') return
-    if (effect.kind === 'focus') {
-      focusId.value = effect.id
-      elementFor(effect.id)?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-      return
-    }
-    if (effect.kind === 'activate') {
-      elementFor(effect.id)?.click?.()
-    }
-    // `back` and `menu` are left to the caller: the composable has no business
-    // deciding what "back" means in a given view.
-    return effect
-  }
-
-  async function move(direction, steps = 1) {
-    if (!available.value || !active.value) return
-    applyEffect(await invokeFn('couch_move', { direction, steps }))
-  }
-
-  async function activate() {
-    if (!available.value || !active.value) return
-    applyEffect(await invokeFn('couch_intent', { intent: 'activate' }))
-  }
-
-  // Fullscreen follows couch mode: entering it should fill the screen, leaving
-  // it should give the desktop back. Done through the shell because the WebView's
-  // own Fullscreen API makes an *element* fullscreen inside the page, not the
-  // window.
-  async function setFullscreen(fullscreen) {
-    if (!available.value) return null
-    const outcome = await invokeFn('couch_set_fullscreen', { fullscreen }).catch(() => null)
-    if (outcome?.kind === 'failed') {
-      // Not a dialog: the interface is still usable in a window, and a failed
-      // window-manager request is not something a user can act on.
-      return outcome
-    }
-    fullscreenState.value = outcome?.fullscreen ?? fullscreen
-    return outcome
-  }
-
-  /**
-   * Whether a game stream owns the controllers right now.
-   *
-   * `gilrs` hands each event out exactly once, so the couch poll and the game's
-   * poll cannot both run: the first that drains the queue wins, and the other
-   * silently sees nothing. Whichever mode the user is in decides which one runs.
-   */
-  const suppressed = ref(false)
-
-  /**
-   * Stops or resumes the couch poll because a game took over the controllers.
-   *
-   * Called by the game stream when it starts and ends. Not a nicety: with both
-   * polling, a controller would move a menu highlight *and* the game's character
-   * from one button press, or — worse — do neither reliably.
-   */
-  function setSuppressed(value) {
-    suppressed.value = Boolean(value)
-    if (suppressed.value) {
-      stopPadPolling()
-    } else if (active.value) {
-      startPadPolling()
-    }
-  }
-
-  async function setActive(value) {
-    if (!available.value) return
-    const state = await invokeFn('set_couch_mode', { active: value })
-    // The shell answers with its own view of the state, and the UI takes it as
-    // the authority rather than assuming the switch succeeded.
-    active.value = state?.active ?? value
-    focusId.value = state?.focus ?? focusId.value
-    if (value) {
-      await reportLayout()
-      await setFullscreen(true)
-      startPadPolling()
-    } else {
-      stopPadPolling()
-      await setFullscreen(false)
-    }
-  }
-
-  async function toggle() {
-    await setActive(!active.value)
-  }
-
-  // The pad is read by the shell, so input arrives as an event rather than as a
-  // DOM event. The poll loop exists because gilrs has no notification: it is a
-  // queue the shell drains, and this is the drain's clock.
-  function startPadPolling() {
-    stopPadPolling()
-    if (!available.value) return
-    // A game has the controllers; draining the queue here would take them from it.
-    if (suppressed.value) return
-    startedAt = performance.now()
-    pollTimer = setInterval(async () => {
-      if (!active.value) return
-      // The shell owns the device: `couch_pad_input` drains the controller queue
-      // and returns one intent per input, already filtered of no-ops. The clock
-      // is passed in rather than read in Rust so the repeat rule uses one time
-      // base, and so it stays testable without sleeping.
-      const intents = await invokeFn('couch_pad_input', {
-        nowMs: Math.round(performance.now() - startedAt),
-      }).catch(() => [])
-      for (const intent of intents) {
-        if (intent.action === 'move') {
-          await move(intent.direction, intent.steps)
-        } else if (intent.action === 'activate') {
-          await activate()
-        }
-      }
-    }, PAD_POLL_MS)
-  }
-
-  function stopPadPolling() {
-    if (pollTimer !== null) {
-      clearInterval(pollTimer)
-      pollTimer = null
-    }
-  }
-
-  // Arrow keys and Enter drive the same path as a controller, so the interface is
-  // usable on a keyboard — which is also how it can be tested without a pad.
-  function onKeydown(event) {
-    if (!active.value || !available.value) return
-    const map = {
-      ArrowUp: 'up',
-      ArrowDown: 'down',
-      ArrowLeft: 'left',
-      ArrowRight: 'right',
-    }
-    const direction = map[event.key]
-    if (direction) {
-      event.preventDefault()
-      move(direction)
-      return
-    }
-    if (event.key === 'Enter') {
-      event.preventDefault()
-      activate()
-      return
-    }
-    if (event.key === 'Escape') {
-      event.preventDefault()
-      setActive(false)
-    }
-  }
-
-  onMounted(async () => {
-    refCount += 1
-    if (!isDesktopApp()) return
-    // Only the first mount loads the shell and installs the listeners; a second
-    // component must not install a second copy of either.
-    if (unlistenPad !== null) return
-    available.value = await loadShell()
-    if (!available.value) return
-    const state = await invokeFn('couch_state')
-    active.value = state.active
-    focusId.value = state.focus
-    // The pad count comes from the shell's own reader, not from a guess: a
-    // machine with no controller must be able to say so.
-    const connected = await invokeFn('couch_pads').catch(() => [])
-    pads.value = connected.length
-    // The controller's own events, if a future build emits them.
-    unlistenPad = await listenFn?.('couch-intent', (event) => {
-      applyEffect(event.payload)
+  elements = targets(scope)
+  if (scope === document) for (const [id, el] of explicit) elements.set(id, el)
+  const items = []
+  for (const [id, el] of elements) {
+    if (!el?.isConnected) continue
+    const rect = el.getBoundingClientRect?.()
+    if (!rect || rect.width <= 0 || rect.height <= 0) continue
+    items.push({
+      id,
+      x: rect.left,
+      y: rect.top,
+      width: rect.width,
+      height: rect.height,
+      decorative: el.dataset?.couchDecorative === 'true',
     })
-    document.addEventListener('keydown', onKeydown)
-    // One report on mount: the first layout is what makes the focus exist at all.
+  }
+  if (active.value && !blocked()) {
+    const valid = items.filter((item) => !item.decorative)
+    const desired = valid.find((item) => item.id === pending)
+    if (desired || waitingForContent || !valid.some((item) => elements.get(item.id) === current)) {
+      const preferred =
+        valid.find((item) =>
+          elements
+            .get(item.id)
+            .matches?.('[data-tv-default], .hero-btn-primary, [data-test="native-toggle-pause"]'),
+        ) || valid.find((item) => elements.get(item.id).closest?.('.q-page-container'))
+      const target = desired || preferred || valid[0]
+      waitingForContent = !preferred && scope === document && !desired
+      if (target && elements.get(target.id) === current && !desired) return items
+      if (desired) pending = null
+      if (target) highlight(target.id, Boolean(desired))
+      else clearFocus()
+    }
+  }
+  return items
+}
+async function reportLayout() {
+  if (!isSupported.value || blocked()) return
+  const items = discover()
+  if (invoke) await invoke('set_couch_layout', { items, focusId: focusId.value })
+  return items
+}
+function refresh() {
+  if (!active.value || blocked()) return
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    if (active.value && !blocked()) discover()
+  }, 60)
+}
+function onRoute(key) {
+  if (route && focusId.value && root === document) {
+    historyFocus.set(route, focusId.value)
+    if (historyFocus.size > 40) historyFocus.delete(historyFocus.keys().next().value)
+  }
+  route = key
+  returnFocus = null
+  waitingForContent = true
+  pending = historyFocus.get(key)
+  focusId.value = null
+  clearFocus()
+  refresh()
+}
+function effect(value) {
+  if (!active.value || blocked()) return
+  if (value?.kind === 'focus') highlight(value.id)
+  if (value?.kind === 'activate') elements.get(value.id)?.click?.()
+}
+async function move(direction, steps = 1) {
+  if (!active.value || blocked()) return
+  const items = await reportLayout()
+  if (!items) return
+  pending = null
+  waitingForContent = false
+  if (invoke) return effect(await invoke('couch_move', { direction, steps }))
+  let id = focusId.value
+  for (let i = 0; i < steps; i++) id = neighbour(items, id, direction)
+  highlight(id)
+}
+async function activate() {
+  if (!active.value || blocked()) return
+  await reportLayout()
+  if (invoke) return effect(await invoke('couch_intent', { intent: 'activate' }))
+  current?.click?.()
+}
+async function setFullscreen(value) {
+  if (!invoke) return null
+  const result = await invoke('couch_set_fullscreen', { fullscreen: value }).catch(() => null)
+  if (result?.kind !== 'failed') fullscreen.value = result?.fullscreen ?? value
+  return result
+}
+function setSuppressed(value) {
+  suppressed.value = Boolean(value)
+  if (value) {
+    clearFocus()
+    discardInput = true
+    readPad = padReader()
+  } else refresh()
+}
+async function setActive(value, expand = true) {
+  if (!isSupported.value) return
+  const state = await invoke?.('set_couch_mode', { active: value })
+  active.value = state?.active ?? value
+  document.body.classList.toggle('tv-mode', active.value)
+  if (active.value) {
     await nextTick()
     await reportLayout()
-  })
-
-  onBeforeUnmount(() => {
-    refCount -= 1
-    // Torn down only when the last user goes away. A component unmounting while
-    // another still shows the mode must not stop the pad reader.
-    if (refCount > 0) return
-    stopPadPolling()
-    if (unlistenPad) {
-      unlistenPad()
-      unlistenPad = null
-    }
-    document.removeEventListener('keydown', onKeydown)
-    elements.clear()
-  })
-
-  // A resize changes every rectangle, so the shell's geometry has to be rebuilt.
-  // Without this, resizing the window makes "right" move to the wrong tile.
-  // Installed once, with the first mount.
-  if (typeof window !== 'undefined' && !hasResizeListener) {
-    hasResizeListener = true
-    let resizeTimer = null
-    const onResize = () => {
-      if (!active.value) return
-      clearTimeout(resizeTimer)
-      // Debounced: a drag fires continuously, and each report replaces the whole
-      // layout.
-      resizeTimer = setTimeout(() => {
-        reportLayout()
-      }, 150)
-    }
-    window.addEventListener('resize', onResize)
-    // Deliberately never removed: the listener is installed once for the
-    // application's lifetime and the state it touches is module-level. Removing
-    // it on one component's unmount would disarm the others.
-    void resizeTimer
+    if (expand) await setFullscreen(true)
+  } else {
+    if (current === document.activeElement) current.blur()
+    clearFocus()
+    focusId.value = null
+    if (expand || fullscreen.value) await setFullscreen(false)
   }
-
-  watch(active, (value) => {
-    if (value) nextTick(reportLayout)
-  })
-
+  startPolling()
+}
+async function dispatch(action, steps = 1) {
+  if (blocked() || !count) return
+  if (!active.value && action === 'back') return emit(action)
+  if (!active.value) {
+    if (['toggle', 'pause', 'play', 'stop', 'rewind', 'forward'].includes(action))
+      return emit(action)
+    await setActive(true, false)
+    if (action === 'activate' || directions.includes(action)) return
+  }
+  if (emit(action)) return
+  if (action === 'play' || action === 'toggle') {
+    if (current?.matches?.('.hero-btn-primary')) return activate()
+    return current?.dispatchEvent?.(new CustomEvent('tv-play'))
+  }
+  if (directions.includes(action)) return move(action, steps)
+  if (action === 'activate') return activate()
+  if (action === 'escape' || action === 'back') return setActive(false)
+}
+function queue(action, steps) {
+  const token = generation
+  work = work.then(() => token === generation && dispatch(action, steps)).catch(() => {})
+}
+function keydown(event) {
+  if (blocked()) return
+  const action = remoteAction(event)
+  if (!action) return
+  const editable = event.target?.closest?.('input,textarea,select,[contenteditable=true]')
+  if (editable && !['escape', 'back'].includes(action)) return
+  if (editable && event.key === 'Backspace') return
+  if (!active.value) {
+    if (!shell() || ['escape', 'activate'].includes(action)) return
+    if (action === 'back' && event.key === 'Backspace') return
+    if (directions.includes(action) && !event.target.matches?.('body,html,[data-tv-focus]')) return
+    if (
+      ['toggle', 'play', 'pause', 'stop', 'forward', 'rewind'].includes(action) &&
+      !document.querySelector('.native-playback,.player-wrapper')
+    )
+      return
+  }
+  if (event.key === 'Escape' && document.querySelector('.q-menu,.q-dialog__inner')) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (!event.repeat || directions.includes(action)) queue(action)
+}
+async function poll() {
+  if (busy || (!active.value && !shell())) return
+  if (blocked() || (shell() && !document.hasFocus())) {
+    discardInput = true
+    return
+  }
+  busy = true
+  try {
+    let connected = []
+    try {
+      connected = Array.from(navigator.getGamepads?.() || []).filter(
+        (p) => p?.connected !== false && p?.mapping === 'standard',
+      )
+    } catch {
+      /* restricted iframe */
+    }
+    const actions = readPad(connected, performance.now())
+    const skip = discardInput
+    discardInput = false
+    if (!invoke || connected.length) pads.value = connected.length
+    if (invoke) {
+      const intents = await invoke('couch_pad_input', {
+        nowMs: Math.round(performance.now()),
+      }).catch(() => [])
+      // Drain native events even with WebKit gamepads so no stale inputs replay.
+      if (!connected.length && !skip && !blocked())
+        for (const item of intents || []) {
+          if (item.action !== 'nothing')
+            queue(item.action === 'move' ? item.direction : item.action, item.steps)
+        }
+    }
+    if (!skip) for (const action of actions) queue(action)
+  } finally {
+    busy = false
+  }
+}
+function startPolling() {
+  clearInterval(timer)
+  if (active.value || shell()) timer = setInterval(poll, active.value ? 40 : 90)
+}
+async function mount() {
+  if (++count > 1) return
+  const token = ++generation
+  if (isDesktopApp()) {
+    try {
+      const core = await import('@tauri-apps/api/core')
+      const events = await import('@tauri-apps/api/event')
+      const state = await core.invoke('couch_state')
+      const connected = await core.invoke('couch_pads').catch(() => [])
+      const stop = await events.listen('couch-intent', (event) => effect(event.payload))
+      if (token !== generation) {
+        stop?.()
+        return
+      }
+      invoke = core.invoke
+      unlisten = stop
+      pads.value = connected.length
+      active.value = state.active
+      focusId.value = state.focus
+    } catch {
+      if (!shell()) return
+    }
+  }
+  if (token !== generation) return
+  isSupported.value = true
+  document.body.classList.toggle('tv-mode', active.value)
+  document.addEventListener('keydown', keydown, true)
+  window.addEventListener('resize', refresh)
+  observer = new MutationObserver(refresh)
+  observer.observe(document.body, { childList: true, subtree: true })
+  startPolling()
+  await reportLayout()
+}
+function unmount() {
+  if (--count > 0) return
+  generation++
+  clearInterval(timer)
+  clearTimeout(resizeTimer)
+  observer?.disconnect()
+  unlisten?.()
+  invoke = unlisten = null
+  document.removeEventListener('keydown', keydown, true)
+  window.removeEventListener('resize', refresh)
+  document.body.classList.remove('tv-mode')
+  clearFocus()
+  elements.clear()
+  explicit.clear()
+  historyFocus.clear()
+  readPad = padReader()
+  route = ''
+  discardInput = waitingForContent = false
+  root = returnFocus = pending = focusId.value = null
+  active.value = isSupported.value = suppressed.value = fullscreen.value = false
+}
+export function useCouchMode() {
+  onMounted(mount)
+  onBeforeUnmount(unmount)
   return {
     active,
     focusId,
     pads,
-    fullscreen: fullscreenState,
+    fullscreen,
     isSupported,
     setSuppressed,
     suppressed,
     setFullscreen,
-    registerElement,
+    registerElement: (id, el) => (el ? explicit.set(id, el) : explicit.delete(id)),
     reportLayout,
     move,
     activate,
     setActive,
-    toggle,
+    toggle: () => setActive(!active.value),
+    onRoute,
+    refresh,
   }
 }

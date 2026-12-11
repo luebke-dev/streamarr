@@ -3773,6 +3773,10 @@ export default {
 
   // Couch-/Big-Picture-Modus (Desktop-App)
   couch: {
+    open: 'Öffnen',
+    back: 'Zurück',
+    space: 'Leerzeichen',
+    erase: 'Zeichen löschen',
     title: 'Couch-Modus',
     enter: 'Couch-Modus starten',
     exit: 'Couch-Modus verlassen',

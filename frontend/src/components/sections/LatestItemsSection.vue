@@ -12,6 +12,8 @@
       <PosterCard
         :type="getItemType(item)"
         :title="item.title"
+        :couch-id="item.guid"
+        @tv-play="playGame(item)"
         :image-url="getPosterUrl(item)"
         :subtitle="getItemSubtitle(item)"
         :rating="item.rating"
@@ -60,6 +62,13 @@ function getPosterUrl(item) {
 
 function getItemSubtitle(item) {
   return formatYear(item.release_date || item.first_air_date)
+}
+
+function playGame(item) {
+  const type = String(item.media_type || item.type || effectiveMediaType.value).toLowerCase()
+  if (item.guid && ['game', 'games'].includes(type)) {
+    router.push({ path: '/play/' + item.guid, query: { type: 'game' } })
+  }
 }
 
 function viewAll() {

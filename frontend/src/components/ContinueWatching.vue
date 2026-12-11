@@ -5,7 +5,17 @@
     </div>
     <div v-if="continueWatchingItems.length > 0" class="continue-watching-scroll">
       <div v-for="item in continueWatchingItems" :key="item.guid" class="continue-watching-item">
-        <q-card class="continue-watching-card cursor-pointer" flat @click="navigateToDetail(item)">
+        <q-card
+          :data-couch-item="item.guid"
+          @tv-play.stop="navigateToPlay(item)"
+          :aria-label="getTitle(item)"
+          role="button"
+          tabindex="0"
+          @keydown.enter.prevent="navigateToDetail(item)"
+          class="continue-watching-card cursor-pointer"
+          flat
+          @click="navigateToDetail(item)"
+        >
           <q-img
             :src="getCardPosterUrl(item)"
             :alt="getTitle(item)"
@@ -250,6 +260,7 @@ export default defineComponent({
   box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
 }
 
+.continue-watching-card[data-tv-focus] .play-icon,
 .continue-watching-card:hover .play-icon {
   opacity: 1;
 }

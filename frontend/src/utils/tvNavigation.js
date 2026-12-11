@@ -1,0 +1,170 @@
+// The active Quasar portal owns navigation until it closes.
+const controls = [
+  '[data-couch-item]',
+  'button',
+  'a[href]',
+  '[role="button"]',
+  '[role="tab"]',
+  '[role="menuitem"]',
+  '[role="option"]',
+  '.q-item--clickable',
+  '.q-field--editable',
+  '.continue-watching-card',
+  '.season-card',
+  '.list-result-card',
+  '.platform-card.cursor-pointer',
+].join(',')
+
+export function navigationRoot() {
+  return (
+    [...document.querySelectorAll('.q-dialog__inner, .q-menu')]
+      .reverse()
+      .find((el) => el.getClientRects().length && !el.closest('[aria-hidden="true"]')) ||
+    document.querySelector('[data-tv-drawer="true"]') ||
+    document
+  )
+}
+
+export function targets(root = navigationRoot()) {
+  const seen = new Map()
+  const results = new Map()
+  for (const el of root.querySelectorAll(controls)) {
+    if (
+      el.closest(
+        '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.disabled,.q-drawer--hidden',
+      ) ||
+      el.matches(':disabled,.q-tab--disabled') ||
+      el.parentElement?.closest('.poster-card,.platform-item,.continue-watching-card,.q-field')
+    )
+      continue
+    if (el.closest('.q-drawer') && root === document) continue
+    if (el.getBoundingClientRect().width <= 0 || getComputedStyle(el).visibility === 'hidden')
+      continue
+    const base =
+      el.dataset.couchItem ||
+      el.getAttribute('href') ||
+      el.getAttribute('aria-label') ||
+      el.getAttribute('data-test') ||
+      el.textContent.trim().slice(0, 80) ||
+      String(el.className)
+    const count = seen.get(base) || 0
+    seen.set(base, count + 1)
+    results.set(count ? base + '#' + count : base, el)
+  }
+  return results
+}
+
+// Match the desktop focus grid's center distance and cross-axis penalty.
+export function neighbour(items, id, direction) {
+  const origin = items.find((item) => item.id === id)
+  if (!origin) return items.find((item) => !item.decorative)?.id
+  const vertical = direction === 'up' || direction === 'down'
+  const sign = direction === 'left' || direction === 'up' ? -1 : 1
+  let best = Infinity,
+    next = id
+  for (const item of items) {
+    if (item.decorative) continue
+    const dx = item.x - origin.x + (item.width - origin.width) / 2
+    const dy = item.y - origin.y + (item.height - origin.height) / 2
+    const distance = sign * (vertical ? dy : dx)
+    const cross = Math.abs(vertical ? dx : dy)
+    if (cross > 2 * distance) continue
+    const score = distance + 3 * cross
+    if (distance > 1 && score < best) {
+      best = score
+      next = item.id
+    }
+  }
+  return next
+}
+
+export function remoteAction(event) {
+  if (event.ctrlKey || event.metaKey || event.altKey || event.defaultPrevented) return
+  const keys = {
+    ArrowUp: 'up',
+    ArrowDown: 'down',
+    ArrowLeft: 'left',
+    ArrowRight: 'right',
+    Enter: 'activate',
+    Select: 'activate',
+    OK: 'activate',
+    Accept: 'activate',
+    Backspace: 'back',
+    BrowserBack: 'back',
+    GoBack: 'back',
+    Back: 'back',
+    Escape: 'escape',
+    ContextMenu: 'menu',
+    Menu: 'menu',
+    BrowserSearch: 'search',
+    Search: 'search',
+    MediaPlayPause: 'toggle',
+    MediaPlay: 'play',
+    MediaPause: 'pause',
+    MediaStop: 'stop',
+    MediaRewind: 'rewind',
+    MediaFastForward: 'forward',
+  }
+  return (
+    keys[event.key] ||
+    {
+      13: 'activate',
+      37: 'left',
+      38: 'up',
+      39: 'right',
+      40: 'down',
+      461: 'back',
+      10009: 'back',
+      179: 'toggle',
+      413: 'stop',
+      415: 'play',
+      19: 'pause',
+      412: 'rewind',
+      417: 'forward',
+    }[event.keyCode]
+  )
+}
+
+// Standard Gamepad API. Only directions repeat. Release resets the initial delay.
+export function padReader() {
+  const previous = new Map()
+  return (pads, now) => {
+    const actions = []
+    const live = new Set()
+    for (const pad of pads) {
+      if (!pad || pad.connected === false || pad.mapping !== 'standard') continue
+      live.add(pad.index)
+      const held = previous.get(pad.index) || new Map()
+      previous.set(pad.index, held)
+      const pressed = (i) => pad.buttons[i]?.pressed
+      const x = pad.axes[0] || 0,
+        y = pad.axes[1] || 0
+      const horizontal = Math.abs(x) > Math.abs(y)
+      const inputs = {
+        up: pressed(12) || (!horizontal && y < -0.55),
+        down: pressed(13) || (!horizontal && y > 0.55),
+        left: pressed(14) || (horizontal && x < -0.55),
+        right: pressed(15) || (horizontal && x > 0.55),
+        activate: pressed(0),
+        play: pressed(2),
+        back: pressed(1),
+        search: pressed(3),
+        menu: pressed(9),
+        rewind: pressed(4),
+        forward: pressed(5),
+      }
+      for (const [key, down] of Object.entries(inputs)) {
+        if (!down) {
+          held.delete(key)
+          continue
+        }
+        if (held.has(key) && now < held.get(key)) continue
+        const repeat = ['up', 'down', 'right', 'left'].includes(key)
+        held.set(key, repeat ? now + (held.has(key) ? 120 : 370) : Infinity)
+        actions.push(key)
+      }
+    }
+    for (const id of previous.keys()) if (!live.has(id)) previous.delete(id)
+    return actions
+  }
+}

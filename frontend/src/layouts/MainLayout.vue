@@ -1,7 +1,7 @@
 <template>
-  <q-layout view="lHh Lpr lFf">
-    <q-header class="bg-dark">
-      <q-toolbar>
+  <q-layout view="lHh Lpr lFf" data-tv-shell>
+    <q-header class="stream-header">
+      <q-toolbar class="stream-toolbar">
         <q-btn
           flat
           dense
@@ -13,19 +13,22 @@
 
         <!-- Normal mode: Show title and other elements -->
         <template v-if="!searchMode">
-          <q-toolbar-title> {{ settingsStore.getSiteName }} </q-toolbar-title>
-
+          <router-link to="/" class="stream-brand" :aria-label="settingsStore.getSiteName">
+            <q-icon name="mdi-play-circle" size="30px" />
+            <span>{{ settingsStore.getSiteName }}</span>
+          </router-link>
+          <nav class="library-nav" :aria-label="$t('drawer.libraries')">
+            <router-link
+              v-for="entry in [{ link: '/', title: $t('home') }, ...linksList]"
+              :key="entry.link"
+              :to="entry.link"
+              :class="{ selected: route.path === entry.link }"
+              >{{ entry.title }}</router-link
+            >
+          </nav>
           <q-space />
-
           <PartyButton />
-
-          <!--
-            Desktop only, and it hides itself in a browser build rather than
-            being disabled: a control that cannot work is worse than an absent
-            one. The web interface is otherwise unchanged.
-          -->
           <CouchModeButton />
-
           <RemoteControlButton />
 
           <UserMenu />
@@ -50,7 +53,7 @@
             round
             icon="mdi-magnify"
             :aria-label="$t('moviesPage.search')"
-            @click="openSearch"
+            @click="tvActive ? (tvSearch = true) : openSearch()"
           />
         </template>
 
@@ -115,11 +118,12 @@
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" bordered>
+    <CouchSearch v-model="tvSearch" />
+    <q-drawer v-model="leftDrawerOpen" :data-tv-drawer="String(leftDrawerOpen)" bordered>
       <q-list dense>
         <q-item-label header>{{ $t('drawer.menu') }}</q-item-label>
-        <DrawerItem icon="mdi-home" :title="$t('home')" to="/" />
-        <DrawerItem icon="mdi-history" :title="$t('viewingHistory.drawerTitle')" to="/history" />
+        <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
+        <DrawerItem icon="mdi-history" :title="$t('viewingHistory.drawerTitle')" link="/history" />
         <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
         <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
       </q-list>
@@ -200,6 +204,18 @@
     </q-page-container>
 
     <AudioPlayer />
+    <div
+      v-if="tvActive && !route.path.startsWith('/play/') && !tvSearch"
+      class="tv-guide"
+      aria-hidden="true"
+    >
+      <span><kbd>OK / A</kbd>{{ $t('couch.open') }}</span>
+      <span><kbd>↩ / B</kbd>{{ $t('couch.back') }}</span>
+      <span><kbd>▶ / X</kbd>{{ $t('playPage.play') }}</span>
+      <span><kbd>Y</kbd>{{ $t('moviesPage.search') }}</span>
+      <span><kbd>☰</kbd>{{ $t('drawer.menu') }}</span>
+      <span><kbd>Esc</kbd>{{ $t('couch.exit') }}</span>
+    </div>
   </q-layout>
 </template>
 
@@ -224,6 +240,12 @@ import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 
+import { useCouchMode } from 'src/composables/useCouchMode'
+import CouchSearch from 'components/CouchSearch.vue'
+
+const couch = useCouchMode()
+const tvActive = couch.active
+const tvSearch = ref(false)
 const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
@@ -341,6 +363,51 @@ const linksList = computed(() => {
 })
 
 const leftDrawerOpen = ref(false)
+watch(
+  () => route.fullPath,
+  (key) => {
+    leftDrawerOpen.value = false
+    couch.onRoute(key)
+  },
+  { immediate: true },
+)
+watch([leftDrawerOpen, tvSearch], () => nextTick(couch.refresh))
+function tvAction(event) {
+  const action = event.detail
+  const exit = ['escape', 'back'].includes(action)
+  if (tvSearch.value) {
+    if (exit) {
+      tvSearch.value = false
+      event.preventDefault()
+    }
+    return
+  }
+  if (document.querySelector('.q-menu,.q-dialog__inner')) {
+    if (exit) {
+      event.preventDefault()
+      const target = document.activeElement || document.body
+      for (const type of ['keydown', 'keyup'])
+        target.dispatchEvent(
+          new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }),
+        )
+    }
+    return
+  }
+  if (exit && (leftDrawerOpen.value || searchMode.value)) {
+    leftDrawerOpen.value = false
+    closeSearch()
+  } else if (action === 'menu') toggleLeftDrawer()
+  else if (action === 'search') {
+    leftDrawerOpen.value = false
+    tvSearch.value = true
+  } else if (action === 'back' && route.path !== '/') {
+    if (router.options.history.state.back) router.back()
+    else router.replace('/')
+  } else return
+  event.preventDefault()
+}
+onMounted(() => document.addEventListener('streamarr-tv', tvAction))
+onUnmounted(() => document.removeEventListener('streamarr-tv', tvAction))
 
 // Search functions
 function openSearch() {
@@ -513,6 +580,109 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.stream-header {
+  background: rgba(12, 17, 26, 0.97);
+  color: #f7f9ff;
+  border-bottom: 1px solid #ffffff14;
+}
+.stream-toolbar {
+  min-height: 64px;
+  gap: 6px;
+  padding: 0 clamp(10px, 2vw, 36px);
+}
+.stream-brand,
+.library-nav a {
+  display: inline-flex;
+  align-items: center;
+  color: inherit;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.stream-brand {
+  font-size: 1.2rem;
+  font-weight: 700;
+  gap: 8px;
+  margin-right: 1vw;
+  max-width: 22vw;
+}
+.stream-brand span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.stream-brand .q-icon {
+  color: #71dfcd;
+}
+.library-nav {
+  display: flex;
+  gap: 4px;
+  overflow: auto;
+  scrollbar-width: none;
+  align-items: center;
+  padding: 6px;
+  min-width: 0;
+}
+.library-nav a {
+  padding: 9px 14px;
+  border-radius: 24px;
+  color: #c1cada;
+  font-weight: 500;
+  line-height: 1.3;
+}
+.library-nav a:hover,
+.library-nav .selected {
+  background: #26354a;
+  color: white;
+}
+.library-nav .selected {
+  box-shadow: inset 0 -2px #71dfcd;
+}
+.tv-guide {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1999;
+  display: flex;
+  gap: 20px;
+  align-items: center;
+  padding: 10px 20px;
+  border-radius: 32px;
+  background: #0b111ef5;
+  color: #e3eaf6;
+  box-shadow: 0 6px 26px #0005;
+  border: 1px solid #ffffff24;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.tv-guide kbd {
+  font: 600 0.9em system-ui;
+  color: #98f0dc;
+  margin-right: 6px;
+}
+@media (max-width: 960px) {
+  .library-nav {
+    display: none;
+  }
+  .stream-brand {
+    max-width: 32vw;
+  }
+  .stream-toolbar {
+    min-height: 52px;
+    gap: 2px;
+  }
+  .tv-guide span:nth-child(n + 3) {
+    display: none;
+  }
+}
+@media (max-width: 540px) {
+  .stream-brand span {
+    display: none;
+  }
+  .stream-brand {
+    margin: 0;
+  }
+}
+
 .list-filter-tabs {
   min-height: 32px;
   margin-bottom: 8px;

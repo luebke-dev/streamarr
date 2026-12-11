@@ -16,7 +16,7 @@ export function useViewingHistory() {
   }
 
   function getTitle(item, fallback = '') {
-    if (item.content_type === 'movie') {
+    if (item.content_type !== 'episode') {
       return item.media_item?.title || fallback
     }
     return formatEpisodeTitle({
@@ -29,8 +29,11 @@ export function useViewingHistory() {
   }
 
   function navigateToPlay(item) {
-    const contentType = item.content_type
-    const guid = contentType === 'movie' ? item.movie_guid : item.episode_guid
+    const contentType =
+      { games: 'game', songs: 'music', books: 'book' }[item.content_type] || item.content_type
+    const guid =
+      (contentType === 'episode' ? item.episode_guid : item.movie_guid) || item.media_item?.guid
+    if (!guid) return
     router.push({
       path: `/play/${guid}`,
       query: { type: contentType },

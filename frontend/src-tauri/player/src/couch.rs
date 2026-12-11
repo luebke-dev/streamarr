@@ -286,7 +286,9 @@ fn score(origin: Rect, candidate: Rect, direction: Direction) -> Option<i64> {
 
     // Strictly in the requested direction. `<= 0` rather than `< 0`, so an item on the
     // same centre line is not a destination for a perpendicular move.
-    if primary <= 0 {
+    // A small offset between uneven rows must not turn a horizontal
+    // press at the edge into a jump to the row above.
+    if primary <= 0 || cross > primary.saturating_mul(2) {
         return None;
     }
     Some(primary as i64 + (cross as i64) * CROSS_AXIS_PENALTY)
@@ -645,6 +647,15 @@ mod tests {
         let mut grid = FocusGrid::new(items);
         assert_eq!(grid.current_id(), Some("wide"));
         assert_eq!(grid.move_focus(Direction::Down).unwrap().id, "below");
+    }
+
+    #[test]
+    fn pressing_right_at_an_offset_edge_stays_on_the_row() {
+        let mut grid = FocusGrid::new(vec![
+            FocusItem::new("last", Rect::new(180, 160, 80, 80)),
+            FocusItem::new("above", Rect::new(200, 0, 80, 80)),
+        ]);
+        assert_eq!(grid.move_focus(Direction::Right).unwrap().id, "last");
     }
 
     #[test]
