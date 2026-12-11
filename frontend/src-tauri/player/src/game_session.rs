@@ -315,6 +315,7 @@ impl GameSession {
                     exit_code: *exit_code,
                 }
             }
+            ServerMessage::Rumble { .. } => Reaction::Ignore,
             ServerMessage::PipelineError => {
                 if self.state.is_terminal() {
                     return Reaction::Ignore;

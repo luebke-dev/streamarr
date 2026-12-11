@@ -18,7 +18,7 @@ use std::collections::HashSet;
 pub const SINK_PREFIX: &str = "lightrays_sink_";
 
 /// Create a `module-null-sink` and return its module ID.
-pub async fn create_sink(sink_name: &str) -> Result<u32> {
+pub async fn create_sink(sink_name: &str, channels: u32) -> Result<u32> {
     let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
 
     let mut cmd = tokio::process::Command::new("pactl");
@@ -30,8 +30,12 @@ pub async fn create_sink(sink_name: &str) -> Result<u32> {
         "module-null-sink",
         &format!("sink_name={sink_name}"),
         "rate=48000",
-        "channels=2",
-        "channel_map=front-left,front-right",
+        &format!("channels={channels}"),
+        match channels {
+            6=>"channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right",
+            8=>"channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right,side-left,side-right",
+            _=>"channel_map=front-left,front-right",
+        },
         &format!("sink_properties=device.description=LightraysWeb-{sink_name}"),
     ]);
     let output = cmd

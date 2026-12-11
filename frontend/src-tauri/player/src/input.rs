@@ -157,7 +157,7 @@ impl PadTranslator {
     /// corresponding release, so the game would see that button stuck down
     /// permanently. Releasing explicitly is the only way to avoid it.
     pub fn release_all(&mut self) -> Vec<InputMessage> {
-        let released: Vec<InputMessage> = self
+        let mut released: Vec<InputMessage> = self
             .state
             .buttons
             .iter()
@@ -165,6 +165,13 @@ impl PadTranslator {
             .filter(|(_, pressed)| **pressed)
             .map(|(index, _)| InputMessage::gamepad_button(index as u32, false))
             .collect();
+        for (stick, axes) in self.state.axes.iter().enumerate() {
+            for (axis, value) in axes.iter().enumerate() {
+                if *value != 0.0 {
+                    released.push(InputMessage::gamepad_axis(stick as u32, axis as u32, 0.0));
+                }
+            }
+        }
         // The state has to be cleared as well, not just reported. Leaving it set
         // made a reconnected pad's first press look like a duplicate and get
         // dropped, which quietly ate one button press after every reconnect.
@@ -697,6 +704,18 @@ mod tests {
     /// The regression guard for a real bug: a pad unplugged while a button is
     /// held can never send its release, so the game would see the button stuck
     /// down forever. Reproduced with `virtual-pad stuck`.
+    #[test]
+    fn release_all_centers_sticks_on_disconnect() {
+        let mut t = PadTranslator::new(GamepadLayout::Standard);
+        t.apply(PadInput::Axis {
+            stick: 1,
+            axis: 0,
+            value: 0.7,
+        });
+        assert_eq!(t.release_all(), vec![InputMessage::gamepad_axis(1, 0, 0.0)]);
+        assert!(t.release_all().is_empty());
+    }
+
     #[test]
     fn release_all_clears_held_buttons() {
         let mut t = PadTranslator::new(GamepadLayout::Standard);

@@ -10,6 +10,8 @@ name = "lightrays"
 path = "src/main.rs"
 
 [dependencies]
+evdev = "0.13.2"
+libc = "0.2"
 # Async runtime
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "fs", "io-util"] }
 

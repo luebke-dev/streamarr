@@ -376,9 +376,7 @@ const matchGameResolution = async () => {
 const toggleGameFullscreen = async () => {
   if (!isDesktopApp()) return
   const { invoke } = await import('@tauri-apps/api/core')
-  await invoke('couch_set_fullscreen', { fullscreen: !document.fullscreenElement }).catch(
-    () => {},
-  )
+  await invoke('game_toggle_fullscreen').catch(() => {})
 }
 
 /**

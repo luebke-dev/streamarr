@@ -3,7 +3,7 @@
 import logging
 import os
 import time
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException
@@ -68,7 +68,10 @@ class LaunchRequest(BaseModel):
     width: int = Field(default=1920, ge=64, le=7680)
     height: int = Field(default=1080, ge=64, le=4320)
     fps: int = Field(default=60, ge=15, le=120)
-    bitrate_kbps: int = Field(default=10000, ge=500, le=50000)
+    bitrate_kbps: int = Field(default=10000, ge=500, le=150000)
+    controllers: int = Field(default=1, ge=1, le=4)
+    packet_size: int = Field(default=1200, ge=576, le=1400)
+    audio_channels: Literal[2, 6, 8] = 2
     # Player-chosen platform slug (n64/snes/pc/…). Decides the runtime + which
     # per-platform file is launched. None = auto-derive from the game.
     platform: str | None = Field(default=None, max_length=32)
@@ -297,6 +300,7 @@ async def lightrays_launch(
             height=body.height,
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
+            controllers=body.controllers, packet_size=body.packet_size, audio_channels=body.audio_channels,
             user_id=str(current_user.guid),
             # Per-profile state scope (see compute_app_id above): user-scoped
             # profiles share one /home/retro per user (single Steam login +

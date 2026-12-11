@@ -42,17 +42,15 @@ use serde::{Deserialize, Serialize};
 pub enum VideoCodec {
     H264,
     H265,
+    Av1,
 }
 
 impl VideoCodec {
     /// Reads the codec out of an RTP caps' `encoding-name`.
     ///
-    /// Measured: Lightrays always sends H.264 (`lightrays/src/encoder.rs` detects H.265
-    /// but does not use it), so H.265 is accepted for forward compatibility and reported
-    /// rather than rejected — a server that starts sending it should not produce a
-    /// mysterious dead pipeline.
     pub fn from_encoding_name(name: &str) -> Option<Self> {
         match name.trim().to_ascii_uppercase().as_str() {
+            "AV1" => Some(Self::Av1),
             "H264" => Some(Self::H264),
             "H265" | "HEVC" => Some(Self::H265),
             _ => None,
@@ -63,6 +61,7 @@ impl VideoCodec {
     pub fn depayloader(self) -> &'static str {
         match self {
             Self::H264 => "rtph264depay",
+            Self::Av1 => "rtpav1depay",
             Self::H265 => "rtph265depay",
         }
     }
@@ -74,6 +73,7 @@ impl VideoCodec {
     pub fn parser(self) -> &'static str {
         match self {
             Self::H264 => "h264parse",
+            Self::Av1 => "av1parse",
             Self::H265 => "h265parse",
         }
     }
@@ -90,11 +90,20 @@ impl VideoCodec {
     /// falls through to `vah264dec`, which is.
     pub fn decoders(self, platform: Platform) -> Vec<&'static str> {
         match (self, platform) {
+            (Self::Av1, Platform::Linux) => vec!["vaav1dec", "nvav1dec", "av1dec"],
+            (Self::Av1, Platform::Windows) => vec!["d3d11av1dec", "nvav1dec", "av1dec"],
+            (Self::Av1, Platform::MacOs) => vec!["vtdec_av1", "av1dec"],
             (Self::H264, Platform::Linux) => {
                 vec!["vaapidecodebin", "vah264dec", "nvdec", "avdec_h264"]
             }
             (Self::H265, Platform::Linux) => {
-                vec!["vaapidecodebin", "vah265dec", "nvdec", "avdec_h265"]
+                vec![
+                    "vaapidecodebin",
+                    "vah265dec",
+                    "nvh265dec",
+                    "nvdec",
+                    "avdec_h265",
+                ]
             }
             (Self::H264, Platform::Windows) => {
                 vec!["d3d11h264dec", "nvh264dec", "qsvh264dec", "avdec_h264"]
@@ -114,6 +123,7 @@ impl VideoCodec {
     pub fn software_decoder(self) -> &'static str {
         match self {
             Self::H264 => "avdec_h264",
+            Self::Av1 => "av1dec",
             Self::H265 => "avdec_h265",
         }
     }
@@ -215,6 +225,7 @@ pub struct PipelineStage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DecodePlan {
     pub codec: VideoCodec,
+    pub full_chroma: bool,
     /// The elements, in link order.
     pub stages: Vec<PipelineStage>,
     /// Decoders that will be tried, in order, for the stage in [`DecodePlan::decoder_index`].
@@ -284,6 +295,7 @@ impl DecodePlan {
             // point this at the wrong element and the pipeline would try to decode with a
             // parser.
             decoder_index: 4,
+            full_chroma: false,
             decoder_candidates: codec.decoders(platform),
             stages,
         }
@@ -318,6 +330,7 @@ impl DecodePlan {
     fn codec_name(&self) -> &'static str {
         match self.codec {
             VideoCodec::H264 => "H.264",
+            VideoCodec::Av1 => "AV1",
             VideoCodec::H265 => "H.265",
         }
     }
@@ -547,6 +560,21 @@ mod gst_impl {
                     factory: stage.factory.clone(),
                     role: stage.role,
                 })?
+            } else if stage.factory == "appsink" {
+                gst::ElementFactory::make("appsink")
+                    .name("streamarr-game-video")
+                    .property(
+                        "caps",
+                        gst::Caps::builder("video/x-raw")
+                            .field("format", if plan.full_chroma { "BGRx" } else { "I420" })
+                            .build(),
+                    )
+                    .property("max-buffers", 1u32)
+                    .property("drop", true)
+                    .property("sync", false)
+                    .property("wait-on-eos", false)
+                    .build()
+                    .map_err(|e| BranchError::Link(e.to_string()))?
             } else if stage.factory == "rtpjitterbuffer" {
                 // The latency properties are the point of this stage; leaving GStreamer's
                 // defaults would give a stream that is correct and a few hundred
@@ -572,6 +600,19 @@ mod gst_impl {
                         role: stage.role,
                     })?
             };
+            if matches!(
+                stage.factory.as_str(),
+                "rtph264depay" | "rtph265depay" | "rtpav1depay"
+            ) {
+                for key in ["request-keyframe", "wait-for-keyframe"] {
+                    if element.find_property(key).is_some() {
+                        element.set_property(key, true);
+                    }
+                }
+            }
+            if stage.factory == "videoconvert" {
+                element.set_property("n-threads", 4u32);
+            }
             elements.push(element);
         }
 
@@ -889,6 +930,9 @@ mod tests {
 
     #[test]
     fn each_codec_gets_its_own_depayloader_and_parser() {
+        assert_eq!(VideoCodec::from_encoding_name("av1"), Some(VideoCodec::Av1));
+        assert_eq!(VideoCodec::Av1.depayloader(), "rtpav1depay");
+        assert_eq!(VideoCodec::Av1.parser(), "av1parse");
         // Sending H.265 to `rtph264depay` produces a pipeline that links, runs, and emits
         // nothing — the failure mode that has no error message.
         assert_eq!(VideoCodec::H264.depayloader(), "rtph264depay");
@@ -915,7 +959,7 @@ mod tests {
     fn every_chain_ends_in_a_software_decoder() {
         // The floor. Without it, a machine with no hardware decoder gets no picture at all
         // — and no explanation, because the hardware element simply does not exist.
-        for codec in [VideoCodec::H264, VideoCodec::H265] {
+        for codec in [VideoCodec::H264, VideoCodec::H265, VideoCodec::Av1] {
             for platform in [Platform::Linux, Platform::Windows, Platform::MacOs] {
                 let chain = codec.decoders(platform);
                 assert_eq!(

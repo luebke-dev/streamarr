@@ -5,10 +5,8 @@
 //! variants; pipeline assembly returns a string fragment ready to splice
 //! into a `gst::parse::launch` call.
 //!
-//! H.265 is detected and exposed for completeness, but the live path
-//! always picks H.264 — Firefox and Chrome only enable H.265 over WebRTC
-//! behind flags. Frames wider than the H.264 hardware encoder limit are
-//! scaled down by the caller before encoding.
+//! The desktop can opt into HEVC for ultrawide displays. Browser clients
+//! default to H.264 with scaling beyond the hardware width limit.
 
 use gstreamer as gst;
 
@@ -48,6 +46,56 @@ pub fn detect_h265_encoder() -> Option<String> {
         }
     }
     None
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VideoPreference {
+    H264,
+    Auto,
+    Hevc,
+    Av1,
+    Hevc444,
+}
+
+impl VideoPreference {
+    pub fn from_header(value: Option<&[u8]>) -> Self {
+        match value {
+            Some(b"1") => Self::Auto,
+            Some(b"force") => Self::Hevc,
+            Some(b"av1") => Self::Av1,
+            Some(b"444") => Self::Hevc444,
+            _ => Self::H264,
+        }
+    }
+
+    pub fn select(self, width: u32) -> (String, bool) {
+        if self == Self::Av1
+            && ["nvav1enc", "av1parse", "rtpav1pay"]
+                .iter()
+                .all(|n| gst::ElementFactory::find(n).is_some())
+        {
+            return ("nvav1enc".into(), false);
+        }
+        if self == Self::Hevc444 && gst::ElementFactory::find("nvh265enc").is_some() {
+            return ("nvh265enc".into(), true);
+        }
+        if self != Self::H264 && (self != Self::Auto || width > H264_MAX_WIDTH) {
+            if let Some(name) = detect_h265_encoder().filter(|n| n != "x265enc") {
+                return (name, true);
+            }
+        }
+        select_encoder(width)
+    }
+}
+
+pub fn nv_pipeline(codec: &str, bitrate: u32, fps: u32, full_chroma: bool) -> String {
+    let (format, caps) = match (codec, full_chroma) {
+        ("nvav1enc", _) => ("NV12", "video/x-av1,stream-format=obu-stream,alignment=tu"),
+        ("nvh265enc", true) => ("Y444", "video/x-h265,profile=main-444"),
+        ("nvh265enc", false) => ("NV12", "video/x-h265,profile=main"),
+        _ => unreachable!(),
+    };
+    format!("videoconvert n-threads=4 ! video/x-raw,format={format} ! {codec} bitrate={bitrate} gop-size={fps} name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! {caps} ! ")
 }
 
 /// Pick the best encoder for the given width.
@@ -99,9 +147,9 @@ pub fn build_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32, is_h265: bo
              video/x-h264,profile=constrained-baseline ! "
         ),
         "nvh264enc" => format!(
-            "videoconvert ! video/x-raw,format=I420 ! \
+            "videoconvert n-threads=4 ! video/x-raw,format=NV12 ! \
              nvh264enc bitrate={bitrate} gop-size={fps} \
-             preset=low-latency-hq rc-mode=cbr ! \
+             name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! \
              video/x-h264,profile=constrained-baseline ! "
         ),
         _ => format!(
@@ -129,12 +177,7 @@ fn build_h265_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32) -> String 
              rate-control=cqp init-qp=26 quality-level=4 ! \
              video/x-h265,profile=main ! "
         ),
-        "nvh265enc" => format!(
-            "videoconvert ! video/x-raw,format=I420 ! \
-             nvh265enc bitrate={bitrate} gop-size={fps} \
-             preset=low-latency-hq rc-mode=cbr ! \
-             video/x-h265,profile=main ! "
-        ),
+        "nvh265enc" => nv_pipeline(encoder, bitrate, fps, false),
         _ => format!(
             "videoconvert ! video/x-raw,format=I420 ! \
              x265enc tune=zerolatency bitrate={bitrate} speed-preset=ultrafast \
@@ -147,6 +190,15 @@ fn build_h265_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nvenc_uses_nv12_and_modern_presets() {
+        for (name, hevc) in [("nvh264enc", false), ("nvh265enc", true)] {
+            let pipeline = build_encoder_pipeline(name, 6000, 60, hevc);
+            assert!(pipeline.contains("format=NV12"));
+            assert!(pipeline.contains("name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true"));
+        }
+    }
 
     #[test]
     fn x264enc_fragment_uses_constrained_baseline_and_bitrate() {
@@ -182,4 +234,25 @@ mod tests {
         assert!(!name.is_empty());
         assert!(!is_h265);
     }
+}
+
+#[test]
+fn desktop_codec_negotiation() {
+    assert_eq!(VideoPreference::from_header(None), VideoPreference::H264);
+    assert_eq!(
+        VideoPreference::from_header(Some(b"1")),
+        VideoPreference::Auto
+    );
+    assert_eq!(
+        VideoPreference::from_header(Some(b"av1")),
+        VideoPreference::Av1
+    );
+    assert_eq!(
+        VideoPreference::from_header(Some(b"444")),
+        VideoPreference::Hevc444
+    );
+    let av1 = nv_pipeline("nvav1enc", 72000, 60, false);
+    assert!(av1.contains("format=NV12") && av1.contains("alignment=tu"));
+    let full = nv_pipeline("nvh265enc", 108000, 60, true);
+    assert!(full.contains("format=Y444") && full.contains("profile=main-444"));
 }

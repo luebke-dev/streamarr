@@ -15,6 +15,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const invoke = vi.fn()
+vi.mock('src/composables/useCouchMode', () => ({ useCouchMode: () => ({ setSuppressed: vi.fn() }) }))
+const stopGameSession = vi.fn()
+vi.mock('src/services/lightraysService', () => ({ stopGameSession }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
 vi.mock('src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
@@ -155,7 +158,11 @@ describe('the stream is started in the shell, not in the webview', () => {
     // page never talks to the lightrays endpoint itself.
     expect(call[1].request.mediaGuid).toBe('game-guid')
     expect(result.running).toBe(true)
+    stopGameSession.mockClear()
     await api.stop()
+    expect(stopGameSession).toHaveBeenCalledWith('s1')
+    await api.stop()
+    expect(stopGameSession).toHaveBeenCalledTimes(1)
   })
 
   it('refuses in a browser instead of silently using the web player', async () => {

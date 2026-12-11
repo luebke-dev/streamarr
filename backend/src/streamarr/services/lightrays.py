@@ -124,6 +124,7 @@ async def launch_session(
     height: int = 1080,
     fps: int = 60,
     bitrate_kbps: int = 10000,
+    controllers: int = 1, packet_size: int = 1200, audio_channels: int = 2,
     user_id: str | None = None,
     app_id: str | None = None,
     runtime_profile: str | None = None,
@@ -192,6 +193,7 @@ async def launch_session(
         "height": height,
         "fps": fps,
         "bitrate_kbps": bitrate_kbps,
+        "controllers": controllers, "packet_size": packet_size, "audio_channels": audio_channels,
         "runtime_profile": runtime_profile or LIGHTRAYS_DEFAULT_RUNTIME_PROFILE,
         "start_virtual_compositor": True,
         "start_audio_server": True,
@@ -316,7 +318,7 @@ async def _rollback_launch(session_id: str | None, *, user_id: str) -> None:
 async def stop_session(session_id: str, *, user_id: str, admin: bool = False) -> dict:
     """Stop an active Lightrays streaming session."""
     logger.info("Stopping Lightrays session session_id=%s", session_id)
-    async with httpx.AsyncClient(timeout=10.0) as client:
+    async with httpx.AsyncClient(timeout=30.0) as client:
         resp = await request_with_resilience(
             lambda: client.post(
                 f"{LIGHTRAYS_URL}/api/stop",
