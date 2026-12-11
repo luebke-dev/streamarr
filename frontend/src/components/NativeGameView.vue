@@ -32,6 +32,7 @@
         {{ state.error }}
       </q-banner>
 
+      <p v-if="state.running">{{ $t('playPage.nativeGame.shortcuts') }}</p>
       <div class="native-game__controls">
         <!--
           The web toolbar's five controls, for the one that makes sense without a

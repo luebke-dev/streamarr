@@ -39,7 +39,7 @@ from streamarr.metadata.igdb import IGDB
 from streamarr.metadata.spotify import Spotify
 from streamarr.metadata.tmdb import TMDB
 from streamarr.models.library import Library
-from streamarr.models.media import MediaExternalId, MediaItem, MediaType
+from streamarr.models.media import AvailabilityStatus, MediaExternalId, MediaItem, MediaType
 from streamarr.schemas.search import SearchRequest, SearchType
 from streamarr.services.elasticsearch import elasticsearch_service
 from streamarr.services.external_ids import extract_external_ids
@@ -419,6 +419,34 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             allowed_libraries,
         )
 
+    async def _installed_games(self, query: str) -> list[dict]:
+        """Include playable titles without external IDs in the provider result set."""
+        from streamarr.services.local_search import LocalSearchService
+
+        rows = await self.db.scalars(
+            select(MediaItem)
+            .where(
+                MediaItem.media_type == MediaType.GAMES,
+                MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
+                MediaItem.title.icontains(query.strip(), autoescape=True),
+            )
+            .options(selectinload(MediaItem.genres), selectinload(MediaItem.external_ids))
+            .order_by(MediaItem.title.asc(), MediaItem.guid)
+        )
+        return [LocalSearchService._to_search_hit(item) for item in rows]
+
+    @staticmethod
+    def _merge_games(installed: list[dict], hits: list[dict]) -> list[dict]:
+        ids = {str(h["igdb_id"]) for h in installed if h.get("igdb_id")}
+        names = {h["title"].strip().casefold() for h in installed if not h.get("igdb_id")}
+        return installed + [
+            h for h in hits
+            if h.get("type") != SearchType.GAMES or (
+                str(h.get("igdb_id")) not in ids
+                and (h.get("title") or "").strip().casefold() not in names
+            )
+        ]
+
     async def _search_provider(
         self,
         request: SearchRequest,
@@ -435,6 +463,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
         try:
             tmdb, igdb, spotify = await self._provider_clients(search_flags)
+            installed = []
+            if search_flags["games"] and request.query and request.query.strip():
+                installed = await self._installed_games(request.query)
+
             tasks = self._provider_tasks(
                 request,
                 search_flags=search_flags,
@@ -452,7 +484,13 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                     search_flags["shows"],
                 )
 
+            # A slow metadata server must not hide an already playable game
+            # behind the desktop HTTP timeout. Preserve faster providers.
+            if installed:
+                tasks = {key: asyncio.wait_for(job, timeout=2) for key, job in tasks.items()}
             hits, errors = await self._collect_provider_results(tasks)
+            if installed:
+                hits = self._merge_games(installed, hits)
             if not hits and not tmdb and not search_flags["music"] and not search_flags["books"]:
                 logger.warning("No provider clients available, skipping provider search")
                 return None
@@ -582,6 +620,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if sort_by == "_score":
             if request.search_type == SearchType.ALL:
                 hits.sort(key=lambda hit: hit.get("score", 0), reverse=True)
+            hits.sort(key=lambda hit: hit.get("source") != "local")
             return
 
         if sort_by == "title.keyword":

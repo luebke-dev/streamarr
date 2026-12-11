@@ -33,15 +33,30 @@ pub const INPUT_CHANNEL_LABEL: &str = "input";
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
     /// Initial SDP offer; the client answers it.
-    Offer { sdp: String },
+    Offer {
+        sdp: String,
+    },
     /// Trickled ICE candidate.
-    Ice { candidate: String, mline_index: u32 },
+    Ice {
+        candidate: String,
+        mline_index: u32,
+    },
     /// The per-session container exited. The stream is over.
-    ContainerDied { exit_code: Option<i64> },
+    ContainerDied {
+        exit_code: Option<i64>,
+    },
     /// The GStreamer pipeline failed server-side.
+    Rumble {
+        player: usize,
+        low: u16,
+        high: u16,
+        duration: u32,
+    },
     PipelineError,
     /// The server reported an error in a JSON field.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 impl ServerMessage {
@@ -77,6 +92,12 @@ impl ServerMessage {
             }),
             "container_died" => Some(Self::ContainerDied {
                 exit_code: value.get("exit_code").and_then(|v| v.as_i64()),
+            }),
+            "rumble" => Some(Self::Rumble {
+                player: value.get("player")?.as_u64()?.try_into().ok()?,
+                low: value.get("low")?.as_u64()?.try_into().ok()?,
+                high: value.get("high")?.as_u64()?.try_into().ok()?,
+                duration: value.get("duration")?.as_u64()?.min(5000) as u32,
             }),
             "pipeline_error" => Some(Self::PipelineError),
             _ => None,
@@ -332,7 +353,7 @@ pub struct LaunchRequest {
 pub const MIN_FPS: u32 = 15;
 pub const MAX_FPS: u32 = 120;
 pub const MIN_BITRATE_KBPS: u32 = 500;
-pub const MAX_BITRATE_KBPS: u32 = 50_000;
+pub const MAX_BITRATE_KBPS: u32 = 150_000;
 
 /// Clamp a launch request into the range the server accepts. Sending an
 /// out-of-range value would be rejected with a validation error, so the client
@@ -349,6 +370,24 @@ pub fn clamp_launch(req: &mut LaunchRequest) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn rumble_is_bounded() {
+        assert_eq!(
+            ServerMessage::parse(
+                r#"{"type":"rumble","player":1,"low":12,"high":34,"duration":60000}"#
+            ),
+            Some(ServerMessage::Rumble {
+                player: 1,
+                low: 12,
+                high: 34,
+                duration: 5000
+            })
+        );
+        assert!(ServerMessage::parse(
+            r#"{"type":"rumble","player":1,"low":-1,"high":34,"duration":20}"#
+        )
+        .is_none());
+    }
     #[test]
     fn parses_offer() {
         let msg = ServerMessage::parse(r#"{"type":"offer","sdp":"v=0..."}"#);

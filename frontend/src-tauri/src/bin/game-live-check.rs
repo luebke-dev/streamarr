@@ -29,7 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use streamarr_desktop_player::game_session::{ResolvedEndpoint, SessionState};
-use streamarr_media_lib::commands::game::{live, GameCommand};
+use streamarr_media_lib::commands::game::{live, GameCommand, GameOptions};
 
 /// A logger, because the interesting diagnostics are `log::info!` calls inside the
 /// library and a binary without a logger silently discards every one of them.
@@ -96,10 +96,14 @@ fn main() {
     let state = Arc::new(Mutex::new(SessionState::Connecting));
     let (commands, receiver) = std::sync::mpsc::channel::<GameCommand>();
 
+    let options = GameOptions {
+        codec: std::env::var("GAME_CODEC").unwrap_or_else(|_| "auto".into()),
+        ..Default::default()
+    };
     let thread_state = Arc::clone(&state);
     let handle = std::thread::Builder::new()
         .name("game-live-check".to_string())
-        .spawn(move || live::run(endpoint, receiver, thread_state, pin, ice))
+        .spawn(move || live::run_configured(endpoint, receiver, thread_state, pin, ice, options))
         .expect("Der Live-Thread konnte nicht starten");
 
     let deadline = Instant::now() + Duration::from_secs(seconds);
@@ -109,6 +113,7 @@ fn main() {
     let mut best_resolution: Option<(u32, u32)> = None;
     let mut saw_streaming = false;
 
+    let mut pad_test = std::env::var_os("GAME_PAD_TEST").is_some();
     while Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(500));
 
@@ -143,6 +148,15 @@ fn main() {
                     stats.elapsed.as_secs_f64()
                 );
                 last_frames = stats.frames;
+            }
+            if pad_test && stats.frames > 300 {
+                use streamarr_desktop_player::protocol::InputMessage;
+                for value in [0.5, 0.0] {
+                    let _ =
+                        commands.send(GameCommand::Input(InputMessage::gamepad_axis(1, 0, value)));
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                pad_test = false;
             }
             best_frames = best_frames.max(stats.frames);
             if stats.resolution.is_some() {

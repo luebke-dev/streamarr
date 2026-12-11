@@ -871,6 +871,7 @@ class TestSearchProvider:
     @pytest.mark.asyncio
     async def test_games_search(self):
         db = MagicMock()
+        db.scalars = AsyncMock(return_value=[])
         svc = SearchService(db)
         svc._active_library_types = {"GAMES"}
         svc._settings_service = MagicMock()
@@ -1089,3 +1090,25 @@ class TestSearchServiceClose:
 # ============================================================================
 # SearchService — _acquire_import_lock
 # ============================================================================
+
+
+@pytest.mark.asyncio
+async def test_local_game_in_unified_search_before_pagination():
+    svc = SearchService(MagicMock())
+    svc._active_library_types = {"GAMES"}
+    svc._provider_clients = AsyncMock(return_value=(None, None, None))
+    svc._installed_games = AsyncMock(return_value=[
+        dict(id="game", type="games", source="local", title="Red Dead Redemption", in_library=True)
+    ])
+    svc._collect_provider_results = AsyncMock(return_value=([
+        dict(type="movies", title="Red Dead Redemption", score=12),
+        dict(type="games", title="RED DEAD REDEMPTION", igdb_id=42, score=20),
+    ], []))
+    req = _search_request("red dead", with_facets=True, per_page=1)
+    result = await svc._search_provider(req, ["games", "movies"])
+    assert result["total"] == 2
+    assert result["hits"][0]["id"] == "game"
+    assert {"key": "games", "doc_count": 1} in result["facets"]["types"]
+    svc._installed_games.reset_mock()
+    await svc._search_provider(req, ["movies"])
+    svc._installed_games.assert_not_awaited()

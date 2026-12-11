@@ -1,0 +1,221 @@
+<template>
+  <div class="q-mt-lg">
+    <q-separator class="q-my-md" />
+    <div class="row items-center">
+      <div class="text-h6">
+        {{ label('Spielstream auf diesem Gerät', 'Game streaming on this device') }}
+      </div>
+      <q-space />
+      <q-btn
+        flat
+        no-caps
+        icon="mdi-restore"
+        :label="label('Zurücksetzen', 'Reset')"
+        @click="reset"
+      />
+    </div>
+    <p class="text-caption">
+      {{
+        label('Änderungen gelten ab dem nächsten Spielstart.', 'Changes apply on the next launch.')
+      }}
+    </p>
+    <div class="row q-col-gutter-md">
+      <div v-for="[key, title, choices] in fields" :key="key" class="col-12 col-sm-6 col-lg-4">
+        <q-select
+          :model-value="
+            key === 'decoder' && settings.codec === 'hevc444' ? 'software' : settings[key]
+          "
+          @update:model-value="settings[key] = $event"
+          :disable="key === 'decoder' && settings.codec === 'hevc444'"
+          :options="choices"
+          emit-value
+          map-options
+          dense
+          outlined
+          :label="title"
+        />
+      </div>
+    </div>
+    <div class="q-mt-md row items-center">
+      <q-toggle
+        :model-value="!settings.bitrate"
+        @update:model-value="settings.bitrate = $event ? 0 : rate"
+        :label="label('Automatische Bitrate', 'Automatic bitrate')"
+      />
+      <q-space /><strong>{{ size.width }} × {{ size.height }} · {{ rate }} Mbit/s</strong>
+    </div>
+    <q-slider v-if="settings.bitrate" v-model="settings.bitrate" :min="1" :max="150" label />
+    <q-banner
+      v-if="settings.codec === 'h264' && size.width > 4096"
+      class="bg-orange-2 text-black"
+      rounded
+    >
+      {{
+        label(
+          'H.264 begrenzt die Streambreite auf 4096 Pixel. Für volle Breite HEVC wählen.',
+          'H.264 scales to 4096 pixels. Select HEVC for full width.',
+        )
+      }}
+    </q-banner>
+    <q-banner v-if="settings.codec === 'hevc444'" class="bg-orange-2 text-black" rounded>
+      {{
+        label(
+          '4:4:4 erhält feine Farbkanten und nutzt den Softwaredecoder. Bei Rucklern die Bildrate oder Auflösung reduzieren.',
+          '4:4:4 preserves fine color detail and uses software decoding. Reduce frame rate or resolution if playback stutters.',
+        )
+      }}
+    </q-banner>
+    <div class="row q-mt-sm">
+      <q-toggle
+        v-for="[key, de, en] in toggles"
+        :key="key"
+        v-model="settings[key]"
+        class="col-12 col-sm-6"
+        :label="label(de, en)"
+      />
+    </div>
+    <q-expansion-item
+      icon="mdi-keyboard"
+      :label="label('Tastenkürzel im Spiel', 'In-game shortcuts')"
+    >
+      <p class="q-pa-sm">
+        {{ label('Strg + Alt + Umschalt zusammen mit', 'Use Ctrl + Alt + Shift with') }}
+      </p>
+      <div class="row q-col-gutter-sm q-px-md">
+        <div v-for="[key, de, en] in shortcuts" :key="key" class="col-12 col-sm-6">
+          <kbd>{{ key }}</kbd> · {{ label(de, en) }}
+        </div>
+      </div>
+      <p class="q-pa-md">
+        {{
+          label(
+            'Start am Controller 750 ms halten, um die Maussteuerung umzuschalten.',
+            'Hold Start for 750 ms to toggle controller mouse mode.',
+          )
+        }}
+      </p>
+    </q-expansion-item>
+    <p v-if="error" role="alert">
+      {{ label('Einstellungen konnten nicht gespeichert werden.', 'Unable to save settings.') }}
+    </p>
+  </div>
+</template>
+<script setup>
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import {
+  defaults,
+  readPreferences,
+  streamSize,
+  videoRate,
+  writePreferences,
+} from 'src/utils/gamePreferences'
+const { locale } = useI18n()
+const label = (de, en) => (locale.value.startsWith('de') ? de : en)
+const settings = ref(readPreferences())
+const error = ref(false)
+const reset = () => {
+  settings.value = { ...defaults }
+}
+watch(
+  settings,
+  (value) => {
+    try {
+      const { mouseSpeed, deadzone } = readPreferences()
+      writePreferences({ ...value, mouseSpeed, deadzone })
+      error.value = false
+    } catch {
+      error.value = true
+    }
+  },
+  { deep: true },
+)
+const size = computed(() =>
+  streamSize(settings.value, {
+    width: Math.round(screen.width * devicePixelRatio),
+    height: Math.round(screen.height * devicePixelRatio),
+  }),
+)
+const rate = computed(() => videoRate(settings.value, size.value) / 1000)
+const opt = (value, label) => ({ value, label })
+const fields = computed(() => [
+  [
+    'resolution',
+    label('Auflösung', 'Resolution'),
+    [
+      opt('auto', label('Bildschirm', 'Display')),
+      ...[
+        '1280x720',
+        '1920x1080',
+        '2560x1440',
+        '2560x1600',
+        '3440x1440',
+        '3840x2160',
+        '5120x1440',
+      ].map((x) => opt(x, x.replace('x', ' × '))),
+    ],
+  ],
+  [
+    'fps',
+    label('Bildrate', 'Frame rate'),
+    [30, 40, 50, 60, 90, 120].map((v) => opt(v, v + ' FPS')),
+  ],
+  [
+    'codec',
+    'Codec',
+    [
+      opt('auto', 'Auto'),
+      opt('h264', 'H.264'),
+      opt('hevc', 'HEVC / H.265'),
+      opt('av1', 'AV1'),
+      opt('hevc444', 'HEVC 4:4:4'),
+    ],
+  ],
+  [
+    'decoder',
+    'Decoder',
+    [opt('auto', 'Auto'), opt('hardware', 'Hardware'), opt('software', 'Software')],
+  ],
+  [
+    'latency',
+    label('Netzwerkpuffer', 'Network buffer'),
+    [10, 20, 35, 50, 75, 100].map((v) => opt(v, v + ' ms')),
+  ],
+  [
+    'packetSize',
+    label('RTP-Paketgröße', 'RTP packet size'),
+    [900, 1100, 1200, 1300, 1400].map((v) => opt(v, v + ' B')),
+  ],
+  ['audioChannels', 'Audio', [opt(2, 'Stereo'), opt(6, '5.1'), opt(8, '7.1')]],
+  ['controllers', label('Controller für PC-Spiele', 'Controllers for PC games'), [1, 2, 3, 4]],
+])
+const toggles = [
+  ['fullscreen', 'Vollbild', 'Fullscreen'],
+  ['vsync', 'VSync', 'VSync'],
+  ['pacing', 'Gleichmäßige Bildausgabe', 'Frame pacing'],
+  ['linear', 'Lineare Skalierung', 'Linear scaling'],
+  ['stats', 'Leistungsanzeige', 'Statistics overlay'],
+  ['warnings', 'Verbindungswarnungen', 'Connection warnings'],
+  ['relative', 'Relative Maus für Spiele', 'Relative gaming mouse'],
+  ['swapMouse', 'Maustasten tauschen', 'Swap mouse buttons'],
+  ['reverseScroll', 'Scrollrichtung umkehren', 'Reverse scrolling'],
+  ['grabKeyboard', 'Systemtasten einfangen', 'Capture system keys'],
+  ['rumble', 'Controller-Vibration', 'Controller vibration'],
+  ['padMouse', 'Maus per Controller', 'Controller mouse mode'],
+  ['swapFace', 'A/B und X/Y tauschen', 'Swap A/B and X/Y'],
+  ['backgroundPad', 'Controller bei Fokusverlust aktiv', 'Background controller input'],
+  ['muteUnfocused', 'Ton bei Fokusverlust aus', 'Mute on focus loss'],
+  ['keepAwake', 'Bildschirm wach halten', 'Keep display awake'],
+]
+const shortcuts = [
+  ['Q', 'Beenden', 'Quit'],
+  ['X', 'Vollbild', 'Fullscreen'],
+  ['S', 'Statistik', 'Statistics'],
+  ['Z', 'Eingabe freigeben', 'Release input'],
+  ['M', 'Mausmodus', 'Mouse mode'],
+  ['C', 'Zeiger einblenden', 'Toggle cursor'],
+  ['K', 'Tastatur einfangen', 'Keyboard grab'],
+  ['L', 'Maus im Fenster halten', 'Confine cursor'],
+  ['D', 'Minimieren', 'Minimize'],
+]
+</script>

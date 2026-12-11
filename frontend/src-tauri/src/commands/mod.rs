@@ -19,6 +19,8 @@ pub mod bridge;
 pub mod couch;
 pub mod deeplink;
 pub mod game;
+#[cfg(feature = "gamestream")]
+mod game_window;
 pub mod playback;
 pub mod profiles;
 pub mod report;
