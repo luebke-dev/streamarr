@@ -35,9 +35,6 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-#[cfg(not(unix))]
-use std::process::Child;
-#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -61,7 +58,6 @@ pub mod observe {
 ///
 /// mpv creates the socket asynchronously, and on a loaded machine that can take a
 /// moment. Measured well under a second in spike 0.3.
-#[cfg_attr(not(unix), allow(dead_code))]
 const SOCKET_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// How long a command reply may take.
@@ -72,7 +68,6 @@ const REPLY_TIMEOUT: Duration = Duration::from_secs(5);
 /// Not a failure condition: mpv sends events only when something happens, so an idle
 /// socket is the normal state while polling. The timeout is what makes the deadlines
 /// in this module real instead of decorative.
-#[cfg_attr(not(unix), allow(dead_code))]
 const READ_TIMEOUT: Duration = Duration::from_millis(250);
 
 /// HDR handling for media playback (plan task 2.9).
@@ -706,9 +701,7 @@ impl From<std::io::Error> for MpvError {
 /// Path of the IPC socket for a given tag.
 ///
 /// On Unix a socket in `XDG_RUNTIME_DIR`, which is per-user and not world-readable.
-/// On Windows mpv uses a named pipe, which lives in a namespace rather than on disk —
-/// **this path is not verified in this project**, because no Windows system was
-/// available; it follows mpv's documented `\\.\pipe\` form.
+/// Windows uses a per-instance named pipe.
 pub fn ipc_endpoint(tag: &str) -> String {
     if cfg!(windows) {
         format!(r"\\.\pipe\streamarr-mpv-{tag}")
@@ -730,7 +723,6 @@ pub fn ipc_endpoint(tag: &str) -> String {
 /// and because the tests are the only place two players coexist today, the bug would
 /// have shipped. The counter is what makes the tag unique; the process id keeps it
 /// unique across processes.
-#[cfg_attr(not(unix), allow(dead_code))]
 fn instance_tag() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -741,17 +733,57 @@ fn instance_tag() -> String {
     )
 }
 
-/// A running mpv process with its IPC connection.
-/// The control channel to mpv.
-///
-/// A Unix domain socket on Unix. Windows would need a **named pipe**, which this crate
-/// does not implement yet: `Mpv::start` fails there with an explanation instead of the
-/// crate failing to compile. The placeholder exists only so the struct is well-formed on
-/// Windows, where no value of it is ever constructed.
 #[cfg(unix)]
 type IpcStream = std::os::unix::net::UnixStream;
-#[cfg(not(unix))]
+#[cfg(windows)]
 type IpcStream = std::fs::File;
+
+#[cfg(unix)]
+type IpcReader = IpcStream;
+
+/// Windows file handles have no socket read timeout. Only read bytes already
+/// queued by mpv, including when a JSON line arrives in several fragments.
+#[cfg(windows)]
+struct IpcReader(IpcStream);
+
+#[cfg(windows)]
+impl std::io::Read for IpcReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        use std::os::windows::io::AsRawHandle;
+        use std::ptr::null_mut;
+        use windows_sys::Win32::System::Pipes::PeekNamedPipe;
+        if buf.is_empty() {
+            return Ok(0);
+        }
+        let deadline = Instant::now() + READ_TIMEOUT;
+        loop {
+            let mut available = 0;
+            // SAFETY: the File owns the live pipe handle, available is writable
+            // and the optional output buffers are omitted. This is the only reader.
+            let ok = unsafe {
+                PeekNamedPipe(
+                    self.0.as_raw_handle(),
+                    null_mut(),
+                    0,
+                    null_mut(),
+                    &mut available,
+                    null_mut(),
+                )
+            };
+            if ok == 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            if available > 0 {
+                let len = buf.len().min(available as usize);
+                return self.0.read(&mut buf[..len]);
+            }
+            if Instant::now() >= deadline {
+                return Err(std::io::ErrorKind::TimedOut.into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+}
 
 pub struct Mpv {
     child: Child,
@@ -762,7 +794,7 @@ pub struct Mpv {
     /// One persistent reader. A fresh `BufReader` per call discards read-ahead, and
     /// whatever it buffered is then lost to the next reader — which was a silent hang
     /// in spike 0.3 (defect 3).
-    reader: BufReader<IpcStream>,
+    reader: BufReader<IpcReader>,
     /// Carries a partially received line across read timeouts; a large reply such as
     /// `track-list` arrives in fragments (defect 4).
     partial: String,
@@ -774,7 +806,6 @@ impl Mpv {
     ///
     /// The observers are registered *after* `loadfile` on purpose: registered before,
     /// they produced no events for the file loaded afterwards (defect 5).
-    #[cfg(unix)]
     pub fn start(url: &str, options: &PlayerOptions) -> Result<Self, MpvError> {
         let endpoint = ipc_endpoint(&instance_tag());
         if !cfg!(windows) {
@@ -804,21 +835,28 @@ impl Mpv {
                 |e| MpvError::Start(format!("mpv-Protokoll {}: {e}", log_path.display())),
             )?));
 
-        let child = command.spawn().map_err(|e| match e.kind() {
+        let mut child = command.spawn().map_err(|e| match e.kind() {
             std::io::ErrorKind::NotFound => MpvError::NotInstalled,
             _ => MpvError::Start(e.to_string()),
         })?;
 
-        let stream = connect_with_timeout(&endpoint)?;
-        #[cfg(unix)]
-        stream
-            .set_read_timeout(Some(READ_TIMEOUT))
-            .map_err(|e| MpvError::Start(e.to_string()))?;
-        let reader = BufReader::new(
+        let connection: Result<_, MpvError> = (|| {
+            let stream = connect_with_timeout(&endpoint)?;
+            #[cfg(unix)]
             stream
+                .set_read_timeout(Some(READ_TIMEOUT))
+                .map_err(|e| MpvError::Start(e.to_string()))?;
+            let reader = stream
                 .try_clone()
-                .map_err(|e| MpvError::Start(e.to_string()))?,
-        );
+                .map_err(|e| MpvError::Start(e.to_string()))?;
+            #[cfg(windows)]
+            let reader = IpcReader(reader);
+            Ok((stream, BufReader::new(reader)))
+        })();
+        let (stream, reader) = connection.inspect_err(|_| {
+            let _ = child.kill();
+            let _ = child.wait();
+        })?;
 
         let mut mpv = Self {
             child,
@@ -843,21 +881,6 @@ impl Mpv {
             mpv.send(&serde_json::json!(["observe_property", id, property]))?;
         }
         Ok(mpv)
-    }
-
-    /// Windows has no Unix domain socket, and this crate has no named-pipe client yet.
-    ///
-    /// An error rather than a `cfg`-ed-out module, because the Windows build has to
-    /// compile and the person running it deserves the reason instead of a missing
-    /// command. It fails **before** spawning mpv on purpose: a process whose socket never
-    /// appears would be a leftover, not a diagnosis.
-    #[cfg(not(unix))]
-    pub fn start(_url: &str, _options: &PlayerOptions) -> Result<Self, MpvError> {
-        Err(MpvError::Start(
-            "Die Wiedergabe wird über einen Unix-Socket gesteuert; unter Windows fehlt \
-             dafür die Named-Pipe-Unterstützung."
-                .to_string(),
-        ))
     }
 
     /// This instance's IPC endpoint, for diagnostics and tests.
@@ -1025,18 +1048,27 @@ impl Drop for Mpv {
 /// Path of the diagnostics file, next to the socket.
 pub fn log_file_path(endpoint: &str) -> PathBuf {
     if cfg!(windows) {
-        std::env::temp_dir().join("streamarr-mpv.log")
+        std::env::temp_dir().join(format!(
+            "{}.log",
+            endpoint.rsplit('\\').next().unwrap_or("streamarr-mpv")
+        ))
     } else {
         Path::new(endpoint).with_extension("log")
     }
 }
 
 /// Connects to the IPC endpoint, waiting for mpv to create it.
-#[cfg(unix)]
-fn connect_with_timeout(endpoint: &str) -> Result<std::os::unix::net::UnixStream, MpvError> {
+fn connect_with_timeout(endpoint: &str) -> Result<IpcStream, MpvError> {
     let deadline = Instant::now() + SOCKET_TIMEOUT;
     loop {
-        match std::os::unix::net::UnixStream::connect(endpoint) {
+        #[cfg(unix)]
+        let result = IpcStream::connect(endpoint);
+        #[cfg(windows)]
+        let result = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(endpoint);
+        match result {
             Ok(stream) => return Ok(stream),
             Err(e) => {
                 if Instant::now() > deadline {

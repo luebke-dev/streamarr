@@ -437,23 +437,18 @@ jobs:
           # `corepack` was wrong here: it is the Berry entry point and the project has no
           # `packageManager` field for it to read.
           yarn install --frozen-lockfile
-      - name: Build the NSIS installer
+      - name: Install verified GStreamer MSVC, SDL2 and mpv
+        run: ./frontend/src-tauri/scripts/windows-sdk.ps1
+      - name: Exercise Windows named-pipe media playback
+        working-directory: frontend/src-tauri/player
+        timeout-minutes: 5
+        run: cargo test --locked --test mpv_integration windows_named_pipe_playback -- --ignored --exact
+      - name: Build NSIS with native game streaming
         working-directory: frontend
         shell: bash
-        # NSIS only, and not for lack of trying: the MSI target failed with
-        # `app version major number cannot be greater than 255`. WiX keeps the major
-        # version in a single byte and this project versions by year (2026.2.1), so an
-        # MSI cannot express the product version at all. Building one anyway would mean
-        # numbering the same release differently per installer. NSIS has no such limit.
-        #
-        # The `gamestream` feature is overridden away on purpose. It needs GStreamer's
-        # **MSVC development package**, which this runner does not have and which is not
-        # a `choco`/`apt` one-liner; `gstreamer-webrtc-sys` fails in its build script
-        # without it (measured on Linux, same build script). So the Windows installers
-        # carry the native media path and **not** game streaming. That limit is real and
-        # is written down in docs/docs/user-guide/desktop.md rather than papered over
-        # with a green tick.
-        run: npx tauri build --bundles nsis --config '{"build":{"features":[]}}'
+        run: |
+          npx tauri build --bundles nsis --features gamestream --config '{"bundle":{"resources":{"target/SDL2.dll":"SDL2.dll"}}}'
+          grep -aFq recvonly src-tauri/target/release/Streamarr.exe
       - name: Assert the installer exists
         shell: bash
         run: |

@@ -424,3 +424,43 @@ fn a_profile_config_file_is_honoured() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Invoked explicitly by Windows CI with a pinned mpv binary. Unlike the
+/// optional fixture tests this must fail if mpv or the named pipe is missing.
+#[cfg(windows)]
+#[test]
+#[ignore = "requires mpv.exe on PATH"]
+fn windows_named_pipe_playback() {
+    let mut mpv = Mpv::start(
+        "av://lavfi:testsrc=size=320x180:rate=24:duration=30",
+        &options(),
+    )
+    .expect("start mpv over its named pipe");
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while !mpv.property("time-pos").is_number() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "no decoded test video"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply = mpv
+        .request(serde_json::json!(["set_property", "pause", true]))
+        .unwrap();
+    assert_eq!(reply["error"], "success");
+    assert_eq!(mpv.property("pause"), true);
+    assert!(mpv
+        .property("track-list")
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|t| t["type"] == "video"));
+    // An idle pipe must not hang the event loop while playback is paused.
+    let start = std::time::Instant::now();
+    while mpv.next_event(Duration::from_millis(100)).is_some() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    assert!(start.elapsed() < Duration::from_secs(5));
+    mpv.stop();
+    assert!(mpv.has_exited());
+}
