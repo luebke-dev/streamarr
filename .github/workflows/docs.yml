@@ -5,6 +5,14 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "frontend/src/**"
+      - "frontend/public/**"
+      - "frontend/demo/**"
+      - "frontend/index.html"
+      - "frontend/quasar.config.js"
+      - "frontend/package.json"
+      - "frontend/yarn.lock"
+      - ".github/workflows/demo-media.yml"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
@@ -18,7 +26,15 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  films:
+    uses: ./.github/workflows/demo-media.yml
+    permissions:
+      contents: read
+
   build:
+    needs: films
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -30,6 +46,29 @@ jobs:
           enable-cache: true
       - name: Build site
         run: uv run mkdocs build --strict
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: yarn
+          cache-dependency-path: frontend/yarn.lock
+      - name: Build isolated guest client
+        working-directory: frontend
+        run: |
+          yarn install --frozen-lockfile
+          STREAMARR_DEMO=1 yarn build
+          cp -r dist/demo ../docs/site/demo
+          cp -r demo/art ../docs/site/demo/media
+      - uses: actions/download-artifact@v4
+        with:
+          name: demo-media
+          path: docs/site/demo/media
+      - name: Check published media
+        run: |
+          cd site/demo/media
+          jq -e 'length == 5' durations.json
+          for film in $(jq -r 'keys[]' durations.json); do
+            test -s "$film.mp4" && test -s "$film.webp" && test -s "$film-poster.webp" || exit 1
+          done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: docs/site

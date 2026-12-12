@@ -115,7 +115,7 @@ export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w7
   // Overlay-aware route for local items. Episodes/books/games/music
   // skip this branch and fall through to provider-specific logic.
   if (
-    mediaItem.guid
+    !process.env.STREAMARR_DEMO && mediaItem.guid
     && (mediaItem.media_type === 'MOVIES' || mediaItem.media_type === 'SHOWS')
     && (mediaItem.poster_path || mediaItem.backdrop_path)
   ) {

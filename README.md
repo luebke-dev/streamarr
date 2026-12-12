@@ -7,7 +7,9 @@
 <p align="center">
   <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
   <a href="#screenshots">Screenshots</a> ·
-  <a href="https://streamarr.luebke.dev/">Documentation</a> ·
+  <a href="https://streamarr.luebke.dev/">Website</a> ·
+  <a href="https://streamarr.luebke.dev/demo/">Live demo</a> ·
+  <a href="https://streamarr.luebke.dev/docs/">Documentation</a> ·
   <a href="https://github.com/luebke-dev/streamarr/issues">Report an issue</a> ·
   <a href="LICENSE">MIT license</a>
 </p>
@@ -15,6 +17,8 @@
 Watch a film, pick up a series or launch a game from the same home server. Streamarr brings movies, shows, music, games, books and photos together with shared search, accounts and lists. It runs on your hardware without subscriptions, license tiers or telemetry.
 
 ![Streamarr home screen featuring Spring and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
+
+[Try the demo](https://streamarr.luebke.dev/demo/) to search and play [open films](https://streamarr.luebke.dev/assets/screenshots/credits/#demo) in the web client. Your guest session resets on reload or after 30 minutes of inactivity. Game streaming needs your own GPU host.
 
 ## Get started
 
@@ -37,7 +41,7 @@ It installs Docker, generates the secrets, and starts the stack. Setting things 
 - **Game streaming.** Launch a title directly from its card and play with a controller or on-screen touch controls.
 - **Good neighbours.** Invite-based accounts, groups, parental controls, optional memberships, and an admin UI for every part of the system.
 
-The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev).
+The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev/docs/).
 
 ## Screenshots
 

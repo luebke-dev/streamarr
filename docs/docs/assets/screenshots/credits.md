@@ -27,3 +27,15 @@ The screenshots show library artwork supplied by the respective game projects th
 - [Warzone 2100](https://store.steampowered.com/app/1241950/)
 
 Third-party artwork, logos and trademarks remain subject to their respective terms. Streamarr’s MIT license covers the software. The sample media and games are not bundled with Streamarr.
+
+## Demo
+
+The [guest library](https://streamarr.luebke.dev/demo/) uses films, teasers and artwork from [Blender Studio](https://studio.blender.org/films/). © Blender Foundation | [www.blender.org](https://www.blender.org/). The website transcodes video for browser playback, converts images to WebP and crops artwork to fit the interface. Original credits remain with each production.
+
+- [Caminandes 2 – Gran Dillama](https://studio.blender.org/projects/caminandes-2/) by Pablo Vazquez and the Caminandes team, [Creative Commons Attribution](https://studio.blender.org/remixing/)
+- [Sintel](https://durian.blender.org/about/) by the Durian team, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- [Big Buck Bunny](https://peach.blender.org/about/) by the Peach team, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- [Tears of Steel](https://mango.blender.org/about/) teaser by the Mango team, [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+- [Elephants Dream](https://orange.blender.org/background/) teaser by the Orange team, [CC BY 2.5](https://creativecommons.org/licenses/by/2.5/)
+
+[Video sources and conversion script](https://github.com/luebke-dev/streamarr/blob/main/frontend/demo/media.sh)

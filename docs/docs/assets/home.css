@@ -1,0 +1,59 @@
+* { box-sizing: border-box }
+:root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; color: #f5f8ff; background: #070b13 }
+body { margin: 0; background: radial-gradient(ellipse 55% 650px at 75% 330px, #193b6080, transparent) }
+header, main, footer { width: min(91%, 1300px); margin: auto }
+header, nav, .brand, .actions, footer, .shell { display: flex; align-items: center; gap: 1rem }
+header { padding: 1.4rem 0; justify-content: space-between }
+nav { gap: clamp(.85rem, 3vw, 2.4rem) }
+.brand { font-size: 1.4rem; letter-spacing: -.05em; font-weight: 750; gap: .55rem }
+a { color: inherit; text-decoration: none; font-weight: 600 }
+a:hover { color: #9adaff }
+.primary, .outline { padding: .8rem 1.25rem; border-radius: .8rem; line-height: 1.4; font-weight: 650 }
+.outline { background: #ffffff06; border: 1px solid #ffffff36 }
+nav .outline, button.outline { padding: .55rem 1rem }
+button { cursor: pointer; font: inherit; color: inherit }
+.outline:hover { background: #ffffff13 }
+.primary { color: #031424; background: #86d4ff }
+.primary:hover { color: #031424; background: #b7e6ff }
+.primary span { margin-right: .4rem; font-size: .85em }
+section { padding: clamp(4rem, 8vw, 8rem) 0 }
+.intro, .feature { display: grid; grid-template-columns: 41% 55%; gap: 4%; align-items: center }
+.intro { padding-top: clamp(3rem, 6vw, 6rem); padding-bottom: clamp(6rem, 10vw, 10rem) }
+.tag, .link { color: #88d4ff }
+.tag { text-transform: uppercase; letter-spacing: .16em; font-size: .77rem; font-weight: 700 }
+h1, h2 { font-weight: 760; line-height: 1.04; letter-spacing: -.056em; margin: 1.1rem 0 }
+h1 { font-size: clamp(3rem, 5.85vw, 5.4rem) }
+em { color: #83ceff; font-style: normal }
+h2 { font-size: clamp(2.35rem, 4vw, 3.65rem) }
+p { font-size: clamp(1.05rem, 1.4vw, 1.23rem); color: #b2bfd2; max-width: 42ch; margin: 1.4rem 0 1.8rem }
+.actions, footer { flex-wrap: wrap }
+small { display: block; margin-top: 1rem; color: #a7b6cc }
+.preview { position: relative; margin-right: 5% }
+main img { display: block; width: 100%; border: 1px solid #b5caff32; border-radius: 1.2rem; box-shadow: 0 20px 60px #0006 }
+.phone { position: absolute; width: 22%; bottom: -13%; right: -5%; border: 4px solid #243042; border-radius: 14% / 7% }
+.feature, #install, footer { border-top: 1px solid #ffffff16 }
+.feature { grid-template-columns: 55% 37%; gap: 8% }
+.movies { grid-template-columns: 37% 55% }
+#install { text-align: center }
+#install p { max-width: 60ch; margin-inline: auto }
+#install .actions { justify-content: center }
+.shell { padding: 1.2rem; background: #101927; border: 1px solid #263449; border-radius: 1rem; text-align: left; width: min(100%, 710px); margin: 2rem auto; justify-content: space-between }
+pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
+footer { padding: 2rem 0; font-size: .9rem; color: #afbdd2 }
+footer span { margin-right: auto }
+@media (max-width: 850px) {
+  .intro, .feature { grid-template-columns: 100%; gap: 2.5rem }
+  .feature > div { grid-row: 1 }
+  h1 { font-size: clamp(3rem, 11vw, 5rem) }
+  .intro { padding-top: 2rem }
+  p { max-width: 54ch }
+  .shell { align-items: start; flex-direction: column }
+}
+@media (max-width: 520px) {
+  nav .outline { display: none }
+  nav, .actions { font-size: .9rem }
+  .actions { gap: .55rem }
+  .primary, .outline { padding: .8rem .9rem }
+  .brand { font-size: 1.2rem }
+  .brand img { width: 32px; height: 32px }
+}

@@ -140,6 +140,10 @@ async function cachedApiRequest(
   const config = isGet ? dataOrConfig || {} : configOrOptions || {}
   const body = isGet ? null : dataOrConfig || {}
   const options = isGet ? configOrOptions || {} : maybeOptions || {}
+  // The static guest has its own short-lived state, isolated from storage.
+  if (process.env.STREAMARR_DEMO) {
+    return isGet ? api.get(url, config) : api.post(url, body, config)
+  }
   const ttlMs = options.ttlMs ?? 60_000
   const staleTtlMs = options.staleTtlMs ?? 10 * 60_000
   const persist = options.persist !== false
