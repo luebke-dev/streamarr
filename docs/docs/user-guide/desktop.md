@@ -45,9 +45,7 @@ the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
 
-The [initial desktop preview](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1)
-supports **library browsing only** on Windows. The following instructions apply to newer
-x64 builds with native playback enabled. Windows installers use NSIS.
+[Windows x64 Preview 2](https://github.com/luebke-dev/streamarr/releases/tag/windows-preview-2026.2.1-2) adds media playback and native game streaming. If you installed the first preview, run the new installer even if the version number still reads 2026.2.1.
 
 1. Install the complete [GStreamer MSVC x86_64 runtime](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html).
    Streamarr needs GStreamer's DLLs at startup. The development package is only needed to compile the application.
