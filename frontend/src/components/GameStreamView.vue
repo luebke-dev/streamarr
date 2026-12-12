@@ -158,13 +158,13 @@
             @update:model-value="tuneQuality"
           />
           <q-toggle
-            v-if="controllerConnected"
+            v-if="controllerConnected || phoneRumble"
             v-model="quality.rumble"
             dense
-            :label="$t('settings.padRumble')"
+            :label="$t(controllerConnected ? 'settings.padRumble' : 'playPage.phoneRumble')"
             @update:model-value="tuneQuality"
           />
-          <label v-if="controllerConnected && quality.rumble && !desktop">
+          <label v-if="(controllerConnected || phoneRumble) && quality.rumble && !desktop">
             {{ $t('playPage.rumbleStrength') }} · {{ quality.rumbleStrength }}%
             <input
               type="range"
@@ -817,7 +817,17 @@ function detached() {
   exitOpen.value = false
   emit('disconnected')
 }
+const phoneRumble = computed(
+  () =>
+    android &&
+    touchDevice &&
+    controls.value.touchMode === 'pad' &&
+    !editing.value &&
+    !keyboard.value &&
+    !exitOpen.value,
+)
 const stream = useLightraysStreaming({
+  phoneRumble,
   android,
   onDetached: detached,
   onPadMenu,

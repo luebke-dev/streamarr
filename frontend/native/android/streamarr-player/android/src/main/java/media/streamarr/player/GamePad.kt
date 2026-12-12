@@ -96,6 +96,11 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     }
 
     private val bluetooth = ControllerBattery(activity.applicationContext)
+    @Suppress("DEPRECATION")
+    private val phoneMotor = if (android.os.Build.VERSION.SDK_INT >= 31) {
+        activity.getSystemService(android.os.VibratorManager::class.java)?.defaultVibrator
+    } else activity.getSystemService(android.os.Vibrator::class.java)
+    private var runningMotor: android.os.Vibrator? = null
     private val phone = activity.getSystemService(android.os.BatteryManager::class.java)
     private val power = activity.getSystemService(android.os.PowerManager::class.java)
     private val network = activity.getSystemService(android.net.ConnectivityManager::class.java)
@@ -181,12 +186,21 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     }
 
     @Suppress("DEPRECATION")
-    fun rumble(strength: Int, duration: Int) {
-        val vibrator = device?.vibrator ?: return
-        if (!vibrator.hasVibrator()) return
+    fun rumble(strength: Int, duration: Int, onPhone: Boolean = false) {
         val time = duration.coerceIn(0, 5000).toLong()
-        if (strength <= 0 || time == 0L) vibrator.cancel()
-        else if (android.os.Build.VERSION.SDK_INT >= 26) {
+        if (!active || strength <= 0 || time == 0L) {
+            runningMotor?.cancel()
+            runningMotor = null
+            return
+        }
+        val vibrator = if (onPhone) {
+            if (device != null) return
+            phoneMotor ?: return
+        } else device?.vibrator ?: return
+        if (!vibrator.hasVibrator()) return
+        if (vibrator !== runningMotor) runningMotor?.cancel()
+        runningMotor = vibrator
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
             vibrator.vibrate(android.os.VibrationEffect.createOneShot(time, strength.coerceAtMost(255)))
         } else vibrator.vibrate(time)
     }

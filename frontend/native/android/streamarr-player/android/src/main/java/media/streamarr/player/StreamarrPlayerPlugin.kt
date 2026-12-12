@@ -76,7 +76,11 @@ class StreamarrPlayerPlugin : Plugin() {
     fun gameRumble(call: PluginCall) {
         val target = activity ?: return call.reject("No activity")
         target.runOnUiThread {
-            pad?.rumble(call.getInt("strength") ?: 0, call.getInt("duration") ?: 0)
+            pad?.rumble(
+                call.getInt("strength") ?: 0,
+                call.getInt("duration") ?: 0,
+                call.getBoolean("phone") == true,
+            )
             call.resolve()
         }
     }

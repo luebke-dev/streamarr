@@ -1,5 +1,5 @@
-import { mount } from '@vue/test-utils'
-import { defineComponent } from 'vue'
+import { mount, flushPromises } from '@vue/test-utils'
+import { defineComponent, ref } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
@@ -378,7 +378,7 @@ describe('useLightraysStreaming gamepad', () => {
 })
 
 describe('Android Lightrays integration', () => {
-  let socket, plugin, wrapper, stream, listeners, sent, id
+  let socket, plugin, wrapper, stream, listeners, sent, id, phoneRumble, settings
   const onPadMenu = vi.fn()
   function message(data) {
     socket.onmessage({ data: JSON.stringify(data) })
@@ -419,10 +419,13 @@ describe('Android Lightrays integration', () => {
         }
       },
     )
+    phoneRumble = ref(false)
+    settings = ref({ fps: 60, bitrate: 20, adaptive: true })
     ;({ stream, wrapper } = mountStreaming({
       android: true,
+      phoneRumble,
       onPadMenu,
-      quality: { value: { fps: 60, bitrate: 20, adaptive: true } },
+      quality: settings,
     }))
     stream.bindInput(makeVideo(), null)
     stream.connectWebSocket('test', '', '', 'wss://streamarr.test/input')
@@ -469,6 +472,93 @@ describe('Android Lightrays integration', () => {
     await stream.stopStream()
     expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
     expect(plugin.gameRtc).toHaveBeenCalledWith({ id, action: 'close' })
+  })
+  it('routes game feedback to the phone only while the touch pad is active', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'frame' })
+    const pulse = { type: 'rumble', player: 0, low: 0, high: 65535, duration: 180 }
+    message(pulse)
+    await flushPromises()
+    expect(plugin.gameRumble).not.toHaveBeenCalled()
+    phoneRumble.value = true
+    settings.value.rumbleStrength = 50
+    message({ ...pulse, player: 1 })
+    await flushPromises()
+    expect(plugin.gameRumble).not.toHaveBeenCalled()
+    message(pulse)
+    await flushPromises()
+    expect(plugin.gameRumble).toHaveBeenLastCalledWith({
+      phone: true,
+      strength: 128,
+      duration: 180,
+    })
+    phoneRumble.value = false
+    expect(plugin.gameRumble).toHaveBeenLastCalledWith({ phone: true, strength: 0, duration: 0 })
+    phoneRumble.value = true
+    settings.value.rumble = false
+    message(pulse)
+    await flushPromises()
+    expect(plugin.gameRumble).toHaveBeenCalledTimes(2)
+    settings.value.rumble = true
+    message(pulse)
+    await flushPromises()
+    listeners['game:pad']({
+      name: 'Xbox',
+      buttons: Array(16).fill(false),
+      sticks: [0, 0, 0, 0],
+      triggers: [0, 0],
+    })
+    expect(plugin.gameRumble).toHaveBeenLastCalledWith({ phone: true, strength: 0, duration: 0 })
+    message(pulse)
+    await flushPromises()
+    expect(plugin.gameRumble).toHaveBeenLastCalledWith({ strength: 128, duration: 180 })
+  })
+  it('boosts light phone effects and coalesces rapid replacements without reviving stopped pulses', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'frame' })
+    phoneRumble.value = true
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+    try {
+      const pulse = { type: 'rumble', player: 0, low: 8192, high: 0, duration: 5000 }
+      message(pulse)
+      await vi.advanceTimersByTimeAsync(5)
+      expect(plugin.gameRumble).toHaveBeenLastCalledWith({
+        phone: true,
+        strength: 128,
+        duration: 5000,
+      })
+      message({ ...pulse, low: 17000 })
+      message({ ...pulse, low: 65535 })
+      await vi.advanceTimersByTimeAsync(49)
+      expect(plugin.gameRumble).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(plugin.gameRumble).toHaveBeenLastCalledWith({
+        phone: true,
+        strength: 255,
+        duration: 4950,
+      })
+      message({ ...pulse, low: 65535 })
+      await vi.advanceTimersByTimeAsync(60)
+      expect(plugin.gameRumble).toHaveBeenCalledTimes(2)
+      message({ ...pulse, low: 0, duration: 0 })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(plugin.gameRumble).toHaveBeenLastCalledWith({ phone: true, strength: 0, duration: 0 })
+      message({ ...pulse, duration: 8 })
+      message(pulse)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(plugin.gameRumble).toHaveBeenLastCalledWith({
+        phone: true,
+        strength: 128,
+        duration: 55,
+      })
+      phoneRumble.value = false
+      await vi.advanceTimersByTimeAsync(100)
+      expect(plugin.gameRumble).toHaveBeenLastCalledWith({ phone: true, strength: 0, duration: 0 })
+    } finally {
+      vi.useRealTimers()
+    }
   })
   it('keeps native Xbox axes independent, ignores duplicate browser input and releases on unplug', async () => {
     message({ type: 'offer', sdp: 'offer' })

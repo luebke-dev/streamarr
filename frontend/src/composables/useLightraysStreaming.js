@@ -1,4 +1,4 @@
-import { ref, onUnmounted } from 'vue'
+import { ref, onUnmounted, watch } from 'vue'
 import {
   androidGamePeer,
   androidRumble,
@@ -20,6 +20,7 @@ export function useLightraysStreaming({
   onPadMenu,
   quality,
   rumbleEnabled = true,
+  phoneRumble,
   renewTicket,
   nativeInput,
   nativeQuality,
@@ -591,8 +592,54 @@ export function useLightraysStreaming({
   }
 
   let vibrating = null
+  let phoneTimer
+  let pendingPhone
+
+  // RDR can update both motors several times per frame. Give the phone motor
+  // time to spin up before replacing a pulse, keeping only the latest update.
+  const phoneHold = 55
+  function phoneEffect(amplitude, duration) {
+    const now = performance.now()
+    const previous = vibrating?.phone ? vibrating : null
+    if (previous && now < previous.holdUntil) {
+      pendingPhone = { amplitude, end: now + duration }
+      if (!phoneTimer)
+        phoneTimer = setTimeout(
+          () => {
+            phoneTimer = null
+            const update = pendingPhone
+            pendingPhone = null
+            phoneEffect(update.amplitude, Math.round(update.end - performance.now()))
+          },
+          Math.ceil(previous.holdUntil - now),
+        )
+      return
+    }
+    clearTimeout(phoneTimer)
+    phoneTimer = pendingPhone = null
+    if (!amplitude || duration <= 0) return stopRumble()
+    const time = Math.max(phoneHold, duration)
+    // Avoid restarting sustained effects for duplicate or near-identical samples.
+    if (
+      previous &&
+      Math.abs(previous.amplitude - amplitude) < 10 &&
+      previous.end > now + 250 &&
+      now + time >= previous.end - phoneHold
+    )
+      return
+    vibrating = {
+      phone: true,
+      amplitude,
+      holdUntil: now + phoneHold,
+      end: now + time,
+      reset: () => androidRumble(0, 0, true),
+    }
+    androidRumble(amplitude, time, true)
+  }
 
   function stopRumble() {
+    clearTimeout(phoneTimer)
+    phoneTimer = pendingPhone = null
     const actuator = vibrating
     vibrating = null
     if (!actuator) return
@@ -603,26 +650,41 @@ export function useLightraysStreaming({
     }
   }
 
+  if (android && phoneRumble) {
+    watch(
+      [streaming, phoneRumble, controllerConnected],
+      ([playing, enabled, connected]) => {
+        if (vibrating?.phone && (!playing || !enabled || connected)) stopRumble()
+      },
+      { flush: 'sync' },
+    )
+  }
   function rumble({ player, low, high, duration }) {
+    const phone = android && !controllerConnected.value && phoneRumble?.value
     if (
       !(quality?.value.rumble ?? rumbleEnabled) ||
       player !== 0 ||
       !streaming.value ||
       suspended ||
-      (!androidPad && gamepadIndex === null)
+      document.hidden ||
+      (!phone && !androidPad && gamepadIndex === null)
     )
       return
     if (![low, high, duration].every(Number.isFinite)) return
-    if (duration <= 0 || (low <= 0 && high <= 0)) return stopRumble()
     const gain = (quality?.value.rumbleStrength ?? 100) / 100
     if (!gain) return stopRumble()
+    const peak = Math.max(0, low, high)
+    const time = Math.min(5000, Math.round(duration))
+    if (phone) {
+      // Boost quieter game effects before applying the user's vibration limit.
+      const level = Math.cbrt(Math.min(1, peak / 65535))
+      return phoneEffect(Math.ceil(255 * gain * level), time)
+    }
+    if (duration <= 0 || !peak) return stopRumble()
     const strength = (n) => Math.min(1, Math.max(0, (gain * n) / 65535))
     if (androidPad) {
       vibrating = { reset: () => androidRumble(0, 0) }
-      return androidRumble(
-        Math.ceil(strength(Math.max(low, high)) * 255),
-        Math.min(5000, Math.round(duration)),
-      )
+      return androidRumble(Math.ceil(strength(peak) * 255), time)
     }
     try {
       const actuator = navigator.getGamepads?.()[gamepadIndex]?.vibrationActuator
@@ -1058,7 +1120,7 @@ export function useLightraysStreaming({
     ws.send(JSON.stringify({ type: 'quality', bitrate, fps }))
   }
   function applyQuality() {
-    if (quality?.value.rumble === false) stopRumble()
+    if (quality?.value.rumble === false || quality?.value.rumbleStrength === 0) stopRumble()
     target = undefined
     healthy = bad = 0
     tune()
