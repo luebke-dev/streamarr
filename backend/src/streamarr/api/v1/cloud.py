@@ -1,6 +1,7 @@
 """Local administrator controls for Streamarr Cloud."""
 
 import os
+import time
 from typing import Literal
 
 import httpx
@@ -35,20 +36,30 @@ async def status(current_user: CurrentSuperuser, response: Response):
     response.headers["Cache-Control"] = "no-store"
     if not os.getenv("STREAMARR_CLOUD_URL"):
         return {"configured": False}
+    endpoint = cloud.origin()
     private = cloud.key()
     if not private:
-        return {"configured": True, "connected": False}
+        return {"configured": True, "endpoint": endpoint, "connected": False}
     local = {
         "configured": True,
+        "endpoint": endpoint,
         "fingerprint": cloud.fingerprint(private),
         "relay": cloud.relay_enabled(private),
     }
+    start = time.monotonic()
     try:
         result = await remote(private, "status")
     except HTTPException:
         return {**local, "offline": True}
+    local["api_ms"] = round((time.monotonic() - start) * 1000)
+    local["checked_at"] = int(time.time())
     if result.get("connected"):
-        return {**local, "connected": True}
+        return {
+            **local,
+            "connected": True,
+            "email": result.get("email"),
+            "plan": result.get("plan"),
+        }
     return {
         **local,
         "connected": False,
