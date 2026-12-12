@@ -1112,3 +1112,24 @@ async def test_local_game_in_unified_search_before_pagination():
     svc._installed_games.reset_mock()
     await svc._search_provider(req, ["movies"])
     svc._installed_games.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_installed_games_match_alternative_titles_without_duplicates(db_session):
+    from streamarr.models.media import AvailabilityStatus, MediaItem, MediaType
+
+    for kind, status in [
+        (MediaType.GAMES, AvailabilityStatus.AVAILABLE),
+        (MediaType.GAMES, AvailabilityStatus.UNKNOWN),
+        (MediaType.MOVIES, AvailabilityStatus.AVAILABLE),
+    ]:
+        db_session.add(MediaItem(
+            media_type=kind, title="World of Warcraft Forever",
+            original_title="WoW Forever", availability_status=status,
+        ))
+    await db_session.flush()
+    svc = SearchService(db_session)
+    for query in ("wow forever", "World of Warcraft", "Forever"):
+        hits = await svc._installed_games(query)
+        assert [h["title"] for h in hits] == ["World of Warcraft Forever"]
+    assert await svc._installed_games("WoW%") == []
