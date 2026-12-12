@@ -12,14 +12,14 @@ from streamarr.models.user import User
 
 
 async def _create_media_item(db: AsyncSession, **overrides) -> MediaItem:
-    defaults = dict(
-        guid=uuid.uuid4(),
-        title="Backup Movie",
-        media_type=MediaType.MOVIES,
-        availability_status=AvailabilityStatus.UNKNOWN,
-        created_at=datetime.now(UTC),
-        updated_at=datetime.now(UTC),
-    )
+    defaults = {
+        "guid": uuid.uuid4(),
+        "title": "Backup Movie",
+        "media_type": MediaType.MOVIES,
+        "availability_status": AvailabilityStatus.UNKNOWN,
+        "created_at": datetime.now(UTC),
+        "updated_at": datetime.now(UTC),
+    }
     defaults.update(overrides)
     item = MediaItem(**defaults)
     db.add(item)
@@ -473,6 +473,7 @@ class TestMediaManifestBackup:
         admin_headers,
         tmp_path,
     ):
+        db_session.add(Setting(key="plugin.movies.library_path", value=str(tmp_path)))
         item = await _create_media_item(db_session)
         source = tmp_path / "source.mkv"
         destination = tmp_path / "backup"
@@ -514,6 +515,7 @@ class TestMediaManifestBackup:
         admin_headers,
         tmp_path,
     ):
+        db_session.add(Setting(key="plugin.movies.library_path", value=str(tmp_path)))
         item = await _create_media_item(db_session)
         source = tmp_path / "source.mkv"
         destination = tmp_path / "backup"
@@ -563,6 +565,7 @@ class TestMediaManifestBackup:
         admin_headers,
         tmp_path,
     ):
+        db_session.add(Setting(key="plugin.movies.library_path", value=str(tmp_path)))
         item = await _create_media_item(db_session)
 
         resp = await client.post(

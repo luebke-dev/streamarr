@@ -124,6 +124,8 @@ def _is_remote_request(request: Request | None) -> bool:
     proxy's own address — otherwise every request would look local and the
     per-user remote-access gate would never trigger.
     """
+    if request and getattr(request, "headers", {}).get("x-streamarr-remote") == "1":
+        return True
     host = _real_client_ip(request)
     if not host:
         return False
@@ -233,8 +235,12 @@ async def get_mcp_user(
     return user
 
 
-async def get_current_superuser(current_user: User = Depends(get_current_user)) -> User:
+async def get_current_superuser(
+    current_user: User = Depends(get_current_user), request: Request = None
+) -> User:
     """Superuser authentication — only for administrators."""
+    if request and request.headers.get("x-streamarr-remote") == "1":
+        raise HTTPException(403, "Use your local server address for administration")
     if not current_user.is_superuser:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions"

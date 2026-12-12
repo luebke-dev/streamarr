@@ -8,3 +8,7 @@ export async function cloudConnection(command) {
 export async function cloudUsage() {
   return (await api.get('/api/cloud/usage')).data
 }
+
+export async function cloudBackup(command) {
+  return (await api.post('/api/cloud/backups', command, { timeout: 3600000 })).data
+}
