@@ -123,9 +123,6 @@ WORKDIR /app
 COPY --from=builder /build/lightrays-stream/target/release/lightrays /usr/local/bin/lightrays
 
 # ── Environment defaults ────────────────────────────────────────────────────
-# Let glibc return large frame buffers to the OS between encoder lifetimes.
-# Keep the threshold fixed when peers join and disconnect repeatedly.
-ENV MALLOC_MMAP_THRESHOLD_=1048576
 ENV LIGHTRAYS_HOSTNAME=Lightrays \
     LIGHTRAYS_API_PORT=8080 \
     LIGHTRAYS_STREAMING_PORT=8081 \
