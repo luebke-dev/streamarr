@@ -38,6 +38,24 @@ export function readPreferences() {
 export function writePreferences(settings) {
   localStorage.setItem(key, JSON.stringify(settings))
 }
+// Share the physical screen size and limits between launch, resize and settings.
+export function displaySize() {
+  if (typeof window === 'undefined') return { width: 1280, height: 720 }
+  const dpr = window.devicePixelRatio || 1
+  const w = (window.screen?.width || window.innerWidth) * dpr
+  const h = (window.screen?.height || window.innerHeight) * dpr
+  const scale = Math.min(1, 5120 / w, 2160 / h)
+  const even = (value) => Math.max(64, 2 * Math.round((value * scale) / 2))
+  return { width: even(w), height: even(h) }
+}
+
+// LightRays retains the requested compositor size, but scales the encoded
+// H.264 frames to an even height when the encoder width limit is reached.
+export function h264Size({ width, height }) {
+  if (width <= 4096) return { width, height }
+  return { width: 4096, height: 2 * Math.floor((height * 4096) / width / 2) }
+}
+
 export function streamSize(settings, display) {
   const match = /^(\d+)x(\d+)$/.exec(settings.resolution)
   if (match) return { width: Number(match[1]), height: Number(match[2]) }

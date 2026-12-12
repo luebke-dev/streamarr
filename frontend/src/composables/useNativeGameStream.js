@@ -26,7 +26,7 @@
  * The same reasoning as `useNativePlayback`: one path, no disguise.
  */
 
-import { readPreferences, streamSize, videoRate } from 'src/utils/gamePreferences'
+import { readPreferences, streamSize, videoRate, displaySize } from 'src/utils/gamePreferences'
 import { ref, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
@@ -125,24 +125,6 @@ export function useNativeGameStream({ onEnded } = {}) {
   let inputPollTimer = null
   let inputCleanup = null
 
-  /**
-   * The size to ask for: the window in physical pixels, even, within limits.
-   *
-   * Measured here rather than in the shell because only the page knows its own
-   * window. The shell clamps again before sending — the server rejects
-   * out-of-range values, and a user who dragged the window small should get a
-   * stream rather than a validation error about a number they never chose.
-   */
-  function desiredSize() {
-    if (typeof window === 'undefined') return { width: 1280, height: 720 }
-    const dpr = window.devicePixelRatio || 1
-    const w = (window.screen?.width || window.innerWidth) * dpr
-    const h = (window.screen?.height || window.innerHeight) * dpr
-    const scale = Math.min(1, 5120 / w, 2160 / h)
-    const even = (value) => Math.max(64, 2 * Math.round((value * scale) / 2))
-    return { width: even(w), height: even(h) }
-  }
-
   async function start(itemGuid, platform = null) {
     if (!usesNativeGameStream()) {
       state.value = {
@@ -152,7 +134,7 @@ export function useNativeGameStream({ onEnded } = {}) {
       return null
     }
     const options = readPreferences()
-    const { width, height } = streamSize(options, desiredSize())
+    const { width, height } = streamSize(options, displaySize())
     try {
       // The shell does the launch *and* the pipeline; this call returns as soon
       // as the thread is running, not when the first frame arrives.
@@ -262,7 +244,7 @@ export function useNativeGameStream({ onEnded } = {}) {
 
   /** Asks the server to rebuild its pipeline at the current window size. */
   async function matchResolution() {
-    const { width, height } = desiredSize()
+    const { width, height } = displaySize()
     const applied = await invoke('game_resize', { width, height }).catch(() => null)
     if (applied) {
       state.value = { ...state.value, width: applied[0], height: applied[1] }

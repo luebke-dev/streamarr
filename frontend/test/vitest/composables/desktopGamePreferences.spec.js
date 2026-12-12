@@ -1,5 +1,12 @@
 import { it, expect } from 'vitest'
-import { defaults, videoRate, streamSize, gameViewport } from 'src/utils/gamePreferences'
+import {
+  defaults,
+  displaySize,
+  h264Size,
+  videoRate,
+  streamSize,
+  gameViewport,
+} from 'src/utils/gamePreferences'
 it('sets ultrawide and 1440p video rates in kbit/s', () => {
   expect(videoRate(defaults, { width: 5120, height: 1440 })).toBe(72000)
   expect(videoRate({ ...defaults, fps: 30 }, { width: 2560, height: 1440 })).toBe(20000)
@@ -22,4 +29,20 @@ it('starts touch streams in landscape while reserving desktop header space', () 
   expect(gameViewport(524, 1166, 50, true)).toEqual([1166, 524])
   expect(gameViewport(1166, 524, 50, true)).toEqual([1166, 524])
   expect(gameViewport(1440, 900, 50, false)).toEqual([1440, 850])
+})
+
+it('shows the encoded H.264 size without reducing the requested game resolution', () => {
+  const size = { width: 5120, height: 1440 }
+  expect(h264Size(size)).toEqual({ width: 4096, height: 1152 })
+  expect(size.width).toBe(5120)
+  expect(h264Size({ width: 5120, height: 1442 }).height).toBe(1152)
+  expect(h264Size({ width: 3440, height: 1440 }).width).toBe(3440)
+})
+
+it('uses even physical pixels in the automatic desktop preset', () => {
+  const size = displaySize()
+  expect(size.width % 2).toBe(0)
+  expect(size.height % 2).toBe(0)
+  expect(size.width).toBeLessThanOrEqual(5120)
+  expect(size.height).toBeLessThanOrEqual(2160)
 })
