@@ -462,6 +462,14 @@ fn handle_server_message(
             println!("<- container died (exit {exit_code:?}) — session over");
         }
         ServerMessage::PipelineError => println!("<- pipeline error"),
+        ServerMessage::Rumble {
+            player,
+            low,
+            high,
+            duration,
+        } => {
+            println!("<- rumble player={player} low={low} high={high} duration={duration}ms");
+        }
         ServerMessage::Error { message } => println!("<- server error: {message}"),
     }
     Ok(())

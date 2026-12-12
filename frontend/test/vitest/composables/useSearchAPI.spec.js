@@ -10,6 +10,14 @@ vi.mock('boot/axios', () => ({
 import { buildSearchPayload } from 'src/composables/useSearchAPI'
 
 describe('buildSearchPayload', () => {
+  it('keeps the shared filter and pagination signature', () => {
+    expect(buildSearchPayload({ query: 'space' }, { page: 2, perPage: 12 })).toMatchObject({
+      query: 'space',
+      page: 2,
+      per_page: 12,
+    })
+  })
+
   it('maps advanced browse filters to the native search request shape', () => {
     const payload = buildSearchPayload('  alien  ', {
       genre_ids: [1, '2'],

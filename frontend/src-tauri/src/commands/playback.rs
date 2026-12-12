@@ -623,6 +623,8 @@ impl Backend {
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<(), String> {
+        #[cfg(not(feature = "libmpv"))]
+        let _ = (width, height); // The external player owns its window.
         match self {
             #[cfg(not(feature = "libmpv"))]
             Self::Process(_) => Ok(()),

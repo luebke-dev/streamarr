@@ -5,10 +5,13 @@ import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useMediaTypeMapping } from 'src/composables/useMediaTypeMapping'
-import { buildSearchPayload } from 'src/utils/searchPayload'
+import { buildSearchPayload as buildPayload } from 'src/utils/searchPayload'
 
-// Re-exported for backward compatibility with existing importers.
-export { buildSearchPayload }
+// Keep both the shared filter-object API and the original search-box signature.
+export function buildSearchPayload(query, filters = {}, options = {}) {
+  if (query && typeof query === 'object') return buildPayload(query, filters)
+  return buildPayload({ ...filters, query: query?.trim() }, options)
+}
 
 /**
  * Composable that owns the search-results data layer:
@@ -91,10 +94,11 @@ export function useSearchAPI(router) {
       // The search page keeps the URL-derived contract: string/array filters,
       // search_type always 'all', and the trimmed text query. Facets are opt-in
       // and drive the type tabs.
-      const payload = buildSearchPayload(
-        { ...filters, query: query?.trim() },
-        { page, perPage: PER_PAGE, withFacets: true },
-      )
+      const payload = buildSearchPayload(query, filters, {
+        page,
+        perPage: PER_PAGE,
+        withFacets: true,
+      })
 
       const response = await api.post('/api/search/', payload, { signal })
       const hits = response.data?.hits || []
