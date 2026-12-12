@@ -33,7 +33,7 @@ It installs Docker, generates the secrets, and starts the stack. Setting things 
 
 ### Desktop preview
 
-[Download Linux and Windows installers and SHA-256 checksums](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1). Linux packages include native game streaming. The Windows preview omits the native game pipeline. These builds are unsigned.
+[Download Linux and Windows installers and SHA-256 checksums](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1). Linux packages include native game streaming. The first Windows preview supports library browsing only. These builds are unsigned.
 
 ## What's inside
 
