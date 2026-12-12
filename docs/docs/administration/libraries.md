@@ -1,3 +1,7 @@
+---
+description: Create Streamarr libraries, map server folders, choose metadata providers and control file naming and on-demand downloads.
+---
+
 # Library Management
 
 Libraries are the core of streamarr.media. Each library manages one media type and carries its own storage path, naming conventions, release scoring, and quality profiles. **Only one library per type can exist** — the type dropdown only offers types that do not already have an enabled library.

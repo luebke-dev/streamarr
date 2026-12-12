@@ -1,3 +1,7 @@
+---
+description: Set up RetroArch game streaming in Streamarr, organize ROMs and BIOS files and troubleshoot games that fail to start.
+---
+
 # Retro Game Streaming
 
 The **retro** container profile runs cartridge and disc-based consoles in the browser through RetroArch and a curated set of libretro cores. This page covers the administrator side: how ROMs are laid out, which systems need a BIOS, and how to troubleshoot a game that will not start.

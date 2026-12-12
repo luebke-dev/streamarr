@@ -1,3 +1,7 @@
+---
+description: Read EPUBs in Streamarr, find book details through Open Library and sync your reading position across devices.
+---
+
 # Books
 
 Streamarr includes a books library with metadata from **Open Library** and a built-in reader — you can read EPUBs right in your browser, with your reading position synced across all your devices.

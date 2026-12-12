@@ -1,3 +1,7 @@
+---
+description: Understand membership options and check the status of your Streamarr subscription.
+---
+
 # Membership
 
 streamarr.media can optionally offer paid subscription plans. Payments are processed through **Stripe**; membership can also be granted with **voucher codes**.

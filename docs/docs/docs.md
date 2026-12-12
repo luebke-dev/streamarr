@@ -1,3 +1,7 @@
+---
+description: Explore Streamarr’s media library, game streaming, watch parties and built-in downloaders. Find setup instructions for your server and clients.
+---
+
 # Welcome to Streamarr
 
 **One self-hosted library for movies, TV series, music, games, books and audiobooks.**

@@ -47,6 +47,8 @@ jobs:
           enable-cache: true
       - name: Build site
         run: uv run mkdocs build --strict
+      - name: Check search and social metadata
+        run: uv run python check-sharing.py
       - name: Publish the production Compose files
         run: |
           cp ../deployment/docker/docker-compose.yml site/compose.yaml

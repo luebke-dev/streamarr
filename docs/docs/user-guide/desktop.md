@@ -1,3 +1,7 @@
+---
+description: Set up the Streamarr desktop client and navigate your library on a TV using couch mode, a controller or a remote.
+---
+
 # Streamarr Desktop
 
 The Streamarr desktop app plays your media with a native player instead of a browser

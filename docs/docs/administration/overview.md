@@ -1,3 +1,7 @@
+---
+description: Administer a Streamarr server. Manage libraries, user access, metadata sources, automated downloads and playback.
+---
+
 # Administration Overview
 
 This section covers the administration features of streamarr.media. The admin area lives at `/admin` and is reachable via the **user menu (top right) → Administration**.

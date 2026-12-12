@@ -1,3 +1,7 @@
+---
+description: Browse seasons and episodes in Streamarr, resume a series and automatically download new episodes as they become available.
+---
+
 # Shows in Detail
 
 Shows use the same detail page, Smart Play, and player as everything else — this page covers what is special about them: seasons and episodes, smart resume, binge playback, and how new episodes can arrive on their own. For the basics (detail page, actions, files), see [Movies & Shows](movies.md).

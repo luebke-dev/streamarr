@@ -1,3 +1,7 @@
+---
+description: Learn how Streamarr serves media, streams games and manages downloads for your household from a single self-hosted library.
+---
+
 # Overview
 
 **Your media, your rules.** streamarr.media is a self-hosted, all-in-one platform for media management, streaming, and automation. It combines what usually takes half a dozen tools — a streaming media center, release automation, and cloud gaming — with one library, one user system, and one UI.

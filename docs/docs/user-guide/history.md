@@ -1,3 +1,7 @@
+---
+description: Review your playback history in Streamarr and manage your progress across devices.
+---
+
 # Viewing History
 
 Your viewing history shows everything you have watched, listened to, played, or read — with progress indicators and one-click resume, so you can continue exactly where you left off.

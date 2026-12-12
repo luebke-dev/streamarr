@@ -1,3 +1,7 @@
+---
+description: Stream PC and retro games from your server with Lightrays. Play on Android, desktop or browser with a gamepad or touch controls.
+---
+
 # Games
 
 streamarr.media includes a full games library with IGDB metadata — and you don't install anything to play: games run on the server and stream to your browser, Android app or desktop app via **Lightrays**, streamarr.media's cloud-gaming service.

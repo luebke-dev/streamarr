@@ -1,3 +1,7 @@
+---
+description: Search the Streamarr library across media types and narrow results to find the movie, series, game or music you want.
+---
+
 # Search
 
 streamarr.media has one search for everything: your movies, shows, music, games, books, and lists — and, for text searches, media that is not in your library yet.

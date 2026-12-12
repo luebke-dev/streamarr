@@ -1,3 +1,7 @@
+---
+description: Host or join a Streamarr watch party, invite friends with a code and choose who can control synchronized playback.
+---
+
 # Watch Parties
 
 Watch parties let you watch the same movie or episode together with friends — playback stays synchronized in real time for everyone, no matter where they are.

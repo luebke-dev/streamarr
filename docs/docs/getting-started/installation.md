@@ -1,3 +1,7 @@
+---
+description: Install Streamarr on Linux with Docker Compose. Configure media folders, start the setup wizard and enable optional gaming, downloads and transcoding.
+---
+
 # Installation
 
 ## Docker Compose

@@ -1,3 +1,7 @@
+---
+description: Invite users to Streamarr and manage groups, library permissions, parental controls and streaming limits.
+---
+
 # Users & Groups
 
 streamarr.media has one user system shared by streaming, downloads, and gaming. Everything in this chapter lives in the admin area: **Users**, **Groups**, **Invites**, and **Devices** in the sidebar's Users section, plus **Active Sessions** under Monitoring & Queues.

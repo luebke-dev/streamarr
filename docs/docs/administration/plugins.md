@@ -1,3 +1,7 @@
+---
+description: Connect and test metadata providers for movies, series, music, books and games in Streamarr.
+---
+
 # Plugins & Metadata Providers
 
 "Plugins" in streamarr.media covers two things today:

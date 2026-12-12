@@ -1,3 +1,7 @@
+---
+description: Sign in to Streamarr, create an account with an invitation and manage your account and active sessions.
+---
+
 # Account & Login
 
 Everything about signing in, creating an account, and managing your profile in streamarr.media.

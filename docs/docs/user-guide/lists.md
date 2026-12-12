@@ -1,3 +1,7 @@
+---
+description: Create and manage personal lists of movies, shows and other titles from the Streamarr library.
+---
+
 # Lists & Collections
 
 Lists let you organize, collect, and share media with others. A single list can mix every media type on the server — movies, shows, games, music, and books.

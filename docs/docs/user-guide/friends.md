@@ -1,3 +1,7 @@
+---
+description: Connect with friends on your Streamarr server and manage friend requests.
+---
+
 # Friends & Invites
 
 streamarr.media has a built-in social layer: add other users on your server as **friends**, and bring new people on board with personal **invite links**. Friends and invites live on two separate pages, both reached from the user menu in the top-right corner.

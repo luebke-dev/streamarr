@@ -1,3 +1,7 @@
+---
+description: Configure server-wide settings in Streamarr, including public access, storage and scheduled cleanup.
+---
+
 # System Settings
 
 Server-wide configuration lives in **Admin → Settings** (`/admin/settings`). Almost everything is stored in the database and edited at runtime — environment variables are only used for connection-level settings such as `DATABASE_URL`, `REDIS_URL`, and `SECRET_KEY` (see the [Installation Guide](../getting-started/installation.md)).

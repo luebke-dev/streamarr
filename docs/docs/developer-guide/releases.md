@@ -1,3 +1,7 @@
+---
+description: Understand Streamarr’s calendar versioning, release process and container image tags.
+---
+
 # Versioning and releases
 
 Streamarr uses **CalVer**. The first release of a month is `YYYY.M.0`, followed by fixes such as `2026.12.1`. A preview looks like `2026.12.0-beta.1`. Months use 1–12, patches 0–99 and betas 1–99, all without leading zeros.
