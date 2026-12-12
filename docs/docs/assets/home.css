@@ -113,9 +113,9 @@ footer span { margin-right: auto }
 h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance }
 .shared, .together { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; align-items: center; margin-top: clamp(3rem, 6vw, 6rem) }
 .shared p { font-size: 1.08rem; margin: 1rem 0 }
-.streams { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2rem 1rem; text-align: center; position: relative; font-weight: 600 }
+.streams { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.25rem 1rem; text-align: center; font-weight: 600; padding: clamp(.65rem, 1.5vw, 1rem); border: 1px solid #416488; border-radius: 1.4rem; background: #0b1626 }
 .host { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6rem; padding: .8rem; color: #a7deff; background: #10233b; border: 1px solid #416488; border-radius: 1rem; position: relative }
-.host::after { position: absolute; content: ''; top: 100%; width: 52%; height: 2rem; border-inline: 1px solid #70c4f7 }
+.seat { font-size: clamp(.85rem, 1.4vw, 1rem) }
 .host img { width: 2rem; border: 0; box-shadow: none }
 .host small { margin: 0; font-weight: 400 }
 .seat img { aspect-ratio: 16/9; object-fit: cover; margin-bottom: .6rem; border-radius: .65rem }
