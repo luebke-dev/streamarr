@@ -1,5 +1,7 @@
 mod browser;
+mod edge;
 mod meter;
+mod vault;
 use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Path, State},
@@ -86,6 +88,9 @@ async fn signed(
 ) -> Result<Json<Value>> {
     proof.check(&action)?;
     let mut db = app.pool.get().await.map_err(unavailable)?;
+    if action.starts_with("backup-") {
+        return vault::handle(&mut db, &action, &proof).await;
+    }
     let key = &proof.key;
     if action == "disconnect" {
         let tx = db.transaction().await.map_err(unavailable)?;
@@ -114,7 +119,7 @@ async fn signed(
             "status" | "activate" => {
                 let email: Option<String> = row.get(1);
                 return Ok(Json(
-                    json!({"connected":true, "email":email, "plan":"pilot"}),
+                    json!({"connected":true, "email":email, "plan":"pilot","backups":true,"remote":edge::advertise(key)}),
                 ));
             }
             "usage" => {
@@ -243,6 +248,9 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Some(mode @ ("meter" | "meter-once")) = env::args().nth(1).as_deref() {
         return meter::run(pool, mode == "meter-once").await;
     }
+    if env::args().nth(1).as_deref() == Some("edge") {
+        return edge::serve(pool).await;
+    }
     let secret = env::var("TURN_SECRET")?;
     let relay = env::var("TURN_SERVER")?;
     if secret.trim().len() < 32
@@ -266,7 +274,7 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         loop {
             if let Ok(db) = pool.get().await {
                 let _ = db
-                    .batch_execute("DELETE FROM linking WHERE expires<=now(); DELETE FROM relay_requests WHERE expires<=now();")
+                    .batch_execute("DELETE FROM link_dumps WHERE received<parts AND created<now()-interval '6 hours'; DELETE FROM linking WHERE expires<=now(); DELETE FROM relay_requests WHERE expires<=now();")
                     .await;
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
@@ -287,6 +295,12 @@ async fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         .route("/approve", post(browser::approve))
         .route("/v1/{action}", post(signed))
         .layer(DefaultBodyLimit::max(4096))
+        .route(
+            "/v1/backup-put",
+            post(|state, proof| signed(state, Path("backup-put".to_owned()), proof))
+                .layer::<_, std::convert::Infallible>(DefaultBodyLimit::max(705000))
+                .layer(tower::limit::GlobalConcurrencyLimitLayer::new(8)),
+        )
         .layer(limits)
         .layer(axum::middleware::map_response(security_headers))
         .with_state(app);

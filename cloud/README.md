@@ -1,6 +1,6 @@
 # Streamarr Link
 
-The Rust service links one self-hosted installation to a verified OpenID Connect identity, issues temporary coturn credentials and reports relay usage. The operator provides the identity provider, HTTPS ingress, PostgreSQL and a dedicated TURN service. This is a pre-release integration. It does not expose a home server to the internet or handle subscription payments.
+The Rust service links one self-hosted installation to a verified OpenID Connect identity, issues temporary coturn credentials and reports relay usage. The operator provides the identity provider, HTTPS ingress, PostgreSQL and a dedicated TURN service. This is a pre-release integration. Remote access and encrypted database backups require separate administrator actions. Subscription payments are outside this service.
 
 ## Connect a Streamarr server
 
@@ -28,6 +28,24 @@ Build from the repository root with `cargo build --locked --manifest-path cloud/
 Run `streamarr-cloud migrate` before starting replicas. Run `streamarr-cloud` for the HTTP service. Use encrypted private networking between ingress and the service. Exclude query strings, cookies, headers and request bodies from logs. Apply request rate limits at the ingress, especially on /connect and /callback. Keep /live and /ready internal. Account activation atomically claims one of 100 pilot slots. Re-linking the same account reuses its slot. There is no automatic conversion to paid service.
 
 For Kubernetes, create the application Secret and a ConfigMap with key `ca.crt` as specified in the [chart values](../deployment/helm/streamarr-cloud/values.yaml). Supply an immutable image reference via `helm upgrade --install streamarr-cloud deployment/helm/streamarr-cloud --set-string image="$IMAGE"`. The chart provides the internal API service, probes, disruption budget and at least three replicas on distinct hosts. Plan for 12 PostgreSQL connections per replica plus rolling updates and collectors. External ingress, database failover, backup, TURN redundancy, monitoring and secrets provisioning are operator responsibilities.
+
+## Remote access preview
+
+Run the existing control API with `LINK_DOMAIN=home.example.org` and `LINK_EDGES=edge1.example.org:9443,edge2.example.org:9443`. Use a dedicated DNS suffix outside the control site's cookie scope. Each connector hostname must point to a specific edge. Route `*.home.example.org` on TCP 443 to these edges with health checks and TCP passthrough. Do not terminate HTTPS or inject a PROXY header. Set connection and handshake rate limits at the network boundary.
+
+Run `streamarr-cloud edge` on each edge. Provide the same `LINK_DOMAIN`, `DATABASE_URL` (read access to accounts.public_key only), `PG_CA_FILE`, `EDGE_PUBLIC=0.0.0.0:8443`, `EDGE_CONNECT=0.0.0.0:9443`, and the PEM paths `EDGE_CERT` and `EDGE_KEY` for the connector hostname. Map 443 to 8443. The optional Helm setting `edge.enabled=true` creates one LoadBalancer per edge. Set `edge.domain`, supply a TLS Secret covering the connector names and a dedicated database Secret. Roll one edge at a time for certificate renewal. Do not restart all edge deployments together.
+
+The connector maintains six idle sockets per edge, authenticating each server challenge with the paired installation key. The edge derives the SNI name from the installation key. Browser TLS ends at Caddy on the home network. Only the local gateway is a valid target. A five-second account refresh revokes open tunnels, closing them on database failure. There are at most 48 concurrent local streams and a 24-hour connection lifetime. Existing streams need to reconnect after edge failure. The TURN usage display excludes this traffic.
+
+Use the [Compose setup](../docs/docs/getting-started/installation.md#streamarr-link) and verify the external hostname from a separate network. Validate ACME TLS-ALPN-01, certificate renewal, external sign-in, user restrictions and failover before inviting users. Local OIDC providers may require registering the new callback URL. The public login is internet-facing. Protect it accordingly.
+
+## Encrypted database backups
+
+Run migrations before enabling uploads. Each installation signs every chunk request. The client encrypts only a PostgreSQL custom dump locally using AES-256-GCM, with an independent nonce and authenticated version, archive ID, chunk position and count. The operator never receives the recovery key. Recovery writes an authenticated file on the home server. Only an explicit restore into a fresh environment applies it.
+
+For the pilot, encrypted chunks reside in the shared PostgreSQL database. Allow 705000-byte requests to /v1/backup-put, enforce request rates by installation and provision for three completed dumps plus one ongoing upload per household, up to 2 GiB each, in addition to WAL, replicas and backups. Monitor write latency and disk growth. Interrupted uploads expire after six hours. Disconnect revokes access and preserves completed dumps for the same household. Delete unwanted dumps before disconnecting. No media directories, independent settings export or Compose keys are uploaded.
+
+Run `backend/.venv/bin/python cloud/tests/link.py` with a disposable loopback PILOT_TEST_DATABASE_URL after building the debug binary. Optionally point PILOT_TEST_DUMP to a disposable pg_dump fixture. This checks encrypted multipart upload, rotation, cross-account isolation, retrieval, TLS routing, HTTP Range, WebSockets and revocation without a public DNS record.
 
 ## Relay usage
 

@@ -2,7 +2,11 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
 import CloudPage from 'src/pages/admin/CloudPage.vue'
 
-const svc = vi.hoisted(() => ({ cloudConnection: vi.fn(), cloudUsage: vi.fn() }))
+const svc = vi.hoisted(() => ({
+  cloudConnection: vi.fn(),
+  cloudUsage: vi.fn(),
+  cloudBackup: vi.fn(),
+}))
 vi.mock('src/services/cloudService', () => svc)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'de-DE' } }) }))
 vi.mock('quasar', async (original) => ({
@@ -78,5 +82,33 @@ it('shows verified account, API measurements and current usage', async () => {
   expect(page.text()).toContain('cloud.offlineLabel')
   expect(page.text()).not.toContain('admin@example.org')
   expect(page.text()).not.toContain('4 KB')
+  page.unmount()
+})
+
+it('shows the linked host and requests a database archive only after confirmation', async () => {
+  svc.cloudConnection.mockResolvedValue({
+    configured: true,
+    connected: true,
+    host: 'sample.home.test',
+    gateway: true,
+    remote_enabled: true,
+    remote_online: true,
+    backups: true,
+  })
+  svc.cloudUsage.mockResolvedValue({ collecting: true, months: [] })
+  svc.cloudBackup.mockResolvedValue({ items: [] })
+  const page = renderPage()
+  await flushPromises()
+  expect(page.get('a[href="https://sample.home.test"]').exists()).toBe(true)
+  expect(svc.cloudBackup).toHaveBeenCalledWith({ action: 'list', id: undefined })
+  const key = 'A'.repeat(43)
+  await page.get('input[type="password"]').setValue(key)
+  await flushPromises()
+  const button = page.findAll('button').find((b) => b.text().includes('cloud.create'))
+  expect(button.attributes('disabled')).toBeUndefined()
+  await button.trigger('click')
+  await flushPromises()
+  expect(svc.cloudBackup).toHaveBeenCalledWith({ action: 'create', key, id: undefined })
+  expect(page.get('input[type="password"]').element.value).toBe('')
   page.unmount()
 })

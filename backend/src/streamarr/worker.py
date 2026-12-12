@@ -1944,9 +1944,13 @@ async def scheduled_database_backup() -> dict:
     No-ops gracefully when pg_dump is not on PATH, so an image built without
     postgresql-client does not spam failures every night.
     """
+    from streamarr.services.link_backup import nightly
     from streamarr.workers.backup_worker import run_pg_dump_backup
 
-    return await run_pg_dump_backup("scheduled")
+    result = await run_pg_dump_backup("scheduled")
+    if result.get("file"):
+        await nightly(result["file"])
+    return result
 
 
 # Create scheduler with Redis source after task registration.

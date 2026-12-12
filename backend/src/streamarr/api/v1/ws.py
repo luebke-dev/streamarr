@@ -24,6 +24,8 @@ router = APIRouter(tags=["websocket"])
 
 
 def _is_remote_websocket(websocket: WebSocket) -> bool:
+    if websocket and getattr(websocket, "headers", {}).get("x-streamarr-remote") == "1":
+        return True
     if websocket.client is None or not websocket.client.host:
         return False
     host = websocket.client.host

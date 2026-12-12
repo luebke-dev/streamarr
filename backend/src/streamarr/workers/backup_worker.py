@@ -90,7 +90,7 @@ async def run_pg_dump_backup(reason: str = "scheduled") -> dict:
 
     out_dir = backup_dir()
     out_dir.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%S%fZ")
     out_file = out_dir / f"streamarr-db-{ts}.dump"
 
     dsn, env = _pg_dump_conn()
@@ -105,6 +105,7 @@ async def run_pg_dump_backup(reason: str = "scheduled") -> dict:
     logger.info("Starting pg_dump backup (reason=%s) -> %s", reason, out_file)
     proc = await asyncio.create_subprocess_exec(
         *cmd,
+        umask=0o077,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,

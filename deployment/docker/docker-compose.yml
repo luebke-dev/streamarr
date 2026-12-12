@@ -213,6 +213,19 @@ services:
       <<: *check
       test: ["CMD","wget","-q","-O","/dev/null","http://127.0.0.1:3000/api/install/status"]
 
+  link-gateway:
+    profiles: [link]
+    image: docker.io/library/caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      frontend:
+        condition: service_healthy
+    volumes:
+      - ${DATA_DIR:-./data}/secrets/link-tls:/data:rw,z
+    configs:
+      - source: link-gateway
+        target: /etc/caddy/Caddyfile
+
   lightrays:
     profiles: [gaming]
     depends_on:
@@ -434,6 +447,34 @@ configs:
           url: http://prometheus:9090
           access: proxy
           isDefault: true
+  link-gateway:
+    content: |
+      {
+          admin off
+          auto_https disable_redirects
+          on_demand_tls {
+              ask http://backend:8000/api/cloud/certificate
+          }
+          servers {
+              strict_sni_host
+              protocols h1 h2
+          }
+      }
+      https:// {
+          tls {
+              on_demand
+              issuer acme {
+                  disable_http_challenge
+              }
+          }
+          @private path /api/cloud* /api/install/setup* /api/install/wizard* /api/backups* /api/admin* /admin*
+          respond @private 403
+          reverse_proxy frontend:3000 {
+              header_up X-Streamarr-Remote 1
+              header_up -Forwarded
+              header_up -X-Real-IP
+          }
+      }
   gateway:
     content: |
       # The Docker nginx entrypoint expands LIGHTRAYS_PORT. Keep the SPA and API

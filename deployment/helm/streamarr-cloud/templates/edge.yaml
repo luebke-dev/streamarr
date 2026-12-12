@@ -1,0 +1,84 @@
+{{- if .Values.edge.enabled }}
+{{- if or (lt (int .Values.edge.nodes) 2) (gt (int .Values.edge.nodes) 4) }}{{ fail "Use two to four independent edges" }}{{ end }}
+{{- range $index := until (int .Values.edge.nodes) }}
+{{- $name := printf "%s-edge-%d" $.Release.Name $index }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: { streamarr-edge: {{ $name }} }
+  template:
+    metadata:
+      labels:
+        streamarr-edge: {{ $name }}
+        streamarr-edge-set: {{ $.Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile: { type: RuntimeDefault }
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels: { streamarr-edge-set: {{ $.Release.Name }} }
+              topologyKey: kubernetes.io/hostname
+      volumes:
+        - name: postgres-ca
+          configMap:
+            name: {{ $.Values.postgresCA }}
+        - name: tls
+          secret:
+            secretName: {{ $.Values.edge.tlsSecret }}
+      containers:
+        - name: edge
+          image: {{ $.Values.image | quote }}
+          args: ["edge"]
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.edge.databaseSecret }}
+                  key: DATABASE_URL
+            - { name: PG_CA_FILE, value: /etc/pg/ca.crt }
+            - { name: EDGE_CERT, value: /etc/edge/tls.crt }
+            - { name: EDGE_KEY, value: /etc/edge/tls.key }
+            - { name: EDGE_PUBLIC, value: "0.0.0.0:8443" }
+            - { name: EDGE_CONNECT, value: "0.0.0.0:9443" }
+            - name: LINK_DOMAIN
+              value: {{ required "Set edge.domain to the wildcard DNS suffix" $.Values.edge.domain | quote }}
+          volumeMounts:
+            - { name: postgres-ca, mountPath: /etc/pg, readOnly: true }
+            - { name: tls, mountPath: /etc/edge, readOnly: true }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - { name: clients, containerPort: 8443 }
+            - { name: connectors, containerPort: 9443 }
+          readinessProbe:
+            tcpSocket: { port: connectors }
+            periodSeconds: 5
+          resources:
+{{ toYaml $.Values.edge.resources | indent 12 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $name }}
+spec:
+  type: LoadBalancer
+  selector: { streamarr-edge: {{ $name }} }
+  ports:
+    - { name: clients, port: 443, targetPort: clients }
+    - { name: connectors, port: 9443, targetPort: connectors }
+{{- end }}
+{{- end }}

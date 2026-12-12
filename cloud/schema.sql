@@ -52,4 +52,22 @@ CREATE TABLE IF NOT EXISTS relay_requests (
     PRIMARY KEY (household,nonce)
 );
 CREATE INDEX IF NOT EXISTS relay_requests_expires ON relay_requests(expires);
+CREATE TABLE IF NOT EXISTS link_dumps (
+    household uuid NOT NULL REFERENCES accounts(household) ON DELETE CASCADE,
+    id uuid NOT NULL,
+    created timestamptz NOT NULL DEFAULT clock_timestamp(),
+    parts integer NOT NULL CHECK(parts BETWEEN 1 AND 4096),
+    received integer NOT NULL DEFAULT 0 CHECK(received BETWEEN 0 AND parts),
+    bytes bigint NOT NULL DEFAULT 0,
+    PRIMARY KEY (household,id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS link_in_progress ON link_dumps(household) WHERE received < parts;
+CREATE TABLE IF NOT EXISTS link_parts (
+    household uuid NOT NULL,
+    id uuid NOT NULL,
+    part integer NOT NULL,
+    payload bytea NOT NULL CHECK(octet_length(payload) BETWEEN 29 AND 524316),
+    PRIMARY KEY (household,id,part),
+    FOREIGN KEY (household,id) REFERENCES link_dumps(household,id) ON DELETE CASCADE
+);
 COMMIT;

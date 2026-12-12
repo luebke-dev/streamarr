@@ -179,26 +179,47 @@
           </q-card-section>
         </q-card>
       </div>
-      <div class="col-12">
-        <q-card dark flat bordered>
-          <q-list separator>
-            <q-item v-for="item in ['remote', 'backups']" :key="item" class="q-py-md">
-              <q-item-section avatar
-                ><q-icon :name="item === 'remote' ? 'mdi-web' : 'mdi-cloud-upload-outline'"
-              /></q-item-section>
-              <q-item-section>
-                <q-item-label>{{ t('cloud.' + item) }}</q-item-label>
-                <q-item-label caption>{{ t('cloud.' + item + 'Hint') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-          </q-list>
+      <div class="col-12 col-md-6">
+        <q-card dark flat bordered class="full-height">
+          <q-card-section>
+            <h2 class="text-h6 q-mt-none">
+              <q-icon name="mdi-web" class="q-mr-sm" />{{ t('cloud.remote') }}
+            </h2>
+            <p class="text-grey-5">{{ t('cloud.remoteHint') }}</p>
+            <template v-if="state.remote_enabled || (state.gateway && state.host)">
+              <q-toggle
+                :model-value="!!state.remote_enabled"
+                :disable="busy"
+                :label="t('cloud.allowRemote')"
+                @update:model-value="toggleRemote"
+              />
+              <div v-if="state.remote_enabled" class="q-mt-sm">
+                <q-chip dense :color="state.remote_online ? 'green-9' : 'grey-8'">{{
+                  t('cloud.' + (state.remote_online ? 'online' : 'waiting'))
+                }}</q-chip>
+                <a
+                  v-if="state.host"
+                  class="cloud-value text-primary"
+                  :href="'https://' + state.host"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  >{{ state.host }}</a
+                >
+              </div>
+            </template>
+            <p v-else class="text-grey-5">{{ t('cloud.gateway') }}</p>
+          </q-card-section>
         </q-card>
+      </div>
+      <div class="col-12 col-md-6">
+        <LinkBackups :key="state.fingerprint" :state="state" @refresh="load()" />
       </div>
     </div>
   </q-page>
 </template>
 
 <script setup>
+import LinkBackups from './LinkBackups.vue'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { openExternalUrl } from 'src/utils/desktopPlatform'
@@ -251,24 +272,40 @@ async function load(action) {
       state.value = null
       usage.value = null
     }
-    error.value = { 409: 'linked', 507: 'full' }[e.response?.status] || 'offline'
+    error.value =
+      action === 'remote-enable'
+        ? 'gateway'
+        : { 409: 'linked', 507: 'full' }[e.response?.status] || 'offline'
   } finally {
     busy.value = false
   }
+}
+function toggleRemote(value) {
+  if (!value) return load('remote-disable')
+  $q.dialog({ title: t('cloud.remote'), message: t('cloud.expose'), cancel: true }).onOk(() =>
+    load('remote-enable'),
+  )
 }
 function unlink() {
   $q.dialog({ title: t('cloud.unlink'), message: t('cloud.unlinkHint'), cancel: true }).onOk(() =>
     load('disconnect'),
   )
 }
+let timer
 function resume() {
   if (state.value?.url && !state.value.connected) void load()
 }
 onMounted(() => {
   void load()
+  timer = setInterval(() => {
+    if (state.value?.remote_enabled && !document.hidden) void load()
+  }, 15000)
   window.addEventListener('focus', resume)
 })
-onUnmounted(() => window.removeEventListener('focus', resume))
+onUnmounted(() => {
+  clearInterval(timer)
+  window.removeEventListener('focus', resume)
+})
 </script>
 
 <style scoped>

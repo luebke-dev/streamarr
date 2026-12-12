@@ -80,7 +80,7 @@ def set_relay(private: Ed25519PrivateKey, enabled: bool):
         path.unlink(missing_ok=True)
 
 
-async def request(private: Ed25519PrivateKey, action: str, approval: str = "") -> dict:
+def sign(private: Ed25519PrivateKey, action: str, approval: str = "") -> dict:
     timestamp = int(time.time())
     ident = public(private)
     nonce = encode(os.urandom(16))
@@ -92,18 +92,32 @@ async def request(private: Ed25519PrivateKey, action: str, approval: str = "") -
         "signature": encode(private.sign(message.encode())),
         "approval": approval,
     }
+    return proof
+
+
+def client(timeout=3):
     ca = os.environ.get("STREAMARR_CLOUD_CA_FILE")
-    async with httpx.AsyncClient(
-        timeout=3,
+    return httpx.AsyncClient(
+        timeout=timeout,
         verify=ssl.create_default_context(cafile=ca) if ca else True,
         trust_env=False,
-    ) as client:
-        response = await client.post(f"{origin()}/v1/{action}", json=proof)
-        response.raise_for_status()
-        value = response.json()
-        if not isinstance(value, dict):
-            raise ValueError("Invalid cloud response")
-        return value
+    )
+
+
+async def request(
+    private: Ed25519PrivateKey, action: str, approval: str = "", *, transport=None
+) -> dict:
+    if transport is None:
+        async with client(20 if action.startswith("backup-") else 3) as session:
+            return await request(private, action, approval, transport=session)
+    response = await transport.post(
+        f"{origin()}/v1/{action}", json=sign(private, action, approval)
+    )
+    response.raise_for_status()
+    value = response.json()
+    if not isinstance(value, dict):
+        raise ValueError("Invalid cloud response")
+    return value
 
 
 async def game_ice(user_id: str, sid: str, ice: list[dict] | None) -> list[dict] | None:
