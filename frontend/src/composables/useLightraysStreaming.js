@@ -431,11 +431,9 @@ export function useLightraysStreaming({ android = false } = {}) {
     state.buttons.forEach((pressed, index) => {
       if (previous?.buttons[index] !== pressed) sendInput({ type: 'gamepadbutton', index, pressed })
     })
-    if (transport === dataChannel) {
-      state.triggers.forEach((value, index) => {
-        if (previous?.triggers[index] !== value) sendInput({ type: 'gamepadtrigger', index, value })
-      })
-    }
+    state.triggers.forEach((value, index) => {
+      if (previous?.triggers[index] !== value) sendInput({ type: 'gamepadtrigger', index, value })
+    })
     const sticks = state.sticks.map((value, index) => {
       const last = previous?.sticks[index]
       if (last === value || (value !== 0 && Math.abs(last - value) < GAMEPAD_AXIS_EPSILON))

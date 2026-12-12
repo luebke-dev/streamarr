@@ -1295,13 +1295,12 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>) {
                 });
             }
         }
-        // Gamepad messages share the input path with keyboard/mouse: they go
-        // through send_input's rate budget and idle tracking too, so a browser
-        // controller cannot be used to bypass either. send_input then routes
-        // them to RetroArch's remote-gamepad UDP port instead of the
-        // compositor (see stream.rs::send_input).
-        "key" | "mousemove" | "mouseabs" | "mousebutton" | "wheel" | "gamepadbutton"
-        | "gamepadaxis" => {
+        // Keep fallback input on the same rate budget and idle tracking as WebRTC.
+        kind if matches!(
+            kind,
+            "key" | "mousemove" | "mouseabs" | "mousebutton" | "wheel"
+        ) || crate::input::is_gamepad_message(kind) =>
+        {
             session.stream.send_input(text);
         }
         _ => {
