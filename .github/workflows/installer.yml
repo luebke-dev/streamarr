@@ -15,18 +15,29 @@ permissions:
 
 jobs:
   install:
+    strategy:
+      fail-fast: false
+      matrix:
+        elasticsearch: ["y", "n"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Validate minimal and full Compose profiles
         run: bash deployment/test-installer.sh
-      - name: Install published images without optional services
+      - name: Install published images
         run: |
-          printf 'y\n\n\n\n\nn\nn\nn\n' | sudo bash deployment/install.sh
+          printf 'y\n\n\n\n\n%s\nn\nn\n' "${{ matrix.elasticsearch }}" | sudo bash deployment/install.sh
           sudo systemctl is-enabled streamarr.service
       - name: Complete the setup wizard over the web port
         run: python3 deployment/test-first-run.py
+      - name: Verify setup survives a service restart
+        run: |
+          sudo systemctl start streamarr.service
+          sudo systemctl restart streamarr.service
+          curl --retry 30 --retry-delay 3 --retry-connrefused --fail --silent --show-error \
+            http://127.0.0.1:3000/api/install/status |
+            jq -e '.installed and .has_users and .site_name == "Launch test"'
       - name: Inspect service state
         if: always()
         run: |
