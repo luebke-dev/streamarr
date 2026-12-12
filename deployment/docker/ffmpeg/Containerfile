@@ -1,3 +1,7 @@
+FROM docker.io/library/debian:trixie-slim AS fingerprint
+RUN apt-get update && apt-get install -y --no-install-recommends libchromaprint-tools \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM docker.io/jellyfin/jellyfin:latest AS source
 
 FROM docker.io/library/debian:trixie-slim

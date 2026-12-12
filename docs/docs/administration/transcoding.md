@@ -66,3 +66,15 @@ Timeline scrubbing thumbnails are generated automatically alongside every video 
 
 !!! tip
     Start in CRF mode and only pin a bitrate if you must cap bandwidth. If streams buffer, lower the maximum resolution or raise the CRF value — and watch the temp directory, active streams can consume several GB.
+
+## Automatic intro detection
+
+The worker uses a separate Chromaprint container to compare the first ten minutes of episodes within a season. Set `CHROMAPRINT_IMAGE` on the worker to override `ghcr.io/luebke-dev/streamarr-fingerprint:main`. On Kubernetes, publish this image to a registry accessible to the job pods.
+
+To build it locally on the Docker host, run the following command from the repository root.
+
+```sh
+docker build --target fingerprint -f deployment/docker/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:main deployment/docker/ffmpeg
+```
+
+For existing seasons, the admin endpoint `POST /api/media/seasons/{season_id}/detect-markers` queues analysis and fills missing fingerprints. Check the detected times before enabling automatic skipping.
