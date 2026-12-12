@@ -1,0 +1,77 @@
+name: Draft desktop preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful Desktop app CI push run on main
+        required: true
+        type: string
+      preview:
+        description: Preview number
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: desktop-preview-draft
+
+jobs:
+  draft:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+      PREVIEW: ${{ inputs.preview }}
+    steps:
+      - name: Verify the source run and prepare the unsigned packages
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $PREVIEW =~ ^[1-9][0-9]*$ ]]
+          endpoint="repos/$GH_REPO/actions/runs/$RUN_ID"
+          sha=$(gh api "$endpoint" | jq -er --arg repo "$GH_REPO" '
+            select(.path == ".github/workflows/desktop.yml" and .event == "push"
+              and .head_branch == "main" and .head_repository.full_name == $repo
+              and .conclusion == "success") | .head_sha')
+          [[ $sha =~ ^[0-9a-f]{40}$ ]]
+          version=$(gh api "repos/$GH_REPO/contents/VERSION?ref=$sha" --jq .content | base64 -d)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          tag="desktop-preview-$version-$PREVIEW"
+          gh api "$endpoint/artifacts" > artifacts.json
+          mkdir packages
+          for os in linux windows; do
+            read -r id digest < <(jq -er --arg name "streamarr-$os" '
+              [.artifacts[] | select(.name == $name and .expired == false)]
+              | select(length == 1) | .[0] | [.id, .digest] | @tsv' artifacts.json)
+            [[ $id =~ ^[0-9]+$ && $digest =~ ^sha256:[0-9a-f]{64}$ ]]
+            gh api "repos/$GH_REPO/actions/artifacts/$id/zip" > "$os.zip"
+            echo "${digest#sha256:}  $os.zip" | sha256sum --check
+          done
+          # Select only the three known files. Never execute the build output.
+          unpack() {
+            local archive=$1 file=$2 entry
+            entry=$(unzip -Z1 "$archive" | awk -F/ -v file="$file" '$NF == file')
+            [[ -n $entry && $entry != *$'\n'* && $entry =~ ^[a-zA-Z0-9_./-]+$ ]]
+            unzip -p "$archive" "$entry" > "packages/$file"
+            test -s "packages/$file"
+          }
+          unpack linux.zip "Streamarr_${version}_amd64.deb"
+          unpack linux.zip "Streamarr-$version-1.x86_64.rpm"
+          unpack windows.zip "Streamarr_${version}_x64-setup.exe"
+          (cd packages && sha256sum Streamarr* > SHA256SUMS)
+          printf 'SHA=%s\nTAG=%s\nVERSION=%s\n' "$sha" "$tag" "$version" >> "$GITHUB_ENV"
+      - name: Create a draft for manual review
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release create "$TAG" --draft --prerelease --target "$SHA" \
+            --title "Streamarr Desktop $VERSION · Preview $PREVIEW" \
+            --notes "Unsigned preview. [Build and tests](https://github.com/$GH_REPO/actions/runs/$RUN_ID)" \
+            packages/*
