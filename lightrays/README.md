@@ -107,7 +107,6 @@ All configuration is via environment variables:
 | `LIGHTRAYS_SESSION_TIMEOUT_SECS` | `3600` | Idle-based session timeout (0 = disabled) |
 | `LIGHTRAYS_RECONNECT_GRACE_SECS` | `30` | Grace period before stopping a disconnected session |
 | `LIGHTRAYS_WS_TICKET_TTL_SECS` | `120` | Short-lived WebSocket ticket lifetime |
-| `MALLOC_MMAP_THRESHOLD_` | `1048576` (container image) | Keeps glibc's mapping threshold at 1 MiB so large frame allocations can be released when an encoder stops. Applies on process startup. |
 | `LIGHTRAYS_DUMP_CONTAINER_LOGS` | `false` | Dump container log tails on early exit (verbose; off by default) |
 | `RUST_LOG` | `info` | Log level |
 
