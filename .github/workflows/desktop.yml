@@ -415,7 +415,23 @@ jobs:
   # Linux sense, so the missing-dependency class of failure that
   # `check_bundle_deps.sh` catches on Linux is caught here by *building* the
   # installers, which fails if the linker cannot resolve a symbol.
+  game-fixture:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Generate a reproducible H.264 source for the Windows receiver
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          ffmpeg -loglevel error -f lavfi -i testsrc2=size=640x360:rate=30 -t 25 \
+            -c:v libx264 -preset veryfast -tune zerolatency -g 15 -pix_fmt yuv420p game-test.mkv
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game-test
+          path: game-test.mkv
+          retention-days: 1
+
   bundles-windows:
+    needs: game-fixture
     name: Bundles (Windows)
     runs-on: windows-latest
     timeout-minutes: 60
@@ -437,32 +453,44 @@ jobs:
           # `corepack` was wrong here: it is the Berry entry point and the project has no
           # `packageManager` field for it to read.
           yarn install --frozen-lockfile
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/streamarr-sdk/*.msi
+            ${{ runner.temp }}/streamarr-sdk/*.zip
+            ${{ runner.temp }}/streamarr-sdk/*.7z
+          key: windows-media-sdk-${{ hashFiles('frontend/src-tauri/scripts/windows-sdk.ps1') }}
       - name: Install verified GStreamer MSVC, SDL2 and mpv
+        timeout-minutes: 20
         run: ./frontend/src-tauri/scripts/windows-sdk.ps1
       - name: Exercise Windows named-pipe media playback
         working-directory: frontend/src-tauri/player
         timeout-minutes: 5
         run: cargo test --locked --test mpv_integration windows_named_pipe_playback -- --ignored --exact
+      - uses: actions/download-artifact@v4
+        with:
+          name: game-test
+          path: frontend/src-tauri/player
+      - name: Decode a local H.264 WebRTC session
+        working-directory: frontend/src-tauri/player
+        timeout-minutes: 8
+        run: |
+          cargo run --locked --features spike --bin spike-local-webrtc -- --fixture |
+            Tee-Object -FilePath "$env:RUNNER_TEMP/streamarr-webrtc.log"
+          if ($LASTEXITCODE -ne 0) { throw 'WebRTC loopback failed' }
+          $result = Get-Content "$env:RUNNER_TEMP/streamarr-webrtc.log" -Raw
+          if ($result -notmatch 'DECODED=(\d+)' -or [int]$Matches[1] -lt 30) {
+            throw 'Fewer than 30 video frames decoded'
+          }
       - name: Build NSIS with native game streaming
         working-directory: frontend
         shell: bash
         run: |
           npx tauri build --bundles nsis --features gamestream --config '{"bundle":{"resources":{"target/SDL2.dll":"SDL2.dll"}}}'
           grep -aFq recvonly src-tauri/target/release/Streamarr.exe
-      - name: Assert the installer exists
-        shell: bash
-        run: |
-          set -euo pipefail
-          ls -la frontend/src-tauri/target/release/bundle/nsis/
-          # A bundler that "succeeds" without writing a file would make the step above
-          # meaningless, so the artefact is counted rather than assumed.
-          nsis=$(ls frontend/src-tauri/target/release/bundle/nsis/*.exe 2>/dev/null | wc -l)
-          echo "NSIS: $nsis"
-          if [ "$nsis" -lt 1 ]; then
-            echo "::error::Es fehlt ein Installer (NSIS: $nsis)."
-            exit 1
-          fi
-
+      - name: Install NSIS bundle and verify the desktop window
+        timeout-minutes: 4
+        run: ./frontend/src-tauri/scripts/windows-install-test.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: streamarr-windows

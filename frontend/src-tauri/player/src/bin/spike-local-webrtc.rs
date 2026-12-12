@@ -67,13 +67,19 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     // `vah264enc` is the encoder the server selects on AMD
     // (lightrays/src/encoder.rs), so the bytes decoded here are produced the way
     // a real session produces them.
-    let sender_desc = "videotestsrc is-live=true ! \
-         video/x-raw,width=1280,height=720,framerate=30/1 ! \
-         vah264enc ! h264parse config-interval=1 ! \
-         rtph264pay pt=96 ! \
+    // Windows CI has no hardware encoder. Replay a deterministic encoded
+    // fixture in real time through the same payloader, ICE and decoder.
+    let source = if std::env::args().any(|arg| arg == "--fixture") {
+        "filesrc location=game-test.mkv ! matroskademux ! h264parse config-interval=1 ! identity sync=true"
+    } else {
+        "videotestsrc is-live=true ! video/x-raw,width=1280,height=720,framerate=30/1 ! vah264enc ! h264parse config-interval=1"
+    };
+    let sender_desc = format!(
+        "{source} ! rtph264pay pt=96 ! \
          application/x-rtp,media=video,encoding-name=H264,payload=96 ! \
-         webrtcbin name=send bundle-policy=max-bundle";
-    let sender = gst::parse::launch(sender_desc)?;
+         webrtcbin name=send bundle-policy=max-bundle"
+    );
+    let sender = gst::parse::launch(&sender_desc)?;
     let send = sender
         .downcast::<gst::Bin>()
         .map_err(|_| "sender did not parse to a bin")?;
