@@ -48,7 +48,7 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 
 ### Your own TURN server
 
-The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No Streamarr Cloud account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
+The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No [Streamarr Link](../link.md) account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
 
 Set these values in `.env` and replace the example credentials with a dedicated TURN account.
 

@@ -186,7 +186,7 @@ pub async fn callback(
     let digest = ring::digest::digest(&ring::digest::SHA256, key.as_bytes());
     let fingerprint = &URL64.encode(digest)[..16];
     Ok(Html(format!(
-        r#"<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Streamarr Cloud</title>
+        r#"<!doctype html><html lang="de"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Streamarr Link</title>
 <h1>Server verbinden</h1><p>Bestätige nur, wenn du die Verbindung selbst gestartet hast und dieser Fingerabdruck in deiner Streamarr-Verwaltung steht.</p>
 <h2><code>{fingerprint}</code></h2>
 <form method="post" action="/approve"><input type="hidden" name="approval" value="{}"><button>Server bestätigen</button></form></html>"#,
@@ -213,7 +213,7 @@ pub async fn approve(
     Ok((
         jar.remove(Cookie::build(COOKIE).path("/").secure(true).build()),
         Html(
-            "<!doctype html><meta charset=utf-8><title>Streamarr Cloud</title><h1>Server bestätigt</h1><p>Zurück zur Streamarr-Verwaltung wechseln und dort das Konto bestätigen. Dieses Fenster kannst du schließen.</p>",
+            "<!doctype html><meta charset=utf-8><title>Streamarr Link</title><h1>Server bestätigt</h1><p>Zurück zur Streamarr-Verwaltung wechseln und dort das Konto bestätigen. Dieses Fenster kannst du schließen.</p>",
         ),
     ))
 }

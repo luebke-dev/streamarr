@@ -2,7 +2,7 @@
   <q-page class="q-pa-md">
     <header class="row items-center q-col-gutter-sm q-mb-lg">
       <div class="col">
-        <h1 class="text-h4 q-ma-none">Streamarr Cloud</h1>
+        <h1 class="text-h4 q-ma-none">Streamarr Link</h1>
         <div class="text-grey-5 q-mt-xs">{{ t('cloud.subtitle') }}</div>
       </div>
       <q-btn
@@ -30,7 +30,7 @@
         <q-card flat bordered dark class="full-height">
           <q-card-section>
             <div class="row items-center q-gutter-sm q-mb-md">
-              <q-icon name="mdi-cloud-outline" size="24px" />
+              <q-icon name="mdi-link-variant" size="24px" />
               <h2 class="text-h6 col q-mb-none">{{ t('cloud.account') }}</h2>
               <q-chip
                 role="status"
@@ -43,6 +43,15 @@
             <template v-if="!state.configured">
               <p>{{ t('cloud.configure') }}</p>
               <code>STREAMARR_CLOUD_URL</code>
+              <div class="q-mt-md">
+                <q-btn
+                  flat
+                  no-caps
+                  icon-right="mdi-open-in-new"
+                  :label="t('cloud.learn')"
+                  @click="openExternalUrl('https://streamarr.luebke.dev/link/')"
+                />
+              </div>
             </template>
             <template v-else-if="state.connected">
               <div class="text-subtitle1 cloud-value">
@@ -192,6 +201,7 @@
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
+import { openExternalUrl } from 'src/utils/desktopPlatform'
 import { useI18n } from 'vue-i18n'
 import { cloudConnection, cloudUsage } from 'src/services/cloudService'
 import { formatFileSize } from 'src/composables/useMediaFormatters'

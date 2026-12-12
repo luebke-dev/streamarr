@@ -1,4 +1,4 @@
-# Streamarr Cloud Backend
+# Streamarr Link Backend
 
 Entwurf zum [Cloud-Angebot](streamarr-cloud.md). Hochverfügbarkeit ist eine Voraussetzung für den öffentlichen Pilotbetrieb. Kubernetes ist unser bevorzugter Betriebsweg für die Cloud. Für die eigene Streamarr-Installation bleibt Docker Compose der Standard. [Implementierung und Betriebsanleitung](../../cloud/README.md) beschreiben den aktuellen Stand. Die HA-Ziele bleiben Abnahmekriterien.
 

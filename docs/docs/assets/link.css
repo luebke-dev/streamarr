@@ -1,0 +1,34 @@
+.intro { padding-bottom: clamp(3rem, 7vw, 7rem) }
+.intro h1 { font-size: clamp(2.5rem, 5vw, 4.7rem) }
+.promise { color: #e0ecfc; font-size: 1.05rem; font-weight: 550; max-width: 45ch }
+figure { margin: 0; min-width: 0 }
+.phone-screen { padding: 1%; background: #070b13; border-radius: 6% / 13%; box-shadow: 0 0 0 2px #65788e, 0 20px 70px #0006 }
+.phone-screen img { border: none; box-shadow: none; border-radius: 5% / 11% }
+.route { display: flex; align-items: center; gap: .65rem; margin: 2rem auto 0; font-size: .94rem; font-weight: 600 }
+.route strong { border-radius: 2rem; color: #a4dfff; background: #142a40; border: 1px solid #39678d; padding: .35rem .85rem }
+.route i { flex: 1; height: 2px; background: linear-gradient(90deg, #324760, #8ad5ff) }
+.route i:last-of-type { transform: rotate(180deg) }
+figcaption { text-align: center; color: #a7b6cc; margin-top: .9rem; font-size: .85rem }
+.automation { grid-template-columns: 41% 52%; gap: 7% }
+.automation p, .roadmap p { margin-bottom: 0 }
+.roadmap, #pricing { display: grid; grid-template-columns: 1fr 1fr; gap: clamp(2rem, 6vw, 6rem); border-top: 1px solid #ffffff16 }
+.roadmap h3 { margin-top: .8rem; font-size: clamp(1.7rem, 2.45vw, 2.3rem) }
+.roadmap p, .rates p { font-size: 1.08rem; max-width: 54ch }
+#pricing { align-items: center }
+.rates { border: 1px solid #416488; padding: clamp(1.25rem, 3.2vw, 3rem); background: linear-gradient(140deg, #132943, #0b1321); border-radius: 1.5rem }
+.rates h3 { font-size: 1.65rem }
+.rates p { margin-top: .55rem }
+.rate { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid #ffffff24; padding: .8rem 0 }
+.rate strong { color: #88d4ff; font-size: 1.8rem; letter-spacing: -.03em }
+.rate small { display: inline; font-size: .95rem; font-weight: 500; letter-spacing: normal }
+@media (max-width: 850px) {
+  .automation, .roadmap, #pricing { grid-template-columns: 100%; gap: 2.5rem }
+  .intro h1 { font-size: clamp(2.4rem, 10.8vw, 5rem) }
+}
+@media (max-width: 520px) {
+  .route { font-size: .78rem; gap: .35rem; margin-top: 1.3rem }
+  .route strong { padding: .25rem .55rem }
+  .rate strong { font-size: 1.5rem }
+  header nav .outline { display: none }
+}
+@media (max-width: 360px) { header .brand img { display: block } }

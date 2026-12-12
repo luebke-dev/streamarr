@@ -98,7 +98,7 @@
         </template>
         <DrawerItem icon="mdi-tune-variant" :title="$t('setupGuide.title')" to="/admin/setup" />
         <DrawerItem icon="mdi-cog" :title="$t('adminMenu.settings')" to="/admin/settings" />
-        <DrawerItem icon="mdi-cloud-outline" title="Streamarr Cloud" to="/admin/cloud" />
+        <DrawerItem icon="mdi-link-variant" title="Streamarr Link" to="/admin/link" />
         <DrawerItem
           icon="mdi-file-arrow-left-right"
           :title="$t('adminMenu.transcoding')"

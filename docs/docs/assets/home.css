@@ -199,3 +199,16 @@ body:has(#viewer[open]) { overflow: hidden }
   #viewer[open] { animation: reveal .16s ease-out }
   @keyframes reveal { from { opacity: 0; transform: translateY(6px) } }
 }
+
+/* Keep the Link and Docs destinations visible on small screens. */
+@media (max-width: 1100px) {
+  header .tour { display: none }
+}
+@media (max-width: 420px) {
+  header { gap: .55rem }
+  header nav { gap: .75rem }
+  header nav .outline { padding: .45rem .65rem }
+}
+@media (max-width: 360px) {
+  header .brand img { display: none }
+}
