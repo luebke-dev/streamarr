@@ -167,9 +167,13 @@ def require_media_offline_access(
     user: User,
     permissions: EffectivePermissions,
     media_item: MediaItem,
+    *,
+    hide_age_denials: bool = False,
 ) -> None:
     """Raise when a user may not request an offline copy of a media item."""
-    require_media_read_access(user, permissions, media_item)
+    require_media_read_access(user, permissions, media_item, hide_age_denials=hide_age_denials)
+    if permissions.offline_download_limit == 0:
+        raise HTTPException(status_code=403, detail="Offline downloads disabled")
 
 
 async def get_visible_media_item(

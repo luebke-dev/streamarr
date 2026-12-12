@@ -1181,6 +1181,26 @@ class TestDeviceOfflineItems:
 
         assert resp.status_code == 403
 
+    async def test_disabled_downloads_block_queue_update_and_file(
+        self, client: AsyncClient, db_session, test_user, user_headers
+    ):
+        test_user.offline_download_limit = 0
+        device = await _create_device(db_session, test_user, "disabled-phone")
+        item = await _create_media_item(db_session, "Offline")
+        file = await _create_media_file(db_session, item)
+        await db_session.commit()
+        path = f"/api/devices/{device.guid}/offline-items"
+        for url, body in [
+            (path, {"media_guid": str(item.guid), "status": "queued"}),
+            (path + "/sync-request", {"media_guids": [str(item.guid)]}),
+        ]:
+            response = await client.post(url, headers=user_headers, json=body)
+            assert response.status_code == 403
+        response = await client.get(
+            f"/api/media/{item.guid}/files/{file.guid}/download", headers=user_headers
+        )
+        assert response.status_code == 403
+
     async def test_owner_can_get_offline_manifest(
         self, client: AsyncClient, db_session, test_user, user_headers
     ):

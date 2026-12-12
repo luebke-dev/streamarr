@@ -366,6 +366,8 @@ async def _offline_items_response(
 async def _offline_manifest_item(
     session: AsyncSession,
     raw_item: dict,
+    user: User,
+    permissions,
 ) -> DeviceOfflineManifestItem | None:
     offline_item = await _offline_item_read(session, raw_item)
     if offline_item is None or offline_item.status in {"removed", "failed"}:
@@ -373,6 +375,13 @@ async def _offline_manifest_item(
 
     media_item = await session.get(MediaItem, offline_item.media_guid)
     if not media_item:
+        return None
+
+    try:
+        require_media_offline_access(user, permissions, media_item)
+    except HTTPException as error:
+        if error.status_code not in (403, 404):
+            raise
         return None
 
     media_file = None
@@ -414,10 +423,12 @@ async def _offline_manifest_item(
 async def _offline_manifest_response(
     session: AsyncSession,
     device,
+    user: User,
+    permissions,
 ) -> DeviceOfflineManifestResponse:
     items: list[DeviceOfflineManifestItem] = []
     for raw_item in _get_offline_items(device):
-        item = await _offline_manifest_item(session, raw_item)
+        item = await _offline_manifest_item(session, raw_item, user, permissions)
         if item is not None:
             items.append(item)
     items.sort(key=lambda item: item.updated_at, reverse=True)
@@ -429,7 +440,31 @@ async def _offline_manifest_response(
     )
 
 
-async def _count_user_active_offline_items(session: AsyncSession, user_guid: UUID) -> int:
+async def _check_offline_limit(
+    session: AsyncSession, device, user_guid: UUID, permissions, requested: list[UUID]
+) -> None:
+    existing_items = _get_offline_items(device)
+    existing_active = {
+        str(item.get("media_guid"))
+        for item in existing_items
+        if item.get("status") not in {"removed", "failed"} and item.get("media_guid")
+    }
+    requested_new = {
+        str(guid) for guid in requested if str(guid) not in existing_active
+    }
+    offline_limit = permissions.offline_download_limit
+    if offline_limit is not None:
+        active_count = await _count_user_active_offline_items(session, user_guid)
+        if active_count + len(requested_new) > offline_limit:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Offline download limit exceeded",
+            )
+
+
+async def _count_user_active_offline_items(
+    session: AsyncSession, user_guid: UUID
+) -> int:
     result = await session.execute(select(Device).where(Device.user_id == user_guid))
     seen: set[str] = set()
     for device in result.scalars():
@@ -745,7 +780,11 @@ async def upsert_device_offline_item(
         current_user,
         device,
     )
-    require_media_offline_access(permission_user, permissions, media_item)
+    if body.status not in {"removed", "failed"}:
+        require_media_offline_access(permission_user, permissions, media_item)
+        await _check_offline_limit(
+            session, device, permission_user.guid, permissions, [body.media_guid]
+        )
 
     from datetime import UTC, datetime
 
@@ -791,7 +830,6 @@ async def request_device_offline_sync(
         current_user,
         device,
     )
-    permission_user_guid = permission_user.guid
 
     media_items: list[MediaItem] = []
     requested_media_guids: list[UUID] = []
@@ -811,26 +849,10 @@ async def request_device_offline_sync(
         require_media_offline_access(permission_user, permissions, media_item)
         media_items.append(media_item)
 
+    await _check_offline_limit(
+        session, device, permission_user.guid, permissions, requested_media_guids
+    )
     existing_items = _get_offline_items(device)
-    existing_active = {
-        str(item.get("media_guid"))
-        for item in existing_items
-        if item.get("status") not in {"removed", "failed"} and item.get("media_guid")
-    }
-    requested_new = {
-        str(media_item.guid)
-        for media_item in media_items
-        if str(media_item.guid) not in existing_active
-    }
-    offline_limit = permissions.offline_download_limit
-    if offline_limit is not None:
-        active_count = await _count_user_active_offline_items(session, permission_user_guid)
-        if active_count + len(requested_new) > offline_limit:
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Offline download limit exceeded",
-            )
-
     from datetime import UTC, datetime
 
     device_info = dict(device.device_info) if isinstance(device.device_info, dict) else {}
@@ -881,7 +903,8 @@ async def get_device_offline_manifest(
     """Return concrete media/subtitle URLs for a device offline queue."""
     service = DeviceService(session)
     device = await _get_controllable_device(service, device_guid, current_user)
-    return await _offline_manifest_response(session, device)
+    context = await _get_device_permission_context(session, current_user, device)
+    return await _offline_manifest_response(session, device, *context)
 
 
 @router.delete(

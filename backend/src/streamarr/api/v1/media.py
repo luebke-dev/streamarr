@@ -87,6 +87,7 @@ from streamarr.services.media_access import (
     max_age_for_user,
     require_library_access_for_media_type,
     require_media_mutation_access,
+    require_media_offline_access,
     require_media_read_access,
 )
 from streamarr.services.media_detail import MediaDetailService
@@ -2676,7 +2677,7 @@ async def download_media_file(
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    require_media_read_access(
+    require_media_offline_access(
         current_user,
         permissions,
         media_item,

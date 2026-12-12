@@ -392,9 +392,12 @@ class ViewingHistoryService:
         elif content_type == "episode":
             query = query.where(
                 ViewingHistory.media_item.has(
-                    and_(
-                        MediaItem.media_type == MediaType.SHOWS,
-                        MediaItem.parent_guid.isnot(None),
+                    or_(
+                        MediaItem.media_type == MediaType.EPISODES,
+                        and_(
+                            MediaItem.media_type == MediaType.SHOWS,
+                            MediaItem.parent_guid.isnot(None),
+                        ),
                     )
                 )
             )
