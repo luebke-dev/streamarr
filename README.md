@@ -1,20 +1,24 @@
 <p align="center">
-  <img src="docs/docs/assets/logo.png" width="120" alt="Streamarr logo"/>
+  <img src="docs/docs/assets/logo.png" width="88" alt="Streamarr logo" />
 </p>
 
 <h1 align="center">Streamarr</h1>
-<h3 align="center">Your media, your rules.</h3>
+<p align="center"><strong>Self-hosted media and game streaming in one library.</strong></p>
+<p align="center">
+  <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="https://streamarr.luebke.dev/">Documentation</a> ·
+  <a href="https://github.com/luebke-dev/streamarr/issues">Report an issue</a> ·
+  <a href="LICENSE">MIT license</a>
+</p>
 
----
+Watch a film, pick up a series or launch a game from the same home server. Streamarr brings movies, shows, music, games, books and photos together with shared search, accounts and lists. It runs on your hardware without subscriptions, license tiers or telemetry.
 
-Streamarr is a self-hosted home for your media. It keeps your movies and shows, music, games, books and photos in one library, plays them on whatever screen you happen to be sitting in front of, and quietly takes care of the fetching, sorting and metadata in the background.
+![Streamarr home screen featuring Spring and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
 
-The usual way there is a pile of applications that each want their own library, their own users and their own passwords: a media server here, a release manager there, a game-streaming setup on top. Streamarr is one application instead — one library, one user system, one interface.
+## Get started
 
-It runs on your own hardware, and nobody else has a say in it: no subscription, no licence tiers, no telemetry.
-
-**Want to get started?** The installer in the repository does the rest on a fresh
-Linux box:
+On a fresh Linux machine, clone the repository and run the installer.
 
 ```bash
 git clone https://github.com/luebke-dev/streamarr.git
@@ -23,10 +27,6 @@ sudo bash streamarr/deployment/install.sh
 
 It installs Docker, generates the secrets, and starts the stack. Setting things up by hand is just as supported — Docker Compose, Kubernetes (Helm), and Podman quadlets all live in [`deployment/`](deployment/). The [quick start](https://streamarr.luebke.dev/getting-started/quick-start/) then walks you through the setup wizard, your first library, and indexers.
 
-**Documentation:** <https://streamarr.luebke.dev>
-
-**Something broken, or an idea?** [Open an issue](https://github.com/luebke-dev/streamarr/issues).
-
 ## What's inside
 
 - **Six kinds of media, one library.** Movies and shows, music, games, books, photos — the same search, the same users, the same lists.
@@ -34,10 +34,30 @@ It installs Docker, generates the secrets, and starts the stack. Setting things 
 - **Downloads that keep up.** New releases for what you follow, quality upgrades, RSS, ranked by the quality and languages you actually want.
 - **Every screen you own.** Web, desktop (Linux, macOS, Windows), Android. Direct play where the device can handle it, transcoding where it can't, Chromecast/AirPlay/DLNA, and downloads for offline.
 - **Watch together.** Synchronised watch parties with a six-digit code, plus remote control for the other screens in the house.
-- **Games, streamed from your own server.** Steam, Wine and RetroArch titles start in a session and play in the browser.
+- **Game streaming.** Launch a title directly from its card and play with a controller or on-screen touch controls.
 - **Good neighbours.** Invite-based accounts, groups, parental controls, optional memberships, and an admin UI for every part of the system.
 
 The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev).
+
+## Screenshots
+
+### Games
+
+Pick a title and press **Play** to stream it from your server. Streamarr uses Lightrays for game streaming and supports Steam, Wine and RetroArch.
+
+![Games library featuring The Battle for Wesnoth and individual Play buttons under each game](docs/docs/assets/screenshots/games.jpg)
+
+### Mobile web
+
+Browse your library, check a movie’s details or start a game from a phone. The native Android game streaming client is experimental.
+
+<p align="center">
+  <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Mobile home screen showing Spring and the bottom navigation" />
+  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="Charge movie details with Watch, favorites and list controls" />
+  <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with direct launch buttons" />
+</p>
+
+These screenshots show the Streamarr web client with sample data. [Artwork credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 
