@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS accounts (
     public_key text UNIQUE,
     UNIQUE(issuer,subject)
 );
+ALTER TABLE accounts ADD COLUMN IF NOT EXISTS linked_email text;
 CREATE TABLE IF NOT EXISTS linking (
     state text PRIMARY KEY,
     public_key text NOT NULL,

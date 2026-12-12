@@ -1,0 +1,302 @@
+<template>
+  <q-page class="q-pa-md">
+    <header class="row items-center q-col-gutter-sm q-mb-lg">
+      <div class="col">
+        <h1 class="text-h4 q-ma-none">Streamarr Cloud</h1>
+        <div class="text-grey-5 q-mt-xs">{{ t('cloud.subtitle') }}</div>
+      </div>
+      <q-btn
+        flat
+        round
+        icon="mdi-refresh"
+        :aria-label="t('cloud.refresh')"
+        :loading="busy"
+        @click="load()"
+      >
+        <q-tooltip>{{ t('cloud.refresh') }}</q-tooltip>
+      </q-btn>
+    </header>
+    <q-linear-progress v-if="busy && !state" indeterminate />
+    <q-banner
+      v-if="error || state?.offline"
+      role="alert"
+      rounded
+      class="bg-grey-10 text-warning q-mb-md"
+    >
+      {{ t('cloud.' + (error || 'offline')) }}
+    </q-banner>
+    <div v-if="state" class="row q-col-gutter-md">
+      <div class="col-12 col-md-6">
+        <q-card flat bordered dark class="full-height">
+          <q-card-section>
+            <div class="row items-center q-gutter-sm q-mb-md">
+              <q-icon name="mdi-cloud-outline" size="24px" />
+              <h2 class="text-h6 col q-mb-none">{{ t('cloud.account') }}</h2>
+              <q-chip
+                role="status"
+                dense
+                :color="connection[1]"
+                :text-color="connection[1] === 'warning' ? 'black' : 'white'"
+                >{{ t('cloud.' + connection[0]) }}</q-chip
+              >
+            </div>
+            <template v-if="!state.configured">
+              <p>{{ t('cloud.configure') }}</p>
+              <code>STREAMARR_CLOUD_URL</code>
+            </template>
+            <template v-else-if="state.connected">
+              <div class="text-subtitle1 cloud-value">
+                {{ state.email || t('cloud.connected') }}
+              </div>
+              <div v-if="state.plan === 'pilot'" class="text-grey-5">{{ t('cloud.pilot') }}</div>
+            </template>
+            <template v-else-if="!state.offline">
+              <p class="text-grey-5">{{ t('cloud.intro') }}</p>
+              <q-btn
+                v-if="!state.url"
+                no-caps
+                color="primary"
+                :disable="busy"
+                :label="t('cloud.start')"
+                @click="load('start')"
+              />
+              <template v-else>
+                <div class="q-mb-sm">
+                  {{ t('cloud.match') }} <code>{{ state.fingerprint }}</code>
+                </div>
+                <q-btn
+                  v-if="state.approval"
+                  color="primary"
+                  no-caps
+                  :disable="busy"
+                  :label="t('cloud.confirm', { email: state.email })"
+                  @click="load('activate')"
+                />
+                <q-btn
+                  v-else
+                  :href="state.url"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  color="primary"
+                  no-caps
+                  icon-right="mdi-open-in-new"
+                  :label="t('cloud.login')"
+                />
+              </template>
+            </template>
+            <div v-if="state.fingerprint" class="q-mt-md">
+              <q-btn
+                flat
+                no-caps
+                color="red-4"
+                :disable="busy"
+                :label="t('cloud.unlink')"
+                @click="unlink"
+              />
+            </div>
+          </q-card-section>
+        </q-card>
+      </div>
+      <div class="col-12 col-md-6">
+        <q-card dark flat bordered class="full-height">
+          <q-card-section>
+            <h2 class="text-h6 q-mt-none q-mb-md">
+              <q-icon name="mdi-pulse" class="q-mr-sm" />{{ t('cloud.diagnostics') }}
+            </h2>
+            <dl class="cloud-data">
+              <dt>{{ t('cloud.endpoint') }}</dt>
+              <dd>{{ state.endpoint || '—' }}</dd>
+              <dt>{{ t('cloud.fingerprint') }}</dt>
+              <dd>
+                <code>{{ state.fingerprint || '—' }}</code>
+              </dd>
+              <dt>{{ t('cloud.response') }}</dt>
+              <dd>{{ state.api_ms == null ? '—' : state.api_ms + ' ms' }}</dd>
+              <dt>{{ t('cloud.checked') }}</dt>
+              <dd>{{ timestamp(state.checked_at) }}</dd>
+            </dl>
+            <q-btn
+              v-if="state.fingerprint"
+              no-caps
+              outline
+              color="blue-3"
+              icon="mdi-connection"
+              :disable="busy"
+              :label="t('cloud.check')"
+              @click="load()"
+            />
+          </q-card-section>
+        </q-card>
+      </div>
+      <div v-if="state.connected" class="col-12">
+        <q-card dark flat bordered>
+          <q-card-section>
+            <div class="row items-center justify-between q-gutter-sm">
+              <h2 class="text-h6 q-mb-none">
+                <q-icon name="mdi-chart-bar" class="q-mr-sm" />{{ t('cloud.usage') }}
+              </h2>
+              <q-toggle
+                :model-value="state.relay"
+                :disable="busy"
+                :label="t('cloud.relay')"
+                @update:model-value="(v) => load(v ? 'enable' : 'disable')"
+              />
+            </div>
+            <p class="text-grey-5">{{ t('cloud.priority') }}</p>
+            <div v-if="usage?.months?.length" class="row q-col-gutter-lg items-center">
+              <div class="col-12 col-sm-4">
+                <div class="text-grey-5">{{ t('cloud.current') }}</div>
+                <div class="text-h4">
+                  {{ usage.months[0].updated ? formatFileSize(usage.months[0].bytes) : '—' }}
+                </div>
+                <div class="text-caption text-grey-5">
+                  {{ t('cloud.lastUsage') }} {{ timestamp(usage.months[0].updated) }}
+                </div>
+              </div>
+              <div class="col-12 col-sm-8">
+                <div v-for="row in usage.months" :key="row.month" class="month-row q-py-xs">
+                  <time :datetime="row.month">{{ monthLabel(row.month) }}</time>
+                  <q-linear-progress rounded size="8px" :value="row.bytes / maxBytes" />
+                  <span class="text-right">{{
+                    row.updated ? formatFileSize(row.bytes) : '—'
+                  }}</span>
+                </div>
+              </div>
+            </div>
+            <div class="text-caption text-grey-5 q-mt-md">{{ t('cloud.measurement') }}</div>
+            <div v-if="!busy && !usage?.collecting" role="status" class="text-warning">
+              {{ t('cloud.stale') }}
+            </div>
+          </q-card-section>
+        </q-card>
+      </div>
+      <div class="col-12">
+        <q-card dark flat bordered>
+          <q-list separator>
+            <q-item v-for="item in ['remote', 'backups']" :key="item" class="q-py-md">
+              <q-item-section avatar
+                ><q-icon :name="item === 'remote' ? 'mdi-web' : 'mdi-cloud-upload-outline'"
+              /></q-item-section>
+              <q-item-section>
+                <q-item-label>{{ t('cloud.' + item) }}</q-item-label>
+                <q-item-label caption>{{ t('cloud.' + item + 'Hint') }}</q-item-label>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </q-card>
+      </div>
+    </div>
+  </q-page>
+</template>
+
+<script setup>
+import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { useQuasar } from 'quasar'
+import { useI18n } from 'vue-i18n'
+import { cloudConnection, cloudUsage } from 'src/services/cloudService'
+import { formatFileSize } from 'src/composables/useMediaFormatters'
+
+const { t, locale } = useI18n()
+const $q = useQuasar()
+const state = ref(null)
+const usage = ref(null)
+const busy = ref(false)
+const error = ref('')
+const maxBytes = computed(() => Math.max(1, ...(usage.value?.months || []).map((m) => m.bytes)))
+const connection = computed(() => {
+  if (state.value?.offline || error.value === 'offline') return ['offlineLabel', 'red-9']
+  if (!state.value?.configured) return ['unconfigured', 'grey-7']
+  if (state.value.connected) {
+    if (!busy.value && !usage.value?.collecting) return ['limited', 'warning']
+    return ['connected', 'green-9']
+  }
+  return state.value.url ? ['pending', 'warning'] : ['disconnected', 'grey-7']
+})
+function timestamp(seconds) {
+  return seconds
+    ? new Date(seconds * 1000).toLocaleString(locale.value, {
+        dateStyle: 'medium',
+        timeStyle: 'short',
+      })
+    : '—'
+}
+function monthLabel(month) {
+  return new Date(month + '-01T00:00:00Z').toLocaleDateString(locale.value, {
+    timeZone: 'UTC',
+    month: 'short',
+    year: 'numeric',
+  })
+}
+async function load(action) {
+  if (busy.value) return
+  busy.value = true
+  error.value = ''
+  try {
+    state.value = await cloudConnection(
+      action ? { action, approval: action === 'activate' ? state.value.approval : '' } : undefined,
+    )
+    usage.value = state.value.connected ? await cloudUsage().catch(() => null) : null
+  } catch (e) {
+    if (!action) {
+      state.value = null
+      usage.value = null
+    }
+    error.value = { 409: 'linked', 507: 'full' }[e.response?.status] || 'offline'
+  } finally {
+    busy.value = false
+  }
+}
+function unlink() {
+  $q.dialog({ title: t('cloud.unlink'), message: t('cloud.unlinkHint'), cancel: true }).onOk(() =>
+    load('disconnect'),
+  )
+}
+function resume() {
+  if (state.value?.url && !state.value.connected) void load()
+}
+onMounted(() => {
+  void load()
+  window.addEventListener('focus', resume)
+})
+onUnmounted(() => window.removeEventListener('focus', resume))
+</script>
+
+<style scoped>
+.cloud-data,
+.month-row {
+  display: grid;
+  gap: 8px 16px;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.cloud-data dt {
+  color: var(--q-grey-5, #bdbdbd);
+}
+.cloud-data dd {
+  margin: 0;
+  text-align: right;
+}
+.cloud-value,
+.cloud-data dd {
+  overflow-wrap: anywhere;
+}
+.month-row {
+  grid-template-columns: 6rem 1fr 6rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 420px) {
+  .cloud-data {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .cloud-data dd {
+    text-align: left;
+    margin-bottom: 8px;
+  }
+  .month-row {
+    gap: 4px;
+    grid-template-columns: 5.25rem 1fr 5.25rem;
+    font-size: 12px;
+  }
+}
+</style>

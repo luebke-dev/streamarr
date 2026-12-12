@@ -93,7 +93,7 @@ async fn signed(
             .await
             .map_err(unavailable)?;
         tx.execute(
-            "UPDATE accounts SET public_key=NULL WHERE public_key=$1",
+            "UPDATE accounts SET public_key=NULL,linked_email=NULL WHERE public_key=$1",
             &[key],
         )
         .await
@@ -102,13 +102,21 @@ async fn signed(
         return Ok(Json(json!({"connected":false})));
     }
     let linked = db
-        .query_opt("SELECT household FROM accounts WHERE public_key=$1", &[key])
+        .query_opt(
+            "SELECT household,linked_email FROM accounts WHERE public_key=$1",
+            &[key],
+        )
         .await
         .map_err(unavailable)?;
     if let Some(row) = linked {
         let household: Uuid = row.get(0);
         match action.as_str() {
-            "status" | "activate" => return Ok(Json(json!({"connected":true}))),
+            "status" | "activate" => {
+                let email: Option<String> = row.get(1);
+                return Ok(Json(
+                    json!({"connected":true, "email":email, "plan":"pilot"}),
+                ));
+            }
             "usage" => {
                 let rows=db.query("SELECT to_char(m,'YYYY-MM'),coalesce(u.sent_bytes,0),extract(epoch FROM u.updated_at)::bigint,
                     EXISTS(SELECT 1 FROM relay_sources WHERE checked_at>now()-interval '1 minute')
@@ -163,12 +171,13 @@ async fn signed(
         .start()
         .await
         .map_err(unavailable)?;
-    let row=tx.query_opt("DELETE FROM linking WHERE approved AND public_key=$1 AND approval=$2 AND expires>now() RETURNING issuer,subject", &[key,&proof.approval]).await.map_err(unavailable)?.ok_or(Code::FORBIDDEN)?;
+    let row=tx.query_opt("DELETE FROM linking WHERE approved AND public_key=$1 AND approval=$2 AND expires>now() RETURNING issuer,subject,email", &[key,&proof.approval]).await.map_err(unavailable)?.ok_or(Code::FORBIDDEN)?;
     let issuer: String = row.get(0);
     let subject: String = row.get(1);
-    let row=tx.query_opt("INSERT INTO accounts(household,issuer,subject,public_key) VALUES($1,$2,$3,$4)
-        ON CONFLICT(issuer,subject) DO UPDATE SET public_key=excluded.public_key WHERE accounts.public_key IS NULL RETURNING household",
-        &[&Uuid::new_v4(),&issuer,&subject,key]).await.map_err(unavailable)?.ok_or(Code::CONFLICT)?;
+    let email: String = row.get(2);
+    let row=tx.query_opt("INSERT INTO accounts(household,issuer,subject,public_key,linked_email) VALUES($1,$2,$3,$4,$5)
+        ON CONFLICT(issuer,subject) DO UPDATE SET public_key=excluded.public_key,linked_email=excluded.linked_email WHERE accounts.public_key IS NULL RETURNING household",
+        &[&Uuid::new_v4(),&issuer,&subject,key,&email]).await.map_err(unavailable)?.ok_or(Code::CONFLICT)?;
     if streamarr_cloud::claim(&tx, row.get(0))
         .await
         .map_err(unavailable)?

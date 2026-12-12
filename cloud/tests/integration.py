@@ -265,7 +265,9 @@ log-file=stdout
         cycle = itertools.cycle([backends[1 - failed]])
         pending = await status(None, Response())
         assert pending["email"] == "owner@example.org" and not pending["connected"]
-        assert (await change_state("activate", pending["approval"]))["connected"]
+        linked = await change_state("activate", pending["approval"])
+        assert linked["connected"] and linked["plan"] == "pilot"
+        assert linked["email"] == pending["email"]
         assert handled["/v1/activate"] != handled["/approve"]
         print("OK: activated after loss of approving replica", flush=True)
         children[failed] = subprocess.Popen(
