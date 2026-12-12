@@ -1,6 +1,6 @@
 site_name: Streamarr Documentation
 site_url: https://streamarr.luebke.dev
-site_description: All-in-One Media Management and Automation
+site_description: Self-hosted media and game streaming in one library. Explore Streamarr for web, desktop and Android.
 site_author: Streamarr Team
 
 repo_name: streamarr
@@ -8,6 +8,7 @@ repo_url: https://github.com/luebke-dev/streamarr
 
 theme:
   name: material
+  custom_dir: overrides
   language: en
   logo: assets/logo.png
   favicon: assets/favicon.ico
