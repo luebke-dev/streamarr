@@ -92,7 +92,7 @@ footer span { margin-right: auto }
 
 .library-links { display: grid; grid-template-columns: repeat(3, max-content); column-gap: clamp(1rem, 3vw, 2.6rem); row-gap: .85rem; margin-bottom: 2rem }
 .library-links a { display: flex; align-items: center; gap: .55rem; font-size: .96rem }
-.library-links svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: #88d4ff; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+.library-links svg { flex: none }
 @media (max-width: 440px), (min-width: 851px) and (max-width: 960px) {
   .library-links { grid-template-columns: 1fr 1fr }
 }
