@@ -98,6 +98,8 @@ Use **Media** for video or music and **Volume** to balance game and media audio.
 
 ### Controller and touch input
 
+With the Android on-screen gamepad enabled, game vibration effects play through the phone. Open **Customize touch controls** to toggle **Phone vibration** or adjust its strength. A connected gamepad takes priority. Both use the same vibration setting.
+
 On Android the controls can reach both edges of the screen, including the camera side. Increase the horizontal inset in the layout settings if the camera covers a button. In the native desktop window, **Guide** opens the control panel. Use either stick or the D-pad to navigate, **A** to select and **B** to go back. Press **Guide** again to return to the game. In browsers that reserve **Guide**, use **Ctrl+M** to toggle the toolbar.
 
 
