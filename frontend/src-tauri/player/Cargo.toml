@@ -118,6 +118,7 @@ mpv = []
 # option translation and all default tests do not need it.
 libmpv = []
 spike = [
+    "dep:ab_glyph",
     "dep:gstreamer",
     "dep:gstreamer-sdp",
     "dep:gstreamer-webrtc",
@@ -138,4 +139,5 @@ required-features = ["spike"]
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
+ab_glyph = { version = "0.2.32", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes"] }

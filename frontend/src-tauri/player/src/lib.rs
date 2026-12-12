@@ -57,3 +57,6 @@ pub mod input;
 /// Version of the player core, reported to the shell and to the server as the
 /// client `app_version`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(all(windows, feature = "spike"))]
+pub mod windows_overlay;

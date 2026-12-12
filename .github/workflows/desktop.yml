@@ -482,6 +482,9 @@ jobs:
           if ($result -notmatch 'DECODED=(\d+)' -or [int]$Matches[1] -lt 30) {
             throw 'Fewer than 30 video frames decoded'
           }
+      - name: Verify the statistics overlay with Windows fonts
+        working-directory: frontend/src-tauri/player
+        run: cargo test --locked --features spike --test windows_overlay
       - name: Build NSIS with native game streaming
         working-directory: frontend
         shell: bash

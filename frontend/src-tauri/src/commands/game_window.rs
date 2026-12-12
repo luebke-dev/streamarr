@@ -405,6 +405,10 @@ impl Window {
                 ""
             }
         );
+        #[cfg(windows)]
+        {
+            self.overlay = streamarr_desktop_player::windows_overlay::render(&text, warning);
+        }
         #[cfg(target_os = "linux")]
         {
             use gtk::cairo::{Context, Format, ImageSurface};
