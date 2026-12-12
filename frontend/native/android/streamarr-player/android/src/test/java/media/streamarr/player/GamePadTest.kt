@@ -6,6 +6,36 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GamePadTest {
+    @Test fun alternateRightStickDoesNotLeakIntoTriggersOrShoulders() {
+        val right = RightStick.select { it == MotionEvent.AXIS_RX || it == MotionEvent.AXIS_RY }
+        assertEquals(RightStick.RX, right)
+        val state = PadState()
+        state.motion(right) { when (it) {
+            MotionEvent.AXIS_RX -> .75f
+            MotionEvent.AXIS_RY -> -.5f
+            MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ -> 1f
+            else -> 0f
+        } }
+        val pad = state.snapshot("Alternate")
+        assertEquals(.75, pad.getJSONArray("sticks").getDouble(2), .001)
+        assertEquals(-.5, pad.getJSONArray("sticks").getDouble(3), .001)
+        for (i in 4..7) assertFalse(pad.getJSONArray("buttons").getBoolean(i))
+        for (i in 0..1) assertEquals(0, pad.getJSONArray("triggers").getInt(i))
+    }
+
+    @Test fun keepStandardPairAtRestAndNeverMixPartialPairs() {
+        val state = PadState()
+        val standard = RightStick.select { true }
+        state.motion(standard) { if (it == MotionEvent.AXIS_RX) 1f else 0f }
+        assertEquals(0.0, state.snapshot("Standard").getJSONArray("sticks").getDouble(2), .001)
+        val incomplete = RightStick.select { it == MotionEvent.AXIS_Z || it == MotionEvent.AXIS_RY }
+        assertEquals(RightStick.NONE, incomplete)
+        state.motion(incomplete) { require(it >= 0); 1f }
+        val pad = state.snapshot("Partial")
+        for (i in 2..3) assertEquals(0.0, pad.getJSONArray("sticks").getDouble(i), .001)
+        assertEquals(255, pad.getJSONArray("triggers").getInt(1))
+    }
+
     @Test fun rightStickCannotPressShoulderOrTrigger() {
         val state = PadState()
         state.motion { when (it) {
