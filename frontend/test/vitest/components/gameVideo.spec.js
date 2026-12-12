@@ -11,10 +11,10 @@ vi.mock('src/stores/auth', () => ({
   useAuthStore: () => ({ fetchPlaybackPreferences: async () => ({ skip_intro_mode: 'button' }) }),
 }))
 vi.mock('src/services/nativePlayer', () => ({
-  getNativePlayer: () => ({ skipAction: mocks.skipAction }),
+  getNativePlayer: () => ({ playbackExtras: mocks.playbackExtras }),
 }))
 const mocks = vi.hoisted(() => ({
-  skipAction: vi.fn(async () => {}),
+  playbackExtras: vi.fn(async () => {}),
   startPlayback: vi.fn(),
   stopStreaming: vi.fn(async () => {}),
   getPlaylistUrl: () => 'playlist',
@@ -26,6 +26,7 @@ const player = {
   subscribe: vi.fn(),
   open: vi.fn(),
   setPaused: vi.fn(),
+  seek: vi.fn(),
   stop: vi.fn(),
 }
 vi.mock('src/composables/useNativePlayback', () => ({
@@ -48,7 +49,7 @@ it('resumes an episode and releases only the video session on close', async () =
     global: {
       mocks: { $t: (key) => key },
       stubs: {
-        QBtn: true,
+        QBtn: false,
         QList: false,
         QSpinner: true,
         QIcon: true,
@@ -68,7 +69,20 @@ it('resumes an episode and releases only the video session on close', async () =
   )
   player.state.value = { position: 105, duration: 1000, loaded: true }
   await flushPromises()
-  expect(mocks.skipAction).toHaveBeenCalledWith('player.skipIntro', 120)
+  const bar = view.get('[data-move="video"]')
+  await bar.get('.video-skip').trigger('click')
+  expect(player.seek).toHaveBeenCalledWith(120)
+  await bar.get('[aria-label="+10 s"]').trigger('click')
+  expect(player.seek).toHaveBeenCalledWith(10, true)
+  await bar.get('.play-video').trigger('click')
+  expect(player.setPaused).toHaveBeenCalledWith(true)
+  await bar.get('.sound').trigger('click')
+  expect(mocks.playbackExtras).toHaveBeenCalledWith({ itemGuid: 'ep', muted: true })
+  await player.onAction({ action: 'controls' })
+  expect(view.find('.video-controls').exists()).toBe(false)
+  await view.vm.toggle()
+  expect(view.find('.video-controls').exists()).toBe(true)
+  expect(player.stop).not.toHaveBeenCalled()
   await player.onSeek(81, true)
   expect(mocks.startPlayback).toHaveBeenLastCalledWith(
     'ep',
@@ -77,14 +91,15 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(player.open).toHaveBeenLastCalledWith(
     expect.objectContaining({ gameOverlay: true, startPaused: true }),
   )
-  await player.onAction({ action: 'previous' })
+  expect(view.get('[aria-label="player.previousEpisode"]').attributes('disabled')).toBeDefined()
   expect(mocks.startPlayback).toHaveBeenCalledTimes(2)
-  await player.onAction({ action: 'next' })
+  await view.get('[aria-label="player.nextEpisode"]').trigger('click')
+  await flushPromises()
   expect(mocks.startPlayback).toHaveBeenLastCalledWith(
     'second',
     expect.objectContaining({ start_position: 0 }),
   )
-  view.vm.close()
+  await view.get('[aria-label="common.close"]').trigger('click')
   expect(mocks.saveViewingHistory).toHaveBeenCalledWith(
     expect.objectContaining({ progress_seconds: 105 }),
   )

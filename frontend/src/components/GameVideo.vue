@@ -19,6 +19,88 @@
       </q-item>
     </q-list>
   </div>
+  <div
+    v-if="editing || (episode && controlsVisible)"
+    class="video-controls"
+    data-move="video"
+    :style="{
+      ...gamePosition(position),
+      opacity: editing ? 1 : opacity,
+      '--video-key': 42 * scale + 'px',
+    }"
+    role="group"
+    :aria-label="t('playPage.gameVideo')"
+  >
+    <q-btn
+      v-if="skip && !editing"
+      class="video-skip"
+      dense
+      no-caps
+      :label="skip[0]"
+      @click="skipToPosition(skip[1])"
+    />
+    <q-btn
+      flat
+      dense
+      :disable="busy || !navigation.hasPreviousEpisode.value"
+      icon="mdi-skip-previous"
+      :aria-label="t('player.previousEpisode')"
+      @click="changeEpisode('previous')"
+    />
+    <q-btn
+      flat
+      dense
+      :disable="waiting"
+      icon="mdi-rewind-10"
+      aria-label="−10 s"
+      @click="player.seek(-10, true)"
+    />
+    <q-btn
+      round
+      dense
+      unelevated
+      class="play-video"
+      :disable="waiting"
+      :loading="busy"
+      :icon="paused ? 'mdi-play' : 'mdi-pause'"
+      :aria-label="t(paused ? 'player.play' : 'player.pause')"
+      @click="player.setPaused(!paused)"
+    />
+    <q-btn
+      flat
+      dense
+      :disable="waiting"
+      icon="mdi-fast-forward-10"
+      aria-label="+10 s"
+      @click="player.seek(10, true)"
+    />
+    <q-btn
+      flat
+      dense
+      :disable="busy || !navigation.hasNextEpisode.value"
+      icon="mdi-skip-next"
+      :aria-label="t('player.nextEpisode')"
+      @click="changeEpisode('next')"
+    />
+    <q-btn
+      flat
+      dense
+      class="sound"
+      :icon="muted ? 'mdi-volume-off' : 'mdi-volume-high'"
+      :aria-label="t(muted ? 'player.unmute' : 'player.mute')"
+      :aria-pressed="muted"
+      @click="configure('muted')"
+    />
+    <q-btn
+      flat
+      dense
+      :icon="large ? 'mdi-arrow-collapse' : 'mdi-arrow-expand'"
+      :aria-label="t('playPage.pipSize')"
+      :aria-pressed="large"
+      @click="configure('large')"
+    />
+    <q-btn flat dense icon="mdi-close" :aria-label="t('common.close')" @click="close()" />
+  </div>
 </template>
 <script setup>
 import { ref, computed, watch, onBeforeUnmount } from 'vue'
@@ -33,11 +115,21 @@ import { useNativePlayback } from 'src/composables/useNativePlayback'
 import { transcodeResolution, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/usePlayerControls'
 
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
+import { gamePosition } from 'src/composables/useGameLayout'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 
+defineProps({
+  editing: Boolean,
+  position: Object,
+  opacity: { type: Number, default: 1 },
+  scale: { type: Number, default: 1 },
+})
+const controlsVisible = ref(true)
+const muted = ref(false)
+const large = ref(false)
 const { t } = useI18n()
 const auth = useAuthStore()
 const visible = ref(false)
@@ -52,10 +144,26 @@ const player = useNativePlayback({
   onBack: close,
   onProgress: report,
   onSeek: restart,
-  onAction: changeEpisode,
+  onAction: ({ action }) => {
+    if (action === 'controls') controlsVisible.value = !controlsVisible.value
+  },
 })
 
-function changeEpisode({ action }) {
+const paused = computed(() => player.state.value.paused)
+const waiting = computed(() => !player.state.value.loaded || busy.value)
+async function configure(key) {
+  const setting = key === 'large' ? large : muted
+  const next = !setting.value
+  const itemGuid = episode.value
+  try {
+    await getNativePlayer().playbackExtras({ itemGuid, [key]: next })
+    if (episode.value === itemGuid) setting.value = next
+  } catch {
+    // The native surface may have closed while dispatching the control.
+  }
+}
+
+function changeEpisode(action) {
   if (!current || busy.value || !['next', 'previous'].includes(action)) return
   const target =
     action === 'next' ? navigation.nextEpisodeData.value : navigation.previousEpisodeData.value
@@ -74,43 +182,30 @@ async function updateNavigation(guid) {
   episode.value = guid
   navigation.resetEpisodeNavigation()
   await navigation.checkEpisodeNavigation()
-  if (episode.value !== guid) return
-  getNativePlayer()
-    ?.playbackExtras?.({
-      itemGuid: guid,
-      previous: !!navigation.previousEpisodeData.value?.guid,
-      next: !!navigation.nextEpisodeData.value?.guid,
-    })
-    .catch(() => {})
 }
 const markers = ref(null)
 const prefs = ref({})
 const duration = computed(() => player.state.value.duration || 0)
-const { showSkipIntro, activeIntroMarker, showSkipCredits, showSkipOutro } = useSkipMarkers({
-  markers,
-  playbackPrefs: prefs,
-  transcodeStartPosition: ref(0),
-  streamPosition: computed(() => player.state.value.position || 0),
-  videoDuration: duration,
-  onSkip: (seconds) => {
-    if (!current || !player.state.value.loaded || busy.value) return
-    if (seconds >= duration.value) finish()
-    else player.seek(seconds)
-  },
-})
+const { showSkipIntro, activeIntroMarker, showSkipCredits, showSkipOutro, skipToPosition } =
+  useSkipMarkers({
+    markers,
+    playbackPrefs: prefs,
+    transcodeStartPosition: ref(0),
+    streamPosition: computed(() => player.state.value.position || 0),
+    videoDuration: duration,
+    onSkip: (seconds) => {
+      if (!current || !player.state.value.loaded || busy.value) return
+      if (seconds >= duration.value) finish()
+      else player.seek(seconds)
+    },
+  })
 
-watch([showSkipIntro, showSkipOutro, showSkipCredits, () => player.state.value.loaded], () => {
-  if (!current || !player.state.value.loaded) return
-  const action = showSkipIntro.value
-    ? [t('player.skipIntro'), activeIntroMarker.value.end]
-    : showSkipCredits.value
-      ? [t('player.skipCredits'), duration.value]
-      : showSkipOutro.value
-        ? [t('player.skipOutro'), markers.value.outro_end]
-        : ['', 0]
-  getNativePlayer()
-    ?.skipAction?.(...action)
-    .catch(() => {})
+const skip = computed(() => {
+  if (waiting.value) return null
+  if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
+  if (showSkipCredits.value) return [t('player.skipCredits'), duration.value]
+  if (showSkipOutro.value) return [t('player.skipOutro'), markers.value.outro_end]
+  return null
 })
 
 function finish() {
@@ -148,6 +243,8 @@ function close(endPosition) {
   const { stream } = current
   current = null
   episode.value = null
+  muted.value = large.value = false
+  controlsVisible.value = true
   markers.value = null
   player.stop()
   endSession(stream)
@@ -159,7 +256,11 @@ function fail() {
 }
 
 async function toggle() {
-  if (visible.value || current) return close()
+  if (current) {
+    controlsVisible.value = !controlsVisible.value
+    return
+  }
+  if (visible.value) return close()
   const id = ++generation
   visible.value = busy.value = true
   failed.value = false
@@ -235,6 +336,40 @@ onBeforeUnmount(close)
 defineExpose({ toggle, close, visible })
 </script>
 <style scoped>
+.video-controls {
+  position: absolute;
+  z-index: 8;
+  bottom: max(64px, 16%);
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  background: var(--game-glass);
+  color: white;
+  padding: 3px 6px;
+  border-radius: 24px;
+  border: 1px solid #ffffff50;
+  touch-action: none;
+}
+.video-controls .q-btn {
+  min-width: min(11vw, max(34px, var(--video-key)));
+  min-height: max(34px, var(--video-key));
+  font-size: 15px;
+}
+.video-controls .play-video {
+  background: #1468bf;
+}
+.video-controls .sound {
+  border-left: 1px solid #ffffff45;
+}
+.video-controls .video-skip {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  right: 0;
+  background: var(--game-panel);
+  border-radius: 20px;
+  padding-inline: 14px;
+}
 .video-picker {
   position: absolute;
   z-index: 24;
