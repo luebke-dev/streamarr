@@ -208,6 +208,22 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun partyDialog(call: PluginCall) {
+        withPlayer(call) { player ->
+            player.showPartyDialog(call.data.optBoolean("open", false))
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun partyRate(call: PluginCall) {
+        withPlayer(call) { player ->
+            player.setPartyRate(call.data.optDouble("rate", 1.0).toFloat())
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun skipAction(call: PluginCall) {
         withPlayer(call) { player ->
             player.skipAction(call.data.optString("label", ""), call.data.optDouble("seconds", 0.0))
@@ -394,7 +410,7 @@ class StreamarrPlayerPlugin : Plugin() {
         engine?.let { return it }
         val created = PlayerEngine(
             context = target.applicationContext,
-            surface = PlayerSurface(target),
+            surface = PlayerSurface(target, bridge.webView),
             emit = { name, payload -> notifyListeners(name, payload) },
         )
         engine = created

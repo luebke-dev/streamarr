@@ -176,6 +176,24 @@ describe('useNativePlayback on the UI-negotiated path', () => {
     return { playback, scope }
   }
 
+  it.each([
+    ['player:party', 'onParty'],
+    ['player:back', 'onBack'],
+  ])('handles %s only for the current Android playback', async (event, handler) => {
+    const plugin = fakePlugin()
+    window.Capacitor = { Plugins: { StreamarrPlayer: plugin } }
+    const callback = vi.fn()
+    const { playback, scope } = withPlayback({ [handler]: callback })
+    await playback.subscribe()
+    await playback.open(stream)
+    plugin.emit(event, { itemGuid: 'previous' })
+    plugin.emit(event, { itemGuid: 'abc' })
+    plugin.emit('player:stopped', {})
+    plugin.emit(event, { itemGuid: 'abc' })
+    expect(callback).toHaveBeenCalledTimes(1)
+    scope.stop()
+  })
+
   it('routes server seeks only for the current Android playback', async () => {
     const plugin = fakePlugin()
     window.Capacitor = { Plugins: { StreamarrPlayer: plugin } }

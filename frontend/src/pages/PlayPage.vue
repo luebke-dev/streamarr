@@ -173,6 +173,8 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useFavorite } from 'src/composables/useFavorite'
 import { useOfflineStore } from 'stores/offline'
 import { useRemoteControlStore } from 'stores/remoteControl'
+import { Dialog } from 'quasar'
+import PartyDialog from 'components/PartyDialog.vue'
 import { usePartyStore } from 'stores/party'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
 import {
@@ -718,6 +720,7 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
         ? { streamOffset: transcodeStartPosition.value, mediaDuration: videoDuration.value }
         : {}),
       title: contentTitle.value,
+      episodeTitle: contentSubtitle.value,
       itemGuid: uuid.value,
       isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
     })
@@ -835,7 +838,37 @@ const handleStartPlaybackError = (err) => {
 // Start playback with smart defaults (Netflix-style: just play immediately)
 // The native player. `onProgress` is the existing reporter, so both playback paths
 // report progress through one implementation.
+let partyDialogOpen = false
+async function openNativeParty() {
+  const player = getNativePlayer()
+  if (!player?.partyDialog || partyDialogOpen || !nativeSurfaceRequested.value) return
+  partyDialogOpen = true
+  const mediaId = uuid.value
+  try {
+    if (partyStore.isInParty) await partyStore.fetchPartyDetails()
+    document.body.classList.add('streamarr-player-party')
+    await player.partyDialog(true)
+    await new Promise((resolve) => {
+      Dialog.create({
+        component: PartyDialog,
+        componentProps: { mediaId, mediaType: contentType.value, fromPlayer: true },
+      }).onDismiss(resolve)
+    })
+  } catch (error) {
+    logger.warn('Watch party dialog unavailable', error)
+  } finally {
+    try {
+      await player.partyDialog(false)
+    } finally {
+      document.body.classList.remove('streamarr-player-party')
+      partyDialogOpen = false
+    }
+  }
+}
+
 const nativePlayer = useNativePlayback({
+  onParty: openNativeParty,
+  onBack: () => goBack(),
   onSeek: (seconds) => restartSurfaceStream(seconds),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
@@ -1227,14 +1260,43 @@ const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl
     playNextEpisode: playNextPlaybackItem,
     playPreviousEpisode: playPreviousPlaybackItem,
   })
+// Media3 reports absolute episode time, including the server seek offset.
+const nativePartyPlayer = {
+  currentTime: () => nativePlayer.state.value.position,
+  paused: () => nativePlayer.state.value.paused,
+  play: () => nativePlayer.setPaused(false),
+  pause: () => nativePlayer.setPaused(true),
+  playbackRate: (rate) => {
+    if (rate == null) return nativePlayer.state.value.rate || 1
+    return getNativePlayer()?.partyRate?.(rate)
+  },
+}
 const partySync = usePartySync({
   partyStore,
   partyWs,
-  videoJsPlayer,
+  videoJsPlayer: computed(() => nativeSurfaceRequested.value ? nativePartyPlayer : videoJsPlayer.value),
   uuid,
   contentType,
-  transcodeStartPosition,
+  transcodeStartPosition: computed(() => nativeSurfaceRequested.value ? 0 : transcodeStartPosition.value),
   onSeek: (position) => videoPlayerStore.seek(position),
+})
+
+watch(
+  [() => partyStore.activeParty?.guid, () => nativePlayer.state.value.loaded, nativeSurfaceRequested],
+  ([partyId, loaded, native]) => {
+    if (!native || !loaded || !partyId) return
+    partySync.attachToPlayer(nativePartyPlayer)
+    if (partyStore.isHost) partySync.pushPlayerState(nativePartyPlayer, !nativePartyPlayer.paused())
+    else partySync.requestLateJoinerSync()
+  },
+)
+watch(nativePlayer.state, (state, previous) => {
+  if (!nativeSurfaceRequested.value || !state.loaded || switchingSurface || !partyStore.isInParty) return
+  if (!partyStore.isHost && !partyStore.activeParty?.allow_control) return
+  if (state.paused !== previous.paused || state.rate !== previous.rate ||
+      Math.abs(state.position - previous.position) > 2) {
+    partySync.pushPlayerState(nativePartyPlayer, !state.paused)
+  }
 })
 
 // Viewing-progress (load resume, periodic updates, save on unload)

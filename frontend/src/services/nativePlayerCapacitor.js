@@ -33,6 +33,8 @@ const PLUGIN_EVENTS = [
   'player:stopped',
   'player:error',
   'player:seek',
+  'player:party',
+  'player:back',
 ]
 
 export async function setAndroidGameMode(enabled) {
@@ -133,6 +135,14 @@ export function createCapacitorAdapter(runtime = null) {
 
     async setPaused(paused) {
       await call('setPaused', { paused })
+    },
+
+    partyDialog(open) {
+      return call('partyDialog', { open })
+    },
+
+    partyRate(rate) {
+      return call('partyRate', { rate })
     },
 
     async skipAction(label, seconds) {

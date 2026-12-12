@@ -74,6 +74,7 @@ export function reducePlayerEvent(state, eventName, payload) {
     case 'player:state':
       next.position = payload?.position ?? state.position
       next.duration = payload?.duration ?? state.duration
+      if (payload?.rate) next.rate = payload.rate
       next.paused = Boolean(payload?.paused)
       next.ended = Boolean(payload?.ended)
       next.loaded = Boolean(payload?.loaded) || state.loaded
@@ -142,7 +143,7 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ onProgress, onSeek } = {}) {
+export function useNativePlayback({ onProgress, onSeek, onParty, onBack } = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
@@ -160,6 +161,13 @@ export function useNativePlayback({ onProgress, onSeek } = {}) {
   const REPORT_STEP_SECONDS = 10
 
   function apply({ name, payload }) {
+    if (name === 'player:party' || name === 'player:back') {
+      if (state.value.active && payload?.itemGuid === state.value.itemGuid) {
+        if (name === 'player:party') onParty?.()
+        else onBack?.()
+      }
+      return
+    }
     if (name === 'player:seek') {
       if (state.value.active && payload?.itemGuid === state.value.itemGuid &&
           Number.isFinite(payload.seconds) && payload.seconds >= 0) onSeek?.(payload.seconds)
