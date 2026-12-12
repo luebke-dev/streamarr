@@ -1,0 +1,29 @@
+# Screenshot credits
+
+These screenshots were captured from the Streamarr web client at [253c2ba](https://github.com/luebke-dev/streamarr/commit/253c2ba580b387719b6895374fd318c8ef9c97c8) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.
+
+## Films
+
+Film stills and posters come from the [Blender Studio Open Movies collection](https://studio.blender.org/films/). Credits and project information are available from the individual production pages.
+
+- [Spring](https://studio.blender.org/projects/spring/pages/about/) by Andy Goralczyk and the Spring team, Blender Animation Studio, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
+- [Charge](https://studio.blender.org/projects/charge/) by Blender Studio
+- [Sprite Fright](https://studio.blender.org/projects/sprite-fright/) by Blender Studio
+- [Wing It!](https://studio.blender.org/projects/wing-it/) by Blender Studio
+- [Sintel](https://studio.blender.org/projects/sintel/) by the Durian team, Blender Foundation
+- [Coffee Run](https://studio.blender.org/projects/coffee-run/) by Blender Animation Studio
+- [Big Buck Bunny](https://studio.blender.org/projects/big-buck-bunny/) by the Peach team, Blender Foundation
+
+## Games
+
+The screenshots show library artwork supplied by the respective game projects through Steam.
+
+- [The Battle for Wesnoth](https://store.steampowered.com/app/599390/)
+- [SuperTux](https://store.steampowered.com/app/1572920/)
+- [Mindustry](https://store.steampowered.com/app/1127400/)
+- [Red Eclipse](https://store.steampowered.com/app/967460/)
+- [OpenTTD](https://store.steampowered.com/app/1536610/)
+- [Endless Sky](https://store.steampowered.com/app/404410/)
+- [Warzone 2100](https://store.steampowered.com/app/1241950/)
+
+Third-party artwork, logos and trademarks remain subject to their respective terms. Streamarr’s MIT license covers the software. The sample media and games are not bundled with Streamarr.
