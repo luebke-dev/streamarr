@@ -33,9 +33,9 @@ It installs Docker, generates the secrets, and starts the stack. Setting things 
 
 ### Desktop preview
 
-[Linux DEB and RPM](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1) · [Windows x64 Preview 2](https://github.com/luebke-dev/streamarr/releases/tag/windows-preview-2026.2.1-2) · [Setup guide](https://streamarr.luebke.dev/user-guide/desktop/)
+[Download Preview 3 for Linux and Windows](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-3) · [Setup guide](https://streamarr.luebke.dev/user-guide/desktop/)
 
-Both clients support media playback and native game streaming. On Windows, install GStreamer and mpv first. Both releases include SHA-256 checksums for their unsigned installers.
+Both clients support media playback and native game streaming. On Windows, install GStreamer and mpv first. The release includes SHA-256 checksums for the unsigned installers.
 
 ## What's inside
 
