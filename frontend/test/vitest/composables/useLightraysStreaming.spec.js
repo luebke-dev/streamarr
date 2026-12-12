@@ -6,12 +6,12 @@ import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
 
 // The composable reads window globals during bindInput, so the tests drive it
 // through a mounted component the same way GameStreamView does.
-function mountStreaming() {
+function mountStreaming(options) {
   let stream
   const wrapper = mount(
     defineComponent({
       setup() {
-        stream = useLightraysStreaming()
+        stream = useLightraysStreaming(options)
         return () => null
       },
     }),
@@ -292,5 +292,141 @@ describe('useLightraysStreaming gamepad', () => {
     tick()
     expect(messages).toEqual(released)
     wrapper.unmount()
+  })
+})
+
+describe('Android Lightrays integration', () => {
+  let socket, plugin, wrapper, stream, listeners, sent, id
+  function message(data) {
+    socket.onmessage({ data: JSON.stringify(data) })
+  }
+  beforeEach(() => {
+    listeners = {}
+    sent = []
+    plugin = {
+      addListener: vi.fn((name, callback) => {
+        listeners[name] = callback
+        return Promise.resolve({ remove: () => delete listeners[name] })
+      }),
+      gameRumble: vi.fn().mockResolvedValue(null),
+      gameRtc: vi.fn(async (request) => {
+        if (request.action === 'open') {
+          id = request.id
+          listeners['game:rtc']({ id, type: 'ice', candidate: 'local', sdpMLineIndex: 0 })
+          return { sdp: 'native-answer' }
+        }
+        if (request.action === 'send') sent.push(JSON.parse(request.message))
+      }),
+    }
+    vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: plugin } })
+    vi.stubGlobal(
+      'requestAnimationFrame',
+      vi.fn(() => 1),
+    )
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+    vi.stubGlobal(
+      'WebSocket',
+      class {
+        static OPEN = 1
+        readyState = 1
+        send = vi.fn()
+        close = vi.fn()
+        constructor() {
+          socket = this
+        }
+      },
+    )
+    ;({ stream, wrapper } = mountStreaming({ android: true }))
+    stream.bindInput(makeVideo(), null)
+    stream.connectWebSocket('test', '', '', 'wss://streamarr.test/input')
+  })
+  afterEach(() => {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  })
+  it('queues early ICE and shows the native surface only on the first frame', async () => {
+    message({ type: 'ice', candidate: 'remote', sdpMLineIndex: 0 })
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(2))
+    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({
+      type: 'answer',
+      sdp: 'native-answer',
+    })
+    expect(plugin.gameRtc).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'ice', candidate: 'remote' }),
+    )
+    expect(stream.streaming.value).toBe(false)
+    listeners['game:rtc']({ id: 'stale', type: 'frame' })
+    expect(stream.streaming.value).toBe(false)
+    listeners['game:rtc']({ id, type: 'frame' })
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+    await stream.stopStream()
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+    expect(plugin.gameRtc).toHaveBeenCalledWith({ id, action: 'close' })
+  })
+  it('keeps native Xbox axes independent, ignores duplicate browser input and releases on unplug', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'channel', open: true })
+    listeners['game:rtc']({ id, type: 'frame' })
+    const buttons = Array(16).fill(false)
+    const pad = { name: 'Xbox', buttons, sticks: [0, 0, 1, -1], triggers: [0, 0] }
+    listeners['game:pad'](pad)
+    window.dispatchEvent(
+      Object.assign(new Event('gamepadconnected'), { gamepad: makePad({ buttons: { 5: true } }) }),
+    )
+    expect(stream.controllerName.value).toBe('Xbox')
+    expect(sent).toContainEqual({ type: 'gamepadaxis', stick: 1, axis: 0, value: 1 })
+    expect(sent.some((m) => m.pressed)).toBe(false)
+    listeners['game:pad']({
+      ...pad,
+      buttons: buttons.map((_, i) => i === 5 || i === 7),
+      triggers: [0, 140],
+    })
+    expect(sent).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 140 })
+    message({ type: 'rumble', player: 0, low: 65535, high: 0, duration: 12000 })
+    await vi.waitFor(() =>
+      expect(plugin.gameRumble).toHaveBeenCalledWith({ strength: 255, duration: 5000 }),
+    )
+    sent.length = 0
+    listeners['game:pad']({ disconnected: true })
+    expect(sent).toContainEqual({ type: 'gamepadbutton', index: 5, pressed: false })
+    expect(sent).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 0 })
+    expect(stream.controllerConnected.value).toBe(false)
+  })
+  function mockWebView() {
+    vi.stubGlobal('RTCSessionDescription', class {})
+    vi.stubGlobal(
+      'RTCPeerConnection',
+      class {
+        setRemoteDescription = vi.fn()
+        setLocalDescription = vi.fn()
+        createAnswer = vi.fn(async () => ({ sdp: 'web-answer' }))
+        close = vi.fn()
+      },
+    )
+  }
+  it('uses the WebView for a retry if the first native frame times out', async () => {
+    mockWebView()
+    vi.useFakeTimers()
+    try {
+      message({ type: 'offer', sdp: 'offer' })
+      await vi.advanceTimersByTimeAsync(20001)
+      expect(stream.status.value).toBe('error')
+      await stream.stopStream()
+      stream.connectWebSocket('retry', '', '', 'wss://streamarr.test/input')
+      message({ type: 'offer', sdp: 'offer' })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(JSON.parse(socket.send.mock.calls[0][0]).sdp).toBe('web-answer')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+  it('uses the WebView on native negotiation failure without sending two answers', async () => {
+    plugin.gameRtc.mockRejectedValueOnce(new Error('unsupported'))
+    mockWebView()
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(1))
+    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({ type: 'answer', sdp: 'web-answer' })
   })
 })

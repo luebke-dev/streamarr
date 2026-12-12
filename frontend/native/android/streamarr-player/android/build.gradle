@@ -88,6 +88,7 @@ repositories {
 dependencies {
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':capacitor-android')
+    implementation "io.github.webrtc-sdk:android:144.7559.15"
     // Needed for the *type* of `Plugin.getActivity()` (AppCompatActivity), not for any widget.
     implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
 

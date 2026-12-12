@@ -173,7 +173,7 @@ const props = defineProps({
 
 const emit = defineEmits(['back', 'retry', 'disconnected'])
 
-const stream = useLightraysStreaming()
+const stream = useLightraysStreaming({ android })
 const { status, statusText, streaming, stats, controllerConnected, controllerName } = stream
 
 const videoRef = ref(null)
@@ -195,12 +195,11 @@ onBeforeRouteLeave(() => {
   }
 })
 
-onMounted(() => {
+onMounted(async () => {
   window.addEventListener('keydown', onKeyDown, true)
   if (android) {
-    setAndroidGameMode(true).then((active) => {
-      immersive.value = active
-    })
+    immersive.value = await setAndroidGameMode(true)
+    if (stopRequested) return
   }
   // Both elements use v-show and are already mounted. Bind before the first track arrives.
   stream.bindInput(videoRef.value, streamContainerRef.value)

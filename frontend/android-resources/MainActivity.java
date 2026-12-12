@@ -1,8 +1,27 @@
 package media.streamarr.app;
 
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.PluginHandle;
+import media.streamarr.player.StreamarrPlayerPlugin;
 
 public class MainActivity extends BridgeActivity {
+    private StreamarrPlayerPlugin player() {
+        PluginHandle handle = bridge == null ? null : bridge.getPlugin("StreamarrPlayer");
+        return handle == null ? null : (StreamarrPlayerPlugin) handle.getInstance();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        StreamarrPlayerPlugin plugin = player();
+        return (plugin != null && plugin.gameKey(event)) || super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(android.view.MotionEvent event) {
+        StreamarrPlayerPlugin plugin = player();
+        return (plugin != null && plugin.gameMotion(event)) || super.dispatchGenericMotionEvent(event);
+    }
+
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();

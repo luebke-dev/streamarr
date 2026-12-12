@@ -171,3 +171,62 @@ export function createCapacitorAdapter(runtime = null) {
     },
   }
 }
+
+// Keep signalling and the Lightrays input protocol in the shared client.
+export function listenAndroidPad(callback) {
+  const listener = nativePlugin()?.addListener?.('game:pad', callback)
+  return () =>
+    Promise.resolve(listener)
+      .then((handle) => handle?.remove())
+      .catch(() => {})
+}
+
+let nextPeerId = 0
+export function androidGamePeer(onEvent) {
+  const plugin = nativePlugin()
+  if (!plugin?.gameRtc || !plugin.addListener) return null
+  const id = String(++nextPeerId)
+  const call = (action, data) => plugin.gameRtc({ id, action, ...data })
+  let closed = false
+  let timer
+  const listener = Promise.resolve(
+    plugin.addListener('game:rtc', (event) => {
+      if (!closed && event.id === id) onEvent(event)
+    }),
+  )
+  return {
+    async answer(sdp, iceServers) {
+      await listener
+      if (closed) throw new Error('Peer closed')
+      try {
+        return await Promise.race([
+          call('open', { sdp, iceServers }),
+          new Promise((_, reject) => {
+            timer = setTimeout(() => reject(new Error('Android WebRTC timeout')), 8000)
+          }),
+        ])
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+    addIceCandidate: (data) => call('ice', data),
+    send: (message) => call('send', { message }),
+    async getStats() {
+      const { rows } = await call('stats')
+      return new Map(rows.map((row) => [row.id, row]))
+    },
+    close() {
+      if (closed) return
+      closed = true
+      clearTimeout(timer)
+      listener.then((handle) => handle.remove()).catch(() => {})
+      call('close').catch(() => {})
+    },
+  }
+}
+
+export function androidRumble(strength, duration) {
+  nativePlugin()
+    ?.gameRumble?.({ strength, duration })
+    ?.catch(() => {})
+}
