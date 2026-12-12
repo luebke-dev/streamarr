@@ -1,6 +1,6 @@
 # Streamarr Cloud
 
-**Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Beträge sind Preisideen für einen Pilotversuch.
+**Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Endkundenpreise für den Pilotbetrieb sind festgelegt.
 
 ## Nutzen und Finanzierung
 
@@ -8,7 +8,14 @@ Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwi
 
 [Home Assistant Link](https://www.home-assistant.io/link/), vormals Home Assistant Cloud, verbindet Fernzugriff, verschlüsselte Backups, Sprachdienste und Support mit der Finanzierung von Open Source. [Nabu Casa](https://www.nabucasa.com/link/) nennt 7,50 EUR monatlich oder 75 EUR jährlich als Euro-Preise. Bei Streamarr bestimmen vor allem Video- und Spieleverkehr die Kosten.
 
-**Vorschlag für den Pilotversuch** — 5 EUR pro Monat oder 50 EUR pro Jahr für einen Server. Vor dem Verkauf Kosten für Speicher, Wiederherstellungen, Zahlungsabwicklung, Support und Steuern prüfen. Keine dauerhafte Zusage für Preis, Kapazität oder Verfügbarkeit vor dem Pilotversuch.
+### Streamarr Cloud für einen Haushalt mit einem Server
+
+| Abrechnung | Bruttopreis | Pro Monat | Pro Jahr |
+| --- | ---: | ---: | ---: |
+| Monatlich | 7,50 € | 7,50 € | 90 € |
+| Jährlich | 75 € | 6,25 € | 75 € |
+
+Das Jahresabo spart 15 € gegenüber zwölf Monatszahlungen. Das entspricht zwei Monatsbeiträgen. Bei 1.000 zahlenden Haushalten mit je 500 Monats- und Jahresabos ergibt sich ein durchschnittlicher Bruttoumsatz von 6.875 € pro Monat. Der [Rechner](relay-kosten.html) zeigt auch die beiden Extremfälle. Vor dem Verkauf Kosten für Speicher, Wiederherstellungen, Zahlungsabwicklung, Support und Steuern prüfen.
 
 ## KI und MCP bleiben unabhängig
 

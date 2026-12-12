@@ -35,6 +35,12 @@ footer{margin-top:35px;font-size:14px}#warning{color:#ffcb86}
 <div id="warning" role="alert"></div>
 <div id="results">
 <div id="stats" class="grid" aria-live="polite"></div>
+<h2>Streamarr Cloud · Abos</h2>
+<p>7,50 € monatlich oder 75 € jährlich je Haushalt. Das Jahresabo spart 15 € im Jahr. Für die Umsatzrechnung zählt jeder aktive Haushalt als ein zahlendes Abo.</p>
+<div class="scroll"><table>
+<thead><tr><th>Abrechnung</th><th>Monatsabos</th><th>Jahresabos</th><th>Brutto je Monat im Mittel</th><th>Brutto je Jahr</th></tr></thead>
+<tbody id="revenue"></tbody></table></div>
+<p>Bei konstanter Abozahl über zwölf Monate. Die Umsätze enthalten die Umsatzsteuer. Die Serverkosten unten sind Nettopreise.</p>
 <h2>Server im Vergleich</h2>
 <div class="scroll"><table>
 <thead><tr><th>Hetzner</th><th>Aktiv + Reserve</th><th>Mehrtraffic</th><th>Monat gesamt</th><th>Pro Haushalt</th><th>Einmalig</th></tr></thead>
@@ -135,6 +141,11 @@ function render(){
   if (!valid) return
   const {tb,mbps,plans}=data
   el('stats').innerHTML=[['Traffic pro Monat',fmt(tb,2)+' TB'],['Spitze ausgehend',fmt(mbps,1)+' Mbit/s'],['CX23 je Haushalt',plans[0]?eur(plans[0].cost/users,3):'–']].map(([label,v])=>'<article>'+label+'<strong>'+v+'</strong></article>').join('')
+  el('revenue').innerHTML=[['Monatlich',0],['Gemischt (ca. 50/50)',Math.floor(users/2)],['Jährlich',users]].map(([label,annual])=>{
+    const monthly=users-annual
+    const gross=monthly*7.50*12+annual*75
+    return row([label,fmt(monthly),fmt(annual),eur(gross/12),eur(gross)])
+  }).join('')
   el('costs').innerHTML=plans.map((p,i)=>{
     const title=['CX23','AX42 · 1G','AX42 · 10G'][i]
     return p?row([title,fmt(p.active)+' + '+p.spare,eur(p.over),'<b>'+eur(p.cost)+'</b>',eur(p.cost/users,3),eur(p.setup)]):'<tr><td>'+title+'</td><td colspan="5">Ein Stream überschreitet die Kapazität.</td></tr>'
