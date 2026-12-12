@@ -1,3 +1,7 @@
+---
+description: Manage signed-in devices, control playback remotely, cast to another screen and download media for offline use in Streamarr.
+---
+
 # Devices, Casting & Offline
 
 Every browser, desktop app, or Android app you sign in with is registered as a **device** on your account. Devices are more than a login list: they are the targets for remote control and casting, and each one keeps its own set of offline downloads.

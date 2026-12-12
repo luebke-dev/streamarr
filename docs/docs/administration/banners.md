@@ -1,3 +1,7 @@
+---
+description: Publish server-wide announcements and schedule banners for users signed in to Streamarr.
+---
+
 # Banner Management
 
 Banners are system-wide announcements shown to every signed-in user. They appear as a full-width bar at the top of the page content — on the regular app pages and in the admin area alike. Use them for maintenance announcements, feature news, or anything the whole server should know about.

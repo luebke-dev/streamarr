@@ -3,10 +3,28 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Streamarr · Self-hosted media server, game streaming and library automation</title>
+  <title>{{ page.meta.title | e }}</title>
   <meta name="description" content="{{ config.site_description | e }}">
   <link rel="canonical" href="{{ page.canonical_url }}">
   {% include "social.html" %}
+  <script type="application/ld+json">
+    {{ {
+      "@context": "https://schema.org",
+      "@graph": [
+        {"@type": "WebSite", "name": "Streamarr", "url": page.canonical_url},
+        {
+          "@type": "SoftwareApplication", "name": "Streamarr",
+          "url": page.canonical_url, "description": config.site_description,
+          "applicationCategory": "MultimediaApplication",
+          "operatingSystem": "Linux", "installUrl": page.canonical_url ~ "getting-started/installation/",
+          "image": page.canonical_url ~ "assets/social-preview.png",
+          "screenshot": page.canonical_url ~ "assets/screenshots/home.jpg",
+          "sameAs": config.repo_url,
+          "featureList": ["Media streaming", "Simultaneous game streams", "On-demand downloads", "Library automation", "Watch parties"]
+        }
+      ]
+    } | tojson }}
+  </script>
   <link rel="icon" href="assets/favicon.ico">
   <link rel="stylesheet" href="assets/home.css?v={{ build_date_utc.strftime('%Y%m%d%H%M%S') }}">
 </head>

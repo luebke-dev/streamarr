@@ -1,3 +1,7 @@
+---
+description: Adjust your Streamarr profile, preferred languages, playback defaults and account preferences.
+---
+
 # User Settings
 
 The settings page collects everything personal about your account: profile data, languages, parental control, playback behavior, cloud-gaming input, your devices, and security.

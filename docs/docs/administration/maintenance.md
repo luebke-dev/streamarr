@@ -1,3 +1,7 @@
+---
+description: Manage background tasks, back up your Streamarr database and restore a server after a failure.
+---
+
 # Maintenance & Backups
 
 Day-to-day operations: triggering background tasks, exporting and restoring configuration, reading logs, and keeping temporary storage under control.

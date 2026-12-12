@@ -1,3 +1,7 @@
+---
+description: Play local files or download missing titles with Smart Play. Learn about direct play, transcoding, subtitles, chapters and playback controls in Streamarr.
+---
+
 # Streaming & Playback
 
 streamarr.media plays movies, shows, and more directly in your browser or app. Pressing **Play** always does the right thing — whether the file is already on the server or still has to be fetched first.

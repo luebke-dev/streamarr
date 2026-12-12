@@ -1,3 +1,7 @@
+---
+description: Find credits for the open films, artwork and sample content shown in Streamarr’s screenshots and demo.
+---
+
 # Screenshot credits
 
 The original home, movie and game library screenshots were captured from the Streamarr web client at [3b9970f](https://github.com/luebke-dev/streamarr/commit/3b9970fcd6e38e1cc53c72886e7933f1a8f7c01c) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.

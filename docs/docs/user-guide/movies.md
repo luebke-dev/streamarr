@@ -1,3 +1,7 @@
+---
+description: Find movies in Streamarr, select a release and use Smart Play to download and watch titles missing from your server.
+---
+
 # Movies & Shows
 
 streamarr.media manages movies and shows as **media libraries**. Each library is created by an admin and can have its own page layout, release scoring rules, and storage paths. This page covers browsing, the media detail page, and how new content gets into your library — including Smart Play, which downloads what you press play on.

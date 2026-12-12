@@ -1,3 +1,7 @@
+---
+description: Compare Streamarr deployment options and plan storage and services for your self-hosted installation.
+---
+
 # Deployment
 
 For a single Linux host, follow the [Docker Compose installation guide](../getting-started/installation.md). The downloadable Compose file and the optional Linux installer use the same production definition from `deployment/docker/docker-compose.yml`. The repository root Compose file is for development.

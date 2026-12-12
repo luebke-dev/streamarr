@@ -1,3 +1,7 @@
+---
+description: Explore the Streamarr codebase and set up a development environment for the backend and client applications.
+---
+
 # Developer Guide Overview
 
 streamarr.media is a monorepo: a Python backend, a Quasar/Vue frontend, several Rust services, and everything needed to deploy and observe the stack. This page orients you in the repository and gets a development environment running. For running the stack in production, see the [Deployment Overview](../deployment/overview.md).

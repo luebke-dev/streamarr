@@ -1,3 +1,7 @@
+---
+description: Create your first Streamarr administrator, connect a media folder, scan local files and open your first title. Add metadata and automation when ready.
+---
+
 # Quick Start
 
 ## 1. Run the setup wizard

@@ -1,3 +1,7 @@
+---
+description: Monitor your Streamarr server with application metrics, Prometheus and Grafana.
+---
+
 # Monitoring
 
 streamarr.media can be monitored on two levels: inside the app via the admin UI (dashboard, active sessions, logs, watch parties) and from the outside via Prometheus metrics, a provisioned Grafana dashboard, health probes, and Postgres query statistics.

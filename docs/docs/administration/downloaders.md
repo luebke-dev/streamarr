@@ -1,3 +1,7 @@
+---
+description: Configure Streamarr’s built-in Usenet, BitTorrent and Spotify downloaders, or connect external download clients and manage the queue.
+---
+
 # Download Clients
 
 Download clients fetch the releases found by your [indexers](indexers.md). streamarr.media speaks to two well-known external clients — **SABnzbd** (Usenet) and **Deluge** (BitTorrent) — and ships **three built-in Rust downloader services** for torrents, Usenet, and Spotify music.

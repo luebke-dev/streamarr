@@ -1,3 +1,7 @@
+---
+description: Set up FFmpeg transcoding for Streamarr, select codecs and configure hardware acceleration for video playback.
+---
+
 # Transcoding
 
 Transcoding converts media on the fly into a stream the client can actually play, delivered as HLS. streamarr.media never runs FFmpeg inside the backend — every transcode, probe, and trickplay job runs in its own **disposable container**.

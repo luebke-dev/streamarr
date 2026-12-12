@@ -1,3 +1,7 @@
+---
+description: Browse artists and albums, manage your music queue and play missing tracks on demand with Streamarr’s built-in Spotify downloader.
+---
+
 # Music
 
 streamarr.media includes a full music library alongside movies, shows, games, and books. Music is organized in a hierarchy of **artists → albums → songs**, with metadata pulled from **Spotify** and **MusicBrainz** (including cover art), and plays in a persistent audio player that keeps running while you browse the rest of the app.

@@ -1,3 +1,7 @@
+---
+description: Set up optional Stripe memberships and control subscriber access on your Streamarr server.
+---
+
 # Membership & Vouchers
 
 streamarr.media includes an optional, Stripe-backed membership system: you define **subscription packages** (paid plans), and users either subscribe with a credit card or redeem a **voucher** code. Everything a member is entitled to — libraries, stream quality, concurrent streams — comes from the [group](user-management.md) linked to their package.

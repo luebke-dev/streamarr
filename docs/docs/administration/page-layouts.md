@@ -1,3 +1,7 @@
+---
+description: Choose the sections and order of content on Streamarr library pages using the admin layout editor.
+---
+
 # Page Layouts
 
 Page layouts control which content sections appear on the home page and on the library browse pages (Movies, Shows, Games, Music, Books): which sections are shown, in what order, and with what configuration. Layouts are managed by administrators and apply to **all users** — there is no per-user layout.
