@@ -219,7 +219,7 @@ impl Window {
     pub fn poll(
         &mut self,
         mut send: impl FnMut(Input),
-        mut send_pad: impl FnMut(usize, Value),
+        mut send_pad: impl FnMut(usize, Value) -> bool,
     ) -> Result<bool, String> {
         while let Some(event) = self.events.poll_event() {
             match event {
@@ -453,7 +453,7 @@ struct SessionPad {
     last_scan: Option<std::time::Instant>,
     buttons: [bool; 16],
     axes: [i16; 4],
-    triggers: [u8; 2],
+    triggers: [Option<u8>; 2],
     mouse_mode: bool,
     mouse_buttons: [bool; 3],
     start_at: Option<Instant>,
@@ -471,7 +471,7 @@ impl SessionPad {
             last_scan: None,
             buttons: [false; 16],
             axes: [0; 4],
-            triggers: [0; 2],
+            triggers: [Some(0); 2],
             mouse_mode: false,
             mouse_buttons: [false; 3],
             start_at: None,
@@ -484,7 +484,7 @@ impl SessionPad {
         focused: bool,
         options: &GameOptions,
         assigned: &mut HashSet<u32>,
-        mut send: impl FnMut(Value),
+        mut send: impl FnMut(Value) -> bool,
     ) {
         if self.pad.as_ref().is_some_and(|p| !p.attached()) {
             self.pad = None;
@@ -559,8 +559,9 @@ impl SessionPad {
             [false; 3]
         };
         for (i, pressed) in mouse_buttons.into_iter().enumerate() {
-            if self.mouse_buttons[i] != pressed {
-                send(json!({"type":"mousebutton","button":i,"pressed":pressed}));
+            if self.mouse_buttons[i] != pressed
+                && send(json!({"type":"mousebutton","button":i,"pressed":pressed}))
+            {
                 self.mouse_buttons[i] = pressed;
             }
         }
@@ -583,24 +584,28 @@ impl SessionPad {
             axes = [0; 4];
             triggers = [0; 2];
         }
-        for (index, value) in triggers.into_iter().enumerate() {
-            if value != self.triggers[index] {
-                buttons[6 + index] = value > 64;
-                if self.buttons[6 + index] != buttons[6 + index] {
-                    send(
-                        json!({"type":"gamepadbutton","index":6+index,"pressed":buttons[6+index]}),
-                    );
-                    self.buttons[6 + index] = buttons[6 + index];
-                }
-                send(json!({"type":"gamepadtrigger","index":index,"value":value}));
-                self.triggers[index] = value;
-            }
-            buttons[6 + index] = self.buttons[6 + index];
+        // A pad can already be held while the WebRTC channel is opening.
+        // Cache only accepted state so the next poll retries the current input.
+        for (i, value) in triggers.iter().enumerate() {
+            buttons[6 + i] = *value > 64;
         }
         for (index, pressed) in buttons.into_iter().enumerate() {
-            if self.buttons[index] != pressed {
-                send(json!({"type":"gamepadbutton","index":index,"pressed":pressed}));
+            if self.buttons[index] != pressed
+                && send(json!({"type":"gamepadbutton","index":index,"pressed":pressed}))
+            {
                 self.buttons[index] = pressed;
+                // LightRays maps the digital edge to full pressure or zero.
+                if (6..=7).contains(&index) {
+                    self.triggers[index - 6] = None;
+                }
+            }
+        }
+        for (index, value) in triggers.into_iter().enumerate() {
+            if self.buttons[6 + index] == buttons[6 + index]
+                && self.triggers[index] != Some(value)
+                && send(json!({"type":"gamepadtrigger","index":index,"value":value}))
+            {
+                self.triggers[index] = Some(value);
             }
         }
         for (i, value) in axes.into_iter().enumerate() {
@@ -610,12 +615,112 @@ impl SessionPad {
             } else {
                 value
             };
-            if self.axes[i].abs_diff(value) > 128 || (value == 0 && self.axes[i] != 0) {
-                send(
+            if (self.axes[i].abs_diff(value) > 128 || (value == 0 && self.axes[i] != 0))
+                && send(
                     json!({"type":"gamepadaxis","stick":i/2,"axis":i%2,"value":(value as f64/32767.).clamp(-1.,1.)}),
-                );
+                )
+            {
                 self.axes[i] = value;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sdl2::sys;
+
+    #[test]
+    fn virtual_xbox_stick_shoulder_and_trigger_are_independent() {
+        let sdl = sdl2::init().unwrap();
+        let mut session = SessionPad::new(&sdl);
+        // Keep real controllers out of this test, including after hot unplug.
+        let api = session.api.take().unwrap();
+        let kind = sys::SDL_JoystickType::SDL_JOYSTICK_TYPE_GAMECONTROLLER;
+        // SAFETY: SDL is initialized on this thread. The virtual device has
+        // all six standard axes and the first fifteen controller buttons.
+        let index = unsafe { sys::SDL_JoystickAttachVirtual(kind, 6, 15, 0) };
+        assert!(index >= 0, "{}", sdl2::get_error());
+        let pad = api.open(index as u32).unwrap();
+        // SAFETY: session owns the open pad until after the final write.
+        let joystick = unsafe { sys::SDL_JoystickFromInstanceID(pad.instance_id() as i32) };
+        assert!(!joystick.is_null());
+        session.pad = Some(pad);
+        let poll = |session: &mut SessionPad| {
+            api.update();
+            let mut messages = Vec::new();
+            session.poll(true, &GameOptions::default(), &mut HashSet::new(), |m| {
+                messages.push(m);
+                true
+            });
+            messages
+        };
+        // SAFETY: all writes use valid axes/buttons of the still-attached device.
+        unsafe {
+            for axis in [Axis::TriggerLeft, Axis::TriggerRight] {
+                assert_eq!(
+                    sys::SDL_JoystickSetVirtualAxis(joystick, axis as i32, i16::MIN),
+                    0
+                );
+            }
+            assert_eq!(
+                sys::SDL_JoystickSetVirtualAxis(joystick, Axis::RightX as i32, i16::MAX),
+                0
+            );
+        }
+        // The channel is not open yet. A stationary stick must be resent.
+        api.update();
+        session.poll(true, &GameOptions::default(), &mut HashSet::new(), |_| {
+            false
+        });
+        assert_eq!(
+            poll(&mut session),
+            vec![json!({"type":"gamepadaxis","stick":1,"axis":0,"value":1.0})]
+        );
+
+        // SAFETY: same open virtual device. A joystick value of zero is half
+        // pressure because the virtual trigger spans the full signed range.
+        unsafe {
+            assert_eq!(
+                sys::SDL_JoystickSetVirtualButton(joystick, Button::RightShoulder as i32, 1),
+                0
+            );
+            assert_eq!(
+                sys::SDL_JoystickSetVirtualAxis(joystick, Axis::TriggerRight as i32, 0),
+                0
+            );
+        }
+        api.update();
+        session.poll(true, &GameOptions::default(), &mut HashSet::new(), |_| {
+            false
+        });
+        let pressed = poll(&mut session);
+        assert_eq!(pressed.len(), 3);
+        for button in [5, 7] {
+            assert!(
+                pressed.contains(&json!({"type":"gamepadbutton","index":button,"pressed":true}))
+            );
+        }
+        let pressure = pressed
+            .iter()
+            .find(|m| m["type"] == "gamepadtrigger")
+            .unwrap();
+        assert_eq!(pressure["index"], 1);
+        assert!((126..=128).contains(&pressure["value"].as_i64().unwrap()));
+        assert!(poll(&mut session).is_empty());
+
+        // SAFETY: detach the device created above. No further pointer accesses.
+        assert_eq!(unsafe { sys::SDL_JoystickDetachVirtual(index) }, 0);
+        let released = poll(&mut session);
+        assert_eq!(released.len(), 4);
+        for button in [5, 7] {
+            assert!(
+                released.contains(&json!({"type":"gamepadbutton","index":button,"pressed":false}))
+            );
+        }
+        assert!(released.contains(&json!({"type":"gamepadtrigger","index":1,"value":0})));
+        assert!(released.contains(&json!({"type":"gamepadaxis","stick":1,"axis":0,"value":0.0})));
+        assert!(poll(&mut session).is_empty());
     }
 }
