@@ -2008,6 +2008,7 @@ export default {
     downloadAndPlay: 'Download & play',
     gameDownloading: 'The game is downloading — this can take a moment.',
     tryAgain: 'Try again',
+    sourceHttpError: 'The server could not deliver the stream (HTTP {code}).',
     gameDebug: 'Debug',
     gameDebugTitle: 'Stream Debug',
     gameResolution: 'Resolution',

@@ -48,6 +48,7 @@ class PlayerEngine(
     private val emit: (name: String, payload: JSObject) -> Unit,
 ) {
     private var player: ExoPlayer? = null
+    private var controller: Player? = null
     private var loaded = false
     private var streamOffset = 0.0
     private var mediaDuration = 0.0
@@ -90,7 +91,18 @@ class PlayerEngine(
         // `PlayerView.player` wires the video surface *and* the controller. Assigning the
         // player to the view rather than the other way round is what Media3 expects; a
         // second `setVideoSurfaceView` on top of it would fight the view's own handling.
-        surface.attach().player = created
+        val durationMs = (request.mediaDuration * 1000).toLong()
+        controller = if (request.isTranscode && durationMs > 0) {
+            val clock = StreamClock((request.streamOffset * 1000).toLong(), durationMs)
+            StreamTimeline(created, clock) { target ->
+                created.pause()
+                emit("player:seek", JSObject().apply {
+                    put("seconds", target / 1000.0)
+                    put("itemGuid", request.itemGuid)
+                })
+            }
+        } else created
+        surface.attach().player = controller
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
             .setMimeType(request.mimeType)
@@ -157,13 +169,18 @@ class PlayerEngine(
         emitState()
     }
 
-    fun seek(seconds: Double, relative: Boolean) {
-        val current = player ?: return
-        val target = if (relative) {
-            current.currentPosition + (seconds * 1000.0).toLong()
-        } else {
-            ((seconds - streamOffset) * 1000.0).toLong()
+    fun skipAction(label: String, seconds: Double) {
+        surface.skipAction(label) {
+            if (mediaDuration > 0 && seconds >= mediaDuration) {
+                player?.pause()
+                emit("player:ended", JSObject().apply { put("position", mediaDuration) })
+            } else seek(seconds, false)
         }
+    }
+
+    fun seek(seconds: Double, relative: Boolean) {
+        val current = controller ?: return
+        val target = (if (relative) current.currentPosition else 0L) + (seconds * 1000).toLong()
         current.seekTo(target.coerceAtLeast(0L))
         emitState()
     }
@@ -282,6 +299,9 @@ class PlayerEngine(
                 emit("player:error", JSObject().apply {
                     put("message", error.message ?: error.errorCodeName)
                     put("code", error.errorCode)
+                    put("position", positionSeconds())
+                    val http = error.cause as? androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException
+                    if (http != null) put("httpStatus", http.responseCode)
                 })
                 releasePlayer(notify = false)
                 surface.detach()
@@ -295,6 +315,7 @@ class PlayerEngine(
         handler.removeCallbacks(ticker)
         val current = player
         player = null
+        controller = null
         loaded = false
         if (current != null) {
             if (PlaybackHolder.session != null) {

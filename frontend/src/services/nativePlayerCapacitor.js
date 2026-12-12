@@ -32,6 +32,7 @@ const PLUGIN_EVENTS = [
   'player:ended',
   'player:stopped',
   'player:error',
+  'player:seek',
 ]
 
 export async function setAndroidGameMode(enabled) {
@@ -132,6 +133,10 @@ export function createCapacitorAdapter(runtime = null) {
 
     async setPaused(paused) {
       await call('setPaused', { paused })
+    },
+
+    async skipAction(label, seconds) {
+      return call('skipAction', { label, seconds })
     },
 
     async seek(seconds, relative = false) {

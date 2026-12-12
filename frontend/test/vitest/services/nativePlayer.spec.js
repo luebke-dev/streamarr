@@ -176,6 +176,22 @@ describe('useNativePlayback on the UI-negotiated path', () => {
     return { playback, scope }
   }
 
+  it('routes server seeks only for the current Android playback', async () => {
+    const plugin = fakePlugin()
+    window.Capacitor = { Plugins: { StreamarrPlayer: plugin } }
+    const onSeek = vi.fn()
+    const { playback, scope } = withPlayback({ onSeek })
+    await playback.subscribe()
+    await playback.open(stream)
+    plugin.emit('player:seek', { itemGuid: 'previous', seconds: 200 })
+    plugin.emit('player:seek', { itemGuid: 'abc', seconds: -1 })
+    plugin.emit('player:seek', { itemGuid: 'abc', seconds: 1800 })
+    plugin.emit('player:stopped', {})
+    plugin.emit('player:seek', { itemGuid: 'abc', seconds: 99 })
+    expect(onSeek).toHaveBeenCalledExactlyOnceWith(1800)
+    scope.stop()
+  })
+
   it('reduces the plugin summary into the started state', async () => {
     const plugin = fakePlugin({
       load: vi.fn().mockResolvedValue({

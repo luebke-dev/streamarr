@@ -93,6 +93,9 @@ export function reducePlayerEvent(state, eventName, payload) {
       // command, because the failure usually happens after `load()` already returned. It
       // still ends the playback: a player in an error state shows nothing.
       next.active = false
+      next.errorCode = payload?.code
+      next.httpStatus = payload?.httpStatus
+      next.position = payload?.position ?? state.position
       next.error = payload?.message ?? 'Wiedergabefehler'
       break
     default:
@@ -139,7 +142,7 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ onProgress } = {}) {
+export function useNativePlayback({ onProgress, onSeek } = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
@@ -157,6 +160,11 @@ export function useNativePlayback({ onProgress } = {}) {
   const REPORT_STEP_SECONDS = 10
 
   function apply({ name, payload }) {
+    if (name === 'player:seek') {
+      if (state.value.active && payload?.itemGuid === state.value.itemGuid &&
+          Number.isFinite(payload.seconds) && payload.seconds >= 0) onSeek?.(payload.seconds)
+      return
+    }
     state.value = reducePlayerEvent(state.value, name, payload)
     if (name === 'player:state' && typeof onProgress === 'function') {
       const { position, duration } = state.value

@@ -1628,6 +1628,7 @@ export default {
     downloadAndPlay: 'Herunterladen & spielen',
     gameDownloading: 'Das Spiel wird heruntergeladen — das kann einen Moment dauern.',
     tryAgain: 'Erneut versuchen',
+    sourceHttpError: 'Der Server konnte den Stream nicht liefern (HTTP {code}).',
     gameDebug: 'Diagnose',
     gameDebugTitle: 'Stream-Diagnose',
     gameResolution: 'Auflösung',
