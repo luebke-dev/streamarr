@@ -114,6 +114,7 @@ onBeforeUnmount(() => {
 <style scoped lang="scss">
 .touch-pad {
   position: absolute;
+  z-index: 2;
   inset: max(54px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
   pointer-events: none;

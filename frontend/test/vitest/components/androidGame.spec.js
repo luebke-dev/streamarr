@@ -32,7 +32,10 @@ it('enters Android game mode and lets Back reveal the toolbar before leaving', a
   })
   await flushPromises()
   expect(mode).toHaveBeenCalledWith(true)
-  expect(view.find('.touch-pad').exists()).toBe(true)
+  const container = view.get('.game-stream-wrapper.handheld .stream-container')
+  expect(container.get('.stream-video').element.nextElementSibling).toBe(
+    container.get('.touch-pad').element,
+  )
   const back = leave.mock.calls[0][0]
   expect(back()).toBe(false)
   await flushPromises()
