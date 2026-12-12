@@ -31,6 +31,10 @@ sudo bash streamarr/deployment/install.sh
 
 It installs Docker, generates the secrets, and starts the stack. Setting things up by hand is just as supported — Docker Compose, Kubernetes (Helm), and Podman quadlets all live in [`deployment/`](deployment/). The [quick start](https://streamarr.luebke.dev/getting-started/quick-start/) then walks you through the setup wizard, your first library, and indexers.
 
+### Desktop preview
+
+[Download Linux and Windows installers and SHA-256 checksums](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1). Linux packages include native game streaming. The Windows preview omits the native game pipeline. These builds are unsigned.
+
 ## What's inside
 
 - **Six kinds of media, one library.** Movies and shows, music, games, books, photos — the same search, the same users, the same lists.

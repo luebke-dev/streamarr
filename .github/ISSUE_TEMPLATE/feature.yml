@@ -1,0 +1,16 @@
+name: Suggest a feature
+description: Describe a workflow that Streamarr could improve.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Include the device or client you use and where you get stuck today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: How would you like it to work?
+    validations:
+      required: true

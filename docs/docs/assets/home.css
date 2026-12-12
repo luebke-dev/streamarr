@@ -57,3 +57,5 @@ footer span { margin-right: auto }
   .brand { font-size: 1.2rem }
   .brand img { width: 32px; height: 32px }
 }
+
+#install .download { margin: 2rem auto .5rem }

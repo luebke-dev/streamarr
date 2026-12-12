@@ -1,0 +1,42 @@
+name: Report a bug
+description: Help us reproduce an installation, playback or game streaming issue.
+body:
+  - type: markdown
+    attributes:
+      value: This report will be public. Remove passwords, tokens, private URLs and identifying data from logs and screenshots.
+  - type: dropdown
+    id: client
+    attributes:
+      label: Where did this happen?
+      options:
+        - Browser
+        - Desktop
+        - Android
+        - Server or installer
+        - Public demo
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Setup
+      description: Include Streamarr version, OS, browser or device model and installation method where relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: What did you do, what did you expect and what happened?
+    validations:
+      required: true
+  - type: textarea
+    id: stream
+    attributes:
+      label: Playback and input details
+      description: For streaming issues, include GPU, codec, resolution, FPS, network type and controller model. For input issues, describe the physical button and the action it triggered.
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Sanitized logs or screenshots
