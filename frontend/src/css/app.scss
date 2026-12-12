@@ -38,7 +38,7 @@ body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
 // Everything that paints an opaque background on the way down has to be included: Quasar wraps
 // the page in several containers, and missing one leaves a grey band wherever the picture
 // should be.
-body:has(.pip-target) {
+body:has(.pip-target:not(.desktop)) {
   &, #q-app, .q-layout, .q-page-container, .q-page, .game-stream-wrapper, .stream-container {
     background: transparent !important;
   }

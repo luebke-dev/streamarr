@@ -4,6 +4,11 @@ import android.Manifest
 import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Build
+import android.media.AudioManager
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
+import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.getcapacitor.JSArray
@@ -41,6 +46,30 @@ import com.getcapacitor.annotation.CapacitorPlugin
 @CapacitorPlugin(name = "StreamarrPlayer")
 class StreamarrPlayerPlugin : Plugin() {
 
+    private var asked = false
+    private val renewGameAccess: (String) -> Unit = { owner ->
+        notifyListeners("gameAccessExpired", JSObject().apply { put("owner", owner) })
+    }
+
+    override fun handleOnNewIntent(intent: android.content.Intent) {
+        super.handleOnNewIntent(intent)
+        GameSessions.consume(context, intent)?.let { notifyListeners("gameSession", it, true) }
+    }
+
+    @PluginMethod
+    fun watchGames(call: PluginCall) {
+        activity.runOnUiThread {
+            if (!asked && call.data.optString("owner").isNotEmpty()) {
+                asked = true
+                requestNotificationPermission()
+            }
+            GameSessions.consume(context, activity.intent)?.let { notifyListeners("gameSession", it, true) }
+            GameSessions.onUnauthorized = renewGameAccess
+            GameSessions.configure(context.applicationContext, call.data)
+            call.resolve()
+        }
+    }
+
     private var engine: PlayerEngine? = null
     private var pad: GamePad? = null
     @PluginMethod
@@ -52,16 +81,85 @@ class StreamarrPlayerPlugin : Plugin() {
         }
     }
 
+    @PluginMethod
+    fun gameBatteryAccess(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        target.runOnUiThread {
+            if (pad != null && Build.VERSION.SDK_INT >= 31 &&
+                target.checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(target, arrayOf(Manifest.permission.BLUETOOTH_CONNECT), 7250)
+            }
+            call.resolve()
+        }
+    }
+
     fun gameKey(event: android.view.KeyEvent) = pad?.key(event) == true
     fun gameMotion(event: android.view.MotionEvent) = pad?.motion(event) == true
 
+    override fun handleOnResume() {
+        super.handleOnResume()
+        pad?.resume()
+    }
+
     override fun handleOnPause() {
-        pad?.reset()
+        pad?.pause()
         super.handleOnPause()
+    }
+
+    private val audio by lazy { context.getSystemService(AudioManager::class.java) }
+    private var lastStep = -1
+    private var volumeObserver: ContentObserver? = null
+
+    private fun volumeState(): JSObject {
+        val stream = AudioManager.STREAM_MUSIC
+        val step = audio.getStreamVolume(stream)
+        val max = audio.getStreamMaxVolume(stream).coerceAtLeast(1)
+        return JSObject().apply {
+            put("step", step)
+            put("max", max)
+            put("fixed", audio.isVolumeFixed)
+        }
+    }
+
+    private fun observeVolume(enabled: Boolean) {
+        volumeObserver?.let { context.contentResolver.unregisterContentObserver(it) }
+        volumeObserver = null
+        lastStep = -1
+        if (!enabled) return
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                val state = volumeState()
+                val step = state.getInt("step")
+                if (step == lastStep) return
+                lastStep = step
+                notifyListeners("game:volume", state)
+            }
+        }
+        context.contentResolver.registerContentObserver(Settings.System.CONTENT_URI, true, observer)
+        volumeObserver = observer
+        observer.onChange(false)
+    }
+
+    @PluginMethod
+    fun mediaVolume(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        target.runOnUiThread {
+            val stream = AudioManager.STREAM_MUSIC
+            val step = call.getInt("step")
+            if (step != null && gameWindow != null && !audio.isVolumeFixed) {
+                try {
+                    audio.setStreamVolume(stream, step.coerceIn(0, audio.getStreamMaxVolume(stream)), 0)
+                } catch (_: SecurityException) {
+                    // Android may restrict changes while Do Not Disturb is active.
+                }
+            }
+            call.resolve(volumeState())
+        }
     }
 
     private var gameWindow: PlaybackWindow? = null
     private var gamePeer: GamePeer? = null
+    private val gameDisplay = GameDisplay()
 
     @PluginMethod
     fun gameRtc(call: PluginCall) {
@@ -71,7 +169,7 @@ class StreamarrPlayerPlugin : Plugin() {
             if (call.getString("action") == "open") {
                 if (gameWindow == null) return@runOnUiThread call.reject("Game mode inactive")
                 gamePeer?.close()
-                val next = GamePeer(id, bridge.webView) { notifyListeners("game:rtc", it) }
+                val next = GamePeer(id, bridge.webView, gameDisplay) { notifyListeners("game:rtc", it) }
                 gamePeer = next
                 try {
                     next.open(call)
@@ -85,8 +183,9 @@ class StreamarrPlayerPlugin : Plugin() {
             val current = gamePeer?.takeIf { it.id == id }
                 ?: return@runOnUiThread call.reject("Peer closed")
             when (call.getString("action")) {
+                "volume" -> current.volume(call)
                 "ice" -> current.candidate(call)
-                "stats" -> return@runOnUiThread current.stats(call)
+                "stats" -> return@runOnUiThread current.stats(call, pad?.batteries() ?: JSObject())
                 "send" -> if (!current.send(call.getString("message") ?: "")) {
                     return@runOnUiThread call.reject("Input unavailable")
                 }
@@ -106,8 +205,9 @@ class StreamarrPlayerPlugin : Plugin() {
         val target = activity ?: return call.reject("Keine aktive Oberfläche")
         val enabled = call.getBoolean("enabled") ?: return call.reject("enabled fehlt")
         target.runOnUiThread {
+            observeVolume(enabled)
             if (enabled) {
-                val current = gameWindow ?: PlaybackWindow(target).also { gameWindow = it }
+                val current = gameWindow ?: PlaybackWindow(target, bridge).also { gameWindow = it }
                 current.enter()
                 if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
             } else {
@@ -115,6 +215,7 @@ class StreamarrPlayerPlugin : Plugin() {
                 gamePeer = null
                 pad?.close()
                 pad = null
+                gameDisplay.release(bridge.webView)
                 gameWindow?.exit()
                 gameWindow = null
             }
@@ -382,10 +483,13 @@ class StreamarrPlayerPlugin : Plugin() {
         // audio hardware open.
         val previous = engine
         activity?.runOnUiThread {
+            if (GameSessions.onUnauthorized === renewGameAccess) GameSessions.onUnauthorized = null
+            observeVolume(false)
             gamePeer?.close()
             gamePeer = null
             pad?.close()
             pad = null
+            gameDisplay.release(bridge.webView)
             gameWindow?.exit()
             gameWindow = null
             previous?.release()

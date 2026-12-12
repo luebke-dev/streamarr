@@ -1,5 +1,5 @@
 //! Native fullscreen playback and focused input on the game thread.
-use super::game::GameOptions;
+use super::game::{GameOptions, PictureLayout};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Mod, Scancode as S},
@@ -10,6 +10,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 use streamarr_desktop_player::protocol::InputMessage as Input;
+use tauri::{Emitter, Manager};
 
 fn browser_key(scan: S) -> Option<String> {
     let n = scan as i32;
@@ -79,6 +80,12 @@ fn browser_key(scan: S) -> Option<String> {
 }
 
 pub struct Window {
+    pub app: Option<tauri::AppHandle>,
+    pub layout: PictureLayout,
+    pub picture_dirty: bool,
+    pub picture_visible: bool,
+    picture_drag: Option<(i32, i32)>,
+    picture_buttons: Option<(Vec<u8>, u32, u32)>,
     pub canvas: sdl2::render::WindowCanvas,
     events: sdl2::EventPump,
     mouse: sdl2::mouse::MouseUtil,
@@ -88,6 +95,9 @@ pub struct Window {
     options: GameOptions,
     overlay: Option<(Vec<u8>, u32, u32)>,
     released: bool,
+    menu_pad: Option<u32>,
+    menu_sample: Option<Instant>,
+    wait_release: bool,
     cursor: bool,
     clipped: bool,
     status_until: Option<Instant>,
@@ -97,6 +107,10 @@ pub struct Window {
 }
 
 impl Window {
+    pub fn picture_rect(&self) -> sdl2::rect::Rect {
+        picture_rect(self.canvas.logical_size(), self.layout)
+    }
+
     pub fn rumble(&mut self, player: usize, low: u16, high: u16, duration: u32) {
         if duration > 0
             && (!self.options.rumble
@@ -143,6 +157,12 @@ impl Window {
         };
         let canvas = builder.build().map_err(|e| e.to_string())?;
         Ok(Self {
+            app: None,
+            layout: PictureLayout::default(),
+            picture_dirty: false,
+            picture_visible: false,
+            picture_drag: None,
+            picture_buttons: None,
             canvas,
             events: sdl.event_pump()?,
             mouse: sdl.mouse(),
@@ -154,6 +174,9 @@ impl Window {
             capture: options.relative,
             fullscreen: options.fullscreen && std::env::var_os("STREAMARR_GAME_WINDOWED").is_none(),
             released: false,
+            menu_pad: None,
+            menu_sample: None,
+            wait_release: false,
             clipped: false,
             cursor: true,
             overlay: None,
@@ -190,7 +213,39 @@ impl Window {
         Ok(())
     }
 
+    fn show_panel(&mut self, app: &tauri::AppHandle) {
+        self.released = true;
+        self.apply_capture();
+        self.canvas.window_mut().minimize();
+        if let Some(main) = app.get_webview_window("main") {
+            let _ = main.unminimize();
+            let _ = main.show();
+            let _ = main.set_focus();
+        }
+    }
+
+    pub fn resume_game(&mut self) {
+        if self.menu_pad.take().is_none() {
+            return;
+        }
+        sdl2::hint::set(
+            "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS",
+            if self.options.background_pad {
+                "1"
+            } else {
+                "0"
+            },
+        );
+        self.wait_release = true;
+        self.canvas.window_mut().restore();
+        self.canvas.window_mut().raise();
+        self.released = false;
+        self.apply_capture();
+    }
+
     fn apply_capture(&mut self) {
+        self.picture_drag = None;
+        self.picture_dirty = true;
         self.mouse
             .set_relative_mouse_mode(self.capture && !self.released);
         self.mouse
@@ -232,6 +287,7 @@ impl Window {
                     win_event: WindowEvent::FocusLost,
                     ..
                 } => {
+                    self.picture_drag = None;
                     self.mouse.set_relative_mouse_mode(false);
                     self.release(&mut send);
                 }
@@ -239,6 +295,25 @@ impl Window {
                     win_event: WindowEvent::FocusGained,
                     ..
                 } => self.apply_capture(),
+                Event::ControllerButtonDown {
+                    which,
+                    button: Button::Guide,
+                    ..
+                } if self.menu_pad == Some(which)
+                    || (self.menu_pad.is_none() && self.canvas.window().has_input_focus()) =>
+                {
+                    if let Some(app) = self.app.clone() {
+                        if self.menu_pad.is_none() {
+                            self.release(&mut send);
+                            // The SDL window loses focus to our own Tauri panel.
+                            // Keep reading the pad, but suppress game input until resume.
+                            sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+                            self.menu_pad = Some(which);
+                            self.show_panel(&app);
+                        }
+                        let _ = app.emit("game:pad-menu", "guide");
+                    }
+                }
                 Event::KeyDown {
                     scancode: Some(sc),
                     keymod,
@@ -248,6 +323,16 @@ impl Window {
                     let chord = keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
                         && keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)
                         && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                    if chord {
+                        if let (Some(app), Some(action)) = (self.app.clone(), picture_action(sc)) {
+                            if action == "picker" {
+                                self.show_panel(&app);
+                            }
+                            let _ = app.emit("game:picture", action);
+                            self.release(&mut send);
+                            continue;
+                        }
+                    }
                     if chord
                         && matches!(
                             sc,
@@ -302,6 +387,15 @@ impl Window {
                     x, y, xrel, yrel, ..
                 } => {
                     if self.released {
+                        if let Some((dx, dy)) = self.picture_drag {
+                            let (w, h) = self.canvas.logical_size();
+                            let rect = self.picture_rect();
+                            self.layout.x =
+                                ((x - dx) as f64 / (w - rect.width()).max(1) as f64).clamp(0., 1.);
+                            self.layout.y =
+                                ((y - dy) as f64 / (h - rect.height()).max(1) as f64).clamp(0., 1.);
+                            self.picture_dirty = true;
+                        }
                         continue;
                     }
                     if self.capture {
@@ -322,10 +416,34 @@ impl Window {
                         }
                     }
                 }
-                Event::MouseButtonDown { mouse_btn, .. }
-                | Event::MouseButtonUp { mouse_btn, .. } => {
+                Event::MouseButtonDown {
+                    mouse_btn, x, y, ..
+                }
+                | Event::MouseButtonUp {
+                    mouse_btn, x, y, ..
+                } => {
                     let pressed = matches!(event, Event::MouseButtonDown { .. });
                     if self.released {
+                        if !pressed && self.picture_drag.take().is_some() {
+                            self.save_picture();
+                            continue;
+                        }
+                        if pressed && self.picture_visible {
+                            let rect = self.picture_rect();
+                            let bar = self.picture_bar();
+                            if bar.contains_point((x, y)) {
+                                let index =
+                                    (x - bar.x()) as usize * BUTTONS.len() / bar.width() as usize;
+                                if let Some(app) = &self.app {
+                                    let _ = app.emit("game:picture", BUTTONS[index].0);
+                                }
+                                continue;
+                            }
+                            if rect.contains_point((x, y)) {
+                                self.picture_drag = Some((x - rect.x(), y - rect.y()));
+                                continue;
+                            }
+                        }
                         if pressed {
                             self.released = false;
                             self.apply_capture();
@@ -359,6 +477,11 @@ impl Window {
                     }
                     send(Input::MouseButton { button, pressed });
                 }
+                Event::MouseWheel { y, .. } if self.released && self.picture_visible => {
+                    self.layout.size = (self.layout.size + f64::from(y) * 5.).clamp(50., 200.);
+                    self.picture_dirty = true;
+                    self.save_picture();
+                }
                 Event::MouseWheel { x, y, .. } if !self.released => send(Input::Wheel {
                     dx: (x * 120).into(),
                     dy: (y * if self.options.reverse_scroll {
@@ -371,7 +494,48 @@ impl Window {
                 _ => {}
             }
         }
+        if let Some(id) = self.menu_pad {
+            if self
+                .menu_sample
+                .map_or(true, |t| t.elapsed() >= Duration::from_millis(32))
+            {
+                self.menu_sample = Some(Instant::now());
+                let pad = self
+                    .pads
+                    .iter()
+                    .filter_map(|slot| slot.pad.as_ref())
+                    .find(|pad| pad.instance_id() == id && pad.attached());
+                if let Some(app) = &self.app {
+                    if let Some(pad) = pad {
+                        let mut buttons = [false; 16];
+                        for (index, key) in MENU_KEYS {
+                            buttons[index] = pad.button(key);
+                        }
+                        let sticks = MENU_AXES.map(|axis| f64::from(pad.axis(axis)) / 32768.0);
+                        let _ =
+                            app.emit("game:pad-menu", json!({"buttons":buttons,"sticks":sticks}));
+                    } else {
+                        let _ = app.emit("game:pad-menu", "disconnected");
+                        self.resume_game();
+                    }
+                }
+            }
+        }
+        if self.wait_release {
+            self.wait_release = self
+                .pads
+                .iter()
+                .filter_map(|slot| slot.pad.as_ref())
+                .any(|pad| {
+                    MENU_KEYS.iter().any(|(_, key)| pad.button(*key))
+                        || MENU_AXES
+                            .iter()
+                            .any(|axis| pad.axis(*axis).unsigned_abs() > 11500)
+                });
+        }
         let active = self.visible
+            && !self.wait_release
+            && self.menu_pad.is_none()
             && !self.released
             && (self.options.background_pad || self.canvas.window().has_input_focus());
         let mut assigned: HashSet<_> = self
@@ -430,7 +594,46 @@ impl Window {
             };
         }
     }
+    fn save_picture(&self) {
+        if let Some(app) = &self.app {
+            let _ = app.emit("game:picture", self.layout);
+        }
+    }
+
+    fn picture_bar(&self) -> sdl2::rect::Rect {
+        let (w, h) = self.canvas.logical_size();
+        let picture = self.picture_rect();
+        let height = (h / 15).clamp(32, 96).min(w / 9);
+        let width = height * BUTTONS.len() as u32;
+        let x = (picture.center().x - width as i32 / 2).clamp(0, (w - width) as i32);
+        let y = if picture.bottom() + height as i32 + 8 <= h as i32 {
+            picture.bottom() + 8
+        } else {
+            (picture.y() - height as i32 - 8).max(0)
+        };
+        sdl2::rect::Rect::new(x, y, width, height)
+    }
+
     pub fn draw_overlay(&mut self) {
+        if self.released && self.picture_visible {
+            if self.picture_buttons.is_none() {
+                self.picture_buttons = render_buttons();
+            }
+            if let Some((bytes, w, h)) = self.picture_buttons.as_ref() {
+                let creator = self.canvas.texture_creator();
+                let rect = self.picture_bar();
+                if let Ok(mut tex) = creator.create_texture_streaming(
+                    sdl2::pixels::PixelFormatEnum::ARGB8888,
+                    *w,
+                    *h,
+                ) {
+                    tex.set_blend_mode(sdl2::render::BlendMode::Blend);
+                    if tex.update(None, bytes, 4 * (*w as usize)).is_ok() {
+                        let _ = self.canvas.copy(&tex, None, rect);
+                    }
+                };
+            }
+        }
         let Some((bytes, w, h)) = self.overlay.as_ref() else {
             return;
         };
@@ -450,6 +653,17 @@ impl Window {
 // SDL owns the focused game window and receives hotplug events even while the
 // separate webview is backgrounded. Keep a single player state across reconnects.
 use sdl2::controller::{Axis, Button, GameController};
+const MENU_AXES: [Axis; 4] = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY];
+const MENU_KEYS: [(usize, Button); 8] = [
+    (0, Button::A),
+    (1, Button::B),
+    (4, Button::LeftShoulder),
+    (5, Button::RightShoulder),
+    (12, Button::DPadUp),
+    (13, Button::DPadDown),
+    (14, Button::DPadLeft),
+    (15, Button::DPadRight),
+];
 
 struct SessionPad {
     api: Option<sdl2::GameControllerSubsystem>,
@@ -726,5 +940,148 @@ mod tests {
         assert!(released.contains(&json!({"type":"gamepadtrigger","index":1,"value":0})));
         assert!(released.contains(&json!({"type":"gamepadaxis","stick":1,"axis":0,"value":0.0})));
         assert!(poll(&mut session).is_empty());
+    }
+}
+
+const BUTTONS: [(&str, &str); 9] = [
+    ("previous", "|◀"),
+    ("rewind", "−10"),
+    ("pause", "▶Ⅱ"),
+    ("forward", "+10"),
+    ("next", "▶|"),
+    ("skip", "↷"),
+    ("mute", "♪"),
+    ("size", "↗"),
+    ("close", "×"),
+];
+
+#[cfg(target_os = "linux")]
+fn render_buttons() -> Option<(Vec<u8>, u32, u32)> {
+    use gtk::cairo::{Context, Format, ImageSurface};
+    let width = 64 * BUTTONS.len() as i32;
+    let mut surface = ImageSurface::create(Format::ARgb32, width, 64).ok()?;
+    let ctx = Context::new(&surface).ok()?;
+    ctx.set_source_rgba(0.05, 0.10, 0.17, 0.95);
+    let pi = std::f64::consts::PI;
+    ctx.arc(32., 32., 31., pi / 2., 1.5 * pi);
+    ctx.arc(width as f64 - 32., 32., 31., -pi / 2., pi / 2.);
+    ctx.close_path();
+    ctx.fill_preserve().ok()?;
+    ctx.set_source_rgba(1., 1., 1., 0.35);
+    ctx.stroke().ok()?;
+    ctx.set_font_size(23.);
+    for (i, (action, label)) in BUTTONS.iter().enumerate() {
+        let x = i as f64 * 64. + 32.;
+        if *action == "pause" {
+            ctx.set_source_rgb(0.08, 0.41, 0.75);
+            ctx.arc(x, 32., 27., 0., 2. * pi);
+            ctx.fill().ok()?;
+        }
+        ctx.set_source_rgb(1., 1., 1.);
+        let ext = ctx.text_extents(label).ok()?;
+        ctx.move_to(
+            x - ext.width() / 2. - ext.x_bearing(),
+            32. - ext.height() / 2. - ext.y_bearing(),
+        );
+        ctx.show_text(label).ok()?;
+    }
+    drop(ctx);
+    let pixels = surface.data().ok()?.to_vec();
+    Some((pixels, width as u32, 64))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn render_buttons() -> Option<(Vec<u8>, u32, u32)> {
+    None
+}
+
+fn picture_action(scan: S) -> Option<&'static str> {
+    Some(match scan {
+        S::P => "picker",
+        S::Space => "pause",
+        S::Left => "rewind",
+        S::Right => "forward",
+        S::PageDown => "next",
+        S::PageUp => "previous",
+        S::I => "skip",
+        S::U => "mute",
+        S::V => "size",
+        S::Backspace => "close",
+        _ => return None,
+    })
+}
+
+fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
+    let width = (w as f64 * 0.25 * layout.size.clamp(50., 200.) / 100.).min(h as f64 * 16. / 9.);
+    let height = width * 9. / 16.;
+    sdl2::rect::Rect::new(
+        ((w as f64 - width) * layout.x.clamp(0., 1.)).round() as i32,
+        ((h as f64 - height) * layout.y.clamp(0., 1.)).round() as i32,
+        width.round() as u32,
+        height.round() as u32,
+    )
+}
+
+#[cfg(test)]
+mod picture_tests {
+    use super::*;
+    #[test]
+    fn picture_fits_ultrawide_and_portrait() {
+        for (w, h) in [(5120, 1440), (900, 1600), (320, 180)] {
+            let rect = picture_rect(
+                (w, h),
+                PictureLayout {
+                    x: 2.,
+                    y: 1.,
+                    size: 200.,
+                },
+            );
+            assert_eq!(rect.right(), w as i32);
+            assert_eq!(rect.bottom(), h as i32);
+            assert!((rect.width() as f64 / rect.height() as f64 - 16. / 9.).abs() < 0.02);
+        }
+    }
+
+    #[cfg(feature = "libmpv")]
+    #[test]
+    fn picture_decodes_above_game_in_sdl() {
+        use sdl2::pixels::PixelFormatEnum;
+        use streamarr_desktop_player::libmpv::{InProcessPlayer, Libmpv, MpvRenderContext};
+        let mpv = std::sync::Arc::new(Libmpv::create().unwrap());
+        let player = InProcessPlayer::prepare(mpv.clone(), &Default::default()).unwrap();
+        let renderer = MpvRenderContext::software(&mpv).unwrap();
+        player
+            .load("av://lavfi:color=c=red:size=320x180:rate=10")
+            .unwrap();
+        let (w, h) = super::super::game::PICTURE_SIZE;
+        let deadline = Instant::now() + Duration::from_secs(8);
+        let frame = loop {
+            assert!(Instant::now() < deadline, "no red frame");
+            if renderer.needs_update() {
+                let frame = renderer.render_bgr0(w, h).unwrap();
+                if frame[(w * h * 2 + 2 * w + 2) as usize] > 160 {
+                    break frame;
+                }
+            }
+            player.next_event(Duration::from_millis(8));
+        };
+        let mut canvas = sdl2::surface::Surface::new(800, 450, PixelFormatEnum::RGB888)
+            .unwrap()
+            .into_canvas()
+            .unwrap();
+        canvas.set_draw_color(sdl2::pixels::Color::BLUE);
+        canvas.clear();
+        let creator = canvas.texture_creator();
+        let mut texture = creator
+            .create_texture_streaming(PixelFormatEnum::RGB888, w, h)
+            .unwrap();
+        texture.update(None, &frame, w as usize * 4).unwrap();
+        let rect = picture_rect((800, 450), PictureLayout::default());
+        canvas.copy(&texture, None, rect).unwrap();
+        let pixels = canvas.read_pixels(None, PixelFormatEnum::RGB24).unwrap();
+        assert_eq!(&pixels[..3], &[0, 0, 255]);
+        let center = (rect.center().y * 800 + rect.center().x) as usize * 3;
+        assert!(pixels[center] > 160 && pixels[center + 2] < 60);
+        player.stop().unwrap();
     }
 }

@@ -108,8 +108,7 @@ export function getTmdbStillUrl(stillPath, size = 'w300') {
  * the browser receives a pre-rendered overlay on cache hit, transparently
  * falling back to the original poster URL on miss.
  */
-export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w780' } = {}) {
-  const fallback = '/icons/favicon-128x128.png'
+export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w780', fallback = '/icons/favicon-128x128.png' } = {}) {
   if (!mediaItem) return fallback
 
   // Overlay-aware route for local items. Episodes/books/games/music

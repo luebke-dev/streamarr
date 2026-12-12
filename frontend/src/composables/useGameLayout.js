@@ -1,4 +1,115 @@
 import { computed, ref, watch } from 'vue'
+import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
+
+const controlKeys = [
+  'touchMode',
+  'touchLayout',
+  'lockLeft',
+  'lockRight',
+  'lockRadius',
+  'touchScale',
+  'touchOpacity',
+  'touchInset',
+  'mouseSpeed',
+]
+
+// Only controller settings belong to a profile. Encoder settings and audio stay device-wide.
+function snapshot(settings) {
+  return Object.fromEntries(controlKeys.map((key) => [key, settings[key]]))
+}
+
+export function useGameControlProfile(gameId, auth) {
+  const settings = readPreferences()
+  const profile = settings.touchProfiles?.[gameId]
+  const standard = ref(snapshot(settings))
+  const custom = ref(profile?.controls ? snapshot({ ...settings, ...profile.controls }) : null)
+  const personal = ref(Boolean(gameId && custom.value && profile.active))
+  const controls = computed(() => (personal.value ? custom.value : standard.value))
+
+  let cloud,
+    saving,
+    changed = false,
+    applying = false
+  let pending = false
+  async function upload() {
+    if (!cloud || !changed || saving) return
+    const profiles = { ...cloud, default: snapshot(standard.value) }
+    if (gameId && custom.value)
+      profiles[gameId] = { active: personal.value, controls: snapshot(custom.value) }
+    changed = false
+    saving = true
+    try {
+      await auth.updateGamingPreferences({ controller_profiles: profiles })
+      cloud = profiles
+    } catch {
+      pending = true
+    } finally {
+      saving = false
+      if (changed) void upload()
+    }
+  }
+  if (auth?.user?.guid && gameId) {
+    auth
+      .fetchGamingPreferences()
+      .then((data) => {
+        cloud = data.controller_profiles || {}
+        if (changed) return upload()
+        applying = true
+        try {
+          if (cloud.default) standard.value = snapshot({ ...settings, ...cloud.default })
+          const synced = cloud[gameId]
+          if (synced?.controls) {
+            custom.value = snapshot({ ...standard.value, ...synced.controls })
+            personal.value = Boolean(synced.active)
+          }
+        } finally {
+          applying = false
+        }
+        if (!cloud.default || (profile && !cloud[gameId])) {
+          changed = true
+          void upload()
+        }
+      })
+      .catch(() => {
+        pending = true
+      })
+  }
+  let timer
+  function flush() {
+    clearTimeout(timer)
+    if (pending) changed = true
+    void upload()
+  }
+  function selectProfile(enabled) {
+    if (!gameId || enabled === personal.value) return
+    // Read a fresh copy so nested positions never share references with the standard.
+    if (!custom.value) custom.value = snapshot(readPreferences())
+    personal.value = enabled
+  }
+
+  watch(
+    [personal, controls],
+    ([active, value]) => {
+      const latest = readPreferences()
+      if (!active) Object.assign(latest, value)
+      if (gameId && custom.value) {
+        latest.touchProfiles = {
+          ...latest.touchProfiles,
+          [gameId]: { active, controls: custom.value },
+        }
+      }
+      writePreferences(latest)
+      if (auth && !applying) {
+        changed = true
+        clearTimeout(timer)
+        timer = setTimeout(flush, 800)
+      }
+    },
+    { deep: true, flush: 'sync' },
+  )
+
+  return { controls, personal, selectProfile, flush }
+}
 
 // Fractions of the available travel keep even large controls inside their own
 // container when the device rotates or the user changes the pad scale.
@@ -34,7 +145,6 @@ export function useGameLayout(controls) {
   const draft = ref(null)
   const editing = computed(() => !!draft.value)
   const positions = computed(() => draft.value ?? controls.value.touchLayout ?? {})
-  const page = ref('pad')
   const selected = ref('')
   let selectedNode = null
   let anchor = null
@@ -59,10 +169,8 @@ export function useGameLayout(controls) {
     anchor = point
     drag = null
   }
-  watch(page, () => select(null), { flush: 'sync' })
 
   function editLayout() {
-    page.value = 'pad'
     draft.value = { ...positions.value }
   }
   function finishLayout(save) {
@@ -95,7 +203,6 @@ export function useGameLayout(controls) {
   return {
     editing,
     positions,
-    page,
     selected,
     size,
     editLayout,

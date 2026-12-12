@@ -1,7 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => mockWindow.desktop }))
+vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
 
 

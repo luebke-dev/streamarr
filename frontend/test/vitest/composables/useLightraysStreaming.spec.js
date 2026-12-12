@@ -129,6 +129,23 @@ describe('useLightraysStreaming gamepad', () => {
     expect(stream.controllerConnected.value).toBe(true)
   })
 
+  it('captures browser Guide and routes the right stick to the controller menu', () => {
+    const onPadMenu = vi.fn()
+    const { stream, wrapper } = mountStreaming({ onPadMenu })
+    stream.streaming.value = true
+    stream.bindInput(makeVideo(), null)
+    const tick = globalThis.requestAnimationFrame.mock.calls[0][0]
+    navigator.getGamepads.mockReturnValue([makePad({ buttons: { 16: true } })])
+    tick()
+    tick()
+    expect(onPadMenu.mock.calls).toEqual([['guide']])
+    stream.capturePad(true)
+    navigator.getGamepads.mockReturnValue([makePad({ axes: [0, 0, 1, 0] })])
+    tick()
+    expect(onPadMenu).toHaveBeenLastCalledWith('right')
+    wrapper.unmount()
+  })
+
   it('unbind stops the poll loop', () => {
     const { stream } = mountStreaming()
     stream.bindInput(makeVideo(), null)
@@ -362,6 +379,7 @@ describe('useLightraysStreaming gamepad', () => {
 
 describe('Android Lightrays integration', () => {
   let socket, plugin, wrapper, stream, listeners, sent, id
+  const onPadMenu = vi.fn()
   function message(data) {
     socket.onmessage({ data: JSON.stringify(data) })
   }
@@ -401,13 +419,36 @@ describe('Android Lightrays integration', () => {
         }
       },
     )
-    ;({ stream, wrapper } = mountStreaming({ android: true }))
+    ;({ stream, wrapper } = mountStreaming({
+      android: true,
+      onPadMenu,
+      quality: { value: { fps: 60, bitrate: 20, adaptive: true } },
+    }))
     stream.bindInput(makeVideo(), null)
     stream.connectWebSocket('test', '', '', 'wss://streamarr.test/input')
   })
   afterEach(() => {
     wrapper.unmount()
     vi.unstubAllGlobals()
+  })
+  it('keeps the transport open until the host acknowledges keep_active', async () => {
+    expect(stream.keepGameActive()).toBe(true)
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'keep_active' }))
+    expect(socket.close).not.toHaveBeenCalled()
+    message({ type: 'detached' })
+    await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce())
+    expect(stream.keepGameActive()).toBe(false)
+  })
+
+  it('applies game volume at native negotiation and while playing', async () => {
+    stream.setGameVolume(0.35)
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    expect(plugin.gameRtc).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'open', volume: 0.35 }),
+    )
+    stream.setGameVolume(0)
+    expect(plugin.gameRtc).toHaveBeenCalledWith({ id, action: 'volume', volume: 0 })
   })
   it('queues early ICE and shows the native surface only on the first frame', async () => {
     message({ type: 'ice', candidate: 'remote', sdpMLineIndex: 0 })
@@ -459,6 +500,123 @@ describe('Android Lightrays integration', () => {
     expect(sent).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 0 })
     expect(stream.controllerConnected.value).toBe(false)
   })
+  it('releases the game during media controls and consumes held menu buttons until release', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'channel', open: true })
+    listeners['game:rtc']({ id, type: 'frame' })
+    const send = (...keys) =>
+      listeners['game:pad']({
+        name: 'Xbox',
+        buttons: Array.from({ length: 16 }, (_, i) => keys.includes(i)),
+        sticks: [0, 0, 0, 0],
+        triggers: [0, 0],
+      })
+    send()
+    sent.length = 0
+    send(8)
+    send(8, 9)
+    expect(onPadMenu).toHaveBeenCalledWith('guide')
+    expect(sent.some((m) => m.pressed)).toBe(false)
+    onPadMenu.mockClear()
+    send()
+    send(8)
+    send()
+    expect(sent).toContainEqual({ type: 'gamepadbutton', index: 8, pressed: true })
+    expect(sent).toContainEqual({ type: 'gamepadbutton', index: 8, pressed: false })
+    send(5)
+    listeners['game:pad']({ guide: true })
+    expect(onPadMenu).toHaveBeenCalledWith('guide')
+    stream.capturePad(true)
+    expect(sent).toContainEqual({ type: 'gamepadbutton', index: 5, pressed: false })
+    sent.length = 0
+    send()
+    send(0)
+    send(0)
+    expect(onPadMenu.mock.calls).toEqual([['guide'], ['activate']])
+    stream.capturePad(false)
+    send(0)
+    expect(sent).toHaveLength(0)
+    send()
+    expect(sent.some((m) => m.pressed)).toBe(false)
+    send(0)
+    expect(sent).toContainEqual({ type: 'gamepadbutton', index: 0, pressed: true })
+  })
+
+  it('uses the D-pad and either stick with hold repeat only inside the menu', () => {
+    vi.useFakeTimers()
+    try {
+      onPadMenu.mockClear()
+      stream.capturePad(true)
+      const move = (sticks, key) =>
+        listeners['game:pad']({
+          name: 'Xbox',
+          buttons: Array.from({ length: 16 }, (_, i) => i === key),
+          sticks,
+          triggers: [0, 0],
+        })
+      move([0.2, 0, 0, 0])
+      expect(onPadMenu).not.toHaveBeenCalled()
+      move([0, -1, 0, 0])
+      move([0, 0, 0.9, 0.2])
+      move([0, 0, 0, 0], 13)
+      vi.advanceTimersByTime(430)
+      expect(onPadMenu.mock.calls.flat()).toEqual(['up', 'right', 'down', 'down'])
+      stream.capturePad(false)
+      vi.advanceTimersByTime(1000)
+      expect(onPadMenu).toHaveBeenCalledTimes(4)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('lowers bitrate on consecutive loss samples, recovers slowly and reconnects on stalled frames', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    let received = 100,
+      lost = 0,
+      frame = 10
+    plugin.gameRtc.mockImplementation(async ({ action }) => {
+      if (action === 'stats')
+        return {
+          battery: 73,
+          rows: [
+            {
+              type: 'inbound-rtp',
+              kind: 'video',
+              id: 'rx',
+              packetsReceived: received,
+              packetsLost: lost,
+              framesDecoded: frame,
+            },
+          ],
+        }
+    })
+    vi.useFakeTimers()
+    try {
+      listeners['game:rtc']({ id, type: 'frame' })
+      async function sample(missing, stalled = false) {
+        received += 100
+        lost += missing
+        if (!stalled) frame += 60
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      await sample(0)
+      await sample(5)
+      expect(stream.stats.value.target).toBe(20)
+      await sample(5)
+      expect(stream.stats.value.target).toBe(15)
+      expect(stream.stats.value.battery).toBe(73)
+      for (let i = 0; i < 12; i++) await sample(0)
+      expect(stream.stats.value.target).toBe(16)
+      for (let i = 0; i < 9; i++) await sample(0, true)
+      expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'keyframe' }))
+      expect(stream.status.value).toBe('reconnecting')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   function mockWebView() {
     vi.stubGlobal('RTCSessionDescription', class {})
     vi.stubGlobal(
@@ -471,6 +629,35 @@ describe('Android Lightrays integration', () => {
       },
     )
   }
+  it('keeps the native image through retry exhaustion and waits for a new frame', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+    try {
+      message({ type: 'offer', sdp: 'offer' })
+      await vi.advanceTimersByTimeAsync(1)
+      listeners['game:rtc']({ id, type: 'frame' })
+      socket.onclose()
+      expect(stream.status.value).toBe('reconnecting')
+      expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+      await vi.advanceTimersByTimeAsync(3000)
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(6000)
+      socket.onclose()
+      expect(stream.status.value).toBe('interrupted')
+      expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+      stream.retryConnection()
+      message({ type: 'offer', sdp: 'offer' })
+      await vi.advanceTimersByTimeAsync(1)
+      expect(stream.streaming.value).toBe(false)
+      listeners['game:rtc']({ id, type: 'frame' })
+      expect(stream.status.value).toBe('streaming')
+      await stream.stopStream()
+      expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
+  })
   it('uses the WebView for a retry if the first native frame times out', async () => {
     mockWebView()
     vi.useFakeTimers()
@@ -494,4 +681,25 @@ describe('Android Lightrays integration', () => {
     await vi.waitFor(() => expect(socket.send).toHaveBeenCalledTimes(1))
     expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({ type: 'answer', sdp: 'web-answer' })
   })
+})
+
+it('uses the same loss thresholds for native desktop and recovers within the ceiling', () => {
+  const nativeQuality = vi.fn()
+  const quality = { value: { fps: 60, bitrate: 20, adaptive: true } }
+  const { stream, wrapper } = mountStreaming({ quality, nativeQuality })
+  const sample = (n, lost) =>
+    stream.sampleNativeStats({ packets_received: n * 100, packets_lost: lost })
+  sample(0, 0)
+  sample(1, 4)
+  expect(nativeQuality).not.toHaveBeenCalled()
+  sample(2, 8)
+  expect(nativeQuality).toHaveBeenCalledWith({ bitrate: 15000, fps: 60 })
+  for (let n = 3; n <= 14; n++) sample(n, 8)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 16000, fps: 60 })
+  quality.value.adaptive = false
+  stream.applyQuality()
+  sample(15, 18)
+  sample(16, 28)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 20000, fps: 60 })
+  wrapper.unmount()
 })

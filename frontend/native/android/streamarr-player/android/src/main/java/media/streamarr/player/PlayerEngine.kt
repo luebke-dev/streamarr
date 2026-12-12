@@ -16,6 +16,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.TeeAudioProcessor
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import com.getcapacitor.JSArray
@@ -47,6 +50,7 @@ class PlayerEngine(
     private val surface: PlayerSurface,
     private val emit: (name: String, payload: JSObject) -> Unit,
 ) {
+    private val dialogue = DialogueMeter()
     private var player: ExoPlayer? = null
     private var controller: Player? = null
     private var loaded = false
@@ -87,7 +91,8 @@ class PlayerEngine(
             // target request loses the headers.
             .setAllowCrossProtocolRedirects(true)
 
-        val created = playerOrCreate()
+        dialogue.enabled = false
+        val created = playerOrCreate(request.gameOverlay)
 
         // `PlayerView.player` wires the video surface *and* the controller. Assigning the
         // player to the view rather than the other way round is what Media3 expects; a
@@ -158,6 +163,7 @@ class PlayerEngine(
         streamOffset = request.streamOffset
         mediaDuration = request.mediaDuration
         created.setMediaSource(source, request.localStartMs)
+        if (request.gameOverlay) created.volume = request.videoVolume
         created.prepare()
         created.playWhenReady = !request.startPaused
         player = created
@@ -175,7 +181,9 @@ class PlayerEngine(
     fun state(): JSObject = statePayload()
 
     fun configure(options: JSObject) {
-        if (options.optString("itemGuid") == player?.currentMediaItem?.mediaId) surface.configure(options)
+        if (options.optString("itemGuid") != player?.currentMediaItem?.mediaId) return
+        if (options.has("duckGame")) dialogue.enabled = options.optBoolean("duckGame")
+        surface.configure(options)
     }
 
     fun showPartyDialog(open: Boolean) = surface.showPartyDialog(open)
@@ -359,8 +367,16 @@ class PlayerEngine(
      * alive with the display off — without it the CPU dozes within seconds and the film
      * stalls while the notification claims it is playing.
      */
-    private fun playerOrCreate(): ExoPlayer =
-        PlaybackHolder.player ?: ExoPlayer.Builder(context)
+    private fun playerOrCreate(overlay: Boolean): ExoPlayer =
+        PlaybackHolder.player ?: ExoPlayer.Builder(context, if (!overlay) DefaultRenderersFactory(context)
+        else object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enableAudioTrackPlaybackParams: Boolean) =
+                DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(TeeAudioProcessor(dialogue)))
+                    .build()
+        })
             .setSeekBackIncrementMs(10_000)
             .setSeekForwardIncrementMs(10_000)
             .setAudioAttributes(
@@ -388,6 +404,7 @@ class PlayerEngine(
             // "Paused" is answered from the player's own state: a buffering player is not
             // playing, but calling it paused would make the interface show a pause button
             // the user did not press.
+            put("dialogue", current?.isPlaying == true && (dialogue.active() || current.currentCues.cues.any { !it.text.isNullOrBlank() }))
             put("paused", current != null && !current.isPlaying && current.playbackState != Player.STATE_BUFFERING)
             put("ended", current?.playbackState == Player.STATE_ENDED)
             put("loaded", loaded)

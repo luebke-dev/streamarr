@@ -98,6 +98,22 @@ describe('useCouchMode', () => {
     vi.useRealTimers()
   })
 
+  it.each([[412, 915, false], [915, 412, false], [1024, 768, true]])(
+    'selects touch navigation for %dx%d screens',
+    async (width, height, supported) => {
+      desktop = false
+      vi.stubGlobal('screen', { width, height })
+      vi.stubGlobal('navigator', { maxTouchPoints: 5, getGamepads: () => [] })
+      try {
+        const { useCouchMode } = await freshModule()
+        const { api } = await mountComposable(useCouchMode)
+        expect(api.isSupported.value).toBe(supported)
+      } finally {
+        vi.unstubAllGlobals()
+      }
+    },
+  )
+
   it('supports browser navigation without importing the Tauri bridge', async () => {
     desktop = false
     const { useCouchMode } = await freshModule()

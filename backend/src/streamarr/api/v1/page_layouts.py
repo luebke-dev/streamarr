@@ -678,6 +678,10 @@ async def _client_section_will_be_empty(
     """
     section_type = _section_type_value(section)
     if section_type == SectionType.CONTINUE_WATCHING.value:
+        # Live game cards can appear without viewing history, even while a
+        # cached home layout is open. The client hides this row when empty.
+        if not media_type or media_type.upper() == "GAMES":
+            return False
         from streamarr.models.viewing_history import ViewingHistory
         from streamarr.models.media import MediaItem
 

@@ -29,6 +29,7 @@ pub struct AppState {
 pub struct Session {
     pub stream: StreamSession,
     pub title: String,
+    pub media_id: Option<String>,
     pub owner_sub: String,
     /// Per-app stable identifier used for conflict detection and state dir
     /// naming. When two sessions share the same `app_id`, the older one is
@@ -42,8 +43,65 @@ pub struct Session {
     /// Receives `Some(exit_code)` when the container exits.
     pub container_dead_rx: tokio::sync::watch::Receiver<Option<i64>>,
     pub last_activity_at: Mutex<Instant>,
-    pub connected: Mutex<bool>,
+    pub peers: Mutex<Peers>,
+    pub preview: Mutex<Option<(Instant, Option<String>)>>,
+    pub compositor_error: tokio::sync::watch::Receiver<bool>,
     pub had_first_connect: AtomicBool,
+}
+
+#[derive(Default)]
+pub struct Peers {
+    generation: u64,
+    pub shared: bool,
+    closed: bool,
+    clients: HashMap<u64, tokio::sync::watch::Sender<bool>>,
+}
+
+impl Peers {
+    pub fn len(&self) -> usize {
+        self.clients.len()
+    }
+
+    pub fn enter(&mut self, shared: bool) -> Option<(u64, tokio::sync::watch::Receiver<bool>)> {
+        if self.closed || self.len() >= 2 || (!shared && self.len() > 0) {
+            return None;
+        }
+        self.shared |= shared;
+        self.generation += 1;
+        let (tx, rx) = tokio::sync::watch::channel(false);
+        self.clients.insert(self.generation, tx);
+        Some((self.generation, rx))
+    }
+
+    pub fn takeover(&self, id: u64) {
+        if self.clients.contains_key(&id) {
+            for (&other, tx) in &self.clients {
+                if other != id {
+                    let _ = tx.send(true);
+                }
+            }
+        }
+    }
+
+    pub fn leave(&mut self, id: u64) -> Option<u64> {
+        self.clients.remove(&id);
+        (self.len() == 0 && !self.closed).then_some(self.generation)
+    }
+
+    pub fn expire(&mut self, generation: u64) -> bool {
+        if self.generation != generation || self.len() != 0 || self.closed {
+            return false;
+        }
+        self.close();
+        true
+    }
+
+    pub fn close(&mut self) {
+        self.closed = true;
+        for tx in self.clients.values() {
+            let _ = tx.send(true);
+        }
+    }
 }
 
 /// Tear down every active session. Used during graceful shutdown so we
@@ -67,6 +125,7 @@ pub async fn stop_session(state: &AppState, session_id: &str) {
 }
 
 async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&dyn Runtime>) {
+    session.peers.lock().await.close();
     // R-M5: StreamSession::stop blocks (pipeline NULL + thread join, up to
     // ~3 s) — run it on a blocking worker so it never stalls a Tokio worker.
     {
@@ -94,4 +153,28 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
     );
     metrics::SESSIONS_ACTIVE.dec();
     metrics::SESSIONS_STOPPED_TOTAL.inc();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn takeover_is_deferred_and_old_grace_cannot_stop_a_new_client() {
+        let mut peers = Peers::default();
+        let (pc, old) = peers.enter(false).unwrap();
+        assert!(peers.enter(false).is_none());
+        let (phone, new) = peers.enter(true).unwrap();
+        assert!(!*old.borrow());
+        assert!(peers.enter(true).is_none());
+        peers.takeover(phone);
+        assert!(*old.borrow() && !*new.borrow());
+        assert_eq!(peers.leave(pc), None);
+        let grace = peers.leave(phone).unwrap();
+        let (next, _) = peers.enter(false).unwrap();
+        assert!(!peers.expire(grace));
+        let current = peers.leave(next).unwrap();
+        assert!(!peers.expire(grace));
+        assert!(peers.expire(current));
+        assert!(peers.enter(true).is_none());
+    }
 }

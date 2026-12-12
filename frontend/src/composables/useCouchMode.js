@@ -263,6 +263,14 @@ function startPolling() {
 async function mount() {
   if (++count > 1) return
   const token = ++generation
+  // The shorter screen edge stays stable when a phone rotates. Keep TV
+  // navigation available to remotes and large touch displays.
+  if (
+    !isDesktopApp() &&
+    navigator.maxTouchPoints > 0 &&
+    Math.min(window.screen.width, window.screen.height) < 600
+  )
+    return
   if (isDesktopApp()) {
     try {
       const core = await import('@tauri-apps/api/core')

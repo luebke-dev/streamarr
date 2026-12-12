@@ -571,6 +571,10 @@ mod render_ctx {
                 },
             ];
 
+            Self::with_params(mpv, &mut params)
+        }
+
+        fn with_params(mpv: &Libmpv, params: &mut [MpvRenderParam]) -> Result<Self, LibmpvError> {
             let mut handle: *mut c_void = std::ptr::null_mut();
             let code = unsafe {
                 mpv_render_context_create(&mut handle, mpv.as_raw(), params.as_mut_ptr())
@@ -624,6 +628,64 @@ mod render_ctx {
                     data: std::ptr::null_mut(),
                 },
             ];
+            self.draw(&mut params)
+        }
+
+        /// Software render target for compositing a small picture on the SDL game thread.
+        pub fn software(mpv: &Libmpv) -> Result<Self, LibmpvError> {
+            Self::with_params(
+                mpv,
+                &mut [
+                    MpvRenderParam {
+                        type_: PARAM_API_TYPE,
+                        data: c"sw".as_ptr().cast_mut().cast(),
+                    },
+                    MpvRenderParam {
+                        type_: PARAM_INVALID,
+                        data: std::ptr::null_mut(),
+                    },
+                ],
+            )
+        }
+
+        pub fn render_bgr0(&self, width: u32, height: u32) -> Result<Vec<u8>, LibmpvError> {
+            // mpv/render.h SW_SIZE, SW_FORMAT, SW_STRIDE and SW_POINTER.
+            // Keep the storage alive and exclusively borrowed until render returns.
+            if !(1..=4096).contains(&width) || !(1..=4096).contains(&height) {
+                return Err(LibmpvError {
+                    call: "render_bgr0",
+                    message: "Invalid picture size".into(),
+                });
+            }
+            let mut size = [width as i32, height as i32];
+            let mut stride = width as usize * 4;
+            let mut pixels = vec![0u8; stride * height as usize];
+            self.draw(&mut [
+                MpvRenderParam {
+                    type_: 17,
+                    data: size.as_mut_ptr().cast(),
+                },
+                MpvRenderParam {
+                    type_: 18,
+                    data: c"bgr0".as_ptr().cast_mut().cast(),
+                },
+                MpvRenderParam {
+                    type_: 19,
+                    data: std::ptr::addr_of_mut!(stride).cast(),
+                },
+                MpvRenderParam {
+                    type_: 20,
+                    data: pixels.as_mut_ptr().cast(),
+                },
+                MpvRenderParam {
+                    type_: PARAM_INVALID,
+                    data: std::ptr::null_mut(),
+                },
+            ])?;
+            Ok(pixels)
+        }
+
+        fn draw(&self, params: &mut [MpvRenderParam]) -> Result<(), LibmpvError> {
             let code = unsafe { mpv_render_context_render(self.handle, params.as_mut_ptr()) };
             if code < 0 {
                 let message = unsafe {

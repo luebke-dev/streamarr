@@ -174,6 +174,10 @@ pub enum InputMessage {
         index: u32,
         pressed: bool,
     },
+    GamepadTrigger {
+        index: u32,
+        value: u8,
+    },
     GamepadAxis {
         stick: u32,
         axis: u32,

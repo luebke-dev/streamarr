@@ -16,6 +16,15 @@ import org.junit.Test
  */
 class PlaybackRequestTest {
     @Test
+    fun `PiP volume is bounded and defaults to full volume`() {
+        val data = JSObject().put("url", "https://example.test/episode").put("gameOverlay", true)
+        assertEquals(1f, PlaybackRequest.from(data)!!.videoVolume, 0f)
+        for ((value, expected) in listOf(-1.0 to 0f, 0.35 to 0.35f, 2.0 to 1f)) {
+            assertEquals(expected, PlaybackRequest.from(data.put("videoVolume", value))!!.videoVolume, 0f)
+        }
+    }
+
+    @Test
     fun `resume seeks only the part not already skipped by the server`() {
         val request = requireNotNull(PlaybackRequest.from(
             JSObject().put("url", "https://example.test/playlist.m3u8")

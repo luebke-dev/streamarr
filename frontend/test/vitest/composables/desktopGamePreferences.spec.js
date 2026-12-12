@@ -1,6 +1,8 @@
 import { it, expect } from 'vitest'
 import {
   defaults,
+  gameLimits,
+  gameHealth,
   displaySize,
   h264Size,
   videoRate,
@@ -45,4 +47,28 @@ it('uses even physical pixels in the automatic desktop preset', () => {
   expect(size.height % 2).toBe(0)
   expect(size.width).toBeLessThanOrEqual(5120)
   expect(size.height).toBeLessThanOrEqual(2160)
+})
+
+it('applies temporary limits without changing device preferences', () => {
+  const base = { ...defaults, bitrate: 35, mobileLimit: 5, energySaver: true }
+  expect(gameLimits(base, { phone: 20, charging: true })).toMatchObject({ fps: 60, bitrate: 35 })
+  expect(gameLimits(base, { phone: 20, charging: false })).toMatchObject({ fps: 30, bitrate: 8 })
+  expect(gameLimits(base, { cellular: true })).toMatchObject({ fps: 60, bitrate: 5 })
+  expect(gameLimits(base, { hot: true, cellular: true })).toMatchObject({ fps: 30, bitrate: 5 })
+  expect(gameLimits({ ...base, bitrate: 3, fps: 24 }, { powerSave: true })).toMatchObject({
+    fps: 24,
+    bitrate: 3,
+  })
+  expect(gameLimits(base, {})).toMatchObject({ fps: 60, bitrate: 35 })
+  expect(gameLimits({ ...base, energySaver: false }, { hot: true })).toMatchObject({
+    fps: 60,
+    bitrate: 35,
+  })
+})
+it('grades the current stream only after video arrives', () => {
+  expect(gameHealth({})).toBe('waitingStats')
+  expect(gameHealth({ fps: 60, rtt: '12', loss: 0 })).toBe('qualityGood')
+  expect(gameHealth({ fps: 60, jitter: '18' })).toBe('qualityFair')
+  expect(gameHealth({ fps: 60, loss: 2 })).toBe('qualityPoor')
+  expect(gameHealth({ fps: 60, decodeTime: '34' })).toBe('qualityPoor')
 })

@@ -115,6 +115,10 @@
         <DesktopStreamSettings v-if="isDesktopApp()" />
         <div v-else class="q-mt-lg">
           <h6 class="q-my-sm">{{ t('playPage.gameDevice') }}</h6>
+          <div v-if="isAndroidApp()" class="text-caption text-grey-5">
+            {{ t('settings.padGuide') }}
+          </div>
+          <q-toggle v-model="device.rumble" :label="t('settings.padRumble')" />
           <q-select
             v-model="device.resolution"
             :options="['auto', '1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']"
@@ -130,7 +134,7 @@
 </template>
 
 <script setup>
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
 import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 import { ref, computed, onMounted, watch } from 'vue'
@@ -145,8 +149,8 @@ const device = ref(readPreferences())
 if (!device.value.bitrate) device.value.bitrate = 10
 watch(
   device,
-  ({ resolution, fps, bitrate }) =>
-    writePreferences({ ...readPreferences(), resolution, fps, bitrate }),
+  ({ resolution, fps, bitrate, rumble }) =>
+    writePreferences({ ...readPreferences(), resolution, fps, bitrate, rumble }),
   { deep: true },
 )
 const updating = ref(false)

@@ -1,3 +1,4 @@
+import json
 import re
 import uuid
 from datetime import datetime
@@ -125,6 +126,17 @@ class UserGamingPreferences(BaseSchema):
     #   "dpad" = D-pad, "left_analog" = D-pad acts as left stick, "right_analog".
     analog_deadzone: float = Field(0.15, ge=0.0, le=0.5)
     dpad_mode: str = "dpad"
+
+    controller_profiles: dict[str, dict[str, Any]] | None = None
+
+    @field_validator("controller_profiles")
+    @classmethod
+    def validate_controller_profiles(cls, profiles):
+        if profiles is not None and (
+            len(profiles) > 250 or len(json.dumps(profiles)) > 512_000
+        ):
+            raise ValueError("Too many controller layouts")
+        return profiles
 
     @field_validator("dpad_mode")
     @classmethod

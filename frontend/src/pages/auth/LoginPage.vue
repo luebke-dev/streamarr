@@ -124,13 +124,24 @@
                   </p>
                 </div>
               </div>
+              <q-btn
+                v-if="android"
+                flat
+                no-caps
+                class="full-width q-mt-md"
+                color="grey-4"
+                icon="mdi-qrcode"
+                :aria-expanded="showQr"
+                :label="$t(showQr ? 'auth.hideQr' : 'auth.showQr')"
+                @click="showQr = !showQr"
+              />
             </div>
 
             <!-- Divider -->
-            <q-separator dark class="col-divider" />
+            <q-separator v-if="showQr" dark class="col-divider" />
 
             <!-- QR Code (right) -->
-            <div class="qr-column flex flex-center q-pa-xl">
+            <div v-if="showQr" class="qr-column flex flex-center q-pa-xl">
               <div class="text-center">
                 <div class="qr-container q-mb-lg">
                   <canvas ref="qrCanvas" />
@@ -167,13 +178,14 @@
 </template>
 
 <script>
-import { defineComponent, ref, onMounted, onUnmounted } from 'vue'
+import { defineComponent, ref, onMounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import { getServerUrl, setServerUrl } from 'src/utils/authStorage'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
 import FormBanner from 'src/components/FormBanner.vue'
@@ -197,6 +209,8 @@ export default defineComponent({
     const showServerUrl = ref(!serverUrl.value)
     const email = ref('')
     const password = ref('')
+    const android = isAndroidApp()
+    const showQr = ref(!android)
     const qrCanvas = ref(null)
     const deviceId = ref('')
     const claimsInterval = ref(null)
@@ -290,7 +304,6 @@ export default defineComponent({
       }
 
       deviceId.value = authStore.deviceId
-      await renderQrCode(deviceId.value)
 
       // ── 1. Probe current origin ──────────────────────────────────────────
       // If the page is served from the same host as the backend, detect and
@@ -318,42 +331,53 @@ export default defineComponent({
         }
       }
       probeCurrentOrigin()
+    })
 
-      // ── 2. Claims polling (QR-code path) ────────────────────────────────
-      // Polls api.streamarr.media to discover the server URL after a QR scan on
-      // an already-authenticated device. Always runs in parallel and can
-      // override the origin-probe result (explicit user action via QR).
-      const pollClaims = async () => {
-        try {
-          const res = await axios.get(`https://api.streamarr.media/v1/claims/${deviceId.value}`)
-          const claimedUrl = res.data?.server_url
-          if (claimedUrl) {
-            // The claims service is an external, untrusted source: only adopt a
-            // valid https origin as the API base. Refusing http:// blocks a
-            // credential downgrade to plaintext and an unvalidated/attacker
-            // host from silently receiving the next email+password POST.
-            if (!isValidUrl(claimedUrl, { requireHttps: true })) {
-              logger.warn('Ignoring invalid server_url from claims poll')
-              return
+    watch(
+      [showQr, deviceId],
+      ([visible, id], _, onCleanup) => {
+        if (!visible || !id) return
+        renderQrCode(id)
+        const controller = new AbortController()
+        onCleanup(() => {
+          controller.abort()
+          clearInterval(claimsInterval.value)
+          claimsInterval.value = null
+        })
+
+        // ── 2. Claims polling (QR-code path) ────────────────────────────────
+        // Polls api.streamarr.media to discover the server URL after a QR scan on
+        // an already-authenticated device. While visible, a claim can
+        // override the origin-probe result (explicit user action via QR).
+        const pollClaims = async () => {
+          try {
+            const res = await axios.get(`https://api.streamarr.media/v1/claims/${id}`, {
+              signal: controller.signal,
+            })
+            if (controller.signal.aborted) return
+            const claimedUrl = res.data?.server_url
+            if (claimedUrl) {
+              // The claims service is an external, untrusted source: only adopt a
+              // valid https origin as the API base. Refusing http:// blocks a
+              // credential downgrade to plaintext and an unvalidated/attacker
+              // host from silently receiving the next email+password POST.
+              if (!isValidUrl(claimedUrl, { requireHttps: true })) {
+                logger.warn('Ignoring invalid server_url from claims poll')
+                return
+              }
+              clearInterval(claimsInterval.value)
+              claimsInterval.value = null
+              lockServerUrl(claimedUrl, 'qr')
             }
-            clearInterval(claimsInterval.value)
-            claimsInterval.value = null
-            lockServerUrl(claimedUrl, 'qr')
+          } catch {
+            // Server not ready yet – keep polling
           }
-        } catch {
-          // Server not ready yet – keep polling
         }
-      }
 
-      claimsInterval.value = setInterval(pollClaims, 5000)
-    })
-
-    onUnmounted(() => {
-      if (claimsInterval.value) {
-        clearInterval(claimsInterval.value)
-        claimsInterval.value = null
-      }
-    })
+        claimsInterval.value = setInterval(pollClaims, 5000)
+      },
+      { flush: 'post' },
+    )
 
     return {
       loading,
@@ -365,6 +389,8 @@ export default defineComponent({
       showServerUrl,
       email,
       password,
+      android,
+      showQr,
       qrCanvas,
       deviceId,
       authStore,

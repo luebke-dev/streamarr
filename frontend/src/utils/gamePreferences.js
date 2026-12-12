@@ -3,6 +3,9 @@ export const defaults = {
   resolution: 'auto',
   touchMode: 'pad',
   touchLayout: {},
+  gameVolume: 100,
+  pipGameVolume: 100,
+  pipVideoVolume: 100,
   touchScale: 100,
   touchOpacity: 90,
   touchInset: 0,
@@ -22,6 +25,10 @@ export const defaults = {
   muteUnfocused: false,
   backgroundPad: false,
   rumble: true,
+  rumbleStrength: 100,
+  energySaver: false,
+  mobileLimit: 0,
+  hiddenTools: [],
   controllers: 1,
   swapFace: false,
   padMouse: true,
@@ -100,4 +107,33 @@ export function hasTouchGameControls() {
 export function gameViewport(width, height, header, touch) {
   if (!touch) return [width, height - header]
   return [Math.max(width, height), Math.min(width, height)]
+}
+
+export function gameLimits(settings, device = {}) {
+  const saving = !!(
+    settings.energySaver &&
+    (device.hot ||
+      device.powerSave ||
+      (device.phone != null && device.phone <= 20 && !device.charging))
+  )
+  const mobile = device.cellular && settings.mobileLimit > 0
+  return {
+    ...settings,
+    saving,
+    fps: saving ? Math.min(settings.fps, 30) : settings.fps,
+    bitrate: Math.min(
+      settings.bitrate,
+      saving ? 8 : Infinity,
+      mobile ? settings.mobileLimit : Infinity,
+    ),
+  }
+}
+
+export function gameHealth(stats) {
+  if (!stats?.frames && !stats?.fps) return 'waitingStats'
+  if (stats.loss >= 2 || stats.rtt > 80 || stats.jitter > 30 || stats.decodeTime > 33)
+    return 'qualityPoor'
+  if (stats.loss >= 0.5 || stats.rtt > 40 || stats.jitter > 15 || stats.decodeTime > 16)
+    return 'qualityFair'
+  return 'qualityGood'
 }

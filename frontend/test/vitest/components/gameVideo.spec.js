@@ -19,11 +19,14 @@ const mocks = vi.hoisted(() => ({
   stopStreaming: vi.fn(async () => {}),
   getPlaylistUrl: () => 'playlist',
   getContinueWatching: vi.fn(),
+  getShowResume: vi.fn(),
   saveViewingHistory: vi.fn(async () => {}),
 }))
 const player = {
   state: shallowRef({}),
   subscribe: vi.fn(),
+  fetchTracks: vi.fn(async () => ({ audio: [{ id: 2, label: 'Deutsch' }], subtitles: [] })),
+  selectAudioTrack: vi.fn(),
   open: vi.fn(),
   setPaused: vi.fn(),
   seek: vi.fn(),
@@ -52,10 +55,18 @@ it('resumes an episode and releases only the video session on close', async () =
         QBtn: false,
         QList: false,
         QSpinner: true,
-        QIcon: true,
+        QIcon: false,
       },
     },
   })
+  expect(view.vm.volumeIcon).toBe('mdi-volume-high')
+  view.vm.mixer = !view.vm.mixer
+  await view.vm.$nextTick()
+  expect(view.findAll('.mix-row')).toHaveLength(1)
+  await view.get('.mix-row input').setValue('45')
+  expect(view.emitted('game-volume').at(-1)).toEqual([0.45])
+  view.vm.mixer = !view.vm.mixer
+  await view.vm.$nextTick()
   await view.vm.toggle()
   await view.get('.q-item').trigger('click')
   await flushPromises()
@@ -69,21 +80,34 @@ it('resumes an episode and releases only the video session on close', async () =
   )
   player.state.value = { position: 105, duration: 1000, loaded: true }
   await flushPromises()
-  const bar = view.get('[data-move="video"]')
+  const bar = view.get('.video-controls')
   await bar.get('.video-skip').trigger('click')
   expect(player.seek).toHaveBeenCalledWith(120)
   await bar.get('[aria-label="+10 s"]').trigger('click')
   expect(player.seek).toHaveBeenCalledWith(10, true)
   await bar.get('.play-video').trigger('click')
   expect(player.setPaused).toHaveBeenCalledWith(true)
-  await bar.get('.sound').trigger('click')
-  expect(mocks.playbackExtras).toHaveBeenCalledWith({ itemGuid: 'ep', muted: true })
+  view.vm.mixer = !view.vm.mixer
+  await view.vm.$nextTick()
+  const [game, video] = view.findAll('.mix-row input')
+  await game.setValue('35')
+  await video.setValue('65')
+  expect(view.emitted('game-volume').at(-1)).toEqual([0.35])
+  expect(mocks.playbackExtras).toHaveBeenCalledWith({ itemGuid: 'ep', videoVolume: 0.65 })
+  await view.findAll('.mix-row button')[1].trigger('click')
+  expect(mocks.playbackExtras).toHaveBeenLastCalledWith({ itemGuid: 'ep', videoVolume: 0 })
+  await view.findAll('.mix-row button')[1].trigger('click')
+  expect(mocks.playbackExtras).toHaveBeenLastCalledWith({ itemGuid: 'ep', videoVolume: 0.65 })
+  view.vm.mixer = !view.vm.mixer
+  await view.vm.$nextTick()
   const target = view.get('.pip-target')
   const box = { left: 20, top: 25, width: 120, height: 68 }
   target.element.getBoundingClientRect = () => box
   Object.defineProperty(target.element, 'offsetParent', {
     value: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 300 }) },
   })
+  expect(view.find('.video-controls [aria-label="playPage.pipSize"]').exists()).toBe(false)
+  expect(view.find('.video-controls [aria-label="playPage.mediaOptions"]').exists()).toBe(true)
   target.element.setPointerCapture = vi.fn()
   const touch = { pointerId: 2, clientX: 40, clientY: 40 }
   await target.trigger('pointerdown', touch)
@@ -106,7 +130,32 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(view.find('.video-controls').exists()).toBe(true)
   await target.trigger('pointerdown', touch)
   await target.trigger('pointerup', touch)
-  expect(view.find('.video-controls').exists()).toBe(false)
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointerup', touch)
+  expect(view.emitted('toggle-toolbar')).toBeUndefined()
+  expect(player.setPaused).toHaveBeenLastCalledWith(true)
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointermove', { ...touch, clientX: 160 })
+  expect(target.element.style.left).not.toBe('50%')
+  await view.setProps({ locked: true })
+  expect(target.element.style.left).toBe('50%')
+  await target.trigger('pointerup', touch)
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointermove', { ...touch, clientX: 160 })
+  expect(target.element.style.left).toBe('50%')
+  await target.trigger('pointerup', touch)
+  expect(view.emitted('frame')).toHaveLength(1)
+  const edge = { ...touch, clientX: 130 }
+  await target.trigger('pointerdown', edge)
+  await target.trigger('pointermove', { ...edge, clientY: 60 })
+  expect(view.get('.swipe-level').text()).toContain('45%')
+  await target.trigger('pointerup', edge)
+  expect(view.emitted('frame')).toHaveLength(1)
+  await view.setProps({ locked: false })
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointerup', touch)
+  await vi.waitFor(() => expect(view.emitted('toggle-toolbar')).toHaveLength(1))
+  expect(view.find('.volume-handle').exists()).toBe(false)
   await view.vm.toggle()
   expect(view.find('.video-controls').exists()).toBe(true)
   expect(player.stop).not.toHaveBeenCalled()
@@ -116,7 +165,7 @@ it('resumes an episode and releases only the video session on close', async () =
     expect.objectContaining({ start_position: 81 }),
   )
   expect(player.open).toHaveBeenLastCalledWith(
-    expect.objectContaining({ gameOverlay: true, startPaused: true }),
+    expect.objectContaining({ gameOverlay: true, startPaused: true, videoVolume: 0.45 }),
   )
   expect(view.get('[aria-label="player.previousEpisode"]').attributes('disabled')).toBeDefined()
   expect(mocks.startPlayback).toHaveBeenCalledTimes(2)
@@ -127,10 +176,308 @@ it('resumes an episode and releases only the video session on close', async () =
     expect.objectContaining({ start_position: 0 }),
   )
   await view.get('[aria-label="common.close"]').trigger('click')
+  expect(view.emitted('game-volume').at(-1)).toEqual([0.45])
+  expect(view.find('.volume-handle').exists()).toBe(false)
+  localStorage.clear()
   expect(mocks.saveViewingHistory).toHaveBeenCalledWith(
     expect.objectContaining({ progress_seconds: 105 }),
   )
   expect(mocks.stopStreaming).toHaveBeenCalledWith('series-session', 'token', false)
   view.unmount()
   expect(player.stop).toHaveBeenCalledTimes(1)
+})
+
+it('uses the shell for desktop PiP and routes game-window controls to the same episode', async () => {
+  vi.clearAllMocks()
+  mocks.getContinueWatching.mockResolvedValue([
+    { episode_guid: 'first', progress_seconds: 91, show_title: 'Series' },
+  ])
+  player.start = vi.fn(async () => ({
+    markers: { markers: [{ marker_type: 'intro', start: 100, end: 120 }] },
+  }))
+  player.setTrackProperty = vi.fn()
+  player.state.value = { active: true, position: 105, duration: 1000, loaded: true }
+  const view = mount(GameVideo, {
+    props: { desktop: true },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true } },
+  })
+  await view.vm.action('picker')
+  await view.get('.q-item').trigger('click')
+  await flushPromises()
+  expect(player.start).toHaveBeenCalledWith('first', 91)
+  view.vm.mixer = true
+  await flushPromises()
+  const sliders = view.findAll('.mix-row input')
+  await sliders[0].setValue('34')
+  await sliders[1].setValue('61')
+  expect(view.emitted('game-volume').at(-1)).toEqual([0.34])
+  expect(player.setTrackProperty).toHaveBeenCalledWith('volume', 61)
+  view.vm.mixer = false
+  expect(player.setTrackProperty).toHaveBeenCalledWith('volume', expect.any(Number))
+  expect(view.emitted('game-volume')).toBeTruthy()
+  expect(mocks.startPlayback).not.toHaveBeenCalled()
+  expect(player.open).not.toHaveBeenCalled()
+  expect(view.find('.pip-target.desktop').exists()).toBe(true)
+  await view.vm.action('skip')
+  expect(player.seek).toHaveBeenCalledWith(120)
+  await view.vm.action('rewind')
+  expect(player.seek).toHaveBeenCalledWith(-10, true)
+  await view.vm.action('pause')
+  expect(player.setPaused).toHaveBeenCalledWith(true)
+  await view.vm.action('mute')
+  expect(player.setTrackProperty).toHaveBeenLastCalledWith('mute', true)
+  await view.vm.action('size')
+  expect(view.emitted('frame')[0][0].size).toBe(150)
+  await view.vm.action('next')
+  expect(player.start).toHaveBeenLastCalledWith('second', 0)
+  expect(player.stop).toHaveBeenCalledTimes(1)
+  await view.vm.action('close')
+  expect(player.stop).toHaveBeenCalledTimes(2)
+  expect(mocks.stopStreaming).not.toHaveBeenCalled()
+  expect(mocks.playbackExtras).not.toHaveBeenCalled()
+  view.unmount()
+})
+
+it('links the Android game mixer to media steps without applying the master twice', async () => {
+  let update
+  const remove = vi.fn()
+  const mediaVolume = vi.fn(async ({ step = 15 }) => ({ step, max: 25, fixed: false }))
+  const plugin = {
+    mediaVolume,
+    addListener: (name, fn) => {
+      if (name === 'game:volume') update = fn
+      return { remove }
+    },
+  }
+  vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: plugin } })
+  let view
+  try {
+    view = mount(GameVideo)
+    await flushPromises()
+    view.vm.mixer = !view.vm.mixer
+    await view.vm.$nextTick()
+    await flushPromises()
+    expect(view.get('.mix-row output').text()).toBe('60%')
+    await view.get('.mix-row input').setValue('10')
+    await flushPromises()
+    expect(mediaVolume).toHaveBeenLastCalledWith({ step: 10 })
+    expect(view.get('.mix-row output').text()).toBe('40%')
+    update({ step: 0, max: 25 })
+    await flushPromises()
+    expect(view.vm.volumeIcon).toBe('mdi-volume-off')
+    expect(view.emitted('game-volume')).toEqual([[1]])
+  } finally {
+    view?.unmount()
+    vi.unstubAllGlobals()
+  }
+  await flushPromises()
+  expect(remove).toHaveBeenCalled()
+})
+
+vi.mock('src/composables/useUnifiedMedia', () => ({
+  getMediaItem: async () => ({ media_type: 'ALBUMS', title: 'Album' }),
+  listMediaItems: async ({ media_type }) => ({
+    items: [
+      { guid: 'one', title: media_type, description: 'Artist', parent_guid: 'album' },
+      { guid: 'two', title: 'Second' },
+    ],
+  }),
+  getShowHierarchy: async () => ({
+    seasons: [
+      {
+        season: { guid: 'season', sequence_number: 1 },
+        episodes: [{ guid: 'ep1', title: 'Pilot', sequence_number: 1 }],
+      },
+    ],
+  }),
+}))
+const audio = vi.hoisted(() => ({
+  play: vi.fn((track) => {
+    audio.currentTrack = track
+  }),
+  close: vi.fn(),
+  next: vi.fn(),
+  togglePlay: vi.fn(),
+  hasNext: true,
+  volume: 0.5,
+}))
+vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => audio }))
+
+it.each(['MOVIES', 'SHOWS', 'SONGS'])(
+  'selects %s without launching a second game',
+  async (category) => {
+    vi.clearAllMocks()
+    mocks.getContinueWatching.mockResolvedValue([])
+    mocks.startPlayback.mockResolvedValue({ session_id: 'session', token: 'token', duration: 600 })
+    player.state.value = { active: true, loaded: true, position: 30, duration: 600 }
+    const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+    await view.vm.openPicker()
+    await view.get('[data-tab="' + category + '"]').trigger('click')
+    await flushPromises()
+    await view.get('.q-item').trigger('click')
+    await flushPromises()
+    if (category === 'MOVIES') expect(view.get('.now-playing').text()).toBe('MOVIES')
+    if (category === 'SONGS') {
+      expect(view.get('.now-playing strong').text()).toBe('Artist – SONGS')
+      expect(view.get('.now-playing span').text()).toBe('Album')
+      expect(audio.play).toHaveBeenCalledWith(
+        expect.objectContaining({ guid: 'one' }),
+        expect.arrayContaining([expect.objectContaining({ guid: 'two' })]),
+      )
+      expect(player.open).not.toHaveBeenCalled()
+      await view.get('.play-video').trigger('click')
+      expect(audio.togglePlay).toHaveBeenCalled()
+      await view.get('[aria-label="playPage.nextSong"]').trigger('click')
+      expect(audio.next).toHaveBeenCalled()
+      view.unmount()
+      expect(audio.close).toHaveBeenCalled()
+      return
+    }
+    if (category === 'SHOWS') {
+      expect(player.open).not.toHaveBeenCalled()
+      expect(view.get('.q-item').text()).toContain('Pilot')
+      await view.get('.q-item').trigger('click')
+      await flushPromises()
+      expect(view.get('.now-playing strong').text()).toBe('SHOWS')
+      expect(view.get('.now-playing span').text()).toBe('S1 E1 · Pilot')
+    }
+    expect(player.open).toHaveBeenCalledWith(
+      expect.objectContaining({
+        gameOverlay: true,
+        itemGuid: category === 'SHOWS' ? 'ep1' : 'one',
+      }),
+    )
+    expect(view.find('[aria-label="player.nextEpisode"]').exists()).toBe(category === 'SHOWS')
+    view.unmount()
+    expect(mocks.saveViewingHistory).toHaveBeenCalledWith(
+      expect.objectContaining({ content_type: category === 'SHOWS' ? 'episode' : 'movie' }),
+    )
+  },
+)
+
+it('resolves show history to the playable episode and ignores game IDs in movie_guid', async () => {
+  mocks.getContinueWatching.mockResolvedValue([
+    { movie_guid: 'game', content_type: 'games' },
+    { movie_guid: 'missing', content_type: 'shows' },
+    {
+      movie_guid: 'show',
+      media_item: { media_type: 'SHOWS', title: 'Series' },
+      progress_seconds: 1585,
+    },
+  ])
+  mocks.getShowResume.mockRejectedValueOnce(new Error('Unavailable')).mockResolvedValueOnce({
+    episode: { guid: 'resolved', title: 'Next episode' },
+    season_number: 1,
+    episode_number: 2,
+    progress_seconds: 0,
+  })
+  mocks.startPlayback.mockResolvedValue({ session_id: 'resolved-session', token: 'video' })
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  await view.vm.openPicker()
+  expect(view.findAll('.q-item')).toHaveLength(1)
+  expect(view.text()).toContain('S1 E2')
+  await view.get('.q-item').trigger('click')
+  await flushPromises()
+  expect(mocks.startPlayback).toHaveBeenLastCalledWith(
+    'resolved',
+    expect.objectContaining({ start_position: 0 }),
+  )
+  view.unmount()
+})
+
+it('navigates the media picker with the D-pad and plays the highlighted item with A', async () => {
+  mocks.getContinueWatching.mockResolvedValue([
+    { movie_guid: 'first', media_item: { title: 'First' } },
+    { movie_guid: 'second', media_item: { title: 'Second' } },
+  ])
+  mocks.startPlayback.mockResolvedValue({ session_id: 'game-media', token: 'video' })
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  await view.vm.openPicker()
+  await flushPromises()
+  view.vm.navigate('down')
+  view.vm.navigate('down')
+  await flushPromises()
+  expect(view.get('.highlighted').text()).toContain('Second')
+  view.vm.navigate('activate')
+  await flushPromises()
+  expect(mocks.startPlayback).toHaveBeenLastCalledWith('second', expect.anything())
+  view.unmount()
+})
+
+it('shows countdown, changes audio tracks, moves the video and remembers the episode for handoff', async () => {
+  localStorage.clear()
+  player.state.value = { active: true, loaded: true, position: 95, duration: 100 }
+  mocks.startPlayback.mockResolvedValue({ session_id: 'ep', token: 'video' })
+  mocks.getContinueWatching.mockResolvedValue([
+    {
+      episode_guid: 'first',
+      show_guid: 'show',
+      show_title: 'Series',
+      season_number: 2,
+      episode_number: 4,
+    },
+  ])
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  await view.vm.openPicker()
+  await view.get('.q-item').trigger('click')
+  await flushPromises()
+  expect(view.get('.now-playing img').attributes('src')).toBe(
+    '/api/overlays/serve/show?target=POSTER',
+  )
+  expect(view.vm.snapshot()).toMatchObject({ kind: 'episode', season: 2, episode: 4, position: 95 })
+  expect(view.vm.countdown).toBe(5)
+  await view.get('.pip-message').trigger('click')
+  expect(view.vm.countdown).toBe(0)
+  await view.get('[aria-label="playPage.mediaOptions"]').trigger('click')
+  await flushPromises()
+  await view
+    .findAll('.pip-options button')
+    .find((b) => b.text().includes('Deutsch'))
+    .trigger('click')
+  expect(player.selectAudioTrack).toHaveBeenCalledWith(2)
+  view.vm.moveFrame('left')
+  expect(view.emitted('frame').at(-1)[0].x).toBeLessThan(1)
+  view.unmount()
+})
+
+it('restores a muted video and matches audio and subtitles by language on a different device', async () => {
+  player.state.value = { loaded: true, position: 30, paused: true }
+  mocks.startPlayback.mockResolvedValue({ session_id: 'other', token: 'token' })
+  player.selectSubtitleTrack = vi.fn()
+  const tracks = {
+    audio: [{ id: 21, language: 'deu' }],
+    selectedAudio: 3,
+    subtitles: [{ id: 16, language: 'en-US' }],
+    selectedSubtitle: null,
+  }
+  player.fetchTracks
+    .mockResolvedValueOnce(tracks)
+    .mockResolvedValueOnce({ ...tracks, selectedAudio: 21 })
+    .mockResolvedValueOnce({ ...tracks, selectedAudio: 21, selectedSubtitle: 16 })
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  const before = localStorage.getItem('streamarr.desktop.game.v1')
+  await view.vm.restore({
+    kind: 'movie',
+    guid: 'movie',
+    position: 30,
+    paused: true,
+    game_volume: 25,
+    video_volume: 0,
+    audio_language: 'de',
+    subtitle_language: 'en',
+  })
+  await flushPromises()
+  expect(player.open).toHaveBeenLastCalledWith(
+    expect.objectContaining({ videoVolume: 0, startPaused: true }),
+  )
+  expect(player.selectAudioTrack).toHaveBeenLastCalledWith(21)
+  expect(player.selectSubtitleTrack).toHaveBeenLastCalledWith(16)
+  expect(view.vm.snapshot()).toMatchObject({
+    game_volume: 25,
+    video_volume: 0,
+    audio_language: 'de',
+    subtitle_language: 'en',
+  })
+  expect(localStorage.getItem('streamarr.desktop.game.v1')).toBe(before)
+  view.unmount()
 })

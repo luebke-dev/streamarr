@@ -67,8 +67,7 @@ pub(crate) struct Compositor {
     /// is rebuilt around a fresh capsfilter so this isn't read at runtime.
     #[allow(dead_code)]
     pub(crate) capsfilter: Option<gst::Element>,
-    /// `start_webrtc` takes ownership of the sink for the bridge loop, so
-    /// after that point the compositor only holds the pipeline + element.
+    /// The compositor distributes frames to every attached encoder.
     pub(crate) sink: Option<gst_app::AppSink>,
     /// Wayland socket name (`wayland-0`, …) — already returned by
     /// `start_compositor` to the caller; cached on the struct so future
@@ -83,7 +82,7 @@ pub(crate) struct Compositor {
 pub(crate) struct Webrtc {
     pub(crate) pipeline: gst::Pipeline,
     pub(crate) webrtcbin: gst::Element,
-    pub(crate) bridge_thread: Option<std::thread::JoinHandle<()>>,
+    pub(crate) subscription: crate::pipeline::bridge::Subscription,
 }
 
 pub(crate) struct SessionInner {
@@ -264,6 +263,10 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
 /// High-performance streaming session managing compositor + WebRTC pipelines.
 #[derive(Clone)]
 pub struct StreamSession {
+    fps_limit: Arc<AtomicU64>,
+    frames: crate::pipeline::bridge::Frames,
+    inputs: Option<Arc<Mutex<SessionInner>>>,
+    lifecycle: Arc<Mutex<()>>,
     inner: Arc<Mutex<SessionInner>>,
 }
 
@@ -287,6 +290,10 @@ impl StreamSession {
             .unwrap_or(2000.0);
 
         Ok(Self {
+            fps_limit: Arc::new(AtomicU64::new(fps as u64)),
+            frames: Default::default(),
+            inputs: None,
+            lifecycle: Default::default(),
             inner: Arc::new(Mutex::new(SessionInner {
                 phase: Phase::Created,
                 xdg_runtime_dir,
@@ -355,6 +362,12 @@ impl StreamSession {
         // Watch the compositor bus so a waylanddisplaysrc crash tears the
         // session down instead of silently freezing the stream (R-M4).
         let watch_bus = compositor.pipeline.bus();
+        self.frames.install(
+            compositor
+                .sink
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("missing compositor sink"))?,
+        );
         inner.compositor = Some(compositor);
         inner.phase = Phase::CompositorRunning;
         if let Some(bus) = watch_bus {
@@ -368,7 +381,33 @@ impl StreamSession {
         Ok(display)
     }
 
+    /// Snapshot the sink's most recent frame without competing with the
+    /// encoder callbacks. Never hold the game lock during scaling or JPEG work.
+    pub fn preview(&self) -> Option<String> {
+        let sink = self.inner.lock().compositor.as_ref()?.sink.clone()?;
+        let sample = sink.property::<Option<gst::Sample>>("last-sample")?;
+        preview_jpeg(&sample)
+    }
+
     // ── WebRTC ──────────────────────────────────────────────────────────
+
+    /// One encoder and signalling state per client, one workload and input sink.
+    pub fn peer(&self) -> anyhow::Result<Self> {
+        let root = self.inner.lock();
+        anyhow::ensure!(root.phase == Phase::CompositorRunning, "session closed");
+        let mut peer = Self::new(
+            root.xdg_runtime_dir.clone(),
+            root.render_node.clone(),
+            root.width,
+            root.height,
+            root.fps,
+        )?;
+        peer.frames = self.frames.clone();
+        peer.inputs = Some(self.inner.clone());
+        peer.configure_media(root.packet_size, root.audio_channels);
+        peer.inner.lock().phase = Phase::CompositorRunning;
+        Ok(peer)
+    }
 
     /// Start WebRTC pipeline with encoding + bridging.
     /// The `signaling_tx` channel is used to send SDP offers and ICE candidates
@@ -470,7 +509,7 @@ impl StreamSession {
         let parse_pay = format!("{parse_pay} mtu={mtu}");
         let pipeline_str = format!(
             "appsrc name=wolf_wl_src is-live=true do-timestamp=true \
-               format=time max-buffers=4 block=true \
+               format=time max-buffers=4 block=false leaky-type=downstream \
              ! queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 leaky=downstream \
              ! {scale_fragment}{encoder_fragment}\
              {parse_pay} \
@@ -556,33 +595,36 @@ impl StreamSession {
             }
         }
 
-        // Prepare bridge components (but don't start thread yet — wait for PLAYING)
-        let bridge_components = if let Some(compositor) = inner.compositor.as_mut() {
-            let compositor_sink = match compositor.sink.take() {
-                Some(sink) => sink,
-                None => {
-                    log::info!("compositor_sink not cached, attempting downcast now");
-                    compositor
-                        .pipeline
-                        .by_name("compositor_sink")
-                        .ok_or_else(|| anyhow::anyhow!("compositor_sink not found"))?
-                        .downcast::<gst_app::AppSink>()
-                        .map_err(|_| anyhow::anyhow!("compositor_sink downcast failed"))?
+        let src = pipeline
+            .by_name("wolf_wl_src")
+            .ok_or_else(|| anyhow::anyhow!("missing encoder source"))?
+            .downcast::<gst_app::AppSrc>()
+            .map_err(|_| anyhow::anyhow!("expected appsrc"))?;
+        // Pace this peer before scaling and encoding. Never slow the shared compositor.
+        let limit = self.fps_limit.clone();
+        let clock = Instant::now();
+        let next = AtomicU64::new(0);
+        let source_fps = inner.fps as u64;
+        if let Some(pad) = src.static_pad("src") {
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                let now = clock.elapsed().as_micros() as u64;
+                let fps = limit.load(Ordering::Relaxed).max(1);
+                if fps >= source_fps {
+                    return gst::PadProbeReturn::Ok;
                 }
-            };
-
-            let webrtc_appsrc = pipeline
-                .by_name("wolf_wl_src")
-                .ok_or_else(|| anyhow::anyhow!("wolf_wl_src not found in WebRTC pipeline"))?
-                .downcast::<gst_app::AppSrc>()
-                .map_err(|_| anyhow::anyhow!("wolf_wl_src is not an AppSrc"))?;
-
-            inner.bridge_stop.store(false, Ordering::SeqCst);
-            let stop_flag = Arc::clone(&inner.bridge_stop);
-            Some((compositor_sink, webrtc_appsrc, stop_flag))
-        } else {
-            None
-        };
+                let period = 1_000_000 / fps;
+                let deadline = next.load(Ordering::Relaxed);
+                if now + period / 4 < deadline {
+                    return gst::PadProbeReturn::Drop;
+                }
+                next.store(
+                    deadline.max(now.saturating_sub(period / 4)) + period,
+                    Ordering::Relaxed,
+                );
+                gst::PadProbeReturn::Ok
+            });
+        }
+        inner.bridge_stop = Arc::new(AtomicBool::new(false));
 
         // Set pipeline to PLAYING — ensures webrtcbin starts ICE/DTLS.
         // On failure, check the bus for the actual element error.
@@ -606,23 +648,8 @@ impl StreamSession {
         }
 
         // Create data channel for input events
-        crate::webrtc::setup_data_channel(&webrtcbin, &self.inner);
-
-        // Start compositor bridge AFTER pipeline is PLAYING. This avoids
-        // pushing frames before webrtcbin is ready, which would cause
-        // stale data bursts when ICE/DTLS completes.
-        let bridge_thread =
-            if let Some((compositor_sink, webrtc_appsrc, stop_flag)) = bridge_components {
-                let thread = std::thread::Builder::new()
-                    .name("compositor-bridge".into())
-                    .spawn(move || {
-                        crate::pipeline::bridge::run(compositor_sink, webrtc_appsrc, stop_flag);
-                    })?;
-                log::info!("Compositor bridge started (after pipeline PLAYING)");
-                Some(thread)
-            } else {
-                None
-            };
+        crate::webrtc::setup_data_channel(&webrtcbin, self.inputs.as_ref().unwrap_or(&self.inner));
+        let subscription = self.frames.attach(src);
 
         // Actively poll the WebRTC pipeline bus for fatal errors (R-M3).
         // bridge_stop doubles as the watch's stop flag: stop_webrtc sets it
@@ -639,7 +666,7 @@ impl StreamSession {
         inner.webrtc = Some(Webrtc {
             pipeline,
             webrtcbin,
-            bridge_thread,
+            subscription,
         });
         inner.phase = Phase::Streaming;
 
@@ -735,15 +762,15 @@ impl StreamSession {
     /// the packets find the container without pinning an IP that could
     /// change on restart.
     ///
-    /// Called once the container is up; a session that never calls this keeps
-    /// `gamepad: None` and silently drops gamepad messages, which is what
-    /// non-retro images want.
-    pub fn configure_gamepad(&self, container_name: &str, deadzone: f64) {
+    pub fn configure_gamepad(&self, remote: Option<&str>, deadzone: f64) {
         let mut inner = self.inner.lock();
         inner.gamepad_deadzone = if deadzone.is_finite() {
             deadzone.clamp(0.0, 0.95)
         } else {
             DEFAULT_GAMEPAD_DEADZONE
+        };
+        let Some(container_name) = remote else {
+            return;
         };
         inner.gamepad = Some(crate::gamepad::RemoteGamepad::new(container_name, 0));
         log::info!(
@@ -787,6 +814,22 @@ impl StreamSession {
         self.inner.lock().pipeline_error_tx = Some(tx);
     }
 
+    pub fn tune_peer(&self, bitrate: u32, fps: u32) {
+        let mut inner = self.inner.lock();
+        self.fps_limit
+            .store(fps.min(inner.fps) as u64, Ordering::Relaxed);
+        if inner.webrtc_bitrate_kbps != bitrate {
+            if let Some(encoder) = inner
+                .webrtc
+                .as_ref()
+                .and_then(|w| w.pipeline.by_name("streamarr_nvenc"))
+            {
+                encoder.set_property("bitrate", bitrate);
+                inner.webrtc_bitrate_kbps = bitrate;
+            }
+        }
+    }
+
     /// Request an IDR keyframe from the encoder.
     pub fn request_keyframe(&self) {
         let inner = self.inner.lock();
@@ -817,27 +860,11 @@ impl StreamSession {
             inner.webrtc.take()
         };
 
-        // Stop the pipeline FIRST. The bridge thread may be blocked inside
-        // `webrtc_src.push_sample()` because the downstream encoder is
-        // stalled — in that state it cannot observe `bridge_stop` and a
-        // plain `join` would hang for tens of seconds. Setting the pipeline
-        // to NULL flushes appsrc, push_sample returns FlowError::Flushing,
-        // and the bridge loop exits cleanly.
         if let Some(webrtc) = webrtc {
+            drop(webrtc.subscription);
             let _ = webrtc.pipeline.set_state(gst::State::Null);
             let _ = webrtc.pipeline.state(gst::ClockTime::from_seconds(3));
-            log::info!("WebRTC pipeline stopped");
-
-            // Now the bridge is unblocked, join it (no lock held).
-            if let Some(thread) = webrtc.bridge_thread {
-                let _ = thread.join();
-            }
         }
-
-        // NOTE: signaling_tx is kept — we reuse the same channel for the
-        //       rebuilt pipeline so the existing WebSocket keeps working.
-        // NOTE: compositor.sink was already taken by start_webrtc;
-        //       start_webrtc will look it up from the compositor pipeline.
         let mut inner = self.inner.lock();
         // Drop back to CompositorRunning when we tore down a live stream;
         // if we were already stopped (full teardown path) keep that state.
@@ -849,7 +876,9 @@ impl StreamSession {
     /// Stop only the WebRTC pipeline and bridge thread while keeping the
     /// compositor and application container alive for reconnect grace.
     pub fn stop_webrtc_pipeline(&self) {
+        let _guard = self.lifecycle.lock();
         self.stop_webrtc();
+        self.inner.lock().signaling_tx = None;
     }
 
     // ── Resolution change (pipeline restart) ────────────────────────────
@@ -862,6 +891,12 @@ impl StreamSession {
     /// VA-API hardware encoders receive buffers at a different resolution
     /// than their internal state during a live caps renegotiation.
     pub fn change_resolution(&self, width: u32, height: u32) -> anyhow::Result<()> {
+        let Some(_guard) = self.lifecycle.try_lock() else {
+            return Ok(());
+        };
+        if !self.is_streaming() {
+            return Ok(());
+        }
         // Round to even numbers — H.264/H.265 encoders require even dimensions
         let width = (width + 1) & !1;
         let height = (height + 1) & !1;
@@ -1108,4 +1143,35 @@ mod tests {
             .expect_err("phase guard rejects after stop");
         assert!(err.to_string().contains("expected Created"), "{err}");
     }
+}
+
+fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
+    let info = gstreamer_video::VideoInfo::from_caps(sample.caps()?).ok()?;
+    let scale = (640.0 / info.width() as f64)
+        .min(360.0 / info.height() as f64)
+        .min(1.0);
+    let dimension = |n: u32| ((n as f64 * scale).round() as i32).max(2) & !1;
+    let caps = gst::Caps::builder("image/jpeg")
+        .field("width", dimension(info.width()))
+        .field("height", dimension(info.height()))
+        .field("pixel-aspect-ratio", gst::Fraction::new(1, 1))
+        .build();
+    let jpeg =
+        gstreamer_video::convert_sample(sample, &caps, gst::ClockTime::from_seconds(1)).ok()?;
+    let bytes = jpeg.buffer()?.map_readable().ok()?;
+    (bytes.len() <= 256 * 1024).then(|| glib::base64_encode(&bytes).to_string())
+}
+
+#[test]
+fn notification_preview_encodes_raw_frame() {
+    gst::init().unwrap();
+    let info = gstreamer_video::VideoInfo::builder(gstreamer_video::VideoFormat::Bgra, 1280, 360)
+        .build()
+        .unwrap();
+    let sample = gst::Sample::builder()
+        .caps(&info.to_caps().unwrap())
+        .buffer(&gst::Buffer::from_slice(vec![64u8; info.size()]))
+        .build();
+    let bytes = glib::base64_decode(preview_jpeg(&sample).unwrap().as_str());
+    assert!(bytes.starts_with(&[0xff, 0xd8]));
 }

@@ -6,6 +6,7 @@ import {
 } from 'src/services/nativePlayerCapacitor'
 import { logger } from 'src/utils/logger'
 import { getServerUrl } from 'src/utils/authStorage'
+import { padReader } from 'src/utils/tvNavigation'
 import { useInterval } from 'src/composables/useInterval'
 
 // An accepted answer cannot be replaced without a new offer. Give a retry
@@ -13,11 +14,20 @@ import { useInterval } from 'src/composables/useInterval'
 let retryInWebView = false
 
 /** Shared signalling, statistics and input for Lightrays sessions. */
-export function useLightraysStreaming({ android = false, renewTicket } = {}) {
+export function useLightraysStreaming({
+  android = false,
+  onDetached,
+  onPadMenu,
+  quality,
+  rumbleEnabled = true,
+  renewTicket,
+  nativeInput,
+  nativeQuality,
+} = {}) {
   // ── Reactive state ──
-  const status = ref('idle') // idle | pending | connected | streaming | error
+  const status = ref(nativeInput ? 'streaming' : 'idle') // idle | pending | connected | streaming | error
   const statusText = ref('')
-  const streaming = ref(false)
+  const streaming = ref(Boolean(nativeInput))
   // Controller status, surfaced so the UI can show whether a pad is active.
   const controllerConnected = ref(false)
   const controllerName = ref('')
@@ -39,6 +49,12 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   let dataChannel = null
   let pointerLocked = false
   let videoEl = null
+  let gameVolume = 1
+  function setGameVolume(volume) {
+    gameVolume = Math.min(1, Math.max(0, volume))
+    if (videoEl) videoEl.volume = gameVolume
+    pc?.setVolume?.(gameVolume).catch((error) => logger.debug('Game audio', error))
+  }
   let streamContainerEl = null
   let currentBaseUrl = ''
   let iceServers = [{ urls: 'stun:stun.l.google.com:19302' }]
@@ -97,24 +113,34 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   let resumeSession, reconnectTimer, connectTimeout
   let reconnectAttempts = 0
+  // Retries always use the existing session. Leave media mounted even if
+  // automatic recovery times out so the user can retry or leave explicitly.
+  function interrupted() {
+    closeTransport(true)
+    setStatus('interrupted', 'Disconnected')
+  }
+  function retryConnection() {
+    if (status.value !== 'interrupted' || !resumeSession) return
+    reconnectAttempts = 1
+    setStatus('reconnecting', 'Reconnecting…')
+    resumeSession()
+  }
   function transportLost() {
     if (!ws || status.value === 'error') return
-    if ((!streaming.value && !reconnectAttempts) || reconnectAttempts >= 2) {
+    if (reconnectAttempts >= 2) return interrupted()
+    if (!streaming.value && !reconnectAttempts) {
       setStatus('error', 'Disconnected')
       return
     }
     const resume = resumeSession
-    closeTransport()
+    closeTransport(true)
     setStatus('reconnecting', 'Reconnecting…')
     // LightRays retains the running compositor during a short disconnect.
     // Reuse only this session's ticket. Never issue another launch POST.
     const deadline = Date.now() + 24000
     function whenOnline() {
       if (resume !== resumeSession) return
-      if (Date.now() > deadline) {
-        setStatus('error', 'Disconnected')
-        return
-      }
+      if (Date.now() > deadline) return interrupted()
       if (document.hidden || navigator.onLine === false || (android && !document.hasFocus())) {
         reconnectTimer = setTimeout(whenOnline, 500)
         return
@@ -138,7 +164,7 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
           refreshed = (await renewTicket(sid)) || ticket
         } catch (error) {
           if ([401, 403, 404].includes(error.response?.status)) {
-            if (resume === resumeSession) setStatus('error', 'Disconnected')
+            if (resume === resumeSession) interrupted()
             return
           }
           // A transient network failure may still leave a valid ticket.
@@ -162,7 +188,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
         .then(() => socket === ws && processMessage(event))
         .catch((e) => {
           if (socket !== ws) return
-          if (!remoteDescriptionSet) setStatus('error', 'Stream negotiation failed')
+          if (reconnectAttempts) transportLost()
+          else if (!remoteDescriptionSet) setStatus('error', 'Stream negotiation failed')
           logger.error('Lightrays signaling error:', e)
         })
     }
@@ -200,7 +227,10 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   async function processMessage(event) {
     const msg = JSON.parse(event.data)
-    if (msg.type === 'rumble') {
+    if (msg.type === 'detached') {
+      await stopStream()
+      onDetached?.()
+    } else if (msg.type === 'rumble') {
       rumble(msg)
     } else if (msg.type === 'offer') {
       await handleOffer(msg.sdp)
@@ -221,7 +251,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     } else if (reconnectAttempts && msg.error === 'session already has an active stream') {
       transportLost()
     } else if (msg.error) {
-      setStatus('error', msg.error)
+      if (reconnectAttempts) interrupted()
+      else setStatus('error', msg.error)
     }
   }
 
@@ -230,11 +261,36 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     frameWidth = 0,
     frameHeight = 0
   let frameTimeout
-  function resetVideo() {
+  let still
+  function freezeVideo() {
+    // SurfaceView keeps its last buffer. For the WebView and browsers take
+    // one copy before dropping the MediaStream, never a per-frame screenshot.
+    if (still || nativeVideo || !videoEl?.parentElement || videoEl.readyState < 2) return
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = videoEl.videoWidth
+      canvas.height = videoEl.videoHeight
+      canvas.getContext('2d').drawImage(videoEl, 0, 0)
+      canvas.style.cssText =
+        'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none'
+      canvas.style.clipPath = videoEl.style.clipPath
+      canvas.setAttribute('aria-hidden', 'true')
+      videoEl.after(canvas)
+      still = canvas
+    } catch (error) {
+      logger.debug('Last video frame unavailable', error)
+    }
+  }
+  function clearStill() {
+    still?.remove()
+    still = null
+    if (!nativeVideo) document.body.classList.remove('streamarr-native-video')
+  }
+  function resetVideo(keepFrame = false) {
     frameWidth = frameHeight = 0
     clearTimeout(frameTimeout)
-    if (nativeVideo) document.body.classList.remove('streamarr-native-video')
     nativeVideo = false
+    if (!keepFrame) clearStill()
   }
 
   async function tryAndroidPeer(sdp) {
@@ -260,7 +316,9 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
         frameHeight = event.height
       } else if (event.type === 'frame') {
         clearTimeout(frameTimeout)
+        if (!nativeVideo) ws?.send(JSON.stringify({ type: 'ready' }))
         nativeVideo = true
+        clearStill()
         document.body.classList.add('streamarr-native-video')
         streaming.value = true
         setStatus('streaming', 'Streaming')
@@ -287,7 +345,7 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     pc = peer
     let answer
     try {
-      answer = await peer.answer(sdp, iceServers)
+      answer = await peer.answer(sdp, iceServers, gameVolume)
       if (!answer.sdp || /^m=video 0 /m.test(answer.sdp)) throw new Error('Video rejected')
     } catch (error) {
       if (peer !== pc) return true
@@ -326,7 +384,7 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
       }
       pc = null
     }
-    resetVideo()
+    resetVideo(reconnectAttempts > 0)
     dataChannel = null
     remoteDescriptionSet = false
     if (android) {
@@ -357,12 +415,22 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
           event.track,
         ])
       }
-      streaming.value = true
-      setStatus('streaming', 'Streaming')
-      syncAndroidPad()
+      if (event.track.kind === 'video') {
+        const ready = () => {
+          if (connection !== pc) return
+          clearStill()
+          streaming.value = true
+          setStatus('streaming', 'Streaming')
+          startStats()
+          syncAndroidPad()
+          ws?.send(JSON.stringify({ type: 'ready' }))
+        }
+        if (videoEl.requestVideoFrameCallback) videoEl.requestVideoFrameCallback(ready)
+        else videoEl.addEventListener('playing', ready, { once: true })
+      }
+      videoEl.volume = gameVolume
       videoEl.muted = false
       videoEl.play().catch((e) => logger.debug('Autoplay prevented:', e.message))
-      startStats()
     }
 
     pc.ondatachannel = (event) => {
@@ -412,11 +480,13 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   // ── Input ──
   function inputTransport() {
+    if (nativeInput) return nativeInput
     if (dataChannel?.readyState === 'open') return dataChannel
     return ws?.readyState === WebSocket.OPEN ? ws : null
   }
 
   function sendInput(msg) {
+    if (nativeInput) return nativeInput(msg)
     inputTransport()?.send(JSON.stringify(msg))
   }
 
@@ -445,6 +515,7 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   }
   function onKeydown(e) {
     if (!streaming.value) return
+    if (suspended || e.target?.closest?.('.video-picker, .exit-card')) return
     if (e.ctrlKey && e.key === 'm') return
     e.preventDefault()
     e.stopPropagation()
@@ -453,6 +524,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   function onKeyup(e) {
     if (!streaming.value) return
+    if ((suspended || e.target?.closest?.('.video-picker, .exit-card')) && !heldKeys.has(e.code))
+      return
     if (e.ctrlKey && e.key === 'm') return
     e.preventDefault()
     e.stopPropagation()
@@ -531,11 +604,19 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   }
 
   function rumble({ player, low, high, duration }) {
-    if (player !== 0 || !streaming.value || suspended || (!androidPad && gamepadIndex === null))
+    if (
+      !(quality?.value.rumble ?? rumbleEnabled) ||
+      player !== 0 ||
+      !streaming.value ||
+      suspended ||
+      (!androidPad && gamepadIndex === null)
+    )
       return
     if (![low, high, duration].every(Number.isFinite)) return
     if (duration <= 0 || (low <= 0 && high <= 0)) return stopRumble()
-    const strength = (n) => Math.min(1, Math.max(0, n / 65535))
+    const gain = (quality?.value.rumbleStrength ?? 100) / 100
+    if (!gain) return stopRumble()
+    const strength = (n) => Math.min(1, Math.max(0, (gain * n) / 65535))
     if (androidPad) {
       vibrating = { reset: () => androidRumble(0, 0) }
       return androidRumble(
@@ -573,22 +654,104 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   let androidPad = null
   let removePadListener
+  let viewTimer
+  function cancelView() {
+    clearTimeout(viewTimer)
+    viewTimer = undefined
+  }
+  const readMenu = padReader()
+  let repeat
+  function resetMenu() {
+    clearTimeout(repeat)
+    readMenu([], 0)
+  }
+  function navigateMenu(state = androidPad) {
+    clearTimeout(repeat)
+    if (!state || !menu || suspended || document.hidden) return
+    const { sticks, buttons } = state
+    const [x, y, rx, ry] = sticks
+    const axes =
+      Math.max(Math.abs(rx), Math.abs(ry)) > Math.max(Math.abs(x), Math.abs(y)) ? [rx, ry] : [x, y]
+    const pad = {
+      index: 0,
+      mapping: 'standard',
+      axes,
+      buttons: buttons.map((pressed) => ({ pressed })),
+    }
+    const actions = readMenu([pad], performance.now())
+    // Native pads send changes only. Use the same hold/repeat timing as couch mode.
+    if (androidPad && (buttons.slice(12).some(Boolean) || axes.some((v) => Math.abs(v) > 0.55)))
+      repeat = setTimeout(navigateMenu, 40)
+    for (const action of actions) {
+      if (!menu) break
+      onPadMenu?.(action)
+    }
+  }
+  let menu = false
+  let waitForRelease = false
+  function capturePad(enabled) {
+    if (menu === enabled) return
+    menu = enabled
+    resetMenu()
+    cancelView()
+    releaseGamepad()
+    waitForRelease = padHeld(androidPad || webPad)
+  }
+  function padHeld(state) {
+    return (
+      state.buttons.some(Boolean) ||
+      state.triggers.some(Boolean) ||
+      state.sticks.some((v) => Math.abs(v) > 0.35)
+    )
+  }
   function syncAndroidPad() {
-    if (androidPad && streaming.value && !suspended && !document.hidden) syncGamepad(androidPad)
+    if (androidPad && !menu && !waitForRelease && streaming.value && !suspended && !document.hidden)
+      syncGamepad(
+        viewTimer
+          ? { ...androidPad, buttons: androidPad.buttons.map((v, i) => i !== 8 && v) }
+          : androidPad,
+      )
   }
   function onAndroidPad(state) {
+    if (state.guide) {
+      if (!suspended && !document.hidden) onPadMenu?.('guide')
+      return
+    }
     if (state.disconnected) {
+      resetMenu()
+      cancelView()
       if (androidPad) {
         androidPad = null
+        waitForRelease = false
         onGamepadDisconnected()
       }
       return
     }
-    if (suspended || document.hidden) return
     if (!androidPad) onGamepadDisconnected()
+    const before = androidPad || neutral
     androidPad = state
     controllerConnected.value = true
     controllerName.value = state.name
+    if (suspended || document.hidden) return
+    // Android may reserve Guide. Briefly defer only View so View + Menu
+    // opens the overlay without changing the camera or pausing the game.
+    if (state.buttons[8] && state.buttons[9] && !before.buttons[9] && (menu || viewTimer)) {
+      cancelView()
+      onPadMenu?.('guide')
+      return
+    }
+    if (menu) return navigateMenu()
+    if (waitForRelease && padHeld(state)) return
+    waitForRelease = false
+    if (onPadMenu && state.buttons[8] && !before.buttons[8] && !state.buttons[9]) {
+      viewTimer = setTimeout(() => {
+        viewTimer = undefined
+        syncAndroidPad()
+      }, 240)
+    } else if (viewTimer && !state.buttons[8]) {
+      cancelView()
+      if (streaming.value) syncGamepad(before)
+    }
     syncAndroidPad()
   }
   function onGamepadConnected({ gamepad }) {
@@ -615,6 +778,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     controllerName.value = ''
   }
 
+  let webPad = neutral,
+    guideHeld = false
   function pollGamepad() {
     gamepadRafId = requestAnimationFrame(pollGamepad)
     if (androidPad || suspended || document.hidden) return
@@ -632,7 +797,17 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
       if (!pad) return
       onGamepadConnected({ gamepad: pad })
     }
-    if (streaming.value) syncGamepad(readGamepad(pad))
+    if (!streaming.value) return
+    webPad = readGamepad(pad)
+    const guide = !!pad.buttons[rawXbox ? 8 : 16]?.pressed
+    if (guide && !guideHeld) onPadMenu?.('guide')
+    guideHeld = guide
+    if (waitForRelease) {
+      waitForRelease = padHeld(webPad)
+      return
+    }
+    if (menu) navigateMenu(webPad)
+    else syncGamepad(webPad)
   }
 
   function startGamepadPolling() {
@@ -642,6 +817,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   }
 
   function suspendGamepad() {
+    resetMenu()
+    cancelView()
     releaseInputs()
     suspended = true
     if (androidPad) androidPad = neutral
@@ -799,6 +976,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     document.removeEventListener('visibilitychange', visibilityChanged)
     window.removeEventListener('gamepadconnected', onGamepadConnected)
     window.removeEventListener('gamepaddisconnected', onGamepadDisconnected)
+    cancelView()
+    resetMenu()
     removePadListener?.()
     androidPad = null
     stopGamepadPolling()
@@ -818,12 +997,21 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     pointerLocked ? document.exitPointerLock() : videoEl?.requestPointerLock()
   }
 
-  function closeTransport() {
+  // Wait for the server's detached event before leaving. Older hosts
+  // would otherwise destroy the game after the reconnect grace period.
+  function keepGameActive() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    ws.send(JSON.stringify({ type: 'keep_active' }))
+    return true
+  }
+
+  function closeTransport(keepFrame = false) {
+    if (keepFrame && streaming.value) freezeVideo()
     clearTimeout(connectTimeout)
     releaseInputs()
     releaseGamepad()
     statsInterval.stop()
-    resetVideo()
+    resetVideo(keepFrame)
     const socket = ws
     ws = null
     if (socket && socket.readyState <= WebSocket.OPEN) socket.close()
@@ -846,11 +1034,72 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   }
 
   // ── Stats ──
+  let videoBytes = 0
+  let decodedFrames = 0
+  let measuredSeconds = 0
   let lastBytes = 0
   let lastTime = 0
 
   // Lifecycle-safe 1s stats poller; useInterval registers its own
   // onBeforeUnmount cleanup so the timer can't leak on unmount.
+  let lastFrames = null
+  let lastPackets,
+    lastLost,
+    lastFrameTime,
+    healthy = 0,
+    bad = 0,
+    target
+  function tune() {
+    if (!quality || (!nativeQuality && ws?.readyState !== WebSocket.OPEN)) return
+    const { fps } = quality.value
+    target ??= quality.value.bitrate
+    const bitrate = Math.round(target * 1000)
+    if (nativeQuality) return nativeQuality({ bitrate, fps })
+    ws.send(JSON.stringify({ type: 'quality', bitrate, fps }))
+  }
+  function applyQuality() {
+    if (quality?.value.rumble === false) stopRumble()
+    target = undefined
+    healthy = bad = 0
+    tune()
+  }
+  function sampleNativeStats(info) {
+    if (!quality || !Number.isFinite(info?.packets_received)) return
+    target ??= quality.value.bitrate
+    const loss = sampleVideo(
+      { packetsReceived: info.packets_received, packetsLost: info.packets_lost },
+      performance.now(),
+    )
+    stats.value = { ...stats.value, loss, target }
+  }
+  function sampleVideo(report, now) {
+    if (document.hidden || report.framesDecoded !== lastFrames || report.framesDecoded == null)
+      lastFrameTime = now
+    const received = report.packetsReceived
+    const lost = report.packetsLost || 0
+    const missing = Math.max(0, lost - lastLost)
+    const total = received - lastPackets + missing
+    lastPackets = received
+    lastLost = lost
+    const loss = total > 0 ? (100 * missing) / total : 0
+    if (quality?.value.adaptive && total >= 30) {
+      bad = loss >= 2 ? bad + 1 : 0
+      healthy = loss < 0.5 ? healthy + 1 : 0
+      const ceiling = quality.value.bitrate
+      if (bad >= 2 || healthy >= 12) {
+        const next =
+          bad >= 2
+            ? Math.max(Math.min(3, ceiling), Math.round(target * 0.75))
+            : Math.min(ceiling, target + Math.max(1, Math.round(ceiling * 0.05)))
+        bad = healthy = 0
+        if (next !== target) {
+          target = next
+          tune()
+        }
+      }
+    }
+    return loss
+  }
   const statsInterval = useInterval(async () => {
     if (!pc) return
     try {
@@ -866,7 +1115,8 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
           const now = performance.now()
           const dt = (now - lastTime) / 1000
           const bytes = report.bytesReceived || 0
-          const bps = dt > 0 ? ((bytes - lastBytes) * 8) / dt : 0
+          const bps = dt > 0 && bytes >= lastBytes ? ((bytes - lastBytes) * 8) / dt : 0
+          videoBytes += bytes >= lastBytes ? bytes - lastBytes : bytes
           lastBytes = bytes
           lastTime = now
           jitter = report.jitter || 0
@@ -882,13 +1132,35 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
               ? ((report.totalDecodeTime / report.framesDecoded) * 1000).toFixed(1)
               : 0
 
+          const loss = sampleVideo(report, now)
+          const frames = report.framesDecoded
+          const measured =
+            lastFrames != null && frames >= lastFrames && dt > 0
+              ? Math.round((frames - lastFrames) / dt)
+              : 0
+          if (lastFrames != null && frames >= lastFrames && dt > 0) {
+            decodedFrames += frames - lastFrames
+            measuredSeconds += dt
+          }
+          lastFrames = frames ?? null
           stats.value = {
             mbps: (bps / 1e6).toFixed(1),
-            fps: report.framesPerSecond || 0,
+            fps: report.framesPerSecond ?? measured,
             frames: report.framesDecoded || 0,
             rtt,
             jitter: (jitter * 1000).toFixed(0),
             packetsLost,
+            loss,
+            target,
+            averageFps: measuredSeconds ? Math.round(decodedFrames / measuredSeconds) : null,
+            videoBytes,
+            powerSave: s.powerSave,
+            hot: s.hot,
+            cellular: s.cellular,
+            battery: s.battery,
+            phone: s.phone,
+            charging: s.charging,
+            needsAccess: s.needsAccess,
             resolution: res,
             codec: s.get(report.codecId)?.mimeType?.replace('video/', '') || '',
             decoder: (nativeVideo ? 'Android · ' : '') + (report.decoderImplementation || ''),
@@ -901,6 +1173,11 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
           stats.value.rtt = rtt
         }
       })
+      if (document.hidden) lastFrameTime = performance.now()
+      const stall = performance.now() - lastFrameTime
+      if (streaming.value && stall > 8000) transportLost()
+      else if (stall > 3000 && ws?.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: 'keyframe' }))
     } catch (e) {
       // Stats collection is best-effort; failures are non-fatal
       logger.debug('WebRTC stats poll failed', e)
@@ -909,10 +1186,14 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
 
   function startStats() {
     clearTimeout(connectTimeout)
+    if (reconnectAttempts) stats.value = { ...stats.value, mbps: '—', fps: 0, rtt: 0 }
     reconnectAttempts = 0
     statsInterval.stop()
     lastBytes = 0
-    lastTime = performance.now()
+    lastFrames = null
+    lastPackets = lastLost = undefined
+    lastFrameTime = lastTime = performance.now()
+    applyQuality()
     statsInterval.start()
   }
 
@@ -930,6 +1211,13 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     stats,
     launchApp,
     connectWebSocket,
+    retryConnection,
+    keepGameActive,
+    capturePad,
+    navigateMenu,
+    suspendGamepad,
+    resumeGamepad,
+    setGameVolume,
     touchGamepad,
     key,
     mouseButton,
@@ -937,6 +1225,9 @@ export function useLightraysStreaming({ android = false, renewTicket } = {}) {
     bindInput,
     unbindInput,
     applyResolution,
+    applyQuality,
+    sampleNativeStats,
+    sendResize,
     toggleFullscreen,
     togglePointerLock,
     stopStream,

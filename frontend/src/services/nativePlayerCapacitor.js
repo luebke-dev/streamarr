@@ -215,12 +215,12 @@ export function androidGamePeer(onEvent) {
     }),
   )
   return {
-    async answer(sdp, iceServers) {
+    async answer(sdp, iceServers, volume = 1) {
       await listener
       if (closed) throw new Error('Peer closed')
       try {
         return await Promise.race([
-          call('open', { sdp, iceServers }),
+          call('open', { sdp, iceServers, volume }),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error('Android WebRTC timeout')), 8000)
           }),
@@ -229,11 +229,21 @@ export function androidGamePeer(onEvent) {
         clearTimeout(timer)
       }
     },
+    setVolume: (volume) => call('volume', { volume }),
     addIceCandidate: (data) => call('ice', data),
     send: (message) => call('send', { message }),
     async getStats() {
-      const { rows } = await call('stats')
-      return new Map(rows.map((row) => [row.id, row]))
+      const { rows, battery, phone, charging, needsAccess, powerSave, hot, cellular } =
+        await call('stats')
+      return Object.assign(new Map(rows.map((row) => [row.id, row])), {
+        battery,
+        phone,
+        charging,
+        needsAccess,
+        powerSave,
+        hot,
+        cellular,
+      })
     },
     close() {
       if (closed) return
@@ -245,8 +255,22 @@ export function androidGamePeer(onEvent) {
   }
 }
 
+export function requestControllerBattery() {
+  return nativePlugin()?.gameBatteryAccess?.()
+}
+
 export function androidRumble(strength, duration) {
   nativePlugin()
     ?.gameRumble?.({ strength, duration })
     ?.catch(() => {})
+}
+
+export function androidMediaVolume() {
+  const plugin = nativePlugin()
+  if (!plugin?.mediaVolume) return null
+  return {
+    read: () => plugin.mediaVolume({}),
+    set: (step) => plugin.mediaVolume({ step }),
+    listen: (update) => plugin.addListener('game:volume', update),
+  }
 }

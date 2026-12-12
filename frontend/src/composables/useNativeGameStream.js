@@ -125,7 +125,7 @@ export function useNativeGameStream({ onEnded } = {}) {
   let inputPollTimer = null
   let inputCleanup = null
 
-  async function start(itemGuid, platform = null) {
+  async function start(itemGuid, platform = null, joinSession = null, mode = 'join') {
     if (!usesNativeGameStream()) {
       state.value = {
         ...emptyGameState(),
@@ -141,6 +141,7 @@ export function useNativeGameStream({ onEnded } = {}) {
       const outcome = await invoke('game_start', {
         request: {
           mediaGuid: itemGuid,
+          ...(joinSession ? { joinSession, takeover: mode === 'takeover' } : {}),
           width,
           height,
           platform,

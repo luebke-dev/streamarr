@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { ref } from 'vue'
-import { gamePosition, useGameLayout } from 'src/composables/useGameLayout'
+import { gamePosition, useGameLayout, useGameControlProfile } from 'src/composables/useGameLayout'
 import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
 it('isolates layout drags and stores clamped coordinates only on save', () => {
@@ -62,4 +62,69 @@ it('saves sizes with positions and discards edits without mutating saved control
   editor.finishLayout(true)
   expect(controls.value.touchLayout.pip.size).toBe(200)
   expect(gamePosition(controls.value.touchLayout.abxy).zoom).toBe(1.25)
+})
+
+it('restores a title-specific layout across sessions without changing the device default or audio', () => {
+  localStorage.clear()
+  const original = { abxy: { x: 0.6, y: 0.4, size: 130 } }
+  writePreferences({ ...readPreferences(), touchLayout: original, touchOpacity: 73 })
+  const rdr = useGameControlProfile('rdr')
+  expect(rdr.personal.value).toBe(false)
+  rdr.selectProfile(true)
+  expect(rdr.controls.value.touchLayout).toEqual(original)
+  rdr.controls.value.touchLayout.abxy.size = 165
+  rdr.controls.value.touchMode = 'mouse'
+  rdr.controls.value.lockLeft = false
+  writePreferences({ ...readPreferences(), pipVideoVolume: 43 })
+  rdr.controls.value.touchOpacity = 37
+  expect(readPreferences().pipVideoVolume).toBe(43)
+  expect(readPreferences().touchLayout).toEqual(original)
+  const wow = useGameControlProfile('wow')
+  expect(wow.controls.value.touchOpacity).toBe(73)
+  expect(wow.controls.value.lockLeft).toBe(true)
+  wow.selectProfile(true)
+  wow.controls.value.lockRadius = 200
+  const resumed = useGameControlProfile('rdr')
+  expect(resumed.personal.value).toBe(true)
+  expect(resumed.controls.value).toMatchObject({
+    touchLayout: { abxy: { size: 165 } },
+    touchMode: 'mouse',
+    touchOpacity: 37,
+    lockLeft: false,
+  })
+  resumed.selectProfile(false)
+  expect(resumed.controls.value.touchLayout).toEqual(original)
+  const again = useGameControlProfile('rdr')
+  expect(again.personal.value).toBe(false)
+  again.selectProfile(true)
+  expect(again.controls.value.touchLayout.abxy.size).toBe(165)
+  expect(useGameControlProfile('wow').controls.value.lockRadius).toBe(200)
+  localStorage.clear()
+})
+
+it('loads the signed-in controller layouts and syncs edits without stream settings', async () => {
+  localStorage.clear()
+  const auth = {
+    user: { guid: 'user' },
+    fetchGamingPreferences: async () => ({
+      controller_profiles: {
+        default: { touchScale: 81 },
+        game: { active: true, controls: { touchScale: 85 } },
+        other: { active: true },
+      },
+    }),
+    updateGamingPreferences: vi.fn(async () => ({})),
+  }
+  const layout = useGameControlProfile('game', auth)
+  await Promise.resolve()
+  expect(layout.controls.value.touchScale).toBe(85)
+  expect(auth.updateGamingPreferences).not.toHaveBeenCalled()
+  layout.controls.value.touchScale = 94
+  layout.flush()
+  const { controller_profiles: profiles } = auth.updateGamingPreferences.mock.calls[0][0]
+  expect(profiles.game.controls.touchScale).toBe(94)
+  expect(profiles.default.touchScale).toBe(81)
+  expect(profiles.other.active).toBe(true)
+  expect(profiles.default.bitrate).toBeUndefined()
+  localStorage.clear()
 })

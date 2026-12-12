@@ -92,10 +92,11 @@ export function createTauriAdapter(runtime = null) {
     },
 
     /** Starts one library item. The shell resolves the stream itself. */
-    async start(itemGuid, startOverride = null) {
+    async start(itemGuid, startOverride = null, gameOverlay = false) {
       return invoke('play_media', {
         itemGuid,
         startOverride: startOverride ?? null,
+        ...(gameOverlay ? { gameOverlay: true } : {}),
       })
     },
 

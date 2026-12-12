@@ -25,10 +25,10 @@ export function navigationRoot() {
   )
 }
 
-export function targets(root = navigationRoot()) {
+export function targets(root = navigationRoot(), selector = controls) {
   const seen = new Map()
   const results = new Map()
-  for (const el of root.querySelectorAll(controls)) {
+  for (const el of root.querySelectorAll(selector)) {
     if (
       el.closest(
         '[hidden],[inert],[aria-hidden="true"],[aria-disabled="true"],.disabled,.q-drawer--hidden',
