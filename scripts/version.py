@@ -1,21 +1,11 @@
 #!/usr/bin/env python3
-"""One product version, six places, one command.
-
-Streamarr is not one artifact: the backend is a Python package, the web UI and
-the two shells are npm packages, the Tauri shell is also a Rust crate, and the
-desktop app decides whether to offer an update by comparing its *own* version
-against the release feed. A version that disagrees with itself is therefore not
-cosmetic - it makes a user either miss an update or be offered one they already
-have.
-
-`VERSION` is the only file a human edits. `set` writes it to every manifest, and
-`check` fails when any of them drifts. Both run in CI, so a release tag that does
-not match the manifests never reaches a registry.
+"""Manage Streamarr's CalVer across the product manifests and lockfiles.
 
 Usage:
     scripts/version.py show          # print the product version
     scripts/version.py check         # exit 1 if any manifest disagrees
-    scripts/version.py set 2026.3.0  # write the version everywhere
+    scripts/version.py next beta|stable|patch  # prepare a release locally
+    scripts/version.py set 2026.12.0-beta.1  # write the version everywhere
 """
 
 from __future__ import annotations
@@ -23,14 +13,80 @@ from __future__ import annotations
 import json
 import re
 import sys
+from datetime import date
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION_FILE = ROOT / "VERSION"
 
-# Scheme: year.release.patch - 2026.2.1 is the second release line of 2026, first
-# patch. Nothing else in the repo may invent a second scheme for a shipped piece.
-SEMVERISH = re.compile(r"^(?P<year>\d{4})\.(?P<release>\d+)\.(?P<patch>\d+)$")
+# Bound the counters so every supported version has an ordered Android code.
+CALVER = re.compile(
+    r"(?P<year>20[0-9]{2})\.(?P<month>[1-9]|1[0-2])\.(?P<patch>0|[1-9][0-9]?)"
+    r"(?:-beta\.(?P<beta>[1-9][0-9]?))?"
+)
+
+
+def parse(value: str) -> tuple[int, int, int, int]:
+    match = CALVER.fullmatch(value)
+    if not match:
+        raise ValueError(f"Invalid CalVer {value!r}. Expected YYYY.M.PATCH[-beta.N]")
+    return tuple(int(part) for part in match.groups("100"))
+
+
+def next_version(current: str, kind: str, today: date) -> str:
+    year, month, patch, beta = parse(current)
+    if kind == "beta":
+        if (today.year, today.month) > (year, month):
+            return f"{today.year}.{today.month}.0-beta.1"
+        if beta < 99:
+            return f"{year}.{month}.{patch}-beta.{beta + 1}"
+    if kind == "stable" and beta < 100:
+        return current.split("-")[0]
+    if kind == "patch" and beta == 100 and patch < 99:
+        return f"{year}.{month}.{patch + 1}"
+    raise ValueError(f"Cannot prepare {kind} from {current}")
+
+
+def channels(version: str, published: list[str]) -> list[str]:
+    """Resolve moving tags from published releases, including older-line fixes."""
+    current = parse(version)
+    year, month, patch, sequence = current
+    previous = {
+        parse(tag[1:])
+        for tag in published
+        if tag.startswith("v") and CALVER.fullmatch(tag[1:])
+    }
+    stable = {v for v in previous if v[3] == 100}
+    if sequence == 100:
+        if patch == 0 and not any(
+            v[:3] == current[:3] and v[3] < 100 for v in previous
+        ):
+            raise ValueError("Publish a beta before the monthly release")
+        if patch and (year, month, patch - 1, 100) not in stable:
+            raise ValueError("Previous patch has not been published")
+    elif any(v[:3] == current[:3] for v in stable):
+        raise ValueError("This version has already reached stable")
+
+    tags = [version]
+    if sequence == 100:
+        if not any(v[:2] == current[:2] and v > current for v in stable):
+            tags.append(f"{year}.{month}")
+        if not any(v > current for v in stable):
+            tags.extend(["stable", "latest"])
+    if not any(v > current for v in previous):
+        tags.append("beta")
+    return tags
+
+
+CHART = ROOT / "deployment/helm/streamarr/Chart.yaml"
+LOCKS = [ROOT / "backend/uv.lock", ROOT / "frontend/src-tauri/Cargo.lock"]
+LOCK_PATTERN = re.compile(r'(?m)^name = "streamarr"\nversion = "([^"]+)"')
+
+
+def lock_version(path: Path, version: str) -> str:
+    # uv records the normalized PEP 440 spelling of a beta.
+    return version.replace("-beta.", "b") if path.name == "uv.lock" else version
+
 
 JSON_TARGETS = [
     ROOT / "frontend" / "package.json",
@@ -127,6 +183,8 @@ def _all_versions() -> dict[str, str | None]:
         found[str(path.relative_to(ROOT))] = _read_json_version(path)
     for path in TOML_TARGETS:
         found[str(path.relative_to(ROOT))] = _read_toml_version(path)
+    match = re.search(r'^appVersion: "([^"]+)"', CHART.read_text(), re.M)
+    found["Helm appVersion"] = match[1] if match else None
     return found
 
 
@@ -137,8 +195,7 @@ def cmd_show() -> int:
 
 def cmd_check() -> int:
     version = read_version()
-    if not SEMVERISH.match(version):
-        sys.exit(f"VERSION '{version}' is not year.release.patch")
+    parse(version)
 
     failures: list[str] = []
     for name, found in _all_versions().items():
@@ -147,12 +204,16 @@ def cmd_check() -> int:
         elif found != version:
             failures.append(f"{name}: {found} != {version}")
 
+    for path in LOCKS:
+        if LOCK_PATTERN.findall(path.read_text()) != [lock_version(path, version)]:
+            failures.append(f"{path.relative_to(ROOT)}: stale product version")
+
     # A tag is the other place the version is stated, so it has to agree too.
     tag = (sys.argv[2] if len(sys.argv) > 2 else "").strip()
     if not tag:
         import os
 
-        tag = os.environ.get("GITHUB_REF_NAME", "").strip()
+        tag = os.environ.get("GITHUB_REF", "").removeprefix("refs/tags/")
     if tag.startswith("v") and tag[1:] != version:
         failures.append(f"tag {tag} != VERSION {version}")
 
@@ -165,10 +226,26 @@ def cmd_check() -> int:
 
 
 def cmd_set(new_version: str) -> int:
-    if not SEMVERISH.match(new_version):
-        sys.exit(f"'{new_version}' is not year.release.patch (e.g. 2026.3.0)")
-
+    parse(new_version)
     previous = read_version()
+    updates = {}
+    for path in LOCKS:
+        text = path.read_text()
+        matches = list(LOCK_PATTERN.finditer(text))
+        if len(matches) != 1:
+            sys.exit(f"Expected exactly one streamarr package in {path}")
+        start, end = matches[0].span(1)
+        updates[path] = text[:start] + lock_version(path, new_version) + text[end:]
+    for path, text in updates.items():
+        path.write_text(text)
+    CHART.write_text(
+        re.sub(
+            r"^appVersion: .*$",
+            f'appVersion: "{new_version}"',
+            CHART.read_text(),
+            flags=re.M,
+        )
+    )
     VERSION_FILE.write_text(f"{new_version}\n", encoding="utf-8")
     for path in JSON_TARGETS:
         _write_json_version(path, new_version)
@@ -186,7 +263,7 @@ def cmd_set(new_version: str) -> int:
         print("left alone (internal, not shipped):")
         for line in internal:
             print(f"  {line}")
-    print("next: update CHANGELOG.md, commit, then tag v" + new_version)
+    print("Next, review the changes, commit and tag v" + new_version)
     return 0
 
 
@@ -195,10 +272,15 @@ def main(argv: list[str]) -> int:
         print(__doc__)
         return 0 if len(argv) > 1 else 2
     command = argv[1]
+    if command == "channels":
+        print(" ".join(channels(read_version(), sys.stdin.read().splitlines())))
+        return 0
     if command == "show":
         return cmd_show()
     if command == "check":
         return cmd_check()
+    if command == "next" and len(argv) == 3:
+        return cmd_set(next_version(read_version(), argv[2], date.today()))
     if command == "set":
         if len(argv) < 3:
             sys.exit("usage: scripts/version.py set 2026.3.0")
@@ -207,4 +289,7 @@ def main(argv: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv))
+    try:
+        raise SystemExit(main(sys.argv))
+    except ValueError as exc:
+        sys.exit(str(exc))

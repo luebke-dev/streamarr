@@ -2,7 +2,14 @@
 
 from httpx import AsyncClient
 
+from streamarr.api.v1 import system
 from streamarr.models.user import User
+
+
+def test_product_version_keeps_calver_beta_spelling(monkeypatch):
+    for package, display in [("2026.12.0b10", "2026.12.0-beta.10"), ("2026.12.1", "2026.12.1")]:
+        monkeypatch.setattr(system, "version", lambda _name, value=package: value)
+        assert system._app_version() == display
 
 
 class TestSystemHealth:
@@ -10,7 +17,7 @@ class TestSystemHealth:
         resp = await client.get("/api/system/ping")
 
         assert resp.status_code == 200
-        assert resp.json() == "streamarr.media"
+        assert resp.json() == "Streamarr"
 
     async def test_endpoint_does_not_require_auth(self, client: AsyncClient):
         resp = await client.get(
@@ -41,9 +48,9 @@ class TestPublicSystemInfo:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["product_name"] == "streamarr.media"
+        assert data["product_name"] == "Streamarr"
         assert "version" in data
-        assert data["site_name"] == "streamarr.media"
+        assert data["site_name"] == "Streamarr"
         assert data["locale"]
         assert "database_configured" not in data
         assert "redis_configured" not in data
@@ -66,7 +73,7 @@ class TestSystemInfo:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["product_name"] == "streamarr.media"
+        assert data["product_name"] == "Streamarr"
         assert data["authenticated_as"] == str(test_superuser.guid)
         assert data["database_configured"] is True
         assert data["redis_configured"] is True
@@ -83,7 +90,7 @@ class TestSystemInfo:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["product_name"] == "streamarr.media"
+        assert data["product_name"] == "Streamarr"
         assert data["authenticated_as"] == str(test_superuser.guid)
         assert "generated_at" in data
         assert "database_configured" in data

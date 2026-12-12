@@ -24,31 +24,38 @@ name: Build and publish images
 #   states it explicitly ("Do not push ... is never pulled"); its ghcr.io tag
 #   exists only to satisfy lightrays' registry allowlist.
 #
-# Tags: the branch name and commit SHA on a push to main, and on a `v*` release
-# tag the version, the floating `year.release`, and `latest` - so a deployment
-# can pin an exact image, follow a release line, or follow releases. `latest` is
-# deliberately not published from main: it must never point at unreleased code.
+# Push candidates by commit. Only the promotion job writes release channels.
 
 on:
   push:
     branches: [main]
     tags: ["v*"]
     paths:
+      - "VERSION"
+      - "scripts/version.py"
       - "backend/**"
       - "frontend/**"
       - "lightrays/**"
       - "downloaders/**"
       - "containers/**"
-      - "deployment/docker/ffmpeg/**"
+      - "deployment/docker/**"
+      - "deployment/install.sh"
+      - "deployment/test-*"
+      - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
   pull_request:
     paths:
+      - "VERSION"
+      - "scripts/version.py"
       - "backend/**"
       - "frontend/**"
       - "lightrays/**"
       - "downloaders/**"
       - "containers/**"
-      - "deployment/docker/ffmpeg/**"
+      - "deployment/docker/**"
+      - "deployment/install.sh"
+      - "deployment/test-*"
+      - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
   workflow_dispatch:
     inputs:
@@ -80,6 +87,10 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Check version, tag and release rules
+        run: |
+          python3 scripts/version.py check
+          python3 -m unittest discover -s scripts -p 'test_*.py'
       - name: Every Compose build target resolves to an existing Containerfile
         run: |
           python3 - <<'PY'
@@ -226,15 +237,9 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.name }}
+          flavor: latest=false
           tags: |
-            type=ref,event=branch
-            type=sha,format=long
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            # `latest` follows releases only. On main it would point at code
-            # nobody has released, which is precisely what a version tag exists
-            # to prevent.
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=raw,value=build-${{ github.run_id }}
 
       - name: Build and push
         if: steps.gate.outputs.build == 'true'
@@ -256,3 +261,77 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.image }}
           provenance: true
           sbom: true
+
+  installation:
+    if: github.event_name == 'push'
+    needs: build
+    uses: ./.github/workflows/installer.yml
+    with:
+      image_tag: build-${{ github.run_id }}
+
+  promote:
+    if: github.event_name == 'push'
+    needs: installation
+    runs-on: ubuntu-latest
+    concurrency:
+      group: streamarr-publish-${{ github.ref_type }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Select channels and promote the tested manifests
+        id: promote
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+              --jq '.[] | select(.draft == false) | .tag_name' > published.txt
+            if grep -Fxq "$GITHUB_REF_NAME" published.txt; then
+              echo "Release already published. Preserving its images."
+              exit 0
+            fi
+            tags=$(python3 scripts/version.py channels < published.txt)
+          else
+            tags="dev main"
+          fi
+          echo "tags=$tags" >> "$GITHUB_OUTPUT"
+          images=(backend frontend fingerprint lightrays torrent usenet spotify retro)
+          for image in "${images[@]}"; do
+            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
+            docker buildx imagetools inspect "$ref:build-$GITHUB_RUN_ID" >/dev/null
+          done
+          for image in "${images[@]}"; do
+            ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
+            args=(--tag "$ref:sha-$GITHUB_SHA")
+            for tag in $tags; do args+=(--tag "$ref:$tag"); done
+            docker buildx imagetools create "${args[@]}" "$ref:build-$GITHUB_RUN_ID"
+          done
+      - name: Generate release notes and publish the Compose files
+        if: github.ref_type == 'tag' && steps.promote.outputs.tags != ''
+        env:
+          TAGS: ${{ steps.promote.outputs.tags }}
+        run: |
+          set -euo pipefail
+          flags=(--latest=false)
+          if [[ $GITHUB_REF_NAME == *-beta.* ]]; then
+            flags+=(--prerelease)
+          elif [[ " $TAGS " == *" stable "* ]]; then
+            flags=(--latest)
+          fi
+          cp deployment/docker/docker-compose.yml compose.yaml
+          cp deployment/docker/.env.example streamarr.env.example
+          notes=$(printf 'Compose image pin: `IMAGE_TAG=%s`\n' "${GITHUB_REF_NAME#v}")
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
+            compose.yaml streamarr.env.example deployment/docker/{manage.sh,transcoding.yaml}

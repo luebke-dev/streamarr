@@ -25,7 +25,7 @@ OUTRO_ANALYSIS_DURATION = 300  # Last 5 minutes
 CREDITS_ANALYSIS_DURATION = 900  # Last 15 minutes
 MIN_CONFIDENCE = 0.7
 CHROMAPRINT_IMAGE = os.getenv(
-    "CHROMAPRINT_IMAGE", "ghcr.io/luebke-dev/streamarr-fingerprint:main"
+    "CHROMAPRINT_IMAGE", "ghcr.io/luebke-dev/streamarr-fingerprint:stable"
 )
 
 

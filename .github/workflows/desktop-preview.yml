@@ -42,7 +42,7 @@ jobs:
               and .conclusion == "success") | .head_sha')
           [[ $sha =~ ^[0-9a-f]{40}$ ]]
           version=$(gh api "repos/$GH_REPO/contents/VERSION?ref=$sha" --jq .content | base64 -d)
-          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[1-9][0-9]?)?$ ]]
           tag="desktop-preview-$version-$PREVIEW"
           gh api "$endpoint/artifacts" > artifacts.json
           mkdir packages
