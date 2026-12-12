@@ -91,6 +91,13 @@
           </template>
         </q-select>
 
+        <q-select
+          v-if="folders.length"
+          v-model="library.path"
+          :options="folders.map((item) => item.path)"
+          outlined
+          :label="$t('setupGuide.folders')"
+        />
         <!-- Library Path -->
         <q-input
           v-model="library.path"
@@ -151,10 +158,11 @@
 
 <script setup>
 import { ref, computed, watch, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import {
+  libraryFolders,
   getLibraryTypes,
   getLibraryPlugins,
   getLibraryMetadataProviders,
@@ -163,6 +171,8 @@ import {
 import { logger } from 'src/utils/logger'
 
 const router = useRouter()
+const route = useRoute()
+const folders = ref([])
 const $q = useQuasar()
 const { t } = useI18n()
 
@@ -212,6 +222,7 @@ watch(
   () => library.value.type,
   async (newType) => {
     if (newType) {
+      selectDefaultFolder(newType)
       library.value.plugin_id = '' // Reset plugin selection
       library.value.metadata_provider = '' // Reset metadata provider selection
       await Promise.all([loadPlugins(newType), loadMetadataProviders(newType)])
@@ -297,7 +308,10 @@ function showPathInfo() {
 async function createLibrary() {
   saving.value = true
   try {
-    await createLibraryRequest(library.value)
+    const { metadata_provider, ...payload } = library.value
+    if (metadata_provider) payload.settings = { metadata_providers: [metadata_provider] }
+    await createLibraryRequest(payload)
+    if (route.query.setup === 'libraries') return router.replace('/admin/setup?step=libraries')
 
     // Redirect to library settings page (convert type to lowercase for URL)
     router.push(`/admin/libraries/${library.value.type.toLowerCase()}`)
@@ -315,8 +329,23 @@ async function createLibrary() {
   }
 }
 
+function selectDefaultFolder(type) {
+  const root = folders.value.find((item) => item.key === type.toLowerCase() + '_library')
+  if (
+    root &&
+    (!library.value.path || folders.value.some((item) => item.path === library.value.path))
+  )
+    library.value.path = root.path
+}
+
 // Load library types on mount
 onMounted(() => {
+  libraryFolders()
+    .then((rows) => {
+      folders.value = rows
+      if (library.value.type) selectDefaultFolder(library.value.type)
+    })
+    .catch(() => {})
   loadLibraryTypes()
 })
 </script>

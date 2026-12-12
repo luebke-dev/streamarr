@@ -1,36 +1,15 @@
-# Deployment Overview
+# Deployment
 
-streamarr.media ships four supported deployment models, each with a clearly assigned role and a single source of truth in the repository's `deployment/` directory. Change the maintained file for your target — never a downstream copy.
+For a single Linux host, follow the [Docker Compose installation guide](../getting-started/installation.md). The downloadable Compose file and the optional Linux installer use the same production definition from `deployment/docker/docker-compose.yml`. The repository root Compose file is for development.
 
-## The four models
-
-| Model | Path | Target | Status |
-|-------|------|--------|--------|
-| **Helm chart** | `deployment/helm/streamarr` | Kubernetes / production | Authoritative for K8s |
-| **Docker Compose (prod)** | `deployment/docker/docker-compose.yml` | Single-host production, pre-built registry images | Authoritative for single-host prod |
-| **Root Compose (dev)** | `docker-compose.yml` (repo root) | Local development, all images built locally | Not a production artifact |
-| **Podman quadlets** | `deployment/quadlets/*.container` + `streamarr.network` | Single-host Podman + systemd | Lean SABnzbd-only variant |
-
-!!! tip "Rules of thumb"
-    Kubernetes → **Helm** (nothing else is kept current for K8s). One box with Docker → **`docker/docker-compose.yml`** or the installer. One box with Podman/systemd → **quadlets**. Hacking on the code → the repo-root compose file.
-
-## Single-host production
-
-The prod Compose file pulls images from `registry.gitlab.com/streamarr.media`. For a fresh box, the interactive installer bootstraps everything:
-
-```bash
-git clone https://github.com/luebke-dev/streamarr.git
-sudo bash streamarr/deployment/install.sh
-```
-
-It installs Docker (Debian/Fedora/RHEL), generates secrets with `openssl rand`, writes a `chmod 600` `.env` plus a systemd unit, and emits a **generated subset** of the maintained Compose file with only the services you opt into. For the full service set (the three Rust downloaders in addition to SABnzbd), deploy `docker/docker-compose.yml` directly — it remains the source of truth.
+Use the Helm chart for Kubernetes or the quadlet units for a Podman deployment managed by systemd.
 
 ## Kubernetes (Helm)
 
-The chart is published as an OCI artifact:
+From a repository checkout, prepare a values file with the image repositories and tags available to your cluster. Install the local chart with Helm.
 
 ```bash
-helm install streamarr oci://registry.gitlab.com/streamarr.media/deployment/streamarr \
+helm install streamarr ./deployment/helm/streamarr -f my-values.yaml \
   --namespace streamarr --create-namespace \
   --set secrets.postgresPassword=$(openssl rand -hex 32) \
   --set secrets.secretKey=$(openssl rand -hex 32) \
@@ -109,28 +88,17 @@ Database migrations run as a dedicated **one-shot step** before any app process 
 === "Quadlets"
     `streamarr-migrate.container` is a `Type=oneshot` unit; the app units order themselves `After=`/`Requires=` it.
 
-Secrets are never committed. Compose reads a git-ignored `.env` (copy `docker/.env.example`; keys: `SECRET_KEY`, `POSTGRES_PASSWORD`, `LIGHTRAYS_JWT_SECRET`, `DOWNLOADER_WEBHOOK_SECRET`); Helm uses the `secrets:` values block or `secrets.existingSecret` and fails fast when one is missing; quadlets use the systemd EnvironmentFile above.
+Production Compose generates keys under `DATA_DIR/secrets` on first start. Back up that directory together with your database. Helm reads `secrets` or `secrets.existingSecret`. Quadlets use the systemd EnvironmentFile above.
 
 !!! note "Elasticsearch is pinned to 9.2.0"
     The backend's Python client requires 9.x and refuses the handshake against an 8.x server. Every model pins **Elasticsearch 9.2.0** (`ES_IMAGE_TAG` in Compose, `elasticsearch.image.tag` in Helm, hardcoded in the quadlet).
 
 ## Service topology and ports
 
-The stack: one-shot migrate, FastAPI backend, TaskIQ workers plus a singleton scheduler, the Quasar frontend, Lightrays game streaming, downloaders (SABnzbd and/or the Rust torrent/spotify/usenet services), PostgreSQL 16, Redis 7, and Elasticsearch 9.2.0. The dev Compose and Helm additionally run an nginx proxy in front of the backend.
-
-Default host ports on the single-host prod model (all overridable via `.env`):
-
-| Service | Port | Notes |
-|---------|------|-------|
-| Frontend | `3000` | `FRONTEND_PORT` (dev compose maps 3001) |
-| Backend API | `8000` | `BACKEND_PORT` |
-| Lightrays | `8009` | `network_mode: host` for WebRTC UDP (`LIGHTRAYS_PORT`) |
-| SABnzbd | `8080` | `SABNZBD_PORT` |
-| spotify / torrent / usenet downloaders | `3001` / `3002` / `3003` | each serves `:3000` internally |
-| PostgreSQL / Redis / Elasticsearch | loopback or unpublished | not exposed by default |
+The production frontend listens on `127.0.0.1:3000` and proxies API and WebSocket requests. PostgreSQL, Redis, the backend, worker and scheduler stay on the internal network. Use `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming, monitoring or downloaders. Lightrays uses the host network.
 
 ## Observability and disaster recovery
 
-The dev Compose ships Prometheus (v2.55.1) and a fully provisioned Grafana with the "streamarr.media Overview" dashboard (`observability/`); in production, point your own Prometheus at the backend's `/metrics` endpoint and the worker metrics port. See [Monitoring](../administration/monitoring.md).
+Enable the `monitoring` profile for Prometheus and Grafana. The development stack also includes a provisioned dashboard. See [Monitoring](../administration/monitoring.md) and [Compose updates and recovery](../getting-started/installation.md#updates-and-recovery).
 
 Disaster recovery is a `pg_dump --format=custom` archive, and Streamarr produces them itself: the backend image ships the Postgres client tools, the nightly `scheduled_database_backup` task writes one into `STREAMARR_BACKUP_DIR` (default `/backups`, mounted from `<data>/backups` in every compose variant and a dedicated PVC in the chart), and `POST /api/backups/disaster-recovery/pg-dump` does it on demand (`GET /api/backups/disaster-recovery/status` reports availability). Restore with `pg_restore`, run the migrations, and reindex — Elasticsearch holds nothing that is not rebuildable from PostgreSQL, so it needs no separate backup. Media files are best handled by whatever your host already does (snapshots, restic, rclone), since they dwarf everything else and change slowly. This is deliberately separate from the in-app settings export described in [Maintenance & Backups](../administration/maintenance.md). For first-time setup, start with [Installation](../getting-started/installation.md).

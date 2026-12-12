@@ -1,34 +1,63 @@
 #!/usr/bin/env bash
-# Validate both installer profiles without modifying the host or starting Docker.
+# Validate the standalone artifact and the installer without starting services.
 set -euo pipefail
 source "$(dirname "$0")/install.sh"
 tmp=$(mktemp -d)
-trap 'rm -rf -- "$tmp"' EXIT
-INSTALL_DIR="$tmp"
-DATA_DIR="$tmp/data"
-generate_secrets
+trap 'rm -r -- "$tmp"' EXIT
+INSTALL_DIR=$tmp
+DATA_DIR=$tmp/data
+write_docker_compose
+cmp "$tmp/docker-compose.yml" "$SCRIPT_DIR/docker/docker-compose.yml"
+cd "$tmp"
+unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG CHROMAPRINT_IMAGE
+docker compose config --format json | python3 -c '
+import json,sys
+services=json.load(sys.stdin)["services"]
+assert set(services)=={"init","migrate","frontend","backend","worker","scheduler","db","redis"}
+for name,svc in services.items():
+    assert not svc.get("privileged")
+    assert not any("docker.sock" in v["target"] for v in svc.get("volumes",[]))
+    if name not in ("init","migrate"):
+        assert svc["healthcheck"],name
+    if name != "frontend":
+        assert not svc.get("ports"),name
+assert services["backend"]["image"].endswith(":stable")
+assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":stable")
+assert services["frontend"]["ports"][0]["host_ip"]=="127.0.0.1"
+assert services["backend"]["depends_on"]["migrate"]["condition"]=="service_completed_successfully"
+assert services["db"]["depends_on"]["init"]["condition"]=="service_completed_successfully"
+assert services["frontend"]["depends_on"]["backend"]["condition"]=="service_healthy"
+'
+IMAGE_TAG=beta docker compose --profile "*" config --format json | python3 -c '
+import json,sys
+services=json.load(sys.stdin)["services"]
+for name in ("backend","migrate","frontend","lightrays","worker","scheduler","spotdl","torrent-downloader","usenet-downloader"):
+    assert services[name]["image"].endswith(":beta"),name
+assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":beta")
+'
+ENABLE_ELASTICSEARCH=true
+ENABLE_LIGHTRAYS=true
+ENABLE_SABNZBD=true
 write_env_file
-test "$(stat -c %a "$tmp/.env")" = 600
-for enabled in false true; do
-    ENABLE_ELASTICSEARCH="$enabled"
-    ENABLE_LIGHTRAYS="$enabled"
-    ENABLE_SABNZBD="$enabled"
-    write_docker_compose
-    docker compose -f "$tmp/docker-compose.yml" config --format json | python3 -c '
-import json, sys
-services = json.load(sys.stdin)["services"]
-for name in ("elasticsearch", "lightrays", "sabnzbd"):
-    assert (name in services) == (sys.argv[1] == "true"), name
-for name in ("migrate", "backend", "worker", "scheduler", "frontend", "lightrays"):
-    if name not in services:
-        continue
-    target = name if name in ("frontend", "lightrays") else "backend"
-    assert services[name]["image"] == f"ghcr.io/luebke-dev/streamarr-{target}:main"
-assert services["backend"]["depends_on"]["migrate"]["condition"] == "service_completed_successfully"
-assert services["frontend"]["volumes"][0]["target"] == "/etc/nginx/templates/default.conf.template"
-assert not services["db"].get("ports")
-' "$enabled"
-done
-cp "$SCRIPT_DIR/docker/"{docker-compose.yml,frontend.conf.template,.env.example} "$tmp/"
-cp "$tmp/.env.example" "$tmp/.env"
-docker compose -f "$tmp/docker-compose.yml" config -q
+test "$(stat -c %a .env)" = 600
+if (write_env_file) >/dev/null 2>&1; then exit 1; fi
+docker compose config --services | sort >actual
+printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsearch lightrays sabnzbd | sort | diff -u - actual
+docker compose --profile '*' config --format json | python3 -c '
+import json,sys
+services=json.load(sys.stdin)["services"]
+for name in ("torrent-downloader","usenet-downloader","spotdl","grafana","prometheus"):
+    assert name in services
+for svc in services.values():
+    for port in svc.get("ports",[]):
+        assert port["host_ip"]=="127.0.0.1"
+'
+DOCKER_GID=998 docker compose -f docker-compose.yml -f "$SCRIPT_DIR/docker/transcoding.yaml" config --format json | python3 -c '
+import json,sys
+services=json.load(sys.stdin)["services"]
+for name in ("backend","worker"):
+    targets={v["target"] for v in services[name]["volumes"]}
+    assert {"/var/run/docker.sock","/library","/keys"} <= targets
+    assert services[name]["environment"]["REDIS_URL"]
+'
+echo 'Standalone, installer, optional profiles and transcoding override passed'

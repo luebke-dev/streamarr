@@ -40,3 +40,11 @@ export async function setupInstall(payload) {
   const response = await api.post('/api/install/setup', payload)
   return response.data
 }
+
+export async function getInstallWizard() {
+  return (await api.get('/api/install/wizard')).data
+}
+
+export async function completeInstallWizard() {
+  return api.post('/api/install/wizard/complete')
+}

@@ -1,78 +1,93 @@
 # Installation
 
-streamarr.media ships four supported deployment models. All of them run the same stack — API, workers, scheduler, frontend, PostgreSQL 16, Redis 7, and Elasticsearch 9.2.0 — they differ in how you install, configure, and operate it.
+## Docker Compose
 
-| Model | Use when | Source of truth |
-|-------|----------|-----------------|
-| **One-line installer** | First single-host install, guided setup | `deployment/install.sh` |
-| **Docker Compose (prod)** | Single host, full service set, pre-built registry images | `deployment/docker/docker-compose.yml` |
-| **Helm / Kubernetes** | Cluster deployments | `deployment/helm/streamarr` (also published as an OCI chart) |
-| **Podman quadlets** | Single host with Podman + systemd, lean variant | `deployment/quadlets/*.container` |
-
-!!! note "Local development"
-    The `docker-compose.yml` in the repository root builds all images locally and is **for development only** — it is not a production artifact. See the [Development Overview](../developer-guide/overview.md).
-
-## System requirements
-
-- **Host**: Linux with Docker Engine + Compose v2, Podman with quadlet support, or a Kubernetes cluster. The installer supports Debian 12+, Ubuntu 22.04+, Fedora 39+, and RHEL/CentOS/Rocky/Alma 9+.
-- **CPU**: 2+ cores; 4+ recommended for transcoding (or an Intel QuickSync-capable GPU).
-- **RAM**: 8 GB recommended — PostgreSQL, Redis, and Elasticsearch run alongside the app.
-- **Storage**: as much as your media needs, plus space for the transcode cache.
-
-## One-line installer
-
-The fastest path on a fresh Linux host:
+The preview uses `main` until the first stable release. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
 
 ```bash
-git clone https://github.com/luebke-dev/streamarr.git
-sudo bash streamarr/deployment/install.sh
+mkdir streamarr && cd streamarr
+curl -fsSLo compose.yaml https://streamarr.luebke.dev/compose.yaml
+echo IMAGE_TAG=main > .env
+docker compose up -d --wait --wait-timeout 300
 ```
 
-The interactive installer:
+Open [the setup wizard](http://localhost:3000/install) on the host. For a remote server, run `ssh -L 3000:127.0.0.1:3000 user@server` on your computer first. Keep setup private until the first administrator has signed in.
 
-1. Installs Docker Engine and Compose for your distribution.
-2. Asks for install directory (default `/opt/streamarr`), data directory (default `/var/lib/streamarr`), ports, and optional services (Elasticsearch on by default; SABnzbd and Lightrays opt-in).
-3. Generates secrets with `openssl rand` and writes a `chmod 600` `.env`.
-4. Writes a Docker Compose file, starts the stack, and installs a `streamarr.service` systemd unit so it starts on boot.
+You can also copy `deployment/docker/docker-compose.yml` from the repository into an empty directory as `compose.yaml`. The repository root contains a separate development stack. The optional Linux installer in `deployment/install.sh` installs Docker if needed, copies the production file, and configures systemd. It refuses to overwrite an existing installation.
 
-!!! note "Installer output is a subset"
-    The installer emits only the services you opt into. It does not include the Rust torrent/spotify/usenet downloader services — if you want the full stack, deploy `deployment/docker/docker-compose.yml` directly.
+### First run
 
-## Docker Compose (single host)
+The init container creates missing secrets and directories under `./data`. PostgreSQL 16 and Redis 7 start, Alembic migrates the database, and the API, worker, scheduler and frontend start. Only the web port is published. Check startup with `docker compose ps -a`. Both `init` and `migrate` should exit with code 0. For startup failures use `docker compose logs --tail=80 init db migrate backend frontend`.
 
-The maintained production Compose file uses images from `ghcr.io/luebke-dev/streamarr-*`. The default `main` tag follows development builds. Set `IMAGE_TAG` to a published version or `sha-<full commit>` to pin a build.
+The default host directories are `data/library/movies`, `shows`, `music`, `books`, `photos` and `games` under the same library root. The server sees them under `/library`. Give the app account (UID 1001) read access to existing media and write access where needed. Init prepares empty root-owned directories and leaves existing files alone. On SELinux systems the shared mounts use `:z`. Use a dedicated data directory.
+
+Follow [Quick Start](quick-start.md) to create the administrator, add a library and start the first scan. For LAN access set `FRONTEND_BIND` to the server's LAN address in `.env` and set `APP_URL` to the browser origin. For external access terminate HTTPS at a reverse proxy, forward WebSocket upgrades and point the proxy at the web port. The saved server address in Administration takes precedence over `APP_URL`. Restart the stack after changing it so every worker picks it up.
+
+### Optional services
+
+Create a file named `.env` next to `compose.yaml` and set its permissions to `600`. [Download the example](https://streamarr.luebke.dev/streamarr.env.example) for additional options. A minimal example for an installation on a dedicated disk is
+
+```dotenv
+DATA_DIR=/srv/streamarr/data
+COMPOSE_PROFILES=search,monitoring
+```
+
+Set `DATA_DIR` before first start. Changing it later selects another database and key directory. To change profiles run `docker compose up -d --wait`. Stop a service explicitly before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
+
+| Profile | Services and requirements |
+| --- | --- |
+| `search` | Elasticsearch 9.2.0. Without it Streamarr uses PostgreSQL. |
+| `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
+| `spotify`, `torrent`, `usenet` | Individual downloaders. Configure provider credentials where required. |
+| `sabnzbd` | Optional external Usenet client. |
+| `monitoring` | Prometheus on localhost:9090 and Grafana on localhost:3030. The initial Grafana admin password is stored in `data/secrets/monitoring/GRAFANA_PASSWORD`. |
+
+### Transcoding
+
+The base install supports direct playback. Streamarr can launch sibling FFmpeg containers through an optional Docker override. **Access to the Docker socket gives control over the host.** Enable it only on a trusted host. The same applies to the privileged gaming profile.
 
 ```bash
-mkdir /srv/streamarr && cd /srv/streamarr
-# Copy docker-compose.yml, frontend.conf.template and .env.example from deployment/docker here
-cp .env.example .env
-chmod 600 .env
-# Configure the values listed below before starting the stack.
-${EDITOR:-vi} .env
-docker compose up -d
+curl -fsSLo transcoding.yaml https://streamarr.luebke.dev/transcoding.yaml
+stat -c %g /var/run/docker.sock
 ```
 
-Edit `.env` before the first start. At minimum set:
+In `.env`, set `DATA_DIR` to the **absolute path of your existing data** and `DOCKER_GID` to the number printed above. Add `COMPOSE_FILE=compose.yaml:transcoding.yaml` (use `docker-compose.yml` for the installer). Run `docker compose up -d --wait`. Configure codecs under Administration → Transcoding. Hardware acceleration is optional. Set `ENABLE_HARDWARE_ACCEL=true` and `FFMPEG_DEVICE_GIDS` where required by the device. GPU visibility inside the API container alone does not establish that the encoder works.
 
-| Variable | Purpose |
-|----------|---------|
-| `SECRET_KEY` | JWT signing key — `openssl rand -hex 32` |
-| `POSTGRES_PASSWORD` | Database password |
-| `LIGHTRAYS_JWT_SECRET` | Shared secret between backend and Lightrays |
-| `DOWNLOADER_WEBHOOK_SECRET` | Authenticates downloader webhook callbacks |
-| `DATA_DIR` | Absolute host path for media, cache, and downloads |
-| `PROJECT_ROOT` | Absolute **host** path of the install dir — required for the FFmpeg transcode containers spawned via the Docker socket |
-| `APP_URL` | Canonical public URL, used for links and OIDC callbacks |
+### Updates and recovery
 
-!!! warning "Secrets are never committed"
-    `.env` is git-ignored by design. Keep it `chmod 600` and back it up with your database.
+Leave `IMAGE_TAG` unset for stable releases. Set one value in `.env` to select the same channel for all Streamarr containers.
+
+| IMAGE_TAG | Updates |
+| --- | --- |
+| `stable` | Default monthly release and fixes. `latest` is an alias. |
+| `beta` | Previews followed by the final release. |
+| `dev` | Tested development builds from main. |
+| `2026.12` | Only stable fixes for December 2026. |
+| `2026.12.1` | One specific release. |
+
+The version numbers are examples. Check [published releases](https://github.com/luebke-dev/streamarr/releases) before pinning. Back up before switching channels. An older image may need a database restore after migrations.
+
+```bash
+curl -fsSLo manage.sh https://streamarr.luebke.dev/manage.sh
+bash manage.sh backup
+bash manage.sh update
+```
+
+Review the helper before running it. Update takes a fresh snapshot, pulls images and starts Compose with readiness checks. It leaves local Compose files in place. Compare release configuration changes before upgrades. Copy the protected `snapshots/` directory off the host. Snapshots include a PostgreSQL dump, keys, Compose configuration and any `.env`. Keep your own overrides, media, downloads, game state and user files backed up separately.
+
+To restore, prepare a **new project directory** and copy a trusted snapshot's `compose.yaml`, optional `.env`, any extra override files and `manage.sh` into it. Select a fresh absolute `DATA_DIR`, a free frontend port and matching database credentials. Run `bash manage.sh restore /absolute/path/to/snapshot`. The helper checks the snapshot and refuses an existing database or keys. For a manual database restore, stop API, worker and scheduler processes first and start them again afterwards to clear cached settings. Restore the media files separately. Verify sign-in and library paths before retiring the old installation.
+
+### Existing installations
+
+Back up the old database, configuration, media and secrets first. Keep the same PostgreSQL major version. Preserve the existing `DATA_DIR` and `.env` with the original database password and signing keys. The first run imports these keys. Replace example placeholders and select the profiles previously used. API port 8000 is internal. Point reverse proxies at port 3000. Existing development deployments with source mounts require a separate migration. Keep only one production Compose file in the project directory.
+
 
 ## Kubernetes (Helm)
 
-The chart is published as an OCI artifact:
+From a repository checkout, prepare a values file with the image repositories and tags available to your cluster. Install the local chart with Helm.
 
 ```bash
-helm install streamarr oci://registry.gitlab.com/streamarr.media/deployment/streamarr \
+helm install streamarr ./deployment/helm/streamarr -f my-values.yaml \
   --namespace streamarr --create-namespace \
   --set secrets.postgresPassword=$(openssl rand -hex 32) \
   --set secrets.secretKey=$(openssl rand -hex 32) \
@@ -105,22 +120,3 @@ Migrations run as a dedicated **one-shot Alembic step** (`alembic upgrade head`)
 - **Compose / installer**: a `migrate` service; backend, worker, and scheduler wait for it via `service_completed_successfully`.
 - **Helm**: a `pre-install`/`pre-upgrade` hook Job (`migrations.enabled`, default on).
 - **Quadlets**: the `streamarr-migrate.service` oneshot unit, required by the app units.
-
-## Default ports
-
-| Service | Port | Notes |
-|---------|------|-------|
-| Frontend (web UI) | `3000` | `FRONTEND_PORT` |
-| Backend API | `8000` | `BACKEND_PORT`; docs at `/docs` |
-| Lightrays | `8009` | Prod Compose runs it with host networking for WebRTC |
-| SABnzbd | `8080` | Optional |
-| Spotify / torrent / usenet downloaders | `3001` / `3002` / `3003` | Compose prod only; torrent also uses `6881/udp` |
-| PostgreSQL / Elasticsearch | `5432` / `9200` | Bound to `127.0.0.1` by default |
-
-## First start
-
-Open `http://<your-host>:3000/install` — on a fresh installation the setup wizard walks you through creating the administrator account. Then:
-
-1. Follow the [Quick Start](quick-start.md) to configure metadata providers and create libraries.
-2. Review the [Administration Overview](../administration/overview.md) for indexers, download clients, and transcoding.
-3. For architecture details, backups, and monitoring, see the [Deployment Overview](../deployment/overview.md) and [Maintenance & Backups](../administration/maintenance.md).

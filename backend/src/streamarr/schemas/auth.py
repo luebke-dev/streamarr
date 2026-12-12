@@ -45,6 +45,7 @@ class UserInfo(BaseModel):
 
 class AuthStatus(BaseModel):
     authenticated: bool
+    gaming_enabled: bool = True
     user: UserInfo | None = None
     oidc_enabled: bool
     local_auth_enabled: bool

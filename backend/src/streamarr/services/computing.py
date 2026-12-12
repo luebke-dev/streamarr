@@ -146,6 +146,9 @@ def _data_root() -> str:
     daemon — sibling containers wouldn't be able to bind paths that only
     exist inside the backend container otherwise.
     """
+    data_host = os.environ.get("STREAMARR_DATA_HOST", "")
+    if os.path.isabs(data_host):
+        return data_host.rstrip("/")
     if os.path.exists("/.dockerenv"):
         project_root = os.environ.get("PROJECT_ROOT", "").rstrip("/")
         if not project_root:
@@ -191,7 +194,7 @@ def build_media_volumes(
     include_cache: bool = False,
     include_downloads: bool = True,
     include_books: bool = False,
-    read_only: bool = True,
+    read_only: bool = True,  # noqa: ARG001 - retained for existing callers
 ) -> dict[str, str]:
     """Build the standard set of bind mounts for ffmpeg/ffprobe.
 
@@ -233,7 +236,8 @@ def build_media_volumes(
     if include_books:
         volumes[_library_host_path("books", root)] = "/library/books"
     if include_downloads:
-        volumes[f"{root}/usenet-remote/downloads"] = "/downloads"
+        downloads = "sabnzbd" if os.environ.get("STREAMARR_COMPOSE") else "usenet-remote"
+        volumes[f"{root}/{downloads}/downloads"] = "/downloads"
     if include_cache:
         volumes[f"{root}/cache"] = "/cache"
     if include_writable_temp:
@@ -772,7 +776,9 @@ class ComputingService:
 
         from streamarr.schemas.transcoding import TranscodingSessionCreate
         from streamarr.services.system_settings import SystemSettingsService
-        from streamarr.services.transcoding_session import get_transcoding_session_service
+        from streamarr.services.transcoding_session import (
+            get_transcoding_session_service,
+        )
 
         logger.info("Starting transcoding for session %s", session_id)
 

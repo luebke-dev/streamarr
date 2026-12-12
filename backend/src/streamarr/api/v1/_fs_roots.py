@@ -31,6 +31,7 @@ _ROOT_SETTING_DEFAULTS: tuple[tuple[str, str], ...] = (
     ("plugin.music.library_path", "/library/music"),
     ("plugin.books.library_path", "/library/books"),
     ("plugin.games.library_path", "/library/games"),
+    ("plugin.photos.library_path", "/library/photos"),
 )
 
 

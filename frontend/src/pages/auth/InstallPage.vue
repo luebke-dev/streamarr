@@ -48,13 +48,96 @@
             animated
             class="install-stepper"
           >
-            <!-- Step 1: Admin -->
+            <!-- Step 1: Site -->
             <q-step
               :name="1"
+              :title="$t('installPage.step2Title')"
+              :caption="$t('installPage.step2Caption')"
+              icon="mdi-web"
+              :done="step > 1"
+            >
+              <div class="q-gutter-md">
+                <q-input
+                  v-model="form.site_name"
+                  :label="$t('installPage.siteName')"
+                  outlined
+                  dark
+                  dense
+                  :hint="$t('installPage.siteNameHint')"
+                >
+                  <template v-slot:prepend>
+                    <q-icon name="mdi-web" />
+                  </template>
+                </q-input>
+
+                <q-select
+                  v-model="form.locale"
+                  :options="localeOptions"
+                  :label="$t('installPage.language')"
+                  outlined
+                  dark
+                  dense
+                  emit-value
+                  map-options
+                  :hint="$t('installPage.languageHint')"
+                  popup-content-class="bg-grey-10 text-white"
+                >
+                  <template v-slot:prepend>
+                    <q-icon name="mdi-translate" />
+                  </template>
+                </q-select>
+              </div>
+
+              <q-stepper-navigation>
+                <q-btn
+                  unelevated
+                  @click="step = 2"
+                  :disable="!form.site_name.trim()"
+                  color="primary"
+                  :label="$t('installPage.continue')"
+                  icon-right="mdi-arrow-right"
+                />
+              </q-stepper-navigation>
+            </q-step>
+
+            <q-step :name="2" :title="$t('setupGuide.checks')" icon="mdi-server" :done="step > 2">
+              <q-list dark>
+                <q-item
+                  v-for="key in ['database', 'writable', 'space_available', 'gpu']"
+                  :key="key"
+                >
+                  <q-item-section avatar>
+                    <q-icon
+                      :name="checks[key] ? 'mdi-check-circle' : 'mdi-information-outline'"
+                      :color="checks[key] ? 'positive' : 'warning'"
+                    />
+                  </q-item-section>
+                  <q-item-section
+                    >{{ $t('setupGuide.' + key) }}
+                    <q-item-label caption v-if="!checks[key]">{{
+                      $t('setupGuide.' + key + 'Hint')
+                    }}</q-item-label>
+                  </q-item-section>
+                </q-item>
+              </q-list>
+              <q-stepper-navigation>
+                <q-btn
+                  unelevated
+                  color="primary"
+                  :label="$t('installPage.continue')"
+                  @click="step = 3"
+                />
+                <q-btn flat :label="$t('installPage.back')" @click="step = 1" />
+              </q-stepper-navigation>
+            </q-step>
+
+            <!-- Step 3: Admin -->
+            <q-step
+              :name="3"
               :title="$t('installPage.step1Title')"
               :caption="$t('installPage.step1Caption')"
               icon="mdi-account-star"
-              :done="step > 1"
+              :done="step > 3"
             >
               <div class="q-gutter-md">
                 <div class="row q-col-gutter-md">
@@ -129,71 +212,13 @@
                   :label="$t('installPage.continue')"
                   icon-right="mdi-arrow-right"
                 />
+                <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
               </q-stepper-navigation>
             </q-step>
 
-            <!-- Step 2: Site -->
+            <!-- Step 4: Confirm -->
             <q-step
-              :name="2"
-              :title="$t('installPage.step2Title')"
-              :caption="$t('installPage.step2Caption')"
-              icon="mdi-web"
-              :done="step > 2"
-            >
-              <div class="q-gutter-md">
-                <q-input
-                  v-model="form.site_name"
-                  :label="$t('installPage.siteName')"
-                  outlined
-                  dark
-                  dense
-                  :hint="$t('installPage.siteNameHint')"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-web" />
-                  </template>
-                </q-input>
-
-                <q-select
-                  v-model="form.locale"
-                  :options="localeOptions"
-                  :label="$t('installPage.language')"
-                  outlined
-                  dark
-                  dense
-                  emit-value
-                  map-options
-                  :hint="$t('installPage.languageHint')"
-                  popup-content-class="bg-grey-10 text-white"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-translate" />
-                  </template>
-                </q-select>
-              </div>
-
-              <q-stepper-navigation>
-                <q-btn
-                  unelevated
-                  @click="step = 3"
-                  color="primary"
-                  :label="$t('installPage.continue')"
-                  icon-right="mdi-arrow-right"
-                />
-                <q-btn
-                  flat
-                  @click="step = 1"
-                  color="primary"
-                  :label="$t('installPage.back')"
-                  icon="mdi-arrow-left"
-                  class="q-ml-sm"
-                />
-              </q-stepper-navigation>
-            </q-step>
-
-            <!-- Step 3: Confirm -->
-            <q-step
-              :name="3"
+              :name="4"
               :title="$t('installPage.step3Title')"
               :caption="$t('installPage.step3Caption')"
               icon="mdi-check-all"
@@ -266,7 +291,7 @@
                 />
                 <q-btn
                   flat
-                  @click="step = 2"
+                  @click="step = 3"
                   color="primary"
                   :label="$t('installPage.back')"
                   icon="mdi-arrow-left"
@@ -286,7 +311,7 @@
 import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { getInstallStatus, setupInstall } from 'src/services/authService'
+import { getInstallStatus, getInstallWizard, setupInstall } from 'src/services/authService'
 import { logger } from 'src/utils/logger'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
@@ -304,6 +329,7 @@ export default defineComponent({
     const alreadyInstalled = ref(false)
     const loading = ref(false)
     const error = ref('')
+    const checks = ref({})
     const step = ref(1)
 
     const form = ref({
@@ -337,7 +363,7 @@ export default defineComponent({
       if (!form.value.password || form.value.password.length < 8) return
       if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(form.value.password)) return
       if (form.value.password !== form.value.password_confirm) return
-      step.value = 2
+      step.value = 4
     }
 
     const checkInstallStatus = async () => {
@@ -345,6 +371,10 @@ export default defineComponent({
         checkingStatus.value = true
         const data = await getInstallStatus()
         alreadyInstalled.value = data.installed
+        if (!data.installed) {
+          const wizard = await getInstallWizard()
+          checks.value = wizard.steps.find((item) => item.id === 'system')?.details || {}
+        }
       } catch (err) {
         logger.error('Error checking install status:', err)
         alreadyInstalled.value = false
@@ -368,7 +398,7 @@ export default defineComponent({
         })
 
         if (data.success) {
-          router.push('/auth/login')
+          await router.replace({ path: '/auth/login', query: { redirect: '/admin/setup' } })
         }
       } catch (err) {
         logger.error('Installation error:', err)
@@ -383,6 +413,7 @@ export default defineComponent({
     })
 
     return {
+      checks,
       backgroundStyle,
       backgroundTitle,
       checkingStatus,
