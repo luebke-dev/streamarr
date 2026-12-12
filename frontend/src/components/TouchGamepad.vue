@@ -6,6 +6,7 @@
       :data-move="'stick' + i"
       :style="gamePosition(positions['stick' + i])"
       class="stick"
+      :aria-label="$t('playPage.stickLock', { stick: label })"
       :class="[i ? 'right' : 'left', { locked: locked[i] }]"
       @pointerdown.prevent="start($event, i + 16)"
       @pointermove="move"
@@ -19,21 +20,6 @@
         }"
         >{{ label }}</span
       >
-      <button
-        type="button"
-        tabindex="-1"
-        class="stick-lock"
-        :aria-pressed="locked[i]"
-        :aria-label="$t('playPage.stickLock', { stick: label })"
-        @pointerdown.stop.prevent="toggleLock(i)"
-        @click.stop="$event.detail === 0 && toggleLock(i)"
-      >
-        <i
-          class="mdi"
-          :class="locked[i] ? 'mdi-lock' : 'mdi-lock-open-outline'"
-          aria-hidden="true"
-        />
-      </button>
     </div>
     <button
       v-for="(label, i) in labels"
@@ -82,14 +68,6 @@ const axes = ref([0, 0, 0, 0])
 const held = new Map()
 const locked = ref([false, false])
 
-function toggleLock(stick) {
-  locked.value[stick] = !locked.value[stick]
-  if (!locked.value[stick]) {
-    axes.value.splice(stick * 2, 2, 0, 0)
-    publish()
-  }
-}
-
 function publish() {
   emit('input', {
     buttons: [...buttons.value],
@@ -103,12 +81,9 @@ function start(e, i) {
   held.set(e.pointerId, i)
   if (i >= 16) {
     const stick = i - 16
-    const box = e.currentTarget.getBoundingClientRect()
-    if (
-      locked.value[stick] &&
-      Math.hypot(e.clientX - box.left - box.width / 2, e.clientY - box.top - box.height / 2) <
-        box.width * 0.13
-    ) {
+    // A fresh touch stops a latched stick without sending a pulse in the tap direction.
+    if (locked.value[stick]) {
+      locked.value[stick] = false
       axes.value.splice(stick * 2, 2, 0, 0)
       return publish()
     }
@@ -124,8 +99,15 @@ function move(e) {
   const x = e.clientX - rect.left - rect.width / 2
   const y = e.clientY - rect.top - rect.height / 2
   const r = Math.hypot(x, y)
+  // Full deflection is available well inside the rim. Only a swipe beyond
+  // the rim latches it. A small return margin avoids flicker under the thumb.
+  const stick = i - 16
+  if (e.type === 'pointermove' && rect.width > 0) {
+    if (r > rect.width * 0.5) locked.value[stick] = true
+    else if (r < rect.width * 0.44) locked.value[stick] = false
+  }
   const scale = r < rect.width * 0.06 ? 0 : 1 / Math.max(r, rect.width * 0.3)
-  axes.value.splice((i - 16) * 2, 2, x * scale, y * scale)
+  axes.value.splice(stick * 2, 2, x * scale, y * scale)
   publish()
 }
 function end(e) {
@@ -198,6 +180,7 @@ button {
   height: 2.55em;
   bottom: 0;
   span {
+    pointer-events: none;
     display: grid;
     place-items: center;
     width: 50%;
@@ -207,30 +190,17 @@ button {
     font: bold 0.36em system-ui;
   }
 }
+.stick:active:not(.locked) {
+  border: 2px dashed #ffffffbb;
+}
 .stick.locked {
   border-color: #70dcff;
-  box-shadow: inset 0 0 0 2px #70dcff55;
+  box-shadow:
+    inset 0 0 0 2px #70dcff88,
+    0 0 10px #70dcff66;
   span {
     background: #1468bfca;
   }
-}
-.stick-lock {
-  bottom: -3%;
-  width: clamp(30px, 32%, 44px);
-  height: auto;
-  aspect-ratio: 1;
-  font-size: clamp(15px, 0.4em, 20px);
-  background: #0c182bf5;
-  &[aria-pressed='true'] {
-    color: #071321;
-    background: #70dcff;
-  }
-}
-.left .stick-lock {
-  right: -5%;
-}
-.right .stick-lock {
-  left: -5%;
 }
 .left {
   left: 0;

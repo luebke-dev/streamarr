@@ -21,38 +21,76 @@ it('tracks separate fingers and clears presses on cancellation and blur', async 
   wrapper.unmount()
 })
 
-it('latches each stick independently, releases on center, unlock, cancel and blur', async () => {
+function pad() {
   const view = mount(TouchGamepad, { global: { mocks: { $t: (key) => key } } })
-  const axes = () => view.emitted('input').at(-1)[0].sticks
-  const left = view.get('.left')
-  const right = view.get('.right')
-  for (const stick of [left, right]) {
+  function finger(side, pointerId, width) {
+    const stick = view.get('.' + side)
     stick.element.setPointerCapture = vi.fn()
-    stick.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 })
+    stick.element.getBoundingClientRect = () => ({ left: 10, top: 20, width, height: width })
+    const point = (type, x = 0, y = 0) =>
+      stick.trigger(type, {
+        pointerId,
+        clientX: 10 + width * (0.5 + x),
+        clientY: 20 + width * (0.5 + y),
+      })
+    return {
+      down: (x, y) => point('pointerdown', x, y),
+      move: (x, y) => point('pointermove', x, y),
+      up: async () => {
+        await point('pointerup')
+        await point('lostpointercapture')
+      },
+      cancel: () => point('pointercancel'),
+      locked: () => stick.classes().includes('locked'),
+    }
   }
-  async function press(stick, x, type = 'pointerup') {
-    await stick.trigger('pointerdown', { pointerId: 1, clientX: x, clientY: 50 })
-    await stick.trigger(type, { pointerId: 1 })
-    await stick.trigger('lostpointercapture', { pointerId: 1 })
+  return {
+    view,
+    left: finger('left', 1, 100),
+    right: finger('right', 2, 160),
+    axes: () => view.emitted('input').at(-1)[0].sticks,
   }
-  const lock = (stick) => stick.get('.stick-lock').trigger('pointerdown', { pointerId: 2 })
-  await lock(left)
-  await press(left, 65)
-  await lock(right)
-  await press(right, 20)
-  expect(axes()).toEqual([0.5, 0, -1, 0])
-  await press(left, 52)
-  expect(axes()).toEqual([0, 0, -1, 0])
-  await press(left, 90)
-  await lock(right)
-  expect(axes()).toEqual([1, 0, 0, 0])
-  await press(left, 90, 'pointercancel')
+}
+
+it('allows full travel inside the rim and cancels a latch by pulling back', async () => {
+  const { view, left, axes } = pad()
+  await left.down()
+  await left.move(0.45)
+  expect(axes()[0]).toBe(1)
+  await left.up()
   expect(axes()).toEqual([0, 0, 0, 0])
-  await lock(right)
-  await press(right, 80)
+  await left.down()
+  await left.move(0.55)
+  expect(left.locked()).toBe(true)
+  await left.move(0.48)
+  expect(left.locked()).toBe(true)
+  await left.move(0.36)
+  expect(left.locked()).toBe(false)
+  await left.up()
+  expect(axes()).toEqual([0, 0, 0, 0])
+  view.unmount()
+})
+
+it('latches both sticks independently past their own radii and releases on tap or blur', async () => {
+  const { view, left, right, axes } = pad()
+  await left.down()
+  await right.down()
+  await left.move(0, -0.6)
+  await right.move(0.4, 0.4)
+  await left.up()
+  await right.up()
+  expect(axes()[1]).toBe(-1)
+  expect(axes()[2]).toBeCloseTo(Math.SQRT1_2)
+  await right.down(-0.35)
+  expect(axes()).toEqual([0, -1, 0, 0])
+  await right.up()
+  expect(right.locked()).toBe(false)
   window.dispatchEvent(new Event('blur'))
   expect(axes()).toEqual([0, 0, 0, 0])
-  await press(right, 80)
+  await left.down()
+  await left.move(0.6)
+  await left.cancel()
   expect(axes()).toEqual([0, 0, 0, 0])
+  expect(left.locked()).toBe(false)
   view.unmount()
 })
