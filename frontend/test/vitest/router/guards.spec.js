@@ -10,6 +10,9 @@ const mockAuthStore = vi.hoisted(() => ({
   initialize: vi.fn(),
 }))
 
+const status = vi.hoisted(() => vi.fn())
+vi.mock('src/services/authService', () => ({ getInstallStatus: status }))
+
 const downloads = vi.hoisted(() => [])
 vi.mock('src/services/offlineLibrary', () => ({
   offlineItems: () => downloads,
@@ -30,6 +33,7 @@ vi.mock('src/router/routes', () => {
   const Stub = { template: '<div />' }
   return {
     default: [
+      { path: '/install', component: Stub, meta: { requiresAuth: false } },
       { path: '/offline', component: Stub },
       { path: '/offline/play/:id', component: Stub },
       {
@@ -71,6 +75,7 @@ function buildRouter() {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  status.mockReset().mockResolvedValue({ installed: true })
   mockAuthStore.initialized = true
   downloads.length = 0
   mockAuthStore.serverUnavailable = false
@@ -80,6 +85,21 @@ beforeEach(() => {
 })
 
 describe('router navigation guard', () => {
+  it('rechecks after an outage and first setup, then caches success', async () => {
+    const router = buildRouter()
+    status.mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ installed: false })
+    await router.push('/auth/login')
+    expect(router.currentRoute.value.path).toBe('/auth/login')
+    await router.push('/favorites')
+    expect(router.currentRoute.value.path).toBe('/install')
+    status.mockResolvedValue({ installed: true })
+    await router.push('/auth/login')
+    expect(router.currentRoute.value.path).toBe('/auth/login')
+    status.mockClear()
+    await router.push('/auth/forgot-password')
+    expect(status).not.toHaveBeenCalled()
+  })
+
   it('limits a disconnected server session to the download list and granted files', async () => {
     const router = buildRouter()
     downloads.push({ guid: 'saved' })

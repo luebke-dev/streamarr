@@ -1,18 +1,17 @@
 # Quick Start
 
-This guide takes a freshly [installed](installation.md) streamarr.media server from an empty database to a working instance: create the first admin account, configure metadata providers, create libraries, wire up download automation, import some content, and invite your users.
-
 ## 1. Run the setup wizard
 
-Open `http://<your-server>/install` in a browser. The wizard is only available while no user account exists — afterwards it reports "System already installed" and points you to the login page.
+After [installation](installation.md), open [the setup wizard](http://localhost:3000/install) on the server or through your SSH tunnel.
 
-The wizard has three steps:
+1. Choose a server name and language.
+2. Check the server status and resolve blocking errors.
+3. Enter the first administrator's name, email and password.
+4. Review the details, complete setup and sign in. The server now rejects further first-account requests.
 
-1. **Administrator Account** — first name, last name, email address, and a password (at least 8 characters, containing an uppercase letter, a lowercase letter, and a digit). The first account is automatically a full administrator.
-2. **System Configuration** — the site name (shown as the name of your media collection) and the default system language (English or German).
-3. **Confirmation** — review your entries and click **Complete Setup**.
+The browser continues to `/admin/setup`. Add a library using a folder visible inside Streamarr. Review metadata providers, playback, optional services and the public server address. The final step lets you start a scan and open the home page. You can return to `/admin/setup` later as an administrator.
 
-You are redirected to the login page; sign in with the credentials you just created. Site name and language can be changed later under **Administration → Settings**.
+The following sections explain the settings you can also change after setup.
 
 ## 2. Configure metadata providers
 
@@ -38,7 +37,7 @@ Go to **Administration → Libraries → Create Library** and create one library
 
 - **Library Type** — the media type; the matching library plugin and metadata provider are selected automatically.
 - **Library Name** — a unique name.
-- **Library Path** — where files are stored. The path must be an **existing directory** visible to the backend, e.g. `/data/library/movies`.
+- **Library Path** — where files are stored. The path must be an **existing directory** visible to the backend, e.g. `/library/movies`.
 
 !!! warning "One library per type"
     Only one library of each type can be created.

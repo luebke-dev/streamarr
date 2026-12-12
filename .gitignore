@@ -13,6 +13,8 @@
 
 # --- Laufzeit-/Mediendaten ---
 /data/
+/deployment/docker/data/
+/deployment/docker/snapshots/
 /observability/**/data/
 
 # --- Fremde Referenz-Repos (bewusst nicht Teil des Monorepos) ---

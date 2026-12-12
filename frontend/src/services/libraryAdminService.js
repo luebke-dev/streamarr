@@ -148,3 +148,8 @@ export async function getComputingStatus() {
   const response = await api.get('/api/computing/status')
   return response.data
 }
+
+export async function libraryFolders() {
+  const { data } = await api.get('/api/environment/paths')
+  return data.filter(item => item.key.endsWith('_library') && item.is_dir && item.readable)
+}

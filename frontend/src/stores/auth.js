@@ -23,6 +23,7 @@ export const useAuthStore = defineStore('auth', () => {
   const deviceId = ref(getOrCreateDeviceId())
   const isAuthenticated = ref(false)
   const isLoading = ref(false)
+  const gamingEnabled = ref(true)
   const oidcEnabled = ref(false)
   const localAuthEnabled = ref(true)
   const initialized = ref(false)
@@ -87,6 +88,7 @@ export const useAuthStore = defineStore('auth', () => {
       serverUnavailable.value = false
       isAuthenticated.value = response.data.authenticated
       user.value = response.data.user
+      gamingEnabled.value = response.data.gaming_enabled !== false
       oidcEnabled.value = response.data.oidc_enabled === true
       localAuthEnabled.value =
         response.data.local_auth_enabled ??
@@ -511,6 +513,7 @@ export const useAuthStore = defineStore('auth', () => {
     deviceId,
     isAuthenticated,
     isLoading,
+    gamingEnabled,
     oidcEnabled,
     localAuthEnabled,
     initialized,

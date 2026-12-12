@@ -115,6 +115,7 @@ export default defineComponent({
     async function refreshSessions() {
       if (
         document.hidden ||
+        authStore.gamingEnabled === false ||
         !supportsGames.value ||
         !authStore.user?.guid ||
         pending === generation

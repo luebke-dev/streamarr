@@ -49,7 +49,7 @@ export function watchAndroidGames(router, auth) {
     const server = getServerUrl().replace(/\/+$/, '')
     return player
       .watchGames(
-        owner() && server && auth.accessToken
+        auth.gamingEnabled !== false && owner() && server && auth.accessToken
           ? {
               url: server + '/api/lightrays/sessions',
               token: auth.accessToken,
@@ -91,7 +91,7 @@ export function watchAndroidGames(router, auth) {
   }
   let listening = false
   watch(
-    [() => auth.initialized, owner, () => auth.accessToken, localGameSession],
+    [() => auth.initialized, owner, () => auth.accessToken, () => auth.gamingEnabled, localGameSession],
     () => {
       if (!auth.initialized) return
       if (!listening) {
@@ -136,7 +136,7 @@ export async function companionForSession(id, takeover = false) {
 // Use the same owner-scoped rows and idle policy as Android, without fetching artwork.
 export function watchDesktopGames(router, auth, reveal, t) {
   return watch(
-    () => auth.initialized && auth.isLoggedIn && auth.user?.guid,
+    () => auth.initialized && auth.gamingEnabled !== false && auth.isLoggedIn && auth.user?.guid,
     (owner, _, cleanup) => {
       if (!owner) return
       let stopped = false

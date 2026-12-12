@@ -2,12 +2,28 @@
 
 from pathlib import Path
 
+import pytest
 from httpx import AsyncClient
 
 from streamarr.models.user import User
 
 
+@pytest.fixture(autouse=True)
+async def configured_storage(db_session, tmp_path):
+    from streamarr.services.settings import SettingsService
+
+    await SettingsService(db_session).set("downloads.path", str(tmp_path))
+
+
 class TestEnvironmentPaths:
+    async def test_unconfigured_sibling_is_forbidden(self, client, admin_headers, tmp_path):
+        response = await client.get(
+            "/api/environment/directory",
+            headers=admin_headers,
+            params={"path": str(tmp_path.parent / "other")},
+        )
+        assert response.status_code == 403
+
     async def test_paths_requires_auth(self, client: AsyncClient):
         resp = await client.get("/api/environment/paths")
         assert resp.status_code == 401
@@ -27,6 +43,7 @@ class TestEnvironmentPaths:
         data = resp.json()
         keys = {row["key"] for row in data}
         assert "cwd" in keys
+        assert "photos_library" in keys
         assert "transcoding_temp" in keys
         assert "database_url" not in keys
         assert all("readable" in row and "writable" in row for row in data)
@@ -168,6 +185,7 @@ class TestEnvironmentDirectoryTools:
         client: AsyncClient,
         test_superuser: User,
         admin_headers,
+        tmp_path: Path,
     ):
         drives = await client.get("/api/environment/drives", headers=admin_headers)
         default_directory = await client.get(
@@ -176,6 +194,6 @@ class TestEnvironmentDirectoryTools:
         )
 
         assert drives.status_code == 200
-        assert drives.json()[0]["path"] == "/"
+        assert drives.json()[0]["path"] == str(tmp_path)
         assert default_directory.status_code == 200
-        assert default_directory.json()["path"] == "/"
+        assert default_directory.json()["path"] == str(tmp_path)

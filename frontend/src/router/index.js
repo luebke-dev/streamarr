@@ -11,26 +11,6 @@ import { useAuthStore } from 'src/stores/auth'
 import { getInstallStatus } from 'src/services/authService'
 import { logger } from 'src/utils/logger'
 
-// Install status is checked at most once per app load and cached. We default to
-// "installed" so a failing/unreachable status endpoint never traps users on the
-// wizard; a fresh (uninstalled) instance flips this to false and routes to
-// /install until setup completes.
-let installStatusChecked = false
-let isInstalled = true
-
-async function ensureInstalled() {
-  if (installStatusChecked) return isInstalled
-  try {
-    const data = await getInstallStatus()
-    isInstalled = data?.installed !== false
-  } catch (error) {
-    logger.error('Install status check failed:', error?.response?.status)
-    isInstalled = true
-  }
-  installStatusChecked = true
-  return isInstalled
-}
-
 /*
  * If not building with SSR mode, you can
  * directly export the Router instantiation;
@@ -57,7 +37,21 @@ export default defineRouter(function (/* { store, ssrContext } */) {
     history: createHistory(process.env.VUE_ROUTER_BASE),
   })
 
-  // Navigation guards for authentication - ENFORCED VERSION
+  // Cache a confirmed installation for this router only. A fresh server
+  // needs another check after setup, and a temporary outage must be retried.
+  let installed = false
+  async function ensureInstalled() {
+    if (installed) return true
+    try {
+      const data = await getInstallStatus()
+      installed = data?.installed === true
+      return data?.installed !== false
+    } catch (error) {
+      logger.error('Install status check failed:', error?.response?.status)
+      return true
+    }
+  }
+
   Router.beforeEach(async (to, from, next) => {
     try {
       const authStore = useAuthStore()

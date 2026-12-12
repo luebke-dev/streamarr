@@ -1,6 +1,9 @@
 """Elasticsearch service for full-text search of movies and shows."""
 
+import asyncio
 import logging
+import os
+import socket
 import time
 from typing import Any
 from uuid import UUID
@@ -159,6 +162,12 @@ class ElasticsearchService:
         ``self.client is None`` and falls back to the local DB; leaving a
         zombie client behind otherwise lets every search 500 silently.
         """
+        if os.getenv("STREAMARR_COMPOSE") and settings.elasticsearch.host == "elasticsearch":
+            try:
+                await asyncio.get_running_loop().getaddrinfo("elasticsearch", 9200)
+            except socket.gaierror:
+                logger.info("Search profile absent, using PostgreSQL")
+                return
         client: AsyncElasticsearch | None = None
         try:
             client = AsyncElasticsearch(

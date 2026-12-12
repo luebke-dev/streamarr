@@ -58,6 +58,8 @@ class TestInstallWizardStatus:
         assert data["installed"] is False
         assert data["current_step"] == "admin_user"
         steps = {step["id"]: step for step in data["steps"]}
+        assert steps["system"]["details"]["database"] is True
+        assert "free_bytes" not in steps["system"]["details"]
         assert steps["admin_user"]["complete"] is False
         assert steps["libraries"]["complete"] is False
 
@@ -87,12 +89,16 @@ class TestInstallWizardStatus:
         db_session.add(library)
         await db_session.commit()
 
-        resp = await client.get("/api/install/wizard")
+        from .conftest import auth_headers
+
+        assert (await client.get("/api/install/wizard")).status_code == 401
+        resp = await client.get("/api/install/wizard", headers=auth_headers(user))
 
         assert resp.status_code == 200
         data = resp.json()
         steps = {step["id"]: step for step in data["steps"]}
         assert data["installed"] is True
+        assert "free_bytes" in steps["system"]["details"]
         assert steps["admin_user"]["complete"] is True
         assert steps["libraries"]["complete"] is True
         assert steps["libraries"]["details"]["library_count"] == 1
@@ -106,7 +112,7 @@ class TestInstallWizardRoutes:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["server_name"] == "streamarr.media"
+        assert data["server_name"] == "Streamarr"
         assert data["ui_culture"] == "de-DE"
 
     async def test_wizard_configuration_updates_existing_settings(
@@ -147,7 +153,7 @@ class TestInstallWizardRoutes:
         )
 
         assert resp.status_code == 200
-        assert resp.json()["server_name"] == "streamarr.media"
+        assert resp.json()["server_name"] == "Streamarr"
 
     async def test_wizard_remote_access_updates_existing_network_setting(
         self, client: AsyncClient, test_superuser: User, admin_headers, db_session
@@ -232,7 +238,7 @@ class TestInitialSetup:
         assert data["site_name"] == "My Media Server"
 
     async def test_setup_success_default_site_name(self, client: AsyncClient):
-        """When site_name is omitted, defaults to 'streamarr.media'."""
+        """When site_name is omitted, defaults to 'Streamarr'."""
         payload = {
             "email": "admin@example.com",
             "password": "Admin123!",
@@ -242,7 +248,7 @@ class TestInitialSetup:
         resp = await client.post("/api/install/setup", json=payload)
         assert resp.status_code == 200
         data = resp.json()
-        assert data["site_name"] == "streamarr.media"
+        assert data["site_name"] == "Streamarr"
 
     async def test_setup_already_installed(
         self, client: AsyncClient, db_session
@@ -299,6 +305,7 @@ class TestInitialSetup:
         from streamarr.web import app
 
         mock_db = AsyncMock()
+        mock_db.get_bind = MagicMock()
 
         # First execute: count query → 0 users
         count_result = MagicMock()

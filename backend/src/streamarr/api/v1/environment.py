@@ -104,6 +104,7 @@ async def get_environment_paths(
         "games_library": await settings_service.get(
             "plugin.games.library_path", "/library/games"
         ),
+        "photos_library": await settings_service.get("plugin.photos.library_path", "/library/photos"),
         "subtitle_fallback_font": await settings_service.get(
             "subtitles.fallback_font_path"
         ),

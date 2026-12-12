@@ -96,6 +96,7 @@
             to="/admin/vouchers"
           />
         </template>
+        <DrawerItem icon="mdi-tune-variant" :title="$t('setupGuide.title')" to="/admin/setup" />
         <DrawerItem icon="mdi-cog" :title="$t('adminMenu.settings')" to="/admin/settings" />
         <DrawerItem
           icon="mdi-file-arrow-left-right"
@@ -133,6 +134,15 @@
       <GlobalBanners />
       <FriendRequestBanner />
 
+      <q-banner v-if="typeof $route.query.setup === 'string'" class="bg-primary text-white">
+        <q-btn
+          flat
+          no-caps
+          icon="mdi-arrow-left"
+          :label="$t('setupGuide.back')"
+          :to="{ path: '/admin/setup', query: { step: $route.query.setup } }"
+        />
+      </q-banner>
       <router-view />
     </q-page-container>
   </q-layout>
@@ -154,9 +164,6 @@ function toggleLeftDrawer() {
 }
 
 onMounted(async () => {
-  await Promise.all([
-    settingsStore.fetchSiteName(),
-    settingsStore.fetchSubscriptionSettings(),
-  ])
+  await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
 })
 </script>

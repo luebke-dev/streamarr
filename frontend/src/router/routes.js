@@ -168,6 +168,10 @@ const routes = [
         component: () => import('pages/admin/IndexPage.vue'),
       },
       {
+        path: 'setup',
+        component: () => import('pages/admin/SetupPage.vue'),
+      },
+      {
         path: 'active-sessions',
         component: () => import('src/pages/admin/SessionsPage.vue'),
       },

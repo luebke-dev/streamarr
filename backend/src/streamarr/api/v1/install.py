@@ -5,11 +5,15 @@ These endpoints are only accessible when the system has not been installed yet
 (i.e., no users exist in the database).
 """
 
+import asyncio
 import logging
+import os
+import shutil
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from streamarr.api.dependencies import DatabaseSession
 from streamarr.auth.dependencies import get_current_user_optional
@@ -43,6 +47,7 @@ class InstallWizardStep(BaseModel):
 class InstallWizardStatus(BaseModel):
     installed: bool
     current_step: str | None = None
+    completed: bool = False
     steps: list[InstallWizardStep]
 
 
@@ -150,6 +155,23 @@ async def get_installation_status(db: DatabaseSession):
     )
 
 
+def _installation_checks(admin: bool) -> dict:
+    cache = Path(os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")).parent
+    storage = cache if cache.is_dir() else Path("/tmp")
+    details = {
+        "database": True,  # The wizard has already queried PostgreSQL.
+        "writable": all(os.access(p, os.W_OK | os.X_OK) for p in (cache, "/temp", "/backups")),
+        "space_available": shutil.disk_usage(storage).free >= 1024**3,
+        "gpu": Path("/dev/dri").exists() or Path("/dev/nvidia0").exists(),
+    }
+    if admin:
+        details.update(
+            free_bytes=shutil.disk_usage(storage).free,
+            docker_socket=os.access("/var/run/docker.sock", os.W_OK),
+        )
+    return details
+
+
 @router.get("/wizard", response_model=InstallWizardStatus)
 async def get_install_wizard_status(
     db: DatabaseSession,
@@ -213,12 +235,20 @@ async def get_install_wizard_status(
             details={"configured_providers": configured_metadata},
         ),
     ]
+    # Before login expose only coarse readiness flags. Absolute host paths,
+    # credentials and device identifiers never belong in the public wizard.
+    checks = await asyncio.to_thread(_installation_checks, bool(current_user and current_user.is_superuser))
+    steps.append(InstallWizardStep(
+        id="system", label="Check storage and runtime", required=False,
+        complete=checks["writable"], details=checks,
+    ))
     incomplete_required = next(
         (step for step in steps if step.required and not step.complete),
         None,
     )
     return InstallWizardStatus(
         installed=user_count > 0,
+        completed=bool(await settings_service.get("system.install_wizard_completed", False)),
         current_step=incomplete_required.id if incomplete_required else None,
         steps=steps,
     )
@@ -235,6 +265,9 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
     **Security Note**: This endpoint is only available before the first user is created.
     After the initial setup, this endpoint will return a 403 Forbidden error.
     """
+    # Serialize first-admin creation across all API workers until commit.
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(734008910)"))
     # Check if system is already installed
     user_count = await _count_users(db)
 
