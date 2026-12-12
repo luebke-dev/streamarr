@@ -312,6 +312,17 @@ async def _enforce_playback_rate_limit(current_user, permissions) -> None:
         )
 
 
+def _is_hdr_video(probe: dict | None) -> bool:
+    """Only PQ/HLG require tone mapping. Bit depth alone does not imply HDR."""
+    if not probe:
+        return False
+    videos = probe.get("video_streams") or [
+        stream for stream in probe.get("streams", []) if stream.get("codec_type") == "video"
+    ]
+    video = videos[0] if videos else probe
+    return video.get("color_transfer") in ("smpte2084", "arib-std-b67")
+
+
 async def _load_media_markers(db, media_id: UUID) -> dict:
     markers = await MediaMarkerService(db).get_effective_markers(media_id)
     return markers.model_dump()
@@ -931,6 +942,7 @@ class PlaybackSessionService:
         await start_transcode_container(
             db=self.db,
             input_path=request.file.file_path,
+            hdr_source=_is_hdr_video(request.decision.probe_data),
             rel_output=f"/temp/{session_id}.m3u8",
             segment_pattern=f"/temp/{session_id}_%03d.ts",
             session_id=session_id,
@@ -1201,6 +1213,7 @@ class PlaybackSessionService:
         await start_transcode_container(
             db=self.db,
             input_path=file.file_path,
+            hdr_source=_is_hdr_video(parse_probe_data(file.probe_data)),
             rel_output=f"/temp/{session_id}.m3u8",
             segment_pattern=f"/temp/{session_id}_%03d.ts",
             session_id=session_id,

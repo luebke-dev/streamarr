@@ -109,6 +109,7 @@ class TranscodeMonitorWorker:
             await start_transcode_container(
                 db=db,
                 input_path=session.input_path,
+                hdr_source=session.hdr_source,
                 rel_output=f"/temp/{session.session_id}.m3u8",
                 segment_pattern=f"/temp/{session.session_id}_%03d.ts",
                 session_id=session.session_id,
