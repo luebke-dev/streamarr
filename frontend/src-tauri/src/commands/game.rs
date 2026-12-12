@@ -996,9 +996,9 @@ pub mod live {
             };
             let send_pad = |player: usize, mut data: serde_json::Value| {
                 data["player"] = player.into();
-                if let Some(ch) = &channel {
-                    let _ = ch.send_string_full(Some(&data.to_string()));
-                }
+                channel
+                    .as_ref()
+                    .is_some_and(|ch| ch.send_string_full(Some(&data.to_string())).is_ok())
             };
             if !screen.poll(send, send_pad)? {
                 *state.lock().unwrap() = SessionState::Stopped;
