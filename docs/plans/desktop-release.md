@@ -103,10 +103,12 @@ Ein MSI entsteht nicht: WiX legt die Major-Version in ein Byte, und `2026.2.1`
 passt dort nicht (`app version major number cannot be greater than 255`). Eine
 MSI-Ausgabe bräuchte zuerst ein anderes Versorgungsschema.
 
-**Es gibt in diesem Projekt keinen Windows-Host.** Die Installer sind also
-gebaut, aber von niemandem ausgeführt worden. Das ist eine andere Art von
-Beleg als ein Build, den jemand gestartet und durchgeklickt hat, und die
-Anleitung sagt das so.
+Der [Windows-Testlauf](https://github.com/luebke-dev/streamarr/actions/runs/48960598254)
+installiert das NSIS-Paket unbeaufsichtigt, vergleicht die mitgelieferte SDL2.dll
+mit der Build-Datei und prüft, ob das gestartete Fenster reagiert. Weitere Tests
+prüfen mpv über eine Named Pipe und die WebRTC-Dekodierung im lokalen Netzwerk
+des Testprozesses. Der interaktive Installationsassistent und eine Spielesitzung
+mit physischem Controller unter Windows 10 stehen noch aus.
 
 Der MSI-Upgrade-Code ist **festgenagelt** (`7818935a-be79-58de-92f1-d3a642e253fc`,
 der von `tauri inspect wix-upgrade-code` abgeleitete Wert). Ohne ihn leitet Tauri
