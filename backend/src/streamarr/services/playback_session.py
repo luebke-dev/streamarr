@@ -55,10 +55,10 @@ _background_tasks: set[asyncio.Task] = set()
 # Codecs an MPEG-TS segment may carry *and* every supported browser can decode
 # from it. HEVC belongs here because the command builder tags it ``hvc1``, which
 # is what makes HEVC-in-HLS play at all; AV1 and VP9 have no such tag.
-_HLS_TS_COPY_VIDEO_CODECS = {"h264", "avc", "avc1", "hevc", "h265", "hvc1"}
+_HLS_TS_VIDEO_CODECS = {"h264", "avc", "avc1", "hevc", "h265", "hvc1"}
 # AC-3/E-AC-3 demux fine from MPEG-TS but no Chrome MSE profile decodes them, so
 # a copy would leave the picture without sound.
-_HLS_TS_COPY_AUDIO_CODECS = {"aac", "mp3"}
+_HLS_TS_AUDIO_CODECS = {"aac", "mp3"}
 
 
 @dataclass(frozen=True)
@@ -257,13 +257,10 @@ def _normalize_transcode_start_position(
 
 
 def _enforce_hls_ts_compatibility(decision: PlaybackSourceDecision) -> None:
-    """Avoid codecs that browsers cannot consume from MPEG-TS HLS segments.
+    """Check the actual MPEG-TS output, including encodes selected for scaling.
 
-    Codec capability detection only says that a browser can decode a codec; it
-    does not mean that hls.js can demux that codec from MPEG-TS. Directly copied
-    AV1/VP9 video and Opus/FLAC audio therefore produce a valid playlist that no
-    supported browser can play - a black player with a 200 response. Direct-file
-    playback has no such constraint and is left alone.
+    A client may decode AV1 in a file while seeing only private data in TS.
+    Direct files bypass this check.
     """
     if decision.can_direct_file_play or decision.codec_result is None:
         return
@@ -272,25 +269,23 @@ def _enforce_hls_ts_compatibility(decision: PlaybackSourceDecision) -> None:
     source_audio = str(decision.source_info.get("audio_codec") or "").lower()
     changed = False
 
-    if (
-        decision.codec_result.video_codec == "copy"
-        and source_video not in _HLS_TS_COPY_VIDEO_CODECS
-    ):
+    video = decision.codec_result.video_codec
+    audio = decision.codec_result.audio_codec
+    output_video = source_video if video == "copy" else video
+    output_audio = source_audio if audio == "copy" else audio
+    if output_video is not None and output_video not in _HLS_TS_VIDEO_CODECS:
         decision.codec_result.video_codec = "h264"
         decision.effective_video_codec = "h264"
         decision.transcode_reasons.append(
-            f"Video: {source_video or 'unknown'} -> h264 for HLS MPEG-TS"
+            f"Video: {output_video or 'unknown'} -> h264 for HLS MPEG-TS"
         )
         changed = True
 
-    if (
-        decision.codec_result.audio_codec == "copy"
-        and source_audio not in _HLS_TS_COPY_AUDIO_CODECS
-    ):
+    if output_audio is not None and output_audio not in _HLS_TS_AUDIO_CODECS:
         decision.codec_result.audio_codec = "aac"
         decision.effective_audio_codec = "aac"
         decision.transcode_reasons.append(
-            f"Audio: {source_audio or 'unknown'} -> aac for HLS MPEG-TS"
+            f"Audio: {output_audio or 'unknown'} -> aac for HLS MPEG-TS"
         )
         changed = True
 

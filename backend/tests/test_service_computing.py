@@ -176,6 +176,7 @@ class TestStartTranscoding:
         opts = mock_provider.start_task.call_args.kwargs
         assert f"h264_{encoder}" in opts["command"]
         if encoder == "nvenc":
+            assert opts["command"][opts["command"].index("-pix_fmt") + 1] == "yuv420p"
             assert opts["gpu_limit"] == 1
             assert not opts["devices"]
             assert "video" in opts["env"]["NVIDIA_DRIVER_CAPABILITIES"]

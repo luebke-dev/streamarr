@@ -125,3 +125,25 @@ def test_an_unknown_source_codec_is_treated_as_unsupported():
 
     assert decision.codec_result.video_codec == "h264"
     assert decision.codec_result.audio_codec == "aac"
+
+
+@pytest.mark.parametrize("target", ["av1", "vp9"])
+def test_resizing_to_an_incompatible_codec_uses_h264(target):
+    decision = _decision(video="av1", audio="eac3")
+    decision.codec_result.video_codec = target
+    decision.codec_result.audio_codec = "aac"
+    decision.codec_result.resolution = "1920x1080"
+    _enforce_hls_ts_compatibility(decision)
+    assert decision.codec_result.video_codec == decision.effective_video_codec == "h264"
+    assert decision.codec_result.resolution == "1920x1080"
+    assert decision.codec_result.audio_codec == "aac"
+    assert decision.needs_transcode
+
+
+def test_audio_only_does_not_gain_a_video_track():
+    decision = _decision(video=None)
+    decision.codec_result.video_codec = None
+    decision.codec_result.audio_codec = "opus"
+    _enforce_hls_ts_compatibility(decision)
+    assert decision.codec_result.video_codec is None
+    assert decision.codec_result.audio_codec == "aac"

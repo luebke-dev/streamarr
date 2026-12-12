@@ -1389,6 +1389,10 @@ class ComputingService:
                 )
                 logger.info("Burning subtitle stream %s into video", subtitle_stream_index)
 
+        # For 10-bit sources, keep H.264 output compatible with 8-bit decoders.
+        if not audio_only and video_codec == "h264" and hw_type in (None, "nvenc"):
+            cmd.extend(["-pix_fmt", "yuv420p"])
+
         # Apply video filters if any
         if vf_filters:
             cmd.extend(["-vf", ",".join(vf_filters)])
