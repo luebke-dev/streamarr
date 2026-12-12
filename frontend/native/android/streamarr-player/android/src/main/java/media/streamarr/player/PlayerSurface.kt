@@ -51,6 +51,7 @@ class PlayerSurface(private val activity: Activity) {
     private var playerView: GesturePlayerView? = null
     private var immersive: PlaybackWindow? = null
     private var brightness = -1f
+    private var transcoding = false
     private var skip: Button? = null
     fun skipAction(label: String, onClick: () -> Unit) {
         skip?.apply {
@@ -67,7 +68,8 @@ class PlayerSurface(private val activity: Activity) {
      * Idempotent: a second `load` while something is playing reuses the view instead of
      * stacking a new one on top of the old — the leak that would show as a black frame.
      */
-    fun attach(): PlayerView {
+    fun attach(transcoding: Boolean): PlayerView {
+        this.transcoding = transcoding
         playerView?.let { return it }
 
         brightness = activity.window.attributes.screenBrightness
@@ -104,6 +106,7 @@ class PlayerSurface(private val activity: Activity) {
                 bottomMargin = (90 * density).toInt()
             })
         }
+        created.installActions { this.transcoding }
         applySystemBarInsets(created)
         playerView = created
         return created
@@ -154,7 +157,8 @@ class PlayerSurface(private val activity: Activity) {
  * event on, so the controller behaves exactly as before.
  */
 @androidx.annotation.OptIn(UnstableApi::class)
-private class GesturePlayerView(private val host: Activity) : PlayerView(host) {
+internal class GesturePlayerView(internal val host: Activity) : PlayerView(host) {
+    var touchLocked = false
     private val audio = host.getSystemService(AudioManager::class.java)
     private val feedback = TextView(host).apply {
         setTextColor(Color.WHITE)
@@ -164,6 +168,7 @@ private class GesturePlayerView(private val host: Activity) : PlayerView(host) {
         visibility = View.GONE
     }
     private val hideFeedback = Runnable { feedback.visibility = View.GONE }
+    private var ignoreGestures = false
     private var sliding = false
     private var initial = 0f
 
@@ -230,7 +235,13 @@ private class GesturePlayerView(private val host: Activity) : PlayerView(host) {
     )
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) sliding = false
+        // The lock overlay owns touches while playback continues underneath.
+        if (touchLocked) return super.dispatchTouchEvent(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            sliding = false
+            ignoreGestures = isControllerFullyVisible && event.y < 68 * resources.displayMetrics.density
+        }
+        if (ignoreGestures) return super.dispatchTouchEvent(event)
         val wasSliding = sliding
         detector.onTouchEvent(event)
         if (sliding) {

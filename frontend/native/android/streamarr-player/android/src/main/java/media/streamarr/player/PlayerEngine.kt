@@ -102,7 +102,7 @@ class PlayerEngine(
                 })
             }
         } else created
-        surface.attach().player = controller
+        surface.attach(request.isTranscode).player = controller
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
             .setMimeType(request.mimeType)
