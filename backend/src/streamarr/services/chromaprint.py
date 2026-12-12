@@ -1,16 +1,21 @@
 """Chromaprint-based audio fingerprinting for intro/outro detection."""
 
+import asyncio
 import logging
+import os
 import uuid
+from collections import Counter, defaultdict
+from itertools import combinations
+from statistics import median
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.models.media import MediaFile, MediaItem, MediaType
+from streamarr.models.media import MediaFile, MediaItem
 from streamarr.models.media_marker import MarkerSource, MarkerType
 from streamarr.schemas.media_marker import MediaMarkerCreate
-from streamarr.services.computing import ComputingService
+from streamarr.services.computing import DEFAULT_FFMPEG_IMAGE, ComputingService
 from streamarr.services.media_marker import MediaMarkerService
 
 logger = logging.getLogger(__name__)
@@ -19,7 +24,9 @@ INTRO_ANALYSIS_DURATION = 600  # First 10 minutes
 OUTRO_ANALYSIS_DURATION = 300  # Last 5 minutes
 CREDITS_ANALYSIS_DURATION = 900  # Last 15 minutes
 MIN_CONFIDENCE = 0.7
-CHROMAPRINT_IMAGE = "registry.gitlab.com/streamarr.media/ffmpeg:latest"
+CHROMAPRINT_IMAGE = os.getenv(
+    "CHROMAPRINT_IMAGE", "ghcr.io/luebke-dev/streamarr-fingerprint:main"
+)
 
 
 class ChromaprintService:
@@ -28,7 +35,9 @@ class ChromaprintService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def extract_and_store_fingerprint(self, media_file_guid: uuid.UUID) -> str | None:
+    async def extract_and_store_fingerprint(
+        self, media_file_guid: uuid.UUID
+    ) -> str | None:
         """
         Extract chromaprint fingerprint for a media file and store it in the DB.
 
@@ -40,7 +49,7 @@ class ChromaprintService:
 
         async with ComputingService(self.db) as computing:
             fp = await self._extract_fingerprint(
-                computing, file.file_path, 0, INTRO_ANALYSIS_DURATION
+                computing, file.file_path, INTRO_ANALYSIS_DURATION
             )
 
         if fp:
@@ -50,7 +59,9 @@ class ChromaprintService:
 
         return fp
 
-    async def detect_intros_for_season(self, season_guid: uuid.UUID) -> dict:
+    async def detect_intros_for_season(
+        self, season_guid: uuid.UUID, *, include_outros: bool = True
+    ) -> dict:
         """
         Detect intros (chromaprint) and outros (black frame + silence) for all
         episodes in a season.
@@ -65,7 +76,9 @@ class ChromaprintService:
         episodes = episodes_result.scalars().all()
 
         if len(episodes) < 2:
-            logger.info("Season %s has fewer than 2 episodes, skipping detection", season_guid)
+            logger.info(
+                "Season %s has fewer than 2 episodes, skipping detection", season_guid
+            )
             return {"detected": 0, "skipped": "too_few_episodes"}
 
         # Load cached fingerprints and extract missing ones
@@ -87,13 +100,15 @@ class ChromaprintService:
                 for ep, file in need_extraction:
                     try:
                         fp = await self._extract_fingerprint(
-                            computing, file.file_path, 0, INTRO_ANALYSIS_DURATION
+                            computing, file.file_path, INTRO_ANALYSIS_DURATION
                         )
                         if fp:
                             fingerprints[str(ep.guid)] = fp
                             file.chromaprint_raw = fp
                     except Exception as e:
-                        logger.warning("Failed to extract fingerprint for %s: %s", ep.guid, e)
+                        logger.warning(
+                            "Failed to extract fingerprint for %s: %s", ep.guid, e
+                        )
 
             if need_extraction:
                 await self.db.commit()
@@ -103,38 +118,36 @@ class ChromaprintService:
 
         # --- Intro detection via chromaprint ---
         if len(fingerprints) >= 2:
-            intro_segments = self._find_common_segments(fingerprints)
-            valid_intros = [
-                (s, e, c) for s, e, c in intro_segments if c >= MIN_CONFIDENCE
-            ]
-            if valid_intros:
-                for idx, (seg_start, seg_end, confidence) in enumerate(valid_intros):
-                    logger.info(
-                        "Detected intro #%d for season %s: %.1f-%.1f (confidence: %.2f)",
-                        idx + 1, season_guid, seg_start, seg_end, confidence,
-                    )
-                intro_markers = [
+            by_episode = await asyncio.to_thread(
+                self._find_common_segments, fingerprints
+            )
+            for guid, segments in by_episode.items():
+                markers = [
                     MediaMarkerCreate(
                         marker_type=MarkerType.INTRO,
-                        start_seconds=s,
-                        end_seconds=e,
+                        start_seconds=start,
+                        end_seconds=end,
                         source=MarkerSource.CHROMAPRINT,
-                        confidence=c,
-                        label=f"Intro {i + 1}" if len(valid_intros) > 1 else None,
+                        confidence=confidence,
+                        label=f"Intro {i + 1}" if len(segments) > 1 else None,
                     )
-                    for i, (s, e, c) in enumerate(valid_intros)
+                    for i, (start, end, confidence) in enumerate(segments)
                 ]
-                stored = 0
-                for ep in episodes:
-                    if str(ep.guid) in fingerprints:
-                        await marker_service.replace_markers(
-                            ep.guid, MarkerType.INTRO, MarkerSource.CHROMAPRINT, intro_markers,
-                        )
-                        stored += 1
+                await marker_service.replace_markers(
+                    uuid.UUID(guid),
+                    MarkerType.INTRO,
+                    MarkerSource.CHROMAPRINT,
+                    markers,
+                )
+            if by_episode:
                 result["intro"] = {
-                    "detected": stored,
-                    "segments": len(valid_intros),
+                    "detected": len(by_episode),
+                    "segments": sum(map(len, by_episode.values())),
                 }
+
+        if not include_outros:
+            result["detected"] = result.get("intro", {}).get("detected", 0)
+            return result
 
         # --- Outro detection via black frames + silence ---
         outro_stored = 0
@@ -163,7 +176,8 @@ class ChromaprintService:
                         outro_stored += 1
                         logger.info(
                             "Detected outro for %s at %.1fs",
-                            ep.title, outro_start,
+                            ep.title,
+                            outro_start,
                         )
                 except Exception as e:
                     logger.warning("Outro detection failed for %s: %s", ep.guid, e)
@@ -222,10 +236,9 @@ class ChromaprintService:
         return {"detected": True, "credits_start": credits_start}
 
     async def _extract_fingerprint(
-        self, computing: ComputingService, file_path: str, start: float, duration: float
+        self, computing: ComputingService, file_path: str, duration: float
     ) -> str | None:
         """Extract audio fingerprint using fpcalc in a Docker container."""
-        import shlex
 
         from streamarr.services.computing import build_media_volumes
 
@@ -236,205 +249,116 @@ class ChromaprintService:
             read_only=True,
         )
 
-        # fpcalc has no -offset option, so we still need a shell pipeline:
-        # ffmpeg writes raw WAV to stdout and fpcalc consumes it. ``shlex.quote``
-        # neutralises any shell metacharacters in ``file_path`` (this used to
-        # be an f-string-into-sh injection vector).
-        cmd = [
-            "sh", "-c",
-            (
-                f"ffmpeg -ss {int(start)} -t {int(duration)} -i {shlex.quote(file_path)} "
-                f"-ac 1 -ar 22050 -f wav pipe:1 2>/dev/null | fpcalc -raw -"
-            ),
-        ]
-
+        # Pass the file directly to libavformat. fpcalc defaults to only 120 seconds.
+        task_id = None
         try:
             task_id = await computing.start_task(
                 image=CHROMAPRINT_IMAGE,
-                command=cmd,
+                command=["fpcalc", "-length", str(int(duration)), "-raw", file_path],
                 volumes=volumes,
                 labels={"task": "chromaprint"},
             )
-
-            import asyncio
-            for _ in range(60):  # Max 5 minutes
+            for _ in range(150):
                 status = await computing.get_task_status(task_id)
-                if status in ("completed", "failed"):
+                if status == "completed":
+                    output = await computing.get_task_logs(task_id)
+                    for line in output.splitlines():
+                        if line.startswith("FINGERPRINT=") and line[12:].strip():
+                            return line
                     break
-                await asyncio.sleep(5)
-
-            output = await computing.get_task_logs(task_id)
-            await computing.delete_task(task_id)
-
-            if status == "completed" and output:
-                return output.strip()
-            else:
-                logger.warning("Fingerprint extraction failed: %s", output[:500] if output else "no output")
-                return None
-
-        except Exception as e:
-            logger.error("Fingerprint extraction error: %s", e)
-            return None
-
-    def _find_common_segments(self, fingerprints: dict[str, str]) -> list[tuple[float, float, float]]:
-        """
-        Compare chromaprint fingerprints to find a common audio segment.
-
-        Uses a sliding-window bit-correlation approach inspired by common media-server
-        IntroSkipper plugin. Each chromaprint is a sequence of 32-bit integers
-        where similar audio produces similar bit patterns.
-
-        Returns (start_seconds, end_seconds, confidence) or None.
-        """
-        # Parse fpcalc -raw output into integer arrays
-        # Format: DURATION=123\nFINGERPRINT=123,456,789,...
-        parsed: dict[str, list[int]] = {}
-        for ep_guid, raw in fingerprints.items():
-            try:
-                fp_line = ""
-                for line in raw.split("\n"):
-                    if line.startswith("FINGERPRINT="):
-                        fp_line = line.split("=", 1)[1]
-                        break
-                if not fp_line:
-                    continue
-                ints = [int(x) & 0xFFFFFFFF for x in fp_line.split(",") if x.strip()]
-                if len(ints) < 10:
-                    continue
-                parsed[ep_guid] = ints
-            except Exception as e:
-                logger.warning("Failed to parse fingerprint for %s: %s", ep_guid, e)
-
-        if len(parsed) < 2:
-            return None
-
-        # Each integer covers ~0.1238 seconds of audio (8192 samples at 22050 Hz ÷ 2 overlap)
-        SAMPLES_PER_ITEM = 0.1238
-
-        # Compare all pairs and collect matching segments
-        all_matches: list[tuple[float, float]] = []
-        guids = list(parsed.keys())
-
-        for i in range(len(guids)):
-            for j in range(i + 1, len(guids)):
-                fp_a = parsed[guids[i]]
-                fp_b = parsed[guids[j]]
-                match = self._correlate_fingerprints(fp_a, fp_b, SAMPLES_PER_ITEM)
-                if match:
-                    all_matches.append(match)
-
-        if not all_matches:
-            logger.info("No matching segments found across %d episodes", len(parsed))
-            return []
-
-        # Find consensus: group matches by proximity (within 5 seconds)
-        clusters: list[list[tuple[float, float]]] = []
-        for match in sorted(all_matches):
-            placed = False
-            for cluster in clusters:
-                ref_start = cluster[0][0]
-                if abs(match[0] - ref_start) < 5.0:
-                    cluster.append(match)
-                    placed = True
+                if status == "failed":
                     break
-            if not placed:
-                clusters.append([match])
-
-        # Return ALL clusters that have enough matches (not just the best)
-        min_cluster_size = max(1, len(parsed) // 3)
-        total_pairs = len(parsed) * (len(parsed) - 1) / 2
-        segments = []
-
-        for cluster in sorted(clusters, key=lambda c: c[0][0]):
-            if len(cluster) < min_cluster_size:
-                continue
-            avg_start = sum(m[0] for m in cluster) / len(cluster)
-            avg_end = sum(m[1] for m in cluster) / len(cluster)
-            confidence = len(cluster) / total_pairs
-
-            logger.info(
-                "Found common segment: %.1f-%.1f (confidence: %.2f, %d pairs matched)",
-                avg_start, avg_end, confidence, len(cluster),
+                await asyncio.sleep(2)
+            logger.warning(
+                "Fingerprint extraction did not produce audio data (%s)", status
             )
-            segments.append((round(avg_start, 1), round(avg_end, 1), round(min(confidence, 1.0), 2)))
-
-        return segments
+        except Exception as exc:
+            logger.error("Fingerprint extraction error: %s", exc)
+        finally:
+            if task_id is not None:
+                await computing.delete_task(task_id)
+        return None
 
     @staticmethod
-    def _correlate_fingerprints(
-        fp_a: list[int], fp_b: list[int], seconds_per_item: float
-    ) -> tuple[float, float] | None:
-        """
-        Find the best matching segment between two fingerprint arrays using
-        bit-level correlation with a sliding window.
-
-        Returns (start_seconds, end_seconds) of the matching region, or None.
-        """
-        MIN_MATCH_LENGTH = 80  # ~10 seconds minimum match
-        MATCH_THRESHOLD = 10   # Max differing bits per comparison (out of 32)
-        # Window size for edge trimming: ~2.5 seconds
-        TRIM_WINDOW = 20
-        TRIM_DENSITY = 0.6  # Require 60% match density at edges
-
-        best_offset = 0
-        best_score = 0
-        best_matches: list[bool] = []
-
-        # Slide fp_b over fp_a
-        max_offset = min(len(fp_a), len(fp_b)) - MIN_MATCH_LENGTH
-        if max_offset <= 0:
-            return None
-
-        for offset in range(-max_offset, max_offset):
-            a_start = max(0, offset)
-            b_start = max(0, -offset)
-            length = min(len(fp_a) - a_start, len(fp_b) - b_start)
-
-            if length < MIN_MATCH_LENGTH:
+    def _find_common_segments(
+        fingerprints: dict[str, str],
+    ) -> dict[str, list[tuple[float, float, float]]]:
+        """Match recurring audio on each episode's own timeline."""
+        parsed = {}
+        for guid, raw in fingerprints.items():
+            line = next(
+                (s for s in raw.splitlines() if s.startswith("FINGERPRINT=")), ""
+            )
+            try:
+                values = [int(n) & 0xFFFFFFFF for n in line[12:].split(",")]
+            except ValueError:
                 continue
+            if len(values) >= 80:
+                parsed[guid] = values
 
-            # Build match map for this offset
-            match_map = []
-            for k in range(length):
-                diff = bin(fp_a[a_start + k] ^ fp_b[b_start + k]).count("1")
-                match_map.append(diff <= MATCH_THRESHOLD)
+        # Ignore repetitive hashes (silence) and vote for alignments using rare hashes.
+        indices = {}
+        for guid, values in parsed.items():
+            index = defaultdict(list)
+            for i, value in enumerate(values):
+                for mask in (0x55555555, 0xAAAAAAAA):
+                    index[mask, value & mask].append(i)
+            indices[guid] = {v: loc for v, loc in index.items() if len(loc) <= 4}
 
-            matches = sum(match_map)
-            if matches >= MIN_MATCH_LENGTH and matches > best_score:
-                best_score = matches
-                best_offset = a_start
-                best_matches = match_map
+        matches = defaultdict(list)
+        for a, b in combinations(parsed, 2):
+            left, right = indices[a], indices[b]
+            votes = Counter(
+                i - j
+                for value in left.keys() & right.keys()
+                for i in left[value]
+                for j in right[value]
+            )
+            for offset, count in votes.most_common(4):
+                if count < 14:
+                    break
+                x, y = max(offset, 0), max(-offset, 0)
+                length = min(len(parsed[a]) - x, len(parsed[b]) - y)
+                # Keep contiguous dense runs. Never bridge two themes across dialogue.
+                hits = [
+                    (parsed[a][x + i] ^ parsed[b][y + i]).bit_count() <= 8
+                    for i in range(length)
+                ]
+                start = None
+                for i in range(19, length + 1):
+                    if i < length and sum(hits[i - 19 : i + 1]) >= 15:
+                        if start is None:
+                            start = i - 14
+                    elif start is not None:
+                        end = i - 5
+                        if end - start >= 80 and sum(hits[start:end]) >= 0.8 * (
+                            end - start
+                        ):
+                            matches[a].append((start + x, end + x, b))
+                            matches[b].append((start + y, end + y, a))
+                        start = None
 
-        if best_score < MIN_MATCH_LENGTH:
-            return None
-
-        # Trim edges where match density is too low
-        start_idx = 0
-        end_idx = len(best_matches) - 1
-
-        # Trim from the start
-        while start_idx < end_idx - MIN_MATCH_LENGTH:
-            window_end = min(start_idx + TRIM_WINDOW, end_idx + 1)
-            window = best_matches[start_idx:window_end]
-            if sum(window) / len(window) >= TRIM_DENSITY:
-                break
-            start_idx += 1
-
-        # Trim from the end
-        while end_idx > start_idx + MIN_MATCH_LENGTH:
-            window_start = max(end_idx - TRIM_WINDOW, start_idx)
-            window = best_matches[window_start:end_idx + 1]
-            if sum(window) / len(window) >= TRIM_DENSITY:
-                break
-            end_idx -= 1
-
-        trimmed_matches = sum(best_matches[start_idx:end_idx + 1])
-        if trimmed_matches < MIN_MATCH_LENGTH:
-            return None
-
-        start_sec = (best_offset + start_idx) * seconds_per_item
-        end_sec = (best_offset + end_idx) * seconds_per_item
-        return (start_sec, end_sec)
+        # Chromaprint advances 1365 samples at 11025 Hz per item.
+        step = 1365 / 11025
+        result = {}
+        for guid, ranges in matches.items():
+            segments = []
+            for start, end, _ in sorted(ranges):
+                peers = {
+                    other: (s, e)
+                    for s, e, other in ranges
+                    if abs(s - start) <= 32 and abs(e - end) <= 32
+                }
+                confidence = len(peers) / (len(parsed) - 1)
+                if confidence < MIN_CONFIDENCE:
+                    continue
+                begin = round(median(s for s, _ in peers.values()) * step, 1)
+                finish = round(median(e for _, e in peers.values()) * step, 1)
+                if not segments or begin >= segments[-1][1]:
+                    segments.append((begin, finish, confidence))
+            if segments:
+                result[guid] = segments
+        return result
 
     async def _detect_outro(
         self, computing: ComputingService, file_path: str, duration: float
@@ -446,7 +370,6 @@ class ChromaprintService:
 
         Returns the timestamp of the outro start, or None.
         """
-        import os
         import re
 
         analysis_start = max(0, duration - OUTRO_ANALYSIS_DURATION)
@@ -464,20 +387,24 @@ class ChromaprintService:
         # Direct argv (no shell) — ``file_path`` is no longer interpolated into
         # an ``sh -c`` string, eliminating the previous injection vector.
         cmd = [
-            "-ss", str(int(analysis_start)),
-            "-t", str(int(duration - analysis_start)),
-            "-i", file_path,
-            "-vf", "blackdetect=d=0.1:pix_th=0.10:pic_th=0.98",
+            "-ss",
+            str(int(analysis_start)),
+            "-t",
+            str(int(duration - analysis_start)),
+            "-i",
+            file_path,
+            "-vf",
+            "blackdetect=d=0.1:pix_th=0.10:pic_th=0.98",
             "-an",
-            "-f", "null",
+            "-f",
+            "null",
             "-",
         ]
 
         try:
-            import asyncio
-
             task_id = await computing.start_task(
-                image=CHROMAPRINT_IMAGE,
+                image=DEFAULT_FFMPEG_IMAGE,
+                entrypoint=["/usr/local/bin/ffmpeg"],
                 command=cmd,
                 volumes=volumes,
                 labels={"task": "blackdetect"},
@@ -509,7 +436,7 @@ class ChromaprintService:
             # portion of the episode. The outro typically starts at a black
             # transition in the last ~2 minutes.
             min_outro_time = duration - 180  # Outro should be in last 3 minutes
-            for black_start_s, black_end_s, black_dur_s in reversed(black_events):
+            for black_start_s, _black_end_s, black_dur_s in reversed(black_events):
                 black_start = float(black_start_s) + analysis_start
                 black_dur = float(black_dur_s)
                 # Accept black frames >= 0.2s as a scene transition

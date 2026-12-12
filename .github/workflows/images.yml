@@ -39,6 +39,7 @@ on:
       - "lightrays/**"
       - "downloaders/**"
       - "containers/**"
+      - "deployment/docker/ffmpeg/**"
       - ".github/workflows/images.yml"
   pull_request:
     paths:
@@ -47,6 +48,7 @@ on:
       - "lightrays/**"
       - "downloaders/**"
       - "containers/**"
+      - "deployment/docker/ffmpeg/**"
       - ".github/workflows/images.yml"
   workflow_dispatch:
     inputs:
@@ -150,6 +152,11 @@ jobs:
             name: streamarr-backend
             context: backend
             file: backend/Containerfile
+          - image: fingerprint
+            name: streamarr-fingerprint
+            context: deployment/docker/ffmpeg
+            file: deployment/docker/ffmpeg/Containerfile
+            target: fingerprint
           - image: frontend
             name: streamarr-frontend
             context: frontend
@@ -235,6 +242,7 @@ jobs:
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
+          target: ${{ matrix.target }}
           build-args: ${{ matrix.build-args }}
           # Publish only from a trusted event, and never for an image that is
           # local-only by design. Everything else still builds, so a pull
