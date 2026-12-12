@@ -108,19 +108,24 @@
         ("rdr-android-touch", "Touch controls", "Move and resize the controls or connect a gamepad.", "Android game stream with virtual sticks, a directional pad and action buttons"),
         ("rdr-android-pip", "Picture-in-picture", "Watch a show or play music alongside your game. Adjust both volumes separately.", "Android gameplay with a video in the corner and playback controls above the game")
       ], "user-guide/games/", "Game streaming guide") }}
-      <div class="shared">
-        <div>
-          <h3>Share the hardware. <em>Keep your own session.</em></h3>
-          <p>Launch games from your library in a browser, on desktop or on Android. Each player gets a separate stream and independent controls while sharing the server’s GPU and RAM.</p>
-          <small>Capacity depends on the games, resolution, encoder and available hardware. Set session limits for your server and users.</small>
-        </div>
+      <div class="shared gaming-setup">
+        <h3>Share the hardware. <em>Keep your own session.</em></h3>
+        <p>Launch games from your library in a browser, on desktop or on Android. Each player gets a separate stream and independent controls.</p>
         <div class="streams" role="group" aria-label="Two games, a movie and music streaming simultaneously">
           <div class="host"><img src="assets/logo.png" width="32" height="32" alt="">Streamarr server <small>Shared GPU + RAM</small></div>
-          <div class="seat"><img src="assets/screenshots/previews/rdr-android-touch-320.webp" loading="lazy" alt="Touch controls on a phone">Game 1 · Phone</div>
-          <div class="seat"><img src="assets/screenshots/previews/games-320.webp" loading="lazy" alt="Game selection in a laptop browser">Game 2 · Laptop</div>
-          <div class="seat"><img src="assets/screenshots/previews/movie-320.webp" loading="lazy" alt="Movie details">Movie · TV</div>
-          <div class="seat"><img src="assets/screenshots/previews/audio-320.webp" loading="lazy" alt="Album and track list">Music · Tablet</div>
+          {% for device, shot, stream, label in [
+            ("monitor", "games", "Game 1", "PC"),
+            ("handset", "rdr-android-touch", "Game 2", "Phone"),
+            ("television", "movie", "Movie", "TV"),
+            ("tablet", "audio", "Music", "Tablet")
+          ] %}
+          <div class="seat">
+            <div class="device {{ device }}"><img src="assets/screenshots/previews/{{ shot }}-320.webp" loading="lazy" alt=""></div>
+            {{ stream }} <span>· {{ label }}</span>
+          </div>
+          {% endfor %}
         </div>
+        <small>Capacity depends on the games, resolution, encoder and available hardware. Set session limits for your server and users.</small>
       </div>
     </section>
     <section class="automation" id="automation">

@@ -113,12 +113,54 @@ footer span { margin-right: auto }
 h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance }
 .shared, .together { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; align-items: center; margin-top: clamp(3rem, 6vw, 6rem) }
 .shared p { font-size: 1.08rem; margin: 1rem 0 }
-.streams { display: grid; grid-template-columns: repeat(2, 1fr); gap: 1.25rem 1rem; text-align: center; font-weight: 600; padding: clamp(.65rem, 1.5vw, 1rem); border: 1px solid #416488; border-radius: 1.4rem; background: #0b1626 }
-.host { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6rem; padding: .8rem; color: #a7deff; background: #10233b; border: 1px solid #416488; border-radius: 1rem; position: relative }
-.seat { font-size: clamp(.85rem, 1.4vw, 1rem) }
-.host img { width: 2rem; border: 0; box-shadow: none }
-.host small { margin: 0; font-weight: 400 }
-.seat img { aspect-ratio: 16/9; object-fit: cover; margin-bottom: .6rem; border-radius: .65rem }
+.gaming-setup { gap: 1.5rem 7% }
+.gaming-setup > p { max-width: none }
+.gaming-setup > small { grid-column: 1 / -1; margin: 0 }
+.streams {
+  grid-column: 1 / -1; display: grid; grid-template-columns: repeat(4, 1fr);
+  --wire: #5086ae; --branch: 2rem;
+  padding: clamp(1.25rem, 3vw, 2.5rem) 0; border-radius: 1.4rem; border: 1px solid #28435e;
+  background: radial-gradient(ellipse at 50% 0, #163757, transparent 72%), #0b1422;
+  text-align: center; font-weight: 600
+}
+.host {
+  grid-column: 1 / -1; justify-self: center; display: grid; grid-template-columns: auto auto;
+  align-items: center; column-gap: .8rem; text-align: left; line-height: 1.4;
+  padding: .8rem 1.25rem; background: #0c192c; border: 1px solid var(--wire); border-radius: 1rem;
+  box-shadow: 0 0 30px #3fa6ff22; position: relative; margin-bottom: var(--branch)
+}
+.host img { grid-row: span 2; width: 2.5rem; border: 0; box-shadow: none }
+.host small { margin: 0; font-weight: 400; color: #92d4ff }
+.host::after, .seat::before { content: ''; position: absolute; left: 50%; border-left: 1px solid var(--wire) }
+.host::after { top: 100%; height: calc(var(--branch) + 1px) }
+.seat { position: relative; padding-top: var(--branch); font-size: clamp(.85rem, 1.4vw, 1rem) }
+.seat span { color: #9dc3df; font-weight: 400 }
+.seat::before { top: 0; height: 45% }
+.seat::after { content: ''; position: absolute; top: 0; left: 0; right: 0; border-top: 1px solid var(--wire) }
+.seat:nth-child(2)::after { left: 50% }
+.seat:last-child::after { right: 50% }
+.device {
+  width: 86%; aspect-ratio: 1.42; margin: 0 auto .7rem; display: grid; place-items: center;
+  position: relative; container-type: inline-size; filter: drop-shadow(0 8px 8px #0006)
+}
+.device img { height: auto; object-fit: cover; object-position: top; border: 1.6cqw solid #080a0f; border-radius: 1.5cqw; box-shadow: 0 0 0 1px #768494 }
+.device::before, .device::after { content: ''; position: absolute }
+.monitor img { align-self: start; width: 92%; aspect-ratio: 16/9; border-bottom: 3cqw solid #354050 }
+.monitor::before { bottom: 4%; width: 35%; height: 23%; background: linear-gradient(#222c39, #8896a7 85%, #dae0e6 86%, #647080); clip-path: polygon(36% 0,64% 0,67% 77%,100% 86%,100% 100%,0 100%,0 86%,33% 77%); z-index: -1 }
+.handset img { width: 90%; aspect-ratio: 2.14; border-radius: 6cqw; box-shadow: 0 0 0 1px #b1b8c2, 0 0 0 2px #4c5360 }
+.handset::after { left: 8%; width: 2cqw; aspect-ratio: 1; background: #070911; border-radius: 50% }
+.television img { align-self: start; margin-top: 3%; aspect-ratio: 16/9; border-width: .8cqw; border-radius: .4cqw }
+.television::before, .television::after { bottom: 7%; width: 3%; height: 10%; background: #8793a3; z-index: -1 }
+.television::before { left: 12%; transform: skew(-35deg) }
+.television::after { right: 12%; transform: skew(35deg) }
+.tablet img { width: 82%; aspect-ratio: 4/3; border-width: 3cqw; border-radius: 4cqw; box-shadow: 0 0 0 1px #aab8ca, 0 2px 0 1px #596777 }
+@media (max-width: 700px) {
+  .streams { grid-template-columns: repeat(2, 1fr); --branch: 1.4rem }
+  .seat:nth-child(even)::after { left: 50% }
+  .seat:nth-child(odd)::after { right: 50% }
+  .seat:nth-child(2), .seat:nth-child(3) { padding-bottom: var(--branch) }
+  .seat:nth-child(2) { box-shadow: 1px 0 var(--wire) }
+}
 .together { margin-top: 0 }
 .workflow { list-style: none; padding: 0; margin: 0; counter-reset: step }
 .workflow li { counter-increment: step; position: relative; color: #b2bfd2; padding: 0 0 1.8rem 4rem }
@@ -136,8 +178,6 @@ h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter
 @media (max-width: 850px) {
   .shared, .together, .integrations { grid-template-columns: 100%; gap: 1.5rem }
   .together div { grid-row: 1 }
-  .seat { font-size: .85rem }
-  .host small { width: 100% }
   .gallery-screen { min-width: 0 }
 }
 @media (max-width: 1050px) {
