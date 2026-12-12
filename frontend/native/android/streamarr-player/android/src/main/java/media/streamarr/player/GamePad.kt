@@ -78,12 +78,83 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     private var state = PadState()
     private var rightStick: RightStick? = null
 
-    init { manager.registerInputDeviceListener(this, null) }
+    private var active = true
+
+    init {
+        manager.registerInputDeviceListener(this, null)
+        discover()
+    }
+
+    private fun discover() {
+        if (!active || device != null) return
+        val pad = manager.inputDeviceIds.asSequence().mapNotNull { manager.getInputDevice(it) }
+            .firstOrNull { !it.isVirtual && it.supportsSource(InputDevice.SOURCE_GAMEPAD) &&
+                (it.supportsSource(InputDevice.SOURCE_JOYSTICK) || it.hasKeys(KeyEvent.KEYCODE_BUTTON_A).first()) }
+            ?: return
+        device = pad
+        emit(state.snapshot(pad.name))
+    }
+
+    private val bluetooth = ControllerBattery(activity.applicationContext)
+    private val phone = activity.getSystemService(android.os.BatteryManager::class.java)
+    private val power = activity.getSystemService(android.os.PowerManager::class.java)
+    private val network = activity.getSystemService(android.net.ConnectivityManager::class.java)
+    private var phoneAt = -15000L
+    private var phoneLevel: Int? = null
+    fun batteries(): JSObject {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - phoneAt >= 15000) {
+            phoneAt = now
+            phoneLevel = phone.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
+                .takeIf { it in 0..100 }
+        }
+        val controller = batteryPercent()
+        val cellular = runCatching {
+            network.getNetworkCapabilities(network.activeNetwork)
+                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
+        }.getOrDefault(false)
+        val hot = android.os.Build.VERSION.SDK_INT >= 29 &&
+            power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
+        return JSObject().put("powerSave", power.isPowerSaveMode).put("hot", hot)
+            .put("cellular", cellular).put("phone", phoneLevel).put("charging", phone.isCharging).put("battery",controller)
+            .put("needsAccess", device != null && controller == null && bluetooth.needsAccess)
+    }
+
+    private var batteryAt = -60000L
+    private var battery: Int? = null
+    private fun batteryPercent(): Int? {
+        val pad = device ?: return null
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (now - batteryAt >= 60000) {
+            batteryAt = now
+            battery = if (android.os.Build.VERSION.SDK_INT < 31) null else runCatching {
+                val state = pad.batteryState
+                if (state.isPresent && state.capacity in 0f..1f) (100 * state.capacity).roundToInt() else null
+            }.getOrNull()
+            if (battery == null) bluetooth.read(pad.name)
+        }
+        return battery ?: bluetooth.percent
+    }
+
+    fun resume() {
+        active = true
+        discover()
+    }
+
+    fun pause() {
+        active = false
+        reset()
+    }
 
     fun key(event: KeyEvent): Boolean {
         val pad = event.device ?: return false
         if (!pad.supportsSource(InputDevice.SOURCE_GAMEPAD) && !pad.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false
         if (device != null && device?.id != pad.id) return false
+        if (event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE) {
+            if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0)
+                emit(JSObject().put("guide", true))
+            return true
+        }
         if (!state.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return false
         device = pad
         if (event.repeatCount == 0) emit(state.snapshot(pad.name))
@@ -120,20 +191,30 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
         } else vibrator.vibrate(time)
     }
 
-    fun reset() {
+    private fun reset() {
         rumble(0, 0)
         state = PadState()
         rightStick = null
         if (device != null) emit(JSObject().put("disconnected", true))
         device = null
+        bluetooth.reset()
+        batteryAt = -60000L
     }
 
     fun close() {
         manager.unregisterInputDeviceListener(this)
-        reset()
+        pause()
     }
 
-    override fun onInputDeviceRemoved(id: Int) { if (id == device?.id) reset() }
-    override fun onInputDeviceChanged(id: Int) { if (id == device?.id) rightStick = null }
-    override fun onInputDeviceAdded(id: Int) = Unit
+    override fun onInputDeviceRemoved(id: Int) {
+        if (id == device?.id) {
+            reset()
+            discover()
+        }
+    }
+    override fun onInputDeviceChanged(id: Int) {
+        if (id == device?.id) rightStick = null
+        discover()
+    }
+    override fun onInputDeviceAdded(id: Int) = discover()
 }

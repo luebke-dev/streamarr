@@ -185,6 +185,10 @@ onBeforeUnmount(() => {
   z-index: 2;
   inset: max(54px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  &.edge-controls {
+    left: 0;
+    right: 0;
+  }
   margin-inline: var(--pad-inset, 0px);
   pointer-events: none;
   user-select: none;

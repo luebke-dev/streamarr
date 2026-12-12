@@ -7,11 +7,15 @@ import { it, expect, vi } from 'vitest'
 import { ref } from 'vue'
 import GameStreamView from 'src/components/GameStreamView.vue'
 
+const account = vi.hoisted(() => ({ user: null }))
 const leave = vi.hoisted(() => vi.fn())
 const mode = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 vi.mock('src/stores/auth', () => ({
-  useAuthStore: () => ({ fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }) }),
+  useAuthStore: () => ({
+    ...account,
+    fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }),
+  }),
 }))
 vi.mock('src/services/mediaComponentsService', () => ({
   getContinueWatching: vi.fn(),
@@ -26,24 +30,46 @@ vi.mock('src/utils/gamePreferences', async (original) => ({
 }))
 vi.mock('src/services/nativePlayerCapacitor', () => ({
   setAndroidGameMode: mode,
+  requestControllerBattery: vi.fn(),
+  androidMediaVolume: () => null,
   createCapacitorAdapter: () => ({ platform: 'android' }),
 }))
 vi.mock('src/services/lightraysService', () => ({
   stopGameSession: stop,
   renewGameTicket: vi.fn(),
 }))
+const endOwnGame = vi.hoisted(() => vi.fn().mockResolvedValue({}))
+const keepGameActive = vi.hoisted(() => vi.fn(() => true))
+vi.mock('src/services/gameSessions', () => ({
+  localGameSession: { value: '' },
+  endOwnGame,
+  publishGameContext: async () => 3599,
+}))
+let onDetached, onPadMenu, connected, live, phase
 vi.mock('src/composables/useLightraysStreaming', () => ({
-  useLightraysStreaming: () => ({
-    streaming: ref(true),
-    status: ref('streaming'),
-    controllerConnected: ref(false),
-    connectWebSocket: vi.fn(),
-    stopStream: vi.fn(),
-    bindInput: vi.fn(),
-  }),
+  useLightraysStreaming: (options) => {
+    onDetached = options.onDetached
+    onPadMenu = options.onPadMenu
+    connected = ref(false)
+    live = ref(true)
+    phase = ref('streaming')
+    return {
+      keepGameActive,
+      suspendGamepad: vi.fn(),
+      resumeGamepad: vi.fn(),
+      streaming: live,
+      status: phase,
+      stats: ref({ fps: 59.9, mbps: '12.7', rtt: 12, phone: 97, charging: true, battery: 0 }),
+      controllerConnected: connected,
+      capturePad: vi.fn(),
+      connectWebSocket: vi.fn(),
+      stopStream: vi.fn(),
+      bindInput: vi.fn(),
+    }
+  },
 }))
 
-it('enters Android game mode and lets Back reveal the toolbar before leaving', async () => {
+it('asks on Android Back and closes only the stream after a server acknowledgement', async () => {
   const view = mount(GameStreamView, {
     props: { sessionId: 'session' },
     global: {
@@ -60,12 +86,45 @@ it('enters Android game mode and lets Back reveal the toolbar before leaving', a
   const back = leave.mock.calls[0][0]
   expect(back()).toBe(false)
   await flushPromises()
-  expect(view.find('.stream-toolbar').classes()).toContain('visible')
-  expect(stop).not.toHaveBeenCalled()
+  expect(view.find('.exit-card').exists()).toBe(true)
+  expect(back()).toBe(false)
+  await flushPromises()
+  expect(view.find('.exit-card').exists()).toBe(false)
+  await view.get('.disconnect').trigger('click')
+  await view.get('.keep-game').trigger('click')
+  expect(keepGameActive).toHaveBeenCalledOnce()
+  expect(view.emitted('disconnected')).toBeUndefined()
+  onDetached()
+  expect(view.emitted('disconnected')).toHaveLength(1)
   expect(back()).toBeUndefined()
   view.unmount()
   expect(mode).toHaveBeenLastCalledWith(false)
-  expect(stop).toHaveBeenCalledExactlyOnceWith('session')
+  expect(stop).not.toHaveBeenCalled()
+  expect(endOwnGame).not.toHaveBeenCalled()
+})
+
+it('asks before ending a joined session and lets the user retry a failed stop', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'joined', attached: true },
+    global: { mocks: { $t: (key) => key } },
+  })
+  await flushPromises()
+  await view.get('.disconnect').trigger('click')
+  await view.get('.cancel-exit').trigger('click')
+  expect(endOwnGame).not.toHaveBeenCalled()
+  await view.get('.disconnect').trigger('click')
+  endOwnGame.mockRejectedValueOnce(new Error('offline'))
+  await view.get('.end-game').trigger('click')
+  await flushPromises()
+  expect(view.find('[role=alert]').exists()).toBe(true)
+  expect(view.emitted('disconnected')).toBeUndefined()
+  await view.get('.end-game').trigger('click')
+  await flushPromises()
+  expect(endOwnGame).toHaveBeenLastCalledWith('joined')
+  onDetached()
+  expect(view.emitted('disconnected')).toHaveLength(1)
+  view.unmount()
+  expect(stop).not.toHaveBeenCalled()
 })
 
 it('keeps the game visible when an Android overlay starts playback', async () => {
@@ -85,4 +144,251 @@ it('keeps the game visible when an Android overlay starts playback', async () =>
     scope.stop()
     document.body.classList.remove('streamarr-native-video')
   }
+})
+
+it('toggles the toolbar only for short taps on uncovered game video', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QBtn: true, QTooltip: true, QSpace: true, QIcon: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  const video = view.get('.stream-video')
+  const visible = () => view.get('.stream-toolbar').classes().includes('visible')
+  expect(view.find('.toolbar-handle').exists()).toBe(false)
+  expect(view.find('.toolbar-row .game-title').exists()).toBe(false)
+  await view.setProps({
+    gameTitle: 'Red Dead Redemption',
+    gameMedia: { poster_path: '/api/art/rdr' },
+  })
+  expect(view.get('.game-poster').attributes('src')).toBe('/api/art/rdr')
+  expect(view.find('.batteries [aria-label="playPage.phoneCharging"]').exists()).toBe(true)
+  expect(view.get('.toolbar-row .game-title').text()).toBe('Red Dead Redemption')
+  expect(view.findAll('.volume-handle')).toHaveLength(1)
+  expect(view.get('.batteries').text()).toBe('97%')
+  expect(view.get('.stream-toolbar .fps').text()).toBe('60 FPS')
+  expect(view.get('.stream-status .bitrate [name="mdi-download-network-outline"]').exists()).toBe(
+    true,
+  )
+  expect(view.get('.stream-status .bitrate strong').text()).toBe('12.7')
+  expect(view.get('.stream-status .bitrate').text()).toContain('Mbit/s')
+  await view.get('.batteries').trigger('click')
+  expect(view.find('.debug-overlay').exists()).toBe(true)
+  await view.get('.session-clock').trigger('click')
+  expect(view.find('.debug-overlay').exists()).toBe(false)
+  expect(view.get('.stream-toolbar .quality:not(.batteries):not(.session-clock)').text()).toContain(
+    '12 ms',
+  )
+  const volume = view.get('.stream-toolbar .volume-handle')
+  expect(view.find('[data-move="volume"]').exists()).toBe(false)
+  const finger = {
+    pointerId: 4,
+    pointerType: 'touch',
+    isPrimary: true,
+    button: 0,
+    clientX: 70,
+    clientY: 80,
+  }
+  await video.trigger('pointerdown', finger)
+  await video.trigger('pointermove', { ...finger, clientX: 120 })
+  await video.trigger('pointerup', finger)
+  expect(visible()).toBe(false)
+  await video.trigger('pointerdown', finger)
+  await video.trigger('pointercancel', finger)
+  await video.trigger('pointerup', finger)
+  expect(visible()).toBe(false)
+  await video.trigger('pointerdown', finger)
+  await video.trigger('pointerup', finger)
+  expect(visible()).toBe(true)
+  await volume.trigger('click')
+  expect(view.find('.audio-mixer').exists()).toBe(true)
+  await view.get('.mixer-layer').trigger('pointerdown')
+  expect(view.find('.audio-mixer').exists()).toBe(false)
+  for (const control of [
+    view.get('.touch-pad'),
+    view.get('.volume-handle'),
+    view.get('.stream-toolbar'),
+  ]) {
+    await control.trigger('pointerdown', finger)
+    await control.trigger('pointerup', finger)
+  }
+  expect(visible()).toBe(true)
+  await video.trigger('pointerdown', finger)
+  await video.trigger('pointerup', finger)
+  expect(visible()).toBe(false)
+  view.unmount()
+})
+
+it('swaps touch controls for Xbox controls and keeps the toolbar accessible', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QBtn: false, QTooltip: true, QSpace: true, QIcon: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  expect(view.find('.touch-pad.edge-controls').exists()).toBe(true)
+  const rect = vi
+    .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+    .mockImplementation(function () {
+      return { width: 40, height: 36, top: 0, left: [...documentOrder()].indexOf(this) * 44 }
+    })
+  const documentOrder = () => view.element.querySelectorAll('.toolbar-row button')
+  connected.value = true
+  onPadMenu('guide')
+  await flushPromises()
+  expect(view.find('.touch-pad').exists()).toBe(false)
+  expect(view.get('.batteries [aria-label="playPage.controllerBattery"]').text()).toBe('0%')
+  expect(view.get('[data-tv-focus]').attributes('aria-label')).toBe('playPage.gameVideo')
+  onPadMenu('right')
+  await flushPromises()
+  expect(view.get('[data-tv-focus]').classes()).toContain('volume-handle')
+  onPadMenu('activate')
+  await flushPromises()
+  expect(view.find('.audio-mixer').exists()).toBe(true)
+  onPadMenu('back')
+  await flushPromises()
+  expect(view.get('[data-tv-focus]').classes()).toContain('volume-handle')
+  rect.mockRestore()
+  onPadMenu('back')
+  await flushPromises()
+  expect(view.find('[data-tv-focus]').exists()).toBe(false)
+  connected.value = false
+  await flushPromises()
+  expect(view.find('.touch-pad.edge-controls').exists()).toBe(true)
+  view.unmount()
+})
+
+it('counts from the server session time even while the toolbar is hidden', async () => {
+  vi.useFakeTimers({ toFake: ['performance', 'setInterval', 'clearInterval'] })
+  account.user = { guid: 'owner' }
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live', gameTitle: 'Red Dead Redemption' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QBtn: true, QTooltip: true, QSpace: true, QIcon: true, QSpinnerDots: true },
+    },
+  })
+  try {
+    await flushPromises()
+    expect(view.get('.session-clock + .quality .fps').exists()).toBe(true)
+    expect(view.get('.session-clock time').text()).toMatch(/^\d{2}:\d{2}$/)
+    expect(view.get('.session-time').text()).toBe('0:59:59')
+    vi.advanceTimersByTime(2000)
+    onPadMenu('guide')
+    await flushPromises()
+    expect(view.get('.session-time').text()).toBe('1:00:01')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(view.get('.session-time').text()).toBe('1:00:02')
+  } finally {
+    view.unmount()
+    account.user = null
+    vi.useRealTimers()
+  }
+})
+
+it('keeps only reset, cancel and save in the layout bar', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QTooltip: true, QIcon: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  onPadMenu('guide')
+  await flushPromises()
+  await view.get('[aria-label="playPage.gameOptions"]').trigger('click')
+  await view.get('.pad-options .full-width').trigger('click')
+  const bar = view.get('.layout-tools')
+  expect(bar.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
+    'playPage.layoutReset',
+    'playPage.cancel',
+    'playPage.layoutSave',
+  ])
+  expect(view.find('.touch-pad').exists()).toBe(true)
+  await bar.get('[aria-label="playPage.cancel"]').trigger('click')
+  expect(view.find('.layout-tools').exists()).toBe(false)
+  view.unmount()
+})
+
+it('keeps the same media player and shows controls across a game outage', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'game' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QIcon: true, QTooltip: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  const media = view.getComponent({ name: 'GameVideo' }).vm.$.uid
+  live.value = false
+  phase.value = 'reconnecting'
+  await flushPromises()
+  expect(view.find('.loading-container').exists()).toBe(false)
+  expect(view.get('.stream-toolbar').classes()).toContain('visible')
+  expect(view.get('.connection-notice').text()).toContain('playPage.gameReconnecting')
+  expect(view.get('.fps').text()).toBe('0 FPS')
+  expect(view.get('.bitrate strong').text()).toBe('—')
+  expect(view.find('.touch-pad').exists()).toBe(false)
+  phase.value = 'interrupted'
+  await flushPromises()
+  expect(view.get('.connection-notice').text()).toContain('playPage.retry')
+  expect(view.getComponent({ name: 'GameVideo' }).vm.$.uid).toBe(media)
+  live.value = true
+  phase.value = 'streaming'
+  await flushPromises()
+  expect(view.find('.connection-notice').exists()).toBe(false)
+  expect(view.getComponent({ name: 'GameVideo' }).vm.$.uid).toBe(media)
+  view.unmount()
+})
+
+it('locks surface and PiP taps until unlocked, but still shows connection loss', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'game' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QIcon: true, QTooltip: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  const video = view.get('.stream-video')
+  const tap = async () => {
+    const finger = {
+      pointerId: 1,
+      pointerType: 'touch',
+      button: 0,
+      isPrimary: true,
+      clientX: 240,
+      clientY: 120,
+    }
+    await video.trigger('pointerdown', finger)
+    await video.trigger('pointerup', finger)
+  }
+  const visible = () => view.get('.stream-toolbar').classes().includes('visible')
+  await tap()
+  expect(visible()).toBe(true)
+  await view.get('.toolbar-lock').trigger('click')
+  expect(view.getComponent({ name: 'GameVideo' }).props('locked')).toBe(true)
+  expect(visible()).toBe(false)
+  await tap()
+  expect(visible()).toBe(false)
+  view.getComponent({ name: 'GameVideo' }).vm.$emit('toggle-toolbar')
+  await flushPromises()
+  expect(visible()).toBe(false)
+  phase.value = 'reconnecting'
+  await flushPromises()
+  expect(visible()).toBe(true)
+  phase.value = 'streaming'
+  await flushPromises()
+  expect(visible()).toBe(false)
+  await view.get('.unlock-toolbar').trigger('click')
+  expect(view.getComponent({ name: 'GameVideo' }).props('locked')).toBe(false)
+  expect(visible()).toBe(true)
+  await tap()
+  expect(visible()).toBe(false)
+  view.unmount()
 })

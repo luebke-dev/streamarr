@@ -6,7 +6,11 @@ import {
 } from 'src/utils/gamePreferences'
 import { onScopeDispose, ref } from 'vue'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
-import { launchGameSession, getGamePlatforms } from 'src/services/lightraysService'
+import {
+  attachGameSession,
+  launchGameSession,
+  getGamePlatforms,
+} from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 import { useNativeGameStream, usesNativeGameStream } from 'src/composables/useNativeGameStream'
 
@@ -20,7 +24,7 @@ function isDnsFailure(error) {
   )
 }
 
-export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
+export function useGameLaunch({ attachment = () => null, uuid, status, loading, errorMessage, t }) {
   const gameSessionId = ref('')
   const wsTicket = ref('')
   const websocketUrl = ref('')
@@ -45,6 +49,7 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
   })
 
   async function fetchGamePlatforms() {
+    if (attachment()) return []
     try {
       gamePlatforms.value = await getGamePlatforms(uuid.value)
     } catch (error) {
@@ -61,8 +66,9 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
     const id = ++launchId
     const game = uuid.value
     selectedPlatform.value = platform
-    if (usesNativeGameStream()) {
-      return launchNativeGameStream(platform)
+    const target = attachment()
+    if (usesNativeGameStream() && (!target || ['join', 'takeover'].includes(target.mode))) {
+      return launchNativeGameStream(platform, target)
     }
     try {
       loading.value = true
@@ -92,13 +98,16 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
           bitrateKbps: prefs.bitrate ? prefs.bitrate * 1000 : 10000,
         })
       // Only a failed name lookup proves the launch POST never reached the host.
-      const data = await launch().catch(async (error) => {
-        if (!isDnsFailure(error) || document.hidden) throw error
-        await new Promise((resolve) => setTimeout(resolve, 2000))
-        if (id !== launchId || uuid.value !== game || document.hidden) throw error
-        return launch()
-      })
+      const data = target
+        ? await attachGameSession(game, target)
+        : await launch().catch(async (error) => {
+            if (!isDnsFailure(error) || document.hidden) throw error
+            await new Promise((resolve) => setTimeout(resolve, 2000))
+            if (id !== launchId || uuid.value !== game || document.hidden) throw error
+            return launch()
+          })
 
+      if (id !== launchId || uuid.value !== game) return
       gameSessionId.value = data.session_id
       wsTicket.value = data.ws_ticket || ''
       websocketUrl.value = data.websocket_url || ''
@@ -111,7 +120,7 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       // has kicked off the acquisition. Reuse the SAME download-waiting screen
       // as movies/episodes — the caller starts the shared download polling,
       // which relaunches the game (onAvailable) once the ROM is on disk.
-      if (error.response?.status === 409) {
+      if (!target && error.response?.status === 409) {
         status.value = 'downloading'
         errorMessage.value = ''
         loading.value = false
@@ -133,9 +142,9 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
    * setting `status`/`errorMessage` — so the caller needs no branch. The
    * difference is where the picture comes from, and that is the whole point.
    */
-  async function launchNativeGameStream(platform) {
+  async function launchNativeGameStream(platform, target) {
     loading.value = true
-    const result = await native.start(uuid.value, platform)
+    const result = await native.start(uuid.value, platform, target?.session_id, target?.mode)
     loading.value = false
     if (result?.running) {
       status.value = 'native-game-streaming'
@@ -147,7 +156,7 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
     // carries the *status code* for exactly this reason — matching on the
     // message text would break the moment the wording changed.
     const outcomeStatus = result?.errorStatus
-    if (outcomeStatus === 409) {
+    if (!target && outcomeStatus === 409) {
       status.value = 'downloading'
       errorMessage.value = ''
       return null

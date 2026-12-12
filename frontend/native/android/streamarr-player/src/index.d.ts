@@ -107,6 +107,7 @@ export type TrackSelection = { type: 'audio' | 'subtitle'; trackId: number | nul
 
 export interface StreamarrPlayerPlugin {
   setGameMode(options: { enabled: boolean }): Promise<void>
+  gameBatteryAccess(): Promise<void>
   gameRumble(options: { strength: number; duration: number }): Promise<void>
   gameRtc(options: {
     id: string

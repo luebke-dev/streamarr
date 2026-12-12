@@ -53,6 +53,7 @@ data class PlaybackRequest(
     val episodeTitle: String? = null,
     val startPaused: Boolean = false,
     val gameOverlay: Boolean = false,
+    val videoVolume: Float = 1f,
     /** Time already skipped by FFmpeg before the first HLS segment. */
     val streamOffset: Double = 0.0,
     val mediaDuration: Double = 0.0,
@@ -101,6 +102,7 @@ data class PlaybackRequest(
                 startPosition = source.optDouble("startPosition", 0.0).coerceAtLeast(0.0),
                 startPaused = source.optBoolean("startPaused", false),
                 gameOverlay = source.optBoolean("gameOverlay", false),
+                videoVolume = source.optDouble("videoVolume", 1.0).coerceIn(0.0, 1.0).toFloat(),
                 episodeTitle = source.optString("episodeTitle", "").takeIf { it.isNotBlank() },
                 title = source.optString("title", "").takeIf { it.isNotBlank() },
                 artworkUrl = source.optString("artworkUrl", "").takeIf { it.isNotBlank() },

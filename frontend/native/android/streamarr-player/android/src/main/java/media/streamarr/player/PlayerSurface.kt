@@ -58,6 +58,9 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
         playerView?.extras?.configure(options)
         mini?.let { video ->
             options.optJSONObject("bounds")?.let { video.placeGameVideo(web, it) }
+            if (options.has("videoVolume")) {
+                video.player?.volume = options.optDouble("videoVolume", 1.0).coerceIn(0.0, 1.0).toFloat()
+            }
             if (options.has("muted")) video.player?.volume = if (options.optBoolean("muted")) 0f else 1f
         }
     }

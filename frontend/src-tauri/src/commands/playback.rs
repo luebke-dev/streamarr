@@ -68,6 +68,8 @@ pub enum PlayerCommand {
 /// The plan's summary as the UI sees it, without the internal mpv details.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlaybackSummary {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markers: Option<serde_json::Value>,
     pub item_guid: String,
     pub url_host: String,
     /// Whether the stream reaches mpv through the loopback tunnel.
@@ -109,6 +111,8 @@ struct Running {
 pub struct PlaybackService {
     current: Mutex<Option<Running>>,
     start_gate: Mutex<()>,
+    // A PiP request may still be negotiating when the user closes it or opens another item.
+    generation: std::sync::atomic::AtomicU64,
     viewport: Mutex<Option<(u32, u32)>>,
 }
 
@@ -164,6 +168,8 @@ impl PlaybackService {
 
     pub fn stop(&self) -> Option<(PlaybackSummary, PlayerState)> {
         let _gate = self.start_gate.lock().unwrap();
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.stop_current()
     }
 
@@ -209,7 +215,13 @@ pub async fn play_media(
     state: State<'_, AppState>,
     item_guid: String,
     start_override: Option<f64>,
+    game_overlay: Option<bool>,
 ) -> Result<PlaybackSummary, String> {
+    let request = state
+        .playback()
+        .generation
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        + 1;
     let client = state.api().map_err(|e| e.to_string())?;
     let device = state.device.clone();
 
@@ -306,7 +318,18 @@ pub async fn play_media(
     // matches what it was just told for this playback.
     let _ = &device;
 
-    start_player(&app, &state, item_guid, plan)
+    let overlay = game_overlay.unwrap_or(false);
+    if overlay && !state.games().is_running() {
+        return Err("Kein aktiver Spielstream".into());
+    }
+    start_player(
+        &app,
+        &state,
+        item_guid,
+        plan,
+        overlay.then_some(request),
+        body.get("markers").cloned(),
+    )
 }
 
 /// The remaining steps, shared by the command and by tests that fake the network.
@@ -315,11 +338,19 @@ fn start_player(
     state: &State<'_, AppState>,
     item_guid: String,
     plan: PlaybackPlan,
+    picture_request: Option<u64>,
+    markers: Option<serde_json::Value>,
 ) -> Result<PlaybackSummary, String> {
     // One libmpv core owns one render context. Finish the previous renderer before
     // creating another, including concurrent remote starts.
     let service = state.playback();
     let _start = service.start_gate.lock().unwrap();
+    let overlay = picture_request.is_some();
+    if picture_request
+        .is_some_and(|id| id != service.generation.load(std::sync::atomic::Ordering::SeqCst))
+    {
+        return Err("Bild-in-Bild abgebrochen".into());
+    }
     service.stop_current();
     // The tunnel, when the profile pins an address. Without it mpv resolves the name
     // itself, which for a split-DNS deployment returns a dead address and the stream
@@ -354,7 +385,20 @@ fn start_player(
     // observers, so this uses the same tested path as the integration tests instead of a
     // second way of launching mpv.
     let mut options: PlayerOptions = plan.options.clone();
-    if plan.start_position > 0.0 {
+    if overlay {
+        options.fullscreen = false;
+        #[cfg(not(feature = "libmpv"))]
+        options
+            .extra_args
+            .extend(["--ontop", "--geometry=25%+32+64", "--no-fullscreen"].map(String::from));
+    }
+    if overlay {
+        // mpv keeps options between files, including the previous episode's start offset.
+        options.extra_args.extend([
+            "--pause=no".into(),
+            format!("--start={:.3}", plan.start_position),
+        ]);
+    } else if plan.start_position > 0.0 {
         // An argument rather than a property set after loading: a missing resume
         // argument restarts the film silently, which presents as "resume sometimes
         // doesn't work" rather than as a bug.
@@ -403,7 +447,13 @@ fn start_player(
     let mpv = Backend::start_process(&plan.url, &options)?;
 
     #[cfg(feature = "libmpv")]
-    let (start_handles, start_size) = {
+    let target = if overlay {
+        let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+        state
+            .games()
+            .send(super::game::GameCommand::Picture(receiver))?;
+        Target::Game(sender)
+    } else {
         // GTK destroys/recreates its wl_surface when a hidden window is mapped.
         // Read fresh handles on the GTK thread, after actual map/realize readiness,
         // rather than borrowing an invalid pointer from a background window.
@@ -433,8 +483,10 @@ fn start_player(
             let _ = tx.send(result);
         })
         .map_err(|e| e.to_string())?;
-        rx.recv_timeout(std::time::Duration::from_secs(5))
-            .map_err(|_| "Wiedergabefenster antwortet nicht".to_string())??
+        let (handles, size) = rx
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|_| "Wiedergabefenster antwortet nicht".to_string())??;
+        Target::Window(handles, size)
     };
     #[cfg(feature = "libmpv")]
     // Cloned, not taken: the instance serves every playback of this app run.
@@ -450,6 +502,7 @@ fn start_player(
     let (tx, rx) = std::sync::mpsc::channel::<PlayerCommand>();
 
     let summary = PlaybackSummary {
+        markers,
         item_guid: item_guid.clone(),
         url_host: plan.stream_host.clone(),
         uses_tunnel: tunnel.is_some(),
@@ -491,8 +544,7 @@ fn start_player(
                     early_mpv,
                     &thread_plan_url,
                     &thread_options,
-                    &start_handles,
-                    start_size,
+                    target,
                 ) {
                     Ok(mpv) => monitor(
                         mpv,
@@ -531,6 +583,21 @@ fn start_player(
     Ok(summary)
 }
 
+#[cfg(feature = "libmpv")]
+enum Target {
+    Window(crate::render::WindowHandles, (u32, u32)),
+    Game(std::sync::mpsc::SyncSender<Vec<u8>>),
+}
+
+#[cfg(feature = "libmpv")]
+enum Surface {
+    Window(crate::render::Renderer),
+    Game(
+        streamarr_desktop_player::libmpv::MpvRenderContext,
+        std::sync::mpsc::SyncSender<Vec<u8>>,
+    ),
+}
+
 /// Which mpv serves this session.
 ///
 /// Chosen at **compile time**, never at runtime. A runtime fallback that quietly started a
@@ -544,7 +611,7 @@ enum Backend {
         player: streamarr_desktop_player::libmpv::InProcessPlayer,
         /// Owns the GL context, so it must live exactly as long as the picture does. Dropped
         /// with the backend, which is what removes the video surface from the window.
-        _surface: crate::render::Renderer,
+        _surface: Surface,
     },
 }
 
@@ -561,14 +628,22 @@ impl Backend {
         mpv: std::sync::Arc<streamarr_desktop_player::libmpv::Libmpv>,
         url: &str,
         options: &PlayerOptions,
-        handles: &crate::render::WindowHandles,
-        size: (u32, u32),
+        target: Target,
     ) -> Result<Self, String> {
         let player =
             streamarr_desktop_player::libmpv::InProcessPlayer::prepare(mpv.clone(), options)
                 .map_err(|e| format!("libmpv-Optionen konnten nicht angewandt werden: {e}"))?;
         log::info!("Native Wiedergabe: Videofläche wird angelegt");
-        let surface = crate::render::Renderer::start(*handles, mpv, size)?;
+        let surface = match target {
+            Target::Window(handles, size) => {
+                Surface::Window(crate::render::Renderer::start(handles, mpv, size)?)
+            }
+            Target::Game(tx) => Surface::Game(
+                streamarr_desktop_player::libmpv::MpvRenderContext::software(&mpv)
+                    .map_err(|e| e.to_string())?,
+                tx,
+            ),
+        };
         log::info!("Native Wiedergabe: Videofläche bereit, Mediendatei wird geöffnet");
         player
             .load(url)
@@ -596,7 +671,13 @@ impl Backend {
             #[cfg(not(feature = "libmpv"))]
             Self::Process(mpv) => mpv.stop(),
             #[cfg(feature = "libmpv")]
-            Self::InProcess { player, .. } => {
+            Self::InProcess { player, _surface } => {
+                if matches!(_surface, Surface::Game(..)) {
+                    let _ =
+                        player.send(&serde_json::json!({"command":["set_property","mute",false]}));
+                    let _ =
+                        player.send(&serde_json::json!({"command":["set_property","pause",false]}));
+                }
                 // An error here means mpv is already gone; there is nothing to report and
                 // nothing to retry, which is why the process path ignores it too.
                 let _ = player.stop();
@@ -629,7 +710,15 @@ impl Backend {
             #[cfg(not(feature = "libmpv"))]
             Self::Process(_) => Ok(()),
             #[cfg(feature = "libmpv")]
-            Self::InProcess { _surface, .. } => _surface.resize((width, height)),
+            Self::InProcess {
+                _surface: Surface::Window(renderer),
+                ..
+            } => renderer.resize((width, height)),
+            #[cfg(feature = "libmpv")]
+            Self::InProcess {
+                _surface: Surface::Game(..),
+                ..
+            } => Ok(()),
         }
     }
 
@@ -637,6 +726,19 @@ impl Backend {
         match self {
             #[cfg(not(feature = "libmpv"))]
             Self::Process(_) => Ok(()),
+            #[cfg(feature = "libmpv")]
+            Self::InProcess {
+                _surface: Surface::Game(renderer, tx),
+                ..
+            } if renderer.needs_update() => {
+                let (w, h) = super::game::PICTURE_SIZE;
+                let frame = renderer.render_bgr0(w, h).map_err(|e| e.to_string())?;
+                // Never block either decoder on the other stream.
+                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = tx.try_send(frame) {
+                    return Err("Spielstream beendet".into());
+                }
+                Ok(())
+            }
             #[cfg(feature = "libmpv")]
             Self::InProcess { .. } => Ok(()),
         }

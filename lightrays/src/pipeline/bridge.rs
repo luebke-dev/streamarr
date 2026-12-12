@@ -1,79 +1,56 @@
-//! Compositor → WebRTC bridge loop.
-//!
-//! Runs on a dedicated OS thread (not a Tokio task) because GStreamer's
-//! blocking `try_pull_sample` doesn't cooperate with async runtimes.
-//! Frame payloads stay shared. Only the buffer header is copied so that
-//! appsrc can timestamp each frame against the WebRTC pipeline clock.
-
+//! One compositor sink, independently paced encoders. A slow or disconnected
+//! receiver must never stall the compositor or steal frames from another peer.
 use gstreamer as gst;
-use gstreamer_app as gst_app;
-
-use std::sync::atomic::{AtomicBool, Ordering};
+use gstreamer_app as app;
+use parking_lot::Mutex;
 use std::sync::Arc;
 
-/// Pull samples from `compositor_sink` and push them into `webrtc_src`
-/// until `stop` is set or the appsrc returns `Flushing`.
-pub fn run(compositor_sink: gst_app::AppSink, webrtc_src: gst_app::AppSrc, stop: Arc<AtomicBool>) {
-    let mut pushed: u64 = 0;
-    let mut current_caps = String::new();
-    let t_start = std::time::Instant::now();
+#[derive(Clone, Default)]
+pub struct Frames(Arc<Mutex<Vec<app::AppSrc>>>);
 
-    log::info!("Compositor bridge thread started");
+impl Frames {
+    pub fn install(&self, sink: &app::AppSink) {
+        let frames = self.clone();
+        sink.set_callbacks(
+            app::AppSinkCallbacks::builder()
+                .new_sample(move |sink| {
+                    let sample = sink.pull_sample().map_err(|_| gst::FlowError::Eos)?;
+                    frames.push(&sample);
+                    Ok(gst::FlowSuccess::Ok)
+                })
+                .build(),
+        );
+    }
 
-    while !stop.load(Ordering::Relaxed) {
-        let timeout = gst::ClockTime::from_mseconds(100);
-        let sample = match compositor_sink.try_pull_sample(timeout) {
-            Some(s) => s,
-            None => continue,
+    fn push(&self, sample: &gst::Sample) {
+        let Some(buffer) = sample.buffer() else {
+            return;
         };
-
-        // Check caps and reject tiny frames
-        let sample_caps = sample.caps().map(|c| c.to_owned());
-        if let Some(ref caps) = sample_caps {
-            if let Some(s) = caps.structure(0) {
-                let w: i32 = s.get("width").unwrap_or(0);
-                let h: i32 = s.get("height").unwrap_or(0);
-                if w < 16 || h < 16 {
-                    continue;
+        let outputs = self.0.lock().clone();
+        for src in outputs {
+            if let Some(caps) = sample.caps() {
+                if src.caps().as_deref() != Some(caps) {
+                    src.set_caps(Some(&caps.to_owned()));
                 }
             }
-
-            let caps_str = caps.to_string();
-            if caps_str != current_caps {
-                log::info!("Compositor bridge caps: {}", caps_str);
-                current_caps = caps_str;
-                webrtc_src.set_caps(Some(caps));
-            }
-        }
-
-        // The two live pipelines have different base times. Restamp on ingress.
-        if let Some(buffer) = sample.buffer() {
-            let mut frame = buffer.to_owned();
-            frame.make_mut().set_pts(None);
-            frame.make_mut().set_dts(None);
-            match webrtc_src.push_buffer(frame) {
-                Ok(_) => {
-                    pushed += 1;
-                }
-                Err(gst::FlowError::Flushing) => {
-                    log::info!("push-sample: FLUSHING, stopping bridge");
-                    break;
-                }
-                Err(e) => {
-                    log::warn!("push-sample error: {:?} (frame {})", e, pushed);
-                    break;
-                }
-            }
-
-            if pushed == 1 {
-                log::info!("Compositor bridge: first frame");
-            } else if pushed % 60 == 0 {
-                let elapsed = t_start.elapsed().as_secs_f64();
-                let fps = pushed as f64 / elapsed;
-                log::info!("Compositor bridge: {} frames, {:.1} fps", pushed, fps);
-            }
+            // Each appsrc timestamps against its own clock. Share pixel memory only.
+            let mut frame = buffer.copy();
+            let header = frame.make_mut();
+            header.set_pts(None);
+            header.set_dts(None);
+            let _ = src.push_buffer(frame);
         }
     }
 
-    log::info!("Compositor bridge thread exiting ({} frames)", pushed);
+    pub fn attach(&self, src: app::AppSrc) -> Subscription {
+        self.0.lock().push(src.clone());
+        Subscription(self.clone(), src)
+    }
+}
+
+pub struct Subscription(Frames, app::AppSrc);
+impl Drop for Subscription {
+    fn drop(&mut self) {
+        self.0 .0.lock().retain(|src| *src != self.1);
+    }
 }

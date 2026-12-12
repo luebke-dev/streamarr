@@ -114,6 +114,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let api_app = Router::new()
         .route("/api/launch", post(handle_launch))
         .route("/api/stop", post(handle_stop))
+        .route("/api/sessions", get(handle_sessions))
         .route("/api/stats/:session_id", get(handle_container_stats))
         .route("/api/lightrays-ws/:session_id", get(handle_ws_upgrade))
         .route("/health", get(handle_health))
@@ -317,7 +318,7 @@ async fn session_timeout_reaper(state: Arc<AppState>, timeout_secs: u64) {
                 // an actively-played session sends input over the data
                 // channel (not the signalling WS), so WS-only activity
                 // tracking would falsely time it out.
-                if *session.connected.lock().await {
+                if session.peers.lock().await.len() > 0 {
                     continue;
                 }
                 let last_activity = *session.last_activity_at.lock().await;
@@ -659,30 +660,19 @@ async fn handle_launch(
                 timer.observe_duration();
                 metrics::CONTAINERS_STARTED_TOTAL.inc();
 
-                // Wire up browser-gamepad input, but only for a container
-                // that actually listens: the retro image starts RetroArch
-                // with the remote-gamepad port open, while every other image
-                // (GOW/Steam, Wine) has no such listener. RetroArch is
-                // identified by RETRO_ROM, which only the retro profile sets.
-                // Without this gate a Windows session would emit gamepad
-                // packets at a closed port for no benefit.
-                //
-                // The deadzone comes from the same RETRO_ANALOG_DEADZONE the
-                // backend already puts in the container env for RetroArch, so
-                // both ends agree on it.
-                if container_config
+                // All virtual pads use the user's deadzone. Only RetroArch
+                // also listens for remote gamepad packets over UDP.
+                let retro = container_config
                     .env
                     .iter()
-                    .any(|e| e.starts_with("RETRO_ROM="))
-                {
-                    let deadzone = container_config
-                        .env
-                        .iter()
-                        .find_map(|e| e.strip_prefix("RETRO_ANALOG_DEADZONE="))
-                        .and_then(|v| v.parse::<f64>().ok())
-                        .unwrap_or(crate::stream::DEFAULT_GAMEPAD_DEADZONE);
-                    stream.configure_gamepad(&name, deadzone);
-                }
+                    .any(|e| e.starts_with("RETRO_ROM="));
+                let deadzone = container_config
+                    .env
+                    .iter()
+                    .find_map(|e| e.strip_prefix("RETRO_ANALOG_DEADZONE="))
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .unwrap_or(crate::stream::DEFAULT_GAMEPAD_DEADZONE);
+                stream.configure_gamepad(retro.then_some(name.as_str()), deadzone);
 
                 container_name = Some(name);
             }
@@ -710,9 +700,16 @@ async fn handle_launch(
     // Store session
     let (container_dead_tx, container_dead_rx) = tokio::sync::watch::channel(None);
 
+    let (errors, compositor_error) = tokio::sync::watch::channel(false);
+    stream.set_error_sender(errors);
     let session = Arc::new(Session {
         stream,
         title: launch.title.clone(),
+        media_id: headers
+            .get("x-streamarr-media-id")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| uuid::Uuid::parse_str(v).ok())
+            .map(|v| v.to_string()),
         owner_sub: principal.subject.clone(),
         app_id: launch.app_id.clone(),
         container_name: container_name.clone(),
@@ -721,7 +718,9 @@ async fn handle_launch(
         pulse_module_id,
         container_dead_rx,
         last_activity_at: Mutex::new(Instant::now()),
-        connected: Mutex::new(false),
+        peers: Default::default(),
+        preview: Default::default(),
+        compositor_error,
         had_first_connect: std::sync::atomic::AtomicBool::new(false),
     });
 
@@ -803,6 +802,55 @@ async fn handle_launch(
     .into_response()
 }
 
+async fn handle_sessions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let owner = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
+        Ok(p) if p.has_scope("lightrays:list") => p,
+        Ok(_) => return forbidden("Missing session list scope").into_response(),
+        Err(e) => return e.into_response(),
+    };
+    let owned: Vec<_> = state
+        .sessions
+        .lock()
+        .await
+        .iter()
+        .filter(|(_, s)| s.owner_sub == owner.subject)
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect();
+    let mut sessions = Vec::new();
+    for (id, s) in owned {
+        let devices = s.peers.lock().await.len();
+        let mut row = serde_json::json!({
+            "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
+            "input_idle_seconds": s.stream.seconds_since_input(),
+        });
+        if owner.has_scope("lightrays:preview") {
+            let mut cached = s.preview.lock().await;
+            if !matches!(cached.as_ref(), Some((when, _)) if when.elapsed() < Duration::from_secs(8))
+            {
+                let stream = s.stream.clone();
+                let image = tokio::task::spawn_blocking(move || stream.preview())
+                    .await
+                    .ok()
+                    .flatten();
+                *cached = Some((Instant::now(), image));
+            }
+            if let Some((_, Some(image))) = cached.as_ref() {
+                row["preview"] = serde_json::Value::String(image.clone());
+            }
+        }
+        sessions.push(row);
+    }
+    Json(serde_json::json!({"sessions":sessions,"ice_servers":build_ice_servers(&state.config)}))
+        .into_response()
+}
+
 #[derive(Deserialize)]
 struct StopRequest {
     session_id: String,
@@ -834,6 +882,14 @@ async fn handle_stop(
         return forbidden("Not authorized for this session").into_response();
     }
 
+    {
+        let mut peers = session.peers.lock().await;
+        // A previous client may still POST /stop when its socket closes.
+        if peers.shared && !principal.has_scope("lightrays:end") {
+            return Json(serde_json::json!({"status":"detached"})).into_response();
+        }
+        peers.close();
+    }
     session_store::stop_session(&state, &req.session_id).await;
     Json(serde_json::json!({"status": "stopped"})).into_response()
 }
@@ -940,8 +996,15 @@ async fn handle_ws_upgrade(
     let preference = crate::encoder::VideoPreference::from_header(
         headers.get("x-streamarr-hevc").map(|v| v.as_bytes()),
     );
+    let takeover = principal.has_scope("lightrays:takeover");
+    let shared = takeover || principal.has_scope("lightrays:join");
+    if shared && principal.subject != session.owner_sub {
+        return forbidden("Only the owner can join").into_response();
+    }
     ws.protocols(["lightrays"])
-        .on_upgrade(move |socket| handle_websocket(socket, session_id, state, preference))
+        .on_upgrade(move |socket| {
+            handle_websocket(socket, session_id, state, preference, shared, takeover)
+        })
         .into_response()
 }
 
@@ -950,6 +1013,8 @@ async fn handle_websocket(
     session_id: String,
     state: Arc<AppState>,
     preference: crate::encoder::VideoPreference,
+    shared: bool,
+    mut takeover: bool,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -968,22 +1033,19 @@ async fn handle_websocket(
         }
     };
 
-    // R-M1: a session that is already streaming has a live WebRTC pipeline
-    // and data channel. A second WebSocket must NOT tear it down — reject
-    // the new connection and leave the running session untouched.
-    if session.stream.is_streaming() {
-        log::warn!(
-            "Rejecting second WebSocket for already-streaming session {}",
-            session_id
-        );
+    let Ok(peer) = session.stream.peer() else {
+        return;
+    };
+    let admission = session.peers.lock().await.enter(shared);
+    let Some((id, mut disconnected)) = admission else {
         let _ = ws_tx
             .send(Message::Text(
-                serde_json::json!({"error": "session already has an active stream"}).to_string(),
+                serde_json::json!({"error":"session already has an active stream"}).to_string(),
             ))
             .await;
         return;
-    }
-
+    };
+    let mut compositor_error = session.compositor_error.clone();
     log::info!("WebSocket connected for session {}", session_id);
     if session
         .had_first_connect
@@ -991,7 +1053,7 @@ async fn handle_websocket(
     {
         metrics::WS_RECONNECTS_TOTAL.inc();
     }
-    *session.connected.lock().await = true;
+
     *session.last_activity_at.lock().await = Instant::now();
 
     // Clone the container death watcher
@@ -1001,13 +1063,13 @@ async fn handle_websocket(
     // on a fatal ERROR/EOS (or a failed resize rebuild) so we tear the
     // session down instead of streaming a frozen frame (R-M3/R-M4/R-M6).
     let (pipeline_error_tx, mut pipeline_error_rx) = tokio::sync::watch::channel(false);
-    session.stream.set_error_sender(pipeline_error_tx);
+    peer.set_error_sender(pipeline_error_tx);
 
     // Create signaling channel
     let (sig_tx, mut sig_rx) = tokio::sync::mpsc::unbounded_channel();
 
     // Start WebRTC pipeline (blocking GStreamer operation)
-    let stream = session.stream.clone();
+    let stream = peer.clone();
     let audio_device = session
         .audio_sink
         .as_ref()
@@ -1045,36 +1107,19 @@ async fn handle_websocket(
     })
     .await;
 
-    match webrtc_result {
-        Ok(Ok(())) => {
-            metrics::WEBRTC_CONNECTIONS_TOTAL.inc();
-            metrics::WEBRTC_CONNECTIONS_ACTIVE.inc();
-            log::info!("WebRTC pipeline started for session {}", session_id);
-        }
-        Ok(Err(e)) => {
-            metrics::WEBRTC_FAILURES_TOTAL.inc();
-            log::error!("WebRTC start failed: {}", e);
-            let _ = ws_tx
-                .send(Message::Text(
-                    serde_json::json!({ "error": format!("WebRTC start failed: {e}") }).to_string(),
-                ))
-                .await;
-            session_store::stop_session(&state, &session_id).await;
-            return;
-        }
-        Err(e) => {
-            metrics::WEBRTC_FAILURES_TOTAL.inc();
-            log::error!("Task error: {}", e);
-            session_store::stop_session(&state, &session_id).await;
-            return;
-        }
+    if !matches!(webrtc_result, Ok(Ok(()))) {
+        metrics::WEBRTC_FAILURES_TOTAL.inc();
+        log::error!("WebRTC start failed: {webrtc_result:?}");
+        let _ = ws_tx
+            .send(Message::Text(
+                serde_json::json!({"error":"WebRTC start failed"}).to_string(),
+            ))
+            .await;
+        finish_peer(state, session, session_id, id, peer, PeerExit::Failed).await;
+        return;
     }
-
-    // Re-fetch session (still valid — stream was cloned, not moved)
-    let session = match state.sessions.lock().await.get(&session_id).cloned() {
-        Some(s) => s,
-        None => return,
-    };
+    metrics::WEBRTC_CONNECTIONS_TOTAL.inc();
+    metrics::WEBRTC_CONNECTIONS_ACTIVE.inc();
 
     // Periodic ping keeps the signalling WebSocket alive through proxies
     // (Cloudflare drops idle WebSockets after ~100 s). Once WebRTC has
@@ -1088,18 +1133,48 @@ async fn handle_websocket(
 
     // Set when the message loop breaks because of a fatal pipeline error,
     // so the post-loop cleanup skips the reconnect grace window.
-    let mut pipeline_error = false;
+    let mut exit = PeerExit::Disconnected;
 
     let mut feedback = tokio::time::interval(std::time::Duration::from_millis(8));
     feedback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
+    tokio::pin!(ready_timeout);
+    let mut waiting = shared;
     // Message loop: multiplex between browser→server, GStreamer→browser, and container death
     loop {
         tokio::select! {
+            _ = disconnected.changed() => {
+                let _ = ws_tx.send(Message::Text(r#"{"type":"detached"}"#.into())).await;
+                // Older desktop players treat a missing Close frame as a network loss.
+                let _ = ws_tx.send(Message::Close(None)).await;
+                break;
+            }
+            _ = compositor_error.changed() => {exit=PeerExit::Failed;break;}
+            _ = &mut ready_timeout, if waiting => {break;}
             msg = ws_rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         *session.last_activity_at.lock().await = Instant::now();
-                        handle_ws_message(&text, &session, &state);
+                        // This socket is already authenticated for this exact game.
+                        // A deliberate detach releases only this peer. The idle reaper
+                        // owns the game's lifetime until a client resumes it.
+                        if text == r#"{"type":"keep_active"}"# {
+                            exit = PeerExit::KeepActive;
+                            let _ = ws_tx.send(Message::Text(r#"{"type":"detached"}"#.into())).await;
+                            let _ = ws_tx.send(Message::Close(None)).await;
+                            break;
+                        }
+                        if waiting && serde_json::from_str::<serde_json::Value>(&text)
+                            .is_ok_and(|msg| msg["type"] == "ready") {
+                            waiting=false;
+                            if takeover {
+                                session.stream.release_gamepad();
+                                session.peers.lock().await.takeover(id);
+                                takeover=false;
+                            }
+                        } else {
+                            handle_ws_message(&text, &session, &state, &peer);
+                        }
                     }
                     Some(Ok(Message::Ping(_) | Message::Pong(_))) => {
                         // axum auto-replies to Ping with Pong; nothing to do for Pong replies to our pings.
@@ -1155,7 +1230,7 @@ async fn handle_websocket(
                     log::warn!("Pipeline error for session {} — tearing down", session_id);
                     let json = serde_json::json!({ "type": "pipeline_error" }).to_string();
                     let _ = ws_tx.send(Message::Text(json)).await;
-                    pipeline_error = true;
+                    exit = PeerExit::Failed;
                     break;
                 }
             }
@@ -1169,46 +1244,59 @@ async fn handle_websocket(
 
     metrics::WEBRTC_CONNECTIONS_ACTIVE.dec();
     log::info!("WebSocket closed for session {}", session_id);
-    // Release any held gamepad button/direction before the transport goes
-    // away, so a dropped connection cannot leave the game stuck running in
-    // one direction. Cheap (a few UDP packets) and safe without a gamepad.
-    session.stream.release_gamepad();
-    // R-M5: teardown blocks (pipeline NULL + thread join, up to ~3 s), so
-    // run it on a blocking worker instead of stalling a Tokio worker.
-    {
-        let stream = session.stream.clone();
-        let _ = tokio::task::spawn_blocking(move || stream.stop_webrtc_pipeline()).await;
-    }
-    *session.connected.lock().await = false;
+    finish_peer(state, session, session_id, id, peer, exit).await;
+}
 
-    let grace_secs = state.config.reconnect_grace_secs;
-    // A fatal pipeline error means the compositor/encoder is gone — there is
-    // nothing to reconnect to, so stop the session immediately regardless of
-    // the reconnect grace window.
-    if grace_secs == 0 || pipeline_error {
-        session_store::stop_session(&state, &session_id).await;
-    } else {
-        let state_clone = state.clone();
-        let sid = session_id.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_secs(grace_secs)).await;
-            let session = { state_clone.sessions.lock().await.get(&sid).cloned() };
-            if let Some(session) = session {
-                let connected = *session.connected.lock().await;
-                if !connected {
-                    log::info!(
-                        "Reconnect grace expired after {}s for session {} — stopping",
-                        grace_secs,
-                        sid
-                    );
-                    session_store::stop_session(&state_clone, &sid).await;
-                }
-            }
-        });
+enum PeerExit {
+    Disconnected,
+    Failed,
+    KeepActive,
+}
+
+impl PeerExit {
+    fn cleanup_delay(self, grace: u64) -> Option<u64> {
+        match self {
+            Self::Disconnected => Some(grace),
+            Self::Failed => Some(0),
+            Self::KeepActive => None,
+        }
     }
 }
 
-fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>) {
+#[test]
+fn explicit_keep_skips_short_disconnect_cleanup_only() {
+    assert_eq!(PeerExit::Disconnected.cleanup_delay(30), Some(30));
+    assert_eq!(PeerExit::Failed.cleanup_delay(30), Some(0));
+    assert_eq!(PeerExit::KeepActive.cleanup_delay(30), None);
+}
+
+async fn finish_peer(
+    state: Arc<AppState>,
+    session: Arc<Session>,
+    session_id: String,
+    id: u64,
+    peer: StreamSession,
+    exit: PeerExit,
+) {
+    let _ = tokio::task::spawn_blocking(move || peer.stop_webrtc_pipeline()).await;
+    let mut peers = session.peers.lock().await;
+    let Some(generation) = peers.leave(id) else {
+        return;
+    };
+    session.stream.release_gamepad();
+    drop(peers);
+    let Some(delay) = exit.cleanup_delay(state.config.reconnect_grace_secs) else {
+        return;
+    };
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(delay)).await;
+        if session.peers.lock().await.expire(generation) {
+            session_store::stop_session(&state, &session_id).await;
+        }
+    });
+}
+
+fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer: &StreamSession) {
     let data: serde_json::Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => {
@@ -1222,7 +1310,7 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>) {
     match msg_type {
         "answer" => {
             let sdp = data.get("sdp").and_then(|v| v.as_str()).unwrap_or("");
-            if let Err(e) = session.stream.set_remote_answer(sdp) {
+            if let Err(e) = peer.set_remote_answer(sdp) {
                 log::error!("Failed to set remote answer: {}", e);
             }
         }
@@ -1232,12 +1320,19 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>) {
                 .and_then(|v| v.as_u64())
                 .unwrap_or(0) as u32;
             let candidate = data.get("candidate").and_then(|v| v.as_str()).unwrap_or("");
-            if let Err(e) = session.stream.add_ice_candidate(mline_index, candidate) {
+            if let Err(e) = peer.add_ice_candidate(mline_index, candidate) {
                 log::error!("Failed to add ICE candidate: {}", e);
             }
         }
+        "quality" => {
+            if let (Some(kbps @ 1000..=150000), Some(fps @ 15..=240)) =
+                (data["bitrate"].as_u64(), data["fps"].as_u64())
+            {
+                peer.tune_peer(kbps as u32, fps as u32);
+            }
+        }
         "keyframe" => {
-            session.stream.request_keyframe();
+            peer.request_keyframe();
         }
         "resize" => {
             let width = data.get("width").and_then(|v| v.as_u64()).unwrap_or(0) as u32;
@@ -1287,7 +1382,7 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>) {
                 // change_resolution coalesces concurrent calls via
                 // pending_target — multiple rapid resize messages collapse
                 // to at most one extra rebuild.
-                let stream = session.stream.clone();
+                let stream = peer.clone();
                 tokio::task::spawn_blocking(move || {
                     if let Err(e) = stream.change_resolution(width, height) {
                         log::warn!("Resolution change failed: {}", e);

@@ -1,6 +1,7 @@
 """Tests for lightrays API endpoints (/api/lightrays/*)."""
 
 import json
+import time
 import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
@@ -643,3 +644,127 @@ class TestLightraysReconnect:
                 headers=user_headers,
             )
         assert resp.status_code == 404
+
+    @pytest.mark.parametrize("mode", ["takeover", "join"])
+    async def test_attach_existing(
+        self, client, test_user, user_headers, game_media, mode
+    ):
+        from jose import jwt
+
+        from streamarr.services import lightrays
+
+        record = {"user_id": str(test_user.guid), "media_id": str(game_media.guid)}
+        row = {"session_id": "sess-123", "media_id": record["media_id"], "devices": 1}
+        with (
+            patch("streamarr.api.v1.lightrays.get_session_record", return_value=record),
+            patch(
+                "streamarr.api.v1.lightrays.owned_sessions", return_value=([row], [])
+            ),
+            patch.object(lightrays, "LIGHTRAYS_JWT_SECRET", "test-only"),
+        ):
+            body = {**row, "mode": mode}
+            response = await client.post(
+                "/api/lightrays/reconnect", json=body, headers=user_headers
+            )
+            assert response.status_code == 200
+            claims = jwt.get_unverified_claims(response.json()["ws_ticket"])
+            assert claims["scope"] == f"lightrays:ws lightrays:{mode}"
+            assert claims["sid"] == row["session_id"]
+            row["devices"] = 2
+            assert (
+                await client.post(
+                    "/api/lightrays/reconnect", json=body, headers=user_headers
+                )
+            ).status_code == 409
+
+    async def test_notification_stop_denies_foreign_session(self, client, user_headers):
+        with patch(
+            "streamarr.api.v1.lightrays.get_session_record",
+            return_value={"user_id": "other"},
+        ):
+            result = await client.post(
+                "/api/lightrays/sessions/stop",
+                json={"session_id": "foreign"},
+                headers=user_headers,
+            )
+            assert result.status_code == 403
+
+    async def test_admin_notification_is_owner_only(self, client, admin_headers, test_superuser):
+        other = {"user_id": "someone-else", "media_id": str(uuid.uuid4())}
+        with (
+            patch("streamarr.api.v1.lightrays.get_session_record", return_value=other),
+            patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([], [])) as owned,
+            patch("streamarr.api.v1.lightrays.stop_session") as stop,
+        ):
+            response = await client.get("/api/lightrays/sessions", headers=admin_headers)
+            assert response.json() == []
+            owned.assert_awaited_once_with(str(test_superuser.guid), previews=False)
+            result = await client.post(
+                "/api/lightrays/sessions/stop", json={"session_id": "other"}, headers=admin_headers
+            )
+            assert result.status_code == 403
+            stop.assert_not_called()
+
+    async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
+        with patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([], [])) as owned:
+            result = await client.get("/api/lightrays/sessions?previews=true", headers=user_headers)
+            assert result.status_code == 200
+            assert "no-store" in result.headers["cache-control"]
+            owned.assert_awaited_once_with(str(test_user.guid), previews=True)
+
+    async def test_inactivity_settings(self, client, admin_headers, user_headers):
+        url = "/api/lightrays/inactivity"
+        default = {"enabled": True, "minutes": 30}
+        assert (await client.get(url, headers=admin_headers)).json() == default
+        assert (await client.put(url, headers=user_headers, json=default)).status_code == 403
+        for minutes in (0, 1441, 1.5, True):
+            invalid = await client.put(url, headers=admin_headers, json={"minutes": minutes})
+            assert invalid.status_code == 422
+
+        row = {"session_id": "mine", "input_idle_seconds": 600}
+        with patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([row], [])):
+            for enabled, minutes in [(True, 10), (False, 10), (True, 30)]:
+                data = {"enabled": enabled, "minutes": minutes}
+                assert (await client.put(url, headers=admin_headers, json=data)).json() == data
+                assert (await client.get(url, headers=admin_headers)).json() == data
+                result = await client.get("/api/lightrays/sessions", headers=user_headers)
+                assert result.json()[0]["inactivity_minutes"] == (minutes if enabled else 0)
+                assert result.json()[0]["input_idle_seconds"] == 600
+
+    async def test_private_context(self, client, user_headers, test_user):
+        from streamarr.services.lightrays import _session_key
+        from streamarr.services.rate_limiter import _get_redis
+
+        sid = str(uuid.uuid4())
+        body = {"session_id": sid, "fps": 60, "ping": 12, "loss": 0.5,
+                "resolution": "1920x1080", "media": {"guid": str(uuid.uuid4()),
+                "kind": "episode", "position": 34, "paused": False,
+                "audio_language": "de", "subtitle_language": "en", "subtitles_off": False,
+                "game_volume": 40, "video_volume": 0}}
+        path = "/api/lightrays/sessions/context"
+        with patch("streamarr.api.v1.lightrays.get_session_record") as record:
+            record.return_value = {"user_id": "other"}
+            assert (await client.post(path, headers=user_headers, json=body)).status_code == 404
+            record.return_value = {"user_id": str(test_user.guid), "started_at": str(time.time() - 3661)}
+            response = await client.post(path, headers=user_headers, json=body)
+            assert response.status_code == 200
+            assert 3661 <= response.json()["elapsed_seconds"] < 3671
+            invalid = {**body, "media": {**body["media"], "video_volume": 101}}
+            assert (await client.post(path, headers=user_headers, json=invalid)).status_code == 422
+            media = body.pop("media")
+            assert (await client.post(path, headers=user_headers, json=body)).status_code == 200
+            redis = await _get_redis()
+            key = _session_key(sid) + ":context"
+            assert json.loads(await redis.hget(key, "media")) == media
+            assert 0 < await redis.ttl(key) <= 120
+            await redis.delete(key)
+
+    async def test_controller_profile_patch(self, client, user_headers):
+        url = "/api/users/me/gaming-preferences"
+        profiles = {"default": {"touchScale": 75}}
+        saved = await client.put(url, headers=user_headers, json={"controller_profiles": profiles})
+        assert saved.status_code == 200
+        await client.put(url, headers=user_headers, json={"mouse_speed": 2})
+        response = await client.get(url, headers=user_headers)
+        assert response.json()["controller_profiles"] == profiles
+        assert response.json()["mouse_speed"] == 2

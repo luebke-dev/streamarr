@@ -76,6 +76,7 @@ export function reducePlayerEvent(state, eventName, payload) {
       next.duration = payload?.duration ?? state.duration
       if (payload?.rate) next.rate = payload.rate
       next.paused = Boolean(payload?.paused)
+      next.dialogue = Boolean(payload?.dialogue)
       next.ended = Boolean(payload?.ended)
       next.loaded = Boolean(payload?.loaded) || state.loaded
       break
@@ -143,7 +144,7 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onAction } = {}) {
+export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onAction, gameOverlay = false } = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
@@ -151,7 +152,7 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     () => state.value.active,
     (active) => {
       // Android game streaming owns the WebView backdrop while Media3 floats above it.
-      if (getNativePlayer()?.platform === 'desktop') applyVideoBackdrop(active)
+      if (!gameOverlay && getNativePlayer()?.platform === 'desktop') applyVideoBackdrop(active)
     },
     { immediate: true },
   )
@@ -252,7 +253,9 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     summary.value = null
     lastReported = 0
     try {
-      const result = await requirePlayer().start(itemGuid, startOverride)
+      const result = gameOverlay
+        ? await requirePlayer().start(itemGuid, startOverride, true)
+        : await requirePlayer().start(itemGuid, startOverride)
       summary.value = result
       state.value = reducePlayerEvent(state.value, 'player:started', result)
       return result

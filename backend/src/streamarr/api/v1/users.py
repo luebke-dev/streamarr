@@ -464,6 +464,7 @@ def _gaming_prefs_from(user) -> UserGamingPreferences:
         mouse_speed=prefs.get("mouse_speed", 1.0),
         analog_deadzone=prefs.get("analog_deadzone", 0.15),
         dpad_mode=prefs.get("dpad_mode", "dpad"),
+        controller_profiles=prefs.get("controller_profiles"),
     )
 
 
@@ -519,7 +520,7 @@ async def update_my_gaming_preferences(
     """
     service = UserService(db)
     updated_user = await service.update_gaming_preferences(
-        current_user, prefs.model_dump()
+        current_user, prefs.model_dump(exclude_unset=True, exclude_none=True)
     )
     return _gaming_prefs_from(updated_user)
 

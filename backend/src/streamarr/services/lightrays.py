@@ -1,5 +1,6 @@
 """Lightrays cloud gaming service — HTTP client for the Lightrays WebRTC server."""
 
+import json
 import logging
 import os
 import time
@@ -22,6 +23,7 @@ logger = logging.getLogger(__name__)
 def _breaker_key() -> str:
     """Per-host circuit-breaker key for the Lightrays service."""
     return f"lightrays:{host_key(LIGHTRAYS_URL)}"
+
 
 # Sessions older than this are considered abandoned (e.g. backend crashed
 # before it could record the stop). Used to garbage-collect stale entries
@@ -130,7 +132,9 @@ async def launch_session(
     height: int = 1080,
     fps: int = 60,
     bitrate_kbps: int = 10000,
-    controllers: int = 1, packet_size: int = 1200, audio_channels: int = 2,
+    controllers: int = 1,
+    packet_size: int = 1200,
+    audio_channels: int = 2,
     user_id: str | None = None,
     app_id: str | None = None,
     runtime_profile: str | None = None,
@@ -199,7 +203,9 @@ async def launch_session(
         "height": height,
         "fps": fps,
         "bitrate_kbps": bitrate_kbps,
-        "controllers": controllers, "packet_size": packet_size, "audio_channels": audio_channels,
+        "controllers": controllers,
+        "packet_size": packet_size,
+        "audio_channels": audio_channels,
         "runtime_profile": runtime_profile or LIGHTRAYS_DEFAULT_RUNTIME_PROFILE,
         "start_virtual_compositor": True,
         "start_audio_server": True,
@@ -258,7 +264,10 @@ async def launch_session(
                 # admin-managed container profile or a superuser-set per-game
                 # override, never from the end user), which the Lightrays S-C1
                 # gate requires for any `docker_image`.
-                headers=_auth_headers(user_id, scope="lightrays:image"),
+                headers={
+                    **_auth_headers(user_id, scope="lightrays:image"),
+                    **({"X-Streamarr-Media-Id": media_id} if media_id else {}),
+                },
             ),
             breaker_key=_breaker_key(),
             # Non-idempotent POST: only retry when the request provably never
@@ -321,7 +330,91 @@ async def _rollback_launch(session_id: str | None, *, user_id: str) -> None:
         )
 
 
-async def stop_session(session_id: str, *, user_id: str, admin: bool = False) -> dict:
+async def update_session_context(sid: str, values: dict) -> None:
+    """Partial updates keep a second peer without media from erasing playback."""
+    from streamarr.services.rate_limiter import _get_redis
+
+    redis = await _get_redis()
+    key = f"{_session_key(sid)}:context"
+    async with redis.pipeline() as pipe:
+        pipe.hset(key, mapping={k: json.dumps(v) for k, v in values.items()})
+        # Keep the original start time while a connected peer is reporting.
+        pipe.expire(_session_key(sid), LIGHTRAYS_SESSION_MAX_SECONDS + 60)
+        pipe.expire(key, 120)
+        await pipe.execute()
+
+
+async def owned_sessions(
+    user_id: str, *, previews: bool = False
+) -> tuple[list[dict], list[dict]]:
+    """Intersect the live owner-scoped workload list with Streamarr's media records."""
+    if not LIGHTRAYS_JWT_SECRET:
+        return [], []
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.get(
+            f"{LIGHTRAYS_URL}/api/sessions",
+            headers=_auth_headers(
+                user_id,
+                scope="lightrays:list lightrays:preview"
+                if previews
+                else "lightrays:list",
+            ),
+        )
+        response.raise_for_status()
+        data = response.json()
+    from streamarr.services.rate_limiter import _get_redis
+
+    redis = await _get_redis()
+    items = []
+    for row in data["sessions"]:
+        sid = row["session_id"]
+        record = await get_session_record(sid)
+        # The idle-timeout Redis entry can expire during long, active games.
+        if not record and row.get("media_id"):
+            await record_session(
+                user_id=user_id, session_id=sid, media_id=row["media_id"]
+            )
+            record = await get_session_record(sid)
+        if not record or record["user_id"] != user_id or not record.get("media_id"):
+            continue
+        if row.get("media_id") and row["media_id"] != record["media_id"]:
+            continue
+        items.append(
+            {
+                "session_id": sid,
+                "media_id": record["media_id"],
+                "title": row["title"],
+                "devices": row["devices"],
+                "context": {
+                    k: json.loads(v)
+                    for k, v in (await redis.hgetall(f"{_session_key(sid)}:context")).items()
+                },
+                "input_idle_seconds": row.get("input_idle_seconds", -1),
+                **(
+                    {"preview": row["preview"]}
+                    if previews and row.get("preview")
+                    else {}
+                ),
+            }
+        )
+    # A shared game's final disconnect can expire entirely inside Lightrays.
+    # Only reconcile after a successful live snapshot. Exclude launches in flight.
+    live = {row["session_id"] for row in data["sessions"]}
+    key = _user_set_key(user_id)
+    for value in await redis.zrangebyscore(key, "-inf", time.time() - 60):
+        sid = value.decode() if isinstance(value, bytes) else value
+        if sid not in live and not sid.startswith("reserve:"):
+            await redis.zrem(key, sid)
+    return items, data.get("ice_servers", [])
+
+
+def session_websocket_url(session_id: str) -> str:
+    return _browser_websocket_url(f"/api/lightrays-ws/{session_id}")
+
+
+async def stop_session(
+    session_id: str, *, user_id: str, admin: bool = False, end: bool = False
+) -> dict:
     """Stop an active Lightrays streaming session."""
     logger.info("Stopping Lightrays session session_id=%s", session_id)
     async with httpx.AsyncClient(timeout=30.0) as client:
@@ -330,7 +423,10 @@ async def stop_session(session_id: str, *, user_id: str, admin: bool = False) ->
                 f"{LIGHTRAYS_URL}/api/stop",
                 json={"session_id": session_id},
                 headers=_auth_headers(
-                    user_id, scope="lightrays:admin" if admin else None
+                    user_id,
+                    scope="lightrays:end"
+                    if end
+                    else ("lightrays:admin" if admin else None),
                 ),
             ),
             breaker_key=_breaker_key(),

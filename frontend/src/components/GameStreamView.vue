@@ -1,15 +1,14 @@
 <template>
-  <div class="game-stream-wrapper" :class="{ handheld: touchDevice }">
+  <div ref="wrapper" class="game-stream-wrapper" :class="{ handheld: touchDevice }">
     <!-- Loading / Launching -->
-    <div v-if="!streaming && status !== 'error'" class="flex flex-center loading-container">
+    <div
+      v-if="!streaming && !interrupted && status !== 'error'"
+      class="flex flex-center loading-container"
+    >
       <div class="text-center">
         <q-spinner-dots size="56px" color="primary" class="q-mb-md" />
         <div class="text-body1 text-grey-3">
-          {{
-            status === 'reconnecting'
-              ? $t('playPage.gameReconnecting')
-              : statusText || $t('playPage.launchingGame')
-          }}
+          {{ statusText || $t('playPage.launchingGame') }}
         </div>
         <q-btn flat color="grey-6" :label="$t('playPage.cancel')" @click="onBack" class="q-mt-xl" />
       </div>
@@ -17,35 +16,19 @@
 
     <!-- Stream View -->
     <div
-      v-show="streaming && status !== 'error'"
+      v-show="(streaming || interrupted) && status !== 'error'"
+      :inert="exitOpen"
       ref="streamContainerRef"
       class="stream-container"
       :class="{ editing }"
-      @pointerdown.capture="intercept"
-      @pointermove.capture="intercept"
-      @pointerup.capture="intercept"
-      @pointercancel.capture="intercept"
-      @lostpointercapture.capture="intercept"
+      @pointerdown.capture="handleSurface"
+      @pointermove.capture="handleSurface"
+      @pointerup.capture="handleSurface"
+      @pointercancel.capture="handleSurface"
+      @lostpointercapture.capture="handleSurface"
       @click.capture="intercept"
     >
-      <div v-if="editing" class="layout-tools" :class="{ low: lowerTools }">
-        <q-btn
-          flat
-          dense
-          icon="mdi-swap-vertical"
-          :aria-label="$t('playPage.moveTools')"
-          @click="lowerTools = !lowerTools"
-        />
-        <q-btn
-          v-for="tab in layoutTabs"
-          :key="tab.key"
-          flat
-          dense
-          :icon="tab.icon"
-          :aria-label="$t('playPage.' + tab.label)"
-          :aria-pressed="page === tab.key"
-          @click="page = tab.key"
-        />
+      <div v-if="editing" class="layout-tools">
         <q-btn
           flat
           dense
@@ -83,17 +66,30 @@
         <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
       </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
-      <video ref="videoRef" autoplay playsinline muted class="stream-video" />
+      <div v-if="desktop" class="desktop-panel">
+        <h2>{{ gameTitle || $t('playPage.gameStreaming') }}</h2>
+        <p>
+          {{
+            $t('playPage.nativeGame.phase.' + (desktopState.phase || 'connecting'), {
+              resolution: stats.resolution,
+            })
+          }}
+        </p>
+        <p>{{ $t('playPage.nativeGame.shortcuts') }}</p>
+        <p>{{ $t('playPage.nativeGame.picture') }}</p>
+      </div>
+      <video v-else ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         v-if="
           streaming &&
           status !== 'error' &&
           touchDevice &&
           (editing
-            ? page === 'pad'
+            ? !keyboard && controls.touchMode !== 'mouse'
             : controls.touchMode === 'pad' && !keyboard && !controllerConnected)
         "
-        :key="String(editing)"
+        :key="String(editing) + personal"
+        :class="{ 'edge-controls': android }"
         :lock-left="controls.lockLeft"
         :lock-right="controls.lockRight"
         :lock-radius="controls.lockRadius"
@@ -106,29 +102,151 @@
         @input="stream.touchGamepad"
       />
       <TouchTrackpad
-        v-if="
-          touchDevice && streaming && (editing ? page === 'mouse' : controls.touchMode === 'mouse')
-        "
-        :key="'mouse' + editing"
+        v-if="touchDevice && streaming && controls.touchMode === 'mouse' && !keyboard"
+        :key="'mouse' + editing + personal"
         :positions="positions"
         :speed="controls.mouseSpeed"
         @move="stream.moveMouse"
         @button="stream.mouseButton"
       />
       <TouchKeyboard
-        v-if="streaming && (editing ? page === 'keyboard' : keyboard)"
+        v-if="streaming && keyboard && !settingsOpen"
         data-move="keyboard"
         :style="gamePosition(positions.keyboard)"
         @key="stream.key"
         @close="keyboard = false"
       />
-      <div v-if="settingsOpen && toolbarVisible" class="pad-options">
+      <div v-if="settingsOpen && (toolbarVisible || interrupted)" class="pad-options">
+        <div class="quick-quality">
+          <strong>{{ $t('playPage.gameResolution') }} · {{ stats?.resolution }}</strong>
+          <div class="row">
+            <q-btn
+              v-for="size in resolutions"
+              :key="size"
+              dense
+              flat
+              no-caps
+              :label="size"
+              @click="resizeTo(size)"
+            />
+          </div>
+          <label
+            >{{ $t('playPage.fpsCap') }} · {{ quality.fps }}
+            <input
+              type="range"
+              min="15"
+              :max="Math.max(60, saved.fps)"
+              step="5"
+              v-model.number="quality.fps"
+              @input="queueQuality"
+            />
+          </label>
+          <label
+            >{{ stats?.target || quality.bitrate }} / {{ quality.bitrate }} Mbit/s
+            <input
+              type="range"
+              min="1"
+              max="150"
+              v-model.number="quality.bitrate"
+              @input="queueQuality"
+            />
+          </label>
+          <q-toggle
+            v-model="quality.adaptive"
+            dense
+            :label="$t('playPage.adaptive')"
+            @update:model-value="tuneQuality"
+          />
+          <q-toggle
+            v-if="controllerConnected"
+            v-model="quality.rumble"
+            dense
+            :label="$t('settings.padRumble')"
+            @update:model-value="tuneQuality"
+          />
+          <label v-if="controllerConnected && quality.rumble && !desktop">
+            {{ $t('playPage.rumbleStrength') }} · {{ quality.rumbleStrength }}%
+            <input
+              type="range"
+              min="0"
+              max="100"
+              step="5"
+              v-model.number="quality.rumbleStrength"
+              @change="tuneQuality"
+            />
+          </label>
+          <details v-if="android">
+            <summary>{{ $t('playPage.energySaver') }} · {{ $t('playPage.cellular') }}</summary>
+            <q-toggle
+              dense
+              v-model="quality.energySaver"
+              :label="$t('playPage.energySaver')"
+              @update:model-value="tuneQuality"
+            />
+            <p class="text-caption">{{ $t('playPage.energyHint') }}</p>
+            <label
+              >{{ $t('playPage.mobileLimit') }} ·
+              {{ quality.mobileLimit ? quality.mobileLimit + ' Mbit/s' : $t('playPage.noLimit') }}
+              <input
+                type="range"
+                min="0"
+                max="50"
+                v-model.number="quality.mobileLimit"
+                @input="queueQuality"
+              />
+            </label>
+          </details>
+          <details v-if="touchDevice">
+            <summary>{{ $t('playPage.gameToolbar') }}</summary>
+            <div class="bar-options">
+              <q-toggle
+                v-for="key in [
+                  'gameIdentity',
+                  'gameKeyboard',
+                  'gameTrackpad',
+                  'gameClock',
+                  'fpsPing',
+                  'gameBitrate',
+                  ...(android ? ['gameBattery'] : []),
+                ]"
+                :key="key"
+                dense
+                :model-value="shown(key)"
+                :label="$t('playPage.' + key)"
+                @update:model-value="toggleTool(key)"
+              />
+            </div>
+          </details>
+          <div class="text-caption">
+            {{ $t('playPage.' + health) }} · {{ $t('playPage.packetLoss') }} ·
+            {{ (stats?.loss || 0).toFixed(1) }}%
+          </div>
+        </div>
+        <div v-if="gameId" class="profile-picker">
+          <div class="row no-wrap items-center q-mb-xs">
+            <strong>{{ $t('playPage.layoutProfile') }}</strong>
+            <span class="ellipsis q-ml-sm">{{ gameTitle }}</span>
+          </div>
+          <div class="profile-switch" role="group" :aria-label="$t('playPage.layoutProfile')">
+            <q-btn
+              v-for="own in [false, true]"
+              :key="String(own)"
+              flat
+              no-caps
+              :aria-pressed="personal === own"
+              :icon="own ? 'mdi-gamepad-variant' : 'mdi-earth'"
+              :label="$t(own ? 'playPage.layoutGame' : 'playPage.layoutDefault')"
+              @click="selectProfile(own)"
+            />
+          </div>
+        </div>
         <q-btn
           outline
           no-caps
           icon="mdi-cursor-move"
           class="full-width q-mb-sm"
           :label="$t('playPage.layoutEdit')"
+          :disable="toolbarLocked"
           @click="beginEdit"
         />
         <div class="row items-center justify-between q-mb-xs">
@@ -150,156 +268,317 @@
           />
         </label>
       </div>
-      <q-btn
-        v-if="touchDevice"
-        data-move="handle"
-        :style="gamePosition(positions.handle)"
-        class="toolbar-handle"
-        round
-        dense
-        :aria-label="$t('playPage.gameToolbar')"
-        :aria-expanded="toolbarVisible"
-        :icon="toolbarVisible ? 'mdi-chevron-up' : 'mdi-dots-horizontal'"
-        @click="toolbarVisible = !toolbarVisible"
-      />
       <GameVideo
-        v-if="android && status !== 'error'"
+        v-if="status !== 'error'"
         ref="gameVideo"
+        :desktop="desktop"
+        :browser="!android && !desktop"
         :editing="editing"
-        :position="positions.video"
+        :dock="mediaDock"
+        :avoid-toolbar="toolbarVisible || interrupted"
+        :locked="toolbarLocked"
+        @toggle-toolbar="toggleByTap"
+        @show-toolbar="!toolbarLocked && (toolbarVisible = true)"
         :frame="positions.pip"
         @frame="updateFrame"
+        @companion="publish"
+        @game-volume="setGameVolume"
         :opacity="controls.touchOpacity / 100"
         :scale="controls.touchScale / 100"
+      />
+      <q-btn
+        v-if="android && toolbarLocked && !toolbarVisible && !interrupted && !editing"
+        class="unlock-toolbar"
+        round
+        flat
+        icon="mdi-lock"
+        :aria-label="$t('playPage.unlockToolbar')"
+        @click="toggleToolbarLock"
       />
       <!-- Toolbar (Ctrl+M) -->
       <div
         data-move="toolbar"
         :style="gamePosition(positions.toolbar)"
         class="stream-toolbar"
-        :class="{ visible: toolbarVisible, mobile: touchDevice, 'game-control-bar': touchDevice }"
-        :inert="!toolbarVisible"
+        role="group"
+        :aria-label="$t('playPage.gameToolbar')"
+        :class="{ visible: toolbarVisible || interrupted, mobile: touchDevice }"
+        :inert="!toolbarVisible && !interrupted"
       >
-        <q-btn
-          v-if="android"
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          icon="mdi-picture-in-picture-bottom-right"
-          :aria-label="$t('playPage.gameVideo')"
-          @click="toggleGameVideo"
-        />
-        <q-btn
-          v-if="!immersive"
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          icon="mdi-fullscreen"
-          :aria-label="$t('playPage.gameFullscreen')"
-          tabindex="-1"
-          @click="onFullscreen"
-        >
-          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameFullscreen') }}</span>
-          <q-tooltip class="lt-lg">{{ $t('playPage.gameFullscreen') }}</q-tooltip>
-        </q-btn>
-        <q-btn
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          icon="mdi-fit-to-screen-outline"
-          :aria-label="$t('playPage.gameMatchResolution')"
-          tabindex="-1"
-          @click="onMatchResolution"
-        >
-          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
-            $t('playPage.gameMatchResolution')
-          }}</span>
-          <q-tooltip class="lt-lg">{{ $t('playPage.gameMatchResolution') }}</q-tooltip>
-        </q-btn>
-        <q-btn
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          v-if="!touchDevice"
-          icon="mdi-mouse"
-          tabindex="-1"
-          @click="stream.togglePointerLock()"
-        >
-          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
-            $t('playPage.gamePointerLock')
-          }}</span>
-          <q-tooltip class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
-        </q-btn>
-        <q-btn
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          :aria-label="$t('playPage.gameDebug')"
-          :aria-pressed="showDebug"
-          :icon="showDebug ? 'mdi-bug-check' : 'mdi-bug'"
-          tabindex="-1"
-          @click="showDebug = !showDebug"
-        >
-          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameDebug') }}</span>
-        </q-btn>
-        <span v-if="touchDevice" class="tool-divider" aria-hidden="true" />
-        <q-btn
-          v-if="touchDevice"
-          flat
-          dense
-          :disable="controllerConnected"
-          :aria-label="$t('playPage.gameTouch')"
-          :aria-pressed="controls.touchMode === 'pad' && !keyboard && !controllerConnected"
-          :icon="controllerConnected ? 'mdi-gamepad-variant' : 'mdi-gamepad-variant-outline'"
-          @click="chooseMode('pad')"
-        />
-        <template v-if="touchDevice">
+        <div class="toolbar-row" :class="{ 'game-control-bar': touchDevice }">
+          <template v-if="gameTitle && shown('gameIdentity')">
+            <div class="game-title" :title="gameTitle">
+              <img
+                v-if="gamePoster"
+                :key="gamePoster"
+                class="game-poster"
+                :src="gamePoster"
+                alt=""
+                @error="$event.target.hidden = true"
+              />
+              <div class="ellipsis">{{ gameTitle }}</div>
+            </div>
+            <span class="tool-divider" aria-hidden="true" />
+          </template>
           <q-btn
-            v-for="tool in tools"
-            :key="tool.icon"
             flat
             dense
-            :icon="tool.icon"
-            :aria-label="$t('playPage.' + tool.label)"
-            :aria-pressed="tool.active"
-            @click="tool.run"
-            ><q-tooltip>{{ $t('playPage.' + tool.label) }}</q-tooltip></q-btn
+            :size="touchDevice ? '15px' : 'sm'"
+            icon="mdi-multimedia"
+            :aria-label="$t('playPage.gameVideo')"
+            @click="toggleGameVideo"
+          />
+          <q-btn
+            v-if="gameVideo"
+            flat
+            dense
+            size="15px"
+            class="volume-handle"
+            :icon="gameVideo.volumeIcon"
+            :aria-label="$t('playPage.audioMixer')"
+            :aria-expanded="gameVideo.mixer"
+            @click="toggleMixer"
+          />
+          <q-btn
+            v-if="!immersive"
+            flat
+            dense
+            :size="touchDevice ? '15px' : 'sm'"
+            icon="mdi-fullscreen"
+            :aria-label="$t('playPage.gameFullscreen')"
+            tabindex="-1"
+            @click="onFullscreen"
           >
-          <span class="tool-divider" aria-hidden="true" />
-          <span v-if="stats?.rtt > 0" class="quality" :class="{ slow: stats.rtt > 80 }"
-            ><q-icon name="mdi-signal" size="15px" />{{ stats.rtt }} ms</span
+            <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+              $t('playPage.gameFullscreen')
+            }}</span>
+            <q-tooltip class="lt-lg">{{ $t('playPage.gameFullscreen') }}</q-tooltip>
+          </q-btn>
+          <q-btn
+            flat
+            dense
+            :size="touchDevice ? '15px' : 'sm'"
+            icon="mdi-fit-to-screen-outline"
+            :aria-label="$t('playPage.gameMatchResolution')"
+            tabindex="-1"
+            @click="onMatchResolution"
           >
-        </template>
-        <span v-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
-          {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
-        </span>
-        <q-space v-if="!touchDevice" />
-        <q-btn
-          flat
-          dense
-          :size="touchDevice ? '15px' : 'sm'"
-          icon="mdi-close"
-          :aria-label="$t('playPage.gameDisconnect')"
-          class="disconnect"
-          :color="touchDevice ? undefined : 'negative'"
-          tabindex="-1"
-          @click="onDisconnect"
-        >
-          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameDisconnect') }}</span>
-          <q-tooltip class="lt-lg">{{ $t('playPage.gameDisconnect') }}</q-tooltip>
-        </q-btn>
+            <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+              $t('playPage.gameMatchResolution')
+            }}</span>
+            <q-tooltip class="lt-lg">{{ $t('playPage.gameMatchResolution') }}</q-tooltip>
+          </q-btn>
+          <q-btn
+            flat
+            dense
+            :size="touchDevice ? '15px' : 'sm'"
+            v-if="!touchDevice"
+            icon="mdi-mouse"
+            tabindex="-1"
+            @click="stream.togglePointerLock()"
+          >
+            <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+              $t('playPage.gamePointerLock')
+            }}</span>
+            <q-tooltip class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
+          </q-btn>
+          <q-btn
+            v-if="!touchDevice"
+            flat
+            dense
+            icon="mdi-tune"
+            :aria-label="$t('playPage.gameOptions')"
+            :aria-pressed="settingsOpen"
+            @click="settingsOpen = !settingsOpen"
+          />
+          <span v-if="touchDevice" class="tool-divider" aria-hidden="true" />
+          <q-btn
+            v-if="touchDevice"
+            flat
+            dense
+            :disable="controllerConnected && !android"
+            :aria-label="$t(controllerConnected ? 'playPage.padBack' : 'playPage.gameTouch')"
+            :aria-pressed="controls.touchMode === 'pad' && !keyboard && !controllerConnected"
+            :icon="controllerConnected ? controllerIcon : 'mdi-gamepad-variant-outline'"
+            @click="controllerConnected ? (toolbarVisible = false) : chooseMode('pad')"
+          />
+          <template v-if="touchDevice">
+            <q-btn
+              v-for="tool in tools"
+              v-show="shown(tool.label) || tool.active"
+              :key="tool.icon"
+              flat
+              dense
+              :icon="tool.icon"
+              :aria-label="$t('playPage.' + tool.label)"
+              :aria-pressed="tool.active"
+              @click="tool.run"
+              ><q-tooltip>{{ $t('playPage.' + tool.label) }}</q-tooltip></q-btn
+            >
+            <span class="tool-divider" aria-hidden="true" />
+            <q-btn
+              v-if="android && controllerConnected && stats?.needsAccess"
+              flat
+              dense
+              icon="mdi-bluetooth-connect"
+              :aria-label="$t('playPage.controllerBattery')"
+              @click="requestControllerBattery"
+            />
+          </template>
+          <button
+            type="button"
+            class="stream-status"
+            :aria-label="$t('playPage.gameDebug')"
+            :aria-pressed="showDebug"
+            @click="showDebug = !showDebug"
+          >
+            <q-icon
+              v-if="stats?.hot"
+              name="mdi-thermometer-alert"
+              color="orange-4"
+              :aria-label="$t('playPage.tooHot')"
+            />
+            <q-icon
+              v-else-if="effective.saving"
+              name="mdi-leaf"
+              color="green-4"
+              :aria-label="$t('playPage.energySaver')"
+            />
+            <q-icon
+              v-if="stats?.cellular"
+              name="mdi-signal-cellular-3"
+              :aria-label="$t('playPage.cellular')"
+            />
+            <q-icon v-if="touchDevice && !shown('fpsPing')" name="mdi-chart-line" size="18px" />
+            <span v-if="android && shown('gameBattery')" class="quality batteries">
+              <span
+                :aria-label="
+                  $t(stats?.charging ? 'playPage.phoneCharging' : 'playPage.phoneBattery')
+                "
+                :class="{ slow: stats?.phone <= 15 }"
+              >
+                <q-icon
+                  :name="stats?.charging ? 'mdi-cellphone-charging' : 'mdi-cellphone'"
+                  :color="stats?.charging ? 'green-4' : undefined"
+                />
+                {{ stats?.phone == null ? '—' : stats.phone + '%' }}
+              </span>
+              <span
+                v-if="controllerConnected && !stats?.needsAccess"
+                :class="{ slow: stats?.battery <= 15 }"
+                :aria-label="$t('playPage.controllerBattery')"
+              >
+                <q-icon :name="controllerIcon" />
+                {{ stats?.battery == null ? '—' : stats.battery + '%' }}
+              </span>
+            </span>
+            <span v-if="shown('gameClock')" class="quality session-clock">
+              <time :aria-label="$t('playPage.localTime')"
+                ><q-icon name="mdi-clock-outline" /> {{ localTime }}</time
+              >
+              <span
+                v-if="sessionTime"
+                class="session-time"
+                role="timer"
+                :aria-label="$t('playPage.sessionTime')"
+              >
+                <q-icon name="mdi-timer-outline" /> {{ sessionTime }}
+              </span>
+            </span>
+            <span v-if="touchDevice && shown('fpsPing')" class="quality">
+              <span class="fps">{{ Math.round(stats?.fps || 0) }} FPS</span>
+              <span
+                :class="{ slow: health === 'qualityPoor', fair: health === 'qualityFair' }"
+                :title="$t('playPage.' + health)"
+              >
+                <q-icon name="mdi-signal" size="15px" /> {{ stats?.rtt > 0 ? stats.rtt : '—' }} ms
+              </span>
+            </span>
+            <span
+              v-if="touchDevice && shown('gameBitrate')"
+              class="quality bitrate"
+              :title="$t('playPage.gameBitrate')"
+            >
+              <q-icon name="mdi-download-network-outline" size="18px" aria-hidden="true" />
+              <strong>{{ interrupted ? '—' : (stats?.mbps ?? '—') }}</strong>
+              <span>Mbit/s</span>
+            </span>
+            <span v-else-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
+              {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
+            </span>
+          </button>
+          <q-space v-if="!touchDevice" />
+          <q-btn
+            v-if="android"
+            flat
+            dense
+            class="toolbar-lock"
+            :icon="toolbarLocked ? 'mdi-lock' : 'mdi-lock-open-variant-outline'"
+            :aria-label="$t(toolbarLocked ? 'playPage.unlockToolbar' : 'playPage.lockToolbar')"
+            :aria-pressed="toolbarLocked"
+            @click="toggleToolbarLock"
+          />
+          <q-btn
+            flat
+            dense
+            :size="touchDevice ? '15px' : 'sm'"
+            icon="mdi-close"
+            :aria-label="$t('playPage.gameDisconnect')"
+            class="disconnect"
+            :color="touchDevice ? undefined : 'negative'"
+            tabindex="-1"
+            @click="onDisconnect"
+          >
+            <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+              $t('playPage.gameDisconnect')
+            }}</span>
+            <q-tooltip class="lt-lg">{{ $t('playPage.gameDisconnect') }}</q-tooltip>
+          </q-btn>
+        </div>
+        <div ref="mediaDock" class="media-dock game-control-bar" />
+        <div v-if="interrupted" class="connection-notice" role="status" aria-live="polite">
+          <q-icon name="mdi-wifi-off" size="20px" />
+          <span>{{ $t('playPage.gameConnectionLost') }}</span>
+          <template v-if="status === 'reconnecting'">
+            <q-spinner-dots size="20px" />
+            <span>{{ $t('playPage.gameReconnecting') }}</span>
+          </template>
+          <q-btn
+            v-else
+            flat
+            dense
+            no-caps
+            :label="$t('playPage.retry')"
+            @click="stream.retryConnection"
+          />
+        </div>
+        <div v-if="padMenu && focusLabel" class="pad-caption game-control-bar">
+          {{ focusLabel }}
+        </div>
       </div>
       <!-- Debug overlay -->
       <div
-        v-if="editing ? page === 'debug' : showDebug"
+        v-if="showDebug"
         data-move="debug"
         :style="gamePosition(positions.debug)"
         class="debug-overlay"
       >
-        <div class="debug-title">{{ $t('playPage.gameDebugTitle') }}</div>
+        <div class="debug-title">
+          {{ $t('playPage.gameDebugTitle') }} · {{ $t('playPage.' + health) }}
+        </div>
+        <div v-if="stats.hot">{{ $t('playPage.tooHot') }}</div>
+        <div v-if="effective.saving || stats.cellular">
+          {{ effective.fps }} FPS · {{ effective.bitrate }} Mbit/s
+        </div>
+        <div v-if="stats.videoBytes != null">
+          {{ $t('playPage.videoBytes') }} · {{ (stats.videoBytes / 1e6).toFixed(1) }} MB
+        </div>
         <div>{{ $t('playPage.gameResolution') }}: {{ stats.resolution }}</div>
         <div>{{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}</div>
-        <div>FPS: {{ stats.fps }}</div>
+        <div>
+          FPS: {{ stats.fps }}
+          <span v-if="stats.averageFps != null"> · Ø {{ stats.averageFps }}</span>
+        </div>
         <div>{{ $t('playPage.gameBitrate') }}: {{ stats.mbps }} Mbps</div>
         <div>RTT: {{ stats.rtt }}ms</div>
         <div>{{ $t('playPage.gameJitter') }}: {{ stats.jitter }}ms</div>
@@ -315,6 +594,43 @@
           }}
         </div>
       </div>
+    </div>
+
+    <div v-if="exitOpen" class="exit-layer" @click.self="cancelExit">
+      <section role="dialog" aria-modal="true" aria-labelledby="exit-title" class="exit-card">
+        <h2 id="exit-title">{{ $t('playPage.exitGame') }}</h2>
+        <p>{{ $t(interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
+        <p v-if="exitFailed" class="text-red-3" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
+        <div class="row justify-end q-gutter-sm">
+          <q-btn
+            flat
+            no-caps
+            class="cancel-exit"
+            :label="$t('playPage.cancel')"
+            :disable="!!exiting"
+            @click="cancelExit"
+          />
+          <q-btn
+            flat
+            no-caps
+            class="end-game text-red-3"
+            :label="$t('playPage.endGame')"
+            :loading="exiting === 'end'"
+            :disable="!!exiting"
+            @click="confirmExit('end')"
+          />
+          <q-btn
+            unelevated
+            no-caps
+            color="primary"
+            class="keep-game"
+            :label="$t(interrupted ? 'playPage.leaveOffline' : 'playPage.keepGame')"
+            :loading="exiting === 'keep'"
+            :disable="!!exiting"
+            @click="confirmExit('keep')"
+          />
+        </div>
+      </section>
     </div>
 
     <!-- Error -->
@@ -333,56 +649,116 @@
 </template>
 
 <script setup>
+import { usePosterSource } from 'src/composables/usePosterSource'
+import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
 import TouchTrackpad from './TouchTrackpad.vue'
 import TouchGamepad from './TouchGamepad.vue'
 import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
-import { setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
+import { setAndroidGameMode, requestControllerBattery } from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
-import { stopGameSession, renewGameTicket } from 'src/services/lightraysService'
+import { useInterval } from 'src/composables/useInterval'
+import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
+import { useAuthStore } from 'src/stores/auth'
+import {
+  endOwnGame,
+  localGameSession,
+  companionForSession,
+  publishGameContext,
+} from 'src/services/gameSessions'
+import { attachGameSession, stopGameSession, renewGameTicket } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
-import { hasTouchGameControls, readPreferences, writePreferences } from 'src/utils/gamePreferences'
+import { targets, neighbour } from 'src/utils/tvNavigation'
+import {
+  videoRate,
+  gameLimits,
+  gameHealth,
+  hasTouchGameControls,
+  readPreferences,
+  writePreferences,
+} from 'src/utils/gamePreferences'
 
-import { useGameLayout, gamePosition } from 'src/composables/useGameLayout'
+import { useGameLayout, gamePosition, useGameControlProfile } from 'src/composables/useGameLayout'
 import GameVideo from './GameVideo.vue'
+const props = defineProps({
+  desktopState: Object,
+  attached: Boolean,
+  sessionId: { type: String, required: true },
+  wsTicket: { type: String, default: '' },
+  websocketUrl: { type: String, default: '' },
+  iceServers: { type: Array, default: () => [] },
+  gameId: { type: String, default: '' },
+  gameMedia: Object,
+  gameTitle: { type: String, default: '' },
+})
+
+const desktop = Boolean(props.desktopState)
+const gamePoster = usePosterSource(() =>
+  getMediaImageUrl(props.gameMedia, { preferBackdrop: false, fallback: null }),
+)
 const gameVideo = ref(null)
+const mediaDock = ref(null)
 const android = isAndroidApp()
 const immersive = ref(false)
-const touchDevice = hasTouchGameControls()
-const controls = ref(readPreferences())
+const touchDevice = desktop || hasTouchGameControls()
+const auth = useAuthStore()
+const { controls, personal, selectProfile, flush } = useGameControlProfile(props.gameId, auth)
+const saved = readPreferences()
+const quality = ref({
+  fps: saved.fps || 60,
+  bitrate: saved.bitrate || (desktop ? videoRate(saved, props.desktopState) / 1000 : 10),
+  adaptive: saved.adaptive !== false,
+  rumble: saved.rumble !== false,
+  rumbleStrength: saved.rumbleStrength ?? 100,
+  energySaver: !!saved.energySaver,
+  mobileLimit: saved.mobileLimit || 0,
+})
+const device = ref({})
+const effective = computed(() => gameLimits(quality.value, device.value))
+const hiddenTools = ref(Array.isArray(saved.hiddenTools) ? saved.hiddenTools : [])
+const shown = (key) => !touchDevice || !hiddenTools.value.includes(key)
+function toggleTool(key) {
+  hiddenTools.value = shown(key)
+    ? [...hiddenTools.value, key]
+    : hiddenTools.value.filter((k) => k !== key)
+  writePreferences({ ...readPreferences(), hiddenTools: hiddenTools.value })
+}
+const resolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
+function tuneQuality() {
+  writePreferences({ ...readPreferences(), ...quality.value })
+  stream.applyQuality()
+}
+function resizeTo(size) {
+  const [w, h] = size.split('x').map(Number)
+  if (desktop)
+    return invoke('game_resize', { width: w, height: h }).catch((error) =>
+      logger.debug('Game resize', error),
+    )
+  stream.sendResize(w, h)
+}
+
 const keyboard = ref(false)
 const settingsOpen = ref(false)
-const {
-  editing,
-  positions,
-  page,
-  selected,
-  size,
-  editLayout,
-  finishLayout,
-  resetLayout,
-  intercept,
-} = useGameLayout(controls)
-const lowerTools = ref(false)
-const layoutTabs = [
-  { key: 'pad', icon: 'mdi-gamepad-variant', label: 'gameTouch' },
-  { key: 'mouse', icon: 'mdi-mouse', label: 'gameTrackpad' },
-  { key: 'keyboard', icon: 'mdi-keyboard', label: 'gameKeyboard' },
-  { key: 'debug', icon: 'mdi-bug-outline', label: 'gameDebug' },
-]
+const { editing, positions, selected, size, editLayout, finishLayout, resetLayout, intercept } =
+  useGameLayout(controls)
 function updateFrame(frame) {
-  if (!editing.value) controls.value.touchLayout = { ...controls.value.touchLayout, pip: frame }
+  if (!editing.value && !toolbarLocked.value)
+    controls.value.touchLayout = { ...controls.value.touchLayout, pip: frame }
+}
+function toggleMixer() {
+  settingsOpen.value = false
+  gameVideo.value.mixer = !gameVideo.value.mixer
 }
 function toggleGameVideo() {
-  gameVideo.value?.toggle()
-  toolbarVisible.value = false
+  gameVideo.value?.openPicker()
+  if (!padMenu.value) toolbarVisible.value = false
 }
 function beginEdit() {
-  settingsOpen.value = keyboard.value = lowerTools.value = false
-  if (gameVideo.value?.visible) gameVideo.value.close()
+  settingsOpen.value = false
+  if (gameVideo.value?.visible) gameVideo.value.dismiss()
   editLayout()
 }
 const fields = [
@@ -392,19 +768,6 @@ const fields = [
   { key: 'touchInset', min: 0, max: 64 },
   { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 },
 ]
-watch(
-  controls,
-  (value) =>
-    writePreferences({
-      ...readPreferences(),
-      ...Object.fromEntries(
-        ['touchMode', 'touchLayout', 'lockLeft', 'lockRight', ...fields.map((f) => f.key)].map(
-          (k) => [k, value[k]],
-        ),
-      ),
-    }),
-  { deep: true },
-)
 function chooseMode(mode) {
   controls.value.touchMode = !keyboard.value && controls.value.touchMode === mode ? 'off' : mode
   keyboard.value = settingsOpen.value = false
@@ -430,88 +793,449 @@ const tools = computed(() => [
     label: 'gameOptions',
     active: settingsOpen.value,
     run: () => {
-      keyboard.value = false
       settingsOpen.value = !settingsOpen.value
     },
   },
 ])
 const showDebug = ref(false)
 
-const props = defineProps({
-  sessionId: { type: String, required: true },
-  wsTicket: { type: String, default: '' },
-  websocketUrl: { type: String, default: '' },
-  iceServers: { type: Array, default: () => [] },
-  gameTitle: { type: String, default: '' },
+const emit = defineEmits(['back', 'retry', 'disconnected', 'fullscreen', 'match-resolution'])
+
+// Only the input transport changes. SDL already owns WebRTC and physical controllers.
+const nativeInput = desktop
+  ? (message) =>
+      invoke('game_input', { message }).catch((error) => logger.debug('Game input', error))
+  : null
+const exitOpen = ref(false)
+const exitFailed = ref(false)
+const exiting = ref('')
+let exitTimer
+function detached() {
+  if (stopRequested || disposed) return
+  clearTimeout(exitTimer)
+  stopRequested = true
+  exitOpen.value = false
+  emit('disconnected')
+}
+const stream = useLightraysStreaming({
+  android,
+  onDetached: detached,
+  onPadMenu,
+  quality: effective,
+  nativeQuality: desktop
+    ? (params) =>
+        invoke('game_quality', params).catch((error) => logger.debug('Game quality', error))
+    : null,
+  rumbleEnabled: readPreferences().rumble !== false,
+  renewTicket: props.attached
+    ? async (sid) =>
+        (await attachGameSession(props.gameId, { session_id: sid, mode: 'join' })).ws_ticket
+    : renewGameTicket,
+  nativeInput,
 })
+const { status, statusText, streaming, controllerConnected, controllerName } = stream
+function setGameVolume(gain) {
+  if (desktop)
+    return invoke('game_volume', { gain }).catch((error) => logger.debug('Game volume', error))
+  stream.setGameVolume?.(gain)
+}
+if (desktop)
+  watch(
+    () => props.desktopState.stats,
+    (info) => stream.sampleNativeStats(info),
+  )
+const interrupted = computed(() => ['reconnecting', 'interrupted'].includes(status.value))
+const stats = computed(() => {
+  const state = props.desktopState
+  if (interrupted.value) return { ...stream.stats?.value, fps: 0, rtt: 0, mbps: 0 }
+  if (!state) return stream.stats?.value
+  const info = state.stats ?? {}
+  const [width, height] = info.resolution ?? [state.width, state.height]
+  return {
+    resolution: width + '×' + height,
+    frames: info.frames ?? 0,
+    fps: info.fps ?? 0,
+    decodeTime: info.decode_ms?.toFixed(1) ?? '—',
+    packetsLost: info.packets_lost ?? '—',
+    codec: saved.codec,
+    loss: stream.stats?.value?.loss,
+    target: stream.stats?.value?.target,
+    mbps: info.mbps?.toFixed(1) ?? '—',
+    rtt: Math.round(info.rtt_ms ?? 0),
+    jitter: info.jitter_ms ?? '—',
+  }
+})
+const controllerIcon = computed(() => {
+  const name = controllerName?.value || ''
+  if (/xbox|xinput/i.test(name)) return 'mdi-microsoft-xbox'
+  if (/dualshock|dualsense|playstation/i.test(name)) return 'mdi-sony-playstation'
+  if (/nintendo|joy-con/i.test(name)) return 'mdi-nintendo-switch'
+  return 'mdi-gamepad-variant'
+})
+const health = computed(() => gameHealth(stats.value))
+if (android)
+  watch(stats, (value) => {
+    if (!value || interrupted.value) return
+    const previous = effective.value
+    device.value = value
+    if (previous.fps !== effective.value.fps || previous.bitrate !== effective.value.bitrate)
+      stream.applyQuality()
+  })
+let disposed = false
+let sessionOrigin
+const sessionTime = ref('')
+const localTime = ref('')
+function tickSession() {
+  const now = new Date()
+  localTime.value = [now.getHours(), now.getMinutes()]
+    .map((n) => String(n).padStart(2, '0'))
+    .join(':')
+  if (sessionOrigin == null) return
+  const seconds = Math.max(0, Math.floor((performance.now() - sessionOrigin) / 1000))
+  sessionTime.value =
+    seconds < 3600 ? '0:' + formatTime(seconds).padStart(5, '0') : formatTime(seconds)
+}
+const sessionClock = useInterval(tickSession, 1000, { runImmediately: true })
+watch(
+  () => props.sessionId,
+  () => {
+    sessionOrigin = null
+    sessionTime.value = ''
+  },
+)
 
-const emit = defineEmits(['back', 'retry', 'disconnected'])
-
-const stream = useLightraysStreaming({ android, renewTicket: renewGameTicket })
-const { status, statusText, streaming, stats, controllerConnected, controllerName } = stream
+let qualityTimer,
+  contextTimer,
+  sending = false,
+  shared = false
+function queueQuality() {
+  clearTimeout(qualityTimer)
+  qualityTimer = setTimeout(tuneQuality, 250)
+}
+async function publish() {
+  if (disposed || sending || !streaming.value || !props.sessionId || !auth.user?.guid) return
+  const media = gameVideo.value?.snapshot?.()
+  if (media === undefined && gameVideo.value?.snapshot) return
+  sending = true
+  try {
+    const id = props.sessionId
+    const elapsed = await publishGameContext(id, stats.value, media || (shared ? null : undefined))
+    if (disposed || props.sessionId !== id) return
+    if (Number.isFinite(elapsed)) {
+      sessionOrigin = performance.now() - elapsed * 1000
+      tickSession()
+    }
+    shared = Boolean(media)
+  } catch {
+    /* telemetry must never interrupt a game */
+  } finally {
+    sending = false
+  }
+}
+let restored = false
+watch(
+  [streaming, () => props.sessionId],
+  async ([active, id]) => {
+    clearInterval(contextTimer)
+    if (!active || !id || !auth.user?.guid) return
+    contextTimer = setInterval(publish, 10000)
+    if (!restored && props.attached) {
+      restored = true
+      const media = await companionForSession(id).catch(() => null)
+      if (media && !disposed && props.sessionId === id) await gameVideo.value?.restore(media)
+    }
+    if (!disposed) void publish()
+  },
+  { immediate: true, flush: 'post' },
+)
+let unlisten
+if (desktop) {
+  watch(
+    () => positions.value.pip,
+    (frame) => {
+      const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
+      invoke('game_overlay', { layout: { x, y, size } }).catch((error) =>
+        logger.debug('Game layout', error),
+      )
+    },
+    { immediate: true },
+  )
+}
 
 const videoRef = ref(null)
 const streamContainerRef = ref(null)
 const toolbarVisible = ref(!android || !touchDevice)
+const toolbarLocked = ref(false)
+function toggleToolbarLock() {
+  toolbarLocked.value = !toolbarLocked.value
+  toolbarVisible.value = !toolbarLocked.value
+}
+function toggleByTap() {
+  if (!toolbarLocked.value && !interrupted.value) toolbarVisible.value = !toolbarVisible.value
+}
+watch(interrupted, (lost) => {
+  if (!lost) {
+    if (toolbarLocked.value) toolbarVisible.value = false
+    return
+  }
+  toolbarVisible.value = true
+  settingsOpen.value = keyboard.value = false
+})
 
-// Quasar already forwards Android Back to the router. A second native listener
-// would navigate twice. Let the first Back reveal the hidden game toolbar.
+watch(
+  () => toolbarVisible.value || interrupted.value,
+  (visible) => {
+    if (visible) sessionClock.start()
+    else sessionClock.stop()
+  },
+  { immediate: true },
+)
+const wrapper = ref(null)
+const focusLabel = ref('')
+const controllerMenu = ref(false)
+const padMenu = computed(
+  () =>
+    (desktop
+      ? controllerMenu.value
+      : controllerConnected.value && (android || controllerMenu.value)) &&
+    (toolbarVisible.value || exitOpen.value || !!gameVideo.value?.visible),
+)
+const menuScope = computed(() => {
+  if (!padMenu.value || gameVideo.value?.visible) return ''
+  if (exitOpen.value) return '.exit-card'
+  if (gameVideo.value?.optionsOpen) return '.pip-options'
+  if (gameVideo.value?.mixer) return '.audio-mixer'
+  if (settingsOpen.value) return '.pad-options'
+  return '.stream-toolbar'
+})
+let focused
+let lastTool
+function focusControl(el) {
+  focused?.removeAttribute('data-tv-focus')
+  focused = el
+  focusLabel.value = ''
+  if (!el) return
+  el.setAttribute('data-tv-focus', '')
+  el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  if (menuScope.value === '.stream-toolbar') {
+    focusLabel.value = el.getAttribute('aria-label') || el.textContent.trim()
+    lastTool = el
+  }
+}
+function navigateControls(action) {
+  const root = menuScope.value && wrapper.value?.querySelector(menuScope.value)
+  if (!root) return focusControl(null)
+  const buttons = [
+    ...targets(root, 'button, summary, input[type="range"], [role="switch"]').values(),
+  ]
+  if (!buttons.includes(focused)) {
+    focusControl(buttons.includes(lastTool) ? lastTool : buttons[0])
+    return
+  }
+  if (action === 'activate') {
+    focused.click()
+    return
+  }
+  if (!['left', 'right', 'up', 'down'].includes(action)) return
+  if (focused.type === 'range' && ['left', 'right'].includes(action)) {
+    const steps = focused.max === '100' && !focused.step ? 5 : 1
+    if (action === 'left') focused.stepDown(steps)
+    else focused.stepUp(steps)
+    focused.dispatchEvent(new Event('input', { bubbles: true }))
+    focused.dispatchEvent(new Event('change', { bubbles: true }))
+    return
+  }
+  const grid = buttons.map((id) => {
+    const { left: x, top: y, width, height } = id.getBoundingClientRect()
+    return { id, x, y, width, height }
+  })
+  focusControl(neighbour(grid, focused, action))
+}
+watch(
+  padMenu,
+  (active) => {
+    stream.capturePad(active)
+    if (!active) lastTool = null
+  },
+  { flush: 'sync' },
+)
+watch(menuScope, () => navigateControls(), { flush: 'post' })
+
+function onPadMenu(action) {
+  if (editing.value) return
+  const video = gameVideo.value
+  if (exitOpen.value) {
+    if (action === 'back' || action === 'guide') return cancelExit()
+    return navigateControls(action)
+  }
+  if (video?.moving) return video.moveFrame(action)
+  if (action === 'guide') {
+    if (!android && !controllerMenu.value) {
+      controllerMenu.value = true
+      toolbarVisible.value = true
+      return
+    }
+    if (video?.visible) {
+      video.dismiss()
+      toolbarVisible.value = false
+    } else toolbarVisible.value = !toolbarVisible.value
+    return
+  }
+  if (video?.visible) return video.navigate(action)
+  if (action === 'back') {
+    if (video?.optionsOpen) video.optionsOpen = false
+    else if (video?.countdown) video.cancelNext()
+    else if (video?.mixer) video.mixer = false
+    else if (settingsOpen.value) settingsOpen.value = false
+    else if (keyboard.value) keyboard.value = false
+    else toolbarVisible.value = false
+    return
+  }
+  navigateControls(action)
+}
+
+// Only a tap that starts on the uncovered game surface belongs to the toolbar.
+// Prevent the synthetic mouse click that would also capture the pointer in the game.
+let tap = null
+function handleSurface(event) {
+  if (editing.value) {
+    tap = null
+    return intercept(event)
+  }
+  if (!touchDevice || (!desktop && event.pointerType === 'mouse')) return
+  const surface = event.target === videoRef.value || event.target === event.currentTarget
+  if (event.type === 'pointerdown') {
+    if (!surface || event.button !== 0 || !event.isPrimary) return
+    event.preventDefault()
+    tap = { id: event.pointerId, x: event.clientX, y: event.clientY, time: event.timeStamp }
+    return
+  }
+  if (!tap || event.pointerId !== tap.id) return
+  const moved = Math.hypot(event.clientX - tap.x, event.clientY - tap.y) > 10
+  if (event.type === 'pointermove' && !moved) return
+  if (event.type === 'pointerup' && surface && !moved && event.timeStamp - tap.time < 350) {
+    toggleByTap()
+  }
+  tap = null
+}
+
+// Quasar forwards Android Back to the router. Close transient controls
+// first, then use the same confirmation as the toolbar disconnect button.
 onBeforeRouteLeave(() => {
+  if (stopRequested) return
+  if (exitOpen.value) {
+    cancelExit()
+    return false
+  }
+  if (gameVideo.value?.optionsOpen || gameVideo.value?.moving) {
+    gameVideo.value.optionsOpen = gameVideo.value.moving = false
+    return false
+  }
+  if (gameVideo.value?.mixer && !stopRequested) {
+    gameVideo.value.mixer = false
+    return false
+  }
   if (editing.value && !stopRequested) {
     finishLayout(false)
     return false
   }
   if (gameVideo.value?.visible && !stopRequested) {
-    gameVideo.value.close()
+    gameVideo.value.dismiss()
     return false
   }
   if ((keyboard.value || settingsOpen.value) && streaming.value && !stopRequested) {
     keyboard.value = settingsOpen.value = false
     return false
   }
-  if (
-    android &&
-    status.value !== 'error' &&
-    streaming.value &&
-    !toolbarVisible.value &&
-    !stopRequested
-  ) {
-    toolbarVisible.value = true
+  if (android && props.sessionId && status.value !== 'error') {
+    requestExit()
     return false
   }
 })
 
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown, true)
+  if (desktop) {
+    const { listen } = await import('@tauri-apps/api/event')
+    unlisten = await listen('game:picture', ({ payload }) => {
+      if (typeof payload === 'object') return updateFrame(payload)
+      if (payload === 'picker') {
+        if (editing.value) finishLayout(false)
+        settingsOpen.value = keyboard.value = false
+        toolbarVisible.value = true
+      }
+      gameVideo.value?.action(payload)
+    })
+    const removePicture = unlisten
+    const removePad = await listen('game:pad-menu', ({ payload }) => {
+      if (disposed) return
+      if (payload === 'disconnected') {
+        controllerMenu.value = false
+        toolbarVisible.value = false
+      } else if (payload === 'guide') {
+        if (editing.value) finishLayout(false)
+        onPadMenu('guide')
+      } else if (controllerMenu.value && document.hasFocus()) stream.navigateMenu(payload)
+    })
+    unlisten = () => {
+      removePicture()
+      removePad()
+    }
+    if (disposed) unlisten()
+    return
+  }
+  // Listen before enabling Android game mode, which reports already connected pads.
+  stream.bindInput(videoRef.value, streamContainerRef.value)
   if (android) {
     immersive.value = await setAndroidGameMode(true)
     if (stopRequested) return
   }
-  // Both elements use v-show and are already mounted. Bind before the first track arrives.
-  stream.bindInput(videoRef.value, streamContainerRef.value)
+  if (android) localGameSession.value = props.sessionId
   stream.connectWebSocket(props.sessionId, props.wsTicket, props.iceServers, props.websocketUrl)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown, true)
+  disposed = true
+  flush()
+  clearInterval(contextTimer)
+  clearTimeout(qualityTimer)
+  clearTimeout(exitTimer)
+  unlisten?.()
   if (android) {
+    if (localGameSession.value === props.sessionId) localGameSession.value = ''
     setAndroidGameMode(false)
-    stopRemoteSession()
   }
   stream.stopStream()
 })
 
 watch(toolbarVisible, (visible) => {
-  if (!visible) settingsOpen.value = false
+  if (!visible) {
+    if (desktop && controllerMenu.value) {
+      invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
+      toolbarVisible.value = true
+    }
+    controllerMenu.value = false
+    settingsOpen.value = false
+    if (gameVideo.value)
+      gameVideo.value.moving = gameVideo.value.optionsOpen = gameVideo.value.mixer = false
+  }
 })
 watch(status, (next) => {
   if (next === 'error') {
     stream.stopStream(true)
-    if (android) setAndroidGameMode(false)
+    if (android) {
+      if (localGameSession.value === props.sessionId) localGameSession.value = ''
+      setAndroidGameMode(false)
+    }
   }
 })
 
 function onKeyDown(e) {
+  if (exitOpen.value) {
+    if (e.key === 'Escape') cancelExit()
+    return
+  }
   if (e.ctrlKey && e.key === 'm') {
     e.preventDefault()
     e.stopPropagation()
@@ -520,6 +1244,7 @@ function onKeyDown(e) {
 }
 
 function onFullscreen() {
+  if (desktop) return emit('fullscreen')
   stream.toggleFullscreen()
   document.activeElement?.blur()
   toolbarVisible.value = false
@@ -530,13 +1255,14 @@ function onFullscreen() {
 // server to re-encode at the current window size for a crisp native frame,
 // which briefly rebuilds the pipeline — hence it's user-initiated only.
 function onMatchResolution() {
+  if (desktop) return emit('match-resolution')
   stream.applyResolution()
   document.activeElement?.blur()
 }
 
 let stopRequested = false
 async function stopRemoteSession() {
-  if (!props.sessionId || stopRequested) return
+  if (!props.sessionId || stopRequested || props.attached) return
   stopRequested = true
   try {
     await stopGameSession(props.sessionId)
@@ -545,12 +1271,56 @@ async function stopRemoteSession() {
   }
 }
 
+function requestExit() {
+  if (stopRequested || exitOpen.value) return
+  exitFailed.value = false
+  exitOpen.value = true
+  if (!padMenu.value) stream.suspendGamepad()
+}
+
+function cancelExit() {
+  if (exiting.value) return
+  exitOpen.value = false
+  stream.resumeGamepad()
+}
+
+function exitError() {
+  if (stopRequested || disposed) return
+  exiting.value = ''
+  exitFailed.value = true
+}
+
+async function confirmExit(choice) {
+  if (!exitOpen.value || exiting.value) return
+  exitFailed.value = false
+  exiting.value = choice
+  try {
+    if (choice === 'keep') {
+      // No live socket can acknowledge keep_active during a network outage.
+      if (interrupted.value) return detached()
+      // Flush the latest position without holding up a disconnect on a weak link.
+      await Promise.race([publish(), new Promise((resolve) => setTimeout(resolve, 500))])
+      if (disposed || stopRequested) return
+      if (!stream.keepGameActive()) return exitError()
+      exitTimer = setTimeout(exitError, 5000)
+      return
+    }
+    await endOwnGame(props.sessionId)
+    detached()
+  } catch {
+    exitError()
+  }
+}
+
 async function onBack() {
+  if (android && status.value !== 'error') return requestExit()
   await stopRemoteSession()
   emit('back')
 }
 
 async function onDisconnect() {
+  if (android) return requestExit()
+  if (desktop) return emit('disconnected')
   await stopRemoteSession()
   stream.stopStream()
   emit('disconnected')
@@ -558,6 +1328,34 @@ async function onDisconnect() {
 </script>
 
 <style lang="scss" scoped>
+.exit-layer {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #02071199;
+  z-index: 60;
+}
+.exit-card {
+  width: min(480px, 94vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: 20px;
+  color: white;
+  background: var(--game-panel, #101a29);
+  border: 1px solid #ffffff26;
+  border-radius: 20px;
+  box-shadow: 0 12px 40px #0006;
+  h2 {
+    margin: 0 0 8px;
+    font-size: 20px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+  p {
+    color: #c8d4e5;
+  }
+}
 .game-stream-wrapper {
   width: 100%;
   height: 100%;
@@ -570,6 +1368,42 @@ async function onDisconnect() {
   z-index: 2100;
   .stream-container {
     height: 100%;
+  }
+}
+.unlock-toolbar {
+  position: absolute;
+  z-index: 10;
+  top: max(6px, env(safe-area-inset-top));
+  left: 50%;
+  transform: translateX(-50%);
+  width: 44px;
+  height: 44px;
+  font-size: 13px;
+  background: var(--game-glass);
+  color: #e1efff;
+  opacity: 0.72;
+}
+.connection-notice {
+  margin: 4px auto 0;
+  white-space: normal;
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: max-content;
+  max-width: 90%;
+  padding: 10px 16px;
+  color: white;
+  background: var(--game-panel);
+  border: 1px solid #ffffff30;
+  border-radius: 16px;
+  font-size: 14px;
+  .q-icon {
+    color: #ffd184;
+  }
+  .q-btn {
+    color: #8cd8ff;
   }
 }
 .loading-container {
@@ -598,6 +1432,21 @@ async function onDisconnect() {
   }
 }
 
+.desktop-panel {
+  pointer-events: none;
+  margin: auto;
+  width: min(52%, 640px);
+  text-align: center;
+  color: #b6c7d9;
+  h2 {
+    color: white;
+    font-size: clamp(20px, 3vw, 36px);
+    line-height: 1.15;
+  }
+}
+.stream-container:has(.desktop-panel) {
+  background: radial-gradient(ellipse at center, #172f49, #080f1d 80%);
+}
 .stream-video {
   width: 100%;
   height: 100%;
@@ -628,16 +1477,55 @@ async function onDisconnect() {
   }
 }
 
-.toolbar-handle {
-  position: absolute;
-  right: max(8px, env(safe-area-inset-right));
-  top: max(6px, env(safe-area-inset-top));
-  z-index: 15;
+.game-poster {
+  width: 25px;
+  height: 36px;
+  flex: none;
+  border-radius: 4px;
+  object-fit: cover;
+}
+.game-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(28vw, 260px);
+  min-width: 64px;
+  margin-inline: 10px 4px;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.stream-status {
+  display: flex;
+  align-items: center;
+  flex: none;
+  min-height: 44px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 12px;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+  &:active,
+  &[aria-pressed='true'] {
+    background: #ffffff20;
+  }
+}
+.quality.session-clock {
+  flex: none;
+  align-items: flex-start;
   color: white;
-  background: var(--game-glass);
-  border: 1px solid #ffffff50;
-  width: 40px;
-  height: 40px;
+  font-weight: 600;
+  time,
+  .session-time {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .session-time {
+    font-weight: 500;
+    color: #c4d9ef;
+  }
 }
 .tool-divider {
   flex: 0 0 1px;
@@ -647,6 +1535,12 @@ async function onDisconnect() {
 }
 .quality {
   display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+  .fps {
+    color: white;
+    font-weight: 600;
+  }
   align-items: center;
   gap: 4px;
   margin-inline: 5px;
@@ -654,8 +1548,72 @@ async function onDisconnect() {
   color: #8ce5b5;
   font-size: 12px;
 }
+.quality.bitrate {
+  display: grid;
+  grid-template-columns: auto auto;
+  color: white;
+  strong {
+    font-weight: 600;
+  }
+  .q-icon {
+    grid-row: 1 / 3;
+  }
+}
+.batteries {
+  align-items: flex-start;
+  color: #e4edf9;
+  .q-icon {
+    font-size: 14px;
+  }
+}
 .slow {
   color: #ffb56a;
+}
+.profile-picker {
+  margin-bottom: 12px;
+  span {
+    color: #b6c7d9;
+  }
+}
+.profile-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #ffffff12;
+  padding: 3px;
+  border-radius: 20px;
+  .q-btn {
+    border-radius: 18px;
+    padding: 4px;
+  }
+  [aria-pressed='true'] {
+    background: #1468bf;
+  }
+}
+.quality .fair {
+  color: #ffd184;
+}
+.bar-options {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 6px;
+  font-size: 13px;
+}
+.quick-quality {
+  details {
+    margin: 8px 0;
+    border-top: 1px solid #ffffff26;
+  }
+  summary {
+    cursor: pointer;
+    padding: 10px 0;
+    font-weight: 600;
+  }
+  margin-bottom: 10px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #fff3;
+  .q-btn {
+    font-size: 11px;
+  }
 }
 .pad-options {
   position: absolute;
@@ -676,11 +1634,16 @@ async function onDisconnect() {
     margin: 8px 0;
   }
 }
+.handheld .stream-video {
+  touch-action: none;
+}
+// Keep a tap target above the trackpad without taking its left-click gesture.
+.stream-container:not(.editing) :deep(.trackpad .surface) {
+  top: calc(max(6px, env(safe-area-inset-top)) + 50px);
+}
 .stream-toolbar.mobile {
   top: max(6px, env(safe-area-inset-top));
   max-width: calc(100% - 104px);
-  overflow-x: auto;
-  scrollbar-width: none;
   .q-btn {
     flex: 0 0 42px;
     height: 42px;
@@ -698,7 +1661,7 @@ async function onDisconnect() {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  &:not(.mobile) {
+  &:not(.mobile) .toolbar-row {
     background: var(--game-panel);
     border: 1px solid rgba(255, 255, 255, 0.1);
     border-top: none;
@@ -706,8 +1669,8 @@ async function onDisconnect() {
     padding: 4px 16px;
     gap: 8px;
   }
-  display: flex;
-  align-items: center;
+  width: max-content;
+  max-width: 100%;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.2s;
@@ -716,20 +1679,96 @@ async function onDisconnect() {
 
   &.visible {
     opacity: 1;
-    pointer-events: auto;
+    .toolbar-row,
+    .media-dock {
+      pointer-events: auto;
+    }
   }
 }
 
+.toolbar-row {
+  display: flex;
+  align-items: center;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.game-stream-wrapper :deep([data-tv-focus]) {
+  box-shadow:
+    inset 0 0 0 3px #a0deff,
+    0 0 10px #328ad688;
+  transition:
+    background-color 100ms,
+    box-shadow 100ms;
+  outline: 2px solid #93d4ff !important;
+  outline-offset: -2px;
+  background: #337bbd88 !important;
+}
+.pad-caption {
+  margin: 4px auto;
+  width: fit-content;
+  padding: 3px 10px;
+  font-size: 12px;
+}
+.media-dock:empty {
+  display: none;
+}
+.media-dock {
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  max-width: calc(100% - 48px);
+  padding-inline: 8px;
+  margin: 0 auto;
+  position: relative;
+  border-top: 0;
+  border-radius: 0 0 20px 20px;
+}
+@container (max-width: 680px) {
+  .media-dock {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+}
+.stream-toolbar:not(.mobile) .media-dock {
+  background: var(--game-panel);
+  border-color: #ffffff1a;
+}
+.stream-toolbar.mobile .media-dock {
+  &::before,
+  &::after {
+    content: '';
+    position: absolute;
+    top: 0;
+    width: 12px;
+    height: 12px;
+    pointer-events: none;
+    background: radial-gradient(
+      circle at bottom left,
+      transparent 11px,
+      #ffffff50 11.5px,
+      var(--game-glass) 12px
+    );
+  }
+  &::before {
+    right: 100%;
+  }
+  &::after {
+    left: 100%;
+    transform: scaleX(-1);
+  }
+}
 .stats-text {
   font-size: 11px;
 }
 .layout-tools {
   position: absolute;
   z-index: 40;
-  top: 28%;
+  top: 24%;
   left: 50%;
   transform: translateX(-50%);
   display: flex;
+  align-items: center;
   padding: 4px;
   max-width: 98%;
   background: var(--game-panel);
@@ -740,22 +1779,14 @@ async function onDisconnect() {
     min-width: min(11vw, 42px);
     min-height: 40px;
   }
-  [aria-pressed='true'] {
-    background: #1468bf;
-    border-radius: 10px;
-  }
   .layout-size,
   .layout-hint {
-    position: absolute;
-    top: calc(100% + 4px);
-    left: 0;
-    right: 0;
+    width: min(230px, calc(95vw - 150px));
     display: flex;
     align-items: center;
     justify-content: center;
-    gap: 10px;
-    background: var(--game-panel);
-    border-radius: 14px;
+    gap: 6px;
+    border-left: 1px solid #ffffff38;
     padding: 4px 12px;
     font-size: 13px;
     min-height: 36px;
@@ -770,15 +1801,6 @@ async function onDisconnect() {
       min-width: 42px;
       font-variant-numeric: tabular-nums;
     }
-  }
-  &.low {
-    .layout-size,
-    .layout-hint {
-      top: auto;
-      bottom: calc(100% + 4px);
-    }
-    top: auto;
-    bottom: 20%;
   }
 }
 .editing {

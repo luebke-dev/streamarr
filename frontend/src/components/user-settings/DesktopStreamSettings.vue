@@ -123,8 +123,8 @@ watch(
   settings,
   (value) => {
     try {
-      const { mouseSpeed, deadzone } = readPreferences()
-      writePreferences({ ...value, mouseSpeed, deadzone })
+      const { mouseSpeed, deadzone, touchProfiles } = readPreferences()
+      writePreferences({ ...value, mouseSpeed, deadzone, touchProfiles })
       error.value = false
     } catch {
       error.value = true

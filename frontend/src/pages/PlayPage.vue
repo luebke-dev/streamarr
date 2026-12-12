@@ -51,12 +51,20 @@
       </div>
     </div>
 
-    <!--
-      The desktop's native game stream. The picture is drawn by GStreamer in the
-      shell's own window; this page is the control panel. `GameStreamView` below
-      is the web path and is never reached on the desktop — see
-      `useNativeGameStream`, which is what decides.
-    -->
+    <!-- SDL owns the game picture. Reuse the touch and PiP surface as its control panel. -->
+    <GameStreamView
+      v-else-if="status === 'native-game-streaming' && nativeGameState?.running"
+      :desktop-state="nativeGameState"
+      :attached="Boolean(route.query.session)"
+      :session-id="nativeGameState.sessionId || ''"
+      :key="'desktop-' + uuid"
+      :game-media="contentInfo"
+      :game-id="uuid"
+      :game-title="contentTitle"
+      @match-resolution="matchGameResolution"
+      @fullscreen="toggleGameFullscreen"
+      @disconnected="disconnectNativeGame"
+    />
     <NativeGameView
       v-else-if="status === 'native-game-streaming'"
       :title="contentTitle"
@@ -72,13 +80,17 @@
     <GameStreamView
       v-else-if="status === 'game-streaming'"
       :session-id="gameSessionId"
+      :attached="Boolean(route.query.session)"
       :ws-ticket="wsTicket"
       :websocket-url="websocketUrl"
       :ice-servers="gameIceServers"
+      :key="'game-' + uuid"
+      :game-id="uuid"
+      :game-media="contentInfo"
       :game-title="contentTitle"
       @back="goBack"
       @retry="checkContent"
-      @disconnected="goBack"
+      @disconnected="leaveGame"
     />
 
     <!--
@@ -334,6 +346,7 @@ const {
   stopNativeGameStream,
   fetchGameStats,
 } = useGameLaunch({
+  attachment: () => route.query.session ? { session_id: route.query.session, mode: route.query.mode } : null,
   uuid,
   status,
   loading,
@@ -1479,6 +1492,15 @@ watch(
 )
 
 // Navigation
+function leaveGame() {
+  // A direct Android link can have no previous in-app entry. A cancelled
+  // system Back can also have already moved the WebView's history cursor.
+  if (isAndroidApp() && (!window.history.state?.back || window.history.state.current !== route.fullPath)) {
+    return router.replace('/')
+  }
+  router.back()
+}
+
 const goBack = () => {
   router.back()
 }

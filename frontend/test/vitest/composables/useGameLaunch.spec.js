@@ -1,12 +1,16 @@
 import { effectScope, ref } from 'vue'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
-import { launchGameSession } from 'src/services/lightraysService'
+import { attachGameSession, launchGameSession } from 'src/services/lightraysService'
 
-vi.mock('src/services/lightraysService', () => ({ launchGameSession: vi.fn() }))
+vi.mock('src/services/lightraysService', () => ({
+  attachGameSession: vi.fn(),
+  launchGameSession: vi.fn(),
+}))
+const native = vi.hoisted(() => ({ start: vi.fn(), enabled: false }))
 vi.mock('src/composables/useNativeGameStream', () => ({
-  useNativeGameStream: () => ({}),
-  usesNativeGameStream: () => false,
+  useNativeGameStream: () => native,
+  usesNativeGameStream: () => native.enabled,
 }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
 vi.mock('src/utils/logger', () => ({ logger: { error: vi.fn() } }))
@@ -104,5 +108,39 @@ it('uses the full Android screen before rotation and respects per-device overrid
   } finally {
     vi.unstubAllGlobals()
     localStorage.clear()
+  }
+})
+
+it.each(['takeover', 'join'])(
+  'attaches via %s without launching or picking a platform',
+  async (mode) => {
+    const request = { session_id: 'running', mode }
+    game = scope.run(() => useGameLaunch({ ...state, attachment: () => request }))
+    attachGameSession.mockResolvedValueOnce({ session_id: 'running', ws_ticket: 'new' })
+    expect(await game.fetchGamePlatforms()).toEqual([])
+    await game.launchGameStream()
+    expect(attachGameSession).toHaveBeenCalledWith('game', request)
+    expect(game.gameSessionId.value).toBe('running')
+    expect(launchGameSession).not.toHaveBeenCalled()
+    attachGameSession.mockRejectedValueOnce({ response: { status: 409 } })
+    await game.launchGameStream()
+    expect(state.status.value).toBe('error')
+    expect(launchGameSession).not.toHaveBeenCalled()
+  },
+)
+
+it.each(['join', 'takeover'])('keeps desktop %s in the native window', async (mode) => {
+  native.enabled = true
+  try {
+    native.start.mockResolvedValue({ running: true })
+    attachGameSession.mockClear()
+    const target = { session_id: 'existing', mode }
+    const desktop = scope.run(() => useGameLaunch({ ...state, attachment: () => target }))
+    await desktop.launchGameStream()
+    expect(native.start).toHaveBeenLastCalledWith('game', null, 'existing', mode)
+    expect(attachGameSession).not.toHaveBeenCalled()
+    expect(state.status.value).toBe('native-game-streaming')
+  } finally {
+    native.enabled = false
   }
 })

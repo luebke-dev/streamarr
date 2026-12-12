@@ -14,6 +14,47 @@
       />
     </div>
 
+    <q-card v-if="idle" flat bordered dark class="q-mb-md">
+      <q-card-section class="row items-center q-col-gutter-md">
+        <div class="col-12 col-md">
+          <q-toggle
+            v-model="idle.enabled"
+            :label="t('adminRuntimes.inactivity')"
+            :disable="idleSaving"
+          />
+          <div class="text-caption text-grey-5 q-ml-sm">
+            {{ t('adminRuntimes.inactivityHint') }}
+          </div>
+        </div>
+        <div class="col col-md-3">
+          <q-input
+            v-model.number="idle.minutes"
+            dense
+            outlined
+            dark
+            type="number"
+            min="1"
+            max="1440"
+            :label="t('adminRuntimes.idleMinutes')"
+            :disable="!idle.enabled || idleSaving"
+            :error="idle.enabled && !validMinutes"
+            :error-message="t('adminRuntimes.idleRange')"
+            hide-bottom-space
+          />
+        </div>
+        <div class="col-auto">
+          <q-btn
+            color="primary"
+            no-caps
+            :label="t('common.save')"
+            :loading="idleSaving"
+            :disable="!idleChanged || (idle.enabled && !validMinutes)"
+            @click="saveIdle"
+          />
+        </div>
+      </q-card-section>
+    </q-card>
+
     <!-- Loading State -->
     <div v-if="loading" class="flex flex-center" style="min-height: 400px">
       <q-spinner color="primary" size="3em" />
@@ -55,8 +96,13 @@
 
       <template v-slot:body-cell-runtime_profile="props">
         <q-td :props="props">
-          <q-chip dense size="sm" color="deep-purple-6" text-color="white"
-            :label="props.row.runtime_profile" />
+          <q-chip
+            dense
+            size="sm"
+            color="deep-purple-6"
+            text-color="white"
+            :label="props.row.runtime_profile"
+          />
         </q-td>
       </template>
 
@@ -80,14 +126,7 @@
 
       <template v-slot:body-cell-actions="props">
         <q-td :props="props">
-          <q-btn
-            flat
-            dense
-            round
-            icon="mdi-pencil"
-            color="primary"
-            @click="openEdit(props.row)"
-          >
+          <q-btn flat dense round icon="mdi-pencil" color="primary" @click="openEdit(props.row)">
             <q-tooltip>{{ $t('common.edit') }}</q-tooltip>
           </q-btn>
           <q-btn
@@ -273,6 +312,8 @@ import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
 import {
+  getInactivitySettings,
+  saveInactivitySettings,
   listRuntimes,
   createRuntime,
   updateRuntime,
@@ -311,9 +352,24 @@ const stateScopeOptions = computed(() => [
 const columns = computed(() => [
   { name: 'name', label: t('adminRuntimes.name'), field: 'name', align: 'left', sortable: true },
   { name: 'kind', label: t('adminRuntimes.kind'), field: 'kind', align: 'left', sortable: true },
-  { name: 'docker_image', label: t('adminRuntimes.dockerImage'), field: 'docker_image', align: 'left' },
-  { name: 'runtime_profile', label: t('adminRuntimes.runtimeProfile'), field: 'runtime_profile', align: 'left' },
-  { name: 'state_scope', label: t('adminRuntimes.stateScope'), field: 'state_scope', align: 'left' },
+  {
+    name: 'docker_image',
+    label: t('adminRuntimes.dockerImage'),
+    field: 'docker_image',
+    align: 'left',
+  },
+  {
+    name: 'runtime_profile',
+    label: t('adminRuntimes.runtimeProfile'),
+    field: 'runtime_profile',
+    align: 'left',
+  },
+  {
+    name: 'state_scope',
+    label: t('adminRuntimes.stateScope'),
+    field: 'state_scope',
+    align: 'left',
+  },
   { name: 'env', label: t('adminRuntimes.env'), field: 'env', align: 'center' },
   { name: 'actions', label: t('common.actions'), align: 'center' },
 ])
@@ -459,7 +515,44 @@ async function deleteRuntime() {
   }
 }
 
-onMounted(() => load())
+const idle = ref(null)
+const savedIdle = ref(null)
+const idleSaving = ref(false)
+const validMinutes = computed(() => {
+  const minutes = idle.value.minutes
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 1440
+})
+const idleChanged = computed(
+  () =>
+    idle.value.enabled !== savedIdle.value.enabled ||
+    idle.value.minutes !== savedIdle.value.minutes,
+)
+
+async function saveIdle() {
+  idleSaving.value = true
+  try {
+    savedIdle.value = await saveInactivitySettings({
+      enabled: idle.value.enabled,
+      minutes: validMinutes.value ? idle.value.minutes : savedIdle.value.minutes,
+    })
+    idle.value = { ...savedIdle.value }
+    $q.notify({ type: 'positive', message: t('adminRuntimes.saved') })
+  } catch {
+    $q.notify({ type: 'negative', message: t('adminRuntimes.saveFailed') })
+  } finally {
+    idleSaving.value = false
+  }
+}
+
+onMounted(async () => {
+  load()
+  try {
+    savedIdle.value = await getInactivitySettings()
+    idle.value = { ...savedIdle.value }
+  } catch {
+    $q.notify({ type: 'negative', message: t('adminRuntimes.loadFailed') })
+  }
+})
 </script>
 
 <style scoped>

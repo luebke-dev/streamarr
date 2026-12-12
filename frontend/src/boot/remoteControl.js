@@ -11,7 +11,8 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { watchAndroidGames } from 'src/services/gameSessions'
+import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 
 let unsubscribe = null
 
@@ -38,6 +39,7 @@ export default boot(({ router }) => {
 
   const ws = useWebSocket()
   const authStore = useAuthStore()
+  if (isAndroidApp()) watchAndroidGames(router, authStore)
   const remoteControlStore = useRemoteControlStore()
 
   unsubscribe = ws.on('remote_control', async (data) => {

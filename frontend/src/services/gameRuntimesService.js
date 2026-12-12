@@ -34,3 +34,11 @@ export async function updateRuntime(guid, payload) {
 export function removeRuntime(guid) {
   return api.delete(`/api/game-runtimes/${guid}`)
 }
+
+export async function getInactivitySettings() {
+  return (await api.get('/api/lightrays/inactivity')).data
+}
+
+export async function saveInactivitySettings(settings) {
+  return (await api.put('/api/lightrays/inactivity', settings)).data
+}

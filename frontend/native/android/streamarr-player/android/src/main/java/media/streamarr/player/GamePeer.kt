@@ -1,6 +1,8 @@
 package media.streamarr.player
 
 import android.graphics.Color
+import android.media.AudioAttributes
+import org.webrtc.audio.JavaAudioDeviceModule
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
@@ -14,19 +16,65 @@ import org.json.JSONArray
 import org.webrtc.*
 import java.nio.ByteBuffer
 
+/** Keep the last rendered buffer behind PiP until the next peer supplies video. */
+internal class GameDisplay {
+    private var egl: EglBase? = null
+    var renderer: SurfaceViewRenderer? = null
+        private set
+    private var layer: FrameLayout? = null
+
+    fun context(): EglBase.Context = (egl ?: EglBase.create().also { egl = it }).eglBaseContext
+
+    fun attach(web: WebView, context: EglBase.Context) {
+        if (renderer != null) return
+        val surface = SurfaceViewRenderer(web.context).also { renderer = it }
+        surface.init(context, null)
+        surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
+        val frame = FrameLayout(web.context).also { layer = it }
+        // EXACTLY on both axes overrides WebRTC's aspect-fit measurement.
+        // Let the renderer measure within the screen and center the letterboxed frame.
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        frame.setBackgroundColor(Color.BLACK)
+        frame.addView(surface, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
+        val parent = web.parent as ViewGroup
+        // On reconnect an episode can already be playing below the WebView.
+        val above = parent.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) ?: web
+        parent.addView(frame, parent.indexOfChild(above), ViewGroup.LayoutParams(-1, -1))
+        web.setBackgroundColor(Color.TRANSPARENT)
+    }
+
+    fun release(web: WebView) {
+        if (egl == null) return
+        renderer?.release()
+        layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
+        if ((web.parent as? ViewGroup)?.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) == null) {
+            web.setBackgroundColor(Color.BLACK)
+        }
+        renderer = null
+        layer = null
+        egl?.release()
+        egl = null
+    }
+}
+
 /** Receive-only Lightrays peer. WebSocket, session ownership and controls stay in Vue. */
 internal class GamePeer(
     val id: String,
     private val web: WebView,
+    private val display: GameDisplay,
     private val emit: (JSObject) -> Unit
 ) : PeerConnection.Observer {
     private val main = Handler(Looper.getMainLooper())
-    private var egl: EglBase? = null
     private var factory: PeerConnectionFactory? = null
-    private var renderer: SurfaceViewRenderer? = null
-    private var layer: FrameLayout? = null
     private var peer: PeerConnection? = null
     private var input: DataChannel? = null
+    private var audio: AudioTrack? = null
+    private var gain = 1.0
+
+    fun volume(call: PluginCall) {
+        gain = call.data.optDouble("volume", 1.0).coerceIn(0.0, 1.0)
+        audio?.setVolume(gain)
+    }
     private var pending: PluginCall? = null
     private var closed = false
 
@@ -40,6 +88,7 @@ internal class GamePeer(
 
     fun open(call: PluginCall) {
         pending = call
+        volume(call)
         val sdp = requireNotNull(call.getString("sdp"))
         val servers = call.getArray("iceServers") ?: JSArray()
         val config = PeerConnection.RTCConfiguration((0 until servers.length()).map { i ->
@@ -57,31 +106,24 @@ internal class GamePeer(
                 .builder(web.context.applicationContext).createInitializationOptions())
             initialized = true
         }
-        val context = EglBase.create().also { egl = it }.eglBaseContext
-        val rtc = PeerConnectionFactory.builder()
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
-            .createPeerConnectionFactory().also { factory = it }
-        val surface = SurfaceViewRenderer(web.context).also { renderer = it }
-        surface.init(context, object : RendererCommon.RendererEvents {
-            override fun onFirstFrameRendered() = post { event("frame") }
-            override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = post {
-                val rotated = rotation % 180 != 0
-                event("size", JSObject().put("width", if (rotated) height else width)
-                    .put("height", if (rotated) width else height))
-            }
-        })
-        surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
-        val frame = FrameLayout(web.context).also { layer = it }
-        // EXACTLY on both axes overrides WebRTC's aspect-fit measurement.
-        // Let the renderer measure within the screen and center the letterboxed frame.
-        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
-        frame.setBackgroundColor(Color.BLACK)
-        frame.addView(surface, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
-        val parent = web.parent as ViewGroup
-        // On reconnect an episode can already be playing below the WebView.
-        val above = parent.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) ?: web
-        parent.addView(frame, parent.indexOfChild(above), ViewGroup.LayoutParams(-1, -1))
-        web.setBackgroundColor(Color.TRANSPARENT)
+        val context = display.context()
+        // The default WebRTC track routes to call volume. Games and Media3
+        // use the same Android media volume with independent per-track gains.
+        val device = JavaAudioDeviceModule.builder(web.context.applicationContext)
+            .setAudioAttributes(AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build())
+            .createAudioDeviceModule()
+        val rtc = try {
+            PeerConnectionFactory.builder()
+                .setAudioDeviceModule(device)
+                .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
+                .createPeerConnectionFactory().also { factory = it }
+        } finally {
+            device.release()
+        }
+        display.attach(web, context)
         val connection = checkNotNull(rtc.createPeerConnection(config, this)).also { peer = it }
         connection.setRemoteDescription(object : Negotiation() {
             override fun onSetSuccess() = post {
@@ -123,7 +165,7 @@ internal class GamePeer(
             channel.send(DataChannel.Buffer(ByteBuffer.wrap(message.toByteArray()), false))
     }
 
-    fun stats(call: PluginCall) {
+    fun stats(call: PluginCall, batteries: JSObject) {
         peer?.getStats { report ->
             val rows = JSArray()
             for (stat in report.statsMap.values) {
@@ -134,13 +176,37 @@ internal class GamePeer(
                 }
                 rows.put(row)
             }
-            call.resolve(JSObject().put("rows", rows))
+            call.resolve(batteries.put("rows", rows))
         } ?: call.reject("Peer closed")
     }
 
     override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
-        val track = receiver.track() as? VideoTrack ?: return
-        post { renderer?.let { track.addSink(it) } }
+        when (val track = receiver.track()) {
+            is VideoTrack -> post {
+                val surface = display.renderer ?: return@post
+                var width = 0
+                var height = 0
+                // Renderer callbacks only fire once per surface. Signal the first
+                // frame of each replacement track even if the size is unchanged.
+                track.addSink { frame ->
+                    surface.onFrame(frame)
+                    if (frame.rotatedWidth != width || frame.rotatedHeight != height) {
+                        val first = width == 0
+                        width = frame.rotatedWidth
+                        height = frame.rotatedHeight
+                        val size = JSObject().put("width", width).put("height", height)
+                        post {
+                            event("size", size)
+                            if (first) event("frame")
+                        }
+                    }
+                }
+            }
+            is AudioTrack -> post {
+                audio = track
+                track.setVolume(gain)
+            }
+        }
     }
 
     override fun onIceCandidate(candidate: IceCandidate) = post {
@@ -184,14 +250,9 @@ internal class GamePeer(
         pending = null
         input?.unregisterObserver()
         input?.dispose()
+        audio = null
         peer?.dispose()
-        renderer?.release()
-        layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        if ((web.parent as? ViewGroup)?.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) == null) {
-            web.setBackgroundColor(Color.BLACK)
-        }
         factory?.dispose()
-        egl?.release()
     }
 
     companion object { private var initialized = false }

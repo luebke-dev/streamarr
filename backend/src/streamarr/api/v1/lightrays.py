@@ -6,10 +6,15 @@ import time
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 
-from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
+from streamarr.api.dependencies import (
+    CurrentSuperuser,
+    CurrentUser,
+    DatabaseSession,
+    UserPermissionsDep,
+)
 from streamarr.models.media import MediaType
 from streamarr.services.container_profiles import (
     available_platforms,
@@ -21,13 +26,17 @@ from streamarr.services.lightrays import (
     get_session_record,
     get_stats,
     launch_session,
+    owned_sessions,
     release_session,
     release_session_slot,
     reserve_session_slot,
+    session_websocket_url,
     stop_session,
+    update_session_context,
 )
 from streamarr.services.media import MediaService
 from streamarr.services.media_access import require_media_play_access
+from streamarr.services.settings import SettingsService
 from streamarr.services.steam_import import import_steam_games
 from streamarr.services.steam_library import read_steam_library
 from streamarr.services.viewing_history import ViewingHistoryService
@@ -95,6 +104,11 @@ class LaunchResponse(BaseModel):
 
 class SessionRequest(BaseModel):
     session_id: str
+
+
+class ReconnectRequest(SessionRequest):
+    mode: Literal["reconnect", "join", "takeover"] = "reconnect"
+    media_id: UUID | None = None
 
 
 class SteamImportResponse(BaseModel):
@@ -285,6 +299,14 @@ async def lightrays_launch(
     # real session record replaces it, closing the count→check→launch race.
     reservation = await reserve_session_slot(str(current_user.guid), max_game_streams)
     if reservation is None:
+        try:
+            await owned_sessions(str(current_user.guid))
+            reservation = await reserve_session_slot(
+                str(current_user.guid), max_game_streams
+            )
+        except Exception:
+            logger.warning("Cannot reconcile game slots", exc_info=True)
+    if reservation is None:
         raise HTTPException(
             status_code=429,
             detail=f"Maximum concurrent game streams reached ({max_game_streams}). Stop another session first.",
@@ -301,7 +323,9 @@ async def lightrays_launch(
             height=body.height,
             fps=body.fps,
             bitrate_kbps=body.bitrate_kbps,
-            controllers=body.controllers, packet_size=body.packet_size, audio_channels=body.audio_channels,
+            controllers=body.controllers,
+            packet_size=body.packet_size,
+            audio_channels=body.audio_channels,
             user_id=str(current_user.guid),
             # Per-profile state scope (see compute_app_id above): user-scoped
             # profiles share one /home/retro per user (single Steam login +
@@ -349,16 +373,120 @@ async def lightrays_launch(
     )
 
 
+class InactivitySettings(BaseModel):
+    enabled: bool = Field(default=True, strict=True)
+    minutes: int = Field(default=30, strict=True, ge=1, le=1440)
+
+
+_INACTIVITY_KEY = "lightrays.inactivity_notification"
+
+
+async def _inactivity_settings(session: DatabaseSession) -> InactivitySettings:
+    value = await SettingsService(session).get(_INACTIVITY_KEY, {})
+    return InactivitySettings.model_validate(value)
+
+
+@router.get("/inactivity")
+async def get_inactivity(session: DatabaseSession, current_user: CurrentSuperuser):
+    return await _inactivity_settings(session)
+
+
+@router.put("/inactivity")
+async def update_inactivity(
+    settings: InactivitySettings, session: DatabaseSession, current_user: CurrentSuperuser
+):
+    await SettingsService(session).set(_INACTIVITY_KEY, settings.model_dump())
+    logger.info("Admin %s updated game inactivity alerts", current_user.guid)
+    return settings
+
+
+@router.get("/sessions")
+async def active_sessions(
+    session: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    response: Response,
+    previews: bool = False,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    if not permissions or permissions.max_game_streams <= 0:
+        return []
+    try:
+        items, _ = await owned_sessions(str(current_user.guid), previews=previews)
+        if items:
+            settings = await _inactivity_settings(session)
+            for item in items:
+                item["inactivity_minutes"] = settings.minutes if settings.enabled else 0
+        return items
+    except Exception as exc:
+        raise HTTPException(
+            status_code=503, detail="Game sessions unavailable"
+        ) from exc
+
+
+class CompanionMedia(BaseModel):
+    guid: UUID
+    kind: Literal["episode", "movie", "song"]
+    position: float = Field(ge=0, le=604800)
+    paused: bool
+    show: str | None = Field(default=None, max_length=512)
+    season: int | None = None
+    episode: int | None = None
+    game_volume: int | None = Field(default=None, ge=0, le=100)
+    video_volume: int | None = Field(default=None, ge=0, le=100)
+    audio_language: str | None = Field(default=None, max_length=35)
+    subtitle_language: str | None = Field(default=None, max_length=35)
+    subtitles_off: bool | None = None
+
+
+class SessionContext(SessionRequest):
+    resolution: str = Field(pattern=r"^([0-9]{1,5}[x×][0-9]{1,5})?$")
+    fps: int = Field(ge=0, le=1000)
+    ping: int = Field(ge=0, le=60000)
+    loss: float = Field(ge=0, le=100)
+    media: CompanionMedia | None = None
+
+
+@router.post("/sessions/context")
+async def report_context(body: SessionContext, current_user: CurrentUser):
+    record = await get_session_record(body.session_id)
+    if not record or record["user_id"] != str(current_user.guid):
+        raise HTTPException(status_code=404, detail="Session not found")
+    await update_session_context(
+        body.session_id, body.model_dump(mode="json", exclude_unset=True, exclude={"session_id"})
+    )
+    started_at = record.get("started_at")
+    elapsed = max(0, time.time() - float(started_at)) if started_at else None
+    return {"ok": True, "elapsed_seconds": elapsed}
+
+
 @router.post("/reconnect")
 async def reconnect(
-    body: SessionRequest,
+    body: ReconnectRequest,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
     """Renew only the owner's WebSocket access, without allocating a new stream."""
-    record = await get_session_record(body.session_id)
     user_id = str(current_user.guid)
+    extra = {}
+    scope = "lightrays:ws"
+    if body.mode != "reconnect":
+        sessions, ice = await owned_sessions(user_id)
+        session = next(
+            (s for s in sessions if s["session_id"] == body.session_id), None
+        )
+        if not session or session["media_id"] != str(body.media_id):
+            raise HTTPException(status_code=404, detail="Session not found")
+        if session["devices"] >= 2:
+            raise HTTPException(status_code=409, detail="Two devices already connected")
+        scope += f" lightrays:{body.mode}"
+        extra = {
+            "session_id": body.session_id,
+            "ice_servers": ice,
+            "websocket_url": session_websocket_url(body.session_id),
+        }
+    record = await get_session_record(body.session_id)
     if not record or record.get("user_id") != user_id or not record.get("media_id"):
         raise HTTPException(status_code=404, detail="Session not found")
     if not permissions or permissions.max_game_streams <= 0:
@@ -368,18 +496,29 @@ async def reconnect(
         raise HTTPException(status_code=404, detail="Game not found")
     require_media_play_access(current_user, permissions, item)
     ticket = create_lightrays_token(
-        user_id, expires_minutes=2, scope="lightrays:ws", session_id=body.session_id
+        user_id, expires_minutes=2, scope=scope, session_id=body.session_id
     )
     if not ticket:
         raise HTTPException(status_code=503, detail="Ticket signing unavailable")
-    return {"ws_ticket": ticket}
+    return {"ws_ticket": ticket, **extra}
 
 
 @router.post("/stop")
 async def lightrays_stop(
     body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
 ):
-    """Stop an active Lightrays session."""
+    return await _stop_game(body, db, current_user, end=False)
+
+
+@router.post("/sessions/stop")
+async def end_own_session(
+    body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
+):
+    """Notification actions are strictly owner-only, even for administrators."""
+    return await _stop_game(body, db, current_user, end=True)
+
+
+async def _stop_game(body, db, current_user, *, end: bool):
     try:
         record = await get_session_record(body.session_id)
     except Exception as exc:
@@ -388,7 +527,7 @@ async def lightrays_stop(
     # Fail closed: an unknown session (no Redis record) is treated as not
     # found rather than proxied to Lightrays, so ownership no longer depends
     # on Lightrays-side auth being active. Superusers may act on any session.
-    if not current_user.is_superuser:
+    if end or not current_user.is_superuser:
         if record is None:
             raise HTTPException(status_code=404, detail="Session not found")
         if record.get("user_id") != str(current_user.guid):
@@ -400,13 +539,17 @@ async def lightrays_stop(
         result = await stop_session(
             body.session_id,
             user_id=str(current_user.guid),
-            admin=current_user.is_superuser,
+            admin=current_user.is_superuser and not end,
+            **({"end": True} if end else {}),
         )
     except Exception as exc:
         logger.warning("Lightrays stop failed: %s", exc)
         raise HTTPException(
             status_code=502, detail="Failed to stop streaming session"
         ) from exc
+
+    if result.get("status") == "detached":
+        return result
 
     # Release the Redis tracking entry and capture the start time so we
     # can record final play duration in viewing history.

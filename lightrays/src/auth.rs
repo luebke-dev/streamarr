@@ -65,8 +65,10 @@ fn verify_jwt(token: &str, secret: &str, audience: &str) -> Result<JwtClaims, Au
     } else {
         // Require `aud` so a token that simply omits it is rejected rather
         // than silently accepted (jsonwebtoken only checks aud when present).
-        validation.required_spec_claims =
-            ["exp", "sub", "aud"].iter().map(|s| s.to_string()).collect();
+        validation.required_spec_claims = ["exp", "sub", "aud"]
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
         validation.set_audience(&[audience]);
         validation.validate_aud = true;
     }
@@ -120,7 +122,14 @@ pub fn verify_bearer(
     })?;
 
     let claims = verify_jwt(token, secret, audience)?;
-    Ok(principal_from_claims(&claims))
+    let principal = principal_from_claims(&claims);
+    if principal.has_scope("lightrays:ws") {
+        return Err((
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error":"WebSocket ticket only"})),
+        ));
+    }
+    Ok(principal)
 }
 
 /// Extract and verify a WebSocket ticket from either Authorization or
@@ -139,7 +148,14 @@ pub fn verify_ws_token(
     if let Some(auth) = headers.get("authorization").and_then(|v| v.to_str().ok()) {
         if let Some(token) = auth.strip_prefix("Bearer ") {
             let claims = verify_jwt(token, secret, audience)?;
-            return Ok(principal_from_claims(&claims));
+            let principal = principal_from_claims(&claims);
+            if principal.has_scope("lightrays:ws") && claims.sid.as_deref() != Some(session_id) {
+                return Err((
+                    StatusCode::FORBIDDEN,
+                    Json(serde_json::json!({"error":"Wrong session"})),
+                ));
+            }
+            return Ok(principal);
         }
     }
 
@@ -288,6 +304,18 @@ mod tests {
         let p = verify_bearer(&headers, "topsecret", "").expect("token accepted");
         assert_eq!(p.subject, "alice");
         assert!(p.has_scope("lightrays:user"));
+    }
+
+    #[test]
+    fn bearer_ws_tickets_are_bound_to_their_session_and_transport() {
+        let token = mint("k", "alice", Some("lightrays:ws lightrays:join"), Some("a"));
+        let mut headers = HeaderMap::new();
+        headers.insert("authorization", format!("Bearer {token}").parse().unwrap());
+        assert!(verify_bearer(&headers, "k", "").is_err());
+        assert!(verify_ws_token(&headers, "k", "", "b").is_err());
+        assert!(verify_ws_token(&headers, "k", "", "a")
+            .unwrap()
+            .has_scope("lightrays:join"));
     }
 
     #[test]

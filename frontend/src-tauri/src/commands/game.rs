@@ -50,10 +50,66 @@ use streamarr_desktop_player::protocol::InputMessage;
 use streamarr_desktop_player::protocol::ClientMessage;
 use streamarr_desktop_player::toolbar::LiveStats;
 
+pub const PICTURE_SIZE: (u32, u32) = (640, 360);
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+pub struct PictureLayout {
+    pub x: f64,
+    pub y: f64,
+    pub size: f64,
+}
+
+impl Default for PictureLayout {
+    fn default() -> Self {
+        Self {
+            x: 0.98,
+            y: 0.06,
+            size: 100.0,
+        }
+    }
+}
+
+#[tauri::command]
+pub fn game_overlay(
+    app: tauri::AppHandle,
+    state: State<'_, AppState>,
+    layout: PictureLayout,
+) -> Result<(), String> {
+    state.games().send(GameCommand::Layout(layout, app))
+}
+
+#[tauri::command]
+pub fn game_resume_input(state: State<'_, AppState>) -> Result<(), String> {
+    state.games().send(GameCommand::ResumeInput)
+}
+
+#[tauri::command]
+pub fn game_volume(state: State<'_, AppState>, gain: f64) -> Result<(), String> {
+    if !gain.is_finite() {
+        return Err("Invalid audio level".into());
+    }
+    state
+        .games()
+        .send(GameCommand::Volume(gain.clamp(0.0, 1.0)))
+}
+
+#[tauri::command]
+pub fn game_quality(state: State<'_, AppState>, bitrate: u32, fps: u32) -> Result<(), String> {
+    state.games().send(GameCommand::Quality(
+        bitrate.clamp(1000, 150_000),
+        fps.clamp(15, 240),
+    ))
+}
+
 /// A command for the game thread.
 #[derive(Debug)]
 pub enum GameCommand {
+    ResumeInput,
+    Volume(f64),
+    Quality(u32, u32),
     ToggleFullscreen,
+    Layout(PictureLayout, tauri::AppHandle),
+    Picture(std::sync::mpsc::Receiver<Vec<u8>>),
     /// Send one input message.
     Input(InputMessage),
     /// Resize: asks the server to rebuild its pipeline.
@@ -283,6 +339,9 @@ pub struct GameLaunchRequest {
     #[serde(default)]
     pub options: GameOptions,
     pub media_guid: String,
+    pub join_session: Option<String>,
+    #[serde(default)]
+    pub takeover: bool,
     /// Physical pixels; the UI measures its own window.
     pub width: u32,
     pub height: u32,
@@ -302,6 +361,22 @@ fn default_bitrate() -> u32 {
 }
 
 impl GameLaunchRequest {
+    fn endpoint_and_body(&self) -> (String, String) {
+        if let Some(id) = &self.join_session {
+            return (
+                "/api/lightrays/reconnect".into(),
+                serde_json::json!({
+                    "session_id": id, "media_id": self.media_guid, "mode": if self.takeover { "takeover" } else { "join" }
+                })
+                .to_string(),
+            );
+        }
+        (
+            format!("/api/lightrays/launch/{}", self.media_guid),
+            self.body(&self.media_guid),
+        )
+    }
+
     /// The request body, clamped into what the server accepts.
     pub fn body(&self, title: &str) -> String {
         let mut request = streamarr_desktop_player::protocol::LaunchRequest {
@@ -373,12 +448,33 @@ mod tests {
         GameLaunchRequest {
             options: GameOptions::default(),
             media_guid: "g1".to_string(),
+            join_session: None,
+            takeover: false,
             width,
             height,
             fps: 60,
             bitrate_kbps: 10_000,
             platform: None,
         }
+    }
+
+    #[test]
+    fn joining_a_live_card_never_relaunches_the_game() {
+        let mut game = request(1280, 720);
+        game.join_session = Some("live".into());
+        let (path, body) = game.endpoint_and_body();
+        assert_eq!(path, "/api/lightrays/reconnect");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"session_id":"live","mode":"join","media_id":"g1"})
+        );
+        game.takeover = true;
+        let (path, body) = game.endpoint_and_body();
+        assert_eq!(path, "/api/lightrays/reconnect");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+            serde_json::json!({"session_id":"live","mode":"takeover","media_id":"g1"})
+        );
     }
 
     #[test]
@@ -593,6 +689,7 @@ pub mod live {
     #[derive(Default)]
     struct Network {
         seq: Option<u16>,
+        received: u64,
         bytes: u64,
         lost: u64,
     }
@@ -606,6 +703,7 @@ pub mod live {
                 }
                 self.lost += u64::from(gap - 1);
             }
+            self.received += 1;
             self.seq = Some(seq);
         }
     }
@@ -745,6 +843,8 @@ pub mod live {
         let mut screen = crate::commands::game_window::Window::new(options.clone())?;
         let creator = screen.canvas.texture_creator();
         let mut texture = None;
+        let mut picture: Option<std::sync::mpsc::Receiver<Vec<u8>>> = None;
+        let mut picture_texture = None;
         let mut dimensions = (0, 0);
         let (sink_tx, sink_rx) = std::sync::mpsc::channel::<gstreamer_app::AppSink>();
         let mut sink = None;
@@ -766,6 +866,7 @@ pub mod live {
         let mut last_bytes = 0;
         let mut last_lost = 0;
         let mut last_focus = None;
+        let mut game_gain = 1.0_f64;
         let mut audio_volume = None;
         let (volume_tx, volume_rx) = std::sync::mpsc::channel::<gst::Element>();
 
@@ -1006,6 +1107,7 @@ pub mod live {
                 return Ok(());
             }
             if let Ok(volume) = volume_rx.try_recv() {
+                volume.set_property("volume", game_gain);
                 audio_volume = Some(volume);
                 last_focus = None;
             }
@@ -1019,18 +1121,51 @@ pub mod live {
             if sample_time.elapsed().as_millis() >= 1000 {
                 let elapsed = sample_time.elapsed().as_secs_f64();
                 let now = frames.load(std::sync::atomic::Ordering::Relaxed);
-                let (bytes, lost) = {
+                if last_frames == 0 && now > 0 {
+                    let _ = outbound_tx.send(r#"{"type":"ready"}"#.into());
+                }
+                let (bytes, lost, received) = {
                     let n = network.lock().unwrap();
-                    (n.bytes, n.lost)
+                    (n.bytes, n.lost, n.received)
                 };
                 rates.fps = (now - last_frames) as f64 / elapsed;
                 rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
                 rates.packets_lost = lost;
+                rates.packets_received = received;
                 screen.update_stats(dimensions, rates.fps, rates.mbps, lost, lost > last_lost);
                 last_frames = now;
                 last_bytes = bytes;
                 last_lost = lost;
                 sample_time = std::time::Instant::now();
+            }
+            let mut redraw = false;
+            if let Some(frames) = &picture {
+                use std::sync::mpsc::TryRecvError;
+                match frames.try_recv() {
+                    Ok(bytes) => {
+                        let (w, h) = super::PICTURE_SIZE;
+                        if picture_texture.is_none() {
+                            screen.canvas.window_mut().restore();
+                            screen.canvas.window_mut().raise();
+                            picture_texture = creator
+                                .create_texture_streaming(
+                                    sdl2::pixels::PixelFormatEnum::RGB888,
+                                    w,
+                                    h,
+                                )
+                                .ok();
+                        }
+                        if let Some(tex) = &mut picture_texture {
+                            redraw = tex.update(None, &bytes, w as usize * 4).is_ok();
+                        }
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        picture = None;
+                        picture_texture = None;
+                        redraw = true;
+                    }
+                    Err(TryRecvError::Empty) => {}
+                }
             }
             if let Some(sample) = sink
                 .as_ref()
@@ -1082,18 +1217,56 @@ pub mod live {
                             pitch[2] as usize,
                         )?;
                     }
+                    redraw = true;
+                }
+            }
+            if redraw || screen.picture_dirty {
+                screen.picture_dirty = false;
+                if let Some(tex) = &texture {
                     screen.canvas.clear();
                     screen.canvas.copy(tex, None, None)?;
+                    if let Some(pip) = &picture_texture {
+                        let rect = screen.picture_rect();
+                        let _ = screen.canvas.copy(pip, None, rect);
+                    }
+                    screen.picture_visible = picture_texture.is_some();
                     screen.draw_overlay();
                     screen.canvas.present();
                 }
             }
             while let Ok(command) = commands.try_recv() {
                 match command {
+                    GameCommand::Layout(layout, app) => {
+                        screen.layout = layout;
+                        screen.app = Some(app);
+                        screen.picture_dirty = true;
+                    }
+                    GameCommand::Picture(rx) => {
+                        picture = Some(rx);
+                        picture_texture = None;
+                        screen.picture_dirty = true;
+                    }
+                    GameCommand::ResumeInput => screen.resume_game(),
+                    GameCommand::Volume(gain) => {
+                        game_gain = gain;
+                        if let Some(volume) = &audio_volume {
+                            volume.set_property("volume", gain);
+                        }
+                    }
+                    GameCommand::Quality(bitrate, fps) => {
+                        let _ = outbound_tx.send(
+                            serde_json::json!({
+                                "type": "quality", "bitrate": bitrate, "fps": fps
+                            })
+                            .to_string(),
+                        );
+                    }
                     GameCommand::ToggleFullscreen => screen.toggle_fullscreen()?,
                     // SDL already reads this pad. Do not duplicate the webview poll.
                     GameCommand::Input(
-                        InputMessage::GamepadButton { .. } | InputMessage::GamepadAxis { .. },
+                        InputMessage::GamepadButton { .. }
+                        | InputMessage::GamepadTrigger { .. }
+                        | InputMessage::GamepadAxis { .. },
                     ) if screen.has_controller() => {}
                     GameCommand::Input(message) => send(message),
                     GameCommand::Resize { width, height } => {
@@ -1598,8 +1771,7 @@ async fn start_stream(
     }
 
     let (width, height) = clamped_size(&request);
-    let body = request.body(&request.media_guid);
-    let path = format!("/api/lightrays/launch/{}", request.media_guid);
+    let (path, body) = request.endpoint_and_body();
 
     let client = match state.api() {
         Ok(client) => client,
@@ -1718,7 +1890,7 @@ pub fn game_state(state: State<'_, AppState>) -> Option<String> {
 /// the core's `InputMessage` implements `Serialize` only, because it is *sent* and
 /// never received. Deriving `Deserialize` on it would add a direction the protocol
 /// does not have. This mirror exists so the boundary is explicit — the UI sends
-/// exactly these seven shapes, and anything else is refused by name.
+/// only the supported input shapes, and anything else is refused by name.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum GameInput {
@@ -1728,6 +1900,7 @@ pub enum GameInput {
     Wheel { dx: f64, dy: f64 },
     Key { code: String, pressed: bool },
     GamepadButton { index: u32, pressed: bool },
+    GamepadTrigger { index: u32, value: u8 },
     GamepadAxis { stick: u32, axis: u32, value: f64 },
 }
 
@@ -1740,6 +1913,7 @@ impl GameInput {
             Self::MouseButton { button, pressed } => InputMessage::MouseButton { button, pressed },
             Self::Wheel { dx, dy } => InputMessage::Wheel { dx, dy },
             Self::Key { code, pressed } => InputMessage::Key { code, pressed },
+            Self::GamepadTrigger { index, value } => InputMessage::GamepadTrigger { index, value },
             Self::GamepadButton { index, pressed } => {
                 InputMessage::GamepadButton { index, pressed }
             }

@@ -1,10 +1,11 @@
 <template>
   <div
-    v-if="episode || editing"
+    v-if="browser || episode || editing"
+    v-show="episode || editing"
     ref="target"
     data-move="pip"
     class="pip-target"
-    :class="{ preview: !episode }"
+    :class="{ preview: !episode || desktop, desktop }"
     :style="{ ...gamePosition(framePoint), '--pip-size': frameSize / 100 }"
     @pointerdown.prevent="grab"
     @pointermove="move"
@@ -12,141 +13,518 @@
     @pointercancel="release"
     @lostpointercapture="release"
   >
-    <q-icon v-if="!episode" name="mdi-picture-in-picture-bottom-right" size="36px" />
+    <div v-if="browser" v-show="episode" ref="webHost" class="browser-pip"></div>
+    <output v-if="volumeGesture" class="swipe-level"
+      ><q-icon name="mdi-volume-high" /> {{ levels.pipVideoVolume }}%</output
+    >
+    <q-icon v-if="!episode || desktop" name="mdi-picture-in-picture-bottom-right" size="36px" />
   </div>
 
-  <div v-if="visible" class="video-picker">
-    <div class="row items-center q-px-md">
-      <strong class="col">{{ $t('playPage.gameVideo') }}</strong>
-      <q-btn flat round icon="mdi-close" :aria-label="$t('playPage.cancel')" @click="close" />
+  <GameMediaPicker
+    ref="picker"
+    v-if="visible"
+    :history="items"
+    :busy="busy"
+    :failed="failed"
+    @play="chooseMedia"
+    @dismiss="dismiss"
+  />
+  <Teleport :to="dock || 'body'" :disabled="!dock">
+    <div
+      v-if="!editing && nowPlaying.title"
+      class="now-playing"
+      aria-live="polite"
+      :title="[nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' · ')"
+    >
+      <img
+        v-if="cover"
+        :key="cover"
+        :src="cover"
+        alt=""
+        class="album-art"
+        :class="{ portrait: !music }"
+        @error="$event.target.hidden = true"
+      />
+      <strong class="ellipsis">{{ nowPlaying.title }}</strong>
+      <span v-if="nowPlaying.detail" class="ellipsis">{{ nowPlaying.detail }}</span>
     </div>
-    <div v-if="busy" class="q-pa-md text-center"><q-spinner /></div>
-    <p v-else-if="failed" class="q-pa-md">{{ $t('playPage.gameVideoError') }}</p>
-    <p v-else-if="!items.length" class="q-pa-md">{{ $t('playPage.gameVideoEmpty') }}</p>
-    <q-list v-else>
-      <q-item v-for="item in items" :key="item.episode_guid" clickable @click="play(item)">
-        <q-item-section>
-          <q-item-label>{{ item.show_title || item.media_item?.title }}</q-item-label>
-          <q-item-label class="text-grey-4" caption>
-            S{{ item.season_number }} E{{ item.episode_number }} · {{ item.media_item?.title }}
-          </q-item-label>
-        </q-item-section>
-        <q-item-section side><q-icon name="mdi-play" /></q-item-section>
-      </q-item>
-    </q-list>
+    <div v-if="!editing && total > 0 && (episode || music)" class="pip-progress">
+      <span>{{ formatTime(position) }}</span>
+      <input
+        type="range"
+        min="0"
+        :max="Math.floor(total)"
+        step="1"
+        :value="Math.floor(position)"
+        :aria-label="t('playPage.gameSeek')"
+        @change="seekTo($event.target.valueAsNumber)"
+      />
+      <span>−{{ formatTime(Math.max(0, total - position)) }}</span>
+    </div>
+    <div
+      v-if="music && !editing"
+      class="video-controls"
+      :style="{ '--video-key': 42 * scale + 'px' }"
+    >
+      <q-btn
+        flat
+        dense
+        icon="mdi-skip-previous"
+        :disable="!music.hasPrevious"
+        :aria-label="t('playPage.previousSong')"
+        @click="music.previous()"
+      />
+      <q-btn
+        round
+        dense
+        class="play-video"
+        :loading="music.isLoading"
+        :icon="music.isPlaying ? 'mdi-pause' : 'mdi-play'"
+        :aria-label="t(music.isPlaying ? 'player.pause' : 'player.play')"
+        @click="music.togglePlay()"
+      />
+      <q-btn
+        flat
+        dense
+        icon="mdi-skip-next"
+        :disable="!music.hasNext"
+        :aria-label="t('playPage.nextSong')"
+        @click="music.next()"
+      />
+      <q-btn flat dense icon="mdi-close" :aria-label="t('common.close')" @click="close()" />
+    </div>
+    <div
+      v-if="editing || episode"
+      class="video-controls"
+      :style="{
+        opacity: editing ? 1 : opacity,
+        '--video-key': 42 * scale + 'px',
+      }"
+      role="group"
+      :aria-label="t('playPage.gameVideo')"
+    >
+      <q-btn
+        v-if="skip && !editing"
+        class="video-skip"
+        dense
+        no-caps
+        :aria-label="skip[0]"
+        :title="skip[0]"
+        @click="skipToPosition(skip[1])"
+      >
+        <span>{{ skip[0] }}</span>
+        <q-icon name="mdi-fast-forward-outline" />
+      </q-btn>
+      <q-btn
+        flat
+        dense
+        v-if="!movie"
+        :disable="busy || !navigation.hasPreviousEpisode.value"
+        icon="mdi-skip-previous"
+        :aria-label="t('player.previousEpisode')"
+        @click="changeEpisode('previous')"
+      />
+      <q-btn
+        flat
+        dense
+        :disable="waiting"
+        icon="mdi-rewind-10"
+        aria-label="−10 s"
+        @click="player.seek(-10, true)"
+      />
+      <q-btn
+        round
+        dense
+        unelevated
+        class="play-video"
+        :disable="waiting"
+        :loading="busy"
+        :icon="paused ? 'mdi-play' : 'mdi-pause'"
+        :aria-label="t(paused ? 'player.play' : 'player.pause')"
+        @click="player.setPaused(!paused)"
+      />
+      <q-btn
+        flat
+        dense
+        :disable="waiting"
+        icon="mdi-fast-forward-10"
+        aria-label="+10 s"
+        @click="player.seek(10, true)"
+      />
+      <q-btn
+        flat
+        dense
+        v-if="!movie"
+        :disable="busy || !navigation.hasNextEpisode.value"
+        icon="mdi-skip-next"
+        :aria-label="t('player.nextEpisode')"
+        @click="changeEpisode('next')"
+      />
+      <q-btn
+        v-if="desktop"
+        flat
+        dense
+        class="sound"
+        :icon="muted ? 'mdi-volume-off' : 'mdi-volume-high'"
+        :aria-label="t(muted ? 'player.unmute' : 'player.mute')"
+        :aria-pressed="muted"
+        @click="configure('muted')"
+      />
+      <q-btn
+        flat
+        dense
+        icon="mdi-tune"
+        :aria-label="t('playPage.mediaOptions')"
+        @click="openOptions"
+      />
+      <q-btn flat dense icon="mdi-close" :aria-label="t('common.close')" @click="close()" />
+    </div>
+  </Teleport>
+  <div v-if="optionsOpen" class="mixer-layer" @pointerdown.self.prevent="optionsOpen = false">
+    <div class="pip-options game-control-bar">
+      <strong>{{ t('playPage.mediaOptions') }}</strong>
+      <q-btn
+        v-if="!desktop && !locked"
+        flat
+        no-caps
+        icon="mdi-cursor-move"
+        :label="t('playPage.movePip')"
+        @click="beginMove"
+      />
+      <q-toggle v-if="!movie" v-model="autoNext" :label="t('playPage.pipAuto')" />
+      <q-toggle v-if="!desktop && !browser" v-model="duck" :label="t('playPage.duckGame')" />
+      <div v-for="group in trackGroups" :key="group.key">
+        <strong>{{ t('playPage.nativePlayback.' + group.label) }}</strong>
+        <div class="row">
+          <q-btn
+            v-for="option in group.options"
+            :key="String(option.id)"
+            dense
+            flat
+            no-caps
+            :aria-pressed="group.selected === option.id"
+            :icon="group.selected === option.id ? 'mdi-check' : undefined"
+            :label="option.label"
+            @click="chooseTrack(group.key, option.id)"
+          />
+        </div>
+      </div>
+      <span v-if="trackError">{{ t('playPage.gameVideoError') }}</span>
+      <q-btn flat no-caps :label="t('common.close')" @click="optionsOpen = false" />
+    </div>
   </div>
-  <div
-    v-if="editing || (episode && controlsVisible)"
-    class="video-controls game-control-bar"
-    data-move="video"
-    :style="{
-      ...gamePosition(position),
-      opacity: editing ? 1 : opacity,
-      '--video-key': 42 * scale + 'px',
-    }"
-    role="group"
-    :aria-label="t('playPage.gameVideo')"
-  >
-    <q-btn
-      v-if="skip && !editing"
-      class="video-skip"
-      dense
-      no-caps
-      :label="skip[0]"
-      @click="skipToPosition(skip[1])"
-    />
-    <q-btn
-      flat
-      dense
-      :disable="busy || !navigation.hasPreviousEpisode.value"
-      icon="mdi-skip-previous"
-      :aria-label="t('player.previousEpisode')"
-      @click="changeEpisode('previous')"
-    />
-    <q-btn
-      flat
-      dense
-      :disable="waiting"
-      icon="mdi-rewind-10"
-      aria-label="−10 s"
-      @click="player.seek(-10, true)"
-    />
-    <q-btn
-      round
-      dense
-      unelevated
-      class="play-video"
-      :disable="waiting"
-      :loading="busy"
-      :icon="paused ? 'mdi-play' : 'mdi-pause'"
-      :aria-label="t(paused ? 'player.play' : 'player.pause')"
-      @click="player.setPaused(!paused)"
-    />
-    <q-btn
-      flat
-      dense
-      :disable="waiting"
-      icon="mdi-fast-forward-10"
-      aria-label="+10 s"
-      @click="player.seek(10, true)"
-    />
-    <q-btn
-      flat
-      dense
-      :disable="busy || !navigation.hasNextEpisode.value"
-      icon="mdi-skip-next"
-      :aria-label="t('player.nextEpisode')"
-      @click="changeEpisode('next')"
-    />
-    <q-btn
-      flat
-      dense
-      class="sound"
-      :icon="muted ? 'mdi-volume-off' : 'mdi-volume-high'"
-      :aria-label="t(muted ? 'player.unmute' : 'player.mute')"
-      :aria-pressed="muted"
-      @click="configure('muted')"
-    />
-    <q-btn
-      flat
-      dense
-      :icon="large ? 'mdi-arrow-collapse' : 'mdi-arrow-expand'"
-      :aria-label="t('playPage.pipSize')"
-      :aria-pressed="large"
-      @click="configure('large')"
-    />
-    <q-btn flat dense icon="mdi-close" :aria-label="t('common.close')" @click="close()" />
+  <button v-if="moving" class="pip-message game-control-bar" @click="moving = false">
+    {{ t('playPage.moveHelp') }}
+  </button>
+  <button v-if="countdown" class="pip-message game-control-bar" @click="cancelNext">
+    {{ t('player.nextEpisode') }} · {{ countdown }} s · {{ t('playPage.cancel') }}
+  </button>
+  <div v-if="mixer && !editing" class="mixer-layer" @pointerdown.self.prevent="mixer = false">
+    <div class="audio-mixer game-control-bar" role="group" :aria-label="t('playPage.audioMixer')">
+      <div v-if="systemVolume" class="mix-row">
+        <q-btn
+          flat
+          round
+          dense
+          :disable="systemVolume.fixed"
+          :icon="systemVolume.step ? 'mdi-volume-high' : 'mdi-volume-off'"
+          :aria-label="t(systemVolume.step ? 'player.mute' : 'player.unmute')"
+          @click="setSystemVolume(systemVolume.step ? 0 : previousStep)"
+        />
+        <label>
+          {{ t('playPage.mediaVolume') }}
+          <input
+            type="range"
+            min="0"
+            :max="systemVolume.max"
+            :disabled="systemVolume.fixed"
+            :value="systemVolume.step"
+            @input="setSystemVolume($event.target.valueAsNumber)"
+          />
+        </label>
+        <output>{{ Math.round((100 * systemVolume.step) / systemVolume.max) }}%</output>
+      </div>
+      <div v-if="music" class="mix-row">
+        <q-icon name="mdi-music-note" size="24px" class="q-mx-xs" />
+        <label
+          >{{ t('music') }}
+          <input
+            type="range"
+            min="0"
+            max="100"
+            :value="Math.round(music.volume * 100)"
+            @input="music.setVolume($event.target.valueAsNumber / 100)"
+          />
+        </label>
+        <output>{{ Math.round(music.volume * 100) }}%</output>
+      </div>
+      <div v-for="channel in activeChannels" :key="channel" class="mix-row">
+        <q-btn
+          flat
+          round
+          dense
+          :icon="
+            levels[channel] === 0
+              ? 'mdi-volume-off'
+              : channel === 'pipGameVolume'
+                ? 'mdi-gamepad-variant'
+                : 'mdi-television-play'
+          "
+          :aria-label="
+            t('playPage.' + (channel === 'pipVideoVolume' ? 'pipVideoVolume' : 'pipGameVolume')) +
+            ' · ' +
+            t(levels[channel] ? 'player.mute' : 'player.unmute')
+          "
+          :aria-pressed="levels[channel] === 0"
+          @click="toggleChannel(channel)"
+        />
+        <label
+          >{{
+            t('playPage.' + (channel === 'pipVideoVolume' ? 'pipVideoVolume' : 'pipGameVolume'))
+          }}
+          <input
+            type="range"
+            min="0"
+            max="100"
+            step="1"
+            :value="levels[channel]"
+            @input="adjust(channel, $event.target.valueAsNumber)"
+          />
+        </label>
+        <output>{{ levels[channel] }}%</output>
+      </div>
+      <q-btn
+        flat
+        round
+        dense
+        icon="mdi-check"
+        :aria-label="t('common.close')"
+        @click="mixer = false"
+      />
+    </div>
   </div>
 </template>
 <script setup>
-import { ref, computed, watch, onBeforeUnmount } from 'vue'
-import { getContinueWatching, saveViewingHistory } from 'src/services/mediaComponentsService'
+import { usePosterSource } from 'src/composables/usePosterSource'
+import { posterUrl } from 'src/utils/posters'
+import GameMediaPicker from './GameMediaPicker.vue'
+import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
+import { getMediaItem } from 'src/composables/useUnifiedMedia'
+import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
+import {
+  getContinueWatching,
+  getShowResume,
+  saveViewingHistory,
+} from 'src/services/mediaComponentsService'
 import {
   startPlayback,
   stopStreaming,
   getDirectFileUrl,
   getPlaylistUrl,
 } from 'src/composables/usePlay'
+import { useBrowserGameVideo } from 'src/composables/useBrowserGameVideo'
 import { useNativePlayback } from 'src/composables/useNativePlayback'
 import { transcodeResolution, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/usePlayerControls'
 
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { gameDrag, gamePosition } from 'src/composables/useGameLayout'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
+import { androidMediaVolume } from 'src/services/nativePlayerCapacitor'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 
-const emit = defineEmits(['frame'])
+import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
+
+const emit = defineEmits(['companion', 'frame', 'game-volume', 'toggle-toolbar', 'show-toolbar'])
 const props = defineProps({
+  desktop: Boolean,
+  browser: Boolean,
   frame: Object,
   editing: Boolean,
-  position: Object,
+  dock: Object,
+  avoidToolbar: Boolean,
+  locked: Boolean,
   opacity: { type: Number, default: 1 },
   scale: { type: Number, default: 1 },
 })
-const controlsVisible = ref(true)
+const music = shallowRef(null)
+const track = computed(() => music.value?.currentTrack)
+const album = shallowRef(null)
+watch(track, async (song, _, onCleanup) => {
+  album.value = null
+  const guid = song?.albumGuid || song?.parent_guid
+  if (!guid || song.albumTitle || song.album_title) return
+  let active = true
+  onCleanup(() => {
+    active = false
+  })
+  const info = await getMediaItem(guid, {
+    load_files: false,
+    load_releases: false,
+    load_external_ids: false,
+  }).catch(() => null)
+  if (active && info?.media_type === 'ALBUMS') album.value = info
+})
+const movie = ref(false)
 const muted = ref(false)
+const mixer = ref(false)
+const media = props.desktop || props.browser ? null : androidMediaVolume()
+const systemVolume = ref(null)
+let previousStep = 1
+let revision = 0
+function applyVolume(state) {
+  if (!state?.max) return
+  systemVolume.value = state
+  if (state.step > 0) previousStep = state.step
+}
+async function setSystemVolume(step) {
+  const version = ++revision
+  try {
+    const state = await (step == null ? media.read() : media.set(step))
+    if (version === revision) applyVolume(state)
+  } catch {
+    // Older Android builds retain the local mixer.
+  }
+}
+if (media) {
+  const subscription = Promise.resolve(media.listen(applyVolume)).catch(() => null)
+  setSystemVolume()
+  watch(mixer, (open) => {
+    if (open) setSystemVolume()
+  })
+  onBeforeUnmount(() => subscription.then((listener) => listener?.remove()))
+}
+const channels = ['gameVolume', 'pipGameVolume', 'pipVideoVolume']
+const activeChannels = computed(() =>
+  episode.value
+    ? ['pipGameVolume', 'pipVideoVolume']
+    : music.value
+      ? ['pipGameVolume']
+      : systemVolume.value
+        ? []
+        : ['gameVolume'],
+)
+const volumeIcon = computed(() => {
+  const master = systemVolume.value
+  const gain = activeChannels.value.length
+    ? Math.max(...activeChannels.value.map((key) => levels.value[key]))
+    : 100
+  const loudest = master ? (gain * master.step) / master.max : gain
+  return !loudest
+    ? 'mdi-volume-off'
+    : loudest <= 33
+      ? 'mdi-volume-low'
+      : loudest <= 66
+        ? 'mdi-volume-medium'
+        : 'mdi-volume-high'
+})
+const stored = readPreferences()
+const autoNext = ref(stored.pipAutoNext !== false)
+const duck = ref(Boolean(stored.duckGame))
+const moving = ref(false)
+const optionsOpen = ref(false)
+const tracks = shallowRef(null)
+const trackError = ref(false)
+watch([autoNext, duck], () =>
+  writePreferences({ ...readPreferences(), pipAutoNext: autoNext.value, duckGame: duck.value }),
+)
+const trackGroups = computed(() => {
+  const data = tracks.value
+  if (!data) return []
+  return [
+    { key: 'audio', label: 'audioTrack', selected: data.selectedAudio, options: data.audio || [] },
+    {
+      key: 'subtitles',
+      label: 'subtitleTrack',
+      selected: data.selectedSubtitle ?? null,
+      options: [
+        { id: null, label: t('playPage.nativePlayback.subtitlesOff') },
+        ...(data.subtitles || []),
+      ],
+    },
+  ]
+})
+async function openOptions() {
+  optionsOpen.value = true
+  trackError.value = false
+  tracks.value = null
+  const id = episode.value
+  if (props.browser) return
+  const result = await player.fetchTracks()
+  if (id === episode.value) tracks.value = result
+}
+async function chooseTrack(kind, id) {
+  const start = generation
+  try {
+    if (kind === 'audio') await player.selectAudioTrack(id)
+    else await player.selectSubtitleTrack(id)
+    const updated = await player.fetchTracks()
+    if (start !== generation) return
+    tracks.value = updated
+    trackError.value = false
+    emit('companion')
+  } catch {
+    trackError.value = true
+  }
+}
+function beginMove() {
+  moving.value = true
+  optionsOpen.value = false
+}
+function moveFrame(action) {
+  if (props.locked || ['activate', 'back', 'guide'].includes(action)) {
+    moving.value = false
+    return
+  }
+  const { x = 1, y = 0, size = 100 } = props.frame || {}
+  const clamp = (n) => Math.min(1, Math.max(0, n))
+  emit('frame', {
+    x: clamp(x + (action === 'left' ? -0.05 : action === 'right' ? 0.05 : 0)),
+    y: clamp(y + (action === 'up' ? -0.05 : action === 'down' ? 0.05 : 0)),
+    size: Math.max(
+      50,
+      Math.min(200, size + (action === 'rewind' ? -10 : action === 'forward' ? 10 : 0)),
+    ),
+  })
+}
+
+const levels = ref(
+  Object.fromEntries(
+    channels.map((key) => [
+      key,
+      Number.isFinite(stored[key]) ? Math.min(100, Math.max(0, stored[key])) : 100,
+    ]),
+  ),
+)
+const audible = {}
+function toggleChannel(key) {
+  adjust(key, levels.value[key] ? 0 : audible[key] || 100)
+}
+function adjust(key, level) {
+  if (levels.value[key]) audible[key] = levels.value[key]
+  levels.value[key] = level
+  if (key !== 'pipVideoVolume')
+    emit('game-volume', (level / 100) * (key === 'pipGameVolume' && ducking.value ? 0.35 : 1))
+  else if (props.desktop) {
+    Promise.resolve(player.setTrackProperty('volume', level)).catch(() => {
+      trackError.value = true
+    })
+  } else if (props.browser) player.setVolume(level / 100)
+  else
+    getNativePlayer()
+      ?.playbackExtras({ itemGuid: episode.value, videoVolume: level / 100 })
+      .catch(() => {})
+  if (!volumeGesture.value) writePreferences({ ...readPreferences(), [key]: level })
+}
+emit('game-volume', media ? 1 : levels.value.gameVolume / 100)
+watch(
+  () => props.editing,
+  () => {
+    mixer.value = false
+  },
+)
 const frameSize = computed(() => props.frame?.size ?? 100)
 const large = computed(() => frameSize.value > 100)
 const { t } = useI18n()
@@ -157,34 +535,147 @@ const failed = ref(false)
 const items = ref([])
 let generation = 0
 let current = null
+let startingDesktop = false
 const episode = ref(null)
-const navigation = useEpisodeNavigation({ uuid: episode, contentType: ref('episode') })
-const player = useNativePlayback({
-  onBack: close,
-  onProgress: report,
-  onSeek: restart,
+const videoCover = ref(null)
+const seriesGuid = ref(null)
+watch(episode, async (guid, _, onCleanup) => {
+  videoCover.value = null
+  seriesGuid.value = null
+  if (!guid || !current) return
+  const item = current.item
+  const media = item.media_item
+  const fallback = () => getMediaImageUrl(media, { preferBackdrop: false, fallback: null })
+  if (item.movie_guid) {
+    videoCover.value = posterUrl({ guid, media_type: 'MOVIES' }, fallback)
+    return
+  }
+  let show = item.show_guid || media?.show_guid
+  if (!show && media?.parent_guid) {
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    const parent = await getMediaItem(media.parent_guid, {
+      load_files: false,
+      load_releases: false,
+      load_external_ids: false,
+    }).catch(() => null)
+    if (!active) return
+    show = parent?.media_type === 'SHOWS' ? parent.guid : parent?.parent_guid
+  }
+  seriesGuid.value = show
+  videoCover.value = posterUrl({ guid: show, media_type: 'SHOWS' }, fallback)
 })
+const cover = usePosterSource(() =>
+  music.value
+    ? track.value?.albumArt ||
+      getMediaImageUrl(album.value, { preferBackdrop: false, fallback: null })
+    : videoCover.value,
+)
+
+const nowPlaying = computed(() => {
+  if (music.value) {
+    if (music.value.error) return { title: t('playPage.gameVideoError') }
+    const song = track.value
+    const artist = song?.artist || song?.description || album.value?.description
+    return {
+      title: [artist, song?.title].filter(Boolean).join(' – ') || t('music'),
+      detail: song?.albumTitle || song?.album_title || album.value?.title,
+    }
+  }
+  if (!episode.value || !current) return {}
+  const item = current.item
+  const media = item.media_item
+  if (item.movie_guid) return { title: media?.title }
+  const season = item.season_number ?? media?.season_number
+  const number = item.episode_number ?? media?.episode_number ?? media?.sequence_number
+  const label = [season != null && 'S' + season, number != null && 'E' + number]
+    .filter(Boolean)
+    .join(' ')
+  return {
+    title: item.show_title || media?.title,
+    detail: [label, item.show_title && media?.title].filter(Boolean).join(' · '),
+  }
+})
+const navigation = useEpisodeNavigation({ uuid: episode, contentType: ref('episode') })
+const webHost = ref(null)
+const player = props.browser
+  ? useBrowserGameVideo(webHost, { onSeek: restart, onProgress: report })
+  : useNativePlayback({
+      gameOverlay: true,
+      onBack: close,
+      onProgress: report,
+      onSeek: restart,
+    })
 
 const target = ref(null)
 const location = ref(null)
 const framePoint = computed(() => location.value ?? { x: props.frame?.x, y: props.frame?.y })
 let drag = null
+let tapTimer
+const volumeGesture = ref(false)
+function cancelTap() {
+  clearTimeout(tapTimer)
+  tapTimer = null
+}
 
+watch(
+  () => props.locked,
+  (locked) => {
+    cancelTap()
+    if (!locked) return
+    moving.value = false
+    if (drag) drag.point = null
+    location.value = null
+  },
+)
 function grab(e) {
   if (drag) return
   e.currentTarget.setPointerCapture(e.pointerId)
-  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, point: gameDrag(e.currentTarget, e) }
+  const box = e.currentTarget.getBoundingClientRect()
+  drag = {
+    edge: !props.desktop && e.clientX >= box.left + box.width * 0.75,
+    volume: levels.value.pipVideoVolume,
+    height: Math.max(100, box.height),
+    id: e.pointerId,
+    x: e.clientX,
+    y: e.clientY,
+    point: props.locked ? null : gameDrag(e.currentTarget, e),
+  }
 }
 function move(e) {
   if (drag?.id !== e.pointerId) return
   if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return
+  if (!drag.moved) {
+    cancelTap()
+    volumeGesture.value = drag.edge && Math.abs(e.clientY - drag.y) > Math.abs(e.clientX - drag.x)
+  }
   drag.moved = true
-  location.value = drag.point(e)
+  if (volumeGesture.value) {
+    const level = Math.round(drag.volume + (100 * (drag.y - e.clientY)) / drag.height)
+    adjust('pipVideoVolume', Math.min(100, Math.max(0, level)))
+    return
+  }
+  if (drag.point && !props.locked) location.value = drag.point(e)
 }
 function release(e) {
   if (drag?.id !== e.pointerId) return
-  if (drag.moved && e.type === 'pointerup') emit('frame', { ...props.frame, ...location.value })
-  if (!drag.moved && e.type === 'pointerup') controlsVisible.value = !controlsVisible.value
+  if (!props.locked && location.value && e.type === 'pointerup')
+    emit('frame', { ...props.frame, ...location.value })
+  if (!drag.moved && e.type === 'pointerup') {
+    if (tapTimer) {
+      cancelTap()
+      if (!waiting.value) player.setPaused(!paused.value)
+    } else
+      tapTimer = setTimeout(() => {
+        tapTimer = null
+        emit('toggle-toolbar')
+      }, 260)
+  }
+  if (volumeGesture.value)
+    writePreferences({ ...readPreferences(), pipVideoVolume: levels.value.pipVideoVolume })
+  volumeGesture.value = false
   location.value = null
   drag = null
 }
@@ -192,9 +683,22 @@ function release(e) {
 // Keep the decoder aligned with the transparent touch target. Only the
 // WebRTC fallback paints the game inside the WebView and needs a cutout.
 function placeVideo() {
+  if (props.desktop) return
   const el = target.value
   if (!el || !episode.value) return
-  const box = el.getBoundingClientRect()
+  el.style.translate = ''
+  let box = el.getBoundingClientRect()
+  const bar = props.dock?.parentElement
+  if (props.avoidToolbar && !props.editing && !location.value && bar && el.parentElement) {
+    const tools = bar.getBoundingClientRect()
+    const host = el.parentElement.getBoundingClientRect()
+    if (box.left < tools.right && box.right > tools.left && box.top < tools.bottom + 8) {
+      const shift = Math.min(host.bottom - box.bottom, tools.bottom + 8 - box.top)
+      el.style.translate = '0 ' + Math.max(0, shift) + 'px'
+      box = el.getBoundingClientRect()
+    }
+  }
+  if (props.browser) return
   if (!box.width || !box.height) return
   const bounds = {
     x: box.left / innerWidth,
@@ -217,14 +721,19 @@ function placeVideo() {
     [x + ' ' + y, r + ' ' + y, r + ' ' + b, x + ' ' + b, x + ' ' + y].join(',') +
     ')'
 }
-watch([framePoint, episode, frameSize], placeVideo, { flush: 'post' })
 watch(
-  target,
-  (el, _, cleanup) => {
+  [framePoint, episode, frameSize, () => props.avoidToolbar, () => props.editing, () => props.dock],
+  placeVideo,
+  { flush: 'post' },
+)
+watch(
+  [target, () => props.dock],
+  ([el, dock], _, cleanup) => {
     if (!el) return
     const video = el.parentElement?.querySelector('.stream-video')
     const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placeVideo)
     observer?.observe(el.parentElement)
+    if (dock?.parentElement) observer?.observe(dock.parentElement)
     cleanup(() => {
       observer?.disconnect()
       if (video) video.style.clipPath = ''
@@ -245,22 +754,23 @@ async function configure(key) {
   const next = !setting.value
   const itemGuid = episode.value
   try {
-    await getNativePlayer().playbackExtras({ itemGuid, [key]: next })
+    await player.setTrackProperty('mute', next)
     if (episode.value === itemGuid) setting.value = next
   } catch {
     // The native surface may have closed while dispatching the control.
   }
 }
 
-function changeEpisode(action) {
-  if (!current || busy.value || !['next', 'previous'].includes(action)) return
+function changeEpisode(action, completed = false) {
+  if (movie.value || !current || busy.value || !['next', 'previous'].includes(action)) return
   const target =
     action === 'next' ? navigation.nextEpisodeData.value : navigation.previousEpisodeData.value
   if (!target?.guid) return
-  report(player.state.value.position, duration.value)
+  report(completed ? duration.value : player.state.value.position, duration.value)
   return play({
     episode_guid: target.guid,
     show_title: current.item.show_title,
+    show_guid: seriesGuid.value,
     media_item: target,
     duration_seconds: target.duration,
     progress_seconds: 0,
@@ -269,9 +779,50 @@ function changeEpisode(action) {
 
 async function updateNavigation(guid) {
   episode.value = guid
+  emit('show-toolbar')
   navigation.resetEpisodeNavigation()
-  await navigation.checkEpisodeNavigation()
+  if (!movie.value) await navigation.checkEpisodeNavigation()
 }
+watch([duck, episode], ([enabled, itemGuid]) => {
+  if (!props.desktop && !props.browser && itemGuid)
+    getNativePlayer()
+      ?.playbackExtras?.({ itemGuid, duckGame: enabled })
+      .catch(() => {})
+})
+const ducking = computed(() => !!(duck.value && episode.value && player.state.value.dialogue))
+watch(ducking, (lowered) => {
+  if (!props.desktop && episode.value)
+    emit('game-volume', (levels.value.pipGameVolume / 100) * (lowered ? 0.35 : 1))
+})
+const position = computed(
+  () => (music.value ? music.value.currentTime : player.state.value.position) || 0,
+)
+const total = computed(() => (music.value ? music.value.duration : duration.value))
+function seekTo(seconds) {
+  if (music.value) music.value.seek(seconds)
+  else if (!waiting.value) player.seek(seconds)
+}
+const cancelled = ref(false)
+const countdown = computed(() => {
+  if (
+    !autoNext.value ||
+    cancelled.value ||
+    movie.value ||
+    !episode.value ||
+    !navigation.nextEpisodeData.value ||
+    waiting.value
+  )
+    return 0
+  const left = Math.ceil(total.value - position.value)
+  return left > 0 && left <= 10 ? left : 0
+})
+function cancelNext() {
+  cancelled.value = true
+}
+watch(episode, () => {
+  cancelled.value = false
+  optionsOpen.value = moving.value = false
+})
 const markers = ref(null)
 const prefs = ref({})
 const duration = computed(() => player.state.value.duration || 0)
@@ -298,6 +849,15 @@ const skip = computed(() => {
 })
 
 function finish() {
+  if (busy.value) return
+  if (
+    autoNext.value &&
+    !cancelled.value &&
+    !movie.value &&
+    navigation.nextEpisodeData.value?.guid
+  ) {
+    return changeEpisode('next', true)
+  }
   close(duration.value)
 }
 
@@ -309,7 +869,7 @@ function restart(seconds, paused) {
 function report(position, duration) {
   if (!current || !player.state.value.loaded || !position || !duration) return
   saveViewingHistory({
-    content_type: 'episode',
+    content_type: current.item.movie_guid ? 'movie' : 'episode',
     content_guid: current.guid,
     progress_seconds: Math.floor(position),
     duration_seconds: Math.floor(duration),
@@ -324,17 +884,31 @@ function endSession(stream) {
 }
 
 function close(endPosition) {
+  cancelTap()
+  volumeGesture.value = false
   generation++
   visible.value = busy.value = false
-  if (!current) return
+  const pending = startingDesktop
+  startingDesktop = false
+  if (music.value) {
+    music.value.close()
+    music.value = null
+    emit('game-volume', media ? 1 : levels.value.gameVolume / 100)
+  }
+  if (!current) {
+    if (pending) player.stop()
+    return
+  }
   const { position, duration } = player.state.value
   report(typeof endPosition === 'number' ? endPosition : position, duration)
   const { stream } = current
   current = null
   episode.value = null
+  movie.value = false
   location.value = null
   muted.value = false
-  controlsVisible.value = true
+  mixer.value = false
+  emit('game-volume', media ? 1 : levels.value.gameVolume / 100)
   markers.value = null
   player.stop()
   endSession(stream)
@@ -347,38 +921,117 @@ function fail() {
 
 async function toggle() {
   if (current) {
-    controlsVisible.value = !controlsVisible.value
+    emit('toggle-toolbar')
     return
   }
-  if (visible.value) return close()
+  return openPicker()
+}
+
+function dismiss() {
+  if (busy.value && current) return
+  generation++
+  visible.value = busy.value = false
+}
+
+// Legacy history also puts shows, games and songs in movie_guid.
+// Only a playable episode can supply the seek position for a series.
+async function resumeItem(item) {
+  if (item.episode_guid || item.song_guid) return item
+  const type = (item.media_item?.media_type || item.content_type || '').toUpperCase()
+  const guid = item.media_item?.guid || item.movie_guid
+  if (!guid) return null
+  if (type === 'SONGS') return { ...item, song_guid: guid, movie_guid: null }
+  if (type === 'SHOWS' || type === 'SHOW') {
+    const resume = await getShowResume(guid).catch(() => null)
+    if (!resume?.episode?.guid) return null
+    return {
+      episode_guid: resume.episode.guid,
+      media_item: resume.episode,
+      show_title: item.media_item?.title,
+      show_guid: guid,
+      season_number: resume.season_number,
+      episode_number: resume.episode_number,
+      progress_seconds: resume.progress_seconds ?? 0,
+    }
+  }
+  return item.movie_guid && ['', 'MOVIE', 'MOVIES'].includes(type) ? item : null
+}
+
+async function openPicker() {
+  if (visible.value) return dismiss()
+  if (busy.value) return
   const id = ++generation
   visible.value = busy.value = true
   failed.value = false
   try {
-    const data = await getContinueWatching({ content_type: 'episode' })
-    if (generation === id) items.value = (data.items || data).filter((item) => item.episode_guid)
+    const data = await getContinueWatching({ limit: 50 })
+    if (generation !== id) return
+    const playable = await Promise.all((data.items || data).map(resumeItem))
+    if (generation === id) items.value = playable.filter(Boolean)
   } catch {
-    if (generation === id) fail()
+    if (generation === id) failed.value = true
   } finally {
     if (generation === id) busy.value = false
   }
+}
+
+async function chooseMedia(item, queue) {
+  if (busy.value) return
+  if (music.value) close()
+  if (item.song_guid) {
+    close()
+    const audio = useAudioPlayerStore()
+    music.value = audio
+    emit('show-toolbar')
+    emit('game-volume', levels.value.pipGameVolume / 100)
+    const track = { ...item.media_item, guid: item.song_guid }
+    await audio.play(
+      track,
+      queue?.filter((song) => song?.guid),
+    )
+    return
+  }
+  if (current) report(player.state.value.position, duration.value)
+  return play(item)
 }
 
 async function play(item, paused = false) {
   if (busy.value) return
   busy.value = true
   const id = ++generation
-  const guid = item.episode_guid
+  const guid = item.episode_guid || item.movie_guid
+  tracks.value = null
+  movie.value = Boolean(item.movie_guid)
   try {
     if (current) {
-      if (guid !== current.guid) await player.setPaused(true)
+      if (guid !== current.guid && !player.state.value.ended) await player.setPaused(true)
       await endSession(current.stream)
       markers.value = null
     } else {
-      await player.subscribe()
+      await player.subscribe?.()
       prefs.value = await auth.fetchPlaybackPreferences().catch(() => ({}))
     }
     if (id !== generation) return
+    if (props.desktop) {
+      // The desktop shell negotiates playback, using the active profile and DNS pin.
+      // Stop first so the previous monitor cannot end the new episode.
+      if (current) await player.stop()
+      if (id !== generation) return
+      startingDesktop = true
+      const summary = await player.start(guid, item.progress_seconds ?? 0)
+      if (id !== generation) return
+      current = { guid, item }
+      if (player.state.value.active === false) return fail()
+      emit('game-volume', levels.value.pipGameVolume / 100)
+      await player.setTrackProperty('volume', levels.value.pipVideoVolume)
+      if (paused) await player.setPaused(true)
+      await player.setTrackProperty('mute', muted.value)
+      if (id !== generation) return
+      visible.value = busy.value = false
+      markers.value = summary?.markers ?? null
+      void updateNavigation(guid)
+      return
+    }
     const stream = await startPlayback(guid, {
       start_position: item.progress_seconds,
       ...DEFAULT_TRANSCODE_OPTIONS,
@@ -393,8 +1046,11 @@ async function play(item, paused = false) {
       return fail()
     }
     current = { guid, stream, item }
+    emit('game-volume', levels.value.pipGameVolume / 100)
     await player.open({
+      ...(props.browser ? { token: stream.token, sessionId: stream.session_id } : {}),
       gameOverlay: true,
+      videoVolume: levels.value.pipVideoVolume / 100,
       startPaused: paused,
       itemGuid: guid,
       title: item.show_title || item.media_item?.title,
@@ -414,16 +1070,161 @@ async function play(item, paused = false) {
     }
   } catch {
     if (generation === id) fail()
+  } finally {
+    if (id === generation) startingDesktop = false
   }
 }
 
 watch(player.state, (state) => {
   if (!current) return
-  if (state.error) fail()
+  if (props.desktop && busy.value) return
+  if (state.error || (props.desktop && state.active === false)) fail()
   else if (state.ended) finish()
 })
 onBeforeUnmount(close)
-defineExpose({ toggle, close, visible })
+// Shared by the game window shortcuts and the normal controller controls.
+function action(name) {
+  if (name === 'picker') return openPicker()
+  if (music.value && ['pause', 'previous', 'next'].includes(name)) {
+    return name === 'pause' ? music.value.togglePlay() : music.value[name]()
+  }
+  if (name === 'close') return close()
+  if (!current || waiting.value) return
+  switch (name) {
+    case 'pause':
+      return player.setPaused(!paused.value)
+    case 'rewind':
+      return player.seek(-10, true)
+    case 'forward':
+      return player.seek(10, true)
+    case 'previous':
+    case 'next':
+      return changeEpisode(name)
+    case 'mute':
+      return configure('muted')
+    case 'size':
+      return configure('large')
+    case 'skip':
+      if (skip.value) return skipToPosition(skip.value[1])
+  }
+}
+function language(code) {
+  if (!code || code.length > 35) return
+  try {
+    return new Intl.Locale(code.replaceAll('_', '-')).language
+  } catch {
+    return undefined
+  }
+}
+function trackContext(data) {
+  if (!data) return {}
+  return {
+    audio_language: language(data.audio?.find((row) => row.id === data.selectedAudio)?.language),
+    subtitle_language: language(
+      data.subtitles?.find((row) => row.id === data.selectedSubtitle)?.language,
+    ),
+    subtitles_off: data.selectedSubtitle === null,
+  }
+}
+watch([episode, waiting], async ([guid, loading]) => {
+  if (!guid || loading || props.browser || current?.guid !== guid) return
+  const id = generation
+  const data = await player.fetchTracks()
+  if (!data || id !== generation) return
+  tracks.value = data
+  const desired = current.item.handoff
+  if (!desired) return
+  delete current.item.handoff
+  for (const kind of ['audio', 'subtitles']) {
+    if (id !== generation) return
+    const off = kind === 'subtitles' && desired.subtitles_off
+    const code = language(kind === 'audio' ? desired.audio_language : desired.subtitle_language)
+    const choice = code && data[kind]?.find((row) => language(row.language) === code)
+    const selected = kind === 'audio' ? data.selectedAudio : data.selectedSubtitle
+    if (off && selected != null) await chooseTrack(kind, null)
+    else if (!off && choice && selected !== choice.id) await chooseTrack(kind, choice.id)
+  }
+})
+function snapshot() {
+  const guid = track.value?.guid || episode.value
+  if (busy.value) return undefined
+  if (!guid) return null
+  return {
+    guid,
+    kind: music.value ? 'song' : movie.value ? 'movie' : 'episode',
+    game_volume: levels.value.pipGameVolume,
+    ...(music.value
+      ? {}
+      : {
+          video_volume: muted.value ? 0 : levels.value.pipVideoVolume,
+          ...trackContext(tracks.value),
+        }),
+    paused: music.value ? !music.value.isPlaying : !!paused.value,
+    position:
+      music.value || player.state.value.loaded
+        ? position.value
+        : current?.item.progress_seconds || 0,
+    show: current?.item.show_title,
+    season: current?.item.season_number ?? current?.item.media_item?.season_number,
+    episode: current?.item.episode_number ?? current?.item.media_item?.sequence_number,
+  }
+}
+async function restore(media) {
+  const id = generation
+  const item = await getMediaItem(media.guid).catch(() => null)
+  if (!item || generation !== id || current || music.value || busy.value) return
+  // Restore the session mix without changing Android's system volume or local defaults.
+  for (const [channel, value] of [
+    ['pipGameVolume', media.game_volume],
+    ['pipVideoVolume', media.video_volume],
+  ]) {
+    if (Number.isInteger(value) && value >= 0 && value <= 100) levels.value[channel] = value
+  }
+  if (media.kind === 'song') {
+    await chooseMedia({ song_guid: media.guid, media_item: item }, [item])
+    if (track.value?.guid !== media.guid) return
+    music.value.seek(media.position)
+    if (media.paused && music.value.isPlaying) music.value.togglePlay()
+  } else {
+    await play(
+      {
+        [media.kind === 'movie' ? 'movie_guid' : 'episode_guid']: media.guid,
+        media_item: item,
+        show_title: media.show,
+        season_number: media.season,
+        episode_number: media.episode,
+        progress_seconds: Math.floor(media.position),
+        handoff: media,
+      },
+      media.paused,
+    )
+  }
+}
+watch([episode, track, paused, () => music.value?.isPlaying], () => emit('companion'), {
+  flush: 'post',
+})
+const picker = ref(null)
+function navigate(action) {
+  picker.value?.navigate(action)
+}
+defineExpose({
+  optionsOpen,
+  moving,
+  moveFrame,
+  snapshot,
+  restore,
+  countdown,
+  cancelNext,
+  navigate,
+  toggle,
+  openPicker,
+  dismiss,
+  close,
+  visible,
+  action,
+  mixer,
+  volumeIcon,
+})
 </script>
 <style scoped>
 .pip-target {
@@ -436,6 +1237,34 @@ defineExpose({ toggle, close, visible })
   touch-action: none;
   user-select: none;
 }
+.swipe-level {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: fit-content;
+  height: fit-content;
+  background: var(--game-panel);
+  border-radius: 20px;
+  color: white;
+  padding: 6px 12px;
+  z-index: 1;
+}
+.browser-pip {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: black;
+  border-radius: 8px;
+  overflow: hidden;
+}
+.pip-target.desktop {
+  top: 5%;
+  right: 1.5%;
+  width: min(calc(25cqw * var(--pip-size)), 90cqw, 140cqh);
+  border: 1px dashed #ffffff70;
+  border-radius: 12px;
+  cursor: grab;
+}
 .pip-target.preview {
   display: grid;
   place-items: center;
@@ -443,11 +1272,8 @@ defineExpose({ toggle, close, visible })
   background: var(--game-glass);
 }
 .video-controls {
-  position: absolute;
-  z-index: 8;
-  bottom: max(64px, 16%);
-  left: 50%;
-  transform: translateX(-50%);
+  flex: none;
+  justify-content: center;
   display: flex;
   align-items: center;
   touch-action: none;
@@ -464,25 +1290,160 @@ defineExpose({ toggle, close, visible })
   border-left: 1px solid #ffffff45;
 }
 .video-controls .video-skip {
-  position: absolute;
-  bottom: calc(100% + 6px);
-  right: 0;
-  background: var(--game-panel);
+  background: #1468bf;
   border-radius: 20px;
-  padding-inline: 14px;
+  padding-inline: 10px;
 }
-.video-picker {
+.video-skip .q-icon {
+  display: none;
+}
+.mixer-layer {
   position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  z-index: 26;
+}
+.audio-mixer {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-rows: repeat(3, auto);
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 14px;
+  width: min(390px, 94%);
+  background: var(--game-panel);
+  font-size: 14px;
+}
+.audio-mixer > .q-btn {
+  grid-column: 2;
+  grid-row: 1/-1;
+  background: var(--game-active);
+}
+.mix-row,
+.mix-row label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.mix-row label,
+.mix-row input {
+  flex: 1;
+  min-width: 0;
+}
+.mix-row input {
+  height: 40px;
+  accent-color: #6db9ff;
+  touch-action: none;
+}
+.mix-row output {
+  width: 4ch;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.mix-row [aria-pressed='true'] {
+  color: #ffaba8;
+}
+.pip-message {
+  position: absolute;
+  bottom: 14%;
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 24;
-  top: 54px;
-  right: max(16px, env(safe-area-inset-right));
-  width: min(340px, 85vw);
-  max-height: calc(100% - 72px);
+  padding: 8px 14px;
+}
+.pip-options {
+  display: grid;
+  gap: 6px;
+  max-height: 85%;
   overflow: auto;
-  background: #101a29f7;
-  color: white;
-  border-radius: 16px;
-  box-shadow: 0 6px 24px #0006;
-  touch-action: pan-y;
+  max-width: 90%;
+  padding: 14px;
+  background: var(--game-panel);
+}
+.pip-progress {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: min-content;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.pip-progress input {
+  flex: 1;
+  min-width: 56px;
+  width: clamp(85px, 11vw, 140px);
+  height: 34px;
+  margin: 0;
+  accent-color: #88d1ff;
+}
+.album-art {
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  object-fit: cover;
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+}
+.album-art.portrait {
+  width: 25px;
+  height: 36px;
+  border-radius: 4px;
+}
+.now-playing:has(.album-art:not([hidden])) {
+  padding-left: 50px;
+  min-height: 40px;
+}
+.now-playing:has(.portrait:not([hidden])) {
+  padding-left: 41px;
+}
+.now-playing {
+  flex: 0 1 auto;
+  min-width: 110px;
+  max-width: clamp(145px, 19vw, 210px);
+  align-content: center;
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  justify-items: start;
+  font-size: 13px;
+  line-height: 1.35;
+  padding: 0 4px;
+}
+@container (max-width: 1050px) {
+  .video-skip span {
+    display: none;
+  }
+  .video-skip .q-icon {
+    display: inline-flex;
+  }
+}
+@container (max-width: 850px) {
+  .pip-progress span:last-child {
+    display: none;
+  }
+  .pip-progress {
+    padding: 0 6px;
+  }
+}
+@container (max-width: 760px) {
+  .pip-progress span {
+    display: none;
+  }
+  .video-controls .q-btn {
+    min-width: 34px;
+  }
+}
+.now-playing > * {
+  max-width: 100%;
+}
+.now-playing span {
+  color: #c4d9ef;
+  font-size: 12px;
 }
 </style>
