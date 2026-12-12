@@ -107,7 +107,8 @@ async function initEpub() {
 
   try {
     const ePub = (await import('epubjs')).default
-    book = ePub(props.fileUrl)
+    // The tokenized file endpoint has no .epub extension for epub.js to detect.
+    book = ePub(props.fileUrl, { openAs: 'epub' })
     rendition = book.renderTo(epubContainer.value, {
       width: '100%',
       height: '100%',
