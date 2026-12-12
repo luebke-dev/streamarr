@@ -10,6 +10,18 @@ import com.getcapacitor.JSObject
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
+internal enum class RightStick(val x: Int, val y: Int) {
+    Z(MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ),
+    RX(MotionEvent.AXIS_RX, MotionEvent.AXIS_RY),
+    NONE(-1, -1);
+
+    companion object {
+        // Select a complete centered pair by capability, never by current deflection.
+        fun select(centered: (Int) -> Boolean): RightStick =
+            listOf(Z, RX).firstOrNull { centered(it.x) && centered(it.y) } ?: NONE
+    }
+}
+
 internal class PadState {
     private val keys = BooleanArray(16)
     private var hat = BooleanArray(4)
@@ -23,9 +35,9 @@ internal class PadState {
         return true
     }
 
-    fun motion(axis: (Int) -> Float) {
-        sticks = intArrayOf(MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ)
-            .map { axis(it).coerceIn(-1f, 1f) }.toFloatArray()
+    fun motion(right: RightStick = RightStick.Z, axis: (Int) -> Float) {
+        fun stick(id: Int) = if (id < 0) 0f else axis(id).coerceIn(-1f, 1f)
+        sticks = floatArrayOf(stick(MotionEvent.AXIS_X), stick(MotionEvent.AXIS_Y), stick(right.x), stick(right.y))
         val x = axis(MotionEvent.AXIS_HAT_X)
         val y = axis(MotionEvent.AXIS_HAT_Y)
         hat = booleanArrayOf(y < -.5f, y > .5f, x < -.5f, x > .5f)
@@ -64,6 +76,7 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     private val manager = activity.getSystemService(InputManager::class.java)
     private var device: InputDevice? = null
     private var state = PadState()
+    private var rightStick: RightStick? = null
 
     init { manager.registerInputDeviceListener(this, null) }
 
@@ -82,9 +95,14 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
         val pad = event.device ?: return false
         if (device != null && device?.id != pad.id) return false
         device = pad
-        state.motion { axis ->
+        fun range(axis: Int) = pad.getMotionRange(axis, event.source)
+            ?: pad.getMotionRange(axis, InputDevice.SOURCE_JOYSTICK)
+        val right = rightStick ?: RightStick.select { id ->
+            range(id)?.let { it.min < 0f && it.max > 0f } == true
+        }.also { rightStick = it }
+        state.motion(right) { axis ->
             val value = event.getAxisValue(axis)
-            val flat = pad.getMotionRange(axis, event.source)?.flat ?: 0f
+            val flat = range(axis)?.flat ?: 0f
             if (abs(value) <= flat) 0f else value
         }
         emit(state.snapshot(pad.name))
@@ -105,6 +123,7 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     fun reset() {
         rumble(0, 0)
         state = PadState()
+        rightStick = null
         if (device != null) emit(JSObject().put("disconnected", true))
         device = null
     }
@@ -115,6 +134,6 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     }
 
     override fun onInputDeviceRemoved(id: Int) { if (id == device?.id) reset() }
-    override fun onInputDeviceChanged(id: Int) = Unit
+    override fun onInputDeviceChanged(id: Int) { if (id == device?.id) rightStick = null }
     override fun onInputDeviceAdded(id: Int) = Unit
 }
