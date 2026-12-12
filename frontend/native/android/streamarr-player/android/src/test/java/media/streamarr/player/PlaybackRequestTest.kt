@@ -15,6 +15,20 @@ import org.junit.Test
  * parser by installing an APK and watching a screen.
  */
 class PlaybackRequestTest {
+    @Test
+    fun `resume seeks only the part not already skipped by the server`() {
+        val request = requireNotNull(PlaybackRequest.from(
+            JSObject().put("url", "https://example.test/playlist.m3u8")
+                .put("startPosition", 183.0)
+                .put("streamOffset", 183.0)
+                .put("mediaDuration", 2700.0),
+        ))
+        assertEquals(0L, request.localStartMs)
+        assertEquals(2700.0, request.mediaDuration, 0.0)
+        assertEquals(3000L, request.copy(streamOffset = 180.0).localStartMs)
+        assertEquals(183000L, request.copy(streamOffset = 0.0).localStartMs)
+    }
+
 
     @Test
     fun `a request without a url is refused instead of repaired`() {

@@ -49,6 +49,8 @@ class PlayerEngine(
 ) {
     private var player: ExoPlayer? = null
     private var loaded = false
+    private var streamOffset = 0.0
+    private var mediaDuration = 0.0
     private val handler = Handler(Looper.getMainLooper())
 
     private val ticker = object : Runnable {
@@ -130,13 +132,9 @@ class PlayerEngine(
         val source = DefaultMediaSourceFactory(
             DefaultDataSource.Factory(context, httpDataSourceFactory),
         ).createMediaSource(mediaItem)
-        val startMs = if (request.startPosition > 0.0) {
-            (request.startPosition * 1000.0).toLong()
-        } else {
-            0L
-        }
-
-        created.setMediaSource(source, startMs)
+        streamOffset = request.streamOffset
+        mediaDuration = request.mediaDuration
+        created.setMediaSource(source, request.localStartMs)
         created.prepare()
         created.play()
         player = created
@@ -164,7 +162,7 @@ class PlayerEngine(
         val target = if (relative) {
             current.currentPosition + (seconds * 1000.0).toLong()
         } else {
-            (seconds * 1000.0).toLong()
+            ((seconds - streamOffset) * 1000.0).toLong()
         }
         current.seekTo(target.coerceAtLeast(0L))
         emitState()
@@ -354,15 +352,17 @@ class PlayerEngine(
     private fun positionSeconds(): Double {
         val current = player ?: return 0.0
         val ms = current.currentPosition
-        return if (ms <= 0) 0.0 else ms / 1000.0
+        return streamOffset + ms.coerceAtLeast(0L) / 1000.0
     }
 
     private fun durationSeconds(): Double {
         val current = player ?: return 0.0
+        // An EVENT playlist only knows the duration encoded so far.
+        if (mediaDuration > 0) return mediaDuration
         val ms = current.duration
         // `C.TIME_UNSET` for a live stream or a container without a duration; reporting a
         // negative duration would make the progress bar render backwards.
-        return if (ms == C.TIME_UNSET || ms <= 0) 0.0 else ms / 1000.0
+        return if (ms == C.TIME_UNSET || ms <= 0) 0.0 else streamOffset + ms / 1000.0
     }
 
     /** Track ids are positions in this list, so both sides enumerate identically. */

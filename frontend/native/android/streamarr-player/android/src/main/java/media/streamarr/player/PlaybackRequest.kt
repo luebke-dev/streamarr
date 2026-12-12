@@ -50,7 +50,13 @@ data class PlaybackRequest(
     val subtitleDataUrl: String? = null,
     /** Subtitle language tag, for the track's label. */
     val subtitleLanguage: String? = null,
+    /** Time already skipped by FFmpeg before the first HLS segment. */
+    val streamOffset: Double = 0.0,
+    val mediaDuration: Double = 0.0,
 ) {
+    val localStartMs: Long
+        get() = ((startPosition - streamOffset).coerceAtLeast(0.0) * 1000).toLong()
+
     /**
      * The `player:started` payload.
      *
@@ -95,6 +101,8 @@ data class PlaybackRequest(
                 itemGuid = source.optString("itemGuid", "").takeIf { it.isNotBlank() },
                 isLive = source.optBoolean("isLive", false),
                 isTranscode = source.optBoolean("isTranscode", false),
+                streamOffset = source.optDouble("streamOffset", 0.0).coerceAtLeast(0.0),
+                mediaDuration = source.optDouble("mediaDuration", 0.0).coerceAtLeast(0.0),
             )
         }
 

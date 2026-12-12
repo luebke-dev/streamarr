@@ -710,6 +710,10 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
       // `useStreamSwap`), and a native client has to be told the same thing.
       headers: playToken.value ? { Authorization: `Bearer ${playToken.value}` } : undefined,
       startPosition: requestedStartPosition.value,
+      // HLS segment zero already starts at the server's seek position.
+      ...(sessionId.value && !directStreamUrl.value
+        ? { streamOffset: transcodeStartPosition.value, mediaDuration: videoDuration.value }
+        : {}),
       title: contentTitle.value,
       itemGuid: uuid.value,
       isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
