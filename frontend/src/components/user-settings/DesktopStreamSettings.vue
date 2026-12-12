@@ -46,14 +46,14 @@
     </div>
     <q-slider v-if="settings.bitrate" v-model="settings.bitrate" :min="1" :max="150" label />
     <q-banner
-      v-if="settings.codec === 'h264' && size.width > 4096"
+      v-if="size.width > h264.width"
       class="bg-orange-2 text-black"
       rounded
     >
       {{
         label(
-          'H.264 begrenzt die Streambreite auf 4096 Pixel. Für volle Breite HEVC wählen.',
-          'H.264 scales to 4096 pixels. Select HEVC for full width.',
+          `Mit H.264 sendet LightRays ${h264.width} × ${h264.height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.`,
+          `With H.264, LightRays streams at ${h264.width} × ${h264.height}. Full width requires HEVC or AV1 support on the host.`,
         )
       }}
     </q-banner>
@@ -105,6 +105,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   defaults,
+  displaySize,
+  h264Size,
   readPreferences,
   streamSize,
   videoRate,
@@ -130,12 +132,8 @@ watch(
   },
   { deep: true },
 )
-const size = computed(() =>
-  streamSize(settings.value, {
-    width: Math.round(screen.width * devicePixelRatio),
-    height: Math.round(screen.height * devicePixelRatio),
-  }),
-)
+const size = computed(() => streamSize(settings.value, displaySize()))
+const h264 = computed(() => h264Size(size.value))
 const rate = computed(() => videoRate(settings.value, size.value) / 1000)
 const opt = (value, label) => ({ value, label })
 const fields = computed(() => [
