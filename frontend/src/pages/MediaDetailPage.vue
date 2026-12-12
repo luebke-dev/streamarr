@@ -28,6 +28,7 @@
         <template #back-button>
           <q-btn
             icon="mdi-arrow-left"
+            :aria-label="$t('common.back')"
             :label="$q.screen.gt.sm ? $t('common.back') : ''"
             flat
             dense
@@ -50,14 +51,6 @@
           >
             <template #custom-chips>
               <!-- Type-specific chips -->
-              <q-chip
-                v-if="isShow && mediaItem.status"
-                :label="mediaItem.status"
-                :color="getStatusColor(mediaItem.status)"
-                text-color="white"
-                size="sm"
-                class="q-mr-sm"
-              />
               <q-chip
                 v-if="isMovie && mediaItem.runtime"
                 :label="formatRuntime(mediaItem.runtime)"
@@ -152,7 +145,7 @@
       -->
       <div
         v-if="canDownload && ['MOVIES', 'EPISODES'].includes(mediaItem.media_type)"
-        class="q-px-xl q-pt-sm row items-center q-gutter-sm"
+        class="media-content offline-actions row items-center"
         data-test="offline-download"
       >
         <q-btn
@@ -1012,11 +1005,6 @@ export default {
       }
     }
 
-    // Helper functions
-    function getStatusColor(status) {
-      return STATUS_COLORS[status] || 'info'
-    }
-
     // Format track duration from milliseconds (from Spotify extra_data)
     function formatTrackDuration(item) {
       if (!item?.extra_data) return null
@@ -1146,7 +1134,6 @@ export default {
       formatFileSize,
       formatDuration,
       formatGenres,
-      getStatusColor,
       getFileName,
       downloads,
       reprobingFiles,
@@ -1208,6 +1195,28 @@ export default {
   max-width: 84ch;
   .line-height-lg {
     line-height: 1.8;
+  }
+}
+
+.offline-actions {
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .offline-actions :deep(.q-btn) {
+    width: 100%;
+    border-radius: 12px;
+    min-height: 44px;
+  }
+  .media-description {
+    h5 {
+      font-size: 1.2rem;
+      font-weight: 600;
+      margin-bottom: 6px;
+    }
+    .line-height-lg {
+      line-height: 1.55;
+    }
   }
 }
 

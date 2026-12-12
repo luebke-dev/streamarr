@@ -1,5 +1,5 @@
 <template>
-  <div class="row q-gutter-sm">
+  <div class="row detail-actions">
     <!-- Play Button -->
     <q-btn
       v-if="showPlay"
@@ -20,6 +20,7 @@
       v-if="showAddToList && !demo"
       color="grey-7"
       icon="mdi-playlist-plus"
+      :aria-label="addToListLabel"
       :label="$q.screen.gt.lg ? addToListLabel : ''"
       outline
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -52,6 +53,7 @@
       v-if="showLike && !demo"
       :color="isLiked ? 'primary' : 'grey-7'"
       :icon="isLiked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'"
+      :aria-label="isLiked ? unlikeLabel : likeLabel"
       :label="$q.screen.gt.lg ? (isLiked ? unlikeLabel : likeLabel) : ''"
       :outline="!isLiked"
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -66,6 +68,7 @@
       v-if="showPlayed && !demo"
       :color="isPlayed ? 'positive' : 'grey-7'"
       :icon="isPlayed ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
+      :aria-label="isPlayed ? markUnplayedLabel : markPlayedLabel"
       :label="$q.screen.gt.lg ? (isPlayed ? markUnplayedLabel : markPlayedLabel) : ''"
       :outline="!isPlayed"
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -80,6 +83,7 @@
       v-if="showSearchReleases"
       color="grey-7"
       icon="mdi-magnify"
+      :aria-label="searchReleasesLabel"
       :label="$q.screen.gt.lg ? searchReleasesLabel : ''"
       outline
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -94,6 +98,7 @@
       v-if="showInstantMix && !demo"
       color="grey-7"
       icon="mdi-shuffle-variant"
+      :aria-label="instantMixLabel"
       :label="$q.screen.gt.lg ? instantMixLabel : ''"
       outline
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -108,6 +113,7 @@
       v-if="showRefreshMetadata"
       color="grey-7"
       icon="mdi-refresh"
+      :aria-label="refreshMetadataLabel"
       :label="$q.screen.gt.lg ? refreshMetadataLabel : ''"
       outline
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -122,6 +128,7 @@
       v-if="showBack"
       color="grey-7"
       icon="mdi-arrow-left"
+      :aria-label="backLabel"
       :label="$q.screen.gt.lg ? backLabel : ''"
       outline
       :size="$q.screen.gt.lg ? 'lg' : 'md'"
@@ -217,3 +224,37 @@ defineEmits([
   'back',
 ])
 </script>
+
+<style scoped lang="scss">
+.detail-actions {
+  gap: 8px;
+}
+
+@media (max-width: 768px) {
+  .detail-actions {
+    justify-content: space-evenly;
+    row-gap: 12px;
+    column-gap: 2px;
+
+    .q-btn {
+      min-height: 44px;
+      min-width: 44px;
+      padding: 0;
+      border-radius: 50%;
+    }
+    .q-btn[data-tv-default] {
+      flex: 0 0 100%;
+      min-height: 48px;
+      border-radius: 12px;
+      font-size: 16px !important;
+    }
+    .q-btn--outline:not([data-tv-default]) {
+      background: #ffffff12 !important;
+      color: #e4e9f2 !important;
+      &::before {
+        border: 0;
+      }
+    }
+  }
+}
+</style>

@@ -1,7 +1,7 @@
 <template>
   <div class="media-hero">
-    <div class="media-backdrop" :style="{ minHeight: height }">
-      <q-img v-if="backdropUrl" :src="backdropUrl" class="absolute-full" height="100%" no-spinner />
+    <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
+      <q-img v-if="backdropUrl" :src="backdropUrl" class="absolute-full hero-art" no-spinner />
       <div class="absolute-full bg-gradient-overlay"></div>
 
       <!-- Back button slot (top-left) -->
@@ -65,7 +65,7 @@
               </div>
 
               <!-- Action Buttons Slot -->
-              <div class="media-actions q-gutter-sm">
+              <div class="media-actions">
                 <slot name="actions"></slot>
               </div>
             </div>
@@ -170,6 +170,9 @@ const posterStyle = computed(() => ({
   position: relative;
   display: flex;
   align-items: flex-end;
+}
+.hero-art {
+  height: 100%;
 }
 .hero-body {
   position: relative;
@@ -291,8 +294,46 @@ const posterStyle = computed(() => ({
   .hero-cover {
     display: none;
   }
+  .media-backdrop {
+    min-height: 0 !important;
+    display: block;
+  }
+  .hero-art {
+    position: relative;
+    display: block;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+  .bg-gradient-overlay {
+    background: linear-gradient(180deg, #0007, transparent 32%, transparent 58%, $dark);
+    height: auto;
+    aspect-ratio: 16 / 9;
+    bottom: auto;
+  }
   .hero-body {
-    padding-top: 132px;
+    padding-block: 72px 12px;
+  }
+  .has-art .hero-body {
+    margin-top: -36px;
+    padding-top: 0;
+  }
+  .media-info-hero h1 {
+    font-size: clamp(1.55rem, 6vw, 2rem);
+    letter-spacing: -0.02em;
+  }
+  .media-meta :deep(.q-chip) {
+    margin: 0;
+    font-size: 13px;
+    font-weight: 500;
+    background: #ffffff19 !important;
+    border: 0;
+    border-radius: 6px;
+  }
+  .absolute-top-left :deep(.q-btn.no-background) {
+    background: #0008 !important;
+    border-radius: 50%;
+    width: 44px;
+    height: 44px;
   }
 }
 </style>
