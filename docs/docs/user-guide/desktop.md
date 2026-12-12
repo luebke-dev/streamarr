@@ -18,9 +18,9 @@ same interface, but the video and the game stream are decoded outside it.
 
 ## Installation
 
-[Desktop Preview 3](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-3) includes unsigned Linux and Windows installers and their SHA-256 checksums. If a stick or trigger was already held when a game connected, earlier versions could miss that input. Preview 3 retries it when the connection is ready.
+[Desktop Preview 4](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-4) includes unsigned Linux and Windows installers and their SHA-256 checksums. If a stick or trigger was already held when a game connected, earlier versions could miss that input. Since Preview 3, the client retries it when the connection is ready.
 
-All three previews use version 2026.2.1. Close Streamarr and reinstall the package manually even if your system reports that the same version is installed.
+These previews use version 2026.2.1. Close Streamarr and reinstall the package manually even if your system reports that the same version is installed.
 
 ### Linux
 
@@ -37,7 +37,7 @@ the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
 
-Use the [Windows x64 installer](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-3) after setting up the runtime dependencies.
+Use the [Windows x64 installer](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-4) after setting up the runtime dependencies.
 
 1. Install the complete [GStreamer MSVC x86_64 runtime](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html).
    Streamarr needs GStreamer's DLLs at startup. The development package is only needed to compile the application.
@@ -222,7 +222,7 @@ For a 5120 × 1440 display, select HEVC if the host and client support it. Open 
 
 If the overlay already shows 5120 × 1440 and there are black bars at the sides, check the game's display settings. A title screen or cinematic may use a narrower aspect ratio than the game itself.
 
-The statistics overlay is available in the Linux preview and in Windows builds after Preview 3.
+Preview 4 adds the statistics overlay and packet loss warnings to Windows. Both Linux and Windows use the same keyboard shortcuts.
 
 ### In-game shortcuts
 
@@ -498,7 +498,7 @@ What has been **measured**, and what has not:
   token as a query parameter while its segment URIs are relative, so the query is
   dropped (RFC 3986 §5.3) and every segment answers `401 No play token provided`.
   The player now sends the token as an `Authorization` header for the whole chain.
-- **Remote gaming on Windows 10.** The [Preview 3 Windows job](https://github.com/luebke-dev/streamarr/actions/runs/48963578412) tests H.264 over local WebRTC. Ultrawide playback from a remote host with a physical controller remains unverified.
+- **Remote gaming on Windows 10.** The [Preview 4 Windows job](https://github.com/luebke-dev/streamarr/actions/runs/48965097376) tests H.264 over local WebRTC. Ultrawide playback from a remote host with a physical controller remains unverified.
 - **Couch mode with a physical controller.** Automated tests cover navigation and key repeat. Physical controller testing remains open.
 
 - **The OIDC/browser login end to end.** The test server has `oidc_enabled: false`, so a
