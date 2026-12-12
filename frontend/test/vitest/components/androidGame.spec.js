@@ -1,3 +1,7 @@
+vi.mock('boot/axios', () => ({
+  api: { get: async () => ({ data: { next_episode: { guid: 'second' } } }) },
+}))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import { ref } from 'vue'
@@ -9,7 +13,10 @@ const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 vi.mock('src/stores/auth', () => ({
   useAuthStore: () => ({ fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }) }),
 }))
-vi.mock('src/services/mediaComponentsService', () => ({ getContinueWatching: vi.fn(), saveViewingHistory: vi.fn() }))
+vi.mock('src/services/mediaComponentsService', () => ({
+  getContinueWatching: vi.fn(),
+  saveViewingHistory: vi.fn(),
+}))
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
@@ -17,7 +24,10 @@ vi.mock('src/utils/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,
 }))
-vi.mock('src/services/nativePlayerCapacitor', () => ({ setAndroidGameMode: mode, createCapacitorAdapter: () => ({platform: 'android'}) }))
+vi.mock('src/services/nativePlayerCapacitor', () => ({
+  setAndroidGameMode: mode,
+  createCapacitorAdapter: () => ({ platform: 'android' }),
+}))
 vi.mock('src/services/lightraysService', () => ({
   stopGameSession: stop,
   renewGameTicket: vi.fn(),

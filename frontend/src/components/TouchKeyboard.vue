@@ -77,7 +77,7 @@ function tap(code, at = false) {
   width: min(94%, 760px);
   padding: 5px;
   border-radius: 12px;
-  background: #071321ee;
+  background: var(--game-panel, #071321ee);
   touch-action: manipulation;
   div {
     display: flex;

@@ -2,6 +2,7 @@ const key = 'streamarr.desktop.game.v1'
 export const defaults = {
   resolution: 'auto',
   touchMode: 'pad',
+  touchLayout: {},
   touchScale: 100,
   touchOpacity: 90,
   touchInset: 0,
