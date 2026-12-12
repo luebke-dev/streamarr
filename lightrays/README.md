@@ -95,7 +95,7 @@ All configuration is via environment variables:
 | `LIGHTRAYS_METRICS_BIND_ADDR` | `127.0.0.1` | Metrics bind address (localhost-only by default) |
 | `LIGHTRAYS_METRICS_PORT` | `9090` | Prometheus metrics listen port |
 | `LIGHTRAYS_STUN_SERVER` | `stun://stun.l.google.com:19302` | STUN server for WebRTC ICE |
-| `LIGHTRAYS_TURN_SERVER` | *(empty)* | TURN server URL |
+| `LIGHTRAYS_TURN_SERVER` | *(empty)* | Your own TURN endpoint, e.g. `relay.example.org:3478`. [Setup](../docs/docs/getting-started/installation.md#your-own-turn-server) |
 | `LIGHTRAYS_TURN_USERNAME` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_TURN_PASSWORD` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_CORS_ORIGINS` | `*` | Comma-separated allowed CORS origins |

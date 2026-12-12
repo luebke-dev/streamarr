@@ -341,7 +341,7 @@ services:
   #
   # Requires `LIGHTRAYS_TURN_USERNAME` and `LIGHTRAYS_TURN_PASSWORD` in `.env`;
   # with either empty this service exits. `LIGHTRAYS_TURN_SERVER` must then point
-  # at this host as the **client** sees it: `turn:<host-lan-ip>:3478`.
+  # at this host as the **client** sees it: `<host-lan-ip>:3478`.
   # ---------------------------------------------------------------------------
   coturn:
     image: docker.io/coturn/coturn:4.6.3

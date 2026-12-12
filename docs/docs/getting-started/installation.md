@@ -46,6 +46,22 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 | `sabnzbd` | Optional external Usenet client. |
 | `monitoring` | Prometheus on localhost:9090 and Grafana on localhost:3030. The initial Grafana admin password is stored in `data/secrets/monitoring/GRAFANA_PASSWORD`. |
 
+### Your own TURN server
+
+The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No Streamarr Cloud account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
+
+Set these values in `.env` and replace the example credentials with a dedicated TURN account.
+
+```dotenv
+LIGHTRAYS_TURN_SERVER=relay.example.org:3478
+LIGHTRAYS_TURN_USERNAME=streamarr
+LIGHTRAYS_TURN_PASSWORD='replace-with-a-random-password'
+```
+
+Apply with `docker compose --profile gaming up -d lightrays` between gaming sessions. For Helm, use `lightrays.turnServer`, `lightrays.turnUsername` and `lightrays.turnPassword`. WebRTC clients receive the relay credentials. Never enter a server administrator password or a TURN signing secret.
+
+Both Lightrays and the player must be able to reach the listener and the advertised relay address. Allow the configured UDP relay port range on the TURN host. When testing from a different network, check for a selected ICE candidate pair with a `relay` candidate in the browser's WebRTC diagnostics. A successful direct connection does not test TURN.
+
 ### Transcoding
 
 The base install supports direct playback. Streamarr can launch sibling FFmpeg containers through an optional Docker override. **Access to the Docker socket gives control over the host.** Enable it only on a trusted host. The same applies to the privileged gaming profile.

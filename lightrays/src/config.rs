@@ -82,6 +82,34 @@ pub struct ServerConfig {
 }
 
 impl ServerConfig {
+    /// Accept the Compose host:port form and both WebRTC and GStreamer prefixes.
+    fn turn_endpoint(&self) -> &str {
+        let value = self.turn_server.trim();
+        value
+            .strip_prefix("turn://")
+            .or_else(|| value.strip_prefix("turn:"))
+            .unwrap_or(value)
+    }
+
+    pub fn turn_ice_url(&self) -> Option<String> {
+        let endpoint = self.turn_endpoint();
+        (!endpoint.is_empty()).then(|| format!("turn:{endpoint}"))
+    }
+
+    pub fn turn_gstreamer_url(&self) -> String {
+        use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
+        let endpoint = self.turn_endpoint();
+        if endpoint.is_empty() {
+            return String::new();
+        }
+        if self.turn_username.is_empty() {
+            return format!("turn://{endpoint}");
+        }
+        let user = utf8_percent_encode(&self.turn_username, NON_ALPHANUMERIC);
+        let password = utf8_percent_encode(&self.turn_password, NON_ALPHANUMERIC);
+        format!("turn://{user}:{password}@{endpoint}")
+    }
+
     /// Build config from environment variables with sensible defaults.
     pub fn from_env() -> Result<Self> {
         let cors_origins = std::env::var("LIGHTRAYS_CORS_ORIGINS")

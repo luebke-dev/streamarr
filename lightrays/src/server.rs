@@ -1092,21 +1092,7 @@ async fn handle_websocket(
     let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
     let bitrate = session.bitrate_kbps;
     let stun_server = state.config.stun_server.clone();
-    // Build GStreamer-compatible TURN URL: turn://user:pass@host:port
-    let turn_server =
-        if !state.config.turn_server.is_empty() && !state.config.turn_username.is_empty() {
-            let base = state
-                .config
-                .turn_server
-                .strip_prefix("turn://")
-                .unwrap_or(&state.config.turn_server);
-            format!(
-                "turn://{}:{}@{}",
-                state.config.turn_username, state.config.turn_password, base
-            )
-        } else {
-            state.config.turn_server.clone()
-        };
+    let turn_server = state.config.turn_gstreamer_url();
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
         stream.set_video_preference(preference);

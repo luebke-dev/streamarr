@@ -52,6 +52,7 @@ prometheus = "0.13"
 jsonwebtoken = "9"
 
 # Utilities
+percent-encoding = "2"
 uuid = { version = "1", features = ["v4"] }
 futures = "0.3"
 anyhow = "1"

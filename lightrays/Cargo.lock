@@ -1659,6 +1659,7 @@ dependencies = [
  "libc",
  "log",
  "parking_lot",
+ "percent-encoding",
  "prometheus",
  "serde",
  "serde_json",
