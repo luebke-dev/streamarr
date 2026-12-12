@@ -17,7 +17,7 @@
 
     <!-- Add to List Button -->
     <q-btn
-      v-if="showAddToList"
+      v-if="showAddToList && !demo"
       color="grey-7"
       icon="mdi-playlist-plus"
       :label="$q.screen.gt.lg ? addToListLabel : ''"
@@ -31,6 +31,7 @@
     <!-- Favorite Button -->
     <q-btn
       v-if="showFavorite"
+      :aria-label="isFavorited ? removeFromFavoritesLabel : addToFavoritesLabel"
       :color="isFavorited ? 'red' : 'grey-7'"
       :icon="isFavorited ? 'mdi-heart' : 'mdi-heart-outline'"
       :label="$q.screen.gt.lg ? (isFavorited ? removeFromFavoritesLabel : addToFavoritesLabel) : ''"
@@ -48,7 +49,7 @@
 
     <!-- Like Button -->
     <q-btn
-      v-if="showLike"
+      v-if="showLike && !demo"
       :color="isLiked ? 'primary' : 'grey-7'"
       :icon="isLiked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'"
       :label="$q.screen.gt.lg ? (isLiked ? unlikeLabel : likeLabel) : ''"
@@ -62,7 +63,7 @@
 
     <!-- Played Button -->
     <q-btn
-      v-if="showPlayed"
+      v-if="showPlayed && !demo"
       :color="isPlayed ? 'positive' : 'grey-7'"
       :icon="isPlayed ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
       :label="$q.screen.gt.lg ? (isPlayed ? markUnplayedLabel : markPlayedLabel) : ''"
@@ -90,7 +91,7 @@
 
     <!-- Instant Mix Button -->
     <q-btn
-      v-if="showInstantMix"
+      v-if="showInstantMix && !demo"
       color="grey-7"
       icon="mdi-shuffle-variant"
       :label="$q.screen.gt.lg ? instantMixLabel : ''"
@@ -139,6 +140,7 @@ import { computed } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 
+const demo = process.env.STREAMARR_DEMO
 const $q = useQuasar()
 const { t } = useI18n()
 
