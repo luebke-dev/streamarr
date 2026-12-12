@@ -1,6 +1,6 @@
 site_name: Streamarr Documentation
 site_url: https://streamarr.luebke.dev
-site_description: Self-hosted media and game streaming in one library. Explore Streamarr for web, desktop and Android.
+site_description: Streamarr is a self-hosted media server for movies, TV series, music, games, books and audiobooks. Stream games from your GPU and automate your library.
 site_author: Streamarr Team
 
 repo_name: streamarr

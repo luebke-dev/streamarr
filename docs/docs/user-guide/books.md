@@ -1,12 +1,31 @@
 # Books
 
-streamarr.media includes a books library with metadata from **Open Library** and a built-in reader — you can read EPUBs right in your browser, with your reading position synced across all your devices.
+Streamarr includes a books library with metadata from **Open Library** and a built-in reader — you can read EPUBs right in your browser, with your reading position synced across all your devices.
 
 ## The Books Library
 
 Open **Books** in the navigation. Like the home page, the books page is built from configurable sections — for example a hero carousel, genre rows with a **See All** option, your favorite books, and a continue-reading row. In the library, books are grouped by author.
 
 Books also show up in the global [search](search.md) with their own results section, and can be added to [lists](lists.md) and marked as [favorites](favorites.md) just like movies and shows — click the heart icon on a book to favorite it.
+
+### Audiobooks
+
+Use the same **Books** library for ebooks and audiobooks. The scanner groups files by their parent folder. Give each title its own folder and keep the audio and ebook editions separate. A folder containing audio files is classified as an audiobook.
+
+With the default Docker Compose paths, a library could look like this.
+
+```text
+data/library/books/
+├── The Time Machine/
+│   └── The Time Machine.epub
+├── The Time Machine (Audio)/
+│   └── The Time Machine.m4b
+└── The Secret Garden/
+    ├── 01.mp3
+    └── 02.mp3
+```
+
+Select `/library/books` in Streamarr and run a library scan.
 
 ### Metadata
 

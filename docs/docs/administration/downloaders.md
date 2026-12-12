@@ -36,7 +36,7 @@ Saved API keys are never sent back to the browser; when editing, leave the field
 
 ## The built-in downloader services
 
-The three services are part of the standard Docker Compose deployment (see the [deployment overview](../deployment/overview.md)) and are configured entirely through environment variables on their containers:
+Enable any combination of the `usenet`, `torrent` and `spotify` profiles in [Docker Compose](../getting-started/installation.md#optional-services). For example, set `COMPOSE_PROFILES=usenet,torrent,spotify` in `.env` and run `docker compose up -d`. Configure each service and register it in Streamarr.
 
 === "Torrent"
 

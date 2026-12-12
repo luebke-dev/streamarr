@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "docs/**"
+      - "deployment/docker/**"
       - "frontend/src/**"
       - "frontend/public/**"
       - "frontend/demo/**"
@@ -46,6 +47,11 @@ jobs:
           enable-cache: true
       - name: Build site
         run: uv run mkdocs build --strict
+      - name: Publish the production Compose files
+        run: |
+          cp ../deployment/docker/docker-compose.yml site/compose.yaml
+          cp ../deployment/docker/.env.example site/streamarr.env.example
+          cp ../deployment/docker/{manage.sh,transcoding.yaml} site/
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
