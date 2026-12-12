@@ -1,6 +1,6 @@
 # Streamarr for Android
 
-The Capacitor app uses the shared Quasar frontend. Media3 plays films and episodes. Games use the existing Lightrays WebRTC stream, touch controls and browser Gamepad API. The Android plugin manages orientation, immersive mode and screen wakefulness during a game.
+The Capacitor app uses the shared Quasar frontend. Media3 plays films and episodes. Games use native WebRTC with an EGL surface under the shared touch controls. The app falls back to WebView WebRTC if native negotiation fails. If the first frame times out after negotiation, the next attempt uses WebView. The Android plugin manages orientation, immersive mode and screen wakefulness during a game.
 
 ## Debug build
 
@@ -26,5 +26,5 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 
 - Play an episode, double-tap each side to seek, switch tracks and press Home during playback to check picture-in-picture on supported devices.
 - Download an episode and check playback with the network disconnected.
-- Launch a game and check landscape mode, simultaneous touch input and independent stick, bumper and trigger events. Rumble requires WebView gamepad vibration support.
+- Launch a game and check landscape mode, simultaneous touch input and independent stick, bumper and trigger events. Check the decoder in the debug overlay. Native playback shows Android alongside the decoder name when reported. Rumble requires a controller vibrator exposed by Android.
 - With game controls hidden, press Back to show them. Press Back again to leave. Verify session teardown and restoration of orientation and system bars.

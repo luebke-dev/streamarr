@@ -24,6 +24,8 @@ body.cordova {
 // Everything that paints an opaque background on the way down has to be included: Quasar wraps
 // the page in several containers, and missing one leaves a grey band wherever the picture
 // should be.
+body.streamarr-native-video .game-stream-wrapper,
+body.streamarr-native-video .stream-container,
 body.streamarr-native-video,
 body.streamarr-native-video #q-app,
 body.streamarr-native-video .q-layout,
@@ -32,6 +34,10 @@ body.streamarr-native-video .q-page,
 body.streamarr-native-video .q-drawer,
 body.streamarr-native-video .q-header {
   background: transparent !important;
+}
+
+body.streamarr-native-video .game-stream-wrapper .stream-video {
+  opacity: 0;
 }
 
 // Keep remote focus visible through clipped horizontal rows and the fixed toolbar.

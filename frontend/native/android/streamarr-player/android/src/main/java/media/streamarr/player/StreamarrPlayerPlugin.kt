@@ -42,7 +42,64 @@ import com.getcapacitor.annotation.CapacitorPlugin
 class StreamarrPlayerPlugin : Plugin() {
 
     private var engine: PlayerEngine? = null
+    private var pad: GamePad? = null
+    @PluginMethod
+    fun gameRumble(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        target.runOnUiThread {
+            pad?.rumble(call.getInt("strength") ?: 0, call.getInt("duration") ?: 0)
+            call.resolve()
+        }
+    }
+
+    fun gameKey(event: android.view.KeyEvent) = pad?.key(event) == true
+    fun gameMotion(event: android.view.MotionEvent) = pad?.motion(event) == true
+
+    override fun handleOnPause() {
+        pad?.reset()
+        super.handleOnPause()
+    }
+
     private var gameWindow: GameWindow? = null
+    private var gamePeer: GamePeer? = null
+
+    @PluginMethod
+    fun gameRtc(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        val id = call.getString("id") ?: return call.reject("Missing peer id")
+        target.runOnUiThread {
+            if (call.getString("action") == "open") {
+                if (gameWindow == null) return@runOnUiThread call.reject("Game mode inactive")
+                gamePeer?.close()
+                val next = GamePeer(id, bridge.webView) { notifyListeners("game:rtc", it) }
+                gamePeer = next
+                try {
+                    next.open(call)
+                } catch (_: Exception) {
+                    next.fail()
+                } catch (_: LinkageError) {
+                    next.fail()
+                }
+                return@runOnUiThread
+            }
+            val current = gamePeer?.takeIf { it.id == id }
+                ?: return@runOnUiThread call.reject("Peer closed")
+            when (call.getString("action")) {
+                "ice" -> current.candidate(call)
+                "stats" -> return@runOnUiThread current.stats(call)
+                "send" -> if (!current.send(call.getString("message") ?: "")) {
+                    return@runOnUiThread call.reject("Input unavailable")
+                }
+                "close" -> {
+                    current.close()
+                    gamePeer = null
+                }
+                else -> return@runOnUiThread call.reject("Unknown peer action")
+            }
+            call.resolve()
+        }
+    }
+
 
     @PluginMethod
     fun setGameMode(call: PluginCall) {
@@ -52,7 +109,12 @@ class StreamarrPlayerPlugin : Plugin() {
             if (enabled) {
                 val current = gameWindow ?: GameWindow(target).also { gameWindow = it }
                 current.enter()
+                if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
             } else {
+                gamePeer?.close()
+                gamePeer = null
+                pad?.close()
+                pad = null
                 gameWindow?.exit()
                 gameWindow = null
             }
@@ -287,6 +349,10 @@ class StreamarrPlayerPlugin : Plugin() {
         // audio hardware open.
         val previous = engine
         activity?.runOnUiThread {
+            gamePeer?.close()
+            gamePeer = null
+            pad?.close()
+            pad = null
             gameWindow?.exit()
             gameWindow = null
             previous?.release()

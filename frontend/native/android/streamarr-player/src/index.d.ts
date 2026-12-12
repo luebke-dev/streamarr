@@ -104,6 +104,21 @@ export type TrackSelection = { type: 'audio' | 'subtitle'; trackId: number | nul
 
 export interface StreamarrPlayerPlugin {
   setGameMode(options: { enabled: boolean }): Promise<void>
+  gameRumble(options: { strength: number; duration: number }): Promise<void>
+  gameRtc(options: {
+    id: string
+    action: 'open'
+    sdp: string
+    iceServers: Array<{ urls: string | string[]; username?: string; credential?: string }>
+  }): Promise<{ sdp: string }>
+  gameRtc(options: { id: string; action: 'stats' }): Promise<{ rows: Record<string, unknown>[] }>
+  gameRtc(
+    options: { id: string } & (
+      | { action: 'ice'; candidate: string; sdpMLineIndex: number; sdpMid?: string | null }
+      | { action: 'send'; message: string }
+      | { action: 'close' }
+    ),
+  ): Promise<void>
   capabilities(): Promise<PlayerCapabilities>
   load(stream: PlaybackStream): Promise<PlaybackSummary>
   state(): Promise<PlayerState>
@@ -131,6 +146,8 @@ export interface StreamarrPlayerPlugin {
   localFile(options: { mediaGuid: string }): Promise<{ path: string | null }>
   addListener(
     eventName:
+      | 'game:rtc'
+      | 'game:pad'
       | 'player:started'
       | 'player:loaded'
       | 'player:state'
