@@ -774,26 +774,41 @@ async def list_media_items(
             )
 
     return await media_page(
-        db, current_user, permissions, filters.service_kwargs(),
-        page=filters.page, per_page=filters.per_page,
-        order_by=filters.order_by, order_desc=filters.order_desc,
+        db,
+        current_user,
+        permissions,
+        filters.service_kwargs(),
+        page=filters.page,
+        per_page=filters.per_page,
+        order_by=filters.order_by,
+        order_desc=filters.order_desc,
     )
 
 
 async def media_page(
-    db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep,
-    filters: dict, *, page: int, per_page: int,
-    order_by: str = "created_at", order_desc: bool = True,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    filters: dict,
+    *,
+    page: int,
+    per_page: int,
+    order_by: str = "created_at",
+    order_desc: bool = True,
 ) -> PaginatedMediaSummaryResponse:
     """Apply identical access, age and translation rules for HTTP and MCP."""
     service = LibraryService(db)
     if filters.get("media_type"):
-        require_library_access_for_media_type(current_user, permissions, filters["media_type"])
+        require_library_access_for_media_type(
+            current_user, permissions, filters["media_type"]
+        )
     filter_kwargs = {
         **filters,
         "user_guid": current_user.guid,
         "max_age": max_age_for_user(current_user),
-        "allowed_media_types": allowed_media_types_for_permissions(current_user, permissions),
+        "allowed_media_types": allowed_media_types_for_permissions(
+            current_user, permissions
+        ),
     }
     items = await service.list_media_items(
         **filter_kwargs,
@@ -819,6 +834,7 @@ async def media_page(
         per_page=per_page,
         total_pages=total_pages,
     )
+
 
 class LocalMetadata(MediaItemSummary):
     """Display fields only. Never include filesystem paths or download links."""

@@ -1987,6 +1987,18 @@ export default {
   },
 
   // Installation Page
+  mcp: {
+    title: 'MCP-Zugriff',
+    hint: 'Ein Assistent kann die Bibliothek dieses Kontos durchsuchen und Titeldetails lesen. Erstelle für jeden Client einen eigenen Schlüssel.',
+    https: 'Richte für externe Clients zuerst HTTPS und die öffentliche Serveradresse ein.',
+    name: 'Name des Clients',
+    create: 'Schlüssel erstellen',
+    once: 'Kopiere den Schlüssel jetzt. Er wird nur einmal angezeigt. Speichere ihn im geschützten Bereich des Clients.',
+    dismiss: 'Schlüssel ausblenden',
+    revoke: 'Schlüssel widerrufen',
+    confirm: 'Verbindung mit {name} trennen? Dieser Schlüssel ist dann sofort ungültig.',
+    failed: 'MCP-Zugriff konnte nicht aktualisiert werden. Lade die Schlüssel erneut, um ihren Status zu prüfen.',
+  },
   setupGuide: {
     statusFailed: 'Der Installationsstatus ist nicht verfügbar. Prüfe, ob der Server läuft, und versuche es erneut.',
     recheck: 'Erneut prüfen',

@@ -114,3 +114,16 @@ export async function cleanupInvites() {
   const response = await api.post('/api/invites/cleanup')
   return response.data
 }
+
+// MCP uses the existing per-user API key lifecycle with a separate read-only scope.
+export async function getMcpAccess(userGuid) {
+  return (await api.get('/api/api-keys/mcp', { params: { user_guid: userGuid } })).data
+}
+
+export async function createMcpKey(userGuid, name) {
+  return (await api.post('/api/api-keys', { scope: 'mcp', user_guid: userGuid, name })).data
+}
+
+export async function revokeMcpKey(guid) {
+  await api.post(`/api/api-keys/${guid}/revoke`)
+}

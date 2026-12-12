@@ -1,8 +1,8 @@
 """FastAPI dependencies for authentication."""
 
-import logging
 import hmac
 import ipaddress
+import logging
 from datetime import UTC, datetime
 
 from fastapi import Depends, HTTPException, Request, status
@@ -16,7 +16,7 @@ from ..database import get_db_session
 from ..models.api_key import ApiKey
 from ..models.user import User
 from ..services.permission import PermissionService
-from .api_key_utils import API_KEY_PREFIX, hash_api_key
+from .api_key_utils import API_KEY_PREFIX, MCP_KEY_PREFIX, hash_api_key
 from .cookies import REFRESH_COOKIE_NAME
 from .jwt_handler import jwt_handler
 from .oidc_client import oidc_client
@@ -71,9 +71,11 @@ async def _resolve_user_from_token(
 async def _resolve_user_from_api_key(
     raw_key: str,
     session: AsyncSession,
+    *,
+    mcp: bool = False,
 ) -> User | None:
     """Load the active user for an unrevoked API key."""
-    if not raw_key.startswith(API_KEY_PREFIX):
+    if not raw_key.startswith(MCP_KEY_PREFIX if mcp else API_KEY_PREFIX):
         return None
 
     key_hash = hash_api_key(raw_key)
@@ -212,6 +214,21 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
+    await _enforce_user_policy(user, session, request)
+    return user
+
+
+async def get_mcp_user(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: AsyncSession = Depends(get_db_session),
+) -> User:
+    """MCP credentials and general API credentials are mutually exclusive."""
+    user = None
+    if credentials:
+        user = await _resolve_user_from_api_key(credentials.credentials, session, mcp=True)
+    if not user:
+        raise HTTPException(401, "MCP key required", headers={"WWW-Authenticate": "Bearer"})
     await _enforce_user_policy(user, session, request)
     return user
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import UTC, datetime
+from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field
@@ -11,10 +12,12 @@ from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.auth.api_key_utils import (
+    MCP_KEY_PREFIX,
     api_key_display_prefix,
     generate_api_key,
     hash_api_key,
 )
+from streamarr.config import get_app_url
 from streamarr.models.api_key import ApiKey
 from streamarr.models.user import User
 from streamarr.schemas.activity_log import ActivityLogCreate
@@ -26,6 +29,7 @@ router = APIRouter()
 class ApiKeyCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=100)
     user_guid: uuid.UUID | None = None
+    scope: Literal["api", "mcp"] = "api"
 
 
 class ApiKeyRead(BaseModel):
@@ -52,7 +56,34 @@ async def list_api_keys(db: DatabaseSession, current_user: CurrentSuperuser):
     return result.scalars().all()
 
 
-@router.post("", response_model=ApiKeyCreateResponse, status_code=status.HTTP_201_CREATED)
+class MCPAccess(BaseModel):
+    endpoint: str
+    keys: list[ApiKeyRead]
+
+
+@router.get("/mcp", response_model=MCPAccess)
+async def mcp_access(
+    user_guid: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
+):
+    """Show only active MCP credentials for the selected account, never raw secrets."""
+    result = await db.execute(
+        select(ApiKey)
+        .where(
+            ApiKey.user_guid == user_guid,
+            ApiKey.key_prefix.startswith(MCP_KEY_PREFIX, autoescape=True),
+            ApiKey.revoked_at.is_(None),
+        )
+        .order_by(ApiKey.created_at.desc())
+    )
+    return MCPAccess(
+        endpoint=f"{get_app_url()}/api/mcp",
+        keys=[ApiKeyRead.model_validate(row) for row in result.scalars()],
+    )
+
+
+@router.post(
+    "", response_model=ApiKeyCreateResponse, status_code=status.HTTP_201_CREATED
+)
 async def create_api_key(
     payload: ApiKeyCreate,
     db: DatabaseSession,
@@ -64,7 +95,7 @@ async def create_api_key(
     if not user or not user.is_active:
         raise HTTPException(status_code=404, detail="User not found")
 
-    raw_key = generate_api_key()
+    raw_key = generate_api_key(mcp=payload.scope == "mcp")
     api_key = ApiKey(
         guid=uuid.uuid4(),
         name=payload.name,
