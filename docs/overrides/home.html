@@ -8,7 +8,7 @@
   <link rel="canonical" href="{{ page.canonical_url }}">
   {% include "social.html" %}
   <link rel="icon" href="assets/favicon.ico">
-  <link rel="stylesheet" href="assets/home.css">
+  <link rel="stylesheet" href="assets/home.css?v={{ build_date_utc.strftime('%Y%m%d%H%M%S') }}">
 </head>
 <body>
   <header>
@@ -34,7 +34,7 @@
             ("Books", "user-guide/books/", "M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"),
             ("Audiobooks", "user-guide/books/#audiobooks", "M3 15v-3a9 9 0 0 1 18 0v3 M3 14h4v7H5a2 2 0 0 1-2-2z M21 14h-4v7h2a2 2 0 0 0 2-2z")
           ] %}
-          <a href="{{ href }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ title }}</a>
+          <a href="{{ href }}"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="#88d4ff" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="{{ icon }}"/></svg>{{ title }}</a>
           {% endfor %}
         </div>
         <div class="actions">
