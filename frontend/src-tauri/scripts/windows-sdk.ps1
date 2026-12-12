@@ -4,7 +4,9 @@ $root = Join-Path $env:RUNNER_TEMP 'streamarr-sdk'
 New-Item -ItemType Directory -Force -Path $root | Out-Null
 function Get-VerifiedArchive([string]$Url, [string]$Digest) {
     $out = Join-Path $root ($Url.Split('/')[-1])
-    curl.exe --fail --location --silent --show-error --retry 3 $Url -o $out
+    if ((Test-Path $out) -and (Get-FileHash $out).Hash -eq $Digest) { return $out }
+    Write-Host "Downloading $Url"
+    curl.exe --connect-timeout 30 --max-time 600 --fail --location --silent --show-error --retry 3 $Url -o $out
     if ($LASTEXITCODE -ne 0 -or (Get-FileHash $out).Hash -ne $Digest) {
         throw "Failed to verify $Url"
     }
@@ -16,6 +18,7 @@ $installers = @(
     (Get-VerifiedArchive "$base/gstreamer-1.0-devel-msvc-x86_64-1.26.9.msi" '79c7ca2a5013181d94a2c823ef1c8a575f3e036e813633dc3e5ac3d393581a15')
 )
 foreach ($msi in $installers) {
+    Write-Host "Installing $msi"
     $installer = Start-Process msiexec.exe -ArgumentList "/i `"$msi`" /qn /norestart ADDLOCAL=ALL INSTALLDIR=C:\gstreamer" -Wait -PassThru
     if ($installer.ExitCode -notin 0,3010) { throw "GStreamer MSI failed with $($installer.ExitCode)" }
 }

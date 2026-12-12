@@ -45,36 +45,27 @@ the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
 
-**NSIS only.** The installer is configured (`bundle.targets`) and built in CI on
-`windows-latest`.
+The [initial desktop preview](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1)
+supports **library browsing only** on Windows. The following instructions apply to newer
+x64 builds with native playback enabled. Windows installers use NSIS.
 
-There is **no MSI**, and the reason is a hard limit rather than an omission: the MSI
-target refuses this project's version with `app version major number cannot be greater
-than 255`. WiX keeps the major version in a single byte, and this project versions by
-year (`2026.2.1`), so an MSI cannot express the product version at all. Shipping one
-would mean giving the same release two different version numbers depending on the
-installer. If you need an MSI, the version scheme has to change first.
+1. Install the complete [GStreamer MSVC x86_64 runtime](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html).
+   Streamarr needs GStreamer's DLLs at startup. The development package is only needed to compile the application.
+2. Add the runtime's `bin` folder, usually `C:\gstreamer\1.0\msvc_x86_64\bin`, to your Windows user `Path`.
+3. Install [mpv for Windows](https://mpv.io/installation/) and add the folder containing `mpv.exe` to the same `Path`.
+4. Open a new PowerShell window and run the checks below. Each command should print version or plugin information.
+5. Run the Streamarr setup executable and connect to your server.
 
-**It has never been built by a person.** There is no Windows host in this project, so
-the only evidence that the target works is the CI job — which is a different kind of
-evidence from a build someone ran and clicked through. Treat the installer as
-unverified until someone runs one on Windows.
+```powershell
+mpv.exe --version
+gst-inspect-1.0.exe webrtcbin
+gst-inspect-1.0.exe avdec_h264
+gst-inspect-1.0.exe nicesrc
+```
 
-**The Windows package can browse the library but cannot play anything yet.** Two
-things are missing, and both are native code rather than a setting:
-
-* **Games** need GStreamer's **MSVC development package**, which the CI runner does
-  not have — it is not available through `choco` or `apt`, and the build fails in
-  `gstreamer-webrtc-sys` without it. The installers are built with the feature
-  switched off rather than not built at all.
-* **Media** is driven over a **Unix domain socket** (`--input-ipc-server`). Windows
-  has no Unix socket — mpv uses a **named pipe** there, and that client is not
-  written. `Mpv::start` therefore returns an explanation instead of starting a
-  process it could not talk to.
-
-So on Windows the app shows the library, artwork and metadata and gives a clear
-message when you press play. Both gaps are work, not switches: the named-pipe
-client, and a Windows machine to test it on.
+Streamarr controls a separate mpv process for each playback session using a Windows named pipe.
+Game streams use GStreamer for WebRTC and decoding and SDL2 for the game window and input.
+A controller and a compatible LightRays host are needed to test gamepad input in a real session.
 
 ### mpv is required, and not bundled
 
