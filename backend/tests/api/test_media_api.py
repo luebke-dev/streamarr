@@ -199,6 +199,64 @@ class TestListMediaItems:
         assert "Local" in titles
         assert "Remote" not in titles
 
+    async def test_local_metadata_pages_include_ancestors_but_no_file_paths(
+        self, client: AsyncClient, db_session: AsyncSession, user_headers
+    ):
+        show = await _create_media_item(db_session, title="Series", media_type=MediaType.SHOWS)
+        season = await _create_media_item(
+            db_session, title="Season", media_type=MediaType.SEASONS, parent_guid=show.guid
+        )
+        episode = await _create_media_item(
+            db_session, title="Episode", media_type=MediaType.EPISODES, parent_guid=season.guid
+        )
+        await _create_media_item(db_session, title="Remote only")
+        for n in range(2):
+            db_session.add(MediaFile(
+                guid=uuid.uuid4(), media_item_guid=episode.guid, file_path=f"/private/{n}.mkv"
+            ))
+        await db_session.commit()
+        params = {"limit": 2}
+        titles = []
+        for _ in range(2):
+            response = await client.get("/api/media/local/metadata", headers=user_headers, params=params)
+            assert response.status_code == 200
+            assert "/private/" not in response.text
+            page = response.json()
+            titles.extend(item["title"] for item in page["items"])
+            params["after"] = page["next_cursor"]
+        assert params["after"] is None
+        assert sorted(titles) == ["Episode", "Season", "Series"]
+        url = "/api/media/local/metadata"
+        versions = (await client.get(url + "/versions", headers=user_headers)).json()
+        assert len(versions) == 16
+        bucket = episode.guid.int >> 124
+        response = await client.get(url, headers=user_headers, params={"bucket": bucket})
+        assert "Episode" in [item["title"] for item in response.json()["items"]]
+        episode.title = "Renamed"
+        await db_session.commit()
+        changed = (await client.get(url + "/versions", headers=user_headers)).json()
+        assert [i for i in range(16) if versions[i] != changed[i]] == [bucket]
+
+    @pytest.mark.parametrize("restriction", ["age", "library"])
+    async def test_local_metadata_excludes_inaccessible_files(
+        self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers, restriction
+    ):
+        if restriction == "age":
+            test_user.parental_max_age = 12
+        else:
+            test_user.allowed_libraries = ["music"]
+        movie = await _create_media_item(db_session, media_type=MediaType.MOVIES, min_age=18)
+        url = "/api/media/local/metadata"
+        before = (await client.get(url + "/versions", headers=user_headers)).json()
+        db_session.add(MediaFile(
+            guid=uuid.uuid4(), media_item_guid=movie.guid, file_path="/private/hidden.mkv"
+        ))
+        await db_session.commit()
+        assert (await client.get(url + "/versions", headers=user_headers)).json() == before
+        response = await client.get(url, headers=user_headers)
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+
     async def test_filter_by_availability_releases(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
     ):

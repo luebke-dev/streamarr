@@ -12,8 +12,8 @@ import json
 import logging
 import math
 import uuid
+from contextlib import nullcontext
 from datetime import UTC, datetime
-from io import BytesIO
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -30,6 +30,26 @@ from streamarr.api.dependencies import (
     CurrentUser,
     DatabaseSession,
     UserPermissionsDep,
+)
+
+# Pure remote-image / trailer normalizers extracted from this router (kept as a
+# re-import so existing `from streamarr.api.v1.media import _trailer_candidates`
+# call sites keep working).
+from streamarr.api.v1._media_artwork import (
+    _append_image_transform_query,
+    _artwork_cache_enabled,
+    _artwork_cache_key,
+    _artwork_headers,
+    _artwork_storage_root,
+    _validate_artwork_proxy_url,
+)
+from streamarr.api.v1._media_normalizers import (
+    _find_remote_image,
+    _image_language_matches,
+    _normalize_remote_image,
+    _parse_datetime,
+    _remote_image_candidates,
+    _trailer_candidates,
 )
 from streamarr.api.v1.media_filters import MediaListQuery, media_type_for_library
 from streamarr.auth.dependencies import _real_client_ip, get_current_superuser
@@ -66,9 +86,6 @@ from streamarr.services.artwork import (
     image_media_type_for_pil_format as _image_media_type_for_pil_format,
 )
 from streamarr.services.artwork import (
-    pil_format_for_content_type as _pil_format_for_content_type,
-)
-from streamarr.services.artwork import (
     pil_format_for_image_format as _pil_format_for_image_format,
 )
 from streamarr.services.artwork import (
@@ -79,6 +96,21 @@ from streamarr.services.artwork import (
 )
 from streamarr.services.cache_control import clear_rendered_layout_cache
 from streamarr.services.download_status import download_phase
+from streamarr.services.image_cache import (
+    artwork_cache_path as _artwork_cache_path,
+)
+from streamarr.services.image_cache import (
+    artwork_lock as _artwork_lock,
+)
+from streamarr.services.image_cache import (
+    cached_artwork as _cached_artwork,
+)
+from streamarr.services.image_cache import (
+    is_provider_artwork,
+)
+from streamarr.services.image_cache import (
+    write_artwork_cache_file as _write_artwork_cache_file,
+)
 from streamarr.services.library import LibraryService
 from streamarr.services.media import MediaService
 from streamarr.services.media_access import (
@@ -111,28 +143,6 @@ from streamarr.services.show_resume import ShowResumeError, ShowResumeService
 from streamarr.services.translation import TranslationService
 from streamarr.utils.http import get_pinned_async_client
 from streamarr.utils.net import UnsafeUrlError, safe_get
-
-# Pure remote-image / trailer normalizers extracted from this router (kept as a
-# re-import so existing `from streamarr.api.v1.media import _trailer_candidates`
-# call sites keep working).
-from streamarr.api.v1._media_artwork import (
-    _append_image_transform_query,
-    _artwork_cache_enabled,
-    _artwork_cache_key,
-    _artwork_cache_path,
-    _artwork_cache_root,
-    _artwork_headers,
-    _artwork_storage_root,
-    _validate_artwork_proxy_url,
-)
-from streamarr.api.v1._media_normalizers import (
-    _find_remote_image,
-    _image_language_matches,
-    _normalize_remote_image,
-    _parse_datetime,
-    _remote_image_candidates,
-    _trailer_candidates,
-)
 
 add_download = worker_tasks.add_download
 add_music_download = worker_tasks.add_music_download
@@ -380,6 +390,7 @@ def _stored_image_media_type(storage_path: Path) -> str:
         "png": "image/png",
         "webp": "image/webp",
         "avif": "image/avif",
+        "gif": "image/gif",
     }.get(extension, "application/octet-stream")
 
 
@@ -482,13 +493,6 @@ def _transformed_image_response(
     )
 
 
-def _write_artwork_cache_file(cache_path: Path, content: bytes) -> None:
-    """Atomically persist proxied artwork bytes to the on-disk cache."""
-    tmp_path = cache_path.with_suffix(f"{cache_path.suffix}.tmp")
-    tmp_path.write_bytes(content)
-    tmp_path.replace(cache_path)
-
-
 def _enforce_proxy_output_limit(
     *,
     width: int | None,
@@ -561,8 +565,8 @@ async def proxy_artwork_image(
     cache_enabled = _artwork_cache_enabled()
     if_none_match = request.headers.get("if-none-match")
 
-    if cache_enabled:
-        for cached_path in _artwork_cache_root().glob(f"{cache_key}.*"):
+    async with _artwork_lock(cache_key) if cache_enabled else nullcontext():
+        if cache_enabled and (cached_path := _cached_artwork(cache_key)):
             media_type = _stored_image_media_type(cached_path)
             headers = _artwork_headers(cache_key, "hit")
             record_artwork_cache_event("hit", artwork_host)
@@ -571,55 +575,55 @@ async def proxy_artwork_image(
                 return Response(status_code=304, headers=headers)
             return FileResponse(cached_path, media_type=media_type, headers=headers)
 
-    # Cache miss: this request is about to hit the upstream CDN, so it is the
-    # one worth budgeting. ``_real_client_ip`` walks the trusted-proxy chain —
-    # using ``request.client.host`` here made every user share the *nginx*
-    # container's single bucket.
-    client_host = _real_client_ip(request) or "anonymous"
-    rate_key = uuid.uuid5(uuid.NAMESPACE_URL, f"artwork-proxy:{client_host}")
-    try:
-        within_limit = await check_and_record(
-            rate_key,
-            "artwork_proxy",
-            _ARTWORK_PROXY_RATE_LIMIT,
-            _ARTWORK_PROXY_RATE_PERIOD_MINUTES,
-        )
-    except Exception as exc:  # best-effort: never break <img> rendering on Redis hiccups
-        logger.debug("Artwork proxy rate-limit check failed open: %s", exc)
-        within_limit = True
-    if not within_limit:
-        raise HTTPException(
-            status_code=429,
-            detail="Artwork proxy rate limit reached. Please wait.",
-        )
+        # Cache miss: this request is about to hit the upstream CDN, so it is the
+        # one worth budgeting. ``_real_client_ip`` walks the trusted-proxy chain —
+        # using ``request.client.host`` here made every user share the *nginx*
+        # container's single bucket.
+        client_host = _real_client_ip(request) or "anonymous"
+        rate_key = uuid.uuid5(uuid.NAMESPACE_URL, f"artwork-proxy:{client_host}")
+        try:
+            within_limit = await check_and_record(
+                rate_key,
+                "artwork_proxy",
+                _ARTWORK_PROXY_RATE_LIMIT,
+                _ARTWORK_PROXY_RATE_PERIOD_MINUTES,
+            )
+        except Exception as exc:  # best-effort: never break <img> rendering on Redis hiccups
+            logger.debug("Artwork proxy rate-limit check failed open: %s", exc)
+            within_limit = True
+        if not within_limit:
+            raise HTTPException(
+                status_code=429,
+                detail="Artwork proxy rate limit reached. Please wait.",
+            )
 
-    content, media_type = await _fetch_remote_image(url)
-    if transform_params:
-        content, media_type = await asyncio.to_thread(
-            _transform_image_bytes,
-            content,
-            content_type=media_type,
-            width=width,
-            height=height,
-            max_width=max_width,
-            max_height=max_height,
-            quality=quality,
-            image_format=format,
-            fill_width=fill_width,
-            fill_height=fill_height,
-        )
+        content, media_type = await _fetch_remote_image(url)
+        if transform_params:
+            content, media_type = await asyncio.to_thread(
+                _transform_image_bytes,
+                content,
+                content_type=media_type,
+                width=width,
+                height=height,
+                max_width=max_width,
+                max_height=max_height,
+                quality=quality,
+                image_format=format,
+                fill_width=fill_width,
+                fill_height=fill_height,
+            )
 
-    cache_status = "disabled"
-    if cache_enabled:
-        cache_path = _artwork_cache_path(cache_key, media_type)
-        await asyncio.to_thread(_write_artwork_cache_file, cache_path, content)
-        cache_status = "miss"
+        cache_status = "disabled"
+        if cache_enabled:
+            cache_path = _artwork_cache_path(cache_key, media_type)
+            await asyncio.to_thread(_write_artwork_cache_file, cache_path, content)
+            cache_status = "miss"
 
-    record_artwork_cache_event(cache_status, artwork_host)
-    headers = _artwork_headers(cache_key, cache_status)
-    if if_none_match == headers["ETag"] and cache_enabled:
-        return Response(status_code=304, headers=headers)
-    return Response(content=content, media_type=media_type, headers=headers)
+        record_artwork_cache_event(cache_status, artwork_host)
+        headers = _artwork_headers(cache_key, cache_status)
+        if if_none_match == headers["ETag"] and cache_enabled:
+            return Response(status_code=304, headers=headers)
+        return Response(content=content, media_type=media_type, headers=headers)
 
 
 async def warm_artwork_cache_urls(urls: list[str], limit: int = 40) -> int:
@@ -643,14 +647,15 @@ async def warm_artwork_cache_urls(urls: list[str], limit: int = 40) -> int:
         try:
             _validate_artwork_proxy_url(url)
             cache_key = _artwork_cache_key(url, {})
-            if any(_artwork_cache_root().glob(f"{cache_key}.*")):
-                continue
+            async with _artwork_lock(cache_key):
+                if _cached_artwork(cache_key) is not None:
+                    continue
 
-            content, media_type = await _fetch_remote_image(url)
-            cache_path = _artwork_cache_path(cache_key, media_type)
-            await asyncio.to_thread(_write_artwork_cache_file, cache_path, content)
-            record_artwork_cache_event("warmup", urlsplit(url).hostname)
-            warmed += 1
+                content, media_type = await _fetch_remote_image(url)
+                cache_path = _artwork_cache_path(cache_key, media_type)
+                await asyncio.to_thread(_write_artwork_cache_file, cache_path, content)
+                record_artwork_cache_event("warmup", urlsplit(url).hostname)
+                warmed += 1
         except Exception as exc:
             record_artwork_cache_event("warmup_failed", urlsplit(url).hostname)
             logger.debug("Failed to warm artwork cache for %s: %s", url, exc)
@@ -809,6 +814,59 @@ async def list_media_items(
         per_page=filters.per_page,
         total_pages=total_pages,
     )
+
+class LocalMetadata(MediaItemSummary):
+    """Display fields only. Never include filesystem paths or download links."""
+
+    parent_guid: uuid.UUID | None
+    sequence_number: int | None
+    description: str | None
+    tagline: str | None
+    updated_at: datetime
+
+
+class LocalMetadataPage(BaseModel):
+    items: list[LocalMetadata]
+    next_cursor: uuid.UUID | None
+
+
+@router.get("/local/metadata/versions")
+async def local_metadata_versions(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+) -> list[str]:
+    return await LibraryService(db).local_metadata_versions(
+        allowed_media_types_for_permissions(current_user, permissions),
+        max_age_for_user(current_user),
+        current_user.ui_language,
+    )
+
+
+@router.get("/local/metadata")
+async def local_metadata(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    after: uuid.UUID | None = None,
+    limit: int = Query(500, ge=1, le=500),
+    bucket: int | None = Query(None, ge=0, le=15),
+) -> LocalMetadataPage:
+    """Page through visible file-backed titles and their parent containers."""
+    items = await LibraryService(db).local_metadata_page(
+        allowed_media_types_for_permissions(current_user, permissions),
+        max_age_for_user(current_user),
+        bucket,
+        after,
+        limit + 1,
+    )
+    page = [LocalMetadata.model_validate(item) for item in items[:limit]]
+    await TranslationService(db).apply_translations(page, current_user.ui_language)
+    return LocalMetadataPage(
+        items=page,
+        next_cursor=page[-1].guid if len(items) > limit else None,
+    )
+
 
 @router.post("", response_model=MediaItemRead)
 async def create_media_item(
@@ -2285,6 +2343,7 @@ async def get_media_image_transform(
 
 @router.get("/{item_guid}/images/{image_type}/proxy")
 async def proxy_media_image(
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,  # noqa: ARG001
     item_guid: uuid.UUID,
@@ -2307,6 +2366,17 @@ async def proxy_media_image(
     source_url = media_item.poster_path if image_type == "poster" else media_item.backdrop_path
     if not source_url:
         raise HTTPException(status_code=404, detail=f"{image_type.title()} image not found")
+
+    if is_provider_artwork(source_url):
+        response = await proxy_artwork_image(
+            request, url=source_url, width=width, height=height, max_width=max_width,
+            max_height=max_height, quality=quality, format=format, fill_width=fill_width,
+            fill_height=fill_height,
+        )
+        # The selected artwork can change while the item's endpoint stays stable.
+        response.headers["Cache-Control"] = "private, max-age=600"
+        response.headers["Vary"] = "Authorization"
+        return response
 
     content, media_type = await _fetch_remote_image(source_url)
     should_transform = any(
@@ -2449,7 +2519,11 @@ async def get_uploaded_media_image_content(
     if not storage_path.is_file():
         raise HTTPException(status_code=404, detail="Image not found")
 
-    return FileResponse(storage_path, media_type=_stored_image_media_type(storage_path))
+    return FileResponse(
+        storage_path,
+        media_type=_stored_image_media_type(storage_path),
+        headers={"Cache-Control": "private, max-age=600", "Vary": "Authorization"},
+    )
 
 
 @router.get("/{item_guid}/images/{image_type}/content/{asset_name}/transform")
