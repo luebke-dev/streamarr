@@ -2367,6 +2367,19 @@ export default {
 
   // Installation Page
   setupGuide: {
+    statusFailed: 'Streamarr could not check the installation. Check that the server is running and try again.',
+    recheck: 'Check again',
+    loadTypesFailed: 'Could not load library types or plugins. Reload this page to try again.',
+    folderHint: 'With default Docker Compose settings, copy a movie to data/library/movies on the host. Choose Movies and check that the server path is /library/movies.',
+    quickStart: 'Skip optional steps and review',
+    noLibraries: 'No active libraries yet. You can finish now and add one later.',
+    startScan: 'Finish and start scan',
+    scanTitle: 'Library scan',
+    scanUnknown: 'Could not retrieve the scan status. Check Tasks before starting another scan.',
+    scanFailed: 'The scan failed. Check the task history and folder permissions.',
+    scanEmpty: 'Scan finished. No local titles found. Check the mounted folders and read permissions, then run the scan again under Tasks.',
+    scanReady: 'Scan finished. Choose a local title to open its details.',
+    tasks: 'View tasks',
     title: 'Setup',
     later: 'Finish later',
     back: 'Return to setup',
@@ -2400,7 +2413,7 @@ export default {
     finish: 'Review',
     finishText: 'Review your choices. The first scan runs in the background. Track progress under Tasks.',
     scan: 'Scan enabled libraries now',
-    queued: 'Library scan queued',
+    queued: 'The scan runs in the background. You can leave this page while it finishes.',
     done: 'Go to home',
     failed: 'Setup failed. Check your connection and try again.',
   },
@@ -2442,7 +2455,7 @@ export default {
     step3Title: 'Confirmation',
     step3Caption: 'Review your settings',
     confirmationInfo:
-      'Please review your settings. After installation, you can log in with your credentials.',
+      'Review your settings. Streamarr will sign you in and open the library setup.',
     adminAccount: 'Administrator',
 
     // Navigation

@@ -9,10 +9,16 @@
       <h1 class="text-h4 q-my-md">{{ t('setupGuide.title') }}</h1>
       <q-banner v-if="error" class="bg-negative text-white rounded-borders"
         >{{ error }}
-        <q-btn flat icon="mdi-refresh" :aria-label="t('setupGuide.retry')" @click="load" />
+        <q-btn
+          flat
+          icon="mdi-refresh"
+          :aria-label="t('setupGuide.retry')"
+          @click="pendingRun ? finish() : load()"
+        />
       </q-banner>
-      <q-spinner v-if="!wizard && !error" size="32px" />
-      <template v-if="wizard">
+      <q-spinner v-if="!scanRun && !wizard && !error" size="32px" />
+      <SetupScan v-if="scanRun" :key="scanRun" :run-id="scanRun" />
+      <template v-else-if="wizard">
         <q-linear-progress rounded size="5px" :value="(index + 1) / steps.length" class="q-mb-lg" />
         <div class="row q-col-gutter-lg">
           <nav class="col-12 col-sm-4">
@@ -50,15 +56,52 @@
                     >
                   </q-item>
                 </q-list>
-                <q-btn
-                  v-if="step === 'libraries'"
-                  outline
-                  no-caps
-                  icon="mdi-folder-plus-outline"
-                  :label="t('adminLibrary.createLibrary')"
-                  to="/admin/libraries/create?setup=libraries"
-                />
+                <template v-if="step === 'libraries'">
+                  <p v-if="!libraries.length">{{ t('setupGuide.folderHint') }}</p>
+                  <div class="row q-gutter-sm">
+                    <q-btn
+                      v-for="choice in choices"
+                      :key="choice.type"
+                      outline
+                      no-caps
+                      icon="mdi-plus"
+                      :label="choice.label"
+                      :to="{
+                        path: '/admin/libraries/create',
+                        query: { setup: 'libraries', type: choice.type },
+                      }"
+                    />
+                    <q-btn
+                      v-if="!choices.length && !libraries.length"
+                      outline
+                      no-caps
+                      icon="mdi-folder-plus-outline"
+                      :label="t('adminLibrary.createLibrary')"
+                      to="/admin/libraries/create?setup=libraries"
+                    />
+                  </div>
+                  <q-btn
+                    v-if="libraries.length"
+                    class="q-mt-lg"
+                    unelevated
+                    no-caps
+                    color="primary"
+                    icon="mdi-play-circle-outline"
+                    :label="t('setupGuide.quickStart')"
+                    to="/admin/setup?step=finish"
+                  />
+                </template>
                 <template v-else>
+                  <q-banner v-if="!libraries.length" class="q-mb-md rounded-borders">
+                    {{ t('setupGuide.noLibraries') }}
+                    <template #action
+                      ><q-btn
+                        flat
+                        no-caps
+                        :label="t('adminLibrary.createLibrary')"
+                        to="/admin/setup?step=libraries"
+                    /></template>
+                  </q-banner>
                   <p>{{ t('setupGuide.providers') }} · {{ providers || '—' }}</p>
                   <p>{{ t('setupGuide.network') }} · {{ savedUrl || '—' }}</p>
                   <q-checkbox
@@ -170,7 +213,7 @@
                   no-caps
                   color="primary"
                   icon="mdi-check"
-                  :label="t('setupGuide.done')"
+                  :label="scan ? t('setupGuide.startScan') : t('setupGuide.done')"
                   :loading="busy"
                   @click="finish"
                 />
@@ -184,7 +227,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -194,6 +237,8 @@ import {
   getSystemSettings,
   savePublicUrl,
 } from 'src/services/acquisitionAdminService'
+import SetupScan from './SetupScan.vue'
+import { getLibraryTypes } from 'src/services/libraryAdminService'
 import { runTask } from 'src/services/systemAdminService'
 
 const { t } = useI18n()
@@ -211,6 +256,12 @@ const icons = [
 ]
 const index = computed(() => Math.max(0, steps.indexOf(route.query.step)))
 const step = computed(() => steps[index.value])
+const scanRun = computed(() =>
+  typeof route.query.run === 'string' && /^[a-zA-Z0-9_-]+$/.test(route.query.run)
+    ? route.query.run
+    : '',
+)
+const choices = ref([])
 const wizard = ref(null),
   libraries = ref([]),
   error = ref(''),
@@ -250,6 +301,7 @@ async function load() {
       savedUrl.value || (['http:', 'https:'].includes(location.protocol) ? location.origin : '')
     scan.value = !status.completed && !!rows.length
     wizard.value = status
+    choices.value = await getLibraryTypes().catch(() => [])
   } catch {
     error.value = t('setupGuide.failed')
   }
@@ -268,24 +320,38 @@ async function save() {
     busy.value = false
   }
 }
+const pendingRun = ref('')
 async function finish() {
+  if (busy.value) return
   busy.value = true
   error.value = ''
   try {
-    if (scan.value && libraries.value.length) {
-      await runTask('scan_media_libraries')
-      scan.value = false
-      q.notify({ type: 'positive', message: t('setupGuide.queued') })
+    if (scan.value && libraries.value.length && !pendingRun.value) {
+      const job = await runTask('scan_media_libraries')
+      pendingRun.value = job.run_id
     }
     await completeInstallWizard()
-    await router.replace('/')
+    await router.replace(
+      pendingRun.value
+        ? { path: '/admin/setup', query: { step: 'finish', run: pendingRun.value } }
+        : '/',
+    )
   } catch {
     error.value = t('setupGuide.failed')
   } finally {
     busy.value = false
   }
 }
-onMounted(load)
+watch(
+  scanRun,
+  (run) => {
+    if (!run) {
+      pendingRun.value = ''
+      load()
+    }
+  },
+  { immediate: true },
+)
 </script>
 
 <style scoped>

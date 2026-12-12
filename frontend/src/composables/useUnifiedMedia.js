@@ -49,7 +49,8 @@ export function invalidateMediaCache(guid) {
  * @param {boolean} params.order_desc - Descending order (default: true)
  * @returns {Promise} API response with paginated media items
  */
-export async function listMediaItems(params = {}) {
+export async function listMediaItems(params = {}, { fresh = false } = {}) {
+  if (fresh) return (await api.get('/api/media', { params })).data
   const response = await cachedApiGet(
     '/api/media',
     { params },

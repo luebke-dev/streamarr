@@ -763,10 +763,8 @@ async def list_media_items(
     filters: MediaListQuery = Depends(),
 ):
     """List media items with filtering and pagination."""
-    service = LibraryService(db)
-
     if not filters.media_type and filters.library_guid:
-        library = await service.get_library(filters.library_guid)
+        library = await LibraryService(db).get_library(filters.library_guid)
         if library:
             filters.media_type = media_type_for_library(library.type)
             logger.info(
@@ -775,31 +773,38 @@ async def list_media_items(
                 library.name,
             )
 
-    if filters.media_type:
-        require_library_access_for_media_type(
-            current_user,
-            permissions,
-            filters.media_type,
-        )
-
-    filter_kwargs = filters.service_kwargs(
-        user_guid=current_user.guid,
-        max_age=max_age_for_user(current_user),
-        allowed_media_types=allowed_media_types_for_permissions(
-            current_user,
-            permissions,
-        ),
+    return await media_page(
+        db, current_user, permissions, filters.service_kwargs(),
+        page=filters.page, per_page=filters.per_page,
+        order_by=filters.order_by, order_desc=filters.order_desc,
     )
+
+
+async def media_page(
+    db: DatabaseSession, current_user: CurrentUser, permissions: UserPermissionsDep,
+    filters: dict, *, page: int, per_page: int,
+    order_by: str = "created_at", order_desc: bool = True,
+) -> PaginatedMediaSummaryResponse:
+    """Apply identical access, age and translation rules for HTTP and MCP."""
+    service = LibraryService(db)
+    if filters.get("media_type"):
+        require_library_access_for_media_type(current_user, permissions, filters["media_type"])
+    filter_kwargs = {
+        **filters,
+        "user_guid": current_user.guid,
+        "max_age": max_age_for_user(current_user),
+        "allowed_media_types": allowed_media_types_for_permissions(current_user, permissions),
+    }
     items = await service.list_media_items(
         **filter_kwargs,
-        limit=filters.per_page,
-        offset=filters.offset,
-        order_by=filters.order_by,
-        order_desc=filters.order_desc,
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        order_by=order_by,
+        order_desc=order_desc,
         slim=True,
     )
     total = await service.count_media_items(**filter_kwargs)
-    total_pages = math.ceil(total / filters.per_page) if total > 0 else 1
+    total_pages = math.ceil(total / per_page) if total > 0 else 1
     items_read = [MediaItemSummary.model_validate(item) for item in items]
 
     await TranslationService(db).apply_translations(
@@ -810,8 +815,8 @@ async def list_media_items(
     return PaginatedMediaSummaryResponse(
         items=items_read,
         total=total,
-        page=filters.page,
-        per_page=filters.per_page,
+        page=page,
+        per_page=per_page,
         total_pages=total_pages,
     )
 

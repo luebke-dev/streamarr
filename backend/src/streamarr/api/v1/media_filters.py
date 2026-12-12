@@ -1,6 +1,7 @@
 """FastAPI dependency objects for media list filtering."""
 
 import uuid
+from typing import Annotated
 
 from fastapi import Query
 
@@ -61,6 +62,7 @@ class MediaListQuery:
         exclude_platform_ids: list[int] | None = Query(
             None, description="Exclude any of these platforms"
         ),
+        include_children: Annotated[bool, Query(description="Include episodes and tracks")] = False,
         availability: str | None = Query(
             None,
             description="Filter by file/release availability",
@@ -144,6 +146,7 @@ class MediaListQuery:
         self.platform_id = platform_id
         self.platform_ids = platform_ids
         self.exclude_platform_ids = exclude_platform_ids
+        self.include_children = include_children
         self.availability = availability
         self.has_poster = has_poster
         self.has_backdrop = has_backdrop
@@ -173,13 +176,7 @@ class MediaListQuery:
     def offset(self) -> int:
         return (self.page - 1) * self.per_page
 
-    def service_kwargs(
-        self,
-        *,
-        user_guid: uuid.UUID,
-        max_age: int | None,
-        allowed_media_types: list[MediaType] | None,
-    ) -> dict:
+    def service_kwargs(self) -> dict:
         return {
             "library_guid": self.library_guid,
             "media_type": self.media_type,
@@ -212,9 +209,6 @@ class MediaListQuery:
             "exclude_person_name": self.exclude_person_name,
             "is_favorite": self.is_favorite,
             "is_played": self.is_played,
-            "user_guid": user_guid,
             "search_term": self.search_term,
-            "top_level_only": self.parent_guid is None,
-            "max_age": max_age,
-            "allowed_media_types": allowed_media_types,
+            "top_level_only": self.parent_guid is None and not self.include_children,
         }
