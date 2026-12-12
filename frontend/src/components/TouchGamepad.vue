@@ -4,7 +4,7 @@
       v-for="(label, i) in ['L', 'R']"
       :key="label"
       :data-move="'stick' + i"
-      :style="gamePosition(positions['stick' + i])"
+      :style="{ ...gamePosition(positions['stick' + i]), '--lock-radius': lockRadius }"
       class="stick"
       :aria-label="$t('playPage.stickLock', { stick: label })"
       :class="[i ? 'right' : 'left', { locked: locked[i] }]"
@@ -18,8 +18,10 @@
         :style="{
           transform: 'translate(' + axes[i * 2] * 55 + '%, ' + axes[i * 2 + 1] * 55 + '%)',
         }"
-        >{{ label }}</span
       >
+        <i v-if="locked[i]" class="mdi mdi-lock" aria-hidden="true" />
+        <template v-else>{{ label }}</template>
+      </span>
     </div>
     <button
       v-for="(label, i) in labels"
@@ -67,6 +69,7 @@ const buttons = ref(labels.map(() => false))
 const axes = ref([0, 0, 0, 0])
 const held = new Map()
 const locked = ref([false, false])
+const lockRadius = 1.5
 
 function publish() {
   emit('input', {
@@ -99,12 +102,12 @@ function move(e) {
   const x = e.clientX - rect.left - rect.width / 2
   const y = e.clientY - rect.top - rect.height / 2
   const r = Math.hypot(x, y)
-  // Full deflection is available well inside the rim. Only a swipe beyond
-  // the rim latches it. A small return margin avoids flicker under the thumb.
+  // The dashed guide and the gesture use the same multiple of the stick radius.
   const stick = i - 16
   if (e.type === 'pointermove' && rect.width > 0) {
-    if (r > rect.width * 0.5) locked.value[stick] = true
-    else if (r < rect.width * 0.44) locked.value[stick] = false
+    const threshold = (rect.width / 2) * lockRadius
+    if (r >= threshold) locked.value[stick] = true
+    else if (r < threshold - rect.width * 0.08) locked.value[stick] = false
   }
   const scale = r < rect.width * 0.06 ? 0 : 1 / Math.max(r, rect.width * 0.3)
   axes.value.splice(stick * 2, 2, x * scale, y * scale)
@@ -190,8 +193,14 @@ button {
     font: bold 0.36em system-ui;
   }
 }
-.stick:active:not(.locked) {
-  border: 2px dashed #ffffffbb;
+.stick:active:not(.locked)::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: 50%;
+  border: 1px dashed #ffffffaa;
+  transform: scale(var(--lock-radius));
 }
 .stick.locked {
   border-color: #70dcff;

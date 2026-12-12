@@ -1659,7 +1659,7 @@ export default {
     gameVideo: 'Serie weiterschauen',
     gameVideoEmpty: 'Keine angefangenen Folgen',
     gameVideoError: 'Folge konnte nicht geladen werden.',
-    stickLock: 'Stick {stick} – über den Rand ziehen zum Halten, antippen zum Loslassen',
+    stickLock: 'Stick {stick} – bis zum äußeren Ring ziehen zum Halten, antippen zum Loslassen',
     pipSize: 'Videogröße ändern',
     layoutEdit: 'Layout bearbeiten',
     layoutReset: 'Positionen zurücksetzen',
