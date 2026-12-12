@@ -107,6 +107,8 @@ class SessionRequest(BaseModel):
 
 
 class ReconnectRequest(SessionRequest):
+    width: int | None = Field(default=None, ge=64, le=8192)
+    height: int | None = Field(default=None, ge=64, le=8192)
     mode: Literal["reconnect", "join", "takeover"] = "reconnect"
     media_id: UUID | None = None
 
@@ -429,11 +431,13 @@ class CompanionMedia(BaseModel):
     kind: Literal["episode", "movie", "song"]
     position: float = Field(ge=0, le=604800)
     paused: bool
+    parked: bool = False
     show: str | None = Field(default=None, max_length=512)
     season: int | None = None
     episode: int | None = None
     game_volume: int | None = Field(default=None, ge=0, le=100)
     video_volume: int | None = Field(default=None, ge=0, le=100)
+    music_volume: int | None = Field(default=None, ge=0, le=100)
     audio_language: str | None = Field(default=None, max_length=35)
     subtitle_language: str | None = Field(default=None, max_length=35)
     subtitles_off: bool | None = None
@@ -486,6 +490,8 @@ async def reconnect(
             "ice_servers": ice,
             "websocket_url": session_websocket_url(body.session_id),
         }
+        if body.width and body.height:
+            extra["websocket_url"] += f"?fit_width={body.width}&fit_height={body.height}"
     record = await get_session_record(body.session_id)
     if not record or record.get("user_id") != user_id or not record.get("media_id"):
         raise HTTPException(status_code=404, detail="Session not found")

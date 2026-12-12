@@ -19,6 +19,27 @@ stores per-device video, audio, input and network preferences. Changes apply
 to the next launch. Run `game-live-check` with `GAME_CODEC` set to `auto`,
 `h264`, `hevc`, `av1` or `hevc444` to exercise a disposable session.
 
+For a reconnect check, use a disposable session and a join ticket. Set
+`GAME_DROP_AFTER=5`, `GAME_SECONDS=15` and `GAME_KEEP_ACTIVE=1` on
+`game-live-check`. This closes the first signaling connection and checks that
+the frame counter advances after the interruption. The diagnostic reuses its
+short-lived test ticket. The signed-in desktop app requests a new ticket
+from Streamarr and uses **Join** when recovering an attached stream.
+
+The bundled coturn service uses ports 49200–49220. A single device may
+reserve multiple ports. Lightrays closes its libnice agent before stopping
+the pipeline. The desktop app uses the WebRTC close action on GStreamer
+1.28 and later. Compose also requests a 120-second allocation limit for
+abandoned peers. Active connections refresh their leases.
+
+For a regression check, use a dedicated relay and repeat the join and
+disconnect cycle more times than there are relay ports. Check that the
+allocation count in the coturn logs returns to its initial value after the
+last disconnect. Monitor `lightrays_ice_close_failures_total` for missing
+ICE agents or release timeouts on the host. This counter does not measure
+client allocations. A rising allocation count while no sessions are active
+or `no available ports` in the coturn logs warrants investigation.
+
 - Auto prefers HEVC above 4096 pixels when available. H.264 scales to fit.
   Preserve the `X-Streamarr-HEVC` header across the WebSocket proxy.
 - AV1 requires `nvav1enc`, `av1parse` and `rtpav1pay` on the server.

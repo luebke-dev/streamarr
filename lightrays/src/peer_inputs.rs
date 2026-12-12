@@ -1,0 +1,201 @@
+use crate::input;
+use serde_json::Value;
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub struct Inputs(HashMap<u64, Device>);
+
+#[derive(Default)]
+struct Device {
+    pending: bool,
+    held: HashMap<Control, Value>,
+}
+
+#[derive(Hash, Eq, PartialEq)]
+enum Control {
+    Key(u32),
+    Mouse(u32),
+    Button(u64, u64),
+    Trigger(u64, u64),
+    Axis(u64, i64, i64),
+}
+
+fn control(v: &Value) -> Option<(Control, bool)> {
+    let player = v["player"].as_u64().unwrap_or(0);
+    if player > 15 {
+        return None;
+    }
+    let pressed = v["pressed"].as_bool().unwrap_or(false);
+    let moved = v["value"].as_f64().unwrap_or_default() != 0.;
+    Some(match v["type"].as_str()? {
+        "key" => (
+            Control::Key(input::js_code_to_linux(v["code"].as_str()?)?),
+            pressed,
+        ),
+        "mousebutton" => (
+            Control::Mouse(input::browser_button_to_linux(
+                v["button"].as_u64().unwrap_or(0) as u32,
+            )),
+            pressed,
+        ),
+        "gamepadbutton" => {
+            let i = v["index"].as_u64()?;
+            input::browser_gamepad_button(i.try_into().ok()?)?;
+            (Control::Button(player, i), pressed)
+        }
+        "gamepadtrigger" => {
+            let i = v["index"].as_u64()?;
+            if i > 1 || v["value"].as_u64()? > 255 {
+                return None;
+            }
+            (Control::Trigger(player, i), moved)
+        }
+        "gamepadaxis" => {
+            v["value"].as_f64()?;
+            (
+                Control::Axis(
+                    player,
+                    v["stick"].as_i64()?.clamp(0, 1),
+                    v["axis"].as_i64()?.clamp(0, 1),
+                ),
+                moved,
+            )
+        }
+        _ => return None,
+    })
+}
+
+impl Inputs {
+    pub fn enter(&mut self, id: u64, pending: bool) {
+        self.0.insert(
+            id,
+            Device {
+                pending,
+                ..Default::default()
+            },
+        );
+    }
+
+    // Only keep stateful events during negotiation. A stick held before
+    // the first frame may never generate a second change event.
+    pub fn route(&mut self, id: u64, v: &Value, send: impl FnOnce(&Value)) {
+        let Some(device) = self.0.get_mut(&id) else {
+            return;
+        };
+        if let Some((key, held)) = control(v) {
+            if held {
+                device.held.insert(key, v.clone());
+            } else {
+                device.held.remove(&key);
+                if device.pending {
+                    return;
+                }
+                if let Some(other) = self
+                    .0
+                    .values()
+                    .filter(|d| !d.pending)
+                    .find_map(|d| d.held.get(&key))
+                {
+                    if matches!(key, Control::Axis(..) | Control::Trigger(..)) {
+                        send(other)
+                    }
+                    return;
+                }
+                return send(v);
+            }
+        }
+        if !device.pending {
+            send(v)
+        }
+    }
+
+    pub fn leave(&mut self, id: u64, mut send: impl FnMut(&Value)) {
+        let Some(device) = self.0.remove(&id) else {
+            return;
+        };
+        if device.pending {
+            return;
+        }
+        for (key, mut event) in device.held {
+            if let Some(other) = self
+                .0
+                .values()
+                .filter(|d| !d.pending)
+                .find_map(|d| d.held.get(&key))
+            {
+                if matches!(key, Control::Axis(..) | Control::Trigger(..)) {
+                    send(other)
+                }
+                continue;
+            }
+            if matches!(key, Control::Axis(..) | Control::Trigger(..)) {
+                event["value"] = 0.into()
+            } else {
+                event["pressed"] = false.into()
+            }
+            send(&event)
+        }
+    }
+
+    pub fn takeover(&mut self, id: u64, mut send: impl FnMut(&Value)) {
+        if !self.0.get(&id).is_some_and(|d| d.pending) {
+            return;
+        }
+        for old in self.0.keys().copied().collect::<Vec<_>>() {
+            if old != id {
+                self.leave(old, &mut send)
+            }
+        }
+        let device = self.0.get_mut(&id).unwrap();
+        device.pending = false;
+        for v in device.held.values() {
+            send(v)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn buffered_takeover_releases_old_controls_and_rejects_late_packets() {
+        let mut i = Inputs::default();
+        i.enter(1, false);
+        i.enter(2, true);
+        let key = json!({"type":"key","code":"KeyW","pressed":true});
+        for v in [
+            &key,
+            &json!({"type":"mousebutton","button":0,"pressed":true}),
+            &json!({"type":"gamepadaxis","stick":0,"axis":1,"value":0.8}),
+            &json!({"type":"gamepadtrigger","index":1,"value":180}),
+        ] {
+            i.route(1, v, |_| {})
+        }
+        i.route(2, &key, |_| panic!());
+        let mut out = vec![];
+        i.takeover(2, |v| out.push(v.clone()));
+        assert_eq!(out.pop(), Some(key.clone()));
+        assert_eq!(out.len(), 4);
+        assert!(out.iter().all(|v| v["pressed"] == false || v["value"] == 0));
+        i.route(1, &key, |_| panic!());
+        i.leave(1, |_| panic!());
+    }
+
+    #[test]
+    fn shared_key_lasts_until_last_holder_leaves() {
+        let mut i = Inputs::default();
+        for id in 1..=2 {
+            i.enter(id, false);
+            i.route(
+                id,
+                &json!({"type":"key","code":"KeyW","pressed":true}),
+                |_| {},
+            );
+        }
+        i.leave(1, |_| panic!());
+        let mut released = false;
+        i.leave(2, |v| released = v["pressed"] == false);
+        assert!(released)
+    }
+}

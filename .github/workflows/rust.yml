@@ -60,6 +60,9 @@ jobs:
               libgstreamer1.0-dev
               libgstreamer-plugins-base1.0-dev
               libgstreamer-plugins-bad1.0-dev
+              libnice-dev
+              gstreamer1.0-nice
+              gstreamer1.0-plugins-bad
           - name: torrent-downloader
             path: downloaders/torrent
             apt: pkg-config libssl-dev

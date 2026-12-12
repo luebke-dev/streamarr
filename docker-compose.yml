@@ -355,6 +355,9 @@ services:
       - "--user=${LIGHTRAYS_TURN_USERNAME}:${LIGHTRAYS_TURN_PASSWORD}"
       - "--min-port=49200"
       - "--max-port=49220"
+      # Reclaim abandoned TURN allocations after abrupt handoffs. Live peers
+      # refresh their lease while the game itself keeps running.
+      - "--max-allocate-lifetime=120"
       # The relay address is the host's LAN address, named explicitly: without it
       # coturn advertises whichever interface it happens to pick first — measured
       # here as the docker bridge 172.21.0.1, which no client outside that bridge
