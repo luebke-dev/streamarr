@@ -208,7 +208,7 @@ import { useViewingProgress } from 'src/composables/useViewingProgress'
 import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
 import { getNativePlayer } from 'src/services/nativePlayer'
-import { checkDownloads, offlineItem } from 'src/services/offlineLibrary'
+import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
 import { localPlaybackUrl } from 'src/services/nativeOffline'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
@@ -774,8 +774,12 @@ const tryOfflinePlayback = async () => {
   // layer lower — and it is why a downloaded film plays in airplane mode.
   if (nativeSurfaceRequested.value) {
     if (navigator.onLine) {
-      await offlineStore.fetchManifest({force: true})
-      if (!offlineStore.findManifestItem(uuid.value, {forDownload: true})) return null
+      try {
+        await offlineStore.fetchManifest({force: true})
+        if (!offlineStore.findManifestItem(uuid.value, {forDownload: true})) return null
+      } catch (error) {
+        if (error.response && error.response.status < 500) throw error
+      }
     }
     const key = offlineItem(uuid.value)?.key
     const localUrl = key && await localPlaybackUrl(key).catch(() => null)
@@ -1603,7 +1607,7 @@ async function checkContent() {
   const allowed = await checkDownloads().catch(() => false)
   const item = allowed && offlineItem(uuid.value)
   if (item) {
-    contentInfo.value = item
+    contentInfo.value = await describeDownload(item)
     const response = await tryOfflinePlayback().catch(() => null)
     if (response) return setupStreamablePlayback(response)
   }

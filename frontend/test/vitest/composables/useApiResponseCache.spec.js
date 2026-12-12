@@ -1,0 +1,97 @@
+import { beforeEach, afterEach, it, expect, vi } from 'vitest'
+import { flushPromises } from '@vue/test-utils'
+import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { getMediaItem, getShowHierarchy } from 'src/composables/useUnifiedMedia'
+import { getPersonCredits, getShowResume } from 'src/services/userMediaService'
+import { refreshMetadata } from 'src/services/mediaService'
+
+const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
+vi.mock('boot/axios', () => ({ api: { get: mocks.get, post: mocks.post } }))
+vi.mock('src/stores/auth', () => ({ useAuthStore: () => mocks }))
+vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => mocks.server }))
+
+beforeEach(async () => {
+  await invalidateApiCache(() => true)
+  mocks.user = { guid: 'one', ui_language: 'de-DE' }
+  mocks.server = 'https://one.example'
+  mocks.get.mockReset().mockResolvedValue({ data: { title: 'Old', guid: 'show' } })
+  mocks.post.mockReset().mockResolvedValue({ data: {} })
+})
+afterEach(() => vi.useRealTimers())
+
+it('keeps metadata separate per user, language and server and skips guest storage', async () => {
+  await getShowHierarchy('show')
+  await getShowHierarchy('show')
+  expect(mocks.get).toHaveBeenCalledTimes(1)
+  mocks.user.ui_language = 'en-US'
+  await getShowHierarchy('show')
+  mocks.user.guid = 'two'
+  await getShowHierarchy('show')
+  mocks.server = 'https://two.example'
+  await getShowHierarchy('show')
+  mocks.user = null
+  await getShowHierarchy('show')
+  await getShowHierarchy('show')
+  expect(mocks.get).toHaveBeenCalledTimes(6)
+})
+
+it('shares in-flight reads and invalidates hierarchies after a metadata update', async () => {
+  await Promise.all([getShowHierarchy('show'), getShowHierarchy('show')])
+  expect(mocks.get).toHaveBeenCalledTimes(1)
+  await refreshMetadata('episode')
+  await getShowHierarchy('show')
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+})
+
+it('never revives a pending response after invalidation or removes the new request', async () => {
+  let finish
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+  )
+  const pending = cachedApiGet('/api/media/1')
+  await flushPromises()
+  await invalidateApiCache('/api/media/1')
+  mocks.get.mockResolvedValue({ data: { title: 'Fresh' } })
+  await cachedApiGet('/api/media/1')
+  finish({ data: { title: 'Old' } })
+  await pending
+  expect((await cachedApiGet('/api/media/1')).data.title).toBe('Fresh')
+})
+
+it('shows only display fields from cache while checking current files and releases', async () => {
+  const onPreview = vi.fn()
+  mocks.get.mockResolvedValueOnce({
+    data: {
+      guid: 'show',
+      title: 'Old',
+      files: [1],
+      releases: [2],
+      availability_status: 'available',
+    },
+  })
+  await getMediaItem('show', { onPreview })
+  expect(onPreview).not.toHaveBeenCalled()
+  mocks.get.mockResolvedValue({ data: { title: 'Fresh', files: [] } })
+  const fresh = await getMediaItem('show', { onPreview })
+  const [preview] = onPreview.mock.calls[0]
+  expect(preview.title).toBe('Old')
+  for (const name of ['files', 'releases', 'availability_status'])
+    expect(preview).not.toHaveProperty(name)
+  expect(fresh).toEqual({ title: 'Fresh', files: [] })
+})
+
+it('refreshes old credits in the background but always requests live resume state', async () => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  await getPersonCredits('p')
+  vi.advanceTimersByTime(301000)
+  mocks.get.mockResolvedValue({ data: { title: 'New' } })
+  expect((await getPersonCredits('p')).title).toBe('Old')
+  await flushPromises()
+  expect((await getPersonCredits('p')).title).toBe('New')
+  await getShowResume('s')
+  await getShowResume('s')
+  expect(mocks.get).toHaveBeenCalledTimes(4)
+})

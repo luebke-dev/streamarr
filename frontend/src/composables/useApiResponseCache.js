@@ -1,15 +1,15 @@
 import { api } from 'boot/axios'
 import { useAuthStore } from 'src/stores/auth'
-import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
-import { clearApiCacheStorage, isQuotaExceededError } from 'src/utils/storageQuota'
+import {
+  catalogEntry,
+  invalidatePersistentEntries,
+  readPersistentEntry,
+  writePersistentEntry,
+} from 'src/utils/apiCacheStorage'
 
-// Bumped when the response shape of a cached endpoint changes so old
-// localStorage entries don't keep serving stale data. Last bump:
-// persistent entries now carry their cache key for targeted invalidation.
-const STORAGE_PREFIX = 'streamarr:api-cache:v3:'
 const MEMORY_CACHE_MAX_ENTRIES = 200
-const PERSISTENT_CACHE_MAX_ENTRIES = 300
 const memoryCache = new Map()
 const pendingRequests = new Map()
 
@@ -22,111 +22,27 @@ function stableStringify(value) {
     .join(',')}}`
 }
 
-function simpleHash(value) {
-  let hash = 5381
-  for (let i = 0; i < value.length; i += 1) {
-    hash = (hash * 33) ^ value.charCodeAt(i)
-  }
-  return (hash >>> 0).toString(36)
+export function catalogScope(user) {
+  if (!user?.guid) return null
+  return JSON.stringify([getServerUrl() || 'same-origin', user.guid, user.ui_language])
 }
 
 function userScope() {
   try {
-    const userGuid = useAuthStore().user?.guid
-    if (userGuid) return String(userGuid)
+    const user = useAuthStore().user
+    if (user?.guid) return JSON.stringify([user.guid, user.ui_language])
   } catch (error) {
     logger.debug('API cache user scope unavailable', error)
   }
-  const token = getAccessToken() || ''
-  return token ? simpleHash(token) : 'anonymous'
+  return null
 }
 
-function makeCacheKey(method, url, payload) {
-  return [
-    method.toUpperCase(),
-    getServerUrl() || 'same-origin',
-    userScope(),
-    url,
-    stableStringify(payload || {}),
-  ].join('|')
-}
-
-function readPersistentEntry(key) {
-  if (typeof localStorage === 'undefined') return null
-  try {
-    const raw = localStorage.getItem(`${STORAGE_PREFIX}${simpleHash(key)}`)
-    return raw ? JSON.parse(raw) : null
-  } catch (error) {
-    logger.debug('API cache read failed', error)
-    return null
-  }
-}
-
-// Bounded-LRU eviction for persisted entries so the cache can't grow until a
-// QuotaExceededError wipes everything at once. Evicts the oldest entries (by
-// write time) once the count exceeds PERSISTENT_CACHE_MAX_ENTRIES.
-function evictPersistentEntries(exclude = null) {
-  if (typeof localStorage === 'undefined') return
-  const storageKeys = Object.keys(localStorage).filter((k) => k.startsWith(STORAGE_PREFIX))
-  if (storageKeys.length <= PERSISTENT_CACHE_MAX_ENTRIES) return
-  const scored = storageKeys.map((storageKey) => {
-    let writtenAt = 0
-    try {
-      writtenAt = JSON.parse(localStorage.getItem(storageKey))?.writtenAt || 0
-    } catch {
-      writtenAt = 0
-    }
-    return { storageKey, writtenAt }
-  })
-  scored.sort((a, b) => a.writtenAt - b.writtenAt)
-  const removeCount = scored.length - PERSISTENT_CACHE_MAX_ENTRIES
-  let removed = 0
-  for (const { storageKey } of scored) {
-    if (removed >= removeCount) break
-    if (storageKey === exclude) continue
-    localStorage.removeItem(storageKey)
-    removed += 1
-  }
-}
-
-function writePersistentEntry(key, entry) {
-  if (typeof localStorage === 'undefined') return
-  const storageKey = `${STORAGE_PREFIX}${simpleHash(key)}`
-  const serialized = JSON.stringify({ ...entry, key, writtenAt: Date.now() })
-  try {
-    localStorage.setItem(storageKey, serialized)
-    evictPersistentEntries(storageKey)
-  } catch (error) {
-    if (isQuotaExceededError(error)) {
-      try {
-        clearApiCacheStorage()
-        localStorage.setItem(storageKey, serialized)
-      } catch (retryError) {
-        logger.debug('API cache write failed after quota cleanup', retryError)
-      }
-      return
-    }
-    logger.debug('API cache write failed', error)
-  }
-}
-
-function readCache(key) {
-  return memoryCache.get(key) || readPersistentEntry(key)
-}
-
-function writeCache(key, data, ttlMs, staleTtlMs, persist) {
-  const now = Date.now()
-  const entry = {
-    data,
-    expiresAt: now + ttlMs,
-    staleAt: now + staleTtlMs,
-  }
+function remember(key, entry) {
   memoryCache.delete(key)
   memoryCache.set(key, entry)
   while (memoryCache.size > MEMORY_CACHE_MAX_ENTRIES) {
     memoryCache.delete(memoryCache.keys().next().value)
   }
-  if (persist) writePersistentEntry(key, entry)
 }
 
 async function cachedApiRequest(
@@ -144,48 +60,75 @@ async function cachedApiRequest(
   if (process.env.STREAMARR_DEMO) {
     return isGet ? api.get(url, config) : api.post(url, body, config)
   }
+  const server = getServerUrl() || 'same-origin'
+  const scope = userScope()
+  const send = () => (isGet ? api.get(url, config) : api.post(url, body, config))
+  // Never reuse an anonymous response across sign-ins or persist a bearer token.
+  if (!scope) return send()
+  const key = [
+    method.toUpperCase(),
+    server,
+    scope,
+    url,
+    stableStringify({ params: config.params || {}, body }),
+  ].join('|')
+  const persist = options.persist !== false
   const ttlMs = options.ttlMs ?? 60_000
   const staleTtlMs = options.staleTtlMs ?? 10 * 60_000
-  const persist = options.persist !== false
-  const cacheKey = makeCacheKey(method, url, {
-    params: config.params || {},
-    body,
-  })
+  const current = () => scope === userScope() && server === (getServerUrl() || 'same-origin')
+  let cached = memoryCache.get(key)
+  if (!cached && persist) {
+    const generation = invalidation
+    const saved = await readPersistentEntry(key)
+    if (!current()) throw new Error('API cache scope changed')
+    cached = memoryCache.get(key) || (generation === invalidation && saved)
+    if (cached?.staleAt > Date.now()) remember(key, cached)
+  }
   const now = Date.now()
-  const cached = readCache(cacheKey)
-
-  if (cached && cached.expiresAt > now) {
+  if (cached?.expiresAt > now && !options.preview) {
     return { data: cached.data, cached: true, stale: false }
   }
 
-  const refresh = async () => {
-    const response = isGet ? await api.get(url, config) : await api.post(url, body, config)
-    writeCache(cacheKey, response.data, ttlMs, staleTtlMs, persist)
-    options.onRefresh?.(response.data)
-    return response
+  const stale = cached?.staleAt > now
+  if (stale && options.preview) options.onPreview?.(cached.data)
+  if (!stale && options.onPreview && options.previewGuid) {
+    const generation = invalidation
+    const item = await catalogEntry(catalogScope(useAuthStore().user), options.previewGuid)
+    if (!current()) throw new Error('API cache scope changed')
+    if (generation === invalidation && item) options.onPreview(options.preview(item))
   }
-
-  if (cached && cached.staleAt > now) {
-    if (!pendingRequests.has(cacheKey)) {
-      pendingRequests.set(
-        cacheKey,
-        refresh()
-          .catch((error) => {
-            logger.debug('API cache background refresh failed', error)
-          })
-          .finally(() => pendingRequests.delete(cacheKey)),
-      )
-    }
+  let request = pendingRequests.get(key)
+  if (!request) {
+    request = send()
+      .then((response) => {
+        // A late response after logout or a metadata edit must not recreate the old record.
+        if (pendingRequests.get(key) === request && current()) {
+          const time = Date.now()
+          const data = options.preview ? options.preview(response.data) : response.data
+          const entry = { data, expiresAt: time + ttlMs, staleAt: time + staleTtlMs }
+          remember(key, entry)
+          if (persist) void writePersistentEntry(key, entry)
+        }
+        return response
+      })
+      .finally(() => {
+        if (pendingRequests.get(key) === request) pendingRequests.delete(key)
+      })
+    pendingRequests.set(key, request)
+  }
+  // For detailed playback requests only a safe display preview is stored.
+  // Never use it to answer file, release or availability queries.
+  if (stale && !options.preview) {
+    request
+      .then((response) => {
+        if (current()) options.onRefresh?.(response.data)
+      })
+      .catch((error) => logger.debug('API cache background refresh failed', error))
     return { data: cached.data, cached: true, stale: true }
   }
-
-  if (!pendingRequests.has(cacheKey)) {
-    pendingRequests.set(
-      cacheKey,
-      refresh().finally(() => pendingRequests.delete(cacheKey)),
-    )
-  }
-  return pendingRequests.get(cacheKey)
+  const response = await request
+  if (current()) options.onRefresh?.(response.data)
+  return response
 }
 
 export function cachedApiGet(url, config = {}, options = {}) {
@@ -202,20 +145,17 @@ function keyMatchesResource(key, match) {
   return Boolean(url) && match.startsWith(`${url}/`)
 }
 
+let invalidation = 0
+
 export function invalidateApiCache(match) {
-  const predicate = typeof match === 'function' ? match : (key) => keyMatchesResource(key, match)
-  for (const key of Array.from(memoryCache.keys())) {
-    if (predicate(key)) memoryCache.delete(key)
+  invalidation++
+  const predicate = !match
+    ? () => true
+    : typeof match === 'function'
+      ? match
+      : (key) => keyMatchesResource(key, match)
+  for (const map of [memoryCache, pendingRequests]) {
+    for (const key of map.keys()) if (predicate(key)) map.delete(key)
   }
-  if (typeof localStorage === 'undefined') return
-  for (const storageKey of Object.keys(localStorage)) {
-    if (!storageKey.startsWith(STORAGE_PREFIX)) continue
-    try {
-      const entry = JSON.parse(localStorage.getItem(storageKey))
-      if (!entry?.key || predicate(entry.key)) localStorage.removeItem(storageKey)
-    } catch (error) {
-      logger.debug('API cache invalidation dropped unreadable entry', error)
-      localStorage.removeItem(storageKey)
-    }
-  }
+  return invalidatePersistentEntries(match ? predicate : null)
 }

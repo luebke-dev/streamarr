@@ -35,7 +35,7 @@
       <div class="row q-gutter-xl q-mb-xl">
         <!-- Profile Photo -->
         <div class="person-photo-container">
-          <q-img
+          <ArtworkImage
             v-if="person.profile_path"
             :src="getTmdbImageUrl(person.profile_path, 'w342')"
             :ratio="2 / 3"
@@ -46,7 +46,7 @@
                 <q-icon name="mdi-account" size="96px" color="grey-6" />
               </div>
             </template>
-          </q-img>
+          </ArtworkImage>
           <div v-else class="person-photo-placeholder flex flex-center bg-grey-8 rounded-borders">
             <q-icon name="mdi-account" size="96px" color="grey-6" />
           </div>
@@ -209,6 +209,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import {

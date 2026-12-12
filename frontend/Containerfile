@@ -4,7 +4,7 @@ FROM docker.io/library/node:22-alpine AS builder
 # Set working directory
 WORKDIR /app
 
-ARG VITE_ARTWORK_CACHE_ENABLED=false
+ARG VITE_ARTWORK_CACHE_ENABLED=true
 ENV VITE_ARTWORK_CACHE_ENABLED=${VITE_ARTWORK_CACHE_ENABLED}
 
 # Copy package files and source code first

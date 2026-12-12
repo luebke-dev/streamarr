@@ -1,5 +1,5 @@
 vi.mock('boot/axios', () => ({
-  api: { get: async () => ({ data: { next_episode: { guid: 'second' } } }) },
+  api: { get: async (path) => ({ data: path === '/api/art/rdr' ? new Blob(['poster'], { type: 'image/jpeg' }) : { next_episode: { guid: 'second' } } }) },
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
@@ -164,7 +164,8 @@ it('toggles the toolbar only for short taps on uncovered game video', async () =
     gameTitle: 'Red Dead Redemption',
     gameMedia: { poster_path: '/api/art/rdr' },
   })
-  expect(view.get('.game-poster').attributes('src')).toBe('/api/art/rdr')
+  await flushPromises()
+  expect(view.get('.game-poster').attributes('src')).toMatch(/^blob:/)
   expect(view.find('.batteries [aria-label="playPage.phoneCharging"]').exists()).toBe(true)
   expect(view.get('.toolbar-row .game-title').text()).toBe('Red Dead Redemption')
   expect(view.findAll('.volume-handle')).toHaveLength(1)

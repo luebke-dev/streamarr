@@ -222,6 +222,19 @@ describe('clearTokensFromStorage', () => {
 
 // ─── logout ───────────────────────────────────────────────────────────────────
 
+describe('refresh errors', () => {
+  it.each([undefined, 503, 401, 403])(
+    'preserves local data unless refresh is denied (%s)',
+    async (status) => {
+      const store = useAuthStore()
+      store.saveTokensToStorage('saved', 'token')
+      api.post.mockRejectedValueOnce({ response: status ? { status } : undefined })
+      await expect(store.refreshAccessToken()).rejects.toBeDefined()
+      expect(store.accessToken).toBe([401, 403].includes(status) ? null : 'saved')
+    },
+  )
+})
+
 describe('logout', () => {
   it('clears authentication state after a successful logout API call', async () => {
     api.post.mockResolvedValueOnce({ data: {} })

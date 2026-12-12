@@ -1,18 +1,21 @@
 import { api } from 'boot/axios'
+import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { metadataPolicy } from 'src/composables/useUnifiedMedia'
 
 // --- Persons ---
 export async function getPerson(guid) {
-  const response = await api.get(`/api/persons/${guid}`)
+  const response = await cachedApiGet(`/api/persons/${guid}`, {}, metadataPolicy)
   return response.data
 }
 
 export async function getPersonCredits(guid) {
-  const response = await api.get(`/api/persons/${guid}/credits`)
+  const response = await cachedApiGet(`/api/persons/${guid}/credits`, {}, metadataPolicy)
   return response.data
 }
 
 export async function importPersonFilmography(guid) {
   const response = await api.post(`/api/persons/${guid}/import-filmography?force=true`)
+  invalidateApiCache(`/api/persons/${guid}`)
   return response.data
 }
 

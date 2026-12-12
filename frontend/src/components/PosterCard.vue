@@ -22,7 +22,7 @@
         ageBadge
       }}</q-badge>
     </div>
-    <q-img
+    <ArtworkImage
       v-else
       @error="failedUrl = imageUrl"
       :src="imageUrl"
@@ -75,16 +75,18 @@
           {{ friendWatchersLabel }}
         </div>
       </div>
-    </q-img>
+    </ArtworkImage>
   </q-card>
 </template>
 
 <script>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PosterCard',
+  components: { ArtworkImage },
   props: {
     /**
      * Identity for couch mode, so a controller can focus this card.

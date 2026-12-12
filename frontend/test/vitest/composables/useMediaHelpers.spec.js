@@ -23,7 +23,7 @@ const {
   formatRelativeTime,
 } = useMediaHelpers()
 
-const TMDB = 'https://image.tmdb.org/t/p'
+const proxy = (path) => '/api/media/images/proxy?url=' + encodeURIComponent('https://image.tmdb.org/t/p/' + path)
 
 // ─── getPosterUrl ─────────────────────────────────────────────────────────────
 
@@ -37,7 +37,7 @@ describe('getPosterUrl', () => {
   })
 
   it('builds a full TMDB URL for a relative path', () => {
-    expect(getPosterUrl({ poster_path: '/abc.jpg' })).toBe(`${TMDB}/w500/abc.jpg`)
+    expect(getPosterUrl({ poster_path: '/abc.jpg' })).toBe(proxy('w500/abc.jpg'))
   })
 
   it('passes through absolute URLs unchanged', () => {
@@ -58,7 +58,7 @@ describe('getBackdropUrl', () => {
   })
 
   it('builds a full TMDB URL for a relative path', () => {
-    expect(getBackdropUrl({ backdrop_path: '/bg.jpg' })).toBe(`${TMDB}/w1280/bg.jpg`)
+    expect(getBackdropUrl({ backdrop_path: '/bg.jpg' })).toBe(proxy('w1280/bg.jpg'))
   })
 
   it('passes through absolute URLs unchanged', () => {
@@ -79,7 +79,7 @@ describe('getStillUrl', () => {
   })
 
   it('builds a w300 TMDB URL', () => {
-    expect(getStillUrl({ still_path: '/still.jpg' })).toBe(`${TMDB}/w300/still.jpg`)
+    expect(getStillUrl({ still_path: '/still.jpg' })).toBe(proxy('w300/still.jpg'))
   })
 })
 

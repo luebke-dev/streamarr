@@ -26,7 +26,7 @@
         <template #body-cell-media="props">
           <q-td :props="props">
             <div class="row items-center no-wrap q-gutter-sm">
-              <q-img
+              <ArtworkImage
                 v-if="props.row.media_item?.poster_path"
                 :src="getPosterUrl(props.row.media_item)"
                 width="40px"
@@ -99,6 +99,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'

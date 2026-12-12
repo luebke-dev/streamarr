@@ -1,7 +1,7 @@
 <template>
   <div class="media-hero">
     <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
-      <q-img v-if="backdropUrl" :src="backdropUrl" class="absolute-full hero-art" no-spinner />
+      <ArtworkImage v-if="backdropUrl" :src="backdropUrl" class="absolute-full hero-art" no-spinner />
       <div class="absolute-full bg-gradient-overlay"></div>
 
       <!-- Back button slot (top-left) -->
@@ -26,7 +26,7 @@
             v-if="posterUrl && !posterUrl.startsWith('/icons/favicon')"
             class="col-auto hero-cover"
           >
-            <q-img :src="posterUrl" class="media-poster-large" :style="posterStyle">
+            <ArtworkImage :src="posterUrl" class="media-poster-large" :style="posterStyle">
               <template v-slot:error>
                 <div class="absolute-full flex flex-center media-placeholder bg-grey-8">
                   <div class="text-center text-white">
@@ -36,7 +36,7 @@
                   </div>
                 </div>
               </template>
-            </q-img>
+            </ArtworkImage>
           </div>
 
           <!-- Info Section -->
@@ -77,6 +77,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 
 const props = defineProps({

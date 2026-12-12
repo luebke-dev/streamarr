@@ -10,7 +10,7 @@
           class="cast-card bg-grey-9 cursor-pointer"
           @click="$router.push(`/person/${castEntry.person.guid}`)"
         >
-          <q-img
+          <ArtworkImage
             v-if="castEntry.person.profile_path"
             :src="getTmdbImageUrl(castEntry.person.profile_path, 'w185')"
             :ratio="2 / 3"
@@ -21,7 +21,7 @@
                 <q-icon name="mdi-account" size="48px" color="grey-6" />
               </div>
             </template>
-          </q-img>
+          </ArtworkImage>
           <div v-else class="cast-photo-placeholder flex flex-center bg-grey-8">
             <q-icon name="mdi-account" size="48px" color="grey-6" />
           </div>
@@ -43,6 +43,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 
 defineProps({

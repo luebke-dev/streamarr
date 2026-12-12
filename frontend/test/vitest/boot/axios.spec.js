@@ -138,9 +138,16 @@ describe('response interceptor: 403 responses', () => {
 })
 
 describe('response interceptor: failed refresh', () => {
+  it('keeps the session during a network failure', async () => {
+    const error = new Error('DNS')
+    mockAuthStore.refreshAccessToken.mockRejectedValue(error)
+    await expect(responseRejected(make401('/api/media/items'))).rejects.toBe(error)
+    expect(mockAuthStore.logout).not.toHaveBeenCalled()
+    expect(mockRouter.push).not.toHaveBeenCalled()
+  })
   it('logs out, redirects to login once, and rejects with the refresh error', async () => {
     mockAuthStore.refreshToken = 'refresh-token'
-    const refreshError = new Error('refresh failed')
+    const refreshError = Object.assign(new Error('refresh failed'), {response:{status:401}})
     mockAuthStore.refreshAccessToken.mockRejectedValue(refreshError)
     const error = make401('/api/media/items')
 

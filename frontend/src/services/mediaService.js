@@ -1,6 +1,7 @@
 import { api } from 'boot/axios'
 import {
   getMediaItem,
+  invalidateMediaCache,
   getMediaItemChildren,
   getMediaItemReleases,
 } from 'src/composables/useUnifiedMedia'
@@ -104,16 +105,19 @@ export async function searchArtwork(guid, params) {
 
 export async function selectRemoteArtwork(guid, imageType, payload) {
   const response = await api.put(`/api/media/${guid}/images/${imageType}/remote`, payload)
+  invalidateMediaCache(guid)
   return response.data
 }
 
 export async function uploadArtwork(guid, imageType, payload) {
   const response = await api.post(`/api/media/${guid}/images/${imageType}/upload`, payload)
+  invalidateMediaCache(guid)
   return response.data
 }
 
 export async function refreshMetadata(guid) {
   const response = await api.post(`/api/media/${guid}/refresh-metadata`)
+  invalidateMediaCache(guid)
   return response.data
 }
 
@@ -124,6 +128,7 @@ export async function getMediaAvailability(guid) {
 
 export async function toggleMediaWatch(guid) {
   const response = await api.post(`/api/media/${guid}/watch`)
+  invalidateMediaCache(guid)
   return response.data
 }
 

@@ -12,6 +12,7 @@
  */
 
 import { getServerUrl } from 'src/utils/authStorage'
+import { overlayServeUrl } from 'src/utils/posters'
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Artwork Image URLs
@@ -26,13 +27,14 @@ const ARTWORK_PROXY_HOSTS = new Set([
 ])
 
 function artworkCacheEnabled() {
+  if (process.env.STREAMARR_DEMO) return false
   const override =
     typeof localStorage !== 'undefined'
       ? localStorage.getItem('streamarr_artwork_cache_enabled')
       : null
   if (override != null) return ['1', 'true', 'yes', 'on'].includes(override.toLowerCase())
   return ['1', 'true', 'yes', 'on'].includes(
-    String(import.meta.env.VITE_ARTWORK_CACHE_ENABLED || '').toLowerCase(),
+    String(import.meta.env.VITE_ARTWORK_CACHE_ENABLED ?? 'true').toLowerCase(),
   )
 }
 
@@ -63,6 +65,8 @@ function getArtworkProxyUrl(url) {
  */
 export function getArtworkImageUrl(source, { provider = 'tmdb', size = 'w500' } = {}) {
   if (!source) return null
+  if (source.startsWith('//')) source = 'https:' + source
+  if (source.startsWith('/api/media/images/proxy?')) return getServerUrl().replace(/\/$/, '') + source
   if (
     source.startsWith('/api/') ||
     source.startsWith('/icons/') ||
@@ -118,8 +122,8 @@ export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w7
     && (mediaItem.media_type === 'MOVIES' || mediaItem.media_type === 'SHOWS')
     && (mediaItem.poster_path || mediaItem.backdrop_path)
   ) {
-    const target = preferBackdrop && mediaItem.backdrop_path ? 'BACKDROP' : 'POSTER'
-    return `/api/overlays/serve/${mediaItem.guid}?target=${target}`
+    const target = (preferBackdrop || !mediaItem.poster_path) && mediaItem.backdrop_path ? 'BACKDROP' : 'POSTER'
+    return overlayServeUrl(mediaItem, target)
   }
 
   if (mediaItem.cover_url) return getArtworkImageUrl(mediaItem.cover_url)

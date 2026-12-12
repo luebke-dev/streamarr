@@ -80,6 +80,16 @@ export default defineRouter(function (/* { store, ssrContext } */) {
         }
       }
 
+      // A connected Wi-Fi network does not guarantee a reachable server.
+      if (authStore.serverUnavailable && offlineItems().length && !to.path.startsWith('/auth/')) {
+        if (to.path === '/offline' ||
+            (to.path === '/offline/play/' + to.params.id && offlineItem(to.params.id))) return next()
+        if (to.path === '/' && from.path === '/offline') {
+          await authStore.fetchAuthStatus()
+        }
+        if (authStore.serverUnavailable) return next('/offline')
+      }
+
       // Fresh-instance guard: until the deployment is installed, funnel every
       // route to the install wizard. Once installed, the wizard is redundant so
       // send it to the login page. Skip this gate for authenticated users so a

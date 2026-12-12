@@ -21,9 +21,15 @@
         v-for="(heroSlide, index) in slides"
         :key="heroSlide.key"
         :name="index + 1"
-        :img-src="heroSlide.background"
         class="hero-slide"
       >
+        <ArtworkImage
+          v-if="heroSlide.background"
+          :src="heroSlide.background"
+          class="hero-art absolute-full"
+          position="center 35%"
+          no-spinner
+        />
         <div class="carousel-overlay">
           <div class="carousel-content">
             <div class="carousel-text">
@@ -128,6 +134,7 @@
 </template>
 
 <script>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { getTmdbImageUrl, getArtworkImageUrl } from 'src/composables/useMediaFormatters'
@@ -135,6 +142,7 @@ import { overlayServeUrl } from 'src/utils/posters'
 
 export default {
   name: 'HeroCarousel',
+  components: { ArtworkImage },
   emits: ['primaryAction', 'secondaryAction'],
   props: {
     items: {
@@ -326,32 +334,10 @@ export default {
       return text.substring(0, maxLength).trim() + '...'
     }
 
-    // Get carousel slide background image URL for img-src
     function getSlideBackgroundImage(item) {
-      // Full URL (e.g. IGDB games stored in DB)
-      if (item.backdrop_path && item.backdrop_path.startsWith('http')) {
-        return item.backdrop_path
-      }
-
-      // Local movie/show: use overlay-aware backdrop serving.
       if (item.backdrop_path || item.poster_path) {
         const overlay = overlayServeUrl(item, item.backdrop_path ? 'BACKDROP' : 'POSTER')
-        if (overlay) return overlay
-      }
-
-      // For movies/shows - prefer backdrop, fallback to poster
-      if (item.backdrop_path) {
-        return getTmdbImageUrl(item.backdrop_path, 'w1280')
-      }
-
-      // Full URL poster fallback
-      if (item.poster_path && item.poster_path.startsWith('http')) {
-        return item.poster_path
-      }
-
-      // Fallback to poster image for movies/shows without backdrop
-      if (item.poster_path) {
-        return getTmdbImageUrl(item.poster_path, 'w1280')
+        return overlay || getTmdbImageUrl(item.backdrop_path || item.poster_path, 'w1280')
       }
 
       // For raw IGDB items - use screenshot or artwork
@@ -416,8 +402,9 @@ export default {
 .hero-skeleton-bg {
   background: #141414;
 }
-.hero-slide {
-  background-position: center 35%;
+.hero-art {
+  position: absolute;
+  height: 100%;
   @media (min-width: 2881px) {
     box-shadow: inset -180px 0 130px -90px black;
   }

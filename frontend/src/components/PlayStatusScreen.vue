@@ -96,6 +96,7 @@
 </template>
 
 <script setup>
+import { usePosterSource } from 'src/composables/usePosterSource'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -122,7 +123,7 @@ const { t } = useI18n()
 // Backdrop pulls from the item itself when available; for episodes we walk
 // the optional show context too so we always fall back to a wide image rather
 // than a portrait poster stretched across the screen.
-const backdropUrl = computed(() => {
+const backdropUrl = usePosterSource(() => {
   const c = props.contentInfo
   if (!c) return null
   return (
@@ -133,7 +134,7 @@ const backdropUrl = computed(() => {
   )
 })
 
-const posterUrl = computed(() => {
+const posterUrl = usePosterSource(() => {
   const c = props.contentInfo
   if (!c) return null
   return (
