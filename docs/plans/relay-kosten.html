@@ -25,7 +25,7 @@ footer{margin-top:35px;font-size:14px}#warning{color:#ffcb86}
 <p>Monatliche Nettokosten einer europäischen Region mit Hetzner-Servern. Direktverbindungen sind ausgenommen. KI und MCP laufen unabhängig vom Cloud-Abo.</p>
 <form id="inputs">
 <div class="grid">
-<label>Aktive Haushalte<input required id="users" type="number" min="1" max="100000" value="1000"></label>
+<label>Aktive Haushalte<input required id="users" type="number" min="1" max="100000" value="100"></label>
 <label>Relay Medien in %<input required id="share" type="number" min="0" max="100" step="any" value="20"></label>
 <label>Relay Gaming in %<input required id="gaming" type="number" min="0" max="100" step="any" value="20"></label>
 <label>Abendspitze × Mittel<input required id="peak" type="number" min="1" max="12" step="any" value="4"></label>
@@ -35,8 +35,13 @@ footer{margin-top:35px;font-size:14px}#warning{color:#ffcb86}
 <div id="warning" role="alert"></div>
 <div id="results">
 <div id="stats" class="grid" aria-live="polite"></div>
-<h2>Streamarr Cloud · Abos</h2>
-<p>7,50 € monatlich oder 75 € jährlich je Haushalt. Das Jahresabo spart 15 € im Jahr. Für die Umsatzrechnung zählt jeder aktive Haushalt als ein zahlendes Abo.</p>
+<h2>Streamarr Cloud · Startphase und Abos</h2>
+<p>Bis einschließlich 100 Cloud-Haushalte ist die Pilotphase kostenlos. Danach gelten 7,50 € monatlich oder 75 € jährlich für freiwillig gebuchte Abos. Es gibt keinen automatischen Wechsel in ein kostenpflichtiges Abo.</p>
+<div class="grid">
+<label>Planungsphase<select id="phase"><option value="auto">Pilot bis 100, danach regulär</option><option value="paid">Nach dem Pilotende</option></select></label>
+<label>Anteil mit Abo nach Pilotende in %<input required id="conversion" type="number" min="0" max="100" value="100"></label>
+</div>
+<p id="phaseInfo" aria-live="polite"></p>
 <div class="scroll"><table>
 <thead><tr><th>Abrechnung</th><th>Monatsabos</th><th>Jahresabos</th><th>Brutto je Monat im Mittel</th><th>Brutto je Jahr</th></tr></thead>
 <tbody id="revenue"></tbody></table></div>
@@ -141,8 +146,14 @@ function render(){
   if (!valid) return
   const {tb,mbps,plans}=data
   el('stats').innerHTML=[['Traffic pro Monat',fmt(tb,2)+' TB'],['Spitze ausgehend',fmt(mbps,1)+' Mbit/s'],['CX23 je Haushalt',plans[0]?eur(plans[0].cost/users,3):'–']].map(([label,v])=>'<article>'+label+'<strong>'+v+'</strong></article>').join('')
-  el('revenue').innerHTML=[['Monatlich',0],['Gemischt (ca. 50/50)',Math.floor(users/2)],['Jährlich',users]].map(([label,annual])=>{
-    const monthly=users-annual
+  const pilot=el('phase').value==='auto' && users<=100
+  const paid=pilot?0:Math.round(users*num('conversion')/100)
+  el('phaseInfo').textContent=pilot
+    ? 'Kostenloser Pilot · '+users+' von 100 Haushalten. Das Projekt trägt die gesamten Relay-Kosten.'
+    : 'Planszenario nach dem Pilotende · '+fmt(paid)+' zahlende Haushalte. Für die Relay-Kosten zählen vorsichtshalber alle aktiven Haushalte.'
+  const scenarios=pilot?[['Pilotphase',0]]:[['Monatlich',0],['Gemischt (ca. 50/50)',Math.floor(paid/2)],['Jährlich',paid]]
+  el('revenue').innerHTML=scenarios.map(([label,annual])=>{
+    const monthly=paid-annual
     const gross=monthly*7.50*12+annual*75
     return row([label,fmt(monthly),fmt(annual),eur(gross/12),eur(gross)])
   }).join('')
