@@ -12,6 +12,7 @@
 
 import { ref, watch, onScopeDispose } from 'vue'
 
+import { offlineScope, offlineItem, rememberDownload, forgetDownload, checkDownloads } from 'src/services/offlineLibrary'
 import { useOfflineStore } from 'src/stores/offline'
 import {
   canDownloadNatively,
@@ -47,6 +48,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
   let unsubscribe = null
   let revision = 0
   const canDownload = canDownloadNatively()
+  const allowed = ref(false)
   if (canDownload) {
     watch(
       guid,
@@ -62,8 +64,14 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
         status.value = 'idle'
         progress.value = 0
         error.value = ''
+        allowed.value = false
         if (!id) return
-        const local = await localPlaybackUrl(id).catch(() => null)
+        const permitted = await checkDownloads().catch(() => false)
+        if (stale || !permitted) return
+        allowed.value = true
+        const key = offlineItem(id)?.key
+        if (!key) return
+        const local = await localPlaybackUrl(key).catch(() => null)
         if (!stale && local && status.value === 'idle') {
           status.value = 'ready'
           progress.value = 100
@@ -97,14 +105,21 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
   async function start() {
     if (busy.value) return
     const request = revision
+    let queued = false
     busy.value = true
     error.value = ''
     progress.value = 0
     status.value = 'queued'
 
     try {
+      const scope = offlineScope()
+      if (!scope || !(await checkDownloads()) || navigator.onLine === false) {
+        throw new Error('Offline-Downloads nicht verfügbar.')
+      }
+      if (request !== revision || scope !== offlineScope()) return
       await store.requestOfflineSync([guid()])
       if (request !== revision) return
+      queued = true
       await report({ status: 'queued', progress: 0 })
 
       const item = await waitForDownloadUrl(request)
@@ -116,10 +131,12 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
         return
       }
 
+      if (scope !== offlineScope()) return
+      const key = rememberDownload(guid(), item)
       // Events first: the plugin can report progress before `download()` resolves.
       unsubscribe?.()
       unsubscribe = onNativeDownloadEvent((eventName, payload) => {
-        if (payload?.mediaGuid !== guid()) return
+        if (payload?.mediaGuid !== key || scope !== offlineScope()) return
 
         if (eventName === 'download:progress') {
           status.value = 'downloading'
@@ -148,12 +165,13 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       status.value = 'downloading'
       await report({ status: 'downloading', progress: 0 })
       if (request !== revision) return
-      await startNativeDownload({ mediaGuid: guid(), url: item.download_url })
+      if (scope !== offlineScope()) return
+      await startNativeDownload({ mediaGuid: key, url: item.download_url })
     } catch (failure) {
       if (request !== revision) return
       status.value = 'failed'
       error.value = failure?.message || 'Download konnte nicht gestartet werden.'
-      await report({ status: 'failed' })
+      if (queued) await report({ status: 'failed' })
     } finally {
       if (request === revision) busy.value = false
     }
@@ -164,7 +182,10 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
     const request = revision
     busy.value = true
     try {
-      await removeNativeDownload(guid())
+      const item = offlineItem(guid())
+      if (!item) return
+      await removeNativeDownload(item.key)
+      forgetDownload(item.guid)
       if (request !== revision) return
       await report({ status: 'removed' })
       if (request !== revision) return
@@ -187,6 +208,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
 
   return {
     canDownload,
+    allowed,
     status,
     progress,
     error,

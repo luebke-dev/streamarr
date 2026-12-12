@@ -1,0 +1,113 @@
+import { api } from 'src/boot/axios'
+import { getRefreshToken, getServerUrl } from 'src/utils/authStorage'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
+
+// Namespace local file handles only. Permissions and media access are granted by the server.
+export function offlineScope() {
+  if (!isAndroidApp()) return null
+  try {
+    const payload = getRefreshToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    const { sub, exp, type } = JSON.parse(atob(payload))
+    if (type !== 'refresh' || !sub || !(exp * 1000 > Date.now())) return null
+    return 'streamarr:offline:' + getServerUrl() + ':' + sub
+  } catch {
+    return null
+  }
+}
+
+function read(scope) {
+  try {
+    return JSON.parse(localStorage.getItem(scope)) || {}
+  } catch {
+    return {}
+  }
+}
+
+export function offlineItems() {
+  const scope = offlineScope()
+  if (!scope) return []
+  const data = read(scope)
+  if (!data.allowed) return []
+  return Object.values(data.items || {}).filter(
+    (item) =>
+      !item.blocked && !item.removed && (!item.expires || Date.parse(item.expires) > Date.now()),
+  )
+}
+
+export function offlineItem(guid) {
+  return offlineItems().find((item) => item.guid === guid)
+}
+
+// Reconcile transfers completed after leaving the detail page and offline deletions.
+// A file omitted from a fresh manifest may no longer be played with this account.
+export async function refreshDownloads(store, files) {
+  const scope = offlineScope()
+  if (!scope || !navigator.onLine) return
+  const manifest = await store.fetchManifest({ force: true })
+  if (scope !== offlineScope() || !manifest.device_guid) return
+  const data = read(scope)
+  const updates = []
+  for (const item of Object.values(data.items || {})) {
+    const remote = manifest.items.find((entry) => entry.media_guid === item.guid)
+    item.blocked = !remote
+    if (remote && item.removed) updates.push([item.guid, { status: 'removed' }])
+    if (remote && !item.removed && remote.status !== 'ready' && files.has(item.key)) {
+      const bytes = files.get(item.key)
+      updates.push([
+        item.guid,
+        { status: 'ready', progress: 100, downloadedBytes: bytes, totalBytes: bytes },
+      ])
+    }
+    if (remote?.expires_at) item.expires = remote.expires_at
+  }
+  localStorage.setItem(scope, JSON.stringify(data))
+  for (const [guid, fields] of updates) {
+    if (scope !== offlineScope()) break
+    await store.updateOfflineItem(guid, { ...fields, deviceGuid: manifest.device_guid })
+  }
+}
+
+export async function checkDownloads() {
+  const scope = offlineScope()
+  if (!scope) return false
+  if (navigator.onLine === false) return !!read(scope).allowed
+  let allowed = false
+  try {
+    const { data } = await api.get('/api/users/me/permissions')
+    const limit = data.offline_download_limit
+    allowed = limit === null || (Number.isInteger(limit) && limit > 0)
+  } catch (error) {
+    if (!error.response) return false
+  }
+  if (scope !== offlineScope()) return false
+  localStorage.setItem(scope, JSON.stringify({ ...read(scope), allowed }))
+  return allowed
+}
+
+export function rememberDownload(guid, item) {
+  const scope = offlineScope()
+  const data = scope && read(scope)
+  if (!data?.allowed) throw new Error('Offline-Downloads nicht erlaubt.')
+  const items = data.items || {}
+  // Never persist signed URLs, request headers or filesystem paths.
+  const key = items[guid]?.key || crypto.randomUUID()
+  items[guid] = {
+    key,
+    guid,
+    title: item.media_title,
+    duration: item.duration,
+    expires: item.expires_at,
+    type: item.media_type === 'MOVIES' ? 'movie' : 'episode',
+  }
+  localStorage.setItem(scope, JSON.stringify({ ...data, items }))
+  return key
+}
+
+export function forgetDownload(guid) {
+  const scope = offlineScope()
+  const data = scope && read(scope)
+  if (!data?.items) return
+  if (!navigator.onLine) data.items[guid] = { guid, removed: true }
+  else delete data.items[guid]
+  localStorage.setItem(scope, JSON.stringify(data))
+}

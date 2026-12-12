@@ -1,4 +1,13 @@
 const routes = [
+  {
+    path: '/offline',
+    component: () => import('layouts/EmptyLayout.vue'),
+    meta: { requiresAuth: true },
+    children: [
+      { path: '', component: () => import('pages/OfflinePage.vue') },
+      { path: 'play/:id', component: () => import('pages/PlayPage.vue') },
+    ],
+  },
   // Installation route (no auth required, only available before first user)
   {
     path: '/install',

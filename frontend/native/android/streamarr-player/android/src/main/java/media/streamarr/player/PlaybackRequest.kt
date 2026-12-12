@@ -51,6 +51,8 @@ data class PlaybackRequest(
     /** Subtitle language tag, for the track's label. */
     val subtitleLanguage: String? = null,
     val episodeTitle: String? = null,
+    val startPaused: Boolean = false,
+    val gameOverlay: Boolean = false,
     /** Time already skipped by FFmpeg before the first HLS segment. */
     val streamOffset: Double = 0.0,
     val mediaDuration: Double = 0.0,
@@ -97,6 +99,8 @@ data class PlaybackRequest(
                 subtitleLanguage = source.optString("subtitleLanguage", "").takeIf { it.isNotBlank() },
                 mimeType = mimeType,
                 startPosition = source.optDouble("startPosition", 0.0).coerceAtLeast(0.0),
+                startPaused = source.optBoolean("startPaused", false),
+                gameOverlay = source.optBoolean("gameOverlay", false),
                 episodeTitle = source.optString("episodeTitle", "").takeIf { it.isNotBlank() },
                 title = source.optString("title", "").takeIf { it.isNotBlank() },
                 artworkUrl = source.optString("artworkUrl", "").takeIf { it.isNotBlank() },

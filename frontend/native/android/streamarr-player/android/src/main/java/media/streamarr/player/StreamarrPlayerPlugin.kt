@@ -147,6 +147,7 @@ class StreamarrPlayerPlugin : Plugin() {
             return
         }
         withPlayer(call) { player ->
+            if (request.gameOverlay && gameWindow == null) return@withPlayer call.reject("Game mode inactive")
             requestNotificationPermission()
             call.resolve(player.load(request))
         }
@@ -203,6 +204,14 @@ class StreamarrPlayerPlugin : Plugin() {
         val paused = call.data.optBoolean("paused", false)
         withPlayer(call) { player ->
             player.setPaused(paused)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun playbackExtras(call: PluginCall) {
+        withPlayer(call) { player ->
+            player.configure(call.data)
             call.resolve()
         }
     }

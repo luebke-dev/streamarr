@@ -523,6 +523,10 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
   return response.data
 }
 
+export async function getMediaStreams(contentId) {
+  return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000 })).data
+}
+
 /**
  * Get generated trickplay sprite metadata for a streaming session.
  *

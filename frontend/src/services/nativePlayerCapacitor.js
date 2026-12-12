@@ -34,6 +34,7 @@ const PLUGIN_EVENTS = [
   'player:error',
   'player:seek',
   'player:party',
+  'player:action',
   'player:back',
 ]
 
@@ -135,6 +136,10 @@ export function createCapacitorAdapter(runtime = null) {
 
     async setPaused(paused) {
       await call('setPaused', { paused })
+    },
+
+    playbackExtras(options) {
+      return call('playbackExtras', options)
     },
 
     partyDialog(open) {

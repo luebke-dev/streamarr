@@ -57,6 +57,7 @@ class PlayerEngine(
     private val ticker = object : Runnable {
         override fun run() {
             emitState()
+            surface.tick()
             handler.postDelayed(this, TICK_MS)
         }
     }
@@ -95,15 +96,23 @@ class PlayerEngine(
         controller = if (request.isTranscode && durationMs > 0) {
             val clock = StreamClock((request.streamOffset * 1000).toLong(), durationMs)
             StreamTimeline(created, clock) { target ->
+                val wasPaused = !created.playWhenReady
                 created.pause()
                 emit("player:seek", JSObject().apply {
                     put("seconds", target / 1000.0)
+                    put("paused", wasPaused)
                     put("itemGuid", request.itemGuid)
                 })
             }
         } else created
-        surface.attach(request) { event ->
-            emit(event, JSObject().apply { put("itemGuid", player?.currentMediaItem?.mediaId) })
+        surface.attach(request) { event, index ->
+            emit(if (event.startsWith("player:")) event else "player:action", JSObject().apply {
+                put("itemGuid", player?.currentMediaItem?.mediaId)
+                put("action", event)
+                put("index", index)
+                put("position", positionSeconds())
+                put("paused", player?.playWhenReady == false)
+            })
         }.player = controller
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
@@ -150,7 +159,7 @@ class PlayerEngine(
         mediaDuration = request.mediaDuration
         created.setMediaSource(source, request.localStartMs)
         created.prepare()
-        created.play()
+        created.playWhenReady = !request.startPaused
         player = created
         // Foreground service: the notification, the lock-screen controls and the reason the
         // decoder keeps running once the display is off. Started after `prepare()` so the
@@ -164,6 +173,10 @@ class PlayerEngine(
 
     /** The current state, for a WebView that reloaded mid-playback. */
     fun state(): JSObject = statePayload()
+
+    fun configure(options: JSObject) {
+        if (options.optString("itemGuid") == player?.currentMediaItem?.mediaId) surface.configure(options)
+    }
 
     fun showPartyDialog(open: Boolean) = surface.showPartyDialog(open)
 

@@ -64,12 +64,15 @@
         :icon="toolbarVisible ? 'mdi-chevron-up' : 'mdi-dots-horizontal'"
         @click="toolbarVisible = !toolbarVisible"
       />
+      <GameVideo v-if="android && status !== 'error'" ref="gameVideo" />
       <!-- Toolbar (Ctrl+M) -->
       <div
         class="stream-toolbar"
         :class="{ visible: toolbarVisible, mobile: touchDevice }"
         :inert="!toolbarVisible"
       >
+        <q-btn v-if="android" flat dense size="sm" icon="mdi-picture-in-picture-bottom-right"
+          :aria-label="$t('playPage.gameVideo')" @click="gameVideo?.toggle(); toolbarVisible = false" />
         <q-btn
           v-if="!immersive"
           flat
@@ -220,6 +223,8 @@ import { logger } from 'src/utils/logger'
 
 import { hasTouchGameControls, readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
+import GameVideo from './GameVideo.vue'
+const gameVideo = ref(null)
 const android = isAndroidApp()
 const immersive = ref(false)
 const touchDevice = hasTouchGameControls()
@@ -293,6 +298,10 @@ const toolbarVisible = ref(!android || !touchDevice)
 // Quasar already forwards Android Back to the router. A second native listener
 // would navigate twice. Let the first Back reveal the hidden game toolbar.
 onBeforeRouteLeave(() => {
+  if (gameVideo.value?.visible && !stopRequested) {
+    gameVideo.value.close()
+    return false
+  }
   if ((keyboard.value || settingsOpen.value) && streaming.value && !stopRequested) {
     keyboard.value = settingsOpen.value = false
     return false

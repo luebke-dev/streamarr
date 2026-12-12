@@ -157,7 +157,7 @@
         keeps the file itself, so the control belongs next to the media it belongs to.
       -->
       <div
-        v-if="canDownload && ['MOVIES', 'EPISODES'].includes(mediaItem.media_type)"
+        v-if="canDownload && allowed && (mediaItem.media_type === 'MOVIES' || isEpisode)"
         class="media-content offline-actions row items-center"
         data-test="offline-download"
       >
@@ -173,6 +173,8 @@
           @click="startDownload()"
         />
         <template v-else>
+          <q-btn no-caps icon="mdi-play" color="primary" :label="$t('mediaDetail.playOffline')"
+            :to="{path: '/offline/play/' + mediaItem.guid, query: {type: isEpisode ? 'episode' : 'movie', offline: '1'}}" />
           <q-btn
             outline
             no-caps
@@ -322,6 +324,7 @@ export default {
     const mediaGuidRef = computed(() => String(route.params.guid || ''))
     const {
       canDownload,
+      allowed,
       status: downloadStatus,
       progress: downloadProgress,
       error: downloadError,
@@ -1134,6 +1137,7 @@ export default {
       // Offline copy (Android): the composable's refs and actions, returned so the template
       // can reach them. `setup()` here is the Options API's, not `<script setup>`.
       canDownload,
+      allowed,
       downloadStatus,
       downloadProgress,
       downloadError,
