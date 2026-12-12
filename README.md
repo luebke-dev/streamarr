@@ -70,7 +70,7 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 Stream games with touch controls or a gamepad in the experimental Android client. Watch movies and shows in picture-in-picture or listen to music while you play.
 
-![A game streaming to a Google Pixel with touch controls, live stream statistics and a playback bar above the picture-in-picture video](docs/docs/assets/screenshots/rdr-android-pip.jpg)
+![Live gameplay on a Google Pixel with a TV episode playing in the upper right and media controls above it](docs/docs/assets/screenshots/rdr-android-pip.jpg)
 
 ### Mobile web
 
