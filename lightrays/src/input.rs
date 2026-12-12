@@ -186,6 +186,11 @@ pub fn browser_gamepad_button(index: u32) -> Option<RetroPadButton> {
 // Gamepad event parsing
 // ─────────────────────────────────────────────────────────────────────────────
 
+/// Both the WebRTC data channel and WebSocket fallback use these types.
+pub fn is_gamepad_message(kind: &str) -> bool {
+    matches!(kind, "gamepadbutton" | "gamepadaxis" | "gamepadtrigger")
+}
+
 /// Parse a gamepad message from the browser into a [`GamepadEvent`].
 ///
 /// Two message shapes are accepted, mirroring the granular style of the
@@ -224,6 +229,15 @@ pub fn parse_gamepad_event(data: &serde_json::Value, deadzone: f64) -> Option<Ga
 #[cfg(test)]
 mod gamepad_tests {
     use super::*;
+
+    #[test]
+    fn gamepad_transport_includes_analog_pressure() {
+        for kind in ["gamepadbutton", "gamepadaxis", "gamepadtrigger"] {
+            assert!(is_gamepad_message(kind));
+        }
+        assert!(!is_gamepad_message("gamepad"));
+        assert!(!is_gamepad_message("key"));
+    }
 
     #[test]
     fn maps_standard_gamepad_layout_to_retropad() {

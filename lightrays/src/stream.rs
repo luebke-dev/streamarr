@@ -216,13 +216,7 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
     // shared with the compositor and WebRTC signal handlers.
     let is_gamepad = serde_json::from_str::<serde_json::Value>(json_str)
         .ok()
-        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(str::to_string))
-        .is_some_and(|t| {
-            matches!(
-                t.as_str(),
-                "gamepadbutton" | "gamepadaxis" | "gamepadtrigger"
-            )
-        });
+        .is_some_and(|v| v["type"].as_str().is_some_and(input::is_gamepad_message));
 
     let mut inner = inner_arc.lock();
     if !inner.note_and_allow_input() {

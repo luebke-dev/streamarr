@@ -271,6 +271,34 @@ describe('useLightraysStreaming gamepad', () => {
     wrapper.unmount()
   })
 
+  it('preserves partial trigger pressure on WebSocket fallback and WebRTC recovery', async () => {
+    const { channel, socket, messages, pad, tick, wrapper } = await connect(makePad())
+    channel.readyState = 'closed'
+    socket.send.mockClear()
+    pad.buttons[7] = { pressed: true, value: 0.5 }
+    tick()
+    const fallback = socket.send.mock.calls.map(([text]) => JSON.parse(text))
+    const button = { type: 'gamepadbutton', index: 7, pressed: true }
+    const trigger = { type: 'gamepadtrigger', index: 1, value: 128 }
+    expect(fallback.filter((m) => m.index === 7 || m.type === 'gamepadtrigger')).toEqual([
+      button,
+      { type: 'gamepadtrigger', index: 0, value: 0 },
+      trigger,
+    ])
+    expect(messages).toEqual([])
+    channel.readyState = 'open'
+    tick()
+    expect(messages).toContainEqual(trigger)
+    messages.length = 0
+    pad.buttons[7] = { pressed: false, value: 0 }
+    tick()
+    expect(messages).toEqual([
+      { ...button, pressed: false },
+      { ...trigger, value: 0 },
+    ])
+    wrapper.unmount()
+  })
+
   it('releases held inputs on blur or unplug and resyncs on focus', async () => {
     const { messages, pad, wrapper, tick } = await connect(
       makePad({ buttons: { 5: true, 7: true }, axes: [0, 0, 1, 0] }),
