@@ -1631,6 +1631,7 @@ export default {
     capacityReached:
       'Server-Transkodierungskapazität erreicht. Bitte versuchen Sie es später erneut.',
     launchingGame: 'Spielsitzung wird gestartet…',
+    gameHostUnresolved: 'Der Servername konnte nicht aufgelöst werden. Prüfe deine WLAN- oder VPN-Verbindung und versuche es erneut.',
     failedToStartGame: 'Spielstreaming-Sitzung konnte nicht gestartet werden',
     choosePlatform: 'Version zum Spielen wählen',
     play: 'Spielen',

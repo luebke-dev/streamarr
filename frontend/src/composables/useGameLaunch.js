@@ -1,8 +1,19 @@
 import { gameViewport, hasTouchGameControls } from 'src/utils/gamePreferences'
-import { ref } from 'vue'
+import { onScopeDispose, ref } from 'vue'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { launchGameSession, getGamePlatforms } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 import { useNativeGameStream, usesNativeGameStream } from 'src/composables/useNativeGameStream'
+
+function isDnsFailure(error) {
+  return (
+    isAndroidApp() &&
+    !error?.response &&
+    [error, error?.cause].some(
+      (e) => e?.code === 'UnknownHostException' || /^Unable to resolve host "/.test(e?.message),
+    )
+  )
+}
 
 export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
   const gameSessionId = ref('')
@@ -38,7 +49,12 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
     return gamePlatforms.value
   }
 
+  let launchId = 0
+  onScopeDispose(() => launchId++)
+
   async function launchGameStream(platform = null) {
+    const id = ++launchId
+    const game = uuid.value
     selectedPlatform.value = platform
     if (usesNativeGameStream()) {
       return launchNativeGameStream(platform)
@@ -61,7 +77,14 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       const width = Math.max(64, Math.min(7680, evenWidth))
       const height = Math.max(64, Math.min(4320, evenHeight))
 
-      const data = await launchGameSession(uuid.value, { width, height, platform })
+      const launch = () => launchGameSession(game, { width, height, platform })
+      // Only a failed name lookup proves the launch POST never reached the host.
+      const data = await launch().catch(async (error) => {
+        if (!isDnsFailure(error) || document.hidden) throw error
+        await new Promise((resolve) => setTimeout(resolve, 2000))
+        if (id !== launchId || uuid.value !== game || document.hidden) throw error
+        return launch()
+      })
 
       gameSessionId.value = data.session_id
       wsTicket.value = data.ws_ticket || ''
@@ -70,6 +93,7 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       status.value = 'game-streaming'
       loading.value = false
     } catch (error) {
+      if (id !== launchId || uuid.value !== game) return
       // 409 = the ROM for the chosen platform isn't downloaded yet; the backend
       // has kicked off the acquisition. Reuse the SAME download-waiting screen
       // as movies/episodes — the caller starts the shared download polling,
@@ -82,7 +106,9 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       }
       logger.error('Failed to start game streaming session', error)
       status.value = 'error'
-      errorMessage.value = error.response?.data?.detail || t('playPage.failedToStartGame')
+      errorMessage.value = isDnsFailure(error)
+        ? t('playPage.gameHostUnresolved')
+        : error.response?.data?.detail || t('playPage.failedToStartGame')
       loading.value = false
     }
   }

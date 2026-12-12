@@ -2011,6 +2011,7 @@ export default {
     transcodingTimeout: 'Transcoding timed out',
     capacityReached: 'Server transcoding capacity reached. Please try again later.',
     launchingGame: 'Launching game session…',
+    gameHostUnresolved: 'Could not resolve the server name. Check your Wi-Fi or VPN connection and try again.',
     failedToStartGame: 'Failed to start game streaming session',
     choosePlatform: 'Choose a version to play',
     play: 'Play',
