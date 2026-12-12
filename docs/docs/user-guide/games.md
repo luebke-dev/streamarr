@@ -52,6 +52,12 @@ The toolbar also shows live stream statistics (bitrate, frame rate, and latency)
 !!! tip
     For first-person or mouse-driven games, use **Lock Mouse** together with **Fullscreen** — the game then receives raw mouse movement, just like playing locally.
 
+### Controller and touch input
+
+In a browser, focus the stream and press a controller button. If the right stick moves the camera and also activates a shoulder button, check whether a controller remapper is running. Streamarr sends stick movements, shoulder buttons and analog trigger pressure separately. The [desktop app](desktop.md#gamepads) uses SDL2 for controller input.
+
+On a touchscreen with a coarse primary pointer, open the stream toolbar to show or hide the on-screen gamepad. A connected controller takes priority and hides the touch controls. You can steer with both thumbs and hold a shoulder button or trigger at the same time. Switching away from the stream releases held controls.
+
 ## Gaming Settings
 
 Under [User Settings](settings.md) you'll find two sections that only affect game streaming:
