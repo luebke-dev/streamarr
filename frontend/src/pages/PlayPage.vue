@@ -56,6 +56,7 @@
       v-else-if="status === 'native-game-streaming' && nativeGameState?.running"
       :desktop-state="nativeGameState"
       :attached="Boolean(route.query.session)"
+      :takeover="route.query.mode === 'takeover'"
       :session-id="nativeGameState.sessionId || ''"
       :key="'desktop-' + uuid"
       :game-media="contentInfo"
@@ -63,7 +64,7 @@
       :game-title="contentTitle"
       @match-resolution="matchGameResolution"
       @fullscreen="toggleGameFullscreen"
-      @disconnected="disconnectNativeGame"
+      @disconnected="disconnectNativeGame(false)"
     />
     <NativeGameView
       v-else-if="status === 'native-game-streaming'"
@@ -72,15 +73,17 @@
       :state="nativeGameState"
       @match-resolution="matchGameResolution"
       @fullscreen="toggleGameFullscreen"
-      @disconnect="disconnectNativeGame"
-      @close="disconnectNativeGame"
+      @disconnect="disconnectNativeGame()"
+      @close="disconnectNativeGame()"
     />
 
     <!-- Game Streaming via Lightrays (web path) -->
     <GameStreamView
       v-else-if="status === 'game-streaming'"
       :session-id="gameSessionId"
+      :game-size="gameSize"
       :attached="Boolean(route.query.session)"
+      :takeover="route.query.mode === 'takeover'"
       :ws-ticket="wsTicket"
       :websocket-url="websocketUrl"
       :ice-servers="gameIceServers"
@@ -334,6 +337,7 @@ const playlistIndex = computed(() => {
 
 const {
   gameSessionId,
+  gameSize,
   wsTicket,
   websocketUrl,
   gameIceServers,
@@ -346,6 +350,7 @@ const {
   stopNativeGameStream,
   fetchGameStats,
 } = useGameLaunch({
+  onDetached: leaveGame,
   attachment: () => route.query.session ? { session_id: route.query.session, mode: route.query.mode } : null,
   uuid,
   status,
@@ -411,10 +416,10 @@ const toggleGameFullscreen = async () => {
  * are released before this returns — which is what makes "start again" work
  * afterwards.
  */
-const disconnectNativeGame = async () => {
-  await stopNativeGameStream()
+const disconnectNativeGame = async (release = true) => {
+  await stopNativeGameStream({ release })
   status.value = 'idle'
-  goBack()
+  leaveGame()
 }
 
 const { bookFileUrl, bookFormat, bookFileName, openBookFile } = useBookPlayback({
@@ -1495,7 +1500,7 @@ watch(
 function leaveGame() {
   // A direct Android link can have no previous in-app entry. A cancelled
   // system Back can also have already moved the WebView's history cursor.
-  if (isAndroidApp() && (!window.history.state?.back || window.history.state.current !== route.fullPath)) {
+  if (!window.history.state?.back || window.history.state.current !== route.fullPath) {
     return router.replace('/')
   }
   router.back()

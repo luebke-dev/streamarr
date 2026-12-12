@@ -123,7 +123,101 @@ export async function publishGameContext(sessionId, stats, media) {
   return data?.elapsed_seconds
 }
 
-export async function companionForSession(id) {
+export async function companionForSession(id, takeover = false) {
   const { data } = await api.get('/api/lightrays/sessions')
-  return data.find((row) => row.session_id === id)?.context?.media
+  const context = data.find((row) => row.session_id === id)?.context
+  const media = context?.media
+  // Only bridge a recent playing heartbeat. A parked game can sit for hours.
+  const age = context?.media_age_seconds
+  if (!takeover || !media || media.paused || media.parked || !(age > 0 && age <= 12)) return media
+  return { ...media, position: media.position + age }
+}
+
+// Use the same owner-scoped rows and idle policy as Android, without fetching artwork.
+export function watchDesktopGames(router, auth, reveal, t) {
+  return watch(
+    () => auth.initialized && auth.isLoggedIn && auth.user?.guid,
+    (owner, _, cleanup) => {
+      if (!owner) return
+      let stopped = false
+      let timer
+      let seen = new Map()
+      const current = () => !stopped && auth.isLoggedIn && auth.user?.guid === owner
+      const sessions = async () => (await api.get('/api/lightrays/sessions')).data
+      async function act(id, mode) {
+        try {
+          if (!current() || localGameSession.value) return
+          const row = (await sessions()).find((s) => s.session_id === id)
+          if (!row || row.devices >= 2 || !current() || !(await reveal())) return
+          if (current() && !localGameSession.value)
+            await router.push(gameRoute(row, row.devices ? mode : 'join'))
+        } catch {
+          logger.warn('Game session unavailable')
+        }
+      }
+      async function announce(row, idle) {
+        const title = row.title || 'Streamarr'
+        const body = t(
+          'viewingHistory.' + (idle ? 'idleGame' : row.devices ? 'remoteGame' : 'parkedGame'),
+          { minutes: row.inactivity_minutes },
+        )
+        if (!document.hasFocus()) {
+          try {
+            const { invoke } = await import('@tauri-apps/api/core')
+            if (current()) await invoke('notify_game_session', { title, body })
+            return
+          } catch {
+            logger.warn('Desktop game notification unavailable')
+          }
+        }
+        if (!current()) return
+        const action = (label, mode) => ({
+          label: t('viewingHistory.' + label),
+          color: 'white',
+          handler: () => act(row.session_id, mode),
+        })
+        Notify.create({
+          message: title,
+          caption: body,
+          icon: 'sports_esports',
+          timeout: 9000,
+          actions:
+            localGameSession.value || row.devices >= 2
+              ? []
+              : row.devices
+                ? [action('joinGame', 'join'), action('takeOverGame', 'takeover')]
+                : [action('continuePlaying', 'join')],
+        })
+      }
+      async function poll() {
+        try {
+          const rows = await sessions()
+          if (!current()) return
+          const next = new Map()
+          for (const row of rows) {
+            const id = row.session_id
+            const prior = seen.get(id)
+            const local = id === localGameSession.value
+            const idle =
+              row.inactivity_minutes > 0 && row.input_idle_seconds >= 60 * row.inactivity_minutes
+            next.set(id, { idle, local, devices: row.devices })
+            if (local && row.devices <= 1) continue
+            if (!prior || (idle && !prior.idle) || (row.devices !== prior.devices && !prior.local))
+              void announce(row, idle)
+          }
+          seen = next
+        } catch {
+          // A temporary outage must not replay old alerts on reconnect.
+        } finally {
+          if (current()) timer = setTimeout(poll, 15000)
+        }
+      }
+      cleanup(() => {
+        stopped = true
+        clearTimeout(timer)
+      })
+      void poll()
+    },
+    { immediate: true },
+  )
 }

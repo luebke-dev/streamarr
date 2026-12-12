@@ -6,6 +6,7 @@ import {
   displaySize,
   h264Size,
   videoRate,
+  webVideoRate,
   streamSize,
   gameViewport,
 } from 'src/utils/gamePreferences'
@@ -17,6 +18,13 @@ it('sets ultrawide and 1440p video rates in kbit/s', () => {
     width: 5120,
     height: 1440,
   })
+})
+
+it('uses encoded H.264 dimensions for web and mobile without inheriting desktop chroma', () => {
+  const size = { width: 5120, height: 1440 }
+  expect(webVideoRate({ ...defaults, codec: 'hevc444' }, size)).toBe(49000)
+  expect(webVideoRate({ ...defaults, bitrate: 25 }, size)).toBe(25000)
+  expect(webVideoRate(defaults, { width: 1920, height: 1080 })).toBe(20000)
 })
 
 it('scales automatic 4:4:4 bitrate within the server limit', () => {

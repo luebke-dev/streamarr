@@ -248,6 +248,9 @@ pub struct StatsSample {
 /// contract.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct LiveStats {
+    /// Number of receiver connections that have delivered a decoded frame.
+    #[serde(default)]
+    pub connections: u32,
     #[serde(default)]
     pub packets_received: u64,
     pub mbps: f64,
@@ -364,6 +367,7 @@ impl StatsTracker {
             jitter_ms: self.jitter_ms,
             packets_lost,
             packets_received: 0,
+            connections: 0,
             resolution: self.resolution,
             decode_ms,
             elapsed: now.saturating_duration_since(self.started),

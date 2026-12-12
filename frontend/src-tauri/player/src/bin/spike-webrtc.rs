@@ -461,6 +461,7 @@ fn handle_server_message(
         ServerMessage::ContainerDied { exit_code } => {
             println!("<- container died (exit {exit_code:?}) — session over");
         }
+        ServerMessage::Detached => println!("<- detached"),
         ServerMessage::PipelineError => println!("<- pipeline error"),
         ServerMessage::Rumble {
             player,

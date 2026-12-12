@@ -2,6 +2,7 @@ import { ref, onUnmounted, watch } from 'vue'
 import {
   androidGamePeer,
   androidRumble,
+  setWebGameReady,
   listenAndroidPad,
 } from 'src/services/nativePlayerCapacitor'
 import { logger } from 'src/utils/logger'
@@ -17,11 +18,13 @@ let retryInWebView = false
 export function useLightraysStreaming({
   android = false,
   onDetached,
+  onInputReset,
   onPadMenu,
   quality,
   rumbleEnabled = true,
   phoneRumble,
   renewTicket,
+  attached = false,
   nativeInput,
   nativeQuality,
 } = {}) {
@@ -162,13 +165,25 @@ export function useLightraysStreaming({
       let refreshed = ticket
       if (ticket && renewTicket) {
         try {
-          refreshed = (await renewTicket(sid)) || ticket
+          refreshed = await renewTicket(sid)
+          if (!refreshed) throw new Error('Empty game ticket')
         } catch (error) {
           if ([401, 403, 404].includes(error.response?.status)) {
             if (resume === resumeSession) interrupted()
             return
           }
-          // A transient network failure may still leave a valid ticket.
+          // Never replay a takeover ticket. A fresh join must preserve
+          // connections established while this client was offline.
+          if (attached) {
+            if (resume !== resumeSession) return
+            if (reconnectAttempts >= 2) return interrupted()
+            reconnectAttempts++
+            reconnectTimer = setTimeout(() => {
+              if (resume === resumeSession) void resume()
+            }, 3000)
+            return
+          }
+          refreshed = ticket
         }
       }
       if (resume === resumeSession) connectWebSocket(sid, refreshed, iceServersConfig, websocketUrl)
@@ -288,6 +303,7 @@ export function useLightraysStreaming({
     if (!nativeVideo) document.body.classList.remove('streamarr-native-video')
   }
   function resetVideo(keepFrame = false) {
+    if (android && !nativeVideo && videoEl?.srcObject) setWebGameReady(false)
     frameWidth = frameHeight = 0
     clearTimeout(frameTimeout)
     nativeVideo = false
@@ -420,6 +436,7 @@ export function useLightraysStreaming({
         const ready = () => {
           if (connection !== pc) return
           clearStill()
+          if (android) setWebGameReady(true)
           streaming.value = true
           setStatus('streaming', 'Streaming')
           startStats()
@@ -775,6 +792,12 @@ export function useLightraysStreaming({
       )
   }
   function onAndroidPad(state) {
+    if (state.reset) {
+      onInputReset?.()
+      releaseInputs()
+      releaseGamepad()
+      return
+    }
     if (state.guide) {
       if (!suspended && !document.hidden) onPadMenu?.('guide')
       return
@@ -1104,10 +1127,12 @@ export function useLightraysStreaming({
 
   // Lifecycle-safe 1s stats poller; useInterval registers its own
   // onBeforeUnmount cleanup so the timer can't leak on unmount.
+  let lastDecodeTime
   let lastFrames = null
   let lastPackets,
     lastLost,
     lastFrameTime,
+    cooldown = 0,
     healthy = 0,
     bad = 0,
     target
@@ -1122,42 +1147,84 @@ export function useLightraysStreaming({
   function applyQuality() {
     if (quality?.value.rumble === false || quality?.value.rumbleStrength === 0) stopRumble()
     target = undefined
-    healthy = bad = 0
+    healthy = bad = cooldown = 0
     tune()
   }
   function sampleNativeStats(info) {
     if (!quality || !Number.isFinite(info?.packets_received)) return
     target ??= quality.value.bitrate
     const loss = sampleVideo(
-      { packetsReceived: info.packets_received, packetsLost: info.packets_lost },
+      {
+        packetsReceived: info.packets_received,
+        packetsLost: info.packets_lost,
+        framesDecoded: info.frames,
+      },
       performance.now(),
     )
+    lastFrames = info.frames ?? null
     stats.value = { ...stats.value, loss, target }
   }
+  let lastKeyframe = -Infinity
+  function requestKeyframe(now) {
+    if (now - lastKeyframe < 2000 || ws?.readyState !== WebSocket.OPEN) return
+    lastKeyframe = now
+    ws.send(JSON.stringify({ type: 'keyframe' }))
+  }
   function sampleVideo(report, now) {
-    if (document.hidden || report.framesDecoded !== lastFrames || report.framesDecoded == null)
-      lastFrameTime = now
+    const progressing =
+      report.framesDecoded == null || lastFrames == null || report.framesDecoded > lastFrames
+    if (document.hidden || progressing) lastFrameTime = now
     const received = report.packetsReceived
     const lost = report.packetsLost || 0
+    if (
+      !Number.isFinite(received) ||
+      lastPackets == null ||
+      received < lastPackets ||
+      lost < lastLost
+    ) {
+      lastPackets = received
+      lastLost = lost
+      bad = healthy = cooldown = 0
+      return 0
+    }
     const missing = Math.max(0, lost - lastLost)
     const total = received - lastPackets + missing
     lastPackets = received
     lastLost = lost
     const loss = total > 0 ? (100 * missing) / total : 0
-    if (quality?.value.adaptive && total >= 30) {
+    if (total < 30) {
+      bad = healthy = 0
+      return loss
+    }
+    if (quality?.value.adaptive) {
       bad = loss >= 2 ? bad + 1 : 0
-      healthy = loss < 0.5 ? healthy + 1 : 0
+      // An encoder still sending packets while the decoder is frozen
+      // is not evidence that the bitrate can increase.
+      healthy = loss < 0.5 && progressing ? healthy + 1 : 0
       const ceiling = quality.value.bitrate
-      if (bad >= 2 || healthy >= 12) {
-        const next =
-          bad >= 2
-            ? Math.max(Math.min(3, ceiling), Math.round(target * 0.75))
-            : Math.min(ceiling, target + Math.max(1, Math.round(ceiling * 0.05)))
+      const severe = loss >= 10
+      // Allow two reports for the encoder and in-flight packets to catch up.
+      const reducing = cooldown === 0 && (severe || bad >= 2)
+      if (cooldown > 0) cooldown--
+      const recovering = target < ceiling * 0.75
+      if (reducing || healthy >= (recovering ? 6 : 12)) {
+        if (reducing) cooldown = 2
+        const next = reducing
+          ? Math.max(Math.min(3, ceiling), Math.round(target * (severe ? 0.6 : 0.75)))
+          : Math.min(
+              ceiling,
+              target +
+                Math.max(
+                  1,
+                  recovering ? Math.ceil((ceiling - target) / 4) : Math.round(ceiling * 0.05),
+                ),
+            )
         bad = healthy = 0
         if (next !== target) {
           target = next
           tune()
         }
+        if (reducing && !nativeQuality) requestKeyframe(now)
       }
     }
     return loss
@@ -1190,9 +1257,15 @@ export function useLightraysStreaming({
               ? `${videoEl.videoWidth}x${videoEl.videoHeight}`
               : ''
           const decodeTime =
-            report.totalDecodeTime && report.framesDecoded
-              ? ((report.totalDecodeTime / report.framesDecoded) * 1000).toFixed(1)
+            lastFrames != null &&
+            report.framesDecoded > lastFrames &&
+            report.totalDecodeTime >= lastDecodeTime
+              ? (
+                  ((report.totalDecodeTime - lastDecodeTime) * 1000) /
+                  (report.framesDecoded - lastFrames)
+                ).toFixed(1)
               : 0
+          lastDecodeTime = report.totalDecodeTime
 
           const loss = sampleVideo(report, now)
           const frames = report.framesDecoded
@@ -1238,8 +1311,7 @@ export function useLightraysStreaming({
       if (document.hidden) lastFrameTime = performance.now()
       const stall = performance.now() - lastFrameTime
       if (streaming.value && stall > 8000) transportLost()
-      else if (stall > 3000 && ws?.readyState === WebSocket.OPEN)
-        ws.send(JSON.stringify({ type: 'keyframe' }))
+      else if (stall > 1500) requestKeyframe(performance.now())
     } catch (e) {
       // Stats collection is best-effort; failures are non-fatal
       logger.debug('WebRTC stats poll failed', e)
@@ -1252,7 +1324,9 @@ export function useLightraysStreaming({
     reconnectAttempts = 0
     statsInterval.stop()
     lastBytes = 0
+    lastDecodeTime = undefined
     lastFrames = null
+    lastKeyframe = -Infinity
     lastPackets = lastLost = undefined
     lastFrameTime = lastTime = performance.now()
     applyQuality()

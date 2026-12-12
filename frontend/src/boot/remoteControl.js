@@ -11,7 +11,7 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
-import { watchAndroidGames } from 'src/services/gameSessions'
+import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 
 let unsubscribe = null
@@ -30,7 +30,7 @@ async function revealDesktop() {
   }
 }
 
-export default boot(({ router }) => {
+export default boot(({ router, app }) => {
   // Clean up any previous handler (hot reload safety)
   if (unsubscribe) {
     unsubscribe()
@@ -40,6 +40,10 @@ export default boot(({ router }) => {
   const ws = useWebSocket()
   const authStore = useAuthStore()
   if (isAndroidApp()) watchAndroidGames(router, authStore)
+  if (isDesktopApp()) {
+    const stop = watchDesktopGames(router, authStore, revealDesktop, app.config.globalProperties.$t)
+    if (import.meta.hot) import.meta.hot.dispose(stop)
+  }
   const remoteControlStore = useRemoteControlStore()
 
   unsubscribe = ws.on('remote_control', async (data) => {

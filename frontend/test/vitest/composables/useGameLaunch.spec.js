@@ -94,7 +94,7 @@ it('uses the full Android screen before rotation and respects per-device overrid
       width: 2404,
       height: 1080,
       fps: 60,
-      bitrateKbps: 10000,
+      bitrateKbps: 26000,
     })
     const { writePreferences } = await import('src/utils/gamePreferences')
     writePreferences({ resolution: '1920x1080', fps: 90, bitrate: 25 })
@@ -119,7 +119,14 @@ it.each(['takeover', 'join'])(
     attachGameSession.mockResolvedValueOnce({ session_id: 'running', ws_ticket: 'new' })
     expect(await game.fetchGamePlatforms()).toEqual([])
     await game.launchGameStream()
-    expect(attachGameSession).toHaveBeenCalledWith('game', request)
+    expect(attachGameSession).toHaveBeenCalledWith(
+      'game',
+      expect.objectContaining({
+        ...request,
+        width: expect.any(Number),
+        height: expect.any(Number),
+      }),
+    )
     expect(game.gameSessionId.value).toBe('running')
     expect(launchGameSession).not.toHaveBeenCalled()
     attachGameSession.mockRejectedValueOnce({ response: { status: 409 } })

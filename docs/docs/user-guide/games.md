@@ -44,9 +44,9 @@ These features describe the current development build. Desktop features refer to
 | LightRays codec selection | H.264 by default | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
 | Active game preview and join from a live card | Yes | Yes | Yes |
 | Take over from a live card | Yes | Native game window | Yes |
-| Take over from a notification | Yes, when a slot is free | No notification action | No notification action |
+| Take over from a notification | Yes, when a slot is free | In-app alert when a slot is free | No notification action |
 | Keep playing on a second device | Up to two devices per session | Same limit | Same limit |
-| Disconnect choice | Keep active or end session | No choice dialog | No choice dialog |
+| Disconnect choice | Keep active or end session | Same options | Same options |
 | Physical gamepad and vibration | Android input | SDL2 | Gamepad API, browser dependent |
 | Virtual sticks, stick lock, trackpad and keyboard | Touch controls | Control panel | Touch devices with a coarse primary pointer |
 | Default and per-game control profiles | Yes | Control panel | Touch controls |
@@ -72,17 +72,23 @@ Open **Continue Watching** on another device signed in to the same account. Sele
 
 Choose **Take over** on a live card with one connected device to replace that connection. Both **Join** and **Take over** use the native player in the desktop app. The regular play action joins without interrupting the first device.
 
+The original device stays connected until the new player reports its first frame. LightRays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
+
+LightRays fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
+
+On desktop, closing the game window or pressing **Ctrl+Alt+Shift+Q** opens the same dialog. In a browser, use **Disconnect** or navigate back within Streamarr. Closing the browser tab bypasses the dialog. **End session** stops the game for everyone connected.
+
 On Android, use **Take over** in the notification to replace the other connection. The notification also lets you end your own session. The persistent notification stays hidden when this phone is the only connected device. The administrator controls the inactivity reminder separately.
 
 | What you want to keep | What happens when you switch |
 | --- | --- |
-| Running game | Join the live session. On Android choose **Keep active** when leaving. Save in the game before ending a session. |
+| Running game | Join the live session. Choose **Disconnect** → **Keep active** before you leave. Wait for the player to close, then open the live card on the next device. Save in the game before ending a session. |
 | Episode, movie or song | All three players can restore the current item, playback position and pause state. Music resumes with the current song only. |
 | Video size and position | Saved with the selected control layout. Use the same synced profile on both devices. |
-| Game and video mix | The session restores the two levels when the server supports them. System volume stays local. |
+| Audio mix | The session restores the game and video or music levels when the server supports them. System volume stays local. |
 | Audio and subtitles | Android and native desktop players match available tracks by language. The receiving player keeps its default when a language is unavailable. |
 
-The player normally reports playback progress every ten seconds. The server expires the session context after two minutes without updates. This timeout applies to the recent playback information, independently of the game's lifetime.
+The player reports playback progress every ten seconds and when you pause, resume or seek. During a direct takeover, Streamarr estimates the current position from the age of the last report if it is at most 12 seconds old. Paused media and sessions left with **Keep active** resume at the saved position. Buffering and network delays can affect accuracy. The server expires the session context after two minutes without updates. This timeout applies to the recent playback information, independently of the game's lifetime.
 
 ## Controls During a Session
 
@@ -94,11 +100,13 @@ Open the sliders icon and expand **Game toolbar** to choose which details and sh
 
 Android offers two optional limits under **Save energy**. Battery Saver, severe thermal stress or a battery level of 20% or less while unplugged can limit the game to 30 FPS and 8 Mbit/s. A separate slider limits game bitrate on cellular networks. Both are off by default. When conditions change, the player restores your configured limits.
 
-Use **Media** for video or music and **Volume** to balance game and media audio. **Adaptive bitrate** reduces the target after repeated packet loss and raises it gradually when the connection stabilizes. Live bitrate changes require a compatible host encoder.
+Use **Media** for video or music and **Volume** to balance game and media audio. Automatic bitrate uses the stream resolution and frame rate. At 60 FPS the default is 10 Mbit/s for 720p, 20 Mbit/s for 1080p and 40 Mbit/s for 1440p. A manual target overrides this calculation. **Adaptive bitrate** reduces the target after two consecutive samples with at least 2% packet loss or one sample with at least 10% loss. After a reduction it waits two samples before cutting again. Below 75% of the target, six healthy samples restore a quarter of the gap. Closer to the target, it increases by 5% of the configured bitrate after 12 healthy samples. Recovery requires less than 0.5% loss and advancing frames when frame counts are available. Live bitrate changes require a compatible host encoder.
 
 ### Controller and touch input
 
 With the Android on-screen gamepad enabled, game vibration effects play through the phone. Open **Customize touch controls** to toggle **Phone vibration** or adjust its strength. A connected gamepad takes priority. Both use the same vibration setting.
+
+When you switch apps on Android, the system picture-in-picture window shows the playing episode or movie on its own. If the video is paused or no video is open, it shows the game without controls or toolbars. Both virtual sticks return to neutral when you switch apps, even if you locked them. Return to Streamarr to restore your layout. Android must allow picture-in-picture for Streamarr.
 
 On Android the controls can reach both edges of the screen, including the camera side. Increase the horizontal inset in the layout settings if the camera covers a button. In the native desktop window, **Guide** opens the control panel. Use either stick or the D-pad to navigate, **A** to select and **B** to go back. Press **Guide** again to return to the game. In browsers that reserve **Guide**, use **Ctrl+M** to toggle the toolbar.
 

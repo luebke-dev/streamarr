@@ -168,6 +168,7 @@ function reset() {
   axes.value.fill(0)
   publish()
 }
+defineExpose({ reset })
 onMounted(() => {
   window.addEventListener('blur', reset)
   document.addEventListener('visibilitychange', reset)

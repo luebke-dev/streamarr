@@ -296,6 +296,10 @@ const audio = vi.hoisted(() => ({
     audio.currentTrack = track
   }),
   close: vi.fn(),
+  setVolume: vi.fn((value) => {
+    audio.volume = value
+  }),
+  seek: vi.fn(),
   next: vi.fn(),
   togglePlay: vi.fn(),
   hasNext: true,
@@ -468,7 +472,7 @@ it('restores a muted video and matches audio and subtitles by language on a diff
   })
   await flushPromises()
   expect(player.open).toHaveBeenLastCalledWith(
-    expect.objectContaining({ videoVolume: 0, startPaused: true }),
+    expect.objectContaining({ videoVolume: 0, startPaused: true, startPosition: 30 }),
   )
   expect(player.selectAudioTrack).toHaveBeenLastCalledWith(21)
   expect(player.selectSubtitleTrack).toHaveBeenLastCalledWith(16)
@@ -480,4 +484,23 @@ it('restores a muted video and matches audio and subtitles by language on a diff
   })
   expect(localStorage.getItem('streamarr.desktop.game.v1')).toBe(before)
   view.unmount()
+})
+
+it('restores music at the shared level without replacing the local volume preference', async () => {
+  audio.volume = 0.5
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  await view.vm.restore({
+    kind: 'song',
+    guid: 'song',
+    position: 14,
+    paused: false,
+    music_volume: 0,
+    game_volume: 36,
+  })
+  await flushPromises()
+  expect(audio.setVolume).toHaveBeenCalledWith(0, false)
+  expect(audio.seek).toHaveBeenCalledWith(14)
+  expect(view.vm.snapshot()).toMatchObject({ music_volume: 0, game_volume: 36 })
+  view.unmount()
+  expect(audio.setVolume).toHaveBeenLastCalledWith(0.5, false)
 })

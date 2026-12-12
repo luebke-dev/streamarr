@@ -105,7 +105,13 @@ class StreamarrPlayerPlugin : Plugin() {
         pad?.resume()
     }
 
+    // A visible PiP WebView may never receive DOM blur or visibilitychange.
+    private fun releaseGameInputs() {
+        if (gameWindow != null) notifyListeners("game:pad", JSObject().put("reset", true))
+    }
+
     override fun handleOnPause() {
+        releaseGameInputs()
         pad?.pause()
         super.handleOnPause()
     }
@@ -164,6 +170,51 @@ class StreamarrPlayerPlugin : Plugin() {
     private var gameWindow: PlaybackWindow? = null
     private var gamePeer: GamePeer? = null
     private val gameDisplay = GameDisplay()
+    private var systemPip = PipContent.NONE
+    private var webGameReady = false
+
+    @PluginMethod
+    fun webGameReady(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        target.runOnUiThread {
+            webGameReady = gameWindow != null && call.getBoolean("ready") == true
+            call.resolve()
+        }
+    }
+
+    fun enterPictureInPicture() {
+        releaseGameInputs()
+        val target = activity ?: return
+        if (systemPip != PipContent.NONE) return
+        val player = PlaybackHolder.player
+        val gameSize = gameDisplay.videoSize
+        val game = gameWindow != null
+        val content = pipContent(player?.isPlaying == true, game && (gameSize != null || webGameReady))
+        if (content == PipContent.NONE) return
+        val video = if (content == PipContent.VIDEO) player?.videoSize else null
+        val web = bridge.webView
+        if (game) {
+            systemPip = content
+            engine?.systemPip(content)
+            // Keep the WebView attached so signalling and the session heartbeat survive.
+            if (content == PipContent.GAME && webGameReady) {
+                web.evaluateJavascript("document.body.classList.add('game-system-pip')", null)
+            } else web.alpha = 0f
+        }
+        if (!PipSupport.enter(target, video?.width ?: gameSize?.width ?: web.width,
+                video?.height ?: gameSize?.height ?: web.height)) systemPipChanged(false)
+    }
+
+    fun systemPipChanged(active: Boolean) {
+        if (active) return releaseGameInputs()
+        if (systemPip == PipContent.NONE) return
+        systemPip = PipContent.NONE
+        val web = bridge.webView
+        web.alpha = 1f
+        web.evaluateJavascript("document.body.classList.remove('game-system-pip')", null)
+        engine?.systemPip(PipContent.NONE)
+    }
+
 
     @PluginMethod
     fun gameRtc(call: PluginCall) {
@@ -215,6 +266,8 @@ class StreamarrPlayerPlugin : Plugin() {
                 current.enter()
                 if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
             } else {
+                systemPipChanged(false)
+                webGameReady = false
                 gamePeer?.close()
                 gamePeer = null
                 pad?.close()

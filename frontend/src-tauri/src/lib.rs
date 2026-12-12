@@ -207,6 +207,7 @@ pub fn run() {
                 .level(log::LevelFilter::Info)
                 .build(),
         )
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         // Deep links last before setup: the scheme must be registered before a link can
         // arrive, and `setup` below reads the link that may have started this process.
@@ -258,6 +259,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            notify_game_session,
             commands::profiles::list_profiles,
             commands::profiles::active_profile,
             commands::profiles::save_profile,
@@ -301,6 +303,7 @@ pub fn run() {
             commands::game::game_resume_input,
             commands::game::game_volume,
             commands::game::game_quality,
+            commands::game::game_keep_active,
             commands::game::game_pad_input,
             commands::game::game_stats,
             commands::game::game_resize,
@@ -318,4 +321,15 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running streamarr.media desktop app");
+}
+
+#[tauri::command]
+fn notify_game_session(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+    use tauri_plugin_notification::NotificationExt;
+    app.notification()
+        .builder()
+        .title(title)
+        .body(body)
+        .show()
+        .map_err(|error| error.to_string())
 }

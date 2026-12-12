@@ -21,6 +21,8 @@
 //!   cargo run --features gamestream --bin game-live-check
 //! ```
 //!
+//! Set GAME_KEEP_ACTIVE=1 to also require a detach acknowledgement before exit.
+//! With GAME_DROP_AFTER=3 the diagnostic drops its first signaling socket after three seconds.
 //! Exit code 0 means the session reached `Streaming` and frames were decoded.
 
 #![cfg(feature = "gamestream")]
@@ -98,6 +100,7 @@ fn main() {
 
     let options = GameOptions {
         codec: std::env::var("GAME_CODEC").unwrap_or_else(|_| "auto".into()),
+        pacing: std::env::var("GAME_PACING").as_deref() == Ok("1"),
         ..Default::default()
     };
     let thread_state = Arc::clone(&state);
@@ -108,10 +111,16 @@ fn main() {
 
     let deadline = Instant::now() + Duration::from_secs(seconds);
     let mut last_state = String::new();
+    let mut last_second = 0;
     let mut last_frames = u64::MAX;
     let mut best_frames = 0u64;
     let mut best_resolution: Option<(u32, u32)> = None;
     let mut saw_streaming = false;
+    let drop_after = std::env::var("GAME_DROP_AFTER")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|s| *s > 0);
+    let mut resumed = false;
 
     let mut pad_test = std::env::var_os("GAME_PAD_TEST").is_some();
     while Instant::now() < deadline {
@@ -136,6 +145,20 @@ fn main() {
             break;
         }
         if let Ok(stats) = answer.recv_timeout(Duration::from_millis(800)) {
+            if let Some(after) = drop_after {
+                resumed |= stats.elapsed.as_secs() > after + 1
+                    && stats.connections >= 2
+                    && best_frames > 0
+                    && stats.frames > best_frames
+                    && last_state.starts_with("Streaming");
+            }
+            if stats.elapsed.as_secs() > last_second {
+                last_second = stats.elapsed.as_secs();
+                println!(
+                    "  Video fps={:.1} Mbps={:.2} decode_ms={:.2} jitter_ms={:?} rtt_ms={:?}",
+                    stats.fps, stats.mbps, stats.decode_ms, stats.jitter_ms, stats.rtt_ms
+                );
+            }
             if stats.frames != last_frames {
                 // Printed only on change: a line per poll would bury the transitions.
                 println!(
@@ -169,8 +192,18 @@ fn main() {
         }
     }
 
-    // Stops the stream and tells the server, which is what keeps a diagnostic from
-    // leaving a container behind.
+    let keep = std::env::var("GAME_KEEP_ACTIVE").as_deref() == Ok("1");
+    if keep && saw_streaming {
+        let _ = commands.send(GameCommand::KeepActive);
+        let timeout = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < timeout && !state.lock().unwrap().is_terminal() {
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+    let detached = matches!(*state.lock().unwrap(), SessionState::Detached);
+    if keep {
+        println!("  Detached: {detached}");
+    }
     let _ = commands.send(GameCommand::Stop);
     let _ = handle.join();
 
@@ -183,11 +216,21 @@ fn main() {
             .unwrap_or_else(|| "keine".to_string())
     );
     println!("  Streaming erreicht: {saw_streaming}");
-    let ok = saw_streaming && best_frames > 0;
+    if drop_after.is_some() {
+        println!("  Neue Bilder nach Abbruch: {resumed}");
+    }
+    let ok = saw_streaming
+        && best_frames > 0
+        && (!keep || detached)
+        && (drop_after.is_none() || resumed);
     println!(
         "ERGEBNIS: {}",
         if ok {
             "Echter Lightrays-Stream, Frames dekodiert"
+        } else if drop_after.is_some() && saw_streaming && !resumed {
+            "Nach der Unterbrechung wurden keine neuen Bilder dekodiert"
+        } else if keep && saw_streaming && best_frames > 0 {
+            "Keine Bestätigung für die Trennung erhalten"
         } else if saw_streaming {
             "Verbindung stand, aber es kamen keine Frames an"
         } else {

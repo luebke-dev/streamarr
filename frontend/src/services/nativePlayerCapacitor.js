@@ -255,6 +255,12 @@ export function androidGamePeer(onEvent) {
   }
 }
 
+export function setWebGameReady(ready) {
+  nativePlugin()
+    ?.webGameReady?.({ ready })
+    ?.catch?.(() => {})
+}
+
 export function requestControllerBattery() {
   return nativePlugin()?.gameBatteryAccess?.()
 }

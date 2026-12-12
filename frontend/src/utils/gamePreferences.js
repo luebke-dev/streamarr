@@ -76,6 +76,12 @@ export function streamSize(settings, display) {
   if (match) return { width: Number(match[1]), height: Number(match[2]) }
   return display
 }
+// WebRTC currently negotiates H.264 on browser and Android. Desktop codec
+// preferences must not double the rate for a stream without 4:4:4 chroma.
+export function webVideoRate(settings, display) {
+  return videoRate({ ...settings, codec: 'h264' }, h264Size(display))
+}
+
 export function videoRate(settings, { width, height }) {
   if (settings.bitrate > 0) return Math.round(settings.bitrate * 1000)
   const rates = [

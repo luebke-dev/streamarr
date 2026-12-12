@@ -186,6 +186,8 @@ class PlayerEngine(
         surface.configure(options)
     }
 
+    internal fun systemPip(content: PipContent) = surface.systemPip(content)
+
     fun showPartyDialog(open: Boolean) = surface.showPartyDialog(open)
 
     fun setPartyRate(rate: Float) {

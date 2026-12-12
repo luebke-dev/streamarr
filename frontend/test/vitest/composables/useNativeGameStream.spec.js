@@ -15,7 +15,9 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 const invoke = vi.fn()
-vi.mock('src/composables/useCouchMode', () => ({ useCouchMode: () => ({ setSuppressed: vi.fn() }) }))
+vi.mock('src/composables/useCouchMode', () => ({
+  useCouchMode: () => ({ setSuppressed: vi.fn() }),
+}))
 const stopGameSession = vi.fn()
 vi.mock('src/services/lightraysService', () => ({ stopGameSession }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
@@ -356,7 +358,8 @@ describe('the stream is started in the shell, not in the webview', () => {
     // The guide claimed otherwise, and no test asked who consumed the pad.
     vi.useFakeTimers()
     invoke.mockImplementation(async (command) => {
-      if (command === 'game_start') return { kind: 'started', sessionId: 's', width: 64, height: 64 }
+      if (command === 'game_start')
+        return { kind: 'started', sessionId: 's', width: 64, height: 64 }
       if (command === 'game_state') return 'streaming'
       if (command === 'game_pad_input') return 3
       if (command === 'couch_pads') return []
@@ -391,7 +394,8 @@ describe('the stream is started in the shell, not in the webview', () => {
     // would stop working in the menus after one game.
     vi.useFakeTimers()
     invoke.mockImplementation(async (command) => {
-      if (command === 'game_start') return { kind: 'started', sessionId: 's', width: 64, height: 64 }
+      if (command === 'game_start')
+        return { kind: 'started', sessionId: 's', width: 64, height: 64 }
       if (command === 'game_state') return 'streaming'
       if (command === 'game_pad_input') return 0
       if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
@@ -423,7 +427,8 @@ describe('the stream is started in the shell, not in the webview', () => {
 
   it('stops by telling the shell, which releases the pipeline', async () => {
     invoke.mockImplementation(async (command) => {
-      if (command === 'game_start') return { kind: 'started', sessionId: 's', width: 64, height: 64 }
+      if (command === 'game_start')
+        return { kind: 'started', sessionId: 's', width: 64, height: 64 }
       if (command === 'game_stop') return true
       return 'streaming'
     })
@@ -445,4 +450,38 @@ describe('the stream is started in the shell, not in the webview', () => {
     expect(invoke).toHaveBeenCalledWith('game_stop')
     expect(api.state.value.running).toBe(false)
   })
+})
+
+it('leaves the host running on desktop after an acknowledged detach or takeover', async () => {
+  desktop = true
+  vi.useFakeTimers()
+  const { useNativeGameStream } = await freshModule()
+  const { defineComponent, h } = await import('vue')
+  const { mount } = await import('@vue/test-utils')
+  const onEnded = vi.fn()
+  let api
+  const view = mount(
+    defineComponent({
+      setup() {
+        api = useNativeGameStream({ onEnded })
+        return () => h('div')
+      },
+    }),
+  )
+  try {
+    stopGameSession.mockClear()
+    invoke.mockImplementation(async (command) => {
+      if (command === 'game_start')
+        return { kind: 'started', sessionId: 'live', width: 1920, height: 1080 }
+      if (command === 'game_state') return 'detached'
+    })
+    await api.start('guid')
+    await vi.advanceTimersByTimeAsync(510)
+    expect(api.state.value).toMatchObject({ running: false, sessionId: null, phase: 'detached' })
+    expect(onEnded).toHaveBeenCalledWith('detached')
+    view.unmount()
+    expect(stopGameSession).not.toHaveBeenCalled()
+  } finally {
+    vi.useRealTimers()
+  }
 })

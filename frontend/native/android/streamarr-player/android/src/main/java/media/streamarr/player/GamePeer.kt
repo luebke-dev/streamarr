@@ -22,6 +22,7 @@ internal class GameDisplay {
     var renderer: SurfaceViewRenderer? = null
         private set
     private var layer: FrameLayout? = null
+    var videoSize: android.util.Size? = null
 
     fun context(): EglBase.Context = (egl ?: EglBase.create().also { egl = it }).eglBaseContext
 
@@ -51,6 +52,7 @@ internal class GameDisplay {
             web.setBackgroundColor(Color.BLACK)
         }
         renderer = null
+        videoSize = null
         layer = null
         egl?.release()
         egl = null
@@ -196,6 +198,7 @@ internal class GamePeer(
                         height = frame.rotatedHeight
                         val size = JSObject().put("width", width).put("height", height)
                         post {
+                            display.videoSize = android.util.Size(size.getInt("width"), size.getInt("height"))
                             event("size", size)
                             if (first) event("frame")
                         }

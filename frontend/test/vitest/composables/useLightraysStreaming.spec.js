@@ -152,8 +152,8 @@ describe('useLightraysStreaming gamepad', () => {
     stream.unbindInput()
     expect(globalThis.cancelAnimationFrame).toHaveBeenCalled()
   })
-  async function connect(pad) {
-    const { stream, wrapper } = mountStreaming()
+  async function connect(pad, options) {
+    const { stream, wrapper } = mountStreaming(options)
     const messages = []
     const channel = {
       label: 'input',
@@ -188,7 +188,12 @@ describe('useLightraysStreaming gamepad', () => {
     vi.stubGlobal('RTCSessionDescription', class {})
     navigator.getGamepads.mockReturnValue([pad])
     stream.bindInput(makeVideo(), null)
-    stream.connectWebSocket('test', '', '', 'wss://streamarr.test/input')
+    stream.connectWebSocket(
+      'test',
+      options?.attached ? 'takeover' : '',
+      '',
+      'wss://streamarr.test/input',
+    )
     socket.onmessage({ data: JSON.stringify({ type: 'offer', sdp: 'test' }) })
     await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
     peer.ondatachannel({ channel })
@@ -214,6 +219,32 @@ describe('useLightraysStreaming gamepad', () => {
     wrapper.unmount()
   })
 
+  it('never retries a takeover with the original ticket when renewal fails', async () => {
+    const renewTicket = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce('join')
+    const { socket, wrapper } = await connect(null, { attached: true, renewTicket })
+    vi.useFakeTimers()
+    try {
+      const reconnect = vi.fn(function () {
+        this.close = vi.fn()
+      })
+      reconnect.OPEN = 1
+      vi.stubGlobal('WebSocket', reconnect)
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(reconnect).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(reconnect).toHaveBeenCalledExactlyOnceWith('wss://streamarr.test/input', [
+        'lightrays',
+        'join',
+      ])
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
   it('reconnects a running session and cancels pending retries on leave', async () => {
     const { stream, socket, wrapper } = await connect(null)
     vi.useFakeTimers()
@@ -379,6 +410,7 @@ describe('useLightraysStreaming gamepad', () => {
 
 describe('Android Lightrays integration', () => {
   let socket, plugin, wrapper, stream, listeners, sent, id, phoneRumble, settings
+  const onInputReset = vi.fn()
   const onPadMenu = vi.fn()
   function message(data) {
     socket.onmessage({ data: JSON.stringify(data) })
@@ -424,6 +456,7 @@ describe('Android Lightrays integration', () => {
     ;({ stream, wrapper } = mountStreaming({
       android: true,
       phoneRumble,
+      onInputReset,
       onPadMenu,
       quality: settings,
     }))
@@ -472,6 +505,23 @@ describe('Android Lightrays integration', () => {
     await stream.stopStream()
     expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
     expect(plugin.gameRtc).toHaveBeenCalledWith({ id, action: 'close' })
+  })
+  it('releases the virtual pad over the active transport on Android PiP without blur', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'channel', open: true })
+    listeners['game:rtc']({ id, type: 'frame' })
+    stream.touchGamepad({ buttons: Array(16).fill(false), triggers: [0, 0], sticks: [1, 0, 0, -1] })
+    sent.length = 0
+    listeners['game:pad']({ reset: true })
+    listeners['game:pad']({ reset: true })
+    expect(onInputReset).toHaveBeenCalled()
+    expect(sent).toEqual([
+      { type: 'gamepadaxis', stick: 0, axis: 0, value: 0 },
+      { type: 'gamepadaxis', stick: 1, axis: 1, value: 0 },
+    ])
+    expect(stream.streaming.value).toBe(true)
+    expect(stream.controllerConnected.value).toBe(false)
   })
   it('routes game feedback to the phone only while the touch pad is active', async () => {
     message({ type: 'offer', sdp: 'offer' })
@@ -678,6 +728,7 @@ describe('Android Lightrays integration', () => {
               packetsReceived: received,
               packetsLost: lost,
               framesDecoded: frame,
+              totalDecodeTime: 1 + frame * 0.003,
             },
           ],
         }
@@ -695,11 +746,16 @@ describe('Android Lightrays integration', () => {
       await sample(5)
       expect(stream.stats.value.target).toBe(20)
       await sample(5)
+      expect(stream.stats.value.decodeTime).toBe('3.0')
       expect(stream.stats.value.target).toBe(15)
       expect(stream.stats.value.battery).toBe(73)
       for (let i = 0; i < 12; i++) await sample(0)
       expect(stream.stats.value.target).toBe(16)
+      socket.send.mockClear()
       for (let i = 0; i < 9; i++) await sample(0, true)
+      expect(
+        socket.send.mock.calls.filter(([msg]) => JSON.parse(msg).type === 'keyframe'),
+      ).toHaveLength(4)
       expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: 'keyframe' }))
       expect(stream.status.value).toBe('reconnecting')
     } finally {
@@ -790,6 +846,55 @@ it('uses the same loss thresholds for native desktop and recovers within the cei
   stream.applyQuality()
   sample(15, 18)
   sample(16, 28)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 20000, fps: 60 })
+  wrapper.unmount()
+})
+
+it('reacts immediately to severe loss and discards stale evidence after a counter reset', () => {
+  const nativeQuality = vi.fn()
+  const { stream, wrapper } = mountStreaming({
+    quality: { value: { bitrate: 40, fps: 60, adaptive: true } },
+    nativeQuality,
+  })
+  const sample = (packets_received, packets_lost) =>
+    stream.sampleNativeStats({ packets_received, packets_lost })
+  sample(100, 0)
+  sample(180, 20)
+  expect(nativeQuality).toHaveBeenCalledWith({ bitrate: 24000, fps: 60 })
+  sample(280, 24)
+  sample(0, 0)
+  sample(100, 3)
+  expect(nativeQuality).toHaveBeenCalledTimes(1)
+  sample(200, 6)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 18000, fps: 60 })
+  wrapper.unmount()
+})
+
+it('waits for encoder feedback and recovers only with advancing native frames', () => {
+  const nativeQuality = vi.fn()
+  const { stream, wrapper } = mountStreaming({
+    quality: { value: { bitrate: 20, fps: 60, adaptive: true } },
+    nativeQuality,
+  })
+  let packets_received = 0,
+    packets_lost = 0,
+    frames = 0
+  function sample(loss, decoded = 60) {
+    packets_received += 100
+    packets_lost += loss
+    frames += decoded
+    stream.sampleNativeStats({ packets_received, packets_lost, frames })
+  }
+  sample(0)
+  for (let n = 0; n < 3; n++) sample(20)
+  expect(nativeQuality.mock.calls).toEqual([[{ bitrate: 12000, fps: 60 }]])
+  sample(20)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 7000, fps: 60 })
+  for (let n = 0; n < 15; n++) sample(0, 0)
+  expect(nativeQuality).toHaveBeenCalledTimes(2)
+  for (let n = 0; n < 6; n++) sample(0)
+  expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 11000, fps: 60 })
+  for (let n = 0; n < 100; n++) sample(0)
   expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 20000, fps: 60 })
   wrapper.unmount()
 })

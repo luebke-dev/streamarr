@@ -43,6 +43,18 @@ body:has(.pip-target:not(.desktop)) {
     background: transparent !important;
   }
 }
+// WebRTC fallback paints the game in the WebView, so hide only its controls.
+body.game-system-pip {
+  visibility: hidden !important;
+  .game-stream-wrapper .stream-video {
+    visibility: visible !important;
+    clip-path: none !important;
+    position: fixed !important;
+    inset: 0;
+    object-fit: contain;
+  }
+}
+
 body.streamarr-native-video .game-stream-wrapper,
 body.streamarr-native-video .stream-container,
 body.streamarr-native-video,
