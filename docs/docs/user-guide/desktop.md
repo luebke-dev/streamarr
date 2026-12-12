@@ -20,22 +20,16 @@ same interface, but the video and the game stream are decoded outside it.
 
 ## Installation
 
+[Desktop Preview 3](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-3) includes unsigned Linux and Windows installers and their SHA-256 checksums. If a stick or trigger was already held when a game connected, earlier versions could miss that input. Preview 3 retries it when the connection is ready.
+
+All three previews use version 2026.2.1. Close Streamarr and reinstall the package manually even if your system reports that the same version is installed.
+
 ### Linux
 
-Three formats are built. They are equivalent in content; pick by how you manage
-software.
-
-| Format | Use when | Command |
-|---|---|---|
-| `.deb` | Debian, Ubuntu, Linux Mint | `sudo apt install ./Streamarr_<version>_amd64.deb` |
-| `.rpm` | Fedora, RHEL, openSUSE | `sudo dnf install ./Streamarr-<version>-1.x86_64.rpm` |
-| AppImage | Any distribution, no install | `chmod +x Streamarr_<version>_amd64.AppImage && ./Streamarr_<version>_amd64.AppImage` |
-
-The AppImage bundles its own libraries (measured: 120 MB) and needs FUSE. Without
-FUSE, run it with `--appimage-extract-and-run`, or extract it and start `AppRun`
-inside the extracted directory — that is the real entry point, and starting
-`usr/bin/Streamarr` directly fails with a WebKit helper-process error because
-`AppRun` is what sets the paths WebKit looks in.
+| Distribution | First install | Replace an earlier preview |
+| --- | --- | --- |
+| Debian, Ubuntu, Mint | `sudo apt install ./Streamarr_2026.2.1_amd64.deb` | `sudo apt install --reinstall ./Streamarr_2026.2.1_amd64.deb` |
+| Fedora | `sudo dnf install ./Streamarr-2026.2.1-1.x86_64.rpm` | `sudo dnf reinstall ./Streamarr-2026.2.1-1.x86_64.rpm` |
 
 The `.deb` and `.rpm` declare the libraries the app links directly, including
 `libudev1` and `libgudev-1.0-0` for controller support. A build that forgets one
@@ -45,7 +39,7 @@ the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
 
-[Windows x64 Preview 2](https://github.com/luebke-dev/streamarr/releases/tag/windows-preview-2026.2.1-2) adds media playback and native game streaming. If you installed the first preview, run the new installer even if the version number still reads 2026.2.1.
+Use the [Windows x64 installer](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-3) after setting up the runtime dependencies.
 
 1. Install the complete [GStreamer MSVC x86_64 runtime](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html).
    Streamarr needs GStreamer's DLLs at startup. The development package is only needed to compile the application.
