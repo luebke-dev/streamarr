@@ -64,7 +64,11 @@ internal class GamePeer(
         val surface = SurfaceViewRenderer(web.context).also { renderer = it }
         surface.init(context, object : RendererCommon.RendererEvents {
             override fun onFirstFrameRendered() = post { event("frame") }
-            override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = Unit
+            override fun onFrameResolutionChanged(width: Int, height: Int, rotation: Int) = post {
+                val rotated = rotation % 180 != 0
+                event("size", JSObject().put("width", if (rotated) height else width)
+                    .put("height", if (rotated) width else height))
+            }
         })
         surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         val frame = FrameLayout(web.context).also { layer = it }

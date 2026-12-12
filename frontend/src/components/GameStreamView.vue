@@ -4,7 +4,13 @@
     <div v-if="!streaming && status !== 'error'" class="flex flex-center loading-container">
       <div class="text-center">
         <q-spinner-dots size="56px" color="primary" class="q-mb-md" />
-        <div class="text-body1 text-grey-3">{{ statusText || $t('playPage.launchingGame') }}</div>
+        <div class="text-body1 text-grey-3">
+          {{
+            status === 'reconnecting'
+              ? $t('playPage.gameReconnecting')
+              : statusText || $t('playPage.launchingGame')
+          }}
+        </div>
         <q-btn flat color="grey-6" :label="$t('playPage.cancel')" @click="onBack" class="q-mt-xl" />
       </div>
     </div>
@@ -15,10 +21,39 @@
       <video ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         v-if="
-          streaming && status !== 'error' && touchDevice && touchEnabled && !controllerConnected
+          streaming &&
+          status !== 'error' &&
+          touchDevice &&
+          controls.touchMode === 'pad' &&
+          !keyboard &&
+          !controllerConnected
         "
+        :style="{
+          opacity: controls.touchOpacity / 100,
+          '--pad-scale': controls.touchScale / 100,
+          '--pad-inset': controls.touchInset + 'px',
+        }"
         @input="stream.touchGamepad"
       />
+      <TouchTrackpad
+        v-if="touchDevice && controls.touchMode === 'mouse' && streaming"
+        :speed="controls.mouseSpeed"
+        @move="stream.moveMouse"
+        @button="stream.mouseButton"
+      />
+      <TouchKeyboard v-if="keyboard && streaming" @key="stream.key" @close="keyboard = false" />
+      <div v-if="settingsOpen && toolbarVisible" class="pad-options">
+        <label v-for="field in fields" :key="field.key"
+          >{{ $t('playPage.' + field.key) }} · {{ controls[field.key] }}
+          <input
+            type="range"
+            :min="field.min"
+            :max="field.max"
+            :step="field.step || 1"
+            v-model.number="controls[field.key]"
+          />
+        </label>
+      </div>
       <q-btn
         v-if="touchDevice"
         class="toolbar-handle"
@@ -41,6 +76,7 @@
           dense
           size="sm"
           icon="mdi-fullscreen"
+          :aria-label="$t('playPage.gameFullscreen')"
           tabindex="-1"
           @click="onFullscreen"
         >
@@ -52,6 +88,7 @@
           dense
           size="sm"
           icon="mdi-fit-to-screen-outline"
+          :aria-label="$t('playPage.gameMatchResolution')"
           tabindex="-1"
           @click="onMatchResolution"
         >
@@ -74,6 +111,7 @@
           flat
           dense
           size="sm"
+          :aria-label="$t('playPage.gameDebug')"
           :icon="showDebug ? 'mdi-bug-check' : 'mdi-bug'"
           tabindex="-1"
           @click="showDebug = !showDebug"
@@ -86,11 +124,32 @@
           dense
           :disable="controllerConnected"
           :aria-label="$t('playPage.gameTouch')"
-          :aria-pressed="touchEnabled && !controllerConnected"
-          :color="touchEnabled && !controllerConnected ? 'primary' : undefined"
+          :aria-pressed="controls.touchMode === 'pad' && !keyboard && !controllerConnected"
+          :color="
+            controls.touchMode === 'pad' && !keyboard && !controllerConnected
+              ? 'primary'
+              : undefined
+          "
           :icon="controllerConnected ? 'mdi-gamepad-variant' : 'mdi-gesture-tap'"
-          @click="touchEnabled = !touchEnabled"
+          @click="chooseMode('pad')"
         />
+        <template v-if="touchDevice">
+          <q-btn
+            v-for="tool in tools"
+            :key="tool.icon"
+            flat
+            dense
+            :icon="tool.icon"
+            :aria-label="$t('playPage.' + tool.label)"
+            :aria-pressed="tool.active"
+            :color="tool.active ? 'primary' : undefined"
+            @click="tool.run"
+            ><q-tooltip>{{ $t('playPage.' + tool.label) }}</q-tooltip></q-btn
+          >
+          <span v-if="stats?.rtt > 0" class="quality" :class="{ slow: stats.rtt > 80 }"
+            >{{ stats.rtt }} ms</span
+          >
+        </template>
         <span v-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
           {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
         </span>
@@ -100,6 +159,7 @@
           dense
           size="sm"
           icon="mdi-close"
+          :aria-label="$t('playPage.gameDisconnect')"
           color="negative"
           tabindex="-1"
           @click="onDisconnect"
@@ -147,21 +207,70 @@
 </template>
 
 <script setup>
+import TouchKeyboard from './TouchKeyboard.vue'
+import TouchTrackpad from './TouchTrackpad.vue'
 import TouchGamepad from './TouchGamepad.vue'
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
-import { stopGameSession } from 'src/services/lightraysService'
+import { stopGameSession, renewGameTicket } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
-import { hasTouchGameControls } from 'src/utils/gamePreferences'
+import { hasTouchGameControls, readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
 const android = isAndroidApp()
 const immersive = ref(false)
 const touchDevice = hasTouchGameControls()
-const touchEnabled = ref(true)
+const controls = ref(readPreferences())
+const keyboard = ref(false)
+const settingsOpen = ref(false)
+const fields = [
+  { key: 'touchScale', min: 65, max: 100 },
+  { key: 'touchOpacity', min: 20, max: 100 },
+  { key: 'touchInset', min: 0, max: 64 },
+  { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 },
+]
+watch(
+  controls,
+  (value) =>
+    writePreferences({
+      ...readPreferences(),
+      ...Object.fromEntries(['touchMode', ...fields.map((f) => f.key)].map((k) => [k, value[k]])),
+    }),
+  { deep: true },
+)
+function chooseMode(mode) {
+  controls.value.touchMode = !keyboard.value && controls.value.touchMode === mode ? 'off' : mode
+  keyboard.value = settingsOpen.value = false
+}
+const tools = computed(() => [
+  {
+    icon: 'mdi-mouse',
+    label: 'gameTrackpad',
+    active: controls.value.touchMode === 'mouse',
+    run: () => chooseMode('mouse'),
+  },
+  {
+    icon: 'mdi-keyboard',
+    label: 'gameKeyboard',
+    active: keyboard.value,
+    run: () => {
+      settingsOpen.value = false
+      keyboard.value = !keyboard.value
+    },
+  },
+  {
+    icon: 'mdi-tune',
+    label: 'gameOptions',
+    active: settingsOpen.value,
+    run: () => {
+      keyboard.value = false
+      settingsOpen.value = !settingsOpen.value
+    },
+  },
+])
 const showDebug = ref(false)
 
 const props = defineProps({
@@ -174,7 +283,7 @@ const props = defineProps({
 
 const emit = defineEmits(['back', 'retry', 'disconnected'])
 
-const stream = useLightraysStreaming({ android })
+const stream = useLightraysStreaming({ android, renewTicket: renewGameTicket })
 const { status, statusText, streaming, stats, controllerConnected, controllerName } = stream
 
 const videoRef = ref(null)
@@ -184,6 +293,10 @@ const toolbarVisible = ref(!android || !touchDevice)
 // Quasar already forwards Android Back to the router. A second native listener
 // would navigate twice. Let the first Back reveal the hidden game toolbar.
 onBeforeRouteLeave(() => {
+  if ((keyboard.value || settingsOpen.value) && streaming.value && !stopRequested) {
+    keyboard.value = settingsOpen.value = false
+    return false
+  }
   if (
     android &&
     status.value !== 'error' &&
@@ -216,6 +329,9 @@ onBeforeUnmount(() => {
   stream.stopStream()
 })
 
+watch(toolbarVisible, (visible) => {
+  if (!visible) settingsOpen.value = false
+})
 watch(status, (next) => {
   if (next === 'error') {
     stream.stopStream(true)
@@ -346,7 +462,38 @@ async function onDisconnect() {
   color: white;
   background: #08132999;
 }
+.quality {
+  color: #8ce5b5;
+  font-size: 12px;
+}
+.slow {
+  color: #ffb56a;
+}
+.pad-options {
+  position: absolute;
+  z-index: 11;
+  top: 52px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #101a29ee;
+  color: white;
+  border-radius: 12px;
+  padding: 12px;
+  width: min(360px, 92vw);
+  max-height: 70dvh;
+  overflow: auto;
+  input {
+    display: block;
+    width: 100%;
+    margin: 8px 0;
+  }
+}
 .stream-toolbar.mobile {
+  max-width: calc(100% - 104px);
+  overflow-x: auto;
+  .q-btn {
+    flex-shrink: 0;
+  }
   top: env(safe-area-inset-top);
   padding: 2px 6px;
   gap: 2px;

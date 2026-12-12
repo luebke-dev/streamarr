@@ -1,5 +1,7 @@
 <template>
   <MediaRowSection
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
     :title="sectionTitle"
     :items="items"
     :loading="loading"
@@ -8,22 +10,11 @@
     empty-icon="mdi-clock-outline"
     @see-all="viewAll"
   >
-    <template #item="{ item }">
-      <PosterCard
-        :type="getItemType(item)"
-        :title="item.title"
-        :couch-id="item.guid"
-        @tv-play="playGame(item)"
-        :image-url="getPosterUrl(item)"
-        :subtitle="getItemSubtitle(item)"
-        :rating="item.rating"
-        :platforms="item.platforms"
-        :content-rating="item.content_rating"
-        :min-age="item.min_age"
-        class="genre-media-card"
-        @click="$emit('navigate-to-item', item)"
-      />
-      <div v-if="getItemType(item) === 'game' && !playable(item)" class="text-grey-5 text-center">
+    <template #caption="{ item }">
+      <div
+        v-if="getItemType(item) === 'game' && item.availability_status !== 'available'"
+        class="text-grey-5 text-center"
+      >
         {{
           $t(
             'viewingHistory.' +
@@ -42,7 +33,6 @@ import { useRouter } from 'vue-router'
 import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { useSectionData } from 'src/composables/useSectionData'
 import { useMediaSection } from 'src/composables/useMediaSection'
-import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -50,24 +40,17 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-const emit = defineEmits(['navigate-to-item', 'play-item'])
+defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
 const router = useRouter()
-const { getPosterUrl, getItemSubtitle, getItemType } = useMediaSection()
+const { getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('pageLayouts.latestItems'))
 const effectiveMediaType = computed(
   () => props.section.config?.media_type || props.mediaType || null,
 )
 const maxItems = computed(() => props.section.config?.max_items || 20)
-
-function playable(item) {
-  return item.guid && getItemType(item) === 'game' && item.availability_status === 'available'
-}
-function playGame(item) {
-  if (playable(item)) emit('play-item', item)
-}
 
 function viewAll() {
   const params = new URLSearchParams()

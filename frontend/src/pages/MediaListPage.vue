@@ -203,6 +203,10 @@ function navigateToItem(guidOrItem) {
 async function playItem(item) {
   if (!item || !item.guid) return
 
+  if (/^episodes?$/i.test(item.media_type || item.type)) {
+    router.push('/play/' + item.guid + '?type=episode')
+    return
+  }
   const type = getItemType(item)
 
   if (type === 'show') {

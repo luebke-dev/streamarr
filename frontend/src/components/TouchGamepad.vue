@@ -117,9 +117,10 @@ onBeforeUnmount(() => {
   z-index: 2;
   inset: max(54px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right))
     max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  margin-inline: var(--pad-inset, 0px);
   pointer-events: none;
   user-select: none;
-  font-size: min(9cqw, calc((100cqh - 72px) / 6.7), 46px);
+  font-size: calc(min(9cqw, (100cqh - 72px) / 6.7, 46px) * var(--pad-scale, 1));
   -webkit-tap-highlight-color: transparent;
 }
 button,

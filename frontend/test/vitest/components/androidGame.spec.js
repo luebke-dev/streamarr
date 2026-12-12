@@ -6,11 +6,20 @@ import GameStreamView from 'src/components/GameStreamView.vue'
 const leave = vi.hoisted(() => vi.fn())
 const mode = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
+vi.mock('src/stores/auth', () => ({
+  useAuthStore: () => ({ fetchGamingPreferences: async () => ({ keyboard_layout: 'de' }) }),
+}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
-vi.mock('src/utils/gamePreferences', () => ({ hasTouchGameControls: () => true }))
+vi.mock('src/utils/gamePreferences', async (original) => ({
+  ...(await original()),
+  hasTouchGameControls: () => true,
+}))
 vi.mock('src/services/nativePlayerCapacitor', () => ({ setAndroidGameMode: mode }))
-vi.mock('src/services/lightraysService', () => ({ stopGameSession: stop }))
+vi.mock('src/services/lightraysService', () => ({
+  stopGameSession: stop,
+  renewGameTicket: vi.fn(),
+}))
 vi.mock('src/composables/useLightraysStreaming', () => ({
   useLightraysStreaming: () => ({
     streaming: ref(true),

@@ -13,7 +13,7 @@ import { useInterval } from 'src/composables/useInterval'
 let retryInWebView = false
 
 /** Shared signalling, statistics and input for Lightrays sessions. */
-export function useLightraysStreaming({ android = false } = {}) {
+export function useLightraysStreaming({ android = false, renewTicket } = {}) {
   // ── Reactive state ──
   const status = ref('idle') // idle | pending | connected | streaming | error
   const statusText = ref('')
@@ -95,6 +95,34 @@ export function useLightraysStreaming({ android = false } = {}) {
   // ── WebSocket signaling ──
   let msgQueue = Promise.resolve()
 
+  let resumeSession, reconnectTimer, connectTimeout
+  let reconnectAttempts = 0
+  function transportLost() {
+    if (!ws || status.value === 'error') return
+    if ((!streaming.value && !reconnectAttempts) || reconnectAttempts >= 2) {
+      setStatus('error', 'Disconnected')
+      return
+    }
+    const resume = resumeSession
+    closeTransport()
+    setStatus('reconnecting', 'Reconnecting…')
+    // LightRays retains the running compositor during a short disconnect.
+    // Reuse only this session's ticket. Never issue another launch POST.
+    const deadline = Date.now() + 24000
+    function whenOnline() {
+      if (resume !== resumeSession) return
+      if (Date.now() > deadline) {
+        setStatus('error', 'Disconnected')
+        return
+      }
+      if (document.hidden || navigator.onLine === false || (android && !document.hasFocus())) {
+        reconnectTimer = setTimeout(whenOnline, 500)
+        return
+      }
+      resume()
+    }
+    reconnectTimer = setTimeout(whenOnline, ++reconnectAttempts * 3000)
+  }
   function connectWebSocket(sid, ticket, iceServersConfig, websocketUrl) {
     if (iceServersConfig && iceServersConfig.length > 0) {
       iceServers = iceServersConfig
@@ -103,9 +131,29 @@ export function useLightraysStreaming({ android = false } = {}) {
     const protocols = ticket ? ['lightrays', ticket] : ['lightrays']
     const socket = new WebSocket(url, protocols)
     ws = socket
+    resumeSession = async function resume() {
+      let refreshed = ticket
+      if (ticket && renewTicket) {
+        try {
+          refreshed = (await renewTicket(sid)) || ticket
+        } catch (error) {
+          if ([401, 403, 404].includes(error.response?.status)) {
+            if (resume === resumeSession) setStatus('error', 'Disconnected')
+            return
+          }
+          // A transient network failure may still leave a valid ticket.
+        }
+      }
+      if (resume === resumeSession) connectWebSocket(sid, refreshed, iceServersConfig, websocketUrl)
+    }
+    if (reconnectAttempts)
+      connectTimeout = setTimeout(() => {
+        if (socket === ws && !streaming.value) transportLost()
+      }, 8000)
 
     ws.onopen = () => {
-      if (socket === ws) setStatus('connected', 'Connected — waiting for stream…')
+      if (socket === ws && !reconnectAttempts)
+        setStatus('connected', 'Connected — waiting for stream…')
     }
 
     ws.onmessage = (event) => {
@@ -120,15 +168,11 @@ export function useLightraysStreaming({ android = false } = {}) {
     }
 
     ws.onclose = () => {
-      if (ws !== socket) return
-      if (android) setStatus('error', 'Disconnected')
-      else if (status.value !== 'error') setStatus('idle', 'Disconnected')
+      if (ws === socket) transportLost()
     }
-
-    ws.onerror = (e) => {
-      if (ws !== socket) return
-      setStatus('error', 'WebSocket error')
-      logger.error('Lightrays WebSocket error:', e)
+    // A WebSocket error is followed by close. Handle the failure once there.
+    ws.onerror = () => {
+      if (ws === socket) logger.debug('Lightrays WebSocket error')
     }
   }
 
@@ -174,15 +218,20 @@ export function useLightraysStreaming({ android = false } = {}) {
     } else if (msg.type === 'container_died') {
       setStatus('error', `Container exited (code ${msg.exit_code ?? '?'})`)
       await stopStream(true)
+    } else if (reconnectAttempts && msg.error === 'session already has an active stream') {
+      transportLost()
     } else if (msg.error) {
       setStatus('error', msg.error)
     }
   }
 
   // ── WebRTC ──
-  let nativeVideo = false
+  let nativeVideo = false,
+    frameWidth = 0,
+    frameHeight = 0
   let frameTimeout
   function resetVideo() {
+    frameWidth = frameHeight = 0
     clearTimeout(frameTimeout)
     if (nativeVideo) document.body.classList.remove('streamarr-native-video')
     nativeVideo = false
@@ -206,6 +255,9 @@ export function useLightraysStreaming({ android = false } = {}) {
         })
         if (!answered) candidates.push(ice)
         else if (socket.readyState === WebSocket.OPEN) socket.send(ice)
+      } else if (event.type === 'size') {
+        frameWidth = event.width
+        frameHeight = event.height
       } else if (event.type === 'frame') {
         clearTimeout(frameTimeout)
         nativeVideo = true
@@ -228,7 +280,7 @@ export function useLightraysStreaming({ android = false } = {}) {
         syncAndroidPad()
       } else if (event.type === 'failed') {
         retryInWebView = !nativeVideo
-        setStatus('error', 'Connection lost')
+        transportLost()
       }
     })
     if (!peer) return false
@@ -338,9 +390,7 @@ export function useLightraysStreaming({ android = false } = {}) {
     pc.oniceconnectionstatechange = () => {
       if (pc !== connection) return
       if (pc.iceConnectionState === 'failed') {
-        releaseGamepad()
-        streaming.value = false
-        setStatus('error', 'Connection lost')
+        transportLost()
       }
     }
 
@@ -370,12 +420,35 @@ export function useLightraysStreaming({ android = false } = {}) {
     inputTransport()?.send(JSON.stringify(msg))
   }
 
+  const heldKeys = new Set()
+  const heldButtons = new Set()
+  function key(code, pressed) {
+    if (!code || !streaming.value || (pressed && suspended)) return
+    if (pressed) heldKeys.add(code)
+    else if (!heldKeys.delete(code)) return
+    sendInput({ type: 'key', code, pressed })
+  }
+  function mouseButton(button, pressed) {
+    if (!streaming.value || (pressed && suspended)) return
+    if (pressed) heldButtons.add(button)
+    else if (!heldButtons.delete(button)) return
+    sendInput({ type: 'mousebutton', button, pressed })
+  }
+  function moveMouse(dx, dy) {
+    if (streaming.value && !suspended) sendInput({ type: 'mousemove', dx, dy })
+  }
+  function releaseInputs() {
+    for (const code of heldKeys) key(code, false)
+    for (const button of heldButtons) mouseButton(button, false)
+    heldKeys.clear()
+    heldButtons.clear()
+  }
   function onKeydown(e) {
     if (!streaming.value) return
     if (e.ctrlKey && e.key === 'm') return
     e.preventDefault()
     e.stopPropagation()
-    sendInput({ type: 'key', code: e.code, pressed: true })
+    key(e.code, true)
   }
 
   function onKeyup(e) {
@@ -383,7 +456,7 @@ export function useLightraysStreaming({ android = false } = {}) {
     if (e.ctrlKey && e.key === 'm') return
     e.preventDefault()
     e.stopPropagation()
-    sendInput({ type: 'key', code: e.code, pressed: false })
+    key(e.code, false)
   }
 
   // Lightrays uses W3C positions. Keep the two triggers separate from
@@ -569,6 +642,7 @@ export function useLightraysStreaming({ android = false } = {}) {
   }
 
   function suspendGamepad() {
+    releaseInputs()
     suspended = true
     if (androidPad) androidPad = neutral
     releaseGamepad()
@@ -590,15 +664,15 @@ export function useLightraysStreaming({ android = false } = {}) {
   }
 
   function onMousemove(e) {
-    if (!videoEl) return
+    if (!videoEl || suspended || !streaming.value) return
     if (pointerLocked) {
       sendInput({ type: 'mousemove', dx: e.movementX, dy: e.movementY })
     } else {
       // Compute the actual rendered video area within the element
       // (object-fit: contain means black bars may exist)
       const rect = videoEl.getBoundingClientRect()
-      const vw = videoEl.videoWidth || 1920
-      const vh = videoEl.videoHeight || 1080
+      const vw = frameWidth || videoEl.videoWidth || 1920
+      const vh = frameHeight || videoEl.videoHeight || 1080
       const videoAspect = vw / vh
       const elemAspect = rect.width / rect.height
 
@@ -634,11 +708,12 @@ export function useLightraysStreaming({ android = false } = {}) {
     if (!pointerLocked && videoEl && !document.pointerLockElement) {
       videoEl.requestPointerLock?.()
     }
-    sendInput({ type: 'mousebutton', button: e.button, pressed: true })
+    mouseButton(e.button, true)
   }
   function onMouseup(e) {
+    if (!heldButtons.has(e.button)) return
     e.preventDefault()
-    sendInput({ type: 'mousebutton', button: e.button, pressed: false })
+    mouseButton(e.button, false)
   }
   function onContextmenu(e) {
     e.preventDefault()
@@ -687,7 +762,7 @@ export function useLightraysStreaming({ android = false } = {}) {
     document.addEventListener('pointerlockchange', onPointerlockchange)
     videoEl?.addEventListener('mousemove', onMousemove)
     videoEl?.addEventListener('mousedown', onMousedown)
-    videoEl?.addEventListener('mouseup', onMouseup)
+    window.addEventListener('mouseup', onMouseup)
     videoEl?.addEventListener('contextmenu', onContextmenu)
     videoEl?.addEventListener('wheel', onWheel, { passive: false })
     suspended = document.hidden
@@ -716,7 +791,7 @@ export function useLightraysStreaming({ android = false } = {}) {
     document.removeEventListener('pointerlockchange', onPointerlockchange)
     videoEl?.removeEventListener('mousemove', onMousemove)
     videoEl?.removeEventListener('mousedown', onMousedown)
-    videoEl?.removeEventListener('mouseup', onMouseup)
+    window.removeEventListener('mouseup', onMouseup)
     videoEl?.removeEventListener('contextmenu', onContextmenu)
     videoEl?.removeEventListener('wheel', onWheel)
     window.removeEventListener('blur', suspendGamepad)
@@ -743,7 +818,9 @@ export function useLightraysStreaming({ android = false } = {}) {
     pointerLocked ? document.exitPointerLock() : videoEl?.requestPointerLock()
   }
 
-  async function stopStream(keepStatus = false) {
+  function closeTransport() {
+    clearTimeout(connectTimeout)
+    releaseInputs()
     releaseGamepad()
     statsInterval.stop()
     resetVideo()
@@ -758,6 +835,13 @@ export function useLightraysStreaming({ android = false } = {}) {
     if (videoEl) videoEl.srcObject = null
     streaming.value = false
     document.exitPointerLock?.()
+  }
+
+  async function stopStream(keepStatus = false) {
+    resumeSession = null
+    clearTimeout(reconnectTimer)
+    reconnectAttempts = 0
+    closeTransport()
     if (!keepStatus) setStatus('idle', 'Ready')
   }
 
@@ -824,6 +908,8 @@ export function useLightraysStreaming({ android = false } = {}) {
   }, 1000)
 
   function startStats() {
+    clearTimeout(connectTimeout)
+    reconnectAttempts = 0
     statsInterval.stop()
     lastBytes = 0
     lastTime = performance.now()
@@ -845,6 +931,9 @@ export function useLightraysStreaming({ android = false } = {}) {
     launchApp,
     connectWebSocket,
     touchGamepad,
+    key,
+    mouseButton,
+    moveMouse,
     bindInput,
     unbindInput,
     applyResolution,

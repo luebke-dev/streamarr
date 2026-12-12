@@ -79,3 +79,30 @@ it('does not retry after the phone locks', async () => {
     hidden.mockRestore()
   }
 })
+
+it('uses the full Android screen before rotation and respects per-device overrides', async () => {
+  vi.stubGlobal('screen', { width: 524, height: 1166 })
+  vi.stubGlobal('devicePixelRatio', 2.0625)
+  try {
+    launchGameSession.mockResolvedValue({ session_id: 'ready' })
+    await game.launchGameStream()
+    expect(launchGameSession.mock.calls[0][1]).toMatchObject({
+      width: 2404,
+      height: 1080,
+      fps: 60,
+      bitrateKbps: 10000,
+    })
+    const { writePreferences } = await import('src/utils/gamePreferences')
+    writePreferences({ resolution: '1920x1080', fps: 90, bitrate: 25 })
+    await game.launchGameStream()
+    expect(launchGameSession.mock.calls[1][1]).toMatchObject({
+      width: 1920,
+      height: 1080,
+      fps: 90,
+      bitrateKbps: 25000,
+    })
+  } finally {
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  }
+})

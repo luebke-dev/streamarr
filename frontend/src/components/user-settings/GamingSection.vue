@@ -113,6 +113,17 @@
           </div>
         </div>
         <DesktopStreamSettings v-if="isDesktopApp()" />
+        <div v-else class="q-mt-lg">
+          <h6 class="q-my-sm">{{ t('playPage.gameDevice') }}</h6>
+          <q-select
+            v-model="device.resolution"
+            :options="['auto', '1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']"
+            :label="t('playPage.gameResolution')"
+          />
+          <q-select v-model="device.fps" :options="[30, 60, 90, 120]" label="FPS" />
+          <div class="q-mt-md">{{ device.bitrate || 10 }} Mbit/s</div>
+          <q-slider v-model="device.bitrate" :min="1" :max="150" label />
+        </div>
       </q-card-section>
     </q-card>
   </div>
@@ -122,7 +133,7 @@
 import { isDesktopApp } from 'src/utils/desktopPlatform'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
 import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
 import { logger } from 'src/utils/logger'
@@ -130,6 +141,14 @@ import { logger } from 'src/utils/logger'
 const { t } = useI18n()
 const authStore = useAuthStore()
 
+const device = ref(readPreferences())
+if (!device.value.bitrate) device.value.bitrate = 10
+watch(
+  device,
+  ({ resolution, fps, bitrate }) =>
+    writePreferences({ ...readPreferences(), resolution, fps, bitrate }),
+  { deep: true },
+)
 const updating = ref(false)
 const prefs = ref({
   keyboard_layout: 'us',
@@ -181,12 +200,11 @@ async function save() {
   updating.value = true
   try {
     const saved = await authStore.updateGamingPreferences({ ...prefs.value })
-    if (isDesktopApp())
-      writePreferences({
-        ...readPreferences(),
-        mouseSpeed: saved.mouse_speed,
-        deadzone: saved.analog_deadzone,
-      })
+    writePreferences({
+      ...readPreferences(),
+      mouseSpeed: saved.mouse_speed,
+      deadzone: saved.analog_deadzone,
+    })
     // Reflect server-side clamping / defaults back into the UI so the
     // slider stays in sync with what the backend actually stored.
     prefs.value = {

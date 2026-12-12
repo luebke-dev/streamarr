@@ -5,6 +5,7 @@
     :loading="loading"
     :show-see-all="true"
     @see-all="viewAll"
+    @play-item="$emit('play-item', $event)"
     @item-click="$emit('navigate-to-item', $event)"
   />
 </template>
@@ -23,7 +24,7 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-defineEmits(['navigate-to-item'])
+defineEmits(['navigate-to-item', 'play-item'])
 
 const router = useRouter()
 const { getPosterUrl } = useMediaSection()

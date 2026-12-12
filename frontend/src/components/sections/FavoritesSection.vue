@@ -1,26 +1,13 @@
 <template>
   <MediaRowSection
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
     :title="sectionTitle"
     :items="items"
     :loading="loading"
     :empty-text="t('common.noFavorites', 'No favorites yet')"
     empty-icon="mdi-heart-outline"
-  >
-    <template #item="{ item }">
-      <PosterCard
-        :type="getItemType(item)"
-        :title="item.title"
-        :image-url="getPosterUrl(item)"
-        :subtitle="getItemSubtitle(item)"
-        :rating="item.rating"
-        :platforms="item.platforms"
-        :content-rating="item.content_rating"
-        :min-age="item.min_age"
-        @click="$emit('navigate-to-item', item)"
-        class="genre-media-card"
-      />
-    </template>
-  </MediaRowSection>
+  />
 </template>
 
 <script setup>
@@ -29,7 +16,6 @@ import { useI18n } from 'vue-i18n'
 import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { useSectionData } from 'src/composables/useSectionData'
 import { useMediaSection } from 'src/composables/useMediaSection'
-import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -37,10 +23,10 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-defineEmits(['navigate-to-item'])
+defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
-const { getPosterUrl, getItemSubtitle, getItemType } = useMediaSection()
+const { getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('common.myFavorites'))
 

@@ -190,18 +190,6 @@ export default {
     backdrop: 'Backdrop',
     uploadArtwork: 'Artwork hochladen',
     gameStreaming: 'Spielstreaming',
-    gameDebug: 'Diagnose',
-    gameDebugTitle: 'Stream-Diagnose',
-    gameResolution: 'Auflösung',
-    gameCodec: 'Codec',
-    gameBitrate: 'Bitrate',
-    gameJitter: 'Jitter',
-    gameDecode: 'Dekodierung',
-    gamePacketsLost: 'Verlorene Pakete',
-    gameFramesDecoded: 'Dekodierte Bilder',
-    gameController: 'Controller',
-    gameControllerConnected: 'verbunden',
-    gameControllerNone: 'keiner',
     runtime: 'Runtime',
     runtimeHint: 'Container-Profil, in dem dieses Spiel startet (leer = Standard)',
     appRef: 'Startziel',
@@ -440,7 +428,8 @@ export default {
     createRuntime: 'Neue Runtime',
     editRuntime: 'Runtime bearbeiten',
     deleteRuntime: 'Runtime löschen',
-    deleteConfirm: 'Runtime „{name}" löschen? Spiele, die sie nutzen, fallen auf die Standard-Runtime zurück.',
+    deleteConfirm:
+      'Runtime „{name}" löschen? Spiele, die sie nutzen, fallen auf die Standard-Runtime zurück.',
     name: 'Name',
     nameHint: 'Eindeutiger Bezeichner, den Spiele referenzieren (z. B. steam, wine)',
     kind: 'Art',
@@ -783,8 +772,7 @@ export default {
     },
     automation: {
       title: 'Automatisierung',
-      description:
-        'Bibliotheken, Favoriten und Releases automatisch aktuell halten.',
+      description: 'Bibliotheken, Favoriten und Releases automatisch aktuell halten.',
       autodownload: 'Favoriten automatisch laden (Backwards-Search)',
       upgrades: 'Favoriten auf bessere Releases upgraden',
       rssSync: 'RSS-Sync (Indexer auf neue Releases pollen)',
@@ -1165,7 +1153,8 @@ export default {
       'Scannen Sie den QR-Code um sich über ein bereits aktives Gerät zu authentifizieren.',
     serverAddressLabel: 'Server-Adresse',
     serverAddressRequired: 'Server-Adresse ist erforderlich',
-    serverAddressInvalid: 'Bitte geben Sie eine gültige URL ein (z.B. https://streamarr.example.com)',
+    serverAddressInvalid:
+      'Bitte geben Sie eine gültige URL ein (z.B. https://streamarr.example.com)',
     serverAddressDetectedOrigin: 'Server an aktueller Adresse erkannt',
     serverAddressDetectedQr: 'Server via QR-Code erkannt',
     emailLabel: 'E-Mail',
@@ -1631,13 +1620,38 @@ export default {
     capacityReached:
       'Server-Transkodierungskapazität erreicht. Bitte versuchen Sie es später erneut.',
     launchingGame: 'Spielsitzung wird gestartet…',
-    gameHostUnresolved: 'Der Servername konnte nicht aufgelöst werden. Prüfe deine WLAN- oder VPN-Verbindung und versuche es erneut.',
+    gameHostUnresolved:
+      'Der Servername konnte nicht aufgelöst werden. Prüfe deine WLAN- oder VPN-Verbindung und versuche es erneut.',
     failedToStartGame: 'Spielstreaming-Sitzung konnte nicht gestartet werden',
     choosePlatform: 'Version zum Spielen wählen',
     play: 'Spielen',
     downloadAndPlay: 'Herunterladen & spielen',
     gameDownloading: 'Das Spiel wird heruntergeladen — das kann einen Moment dauern.',
     tryAgain: 'Erneut versuchen',
+    gameDebug: 'Diagnose',
+    gameDebugTitle: 'Stream-Diagnose',
+    gameResolution: 'Auflösung',
+    gameCodec: 'Codec',
+    gameBitrate: 'Bitrate',
+    gameJitter: 'Jitter',
+    gameDecode: 'Dekodierung',
+    gamePacketsLost: 'Verlorene Pakete',
+    gameFramesDecoded: 'Dekodierte Bilder',
+    gameController: 'Controller',
+    gameControllerConnected: 'verbunden',
+    gameControllerNone: 'keiner',
+    gameOptions: 'Touch anpassen',
+    gameKeyboard: 'Bildschirmtastatur',
+    gameTrackpad: 'Touchpad',
+    touchScale: 'Größe (%)',
+    touchInset: 'Seitenabstand',
+    touchOpacity: 'Deckkraft (%)',
+    mouseSpeed: 'Mausgeschwindigkeit',
+    gameReconnecting: 'Verbindung wird wiederhergestellt …',
+    gameDevice: 'Stream auf diesem Gerät',
+    gameInstalled: 'Installiert',
+    gameLastPlayed: 'Zuletzt gespielt',
+    gameMore: 'Weitere Aktionen',
     gameToolbar: 'Spielleiste',
     gameTouch: 'Touch-Steuerung',
     gameFullscreen: 'Vollbild',
@@ -1647,7 +1661,8 @@ export default {
     gameStreaming: 'Spiel wird gestreamt',
     // Nativer Spielestream (Desktop-App): das Bild zeichnet die Shell.
     nativeGame: {
-      shortcuts: 'F11 Vollbild · Strg+Alt+Umschalt+Z Maus freigeben · M Mausmodus · S Statistik · Strg+Alt+Umschalt+Q Spiel beenden',
+      shortcuts:
+        'F11 Vollbild · Strg+Alt+Umschalt+Z Maus freigeben · M Mausmodus · S Statistik · Strg+Alt+Umschalt+Q Spiel beenden',
       phase: {
         launching: 'Spiel wird gestartet…',
         connecting: 'Verbindung zum Stream…',
@@ -1658,8 +1673,7 @@ export default {
         stopped: 'Der Stream wurde beendet.',
         failed: 'Der Stream ist fehlgeschlagen.',
       },
-      hint:
-        'Das Spiel wird in einem eigenen Fenster gezeichnet, nicht hier. Controller funktionieren direkt; Tastatur und Maus gehören zu diesem Fenster, solange es den Fokus hat.',
+      hint: 'Das Spiel wird in einem eigenen Fenster gezeichnet, nicht hier. Controller funktionieren direkt; Tastatur und Maus gehören zu diesem Fenster, solange es den Fokus hat.',
     },
   },
 
@@ -2314,7 +2328,8 @@ export default {
       'Wenn aktiviert, berücksichtigt die automatische Download-Auswahl Codecs, die Nutzer nativ abspielen können. Wenn deaktiviert, werden Downloads rein nach Qualität ausgewählt und bei Bedarf transcodiert.',
 
     trickplayCacheMax: 'Cache für Vorschaubilder',
-    trickplayCacheMaxHint: 'Maximale Größe des Trickplay-Caches (Vorschaubilder in der Zeitleiste). Etwa 2 MB pro Stunde Laufzeit; ein 3-Stunden-Film belegt ~6 MB. Wird das Limit überschritten, werden die am längsten ungenutzten Einträge entfernt — laufende Wiedergaben nie. 0 = kein Limit.',
+    trickplayCacheMaxHint:
+      'Maximale Größe des Trickplay-Caches (Vorschaubilder in der Zeitleiste). Etwa 2 MB pro Stunde Laufzeit; ein 3-Stunden-Film belegt ~6 MB. Wird das Limit überschritten, werden die am längsten ungenutzten Einträge entfernt — laufende Wiedergaben nie. 0 = kein Limit.',
     gigabytes: 'GB',
   },
 
@@ -3670,7 +3685,8 @@ export default {
     invalidElements: 'Elemente müssen ein JSON-Array sein.',
     conditionEnable: 'Bedingung aktiv (Overlay nur bei Treffer rendern)',
     conditionDisabled: 'Ohne Bedingung wird das Overlay auf jedes passende Item angewendet.',
-    conditionHint: 'Optional. Bedingungs-DSL, z. B. {"all":[{"field":"resolution.height","op":"gte","value":2160}]}',
+    conditionHint:
+      'Optional. Bedingungs-DSL, z. B. {"all":[{"field":"resolution.height","op":"gte","value":2160}]}',
     elementsHint: 'Ordered array of element dicts. Siehe Renderer-Doku.',
     preview: 'Live-Vorschau',
     previewMediaGuid: 'MediaItem GUID',
@@ -3800,7 +3816,8 @@ export default {
     enter: 'Couch-Modus starten',
     exit: 'Couch-Modus verlassen',
     active: 'Couch-Modus ist an',
-    status: 'Couch-Modus aktiv. Mit den Pfeiltasten oder einem Controller navigieren, Enter öffnet, Escape verlässt.',
+    status:
+      'Couch-Modus aktiv. Mit den Pfeiltasten oder einem Controller navigieren, Enter öffnet, Escape verlässt.',
     noController: 'Kein Controller gefunden — die Pfeiltasten funktionieren ebenfalls.',
     controller: 'Controller: {name}',
     controllers: '{count} Controller verbunden',
