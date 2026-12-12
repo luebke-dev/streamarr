@@ -68,6 +68,19 @@
           :aria-label="$t('playPage.layoutSave')"
           @click="finishLayout(true)"
         />
+        <label v-if="selected" class="layout-size">
+          <q-icon name="mdi-resize" size="18px" />
+          <input
+            v-model.number="size"
+            type="range"
+            min="50"
+            max="200"
+            step="5"
+            :aria-label="$t('playPage.touchScale')"
+          />
+          <output>{{ size }}%</output>
+        </label>
+        <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
       </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
       <video ref="videoRef" autoplay playsinline muted class="stream-video" />
@@ -81,6 +94,9 @@
             : controls.touchMode === 'pad' && !keyboard && !controllerConnected)
         "
         :key="String(editing)"
+        :lock-left="controls.lockLeft"
+        :lock-right="controls.lockRight"
+        :lock-radius="controls.lockRadius"
         :positions="positions"
         :style="{
           opacity: editing ? 1 : controls.touchOpacity / 100,
@@ -115,7 +131,15 @@
           :label="$t('playPage.layoutEdit')"
           @click="beginEdit"
         />
-        <label v-for="field in fields" :key="field.key"
+        <div class="row items-center justify-between q-mb-xs">
+          <strong>{{ $t('playPage.lockSticks') }}</strong>
+          <q-toggle v-model="controls.lockLeft" dense :label="$t('playPage.lockLeft')" />
+          <q-toggle v-model="controls.lockRight" dense :label="$t('playPage.lockRight')" />
+        </div>
+        <label
+          v-for="field in fields"
+          v-show="field.key !== 'lockRadius' || controls.lockLeft || controls.lockRight"
+          :key="field.key"
           >{{ $t('playPage.' + field.key) }} · {{ controls[field.key] }}
           <input
             type="range"
@@ -143,6 +167,8 @@
         ref="gameVideo"
         :editing="editing"
         :position="positions.video"
+        :frame="positions.pip"
+        @frame="updateFrame"
         :opacity="controls.touchOpacity / 100"
         :scale="controls.touchScale / 100"
       />
@@ -151,14 +177,14 @@
         data-move="toolbar"
         :style="gamePosition(positions.toolbar)"
         class="stream-toolbar"
-        :class="{ visible: toolbarVisible, mobile: touchDevice }"
+        :class="{ visible: toolbarVisible, mobile: touchDevice, 'game-control-bar': touchDevice }"
         :inert="!toolbarVisible"
       >
         <q-btn
           v-if="android"
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           icon="mdi-picture-in-picture-bottom-right"
           :aria-label="$t('playPage.gameVideo')"
           @click="toggleGameVideo"
@@ -167,50 +193,56 @@
           v-if="!immersive"
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           icon="mdi-fullscreen"
           :aria-label="$t('playPage.gameFullscreen')"
           tabindex="-1"
           @click="onFullscreen"
         >
-          <span class="gt-md q-ml-xs">{{ $t('playPage.gameFullscreen') }}</span>
+          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameFullscreen') }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gameFullscreen') }}</q-tooltip>
         </q-btn>
         <q-btn
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           icon="mdi-fit-to-screen-outline"
           :aria-label="$t('playPage.gameMatchResolution')"
           tabindex="-1"
           @click="onMatchResolution"
         >
-          <span class="gt-md q-ml-xs">{{ $t('playPage.gameMatchResolution') }}</span>
+          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+            $t('playPage.gameMatchResolution')
+          }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gameMatchResolution') }}</q-tooltip>
         </q-btn>
         <q-btn
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           v-if="!touchDevice"
           icon="mdi-mouse"
           tabindex="-1"
           @click="stream.togglePointerLock()"
         >
-          <span class="gt-md q-ml-xs">{{ $t('playPage.gamePointerLock') }}</span>
+          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
+            $t('playPage.gamePointerLock')
+          }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
         </q-btn>
         <q-btn
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           :aria-label="$t('playPage.gameDebug')"
+          :aria-pressed="showDebug"
           :icon="showDebug ? 'mdi-bug-check' : 'mdi-bug'"
           tabindex="-1"
           @click="showDebug = !showDebug"
         >
-          <span class="gt-md q-ml-xs">{{ $t('playPage.gameDebug') }}</span>
+          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameDebug') }}</span>
         </q-btn>
+        <span v-if="touchDevice" class="tool-divider" aria-hidden="true" />
         <q-btn
           v-if="touchDevice"
           flat
@@ -218,12 +250,7 @@
           :disable="controllerConnected"
           :aria-label="$t('playPage.gameTouch')"
           :aria-pressed="controls.touchMode === 'pad' && !keyboard && !controllerConnected"
-          :color="
-            controls.touchMode === 'pad' && !keyboard && !controllerConnected
-              ? 'primary'
-              : undefined
-          "
-          :icon="controllerConnected ? 'mdi-gamepad-variant' : 'mdi-gesture-tap'"
+          :icon="controllerConnected ? 'mdi-gamepad-variant' : 'mdi-gamepad-variant-outline'"
           @click="chooseMode('pad')"
         />
         <template v-if="touchDevice">
@@ -235,29 +262,30 @@
             :icon="tool.icon"
             :aria-label="$t('playPage.' + tool.label)"
             :aria-pressed="tool.active"
-            :color="tool.active ? 'primary' : undefined"
             @click="tool.run"
             ><q-tooltip>{{ $t('playPage.' + tool.label) }}</q-tooltip></q-btn
           >
+          <span class="tool-divider" aria-hidden="true" />
           <span v-if="stats?.rtt > 0" class="quality" :class="{ slow: stats.rtt > 80 }"
-            >{{ stats.rtt }} ms</span
+            ><q-icon name="mdi-signal" size="15px" />{{ stats.rtt }} ms</span
           >
         </template>
         <span v-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
           {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
         </span>
-        <q-space />
+        <q-space v-if="!touchDevice" />
         <q-btn
           flat
           dense
-          size="sm"
+          :size="touchDevice ? '15px' : 'sm'"
           icon="mdi-close"
           :aria-label="$t('playPage.gameDisconnect')"
-          color="negative"
+          class="disconnect"
+          :color="touchDevice ? undefined : 'negative'"
           tabindex="-1"
           @click="onDisconnect"
         >
-          <span class="gt-md q-ml-xs">{{ $t('playPage.gameDisconnect') }}</span>
+          <span v-if="!touchDevice" class="gt-md q-ml-xs">{{ $t('playPage.gameDisconnect') }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gameDisconnect') }}</q-tooltip>
         </q-btn>
       </div>
@@ -327,8 +355,17 @@ const touchDevice = hasTouchGameControls()
 const controls = ref(readPreferences())
 const keyboard = ref(false)
 const settingsOpen = ref(false)
-const { editing, positions, page, editLayout, finishLayout, resetLayout, intercept } =
-  useGameLayout(controls)
+const {
+  editing,
+  positions,
+  page,
+  selected,
+  size,
+  editLayout,
+  finishLayout,
+  resetLayout,
+  intercept,
+} = useGameLayout(controls)
 const lowerTools = ref(false)
 const layoutTabs = [
   { key: 'pad', icon: 'mdi-gamepad-variant', label: 'gameTouch' },
@@ -336,6 +373,9 @@ const layoutTabs = [
   { key: 'keyboard', icon: 'mdi-keyboard', label: 'gameKeyboard' },
   { key: 'debug', icon: 'mdi-bug-outline', label: 'gameDebug' },
 ]
+function updateFrame(frame) {
+  if (!editing.value) controls.value.touchLayout = { ...controls.value.touchLayout, pip: frame }
+}
 function toggleGameVideo() {
   gameVideo.value?.toggle()
   toolbarVisible.value = false
@@ -346,6 +386,7 @@ function beginEdit() {
   editLayout()
 }
 const fields = [
+  { key: 'lockRadius', min: 110, max: 220, step: 5 },
   { key: 'touchScale', min: 65, max: 100 },
   { key: 'touchOpacity', min: 20, max: 100 },
   { key: 'touchInset', min: 0, max: 64 },
@@ -357,7 +398,9 @@ watch(
     writePreferences({
       ...readPreferences(),
       ...Object.fromEntries(
-        ['touchMode', 'touchLayout', ...fields.map((f) => f.key)].map((k) => [k, value[k]]),
+        ['touchMode', 'touchLayout', 'lockLeft', 'lockRight', ...fields.map((f) => f.key)].map(
+          (k) => [k, value[k]],
+        ),
       ),
     }),
   { deep: true },
@@ -592,8 +635,22 @@ async function onDisconnect() {
   z-index: 15;
   color: white;
   background: var(--game-glass);
+  border: 1px solid #ffffff50;
+  width: 40px;
+  height: 40px;
+}
+.tool-divider {
+  flex: 0 0 1px;
+  height: 22px;
+  margin-inline: 5px;
+  background: #ffffff45;
 }
 .quality {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-inline: 5px;
+  font-variant-numeric: tabular-nums;
   color: #8ce5b5;
   font-size: 12px;
 }
@@ -603,7 +660,7 @@ async function onDisconnect() {
 .pad-options {
   position: absolute;
   z-index: 11;
-  top: 52px;
+  top: calc(max(6px, env(safe-area-inset-top)) + 56px);
   left: 50%;
   transform: translateX(-50%);
   background: var(--game-panel);
@@ -620,18 +677,20 @@ async function onDisconnect() {
   }
 }
 .stream-toolbar.mobile {
+  top: max(6px, env(safe-area-inset-top));
   max-width: calc(100% - 104px);
   overflow-x: auto;
+  scrollbar-width: none;
   .q-btn {
-    flex-shrink: 0;
+    flex: 0 0 42px;
+    height: 42px;
+    border-radius: 50%;
   }
-  top: env(safe-area-inset-top);
-  padding: 2px 6px;
-  gap: 2px;
-  .q-btn {
-    min-width: 40px;
-    min-height: 40px;
-    font-size: 15px;
+  [aria-pressed='true'] {
+    background: var(--game-active);
+  }
+  .disconnect {
+    color: #ffaba8;
   }
 }
 .stream-toolbar {
@@ -639,13 +698,15 @@ async function onDisconnect() {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  background: var(--game-panel);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-top: none;
-  border-radius: 0 0 8px 8px;
-  padding: 4px 16px;
+  &:not(.mobile) {
+    background: var(--game-panel);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    border-top: none;
+    border-radius: 0 0 8px 8px;
+    padding: 4px 16px;
+    gap: 8px;
+  }
   display: flex;
-  gap: 8px;
   align-items: center;
   opacity: 0;
   pointer-events: none;
@@ -683,7 +744,39 @@ async function onDisconnect() {
     background: #1468bf;
     border-radius: 10px;
   }
+  .layout-size,
+  .layout-hint {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    background: var(--game-panel);
+    border-radius: 14px;
+    padding: 4px 12px;
+    font-size: 13px;
+    min-height: 36px;
+    text-align: center;
+    input {
+      flex: 1;
+      min-width: 0;
+      accent-color: #70dcff;
+      height: 32px;
+    }
+    output {
+      min-width: 42px;
+      font-variant-numeric: tabular-nums;
+    }
+  }
   &.low {
+    .layout-size,
+    .layout-hint {
+      top: auto;
+      bottom: calc(100% + 4px);
+    }
     top: auto;
     bottom: 20%;
   }
@@ -703,6 +796,11 @@ async function onDisconnect() {
     cursor: move;
     touch-action: none;
     pointer-events: auto;
+  }
+  :deep([data-selected]) {
+    outline: 2px solid #70dcff;
+    outline-offset: 2px;
+    border-radius: 12px;
   }
   :deep([data-move] *) {
     pointer-events: none;

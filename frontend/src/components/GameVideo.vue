@@ -1,4 +1,20 @@
 <template>
+  <div
+    v-if="episode || editing"
+    ref="target"
+    data-move="pip"
+    class="pip-target"
+    :class="{ preview: !episode }"
+    :style="{ ...gamePosition(framePoint), '--pip-size': frameSize / 100 }"
+    @pointerdown.prevent="grab"
+    @pointermove="move"
+    @pointerup="release"
+    @pointercancel="release"
+    @lostpointercapture="release"
+  >
+    <q-icon v-if="!episode" name="mdi-picture-in-picture-bottom-right" size="36px" />
+  </div>
+
   <div v-if="visible" class="video-picker">
     <div class="row items-center q-px-md">
       <strong class="col">{{ $t('playPage.gameVideo') }}</strong>
@@ -21,7 +37,7 @@
   </div>
   <div
     v-if="editing || (episode && controlsVisible)"
-    class="video-controls"
+    class="video-controls game-control-bar"
     data-move="video"
     :style="{
       ...gamePosition(position),
@@ -115,13 +131,15 @@ import { useNativePlayback } from 'src/composables/useNativePlayback'
 import { transcodeResolution, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/usePlayerControls'
 
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
-import { gamePosition } from 'src/composables/useGameLayout'
+import { gameDrag, gamePosition } from 'src/composables/useGameLayout'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 
-defineProps({
+const emit = defineEmits(['frame'])
+const props = defineProps({
+  frame: Object,
   editing: Boolean,
   position: Object,
   opacity: { type: Number, default: 1 },
@@ -129,7 +147,8 @@ defineProps({
 })
 const controlsVisible = ref(true)
 const muted = ref(false)
-const large = ref(false)
+const frameSize = computed(() => props.frame?.size ?? 100)
+const large = computed(() => frameSize.value > 100)
 const { t } = useI18n()
 const auth = useAuthStore()
 const visible = ref(false)
@@ -144,15 +163,85 @@ const player = useNativePlayback({
   onBack: close,
   onProgress: report,
   onSeek: restart,
-  onAction: ({ action }) => {
-    if (action === 'controls') controlsVisible.value = !controlsVisible.value
-  },
 })
+
+const target = ref(null)
+const location = ref(null)
+const framePoint = computed(() => location.value ?? { x: props.frame?.x, y: props.frame?.y })
+let drag = null
+
+function grab(e) {
+  if (drag) return
+  e.currentTarget.setPointerCapture(e.pointerId)
+  drag = { id: e.pointerId, x: e.clientX, y: e.clientY, point: gameDrag(e.currentTarget, e) }
+}
+function move(e) {
+  if (drag?.id !== e.pointerId) return
+  if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 6) return
+  drag.moved = true
+  location.value = drag.point(e)
+}
+function release(e) {
+  if (drag?.id !== e.pointerId) return
+  if (drag.moved && e.type === 'pointerup') emit('frame', { ...props.frame, ...location.value })
+  if (!drag.moved && e.type === 'pointerup') controlsVisible.value = !controlsVisible.value
+  location.value = null
+  drag = null
+}
+
+// Keep the decoder aligned with the transparent touch target. Only the
+// WebRTC fallback paints the game inside the WebView and needs a cutout.
+function placeVideo() {
+  const el = target.value
+  if (!el || !episode.value) return
+  const box = el.getBoundingClientRect()
+  if (!box.width || !box.height) return
+  const bounds = {
+    x: box.left / innerWidth,
+    y: box.top / innerHeight,
+    width: box.width / innerWidth,
+    height: box.height / innerHeight,
+  }
+  getNativePlayer()
+    ?.playbackExtras?.({ itemGuid: episode.value, bounds })
+    .catch(() => {})
+  const video = el.parentElement?.querySelector('.stream-video')
+  if (!video) return
+  const rect = video.getBoundingClientRect()
+  const x = box.left - rect.left + 'px',
+    y = box.top - rect.top + 'px'
+  const r = box.right - rect.left + 'px',
+    b = box.bottom - rect.top + 'px'
+  video.style.clipPath =
+    'polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,' +
+    [x + ' ' + y, r + ' ' + y, r + ' ' + b, x + ' ' + b, x + ' ' + y].join(',') +
+    ')'
+}
+watch([framePoint, episode, frameSize], placeVideo, { flush: 'post' })
+watch(
+  target,
+  (el, _, cleanup) => {
+    if (!el) return
+    const video = el.parentElement?.querySelector('.stream-video')
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(placeVideo)
+    observer?.observe(el.parentElement)
+    cleanup(() => {
+      observer?.disconnect()
+      if (video) video.style.clipPath = ''
+      drag = null
+    })
+  },
+  { flush: 'post' },
+)
 
 const paused = computed(() => player.state.value.paused)
 const waiting = computed(() => !player.state.value.loaded || busy.value)
 async function configure(key) {
-  const setting = key === 'large' ? large : muted
+  if (key === 'large') {
+    emit('frame', { ...props.frame, size: large.value ? 100 : 150 })
+    return
+  }
+  const setting = muted
   const next = !setting.value
   const itemGuid = episode.value
   try {
@@ -243,7 +332,8 @@ function close(endPosition) {
   const { stream } = current
   current = null
   episode.value = null
-  muted.value = large.value = false
+  location.value = null
+  muted.value = false
   controlsVisible.value = true
   markers.value = null
   player.stop()
@@ -336,6 +426,22 @@ onBeforeUnmount(close)
 defineExpose({ toggle, close, visible })
 </script>
 <style scoped>
+.pip-target {
+  position: absolute;
+  z-index: 1;
+  top: min(48px, 12%);
+  right: min(18px, 4%);
+  width: min(calc(224px * var(--pip-size)), 90cqw, 140cqh);
+  aspect-ratio: 16/9;
+  touch-action: none;
+  user-select: none;
+}
+.pip-target.preview {
+  display: grid;
+  place-items: center;
+  color: white;
+  background: var(--game-glass);
+}
 .video-controls {
   position: absolute;
   z-index: 8;
@@ -344,11 +450,6 @@ defineExpose({ toggle, close, visible })
   transform: translateX(-50%);
   display: flex;
   align-items: center;
-  background: var(--game-glass);
-  color: white;
-  padding: 3px 6px;
-  border-radius: 24px;
-  border: 1px solid #ffffff50;
   touch-action: none;
 }
 .video-controls .q-btn {
@@ -357,7 +458,7 @@ defineExpose({ toggle, close, visible })
   font-size: 15px;
 }
 .video-controls .play-video {
-  background: #1468bf;
+  background: var(--game-active);
 }
 .video-controls .sound {
   border-left: 1px solid #ffffff45;

@@ -16,7 +16,7 @@ Film stills and posters come from the [Blender Studio Open Movies collection](ht
 
 ## Android gameplay
 
-The Red Dead Redemption screenshots were captured on a Google Pixel running Streamarr during a live Lightrays session. Red Dead Redemption and its game artwork belong to Rockstar Games and their respective rights holders. The game is sold separately.
+The Red Dead Redemption screenshots were captured on a Google Pixel running Streamarr during a live Lightrays session. Red Dead Redemption and its game artwork belong to Rockstar Games and their respective rights holders. The game is sold separately. The picture-in-picture capture also shows an episode playing from a personal media library. The footage belongs to its respective rights holders.
 
 ## Games
 

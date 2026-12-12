@@ -57,7 +57,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     internal fun configure(options: com.getcapacitor.JSObject) {
         playerView?.extras?.configure(options)
         mini?.let { video ->
-            if (options.has("large")) video.setGameVideoSize(options.optBoolean("large"))
+            options.optJSONObject("bounds")?.let { video.placeGameVideo(web, it) }
             if (options.has("muted")) video.player?.volume = if (options.optBoolean("muted")) 0f else 1f
         }
     }
@@ -103,7 +103,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
         if (request.gameOverlay) mini?.let { return it }
         if (mini != null || request.gameOverlay) detach()
         if (request.gameOverlay) {
-            return gameVideo(activity, action).also { mini = it }
+            return gameVideo(web).also { mini = it }
         }
         transcoding = request.isTranscode
         playerView?.let {

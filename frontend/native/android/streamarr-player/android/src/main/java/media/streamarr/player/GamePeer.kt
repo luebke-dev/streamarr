@@ -78,7 +78,9 @@ internal class GamePeer(
         frame.setBackgroundColor(Color.BLACK)
         frame.addView(surface, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
         val parent = web.parent as ViewGroup
-        parent.addView(frame, parent.indexOfChild(web), ViewGroup.LayoutParams(-1, -1))
+        // On reconnect an episode can already be playing below the WebView.
+        val above = parent.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) ?: web
+        parent.addView(frame, parent.indexOfChild(above), ViewGroup.LayoutParams(-1, -1))
         web.setBackgroundColor(Color.TRANSPARENT)
         val connection = checkNotNull(rtc.createPeerConnection(config, this)).also { peer = it }
         connection.setRemoteDescription(object : Negotiation() {
@@ -185,7 +187,9 @@ internal class GamePeer(
         peer?.dispose()
         renderer?.release()
         layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
-        web.setBackgroundColor(Color.BLACK)
+        if ((web.parent as? ViewGroup)?.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) == null) {
+            web.setBackgroundColor(Color.BLACK)
+        }
         factory?.dispose()
         egl?.release()
     }

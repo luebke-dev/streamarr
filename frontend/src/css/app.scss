@@ -17,6 +17,15 @@ body.cordova {
   }
 }
 
+.game-control-bar {
+  background: var(--game-glass);
+  color: white;
+  padding: 3px 6px;
+  border-radius: 24px;
+  border: 1px solid #ffffff50;
+  --game-active: #1468bf;
+}
+
 // Keep the app navigation out of the handheld stream, including its loading screen.
 body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
   display: none !important;
@@ -29,6 +38,11 @@ body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
 // Everything that paints an opaque background on the way down has to be included: Quasar wraps
 // the page in several containers, and missing one leaves a grey band wherever the picture
 // should be.
+body:has(.pip-target) {
+  &, #q-app, .q-layout, .q-page-container, .q-page, .game-stream-wrapper, .stream-container {
+    background: transparent !important;
+  }
+}
 body.streamarr-native-video .game-stream-wrapper,
 body.streamarr-native-video .stream-container,
 body.streamarr-native-video,
