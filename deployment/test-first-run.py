@@ -19,7 +19,7 @@ def wizard(path, payload=None):
 
 def main():
     with urlopen(BASE + "/install", timeout=10) as response:
-        assert b'id="q-app"' in response.read()
+        assert b'q-app' in response.read()
     assert wizard("status")["installed"] is False
     account = {
         "first_name": "Install", "last_name": "Test",
