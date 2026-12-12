@@ -47,7 +47,7 @@ import androidx.media3.ui.PlayerView
  */
 // `TrackSelectionDialogBuilder` (used through TrackMenu) is Media3's unstable API.
 @androidx.annotation.OptIn(UnstableApi::class)
-class PlayerSurface(private val activity: Activity) {
+class PlayerSurface(private val activity: Activity, private val web: android.webkit.WebView) {
     private var playerView: GesturePlayerView? = null
     private var immersive: PlaybackWindow? = null
     private var brightness = -1f
@@ -61,6 +61,28 @@ class PlayerSurface(private val activity: Activity) {
         }
     }
 
+    private var partyOpen = false
+
+    /** Keep Media3 attached. Only the transparent WebView with the party sheet moves forward. */
+    fun showPartyDialog(open: Boolean) {
+        val view = playerView ?: return
+        if (partyOpen == open) return
+        val root = activity.findViewById<ViewGroup>(android.R.id.content)
+        var layer: View = web
+        while (layer.parent !== root) layer = layer.parent as? View ?: return
+        partyOpen = open
+        if (open) {
+            view.hideController()
+            view.useController = false
+            web.setBackgroundColor(Color.TRANSPARENT)
+            layer.bringToFront()
+        } else {
+            view.bringToFront()
+            web.setBackgroundColor(Color.BLACK)
+            view.useController = true
+        }
+    }
+
     /**
      * Adds the view to the activity's content view and returns it, so the caller can attach
      * its player.
@@ -68,9 +90,12 @@ class PlayerSurface(private val activity: Activity) {
      * Idempotent: a second `load` while something is playing reuses the view instead of
      * stacking a new one on top of the old — the leak that would show as a black frame.
      */
-    fun attach(transcoding: Boolean): PlayerView {
-        this.transcoding = transcoding
-        playerView?.let { return it }
+    fun attach(request: PlaybackRequest, action: (String) -> Unit): PlayerView {
+        transcoding = request.isTranscode
+        playerView?.let {
+            it.setHeading(request)
+            return it
+        }
 
         brightness = activity.window.attributes.screenBrightness
         immersive = PlaybackWindow(activity).also { it.enter() }
@@ -101,12 +126,20 @@ class PlayerSurface(private val activity: Activity) {
         skip = Button(activity).apply {
             visibility = View.GONE
             isAllCaps = false
+            setTextColor(0xFF101722.toInt())
+            setPadding((20 * density).toInt(), 0, (20 * density).toInt(), 0)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0xF5FFFFFF.toInt())
+                cornerRadius = 24 * density
+            }
             created.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
                 marginEnd = (24 * density).toInt()
                 bottomMargin = (90 * density).toInt()
             })
         }
-        created.installActions { this.transcoding }
+        created.installActions({ action("player:party") }) { this.transcoding }
+        created.installHeading { action("player:back") }
+        created.setHeading(request)
         applySystemBarInsets(created)
         playerView = created
         return created
@@ -135,6 +168,7 @@ class PlayerSurface(private val activity: Activity) {
     /** Removes the view again, so the interface is visible and no view is leaked. */
     fun detach() {
         val view = playerView ?: return
+        showPartyDialog(false)
         playerView = null
         skip = null
         immersive?.exit()
@@ -158,6 +192,8 @@ class PlayerSurface(private val activity: Activity) {
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class GesturePlayerView(internal val host: Activity) : PlayerView(host) {
+    lateinit var heading: TextView
+    lateinit var episode: TextView
     var touchLocked = false
     private val audio = host.getSystemService(AudioManager::class.java)
     private val feedback = TextView(host).apply {
@@ -239,7 +275,10 @@ internal class GesturePlayerView(internal val host: Activity) : PlayerView(host)
         if (touchLocked) return super.dispatchTouchEvent(event)
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             sliding = false
-            ignoreGestures = isControllerFullyVisible && event.y < 68 * resources.displayMetrics.density
+            val controls = findViewById<View>(androidx.media3.ui.R.id.exo_bottom_bar)
+            val dp = resources.displayMetrics.density
+            ignoreGestures = isControllerFullyVisible &&
+                (event.y < 64 * dp || event.y >= height - controls.height - 24 * dp)
         }
         if (ignoreGestures) return super.dispatchTouchEvent(event)
         val wasSliding = sliding

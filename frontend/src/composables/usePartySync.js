@@ -117,11 +117,12 @@ export function usePartySync({
   }
 
   const attachToPlayer = (vjsPlayer) => {
+    hostPoller.stop()
     // Host periodically sends player state so DB stays fresh and late joiners get accurate position
     if (partyStore.isInParty && partyStore.isHost) {
       hostTick = () => {
         const p = videoJsPlayer.value
-        if (p && !p.paused() && partyStore.isInParty) {
+        if (p && !p.paused() && partyStore.isInParty && partyStore.isHost) {
           partyWs.syncPlayback(realPlayerTime(p), true, p.playbackRate())
         }
       }

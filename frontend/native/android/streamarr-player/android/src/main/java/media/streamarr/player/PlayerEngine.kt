@@ -102,7 +102,9 @@ class PlayerEngine(
                 })
             }
         } else created
-        surface.attach(request.isTranscode).player = controller
+        surface.attach(request) { event ->
+            emit(event, JSObject().apply { put("itemGuid", player?.currentMediaItem?.mediaId) })
+        }.player = controller
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
             .setMimeType(request.mimeType)
@@ -162,6 +164,12 @@ class PlayerEngine(
 
     /** The current state, for a WebView that reloaded mid-playback. */
     fun state(): JSObject = statePayload()
+
+    fun showPartyDialog(open: Boolean) = surface.showPartyDialog(open)
+
+    fun setPartyRate(rate: Float) {
+        player?.setPlaybackSpeed(rate.coerceIn(0.25f, 4f))
+    }
 
     fun setPaused(paused: Boolean) {
         val current = player ?: return
@@ -340,6 +348,8 @@ class PlayerEngine(
      */
     private fun playerOrCreate(): ExoPlayer =
         PlaybackHolder.player ?: ExoPlayer.Builder(context)
+            .setSeekBackIncrementMs(10_000)
+            .setSeekForwardIncrementMs(10_000)
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -361,6 +371,7 @@ class PlayerEngine(
         return JSObject().apply {
             put("position", positionSeconds())
             put("duration", durationSeconds())
+            put("rate", current?.playbackParameters?.speed ?: 1f)
             // "Paused" is answered from the player's own state: a buffering player is not
             // playing, but calling it paused would make the interface show a pause button
             // the user did not press.
