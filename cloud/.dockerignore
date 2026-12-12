@@ -1,0 +1,6 @@
+*
+!Cargo.lock
+!Cargo.toml
+!schema.sql
+!src
+!src/**

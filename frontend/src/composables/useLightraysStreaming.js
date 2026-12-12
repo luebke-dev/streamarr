@@ -165,7 +165,12 @@ export function useLightraysStreaming({
       let refreshed = ticket
       if (ticket && renewTicket) {
         try {
-          refreshed = await renewTicket(sid)
+          const renewed = await renewTicket(sid)
+          refreshed = typeof renewed === 'string' ? renewed : renewed?.ws_ticket
+          if (Array.isArray(renewed?.ice_servers)) {
+            iceServersConfig = renewed.ice_servers
+            iceServers = iceServersConfig
+          }
           if (!refreshed) throw new Error('Empty game ticket')
         } catch (error) {
           if ([401, 403, 404].includes(error.response?.status)) {

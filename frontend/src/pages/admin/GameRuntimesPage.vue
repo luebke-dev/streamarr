@@ -14,6 +14,8 @@
       />
     </div>
 
+    <CloudConnection />
+
     <q-card v-if="idle" flat bordered dark class="q-mb-md">
       <q-card-section class="row items-center q-col-gutter-md">
         <div class="col-12 col-md">
@@ -311,6 +313,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
+import CloudConnection from 'src/components/admin/CloudConnection.vue'
 import {
   getInactivitySettings,
   saveInactivitySettings,

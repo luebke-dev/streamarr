@@ -97,16 +97,19 @@ impl ServerConfig {
     }
 
     pub fn turn_gstreamer_url(&self) -> String {
+        Self::relay_uri(self.turn_endpoint(), &self.turn_username, &self.turn_password)
+    }
+
+    pub fn relay_uri(endpoint: &str, username: &str, credential: &str) -> String {
         use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-        let endpoint = self.turn_endpoint();
         if endpoint.is_empty() {
             return String::new();
         }
-        if self.turn_username.is_empty() {
+        if username.is_empty() {
             return format!("turn://{endpoint}");
         }
-        let user = utf8_percent_encode(&self.turn_username, NON_ALPHANUMERIC);
-        let password = utf8_percent_encode(&self.turn_password, NON_ALPHANUMERIC);
+        let user = utf8_percent_encode(username, NON_ALPHANUMERIC);
+        let password = utf8_percent_encode(credential, NON_ALPHANUMERIC);
         format!("turn://{user}:{password}@{endpoint}")
     }
 

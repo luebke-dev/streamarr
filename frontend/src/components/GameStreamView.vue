@@ -854,8 +854,7 @@ const stream = useLightraysStreaming({
   rumbleEnabled: readPreferences().rumble !== false,
   attached: props.attached,
   renewTicket: props.attached
-    ? async (sid) =>
-        (await attachGameSession(props.gameId, { session_id: sid, mode: 'join' })).ws_ticket
+    ? (sid) => attachGameSession(props.gameId, { session_id: sid, mode: 'join' })
     : renewGameTicket,
   nativeInput,
 })

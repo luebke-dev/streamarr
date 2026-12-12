@@ -16,6 +16,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.models.media import MediaType
+from streamarr.services.cloud import game_ice
 from streamarr.services.container_profiles import (
     available_platforms,
     compute_app_id,
@@ -371,7 +372,7 @@ async def lightrays_launch(
         session_id=session_id,
         websocket_url=data.get("websocket_url") or data.get("ws_url") or "",
         ws_ticket=data.get("ws_ticket") or "",
-        ice_servers=data.get("ice_servers", []),
+        ice_servers=await game_ice(str(current_user.guid), session_id, data.get("ice_servers", [])) or [],
     )
 
 
@@ -506,6 +507,9 @@ async def reconnect(
     )
     if not ticket:
         raise HTTPException(status_code=503, detail="Ticket signing unavailable")
+    ice = await game_ice(user_id, body.session_id, extra.get("ice_servers"))
+    if ice is not None:
+        extra["ice_servers"] = ice
     return {"ws_ticket": ticket, **extra}
 
 

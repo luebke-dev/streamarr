@@ -42,7 +42,7 @@ export async function renewGameTicket(sessionId) {
     { session_id: sessionId },
     { timeout: 3500 },
   )
-  return response.data.ws_ticket
+  return response.data
 }
 
 export async function attachGameSession(mediaId, { session_id, mode, width, height }) {
