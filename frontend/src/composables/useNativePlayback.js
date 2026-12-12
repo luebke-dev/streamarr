@@ -143,13 +143,16 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ onProgress, onSeek, onParty, onBack } = {}) {
+export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onAction } = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
   watch(
     () => state.value.active,
-    (active) => applyVideoBackdrop(active && getNativePlayer()?.platform === 'desktop'),
+    (active) => {
+      // Android game streaming owns the WebView backdrop while Media3 floats above it.
+      if (getNativePlayer()?.platform === 'desktop') applyVideoBackdrop(active)
+    },
     { immediate: true },
   )
   const summary = shallowRef(null)
@@ -161,6 +164,10 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack } = {}) 
   const REPORT_STEP_SECONDS = 10
 
   function apply({ name, payload }) {
+    if (name === 'player:action') {
+      if (state.value.active && payload?.itemGuid === state.value.itemGuid) onAction?.(payload)
+      return
+    }
     if (name === 'player:party' || name === 'player:back') {
       if (state.value.active && payload?.itemGuid === state.value.itemGuid) {
         if (name === 'player:party') onParty?.()
@@ -170,7 +177,10 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack } = {}) 
     }
     if (name === 'player:seek') {
       if (state.value.active && payload?.itemGuid === state.value.itemGuid &&
-          Number.isFinite(payload.seconds) && payload.seconds >= 0) onSeek?.(payload.seconds)
+          Number.isFinite(payload.seconds) && payload.seconds >= 0) {
+        if (typeof payload.paused === "boolean") onSeek?.(payload.seconds, payload.paused)
+        else onSeek?.(payload.seconds)
+      }
       return
     }
     state.value = reducePlayerEvent(state.value, name, payload)

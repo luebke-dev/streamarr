@@ -12,6 +12,10 @@ export const DEFAULT_TRANSCODE_OPTIONS = {
   audio_bitrate: '128k',
 }
 
+export function transcodeResolution(height) {
+  return 2 * Math.round(height * 8 / 9) + 'x' + height
+}
+
 /**
  * Handlers wired into <CustomPlayerControls>: seek, audio-track switch,
  * quality switch, play/pause, mute, volume, fullscreen.
@@ -168,10 +172,7 @@ export function usePlayerControls({
       logger.debug(
         `[Quality] Switching to ${level.label} (${level.height}p) transcode at position ${absolutePosition}s`,
       )
-      const width = Math.round((level.height * 16) / 9)
-      // Round to nearest even (H.264 requirement)
-      const evenWidth = width % 2 === 0 ? width : width + 1
-      options.resolution = `${evenWidth}x${level.height}`
+      options.resolution = transcodeResolution(level.height)
     } else {
       logger.debug(
         `[Quality] Switching to media source ${level.file_guid} at position ${absolutePosition}s`,

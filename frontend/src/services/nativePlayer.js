@@ -65,6 +65,7 @@ export const PLAYER_EVENTS = [
   'player:error',
   'player:seek',
   'player:party',
+  'player:action',
   'player:back',
 ]
 

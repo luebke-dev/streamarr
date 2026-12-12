@@ -260,6 +260,10 @@
           />
         </q-card-section>
         <q-list dense>
+          <q-item v-if="isAndroidApp() && authStore.isLoggedIn" v-close-popup clickable to="/offline">
+            <q-item-section avatar><q-icon name="mdi-download-circle-outline" /></q-item-section>
+            <q-item-section>{{ $t('mediaDetail.downloadsTitle') }}</q-item-section>
+          </q-item>
           <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
           <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
         </q-list>

@@ -29,6 +29,15 @@ const nativeMock = {
 vi.mock('src/stores/offline', () => ({ useOfflineStore: () => storeMock }))
 vi.mock('src/services/nativeOffline', () => nativeMock)
 
+const permit = vi.fn(async () => true)
+vi.mock('src/services/offlineLibrary', () => ({
+  offlineScope: () => 'user',
+  checkDownloads: permit,
+  offlineItem: key => ({ key }),
+  rememberDownload: guid => guid,
+  forgetDownload: vi.fn(),
+}))
+
 const { useOfflineDownload } = await import('src/composables/useOfflineDownload')
 
 let scope
@@ -50,6 +59,15 @@ afterEach(() => {
 })
 
 describe('useOfflineDownload', () => {
+  it('never queues or starts a disabled download', async () => {
+    permit.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    const download = run()
+    await download.start()
+    expect(download.allowed.value).toBe(false)
+    expect(storeMock.requestOfflineSync).not.toHaveBeenCalled()
+    expect(nativeMock.startNativeDownload).not.toHaveBeenCalled()
+  })
+
   it('recognises a completed copy when returning to the item', async () => {
     nativeMock.localPlaybackUrl.mockResolvedValueOnce('file:///offline/test.mkv')
     const download = run()

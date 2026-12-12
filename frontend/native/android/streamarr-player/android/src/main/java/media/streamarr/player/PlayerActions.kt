@@ -93,7 +93,7 @@ internal fun GesturePlayerView.installActions(onParty: () -> Unit, transcoding: 
         val videos = current.currentTracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         if (videos.sumOf { it.length } > 1) {
             TrackSelectionDialogBuilder(host, "Qualität", current, C.TRACK_TYPE_VIDEO).build().show()
-        } else {
+        } else if (!extras.quality()) {
             AlertDialog.Builder(host).setTitle("Qualität")
                 .setMessage("Dieser Stream bietet nur eine Qualitätsstufe.\n\n" + streamDetails(current, transcoding()))
                 .setPositiveButton(android.R.string.ok, null).show()

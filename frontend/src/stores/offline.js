@@ -38,17 +38,23 @@ export const useOfflineStore = defineStore('offline', () => {
     return counts
   }
 
+  let deviceOwner
   async function loadCurrentDevice({ force = false } = {}) {
-    if (currentDevice.value && !force) return currentDevice.value
-
     const authStore = useAuthStore()
+    const owner = [authStore.user?.guid, authStore.deviceId].join('/')
+    if (deviceOwner !== owner) {
+      deviceOwner = owner
+      currentDevice.value = manifest.value = null
+      clearObjectUrls()
+    }
+    if (currentDevice.value && !force) return currentDevice.value
     try {
       const response = await api.get('/api/devices/me', {
         params: { page_size: 100 },
       })
       const devices = response.data?.items || []
       currentDevice.value =
-        devices.find((device) => device.device_id === authStore.deviceId) || devices[0] || null
+        devices.find((device) => device.device_id === authStore.deviceId) || null
       return currentDevice.value
     } catch (err) {
       error.value = err

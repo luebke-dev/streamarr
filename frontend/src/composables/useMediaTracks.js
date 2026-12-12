@@ -1,3 +1,4 @@
+import { getMediaStreams } from './usePlay'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { api } from 'boot/axios'
@@ -140,12 +141,7 @@ export function useMediaTracks({
   const loadTracksFromAPI = async (contentId) => {
     resetTrackStateForContent(contentId)
     try {
-      // Use unified media API for all content types
-      const endpoint = `/api/media/${contentId}/streams`
-
-      logger.debug('[useMediaTracks] Fetching tracks from API:', endpoint)
-      const response = await api.get(endpoint, { timeout: 10000 })
-      const data = response.data
+      const data = await getMediaStreams(contentId)
       const preferences = await loadSavedTrackPreferences(contentId)
 
       logger.debug('[useMediaTracks] API response:', data)

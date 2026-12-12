@@ -333,6 +333,7 @@ export function useVideoPlayerEvents({
   watch(
     () => [sessionId.value, playToken.value],
     () => {
+      trickplayManifest.value = null
       setupTrickplaySprites()
     },
   )

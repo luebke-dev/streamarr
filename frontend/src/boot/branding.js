@@ -4,7 +4,7 @@ import { logger } from 'src/utils/logger'
 import { applyBranding } from 'src/utils/brandingTheme'
 
 export default defineBoot(async () => {
-  if (typeof document === 'undefined') return
+  if (typeof document === 'undefined' || navigator.onLine === false) return
 
   try {
     const [configurationResponse, themeResponse] = await Promise.all([

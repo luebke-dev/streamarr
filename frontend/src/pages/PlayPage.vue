@@ -178,6 +178,8 @@ import PartyDialog from 'components/PartyDialog.vue'
 import { usePartyStore } from 'stores/party'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
 import {
+  getMediaStreams,
+  getCodecCapabilities,
   startPlayback as startUnifiedPlayback,
   getDirectFileUrl,
   getPlaylistUrl,
@@ -191,13 +193,15 @@ import { useViewingProgress } from 'src/composables/useViewingProgress'
 import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
 import { getNativePlayer } from 'src/services/nativePlayer'
+import { checkDownloads, offlineItem } from 'src/services/offlineLibrary'
 import { localPlaybackUrl } from 'src/services/nativeOffline'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
 import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
 import { useBookPlayback } from 'src/composables/useBookPlayback'
-import { usePlayerControls, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/usePlayerControls'
+import { playbackExtras, serverQualities } from 'src/composables/nativePlaybackExtras'
+import { usePlayerControls, DEFAULT_TRANSCODE_OPTIONS, transcodeResolution } from 'src/composables/usePlayerControls'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { usePlaylistNavigation } from 'src/composables/usePlaylistNavigation'
@@ -614,7 +618,7 @@ const setupStreamablePlayback = async (playResponse) => {
   currentMediaSourceId.value =
     playResponse.media_source_id || playResponse.stream_info?.source_file?.file_guid || null
 
-  await loadPlaybackPreferences()
+  if (playResponse.stream_info?.source !== 'offline_file') await loadPlaybackPreferences()
 
   // Persist audio track selected by backend so seeks reuse it
   if (playResponse.audio_track != null) {
@@ -721,6 +725,7 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
         : {}),
       title: contentTitle.value,
       episodeTitle: contentSubtitle.value,
+      startPaused: !!nativeOptions?.startPaused,
       itemGuid: uuid.value,
       isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
     })
@@ -743,14 +748,19 @@ const prefersOfflinePlayback = () => {
 }
 
 const tryOfflinePlayback = async () => {
-  if (!prefersOfflinePlayback()) return null
+  if (!prefersOfflinePlayback() && !localOnly()) return null
 
   // On Android an offline copy is a file, not an object URL: the native decoder cannot open
   // `blob:` (it would be a URL inside this JavaScript context), while `file://` is exactly what
   // the player's DefaultDataSource reads from disk. Same decision as the web branch below, one
   // layer lower — and it is why a downloaded film plays in airplane mode.
   if (nativeSurfaceRequested.value) {
-    const localUrl = await localPlaybackUrl(uuid.value).catch(() => null)
+    if (navigator.onLine) {
+      await offlineStore.fetchManifest({force: true})
+      if (!offlineStore.findManifestItem(uuid.value, {forDownload: true})) return null
+    }
+    const key = offlineItem(uuid.value)?.key
+    const localUrl = key && await localPlaybackUrl(key).catch(() => null)
     if (localUrl) {
       offlineObjectMediaGuid.value = uuid.value
       return {
@@ -763,6 +773,7 @@ const tryOfflinePlayback = async () => {
         stream_info: { source: 'offline_file' },
       }
     }
+    return null
   }
 
   try {
@@ -868,8 +879,9 @@ async function openNativeParty() {
 
 const nativePlayer = useNativePlayback({
   onParty: openNativeParty,
+  onAction: handleNativeAction,
   onBack: () => goBack(),
-  onSeek: (seconds) => restartSurfaceStream(seconds),
+  onSeek: (seconds, paused) => restartSurfaceStream(seconds, false, null, paused),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
@@ -884,6 +896,31 @@ const nativePlayer = useNativePlayback({
  * fullscreen, Space to pause) is exactly right. Android needs its own sentence: there is no
  * separate window, and there is no keyboard.
  */
+const qualityChoices = ref([])
+const selectedQuality = ref(0)
+const cancelAdvance = ref(false)
+
+async function loadServerQualities(item, generation) {
+  try {
+    const [streams, capabilities] = await Promise.all([getMediaStreams(item), getCodecCapabilities()])
+    if (item === uuid.value && generation === nativeGeneration) {
+      qualityChoices.value = serverQualities(streams.quality_options || [], capabilities.max_resolution)
+    }
+  } catch (error) {
+    logger.debug('Quality options unavailable', error)
+  }
+}
+
+function handleNativeAction({ action, index, position, paused }) {
+  if (!nativeSurfaceRequested.value || switchingSurface) return
+  if (action === 'cancel') cancelAdvance.value = true
+  if (action === 'next' && hasNextPlaybackItem.value) return onVideoEnded()
+  if (action === 'quality' && Number.isInteger(index) && index >= 0 &&
+      index <= qualityChoices.value.length && Number.isFinite(position)) {
+    return restartSurfaceStream(position, false, { index, paused })
+  }
+}
+
 let nativeOptions = null
 let nativeGeneration = 0
 let fallbackTried = false
@@ -891,15 +928,29 @@ let switchingSurface = false
 
 function invalidateSurface() {
   nativeGeneration++
+  cancelAdvance.value = false
+  selectedQuality.value = 0
+  qualityChoices.value = []
   nativeOptions = null
   fallbackTried = switchingSurface = false
 }
 
-async function restartSurfaceStream(seconds, fallback = false) {
+async function restartSurfaceStream(seconds, fallback = false, change = null, paused = false) {
   if (!nativeOptions || switchingSurface) return
   const generation = nativeGeneration
   const item = uuid.value
   const options = { ...nativeOptions, start_position: seconds }
+  options.startPaused = change?.paused ?? paused
+  if (change) {
+    const level = qualityChoices.value[change.index - 1]
+    if (level) {
+      options.resolution = transcodeResolution(level.height)
+      options.client_max_resolution = level.height === 2160 ? '4k' : level.height + 'p'
+    } else {
+      delete options.resolution
+      delete options.client_max_resolution
+    }
+  }
   if (fallback) {
     fallbackTried = true
     Object.assign(options, {
@@ -923,6 +974,7 @@ async function restartSurfaceStream(seconds, fallback = false) {
     }
     if (!response.session_id && !response.direct_file_url) throw new Error(t('playPage.failedToStartPlayback'))
     nativeOptions = options
+    if (change) selectedQuality.value = change.index
     await setupStreamablePlayback(response)
   } catch (error) {
     if (generation !== nativeGeneration) return
@@ -935,6 +987,7 @@ async function restartSurfaceStream(seconds, fallback = false) {
 
 watch(() => nativePlayer.state.value.error, (error) => {
   if (!error || !nativeSurfaceRequested.value) return
+  if (localOnly()) nativePlayer.stop()
   const { errorCode, httpStatus, position } = nativePlayer.state.value
   if (nativeOptions && !switchingSurface && !fallbackTried && errorCode >= 4001 && errorCode <= 4005) {
     return restartSurfaceStream(position || requestedStartPosition.value, true)
@@ -954,7 +1007,10 @@ watch(() => nativePlayer.state.value, (state) => {
   streamPosition.value = Math.max(0, state.position - transcodeStartPosition.value)
 })
 watch(() => nativePlayer.state.value.ended, (ended) => {
-  if (ended && nativeSurfaceRequested.value && !switchingSurface) onVideoEnded()
+  if (ended && nativeSurfaceRequested.value && !switchingSurface) {
+    if (localOnly()) goBack()
+    else onVideoEnded()
+  }
 })
 
 watch(() => {
@@ -1150,6 +1206,7 @@ const startPlayback = async () => {
 
     if (nativeSurfaceRequested.value) {
       nativeOptions = options
+      void loadServerQualities(uuid.value, nativeGeneration)
       fallbackTried = false
     }
     const playResponse = await startUnifiedPlayback(uuid.value, options)
@@ -1333,7 +1390,7 @@ const {
 // playback, long after both exist.
 updateProgressRef.current = updateProgress
 
-const { checkContent } = usePlaybackBootstrap({
+const { checkContent: checkServerContent } = usePlaybackBootstrap({
   uuid,
   contentType,
   router,
@@ -1404,11 +1461,23 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     },
     setupMediaSession,
     checkEpisodeNavigation,
-    shouldAutoAdvanceOnEnded: () => contentType.value === 'episode' || !!playlistId.value,
+    shouldAutoAdvanceOnEnded: () => !cancelAdvance.value && (contentType.value === 'episode' || !!playlistId.value),
     playNextEpisode: playNextPlaybackItem,
   })
 
-// Fetch and navigate to the next episode
+watch(
+  [trickplayManifest, qualityChoices, selectedQuality, nextPlaybackItemData, sessionId,
+    () => nativePlayer.state.value.loaded, cancelAdvance],
+  () => {
+    const state = nativePlayer.state.value
+    if (!nativeSurfaceRequested.value || !state.loaded || state.itemGuid !== uuid.value) return
+    const next = contentType.value === 'episode' && !cancelAdvance.value ? nextPlaybackItemData.value : null
+    const extras = playbackExtras(uuid.value, sessionId.value, trickplayManifest.value,
+      qualityChoices.value, selectedQuality.value, next)
+    getNativePlayer()?.playbackExtras?.(extras).catch(e => logger.debug('Player extras unavailable', e))
+  },
+)
+
 // Navigation
 const goBack = () => {
   router.back()
@@ -1499,9 +1568,27 @@ watch(
 
 // Save progress and stop stream on page unload (handled by useViewingProgress composable above)
 
+const localOnly = () => isAndroidApp() && (route.path.startsWith('/offline/') || prefersOfflinePlayback())
+
+async function checkContent() {
+  if (!localOnly()) return checkServerContent()
+  nativeSurfaceRequested.value = true
+  const allowed = await checkDownloads().catch(() => false)
+  const item = allowed && offlineItem(uuid.value)
+  if (item) {
+    contentInfo.value = item
+    const response = await tryOfflinePlayback().catch(() => null)
+    if (response) return setupStreamablePlayback(response)
+  }
+  loading.value = false
+  status.value = 'error'
+  errorMessage.value = t('mediaDetail.emptyDownloads')
+}
+
 // Lifecycle
 onMounted(() => {
   checkContent()
+  if (localOnly()) return
 
   // Initialize Watch Party (WS connection, host media patch, host sync responder)
   partySync.initialize()

@@ -49,9 +49,12 @@ import androidx.media3.ui.PlayerView
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerSurface(private val activity: Activity, private val web: android.webkit.WebView) {
     private var playerView: GesturePlayerView? = null
+    private var mini: PlayerView? = null
     private var immersive: PlaybackWindow? = null
     private var brightness = -1f
     private var transcoding = false
+    internal fun tick() = playerView?.extras?.tick()
+    internal fun configure(options: com.getcapacitor.JSObject) = playerView?.extras?.configure(options)
     private var skip: Button? = null
     fun skipAction(label: String, onClick: () -> Unit) {
         skip?.apply {
@@ -90,7 +93,11 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
      * Idempotent: a second `load` while something is playing reuses the view instead of
      * stacking a new one on top of the old — the leak that would show as a black frame.
      */
-    fun attach(request: PlaybackRequest, action: (String) -> Unit): PlayerView {
+    fun attach(request: PlaybackRequest, action: (String, Int) -> Unit): PlayerView {
+        if (mini != null || request.gameOverlay) detach()
+        if (request.gameOverlay) {
+            return gameVideo(activity) { action("player:back", 0) }.also { mini = it }
+        }
         transcoding = request.isTranscode
         playerView?.let {
             it.setHeading(request)
@@ -137,8 +144,9 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
                 bottomMargin = (90 * density).toInt()
             })
         }
-        created.installActions({ action("player:party") }) { this.transcoding }
-        created.installHeading { action("player:back") }
+        created.extras = PlaybackExtras(created, action)
+        created.installActions({ action("player:party", 0) }) { this.transcoding }
+        created.installHeading { action("player:back", 0) }
         created.setHeading(request)
         applySystemBarInsets(created)
         playerView = created
@@ -167,8 +175,11 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
 
     /** Removes the view again, so the interface is visible and no view is leaked. */
     fun detach() {
+        mini?.let { it.player = null; (it.parent as? ViewGroup)?.removeView(it) }
+        mini = null
         val view = playerView ?: return
         showPartyDialog(false)
+        view.extras.release()
         playerView = null
         skip = null
         immersive?.exit()
@@ -192,6 +203,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
  */
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class GesturePlayerView(internal val host: Activity) : PlayerView(host) {
+    lateinit var extras: PlaybackExtras
     lateinit var heading: TextView
     lateinit var episode: TextView
     var touchLocked = false

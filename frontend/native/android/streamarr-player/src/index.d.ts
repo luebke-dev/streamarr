@@ -25,6 +25,8 @@ export interface PlaybackStream {
   /** Shown in the (future) media session and lock-screen notification. */
   title?: string
   episodeTitle?: string
+  startPaused?: boolean
+  gameOverlay?: boolean
   artworkUrl?: string
   itemGuid?: string
   isLive?: boolean
@@ -124,6 +126,7 @@ export interface StreamarrPlayerPlugin {
   load(stream: PlaybackStream): Promise<PlaybackSummary>
   state(): Promise<PlayerState>
   stop(): Promise<{ position: number }>
+  playbackExtras(options: Record<string, unknown>): Promise<void>
   partyDialog(options: { open: boolean }): Promise<void>
   partyRate(options: { rate: number }): Promise<void>
   setPaused(options: { paused: boolean }): Promise<void>
@@ -155,6 +158,7 @@ export interface StreamarrPlayerPlugin {
       | 'player:loaded'
       | 'player:state'
       | 'player:party'
+      | 'player:action'
       | 'player:back'
       | 'player:ended'
       | 'player:stopped'
