@@ -16,7 +16,59 @@
     </div>
 
     <!-- Stream View -->
-    <div v-show="streaming && status !== 'error'" ref="streamContainerRef" class="stream-container">
+    <div
+      v-show="streaming && status !== 'error'"
+      ref="streamContainerRef"
+      class="stream-container"
+      :class="{ editing }"
+      @pointerdown.capture="intercept"
+      @pointermove.capture="intercept"
+      @pointerup.capture="intercept"
+      @pointercancel.capture="intercept"
+      @lostpointercapture.capture="intercept"
+      @click.capture="intercept"
+    >
+      <div v-if="editing" class="layout-tools" :class="{ low: lowerTools }">
+        <q-btn
+          flat
+          dense
+          icon="mdi-swap-vertical"
+          :aria-label="$t('playPage.moveTools')"
+          @click="lowerTools = !lowerTools"
+        />
+        <q-btn
+          v-for="tab in layoutTabs"
+          :key="tab.key"
+          flat
+          dense
+          :icon="tab.icon"
+          :aria-label="$t('playPage.' + tab.label)"
+          :aria-pressed="page === tab.key"
+          @click="page = tab.key"
+        />
+        <q-btn
+          flat
+          dense
+          icon="mdi-restore"
+          :aria-label="$t('playPage.layoutReset')"
+          @click="resetLayout"
+        />
+        <q-btn
+          flat
+          dense
+          icon="mdi-close"
+          :aria-label="$t('playPage.cancel')"
+          @click="finishLayout(false)"
+        />
+        <q-btn
+          flat
+          dense
+          color="positive"
+          icon="mdi-check"
+          :aria-label="$t('playPage.layoutSave')"
+          @click="finishLayout(true)"
+        />
+      </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
       <video ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
@@ -24,25 +76,45 @@
           streaming &&
           status !== 'error' &&
           touchDevice &&
-          controls.touchMode === 'pad' &&
-          !keyboard &&
-          !controllerConnected
+          (editing
+            ? page === 'pad'
+            : controls.touchMode === 'pad' && !keyboard && !controllerConnected)
         "
+        :key="String(editing)"
+        :positions="positions"
         :style="{
-          opacity: controls.touchOpacity / 100,
+          opacity: editing ? 1 : controls.touchOpacity / 100,
           '--pad-scale': controls.touchScale / 100,
           '--pad-inset': controls.touchInset + 'px',
         }"
         @input="stream.touchGamepad"
       />
       <TouchTrackpad
-        v-if="touchDevice && controls.touchMode === 'mouse' && streaming"
+        v-if="
+          touchDevice && streaming && (editing ? page === 'mouse' : controls.touchMode === 'mouse')
+        "
+        :key="'mouse' + editing"
+        :positions="positions"
         :speed="controls.mouseSpeed"
         @move="stream.moveMouse"
         @button="stream.mouseButton"
       />
-      <TouchKeyboard v-if="keyboard && streaming" @key="stream.key" @close="keyboard = false" />
+      <TouchKeyboard
+        v-if="streaming && (editing ? page === 'keyboard' : keyboard)"
+        data-move="keyboard"
+        :style="gamePosition(positions.keyboard)"
+        @key="stream.key"
+        @close="keyboard = false"
+      />
       <div v-if="settingsOpen && toolbarVisible" class="pad-options">
+        <q-btn
+          outline
+          no-caps
+          icon="mdi-cursor-move"
+          class="full-width q-mb-sm"
+          :label="$t('playPage.layoutEdit')"
+          @click="beginEdit"
+        />
         <label v-for="field in fields" :key="field.key"
           >{{ $t('playPage.' + field.key) }} · {{ controls[field.key] }}
           <input
@@ -56,6 +128,8 @@
       </div>
       <q-btn
         v-if="touchDevice"
+        data-move="handle"
+        :style="gamePosition(positions.handle)"
         class="toolbar-handle"
         round
         dense
@@ -67,12 +141,21 @@
       <GameVideo v-if="android && status !== 'error'" ref="gameVideo" />
       <!-- Toolbar (Ctrl+M) -->
       <div
+        data-move="toolbar"
+        :style="gamePosition(positions.toolbar)"
         class="stream-toolbar"
         :class="{ visible: toolbarVisible, mobile: touchDevice }"
         :inert="!toolbarVisible"
       >
-        <q-btn v-if="android" flat dense size="sm" icon="mdi-picture-in-picture-bottom-right"
-          :aria-label="$t('playPage.gameVideo')" @click="gameVideo?.toggle(); toolbarVisible = false" />
+        <q-btn
+          v-if="android"
+          flat
+          dense
+          size="sm"
+          icon="mdi-picture-in-picture-bottom-right"
+          :aria-label="$t('playPage.gameVideo')"
+          @click="toggleGameVideo"
+        />
         <q-btn
           v-if="!immersive"
           flat
@@ -172,7 +255,12 @@
         </q-btn>
       </div>
       <!-- Debug overlay -->
-      <div v-if="showDebug" class="debug-overlay">
+      <div
+        v-if="editing ? page === 'debug' : showDebug"
+        data-move="debug"
+        :style="gamePosition(positions.debug)"
+        class="debug-overlay"
+      >
         <div class="debug-title">{{ $t('playPage.gameDebugTitle') }}</div>
         <div>{{ $t('playPage.gameResolution') }}: {{ stats.resolution }}</div>
         <div>{{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}</div>
@@ -223,6 +311,7 @@ import { logger } from 'src/utils/logger'
 
 import { hasTouchGameControls, readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
+import { useGameLayout, gamePosition } from 'src/composables/useGameLayout'
 import GameVideo from './GameVideo.vue'
 const gameVideo = ref(null)
 const android = isAndroidApp()
@@ -231,6 +320,24 @@ const touchDevice = hasTouchGameControls()
 const controls = ref(readPreferences())
 const keyboard = ref(false)
 const settingsOpen = ref(false)
+const { editing, positions, page, editLayout, finishLayout, resetLayout, intercept } =
+  useGameLayout(controls)
+const lowerTools = ref(false)
+const layoutTabs = [
+  { key: 'pad', icon: 'mdi-gamepad-variant', label: 'gameTouch' },
+  { key: 'mouse', icon: 'mdi-mouse', label: 'gameTrackpad' },
+  { key: 'keyboard', icon: 'mdi-keyboard', label: 'gameKeyboard' },
+  { key: 'debug', icon: 'mdi-bug-outline', label: 'gameDebug' },
+]
+function toggleGameVideo() {
+  gameVideo.value?.toggle()
+  toolbarVisible.value = false
+}
+function beginEdit() {
+  settingsOpen.value = keyboard.value = lowerTools.value = false
+  if (gameVideo.value?.visible) gameVideo.value.close()
+  editLayout()
+}
 const fields = [
   { key: 'touchScale', min: 65, max: 100 },
   { key: 'touchOpacity', min: 20, max: 100 },
@@ -242,7 +349,9 @@ watch(
   (value) =>
     writePreferences({
       ...readPreferences(),
-      ...Object.fromEntries(['touchMode', ...fields.map((f) => f.key)].map((k) => [k, value[k]])),
+      ...Object.fromEntries(
+        ['touchMode', 'touchLayout', ...fields.map((f) => f.key)].map((k) => [k, value[k]]),
+      ),
     }),
   { deep: true },
 )
@@ -298,6 +407,10 @@ const toolbarVisible = ref(!android || !touchDevice)
 // Quasar already forwards Android Back to the router. A second native listener
 // would navigate twice. Let the first Back reveal the hidden game toolbar.
 onBeforeRouteLeave(() => {
+  if (editing.value && !stopRequested) {
+    finishLayout(false)
+    return false
+  }
   if (gameVideo.value?.visible && !stopRequested) {
     gameVideo.value.close()
     return false
@@ -418,6 +531,8 @@ async function onDisconnect() {
 .stream-container {
   position: relative;
   container-type: size;
+  --game-glass: #0c182bc4;
+  --game-panel: #0c182bea;
   width: 100%;
   height: calc(100dvh - 50px); // subtract q-header height
   background: #000;
@@ -444,8 +559,8 @@ async function onDisconnect() {
   position: absolute;
   top: 48px;
   right: 12px;
-  background: rgba(0, 0, 0, 0.85);
-  color: #0f0;
+  background: var(--game-panel);
+  color: #ddf5ff;
   font-family: 'Courier New', monospace;
   font-size: 12px;
   padding: 10px 14px;
@@ -469,7 +584,7 @@ async function onDisconnect() {
   top: max(6px, env(safe-area-inset-top));
   z-index: 15;
   color: white;
-  background: #08132999;
+  background: var(--game-glass);
 }
 .quality {
   color: #8ce5b5;
@@ -484,7 +599,7 @@ async function onDisconnect() {
   top: 52px;
   left: 50%;
   transform: translateX(-50%);
-  background: #101a29ee;
+  background: var(--game-panel);
   color: white;
   border-radius: 12px;
   padding: 12px;
@@ -517,7 +632,7 @@ async function onDisconnect() {
   top: 0;
   left: 50%;
   transform: translateX(-50%);
-  background: rgba(22, 27, 34, 0.92);
+  background: var(--game-panel);
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-top: none;
   border-radius: 0 0 8px 8px;
@@ -539,5 +654,51 @@ async function onDisconnect() {
 
 .stats-text {
   font-size: 11px;
+}
+.layout-tools {
+  position: absolute;
+  z-index: 40;
+  top: 28%;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  padding: 4px;
+  max-width: 98%;
+  background: var(--game-panel);
+  border: 1px solid #82ceff88;
+  border-radius: 16px;
+  color: white;
+  .q-btn {
+    min-width: min(11vw, 42px);
+    min-height: 40px;
+  }
+  [aria-pressed='true'] {
+    background: #1468bf;
+    border-radius: 10px;
+  }
+  &.low {
+    top: auto;
+    bottom: 20%;
+  }
+}
+.editing {
+  touch-action: none;
+  user-select: none;
+  &::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    background: #040d1d77;
+  }
+  :deep([data-move]) {
+    outline: 1px dashed #7ccaff;
+    cursor: move;
+    touch-action: none;
+    pointer-events: auto;
+  }
+  :deep([data-move] *) {
+    pointer-events: none;
+  }
 }
 </style>

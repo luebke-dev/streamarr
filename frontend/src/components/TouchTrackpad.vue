@@ -11,6 +11,8 @@
     <button
       v-for="button in [0, 2]"
       :key="button"
+      :data-move="'mouse' + button"
+      :style="gamePosition(positions['mouse' + button])"
       type="button"
       @pointerdown.prevent="hold($event, button)"
       @lostpointercapture="release"
@@ -22,9 +24,13 @@
   </div>
 </template>
 <script setup>
+import { gamePosition } from 'src/composables/useGameLayout'
 import { onBeforeUnmount } from 'vue'
 const emit = defineEmits(['move', 'button'])
-const props = defineProps({ speed: { type: Number, default: 1 } })
+const props = defineProps({
+  positions: { type: Object, default: () => ({}) },
+  speed: { type: Number, default: 1 },
+})
 let finger = null
 const buttons = new Map()
 function start(e) {
@@ -92,7 +98,7 @@ button {
   height: 54px;
   border: 1px solid #fff6;
   border-radius: 18px;
-  background: #08132999;
+  background: var(--game-glass, #08132999);
   color: white;
   font-weight: 600;
 }

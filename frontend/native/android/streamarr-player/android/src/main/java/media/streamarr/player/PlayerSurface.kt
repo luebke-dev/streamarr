@@ -54,7 +54,15 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     private var brightness = -1f
     private var transcoding = false
     internal fun tick() = playerView?.extras?.tick()
-    internal fun configure(options: com.getcapacitor.JSObject) = playerView?.extras?.configure(options)
+    internal fun configure(options: com.getcapacitor.JSObject) {
+        playerView?.extras?.configure(options)
+        for (name in listOf("previous", "next")) {
+            mini?.findViewWithTag<View>(name)?.apply {
+                isEnabled = options.optBoolean(name, false)
+                alpha = if (isEnabled) 1f else 0.3f
+            }
+        }
+    }
     private var skip: Button? = null
     fun skipAction(label: String, onClick: () -> Unit) {
         skip?.apply {
@@ -94,9 +102,10 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
      * stacking a new one on top of the old — the leak that would show as a black frame.
      */
     fun attach(request: PlaybackRequest, action: (String, Int) -> Unit): PlayerView {
+        if (request.gameOverlay) mini?.let { return it }
         if (mini != null || request.gameOverlay) detach()
         if (request.gameOverlay) {
-            return gameVideo(activity) { action("player:back", 0) }.also { mini = it }
+            return gameVideo(activity, Button(activity).also { skip = it }, action).also { mini = it }
         }
         transcoding = request.isTranscode
         playerView?.let {
@@ -176,6 +185,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     /** Removes the view again, so the interface is visible and no view is leaked. */
     fun detach() {
         mini?.let { it.player = null; (it.parent as? ViewGroup)?.removeView(it) }
+        if (mini != null) skip = null
         mini = null
         val view = playerView ?: return
         showPartyDialog(false)

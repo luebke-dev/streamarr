@@ -3,8 +3,10 @@
     <div
       v-for="(label, i) in ['L', 'R']"
       :key="label"
+      :data-move="'stick' + i"
+      :style="gamePosition(positions['stick' + i])"
       class="stick"
-      :class="i ? 'right' : 'left'"
+      :class="[i ? 'right' : 'left', { locked: locked[i] }]"
       @pointerdown.prevent="start($event, i + 16)"
       @pointermove="move"
       @pointerup="end"
@@ -17,10 +19,27 @@
         }"
         >{{ label }}</span
       >
+      <button
+        type="button"
+        tabindex="-1"
+        class="stick-lock"
+        :aria-pressed="locked[i]"
+        :aria-label="$t('playPage.stickLock', { stick: label })"
+        @pointerdown.stop.prevent="toggleLock(i)"
+        @click.stop="$event.detail === 0 && toggleLock(i)"
+      >
+        <i
+          class="mdi"
+          :class="locked[i] ? 'mdi-lock' : 'mdi-lock-open-outline'"
+          aria-hidden="true"
+        />
+      </button>
     </div>
     <button
       v-for="(label, i) in labels"
       :key="i"
+      :data-move="'button' + i"
+      :style="gamePosition(positions['button' + i])"
       type="button"
       tabindex="-1"
       :class="['key-' + i, { held: buttons[i] }]"
@@ -35,8 +54,10 @@
 </template>
 
 <script setup>
+import { gamePosition } from 'src/composables/useGameLayout'
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 
+defineProps({ positions: { type: Object, default: () => ({}) } })
 const emit = defineEmits(['input'])
 const labels = [
   'A',
@@ -59,6 +80,15 @@ const labels = [
 const buttons = ref(labels.map(() => false))
 const axes = ref([0, 0, 0, 0])
 const held = new Map()
+const locked = ref([false, false])
+
+function toggleLock(stick) {
+  locked.value[stick] = !locked.value[stick]
+  if (!locked.value[stick]) {
+    axes.value.splice(stick * 2, 2, 0, 0)
+    publish()
+  }
+}
 
 function publish() {
   emit('input', {
@@ -71,7 +101,19 @@ function start(e, i) {
   if (held.has(e.pointerId) || [...held.values()].includes(i)) return
   e.currentTarget.setPointerCapture(e.pointerId)
   held.set(e.pointerId, i)
-  if (i >= 16) return move(e)
+  if (i >= 16) {
+    const stick = i - 16
+    const box = e.currentTarget.getBoundingClientRect()
+    if (
+      locked.value[stick] &&
+      Math.hypot(e.clientX - box.left - box.width / 2, e.clientY - box.top - box.height / 2) <
+        box.width * 0.13
+    ) {
+      axes.value.splice(stick * 2, 2, 0, 0)
+      return publish()
+    }
+    return move(e)
+  }
   buttons.value[i] = true
   publish()
 }
@@ -89,12 +131,17 @@ function move(e) {
 function end(e) {
   const i = held.get(e.pointerId)
   if (!held.delete(e.pointerId)) return
-  if (i >= 16) axes.value.splice((i - 16) * 2, 2, 0, 0)
-  else buttons.value[i] = false
+  if (i >= 16) {
+    const stick = i - 16
+    if (e.type === 'pointerup' && locked.value[stick]) return
+    locked.value[stick] = false
+    axes.value.splice(stick * 2, 2, 0, 0)
+  } else buttons.value[i] = false
   publish()
 }
 function reset() {
-  if (!held.size) return
+  if (!held.size && !locked.value.some(Boolean)) return
+  locked.value.fill(false)
   held.clear()
   buttons.value.fill(false)
   axes.value.fill(0)
@@ -131,7 +178,7 @@ button,
   border: 1px solid #ffffff66;
   border-radius: 50%;
   color: white;
-  background: #08132985;
+  background: var(--game-glass, #08132985);
   text-shadow: 0 1px 3px black;
   display: grid;
   place-items: center;
@@ -159,6 +206,31 @@ button {
     background: #ffffff33;
     font: bold 0.36em system-ui;
   }
+}
+.stick.locked {
+  border-color: #70dcff;
+  box-shadow: inset 0 0 0 2px #70dcff55;
+  span {
+    background: #1468bfca;
+  }
+}
+.stick-lock {
+  bottom: -3%;
+  width: clamp(30px, 32%, 44px);
+  height: auto;
+  aspect-ratio: 1;
+  font-size: clamp(15px, 0.4em, 20px);
+  background: #0c182bf5;
+  &[aria-pressed='true'] {
+    color: #071321;
+    background: #70dcff;
+  }
+}
+.left .stick-lock {
+  right: -5%;
+}
+.right .stick-lock {
+  left: -5%;
 }
 .left {
   left: 0;

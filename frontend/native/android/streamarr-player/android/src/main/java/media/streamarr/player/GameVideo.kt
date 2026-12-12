@@ -7,6 +7,7 @@ import android.view.MotionEvent
 import android.view.SurfaceView
 import android.view.View
 import android.view.ViewGroup
+import android.widget.Button
 import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
@@ -15,7 +16,7 @@ import androidx.media3.ui.PlayerView
 
 /** The game owns orientation and the WebView. Only touches inside this view belong to Media3. */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun gameVideo(host: Activity, close: () -> Unit): PlayerView {
+internal fun gameVideo(host: Activity, skip: Button, action: (String, Int) -> Unit): PlayerView {
     val root = host.findViewById<FrameLayout>(android.R.id.content)
     val density = host.resources.displayMetrics.density
     val width = minOf((224 * density).toInt(), root.width / 2, root.height * 2 / 3)
@@ -31,11 +32,18 @@ internal fun gameVideo(host: Activity, close: () -> Unit): PlayerView {
     view.x = (root.width - width - 18 * density).coerceAtLeast(0f)
     view.y = 48 * density
     val actions = LinearLayout(host).apply {
+        orientation = LinearLayout.VERTICAL
+    }
+    fun row() = LinearLayout(host).apply {
         gravity = Gravity.CENTER
         setBackgroundColor(0x95000000.toInt())
     }
-    fun button(icon: Int, title: String, click: (ImageButton) -> Unit): ImageButton {
-        val size = (44 * density).toInt().coerceAtMost(width / 4)
+    val tools = row()
+    val transport = row()
+    actions.addView(tools)
+    actions.addView(transport)
+    fun LinearLayout.button(icon: Int, title: String, click: (ImageButton) -> Unit): ImageButton {
+        val size = (44 * density).toInt().coerceAtMost(width / 5)
         val button = ImageButton(host).apply {
             isFocusable = false
             contentDescription = title
@@ -44,22 +52,33 @@ internal fun gameVideo(host: Activity, close: () -> Unit): PlayerView {
             setBackgroundColor(Color.TRANSPARENT)
             setOnClickListener { click(this) }
         }
-        actions.addView(button, size, size)
+        addView(button, size, size)
         return button
     }
-    val play = button(android.R.drawable.ic_media_pause, "Play / Pause") { icon ->
+    fun episode(icon: Int, name: String) {
+        transport.button(icon, name) { action(name, 0) }.apply {
+            tag = name
+            isEnabled = false
+            alpha = 0.3f
+        }
+    }
+    episode(android.R.drawable.ic_media_previous, "previous")
+    transport.button(android.R.drawable.ic_media_rew, "−10 s") { view.player?.seekBack() }
+    val play = transport.button(android.R.drawable.ic_media_pause, "Play / Pause") { icon ->
         view.player?.run {
             if (playWhenReady) pause() else play()
             icon.setImageResource(if (playWhenReady) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
         }
     }
-    button(android.R.drawable.ic_lock_silent_mode_off, "Audio") { icon ->
+    transport.button(android.R.drawable.ic_media_ff, "+10 s") { view.player?.seekForward() }
+    episode(android.R.drawable.ic_media_next, "next")
+    tools.button(android.R.drawable.ic_lock_silent_mode_off, "Audio") { icon ->
         view.player?.run {
             volume = if (volume > 0) 0f else 1f
             icon.setImageResource(if (volume > 0) android.R.drawable.ic_lock_silent_mode_off else android.R.drawable.ic_lock_silent_mode)
         }
     }
-    button(android.R.drawable.ic_menu_crop, "Size") {
+    tools.button(android.R.drawable.ic_menu_crop, "Size") {
         val size = if (view.width == width) minOf(width * 3 / 2, root.width * 2 / 3) else width
         val height = size * 9 / 16
         view.layoutParams = view.layoutParams.apply {
@@ -69,8 +88,16 @@ internal fun gameVideo(host: Activity, close: () -> Unit): PlayerView {
         view.x = minOf(view.x, (root.width - size).toFloat())
         view.y = minOf(view.y, (root.height - height).toFloat())
     }
-    button(android.R.drawable.ic_menu_close_clear_cancel, "Close") { close() }
-    view.addView(actions, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+    tools.button(android.R.drawable.ic_menu_close_clear_cancel, "Close") { action("player:back", 0) }
+    view.addView(actions, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
+    skip.apply {
+        visibility = View.GONE
+        isAllCaps = false
+        textSize = 11f
+        setTextColor(Color.WHITE)
+        setBackgroundColor(0xB0000000.toInt())
+    }
+    view.addView(skip, FrameLayout.LayoutParams(-1, (34 * density).toInt(), Gravity.BOTTOM))
     val hide = Runnable { actions.visibility = View.GONE }
     fun toggle() {
         play.setImageResource(if (view.player?.playWhenReady == true) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)

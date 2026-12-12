@@ -42,6 +42,7 @@ export function useEpisodeNavigation({ uuid, contentType, router }) {
       return
     }
 
+    const requested = uuid.value
     try {
       logger.debug('[useEpisodeNavigation] Checking previous/next episode for:', uuid.value)
       const [prevRes, nextRes] = await Promise.all([
@@ -55,6 +56,7 @@ export function useEpisodeNavigation({ uuid, contentType, router }) {
         }),
       ])
 
+      if (uuid.value !== requested) return
       previousEpisodeData.value = prevRes?.data?.previous_episode || null
       nextEpisodeData.value = nextRes?.data?.next_episode || null
       hasPreviousEpisode.value = !!previousEpisodeData.value
