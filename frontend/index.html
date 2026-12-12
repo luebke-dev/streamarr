@@ -12,17 +12,22 @@
       content="user-scalable=no, initial-scale=1, maximum-scale=1, minimum-scale=1, width=device-width<% if (ctx.mode.cordova || ctx.mode.capacitor) { %>, viewport-fit=cover<% } %>"
     />
 
+    <% if (demo) { %>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; font-src 'self' data:; worker-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'">
+    <meta name="robots" content="noindex">
+    <% } else { %>
     <meta
       http-equiv="Content-Security-Policy"
       content="default-src 'self'; script-src 'self' blob: https://js.stripe.com; style-src 'self' 'unsafe-inline'; img-src 'self' https: data:; connect-src 'self' http: https: wss: ws: ipc: ipc://localhost http://ipc.localhost; media-src 'self' blob:; worker-src 'self' blob:; font-src 'self' data:; frame-src 'self' https://js.stripe.com https://hooks.stripe.com;"
     />
 
+    <% } %>
     <link rel="icon" type="image/png" sizes="128x128" href="icons/favicon-128x128.png" />
     <link rel="icon" type="image/png" sizes="96x96" href="icons/favicon-96x96.png" />
     <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32x32.png" />
     <link rel="icon" type="image/png" sizes="16x16" href="icons/favicon-16x16.png" />
     <link rel="icon" type="image/ico" href="favicon.ico" />
-    <link rel="icon" type="image/svg+xml" href="/icons/streamarr.svg" />
+    <link rel="icon" type="image/svg+xml" href="<%= demo ? '/demo' : '' %>/icons/streamarr.svg" />
   </head>
   <body>
     <!-- quasar:entry-point -->

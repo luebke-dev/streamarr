@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Streamarr · Self-hosted media and game streaming</title>
+  <meta name="description" content="{{ config.site_description | e }}">
+  <link rel="canonical" href="{{ page.canonical_url }}">
+  {% include "social.html" %}
+  <link rel="icon" href="assets/favicon.ico">
+  <link rel="stylesheet" href="assets/home.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="./"><img src="assets/logo.png" width="38" height="38" alt="">Streamarr</a>
+    <nav aria-label="Main">
+      <a href="docs/">Docs</a>
+      <a href="{{ config.repo_url }}">GitHub ↗</a>
+      <a class="outline" href="#install">Install</a>
+    </nav>
+  </header>
+  <main>
+    <section class="intro">
+      <div>
+        <span class="tag">Open source · Self-hosted</span>
+        <h1>Your movies.<br>Your games.<br><em>One library.</em></h1>
+        <p>Stream a film or launch a game from your own server. Find your shows, music, books and photos in the same place.</p>
+        <div class="actions">
+          <a class="primary" href="demo/"><span aria-hidden="true">▶</span> Try the demo</a>
+          <a class="outline" href="#install">Get Streamarr</a>
+        </div>
+        <small>Watch open films as a guest. Reload to reset the demo.</small>
+      </div>
+      <div class="preview">
+        <a href="assets/screenshots/home.jpg"><img src="assets/screenshots/home.jpg" alt="Streamarr home with Spring and the Blender film collection" fetchpriority="high"></a>
+        <img class="phone" src="assets/screenshots/phone.jpg" alt="The same library on a phone">
+      </div>
+    </section>
+    <section class="feature">
+      <a href="assets/screenshots/games.jpg"><img src="assets/screenshots/games.jpg" alt="Game library with The Battle for Wesnoth and a row of playable titles" loading="lazy"></a>
+      <div>
+        <span class="tag">Game streaming</span>
+        <h2>Pick a game from the couch.</h2>
+        <p>Choose a title with your controller and stream it to your browser. The game runs on your GPU host through LightRays.</p>
+        <a class="link" href="user-guide/games/">Explore the games guide →</a>
+      </div>
+    </section>
+    <section class="feature movies">
+      <div>
+        <span class="tag">Media streaming</span>
+        <h2>Pick up where you left off.</h2>
+        <p>Start a movie on your laptop and resume it on your phone. Give everyone their own account for personal favorites and watch history.</p>
+        <a class="link" href="user-guide/streaming/">Read the playback guide →</a>
+      </div>
+      <a href="assets/screenshots/charge-detail.jpg"><img src="assets/screenshots/charge-detail.jpg" alt="Film details, playback and favorite controls for Charge" loading="lazy"></a>
+    </section>
+    <section id="install">
+      <span class="tag">Get Streamarr</span>
+      <h2>Start with a Linux server.</h2>
+      <p>Run the installer on a fresh machine with Git. It sets up Docker and starts Streamarr. Open port 3000 in your browser to create the first admin account.</p>
+      <div class="shell">
+        <pre><code>git clone https://github.com/luebke-dev/streamarr.git
+sudo bash streamarr/deployment/install.sh</code></pre>
+        <button class="outline" type="button" aria-live="polite" hidden>Copy</button>
+      </div>
+      <div class="actions">
+        <a class="primary" href="getting-started/installation/">Installation guide</a>
+        <a class="outline" href="getting-started/quick-start/">First library →</a>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <span>Streamarr · MIT</span>
+    <a href="assets/screenshots/credits/">Media credits</a>
+    <a href="{{ config.repo_url }}/issues">Report an issue</a>
+  </footer>
+  <script>
+    const copy = document.querySelector('button')
+    if (navigator.clipboard) {
+      copy.hidden = false
+      copy.onclick = async () => {
+        try {
+          await navigator.clipboard.writeText(document.querySelector('code').textContent)
+          copy.textContent = 'Copied'
+        } catch {
+          copy.textContent = 'Select text manually'
+        }
+        setTimeout(() => { copy.textContent = 'Copy' }, 2500)
+      }
+    }
+  </script>
+</body>
+</html>

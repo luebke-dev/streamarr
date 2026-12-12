@@ -3,7 +3,7 @@
     <q-header class="bg-dark">
       <q-toolbar class="stream-toolbar">
         <q-btn
-          v-if="!isMobile"
+          v-if="!isMobile && !demo"
           flat
           dense
           round
@@ -15,7 +15,7 @@
         <!-- Normal mode: Show title and other elements -->
         <template v-if="!searchMode">
           <router-link to="/" class="stream-brand" :aria-label="settingsStore.getSiteName">
-            <img src="/icons/streamarr.svg" width="34" height="34" alt="" />
+            <img :src="demo ? '/demo/icons/streamarr.svg' : '/icons/streamarr.svg'" width="34" height="34" alt="" />
             <span>{{ settingsStore.getSiteName }}</span>
           </router-link>
           <nav class="library-nav" :aria-label="$t('drawer.libraries')">
@@ -28,11 +28,15 @@
             >
           </nav>
           <q-space />
-          <PartyButton />
+          <template v-if="demo">
+            <q-btn flat round dense icon="mdi-information-outline" href="/assets/screenshots/credits/#demo" target="_blank" rel="noopener" aria-label="Film credits" />
+            <q-btn flat no-caps dense icon="mdi-arrow-left" href="/" label="Exit demo" />
+          </template>
+          <PartyButton v-else />
           <CouchModeButton />
-          <RemoteControlButton />
+          <RemoteControlButton v-if="!demo" />
 
-          <UserMenu />
+          <UserMenu v-if="!demo" />
 
           <q-btn
             v-if="authStore.isAdmin && layoutExists"
@@ -259,7 +263,7 @@
           <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
           <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
         </q-list>
-        <q-list v-if="authStore.isLoggedIn" separator dense>
+        <q-list v-if="authStore.isLoggedIn && !demo" separator dense>
           <q-item-label header class="row items-center justify-between">
             {{ $t('drawer.myLists') }}
             <q-btn flat dense round size="sm" icon="mdi-plus" @click="createNewList">
@@ -322,6 +326,7 @@ const tvActive = couch.active
 const tvSearch = ref(false)
 const router = useRouter()
 const route = useRoute()
+const demo = process.env.STREAMARR_DEMO
 const $q = useQuasar()
 const { t } = useI18n()
 const authStore = useAuthStore()

@@ -5,6 +5,7 @@ import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
 
 export default defineConfig((ctx) => {
+  const demo = process.env.STREAMARR_DEMO === '1' && ctx.mode.spa
   const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM)
 
   return {
@@ -14,7 +15,8 @@ export default defineConfig((ctx) => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: ['i18n', 'frontendErrors', 'axios', 'branding', 'websocket', 'remoteControl', 'stripe', 'desktop'],
+    htmlVariables: { demo },
+    boot: demo ? ['demo', 'i18n', 'axios'] : ['i18n', 'frontendErrors', 'axios', 'branding', 'websocket', 'remoteControl', 'stripe', 'desktop'],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
     css: ['app.scss'],
@@ -40,7 +42,9 @@ export default defineConfig((ctx) => {
         node: 'node20',
       },
 
-      vueRouterMode: isTauri ? 'hash' : 'history', // available values: 'hash', 'history'
+      env: { STREAMARR_DEMO: Boolean(demo) },
+      ...(demo ? { publicPath: '/demo/', distDir: 'dist/demo' } : {}),
+      vueRouterMode: isTauri || demo ? 'hash' : 'history', // available values: 'hash', 'history'
       // vueRouterBase,
       // vueDevtools,
       // vueOptionsAPI: false,
