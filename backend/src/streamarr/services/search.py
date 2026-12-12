@@ -29,7 +29,7 @@ from collections import Counter
 from typing import Any
 
 import redis.asyncio as aioredis
-from sqlalchemy import select, tuple_
+from sqlalchemy import or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -428,7 +428,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             .where(
                 MediaItem.media_type == MediaType.GAMES,
                 MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
-                MediaItem.title.icontains(query.strip(), autoescape=True),
+                or_(
+                    MediaItem.title.icontains(query.strip(), autoescape=True),
+                    MediaItem.original_title.icontains(query.strip(), autoescape=True),
+                ),
             )
             .options(selectinload(MediaItem.genres), selectinload(MediaItem.external_ids))
             .order_by(MediaItem.title.asc(), MediaItem.guid)
