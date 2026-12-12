@@ -23,18 +23,7 @@
         class="genre-media-card"
         @click="$emit('navigate-to-item', item)"
       />
-      <q-btn
-        v-if="playable(item)"
-        no-caps
-        unelevated
-        color="primary"
-        icon="mdi-play"
-        class="full-width"
-        :label="$t('playPage.play')"
-        :aria-label="$t('playPage.play') + ' · ' + item.title"
-        @click="playGame(item)"
-      />
-      <div v-else-if="getItemType(item) === 'game'" class="text-grey-5 text-center">
+      <div v-if="getItemType(item) === 'game' && !playable(item)" class="text-grey-5 text-center">
         {{
           $t(
             'viewingHistory.' +
