@@ -210,21 +210,15 @@ impl SessionInner {
 /// and the original data-channel path deliberately released the lock first to
 /// avoid stalling GStreamer's signal threads. Gamepad handling stays under the
 /// lock only because it is a non-blocking UDP send onto a cached socket.
-pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_str: &str) {
-    // Parsed outside the lock: this runs per input event, and the lock is
-    // shared with the compositor and WebRTC signal handlers.
-    let is_gamepad = serde_json::from_str::<serde_json::Value>(json_str)
-        .ok()
-        .is_some_and(|v| v["type"].as_str().is_some_and(input::is_gamepad_message));
-
+fn dispatch(inner_arc: &Arc<Mutex<SessionInner>>, event: &serde_json::Value) {
+    let is_gamepad = event["type"]
+        .as_str()
+        .is_some_and(input::is_gamepad_message);
     let mut inner = inner_arc.lock();
-    if !inner.note_and_allow_input() {
-        return;
-    }
-
     if is_gamepad {
         let deadzone = inner.gamepad_deadzone;
-        if let Ok(data) = serde_json::from_str::<serde_json::Value>(json_str) {
+        {
+            let data = event;
             let player = data.get("player").and_then(|n| n.as_u64()).unwrap_or(0) as usize;
             if data["type"] == "gamepadtrigger" {
                 if let (Some(pad), Some(index @ 0..=1), Some(value @ 0..=255)) = (
@@ -236,7 +230,7 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
                 }
                 return;
             }
-            if let Some(event) = input::parse_gamepad_event(&data, deadzone) {
+            if let Some(event) = input::parse_gamepad_event(data, deadzone) {
                 if let Some(pad) = inner.virtual_pad.get_mut(player) {
                     pad.apply(event);
                 }
@@ -256,8 +250,24 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
     drop(inner);
 
     if let Some(el) = element {
-        input::handle_input_json(&el, json_str, width, height);
+        input::handle_input_json(&el, &event.to_string(), width, height);
     }
+}
+
+fn fit_output(w: u32, h: u32, bounds: Option<(u32, u32)>) -> (u32, u32) {
+    let Some((x @ 64..=8192, y @ 64..=8192)) = bounds else {
+        return (w, h);
+    };
+    let scale = (x as f64 / w as f64).min(y as f64 / h as f64).min(1.);
+    let even = |n: u32| ((n as f64 * scale / 2.).round() as u32) * 2;
+    (even(w).min(x & !1).max(2), even(h).min(y & !1).max(2))
+}
+
+#[test]
+fn fits_peer_without_upscaling_or_cropping() {
+    assert_eq!(fit_output(5120, 1440, Some((1920, 1080))), (1920, 540));
+    assert_eq!(fit_output(1920, 1080, Some((2404, 1080))), (1920, 1080));
+    assert_eq!(fit_output(2404, 1080, None), (2404, 1080));
 }
 
 /// High-performance streaming session managing compositor + WebRTC pipelines.
@@ -265,6 +275,8 @@ pub(crate) fn handle_input_message(inner_arc: &Arc<Mutex<SessionInner>>, json_st
 pub struct StreamSession {
     fps_limit: Arc<AtomicU64>,
     frames: crate::pipeline::bridge::Frames,
+    routes: Arc<Mutex<crate::peer_inputs::Inputs>>,
+    input_id: u64,
     inputs: Option<Arc<Mutex<SessionInner>>>,
     lifecycle: Arc<Mutex<()>>,
     inner: Arc<Mutex<SessionInner>>,
@@ -292,6 +304,8 @@ impl StreamSession {
         Ok(Self {
             fps_limit: Arc::new(AtomicU64::new(fps as u64)),
             frames: Default::default(),
+            routes: Default::default(),
+            input_id: 0,
             inputs: None,
             lifecycle: Default::default(),
             inner: Arc::new(Mutex::new(SessionInner {
@@ -392,17 +406,19 @@ impl StreamSession {
     // ── WebRTC ──────────────────────────────────────────────────────────
 
     /// One encoder and signalling state per client, one workload and input sink.
-    pub fn peer(&self) -> anyhow::Result<Self> {
+    pub fn peer(&self, bounds: Option<(u32, u32)>) -> anyhow::Result<Self> {
         let root = self.inner.lock();
         anyhow::ensure!(root.phase == Phase::CompositorRunning, "session closed");
+        let (w, h) = fit_output(root.width, root.height, bounds);
         let mut peer = Self::new(
             root.xdg_runtime_dir.clone(),
             root.render_node.clone(),
-            root.width,
-            root.height,
+            w,
+            h,
             root.fps,
         )?;
         peer.frames = self.frames.clone();
+        peer.routes = self.routes.clone();
         peer.inputs = Some(self.inner.clone());
         peer.configure_media(root.packet_size, root.audio_channels);
         peer.inner.lock().phase = Phase::CompositorRunning;
@@ -648,7 +664,7 @@ impl StreamSession {
         }
 
         // Create data channel for input events
-        crate::webrtc::setup_data_channel(&webrtcbin, self.inputs.as_ref().unwrap_or(&self.inner));
+        crate::webrtc::setup_data_channel(&webrtcbin, self.receiver());
         let subscription = self.frames.attach(src);
 
         // Actively poll the WebRTC pipeline bus for fatal errors (R-M3).
@@ -729,7 +745,45 @@ impl StreamSession {
     /// input rate budget. Over-budget events are dropped (S-M5). Activity is
     /// recorded so the idle reaper sees data-channel/WS input (R-H1).
     pub fn send_input(&self, json_str: &str) {
-        handle_input_message(&self.inner, json_str);
+        self.receiver()(json_str);
+    }
+
+    fn receiver(&self) -> impl Fn(&str) + Send + Sync + 'static {
+        let routes = self.routes.clone();
+        let root = self.inputs.as_ref().unwrap_or(&self.inner).clone();
+        let id = self.input_id;
+        move |text| {
+            if text.len() > 2048 {
+                return;
+            }
+            let Ok(event) = serde_json::from_str(text) else {
+                return;
+            };
+            let mut routes = routes.lock();
+            if !root.lock().note_and_allow_input() {
+                return;
+            }
+            routes.route(id, &event, |v| dispatch(&root, v))
+        }
+    }
+
+    pub fn register_inputs(&mut self, id: u64, pending: bool) {
+        self.input_id = id;
+        self.routes.lock().enter(id, pending)
+    }
+    pub fn take_inputs(&self) {
+        if let Some(root) = &self.inputs {
+            self.routes
+                .lock()
+                .takeover(self.input_id, |v| dispatch(root, v))
+        }
+    }
+    pub fn release_inputs(&self) {
+        if let Some(root) = &self.inputs {
+            self.routes
+                .lock()
+                .leave(self.input_id, |v| dispatch(root, v))
+        }
     }
 
     pub fn configure_media(&self, packet_size: u32, channels: u32) {
@@ -862,6 +916,10 @@ impl StreamSession {
 
         if let Some(webrtc) = webrtc {
             drop(webrtc.subscription);
+            if !crate::webrtc::close_relays(&webrtc.webrtcbin) {
+                crate::metrics::ICE_CLOSE_FAILURES_TOTAL.inc();
+                log::warn!("ICE agent unavailable or TURN release timed out");
+            }
             let _ = webrtc.pipeline.set_state(gst::State::Null);
             let _ = webrtc.pipeline.state(gst::ClockTime::from_seconds(3));
         }

@@ -63,7 +63,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         curl gcc g++ make pkg-config ca-certificates \
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
         libgstreamer-plugins-bad1.0-dev \
-        libssl-dev \
+        libnice-dev libssl-dev \
     && rm -rf /var/lib/apt/lists/*
 
 ENV RUSTUP_HOME=/usr/local/rustup \

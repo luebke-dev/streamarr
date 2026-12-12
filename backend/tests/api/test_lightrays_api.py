@@ -662,12 +662,13 @@ class TestLightraysReconnect:
             ),
             patch.object(lightrays, "LIGHTRAYS_JWT_SECRET", "test-only"),
         ):
-            body = {**row, "mode": mode}
+            body = {**row, "mode": mode, "width": 1920, "height": 1080}
             response = await client.post(
                 "/api/lightrays/reconnect", json=body, headers=user_headers
             )
             assert response.status_code == 200
             claims = jwt.get_unverified_claims(response.json()["ws_ticket"])
+            assert response.json()["websocket_url"].endswith("?fit_width=1920&fit_height=1080")
             assert claims["scope"] == f"lightrays:ws lightrays:{mode}"
             assert claims["sid"] == row["session_id"]
             row["devices"] = 2
@@ -751,10 +752,17 @@ class TestLightraysReconnect:
             assert 3661 <= response.json()["elapsed_seconds"] < 3671
             invalid = {**body, "media": {**body["media"], "video_volume": 101}}
             assert (await client.post(path, headers=user_headers, json=invalid)).status_code == 422
+            invalid = {**body, "media": {**body["media"], "music_volume": -1}}
+            assert (await client.post(path, headers=user_headers, json=invalid)).status_code == 422
             media = body.pop("media")
+            redis = await _get_redis()
+            key = _session_key(sid) + ":context"
+            updated = await redis.hget(key, "media_updated_at")
+            assert updated
             assert (await client.post(path, headers=user_headers, json=body)).status_code == 200
             redis = await _get_redis()
             key = _session_key(sid) + ":context"
+            assert await redis.hget(key, "media_updated_at") == updated
             assert json.loads(await redis.hget(key, "media")) == media
             assert 0 < await redis.ttl(key) <= 120
             await redis.delete(key)

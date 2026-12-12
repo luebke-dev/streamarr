@@ -17,6 +17,63 @@ use parking_lot::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Drop the TURN allocations before GStreamer stops the ICE thread. Setting
+/// the pipeline to NULL alone leaves relays reserved after a peer disappears.
+/// Called on a blocking worker, outside SessionInner and peer locks.
+pub fn close_relays(webrtcbin: &gst::Element) -> bool {
+    use std::ffi::c_void;
+    use std::time::{Duration, Instant};
+
+    // GStreamer 1.26 exposes the underlying NiceAgent but has no close action.
+    // libnice >= 0.1.16 provides the asynchronous release operation.
+    #[link(name = "nice")]
+    extern "C" {
+        fn nice_agent_close_async(
+            agent: *mut c_void,
+            callback: extern "C" fn(*mut c_void, *mut c_void, *mut c_void),
+            data: *mut c_void,
+        );
+    }
+    extern "C" fn complete(_: *mut c_void, _: *mut c_void, data: *mut c_void) {
+        // SAFETY: libnice calls this once, consuming its reference even if
+        // the worker already stopped waiting for an unreachable relay.
+        let done = unsafe { Arc::<AtomicBool>::from_raw(data.cast()) };
+        done.store(true, Ordering::Release);
+    }
+    let Some(ice) = webrtcbin.property::<Option<glib::Object>>("ice-agent") else {
+        return false;
+    };
+    if ice.find_property("agent").is_none() {
+        return false;
+    }
+    let Some(agent) = ice.property::<Option<glib::Object>>("agent") else {
+        return false;
+    };
+    if agent.type_().name() != "NiceAgent" {
+        return false;
+    }
+    let context = glib::MainContext::new();
+    let done = Arc::new(AtomicBool::new(false));
+    let _ = context.with_thread_default(|| {
+        // SAFETY: the checked NiceAgent stays alive through the call and
+        // GAsyncReadyCallback receives one owned reference to the flag.
+        unsafe {
+            nice_agent_close_async(
+                agent.as_ptr().cast(),
+                complete,
+                Arc::into_raw(done.clone()).cast_mut().cast(),
+            )
+        }
+        let start = Instant::now();
+        while !done.load(Ordering::Acquire) && start.elapsed() < Duration::from_millis(500) {
+            if !context.iteration(false) {
+                std::thread::sleep(Duration::from_millis(2))
+            }
+        }
+    });
+    done.load(Ordering::Acquire)
+}
+
 /// Configure STUN and TURN servers on the webrtcbin element. TURN URLs
 /// contain credentials in the userinfo portion, so the log line uses
 /// [`redact_turn_url`] to avoid leaking them.
@@ -207,6 +264,11 @@ pub fn spawn_bus_watch(
                     ],
                 );
                 let Some(msg) = msg else { continue };
+                // Closing ICE can notify SCTP while this thread is blocked
+                // in timed_pop_filtered. That is expected during teardown.
+                if stop.load(Ordering::Acquire) {
+                    break;
+                }
                 match msg.view() {
                     gst::MessageView::Warning(w) => {
                         log::warn!(
@@ -253,7 +315,10 @@ pub fn spawn_bus_watch(
 /// The data channel is the primary input transport (low latency, no
 /// signaling round-trip). The WebSocket path is still available as a
 /// fallback in case the browser-side `RTCDataChannel.send` fails.
-pub fn setup_data_channel(webrtcbin: &gst::Element, inner_arc: &Arc<Mutex<SessionInner>>) {
+pub fn setup_data_channel(
+    webrtcbin: &gst::Element,
+    receive: impl Fn(&str) + Send + Sync + 'static,
+) {
     let options = gst::Structure::builder("application/x-datachannel")
         .field("ordered", true)
         .build();
@@ -270,13 +335,10 @@ pub fn setup_data_channel(webrtcbin: &gst::Element, inner_arc: &Arc<Mutex<Sessio
                 None
             });
 
-            let inner_clone = Arc::clone(inner_arc);
             channel.connect("on-message-string", false, move |values| {
                 if let Ok(message) = values[1].get::<String>() {
-                    // Shared with the WebSocket fallback so both transports
-                    // accept the same message types; rate limiting and idle
-                    // tracking live inside handle_input_message.
-                    crate::stream::handle_input_message(&inner_clone, &message);
+                    // The WebSocket fallback uses the same peer input routing.
+                    receive(&message);
                 }
                 None
             });
@@ -292,6 +354,13 @@ pub fn setup_data_channel(webrtcbin: &gst::Element, inner_arc: &Arc<Mutex<Sessio
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releases_an_ice_agent_even_before_the_first_frame() {
+        gst::init().unwrap();
+        let peer = gst::ElementFactory::make("webrtcbin").build().unwrap();
+        assert!(close_relays(&peer));
+    }
 
     #[test]
     fn redact_strips_credentials() {

@@ -967,7 +967,7 @@ async fn handle_container_stats(
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     Path(session_id): Path<String>,
-    Query(_query): Query<WsAuthQuery>,
+    Query(query): Query<WsAuthQuery>,
     headers: HeaderMap,
     State(state): State<Arc<AppState>>,
 ) -> impl IntoResponse {
@@ -1003,7 +1003,15 @@ async fn handle_ws_upgrade(
     }
     ws.protocols(["lightrays"])
         .on_upgrade(move |socket| {
-            handle_websocket(socket, session_id, state, preference, shared, takeover)
+            handle_websocket(
+                socket,
+                session_id,
+                state,
+                preference,
+                shared,
+                takeover,
+                query.fit_width.zip(query.fit_height),
+            )
         })
         .into_response()
 }
@@ -1015,6 +1023,7 @@ async fn handle_websocket(
     preference: crate::encoder::VideoPreference,
     shared: bool,
     mut takeover: bool,
+    bounds: Option<(u32, u32)>,
 ) {
     let (mut ws_tx, mut ws_rx) = socket.split();
 
@@ -1033,10 +1042,15 @@ async fn handle_websocket(
         }
     };
 
-    let Ok(peer) = session.stream.peer() else {
+    let Ok(mut peer) = session.stream.peer(bounds.filter(|_| shared)) else {
         return;
     };
-    let admission = session.peers.lock().await.enter(shared);
+    let mut peers = session.peers.lock().await;
+    let admission = peers.enter(shared);
+    if let Some((id, _)) = &admission {
+        peer.register_inputs(*id, takeover);
+    }
+    drop(peers);
     let Some((id, mut disconnected)) = admission else {
         let _ = ws_tx
             .send(Message::Text(
@@ -1159,6 +1173,7 @@ async fn handle_websocket(
                         // A deliberate detach releases only this peer. The idle reaper
                         // owns the game's lifetime until a client resumes it.
                         if text == r#"{"type":"keep_active"}"# {
+                            peer.release_inputs();
                             exit = PeerExit::KeepActive;
                             let _ = ws_tx.send(Message::Text(r#"{"type":"detached"}"#.into())).await;
                             let _ = ws_tx.send(Message::Close(None)).await;
@@ -1168,8 +1183,9 @@ async fn handle_websocket(
                             .is_ok_and(|msg| msg["type"] == "ready") {
                             waiting=false;
                             if takeover {
-                                session.stream.release_gamepad();
-                                session.peers.lock().await.takeover(id);
+                                let peers=session.peers.lock().await;
+                                peer.take_inputs();
+                                peers.takeover(id);
                                 takeover=false;
                             }
                         } else {
@@ -1278,6 +1294,7 @@ async fn finish_peer(
     peer: StreamSession,
     exit: PeerExit,
 ) {
+    peer.release_inputs();
     let _ = tokio::task::spawn_blocking(move || peer.stop_webrtc_pipeline()).await;
     let mut peers = session.peers.lock().await;
     let Some(generation) = peers.leave(id) else {
@@ -1396,7 +1413,7 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer:
             "key" | "mousemove" | "mouseabs" | "mousebutton" | "wheel"
         ) || crate::input::is_gamepad_message(kind) =>
         {
-            session.stream.send_input(text);
+            peer.send_input(text);
         }
         _ => {
             log::warn!("Unknown WS message type: {}", msg_type);

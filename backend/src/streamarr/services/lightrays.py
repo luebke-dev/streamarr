@@ -336,6 +336,8 @@ async def update_session_context(sid: str, values: dict) -> None:
 
     redis = await _get_redis()
     key = f"{_session_key(sid)}:context"
+    if "media" in values:
+        values = {**values, "media_updated_at": time.time()}
     async with redis.pipeline() as pipe:
         pipe.hset(key, mapping={k: json.dumps(v) for k, v in values.items()})
         # Keep the original start time while a connected peer is reporting.
@@ -379,16 +381,20 @@ async def owned_sessions(
             continue
         if row.get("media_id") and row["media_id"] != record["media_id"]:
             continue
+        context = {
+            k: json.loads(v)
+            for k, v in (await redis.hgetall(f"{_session_key(sid)}:context")).items()
+        }
+        updated = context.pop("media_updated_at", None)
+        if updated and context.get("media"):
+            context["media_age_seconds"] = max(0, time.time() - updated)
         items.append(
             {
                 "session_id": sid,
                 "media_id": record["media_id"],
                 "title": row["title"],
                 "devices": row["devices"],
-                "context": {
-                    k: json.loads(v)
-                    for k, v in (await redis.hgetall(f"{_session_key(sid)}:context")).items()
-                },
+                "context": context,
                 "input_idle_seconds": row.get("input_idle_seconds", -1),
                 **(
                     {"preview": row["preview"]}

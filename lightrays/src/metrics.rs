@@ -87,6 +87,15 @@ pub static WEBRTC_CONNECTIONS_TOTAL: LazyLock<IntCounter> = LazyLock::new(|| {
     .expect("metric creation failed")
 });
 
+/// ICE teardown failures are distinct from negotiation and transport errors.
+pub static ICE_CLOSE_FAILURES_TOTAL: LazyLock<IntCounter> = LazyLock::new(|| {
+    IntCounter::new(
+        "lightrays_ice_close_failures_total",
+        "Peer teardowns with a missing ICE agent or an overdue TURN release",
+    )
+    .expect("metric creation failed")
+});
+
 /// Total number of WebRTC connection failures.
 pub static WEBRTC_FAILURES_TOTAL: LazyLock<IntCounter> = LazyLock::new(|| {
     IntCounter::new(
@@ -181,6 +190,7 @@ pub fn register_metrics() {
     r.register(Box::new(WEBRTC_CONNECTIONS_ACTIVE.clone())).ok();
     r.register(Box::new(WEBRTC_CONNECTIONS_TOTAL.clone())).ok();
     r.register(Box::new(WEBRTC_FAILURES_TOTAL.clone())).ok();
+    r.register(Box::new(ICE_CLOSE_FAILURES_TOTAL.clone())).ok();
 
     r.register(Box::new(LAUNCH_ERRORS_TOTAL.clone())).ok();
     r.register(Box::new(LAUNCH_STAGE_DURATION_SECONDS.clone()))

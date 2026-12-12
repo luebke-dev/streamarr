@@ -7,6 +7,7 @@ mod encoder;
 mod gamepad;
 mod virtual_pad;
 mod input;
+mod peer_inputs;
 mod k8s_runtime;
 mod launch;
 mod local_apps;
