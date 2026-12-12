@@ -16,7 +16,7 @@
 
 Watch a film, pick up a series or launch a game from the same home server. Streamarr brings movies, shows, music, games, books and photos together with shared search, accounts and lists. It runs on your hardware without subscriptions, license tiers or telemetry.
 
-![Streamarr home screen featuring Spring and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
+![Streamarr home screen featuring Sintel and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
 
 [Try the demo](https://streamarr.luebke.dev/demo/) to search and play [open films](https://streamarr.luebke.dev/assets/screenshots/credits/#demo) in the web client. Your guest session resets on reload or after 30 minutes of inactivity. Game streaming needs your own GPU host.
 
@@ -51,20 +51,24 @@ The interface is available in English and German. For a feature-by-feature tour,
 
 ## Screenshots
 
+### Movie details
+
+![Charge with its synopsis, Watch button and a row of similar films](docs/docs/assets/screenshots/movie.jpg)
+
 ### Games
 
 Pick a title and press **Play** to stream it from your server. Streamarr uses Lightrays for game streaming and supports Steam, Wine and RetroArch.
 
-![Games library featuring The Battle for Wesnoth and individual Play buttons under each game](docs/docs/assets/screenshots/games.jpg)
+![Games library featuring The Battle for Wesnoth above the Ready to play row](docs/docs/assets/screenshots/games.jpg)
 
 ### Mobile web
 
 Browse your library, check a movie’s details or start a game from a phone. The native Android game streaming client is experimental.
 
 <p align="center">
-  <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Mobile home screen showing Spring and the bottom navigation" />
-  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="Charge movie details with Watch, favorites and list controls" />
-  <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with direct launch buttons" />
+  <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Mobile home screen featuring Spring and the Home, Search and Library tabs" />
+  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="Charge movie details with playback controls and similar films" />
+  <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with a featured game and a row of posters" />
 </p>
 
 These screenshots show the Streamarr web client with sample data. [Artwork credits](docs/docs/assets/screenshots/credits.md)
