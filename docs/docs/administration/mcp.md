@@ -4,7 +4,7 @@ description: Connect a remote MCP client to your Streamarr server over HTTPS. Cr
 
 # Connect an MCP client
 
-The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports/) endpoint runs inside the Streamarr API. A remote assistant can search your library and return links to titles without a local companion process. Use a client that supports **Streamable HTTP** and a custom **Bearer token**. OAuth-only clients cannot connect yet.
+You can use MCP on your own server without a Streamarr Cloud account or subscription. The [Model Context Protocol](https://modelcontextprotocol.io/specification/2025-11-25/basic/transports/) endpoint runs inside the Streamarr API. A remote assistant can search your library and return links to titles without a local companion process. Use a client that supports **Streamable HTTP** and a custom **Bearer token**. OAuth-only clients cannot connect yet.
 
 ## Prepare the server
 
