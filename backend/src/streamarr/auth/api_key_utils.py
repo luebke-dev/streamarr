@@ -14,13 +14,15 @@ import secrets
 # Human-recognisable prefix stored in plaintext on the key record and required
 # on every presented raw key.
 API_KEY_PREFIX = "pmak_"
+MCP_KEY_PREFIX = "pmcp_"
 # Length of the stored, non-secret ``key_prefix`` slice used for display/lookup.
 API_KEY_PREFIX_LENGTH = 12
 
 
-def generate_api_key() -> str:
+def generate_api_key(*, mcp: bool = False) -> str:
     """Return a new raw API key (shown to the user exactly once)."""
-    return f"{API_KEY_PREFIX}{secrets.token_urlsafe(32)}"
+    prefix = MCP_KEY_PREFIX if mcp else API_KEY_PREFIX
+    return f"{prefix}{secrets.token_urlsafe(32)}"
 
 
 def hash_api_key(raw_key: str) -> str:

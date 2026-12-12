@@ -15,6 +15,8 @@ from starlette.responses import Response
 
 from streamarr.api.router import router as api_router
 from streamarr.api.v1.health import router as health_router
+from streamarr.api.v1.mcp_server import mcp_lifespan
+from streamarr.api.v1.mcp_server import router as mcp_router
 from streamarr.config import connection_settings, load_settings_from_database, settings
 from streamarr.services.elasticsearch import elasticsearch_service
 from streamarr.services.metrics_sampler import metrics_sampler_loop
@@ -68,7 +70,8 @@ async def lifespan(_app: FastAPI):
         name="streamarr-metrics-sampler",
     )
     try:
-        yield
+        async with mcp_lifespan(_app):
+            yield
     finally:
         metrics_stop_event.set()
         if metrics_task:
@@ -189,6 +192,7 @@ app.add_middleware(
         "If-None-Match",
         "Range",
         "X-Request-ID",
+        "MCP-Protocol-Version",
     ],
     expose_headers=["Content-Range", "Content-Disposition", "ETag", "X-Request-ID"],
 )
@@ -289,3 +293,4 @@ app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 # without authentication so orchestrators can reach them directly.
 app.include_router(health_router)
 app.include_router(api_router, prefix="/api")
+app.include_router(mcp_router, prefix="/api")

@@ -18,6 +18,8 @@
           @saved="loadEffectivePermissions"
         />
 
+        <UserMcpAccess :key="route.params.guid" :user-guid="route.params.guid" />
+
         <!-- Effective Permissions (read-only) -->
         <UserEffectivePermissionsCard :effective-perms="effectivePerms" />
       </div>
@@ -37,6 +39,7 @@ import {
   updateUserPassword,
   getUserEffectivePermissions,
 } from 'src/services/accessAdminService'
+import UserMcpAccess from 'src/components/admin/UserMcpAccess.vue'
 import UserBasicInfoForm from 'src/components/admin/UserBasicInfoForm.vue'
 import UserEffectivePermissionsCard from 'src/components/admin/UserEffectivePermissionsCard.vue'
 import UserPlaybackPreferencesForm from 'src/components/admin/UserPlaybackPreferencesForm.vue'

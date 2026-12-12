@@ -2366,6 +2366,18 @@ export default {
   },
 
   // Installation Page
+  mcp: {
+    title: 'MCP access',
+    hint: 'Connect an assistant to this account. It can search the library and read title details. Give each client its own key.',
+    https: 'For remote clients, first configure HTTPS and the public server address.',
+    name: 'Client name',
+    create: 'Create key',
+    once: 'Copy this key now. It is shown only once. Store it in the client’s secret settings.',
+    dismiss: 'Hide key',
+    revoke: 'Revoke key',
+    confirm: 'Disconnect {name}? This key will stop working immediately.',
+    failed: 'Could not update MCP access. Reload the keys to check their status.',
+  },
   setupGuide: {
     statusFailed: 'Streamarr could not check the installation. Check that the server is running and try again.',
     recheck: 'Check again',

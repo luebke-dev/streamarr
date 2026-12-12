@@ -98,6 +98,7 @@ nav:
     - Membership: user-guide/membership.md
   - Administration:
     - Overview: administration/overview.md
+    - MCP Access: administration/mcp.md
     - Dashboard: administration/dashboard.md
     - Libraries: administration/libraries.md
     - Plugins: administration/plugins.md

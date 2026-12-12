@@ -38,6 +38,7 @@ dependencies = [
     "pillow>=11.0.0",
     "croniter>=2.0.0",
     "watchfiles>=1.1.0",
+    "mcp>=1.26,<2",
 ]
 
 [project.scripts]
