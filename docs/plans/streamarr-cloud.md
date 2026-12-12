@@ -2,6 +2,8 @@
 
 **Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Pilotphase ist kostenlos. Die angegebenen Preise gelten erst nach der Pilotphase.
 
+[Technischer Entwurf für Rust, Hochverfügbarkeit und TURN](cloud-backend.md)
+
 ## Nutzen und Finanzierung
 
 Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwilliges Abo unterstützen. Der erste konkrete Vorteil ist eine verschlüsselte Kopie der Serverkonfiguration außerhalb des Hauses. Danach soll der externe Zugriff ohne manuelle Portfreigaben einfacher werden. Ein Serverbetreiber bezahlt einmal für seinen Haushalt.
@@ -35,7 +37,7 @@ Alle KI-Funktionen und MCP-Werkzeuge sollen ohne Streamarr-Cloud-Konto und ohne 
 
 ## Reihenfolge
 
-1. **Sicherung und Wiederherstellung.** Den bestehenden Konfigurationsexport aus dem BackupService verwenden. Vor dem ersten Upload den Inhalt anzeigen, nur freigegebene Einstellungen exportieren und auf dem eigenen Server verschlüsseln. Keine Medien, Dateimanifeste, Wiedergabeverläufe oder vollständigen Datenbankabzüge im ersten Umfang. Die Wiederherstellung nutzt den vorhandenen Prüfmodus. Entfernte Zugangsdaten müssen anschließend neu eingetragen werden. Die Einrichtung ist erst nach einem erfolgreichen Test auf einer leeren Installation abgeschlossen.
+1. **Sicherung und Wiederherstellung.** Den bestehenden Konfigurationsexport aus dem BackupService verwenden. Vor dem ersten Upload den Inhalt anzeigen, nur freigegebene Einstellungen exportieren und auf dem eigenen Server verschlüsseln. Keine Medien, Dateimanifeste, Wiedergabeverläufe oder vollständigen Datenbankabzüge im ersten Umfang. Für die Wiederherstellung von Einstellungen müssen wir vor dem Anwenden eine Vorschau ergänzen. Entfernte Zugangsdaten müssen anschließend neu eingetragen werden. Die Einrichtung ist erst nach einem erfolgreichen Test auf einer leeren Installation abgeschlossen.
 2. **Geräte koppeln.** Der angemeldete lokale Admin bestätigt einen kurzlebigen Code. Der Server stellt eine ausgehende Verbindung her. Der Dienst vermittelt Verbindungsinformationen und eine stabile Adresse. Die Anmeldung am Ziel und die Prüfung von MCP-Schlüsseln bleiben bei Streamarr. Vorab festlegen, wo TLS endet und welche Verbindungsdaten beim Betreiber sichtbar sind. Keinen allgemeinen Zugriff auf das Heimnetz erlauben.
 3. **Direktverbindungen und begrenzte Weiterleitung.** Für Lightrays den vorhandenen WebRTC- und TURN-Weg verwenden. Zuerst direkte Verbindungen versuchen. Reguläre HTTP-Videostreams benötigen einen separat getesteten Übertragungsweg. Bei fehlender Direktverbindung vor dem Start über einen möglichen Verbrauch informieren. Ohne Kontingent bleibt die eigene Verbindung nutzbar. Keine automatische Nachberechnung.
 4. **Pilot auswerten.** Pro Server übertragene Bytes, Anteil direkter Sitzungen, Verbindungszeit, Abbrüche und Supportaufwand erfassen. Titel und Dateinamen sind dafür entbehrlich. Erst nach Messung über Inklusivvolumen und Regionen entscheiden.
