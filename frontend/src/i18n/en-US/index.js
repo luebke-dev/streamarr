@@ -2039,7 +2039,7 @@ export default {
     gameVideo: 'Continue watching a series',
     gameVideoEmpty: 'No episodes in progress',
     gameVideoError: 'Could not load episode.',
-    stickLock: 'Stick {stick} – drag past the rim to hold, tap to release',
+    stickLock: 'Stick {stick} – drag to the outer ring to hold, tap to release',
     pipSize: 'Resize video',
     layoutEdit: 'Edit layout',
     layoutReset: 'Reset positions',
