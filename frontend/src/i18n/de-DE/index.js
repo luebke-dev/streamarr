@@ -1653,6 +1653,7 @@ export default {
     mobileLimit: 'Mobilfunklimit fürs Spiel',
     noLimit: 'Ohne Limit',
     tooHot: 'Hohe Gerätetemperatur',
+    phoneRumble: 'Handy-Vibration',
     rumbleStrength: 'Vibrationsstärke',
     gameIdentity: 'Spiel und Poster',
     fpsPing: 'FPS und Ping',

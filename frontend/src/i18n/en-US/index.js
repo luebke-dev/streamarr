@@ -2033,6 +2033,7 @@ export default {
     mobileLimit: 'Mobile game bitrate limit',
     noLimit: 'Unlimited',
     tooHot: 'Device overheating',
+    phoneRumble: 'Phone vibration',
     rumbleStrength: 'Vibration strength',
     gameIdentity: 'Game and poster',
     fpsPing: 'FPS and ping',

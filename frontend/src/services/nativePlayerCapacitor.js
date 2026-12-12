@@ -259,9 +259,9 @@ export function requestControllerBattery() {
   return nativePlugin()?.gameBatteryAccess?.()
 }
 
-export function androidRumble(strength, duration) {
+export function androidRumble(strength, duration, phone = false) {
   nativePlugin()
-    ?.gameRumble?.({ strength, duration })
+    ?.gameRumble?.({ strength, duration, ...(phone ? { phone: true } : {}) })
     ?.catch(() => {})
 }
 
