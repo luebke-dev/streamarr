@@ -33,30 +33,22 @@ pub const INPUT_CHANNEL_LABEL: &str = "input";
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
     /// Initial SDP offer; the client answers it.
-    Offer {
-        sdp: String,
-    },
+    Offer { sdp: String },
     /// Trickled ICE candidate.
-    Ice {
-        candidate: String,
-        mline_index: u32,
-    },
+    Ice { candidate: String, mline_index: u32 },
     /// The per-session container exited. The stream is over.
-    ContainerDied {
-        exit_code: Option<i64>,
-    },
-    /// The GStreamer pipeline failed server-side.
+    ContainerDied { exit_code: Option<i64> },
+    /// Controller vibration requested by the game.
     Rumble {
         player: usize,
         low: u16,
         high: u16,
         duration: u32,
     },
+    /// The GStreamer pipeline failed server-side.
     PipelineError,
     /// The server reported an error in a JSON field.
-    Error {
-        message: String,
-    },
+    Error { message: String },
 }
 
 impl ServerMessage {

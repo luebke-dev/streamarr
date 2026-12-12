@@ -142,6 +142,12 @@ describe('formatRelativeDate', () => {
     expect(formatRelativeDate(null)).toBe('')
   })
 
+  it('routes upcoming timestamps through the future formatter', () => {
+    expect(formatRelativeTime('2024-01-16T12:00:00Z')).toBe('tomorrow')
+    expect(formatRelativeDate('2024-01-16T12:00:00Z', 'de-DE')).toBe('morgen')
+    expect(formatRelativeDate('invalid')).toBe('')
+  })
+
   it('returns "tomorrow" for next day', () => {
     expect(formatRelativeDate('2024-01-16T12:00:00Z')).toBe('tomorrow')
   })

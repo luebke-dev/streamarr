@@ -4,6 +4,17 @@ import { setActivePinia, createPinia } from 'pinia'
 const mockApi = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), delete: vi.fn() }))
 vi.mock('boot/axios', () => ({ api: mockApi }))
 
+import { mount } from '@vue/test-utils'
+import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
+const ws = vi.hoisted(() => ({
+  sendWatchPartySync: vi.fn(),
+  subscribe: vi.fn(),
+  unsubscribe: vi.fn(),
+}))
+vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
+vi.mock('stores/auth', () => ({ useAuthStore: () => ({ user: { guid: 'self' } }) }))
+vi.mock('vue-router', () => ({ useRouter: () => ({}) }))
+
 import { usePartyStore } from 'src/stores/party'
 
 describe('usePartyStore', () => {
@@ -315,27 +326,41 @@ describe('usePartyStore', () => {
     })
   })
 
-  describe('syncPlayback', () => {
-    it('does nothing when no active party', async () => {
-      const store = usePartyStore()
-      await store.syncPlayback(100, true)
-      expect(mockApi.post).not.toHaveBeenCalled()
+  describe('syncPlayback over WebSocket', () => {
+    function mountSync() {
+      return mount({ setup: usePartyWebSocket, render: () => null })
+    }
+
+    it('does nothing when no active party', () => {
+      const view = mountSync()
+      expect(view.vm.syncPlayback(100, true)).toBe(false)
+      expect(ws.sendWatchPartySync).not.toHaveBeenCalled()
+      view.unmount()
     })
 
-    it('posts to sync endpoint and updates local syncState', async () => {
+    it('sends position and speed and applies sync from another participant', () => {
       const store = usePartyStore()
       store.activeParty = { guid: 'p-guid' }
-
-      await store.syncPlayback(120, true, 1.25)
-
-      expect(mockApi.post).toHaveBeenCalledWith('/api/parties/p-guid/sync', {
-        current_time: 120,
+      const view = mountSync()
+      view.vm.subscribe('p-guid')
+      view.vm.syncPlayback(120, true, 1.25)
+      expect(ws.sendWatchPartySync).toHaveBeenCalledWith('p-guid', 120, true, 1.25)
+      const receive = ws.subscribe.mock.calls[0][2]
+      receive('party_sync', {
+        from_user_id: 'other',
+        current_time: 125,
         is_playing: true,
         playback_rate: 1.25,
       })
-      expect(store.syncState.currentTime).toBe(120)
-      expect(store.syncState.isPlaying).toBe(true)
-      expect(store.syncState.playbackRate).toBe(1.25)
+      expect(store.syncState).toMatchObject({
+        currentTime: 125,
+        isPlaying: true,
+        playbackRate: 1.25,
+      })
+      receive('party_sync', { from_user_id: 'self', current_time: 0 })
+      expect(store.syncState.currentTime).toBe(125)
+      view.unmount()
+      expect(ws.unsubscribe).toHaveBeenCalledWith('party', 'p-guid', receive)
     })
   })
 

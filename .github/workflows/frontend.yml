@@ -2,18 +2,6 @@ name: Frontend CI
 
 # Lint, unit-test and build the Quasar (Vue 3 + Vite) app.
 #
-# Baseline measured on 5a15eb1 against the committed frontend/node_modules
-# tree with Node 22.20.0:
-#
-#   yarn lint       -> clean (0 findings)          => real gate
-#   yarn test:unit  -> 313 passed / 24 failed      => reporting only, for now
-#                      (9 of 21 spec files red: auth.store, useMediaFormatters,
-#                       storageQuota, boot/axios, offline.store, settings.store,
-#                       remoteControl.store, watchParty.store, useSearchAPI)
-#   yarn build      -> succeeds (spa, ~2.7 MB JS)  => real gate
-#
-# Only the scripts that actually exist in package.json are used here.
-
 on:
   push:
     branches: [main]
@@ -57,7 +45,6 @@ jobs:
       - name: ESLint
         run: yarn lint
       - name: Unit tests
-        continue-on-error: true # 24 failing specs on the current tree -- see header
         run: yarn test:unit
       - name: Build
         run: yarn build

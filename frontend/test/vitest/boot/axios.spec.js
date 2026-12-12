@@ -14,6 +14,7 @@ vi.mock('src/stores/auth', () => ({
 }))
 
 vi.mock('src/utils/authStorage', () => ({
+  isNativePlatform: () => false,
   getAccessToken: vi.fn(() => null),
   getServerUrl: vi.fn(() => ''),
 }))
@@ -165,14 +166,14 @@ describe('response interceptor: failed refresh', () => {
 })
 
 describe('response interceptor: 401 without a refresh token', () => {
-  it('redirects unauthenticated users to login without attempting a refresh call', async () => {
+  it('tries the web session cookie before redirecting an unauthenticated user', async () => {
     mockAuthStore.refreshToken = null
     mockAuthStore.isAuthenticated = false
     const error = make401('/api/media/items')
 
     await expect(responseRejected(error)).rejects.toBe(error)
 
-    expect(mockAuthStore.refreshAccessToken).not.toHaveBeenCalled()
+    expect(mockAuthStore.refreshAccessToken).toHaveBeenCalledTimes(1)
     expect(mockRouter.push).toHaveBeenCalledWith('/auth/login')
   })
 })

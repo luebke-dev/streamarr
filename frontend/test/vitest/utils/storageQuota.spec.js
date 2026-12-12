@@ -5,7 +5,7 @@ import {
   isQuotaExceededError,
   setLocalStorageItem,
 } from 'src/utils/storageQuota'
-import { saveAuthTokens } from 'src/utils/authStorage'
+import { saveAuthTokens, clearAuthTokens, getAccessToken, getRefreshToken } from 'src/utils/authStorage'
 
 const originalLocalStorage = globalThis.localStorage
 
@@ -47,6 +47,8 @@ function installLocalStorage(initial = {}, setItemImpl = null) {
 }
 
 afterEach(() => {
+  vi.unstubAllGlobals()
+  clearAuthTokens()
   Object.defineProperty(globalThis, 'localStorage', {
     value: originalLocalStorage,
     writable: true,
@@ -101,7 +103,16 @@ describe('setLocalStorageItem', () => {
     expect(store.get('access_token')).toBe('token')
   })
 
-  it('lets auth token storage recover from stale API cache entries', () => {
+  it('keeps web credentials out of local storage', () => {
+    const { storage } = installLocalStorage()
+    saveAuthTokens('access', 'refresh')
+    expect(getAccessToken()).toBe('access')
+    expect(getRefreshToken()).toBeNull()
+    expect(storage.setItem).not.toHaveBeenCalled()
+  })
+
+  it('lets native auth token storage recover from stale API cache entries', () => {
+    vi.stubGlobal('Capacitor', { isNativePlatform: () => true })
     let calls = 0
     const { store } = installLocalStorage(
       {
