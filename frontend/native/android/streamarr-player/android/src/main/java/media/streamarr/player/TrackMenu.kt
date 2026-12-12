@@ -15,10 +15,6 @@ import androidx.media3.ui.TrackSelectionDialogBuilder
  * film runs. Media3 ships the dialog for this (`TrackSelectionDialogBuilder`), and it changes
  * `trackSelectionParameters` on the running player — no server round trip, no reload.
  *
- * Long press rather than a button: the controller layout belongs to Media3, and replacing it
- * to add one icon would fork a layout that changes between versions. A long press on the
- * picture is one line and cannot fall out of sync with an upstream layout.
- *
  * # "Off" versus "automatic"
  *
  * Subtitles get the disabled entry (`setIsDisabled`), so a viewer can turn them off; leaving
