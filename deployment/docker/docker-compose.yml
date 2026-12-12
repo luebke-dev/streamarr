@@ -10,7 +10,7 @@ services:
   # migrations never race across multiple app containers.
   # ---------------------------------------------------------------------------
   migrate:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/backend:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-main}
     command: ["uv", "run", "alembic", "upgrade", "head"]
     restart: "no"
     env_file: .env
@@ -25,7 +25,7 @@ services:
   # Backend API
   # ---------------------------------------------------------------------------
   backend:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/backend:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-main}
     command:
       [
         "uv",
@@ -40,6 +40,8 @@ services:
         "${BACKEND_WORKERS:-2}",
       ]
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     privileged: true
     env_file: .env
     environment:
@@ -48,7 +50,7 @@ services:
       - ELASTICSEARCH_HOST=elasticsearch
       - ELASTICSEARCH_PORT=9200
       - SECRET_KEY=${SECRET_KEY}
-      - LIGHTRAYS_URL=http://127.0.0.1:${LIGHTRAYS_PORT:-8009}
+      - LIGHTRAYS_URL=http://host.docker.internal:${LIGHTRAYS_PORT:-8009}
       - LIGHTRAYS_PUBLIC_URL=${LIGHTRAYS_PUBLIC_URL:-}
       - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
       - LIGHTRAYS_DEFAULT_RUNTIME_PROFILE=${LIGHTRAYS_DEFAULT_RUNTIME_PROFILE:-gow-steam}
@@ -85,7 +87,7 @@ services:
   # Background Worker (TaskIQ)
   # ---------------------------------------------------------------------------
   worker:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/backend:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-main}
     command: ["uv", "run", "taskiq", "worker", "streamarr.worker:broker"]
     restart: unless-stopped
     privileged: true
@@ -126,7 +128,7 @@ services:
   # Task Scheduler (TaskIQ)
   # ---------------------------------------------------------------------------
   scheduler:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/backend:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-backend:${IMAGE_TAG:-main}
     command: ["uv", "run", "taskiq", "scheduler", "streamarr.worker:scheduler"]
     restart: unless-stopped
     env_file: .env
@@ -149,8 +151,15 @@ services:
   # Frontend (Quasar SPA served by nginx/Caddy)
   # ---------------------------------------------------------------------------
   frontend:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/frontend:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-frontend:${IMAGE_TAG:-main}
     restart: unless-stopped
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      LIGHTRAYS_PORT: "${LIGHTRAYS_PORT:-8009}"
+      NGINX_ENVSUBST_FILTER: "^LIGHTRAYS_PORT"
+    volumes:
+      - ./frontend.conf.template:/etc/nginx/templates/default.conf.template:ro,z
     ports:
       - "${FRONTEND_PORT:-3000}:3000"
 
@@ -158,7 +167,7 @@ services:
   # Lightrays (WebRTC / streaming relay, Rust)
   # ---------------------------------------------------------------------------
   lightrays:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/lightrays:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-main}
     restart: unless-stopped
     privileged: true
     # Host networking required for WebRTC UDP media streams
@@ -210,7 +219,7 @@ services:
   # spotdl (Spotify track downloader via librespot)
   # ---------------------------------------------------------------------------
   spotdl:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/downloaders/spotify:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-spotify:${IMAGE_TAG:-main}
     restart: unless-stopped
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/spotdl
@@ -223,7 +232,7 @@ services:
       - "${SPOTDL_OAUTH_PORT:-8898}:8898"
 
   torrent-downloader:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/downloaders/torrent:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-torrent:${IMAGE_TAG:-main}
     restart: unless-stopped
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/torrent
@@ -237,7 +246,7 @@ services:
       - "${TORRENT_DHT_PORT:-6881}:6881/udp"
 
   usenet-downloader:
-    image: ${REGISTRY:-registry.gitlab.com/streamarr.media}/downloaders/usenet:${IMAGE_TAG:-latest}
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-main}
     restart: unless-stopped
     # Downloaded files must end up owned by the backend's UID: the ffmpeg image
     # runs the transcode as the *input file's* owner (its wrapper derives

@@ -88,7 +88,7 @@ collapsed to a single default:
 - **Root dev** — `http://lightrays:8080` (bridge network, Compose service DNS,
   internal API port 8080).
 - **Quadlets** — `http://streamarr-lightrays:8080` (Podman network, container DNS).
-- **Prod Compose** — `http://127.0.0.1:${LIGHTRAYS_PORT:-8009}`: lightrays runs
+- **Prod Compose** — `http://host.docker.internal:${LIGHTRAYS_PORT:-8009}`: lightrays runs
   `network_mode: host` for WebRTC UDP, so it binds `LIGHTRAYS_PORT` (default
   8009) directly on the host instead of the internal 8080.
 - **Helm** — auto-derived from ingress settings (`lightrays.publicUrl`).
@@ -97,6 +97,12 @@ Everything else (`SECRET_KEY`, DB URL, Redis URL, ES host/port, the
 `LIGHTRAYS_*` tunables) is fed from the shared `.env` / values / EnvironmentFile
 so the defaults stay aligned. Ports that differ are dev-only conveniences
 (e.g. the dev frontend maps `3001`, prod `3000`).
+
+The single-host frontend mounts `docker/frontend.conf.template` into nginx.
+It forwards API and WebSocket requests on the same origin. Keep this template
+beside the Compose file. Both the installer and the full Compose stack use
+`ghcr.io/luebke-dev/streamarr-*` with the rolling `main` tag by default.
+Set `IMAGE_TAG` to a published version or `sha-<full commit>` to pin images.
 
 ## install.sh — relationship to the maintained Compose
 

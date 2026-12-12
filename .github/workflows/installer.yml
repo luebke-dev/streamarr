@@ -1,0 +1,37 @@
+name: Installer smoke test
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - deployment/install.sh
+      - deployment/docker/**
+      - deployment/test-*
+      - .github/workflows/installer.yml
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate minimal and full Compose profiles
+        run: bash deployment/test-installer.sh
+      - name: Install published images without optional services
+        run: |
+          printf 'y\n\n\n\n\nn\nn\nn\n' | sudo bash deployment/install.sh
+          sudo systemctl is-enabled streamarr.service
+      - name: Complete the setup wizard over the web port
+        run: python3 deployment/test-first-run.py
+      - name: Inspect service state
+        if: always()
+        run: |
+          cd /opt/streamarr
+          sudo docker compose ps -a
+          if [[ "${{ job.status }}" == failure ]]; then
+            sudo docker compose logs --tail=40 migrate backend frontend
+          fi
