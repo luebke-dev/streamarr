@@ -2100,7 +2100,8 @@ class TestWebSocketWatchParty:
     """Test watch party sync/member update handlers (missing from existing tests)."""
 
     @pytest.mark.asyncio
-    async def test_watch_party_sync(self):
+    @pytest.mark.parametrize("allowed", [True, False])
+    async def test_watch_party_sync(self, allowed):
         with patch("streamarr.services.websocket.get_redis_event_service") as mock_redis:
             mock_svc = MagicMock()
             mock_svc.subscribe = AsyncMock()
@@ -2111,9 +2112,8 @@ class TestWebSocketWatchParty:
             mgr = WebSocketManager()
             ws = _make_ws()
             conn = await mgr.connect(ws, user_id="u1")
-            # Broadcast now requires party membership; stub the membership check
-            # (real DB rows aren't reachable here: no db_session, string ids).
-            mgr._is_party_member = AsyncMock(return_value=True)
+            # Playback control requires host or explicit controller rights.
+            mgr._can_control_party = AsyncMock(return_value=allowed)
 
             await mgr.handle_message(conn, {
                 "action": "party_sync",
@@ -2122,6 +2122,12 @@ class TestWebSocketWatchParty:
                 "is_playing": True,
                 "playback_rate": 1.0,
             })
+
+            mgr._can_control_party.assert_awaited_once_with("u1", "party-1")
+            if not allowed:
+                mock_svc.publish.assert_not_awaited()
+                await mgr.disconnect(conn)
+                return
 
             mock_svc.publish.assert_awaited_once()
             call_kwargs = mock_svc.publish.call_args.kwargs
