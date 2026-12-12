@@ -1,11 +1,11 @@
-# Streamarr Cloud
+# Streamarr Link
 
 The Rust service links one self-hosted installation to a verified OpenID Connect identity, issues temporary coturn credentials and reports relay usage. The operator provides the identity provider, HTTPS ingress, PostgreSQL and a dedicated TURN service. This is a pre-release integration. It does not expose a home server to the internet or handle subscription payments.
 
 ## Connect a Streamarr server
 
 1. Set `STREAMARR_CLOUD_URL` to the operator's HTTPS origin in the [Compose environment](../deployment/docker/.env.example). Recreate the backend and use the matching Lightrays and web builds. Without the variable, local Streamarr keeps working independently.
-2. As a local superuser open **Admin → Streamarr Cloud**. Choose **Connect server**, then **Sign in**. Sign in with the cloud identity provider, compare the fingerprint with the one in Streamarr and approve within ten minutes.
+2. As a local superuser open **Admin → Streamarr Link**. Choose **Connect server**, then **Sign in**. Sign in with the cloud identity provider, compare the fingerprint with the one in Streamarr and approve within ten minutes.
 3. Return to Streamarr and confirm the verified email address. Refresh if the tab did not regain focus. Enabling relay access is a separate choice. Local TURN configuration always takes priority.
 4. The local Ed25519 key is stored under `DATA_DIR/secrets/cloud` with file mode 0600. Protect this directory and Compose key backups. Use a single shared persistent directory across backend processes. Other installations can override `STREAMARR_CLOUD_DIR`. Never clone this identity onto a second live server. The Cloud stores the verified email for display while linked and clears it on disconnect. Disconnect before moving to a new identity. A failed disconnect disables future local relay requests and retains the key to retry revocation.
 

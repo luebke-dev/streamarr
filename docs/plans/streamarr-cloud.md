@@ -1,4 +1,4 @@
-# Streamarr Cloud
+# Streamarr Link
 
 **Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Pilotphase ist kostenlos. Die angegebenen Preise gelten erst nach der Pilotphase.
 
@@ -12,7 +12,7 @@ Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwi
 
 ### Kostenlose Startphase bis einschließlich 100 Cloud-Haushalte
 
-Die ersten 100 Cloud-Haushalte nutzen Streamarr Cloud während der Pilotphase kostenlos. Ein Haushalt zählt einmal, unabhängig von Nutzerprofilen und Geräten. Es ist keine Zahlungsmethode erforderlich. Das Projekt trägt die Betriebskosten. Bei 100 Haushalten liegen allein die geschätzten monatlichen Relay-Kosten je nach Szenario zwischen 17,97 € und 41,93 €.
+Die ersten 100 Cloud-Haushalte nutzen Streamarr Link während der Pilotphase kostenlos. Ein Haushalt zählt einmal, unabhängig von Nutzerprofilen und Geräten. Es ist keine Zahlungsmethode erforderlich. Das Projekt trägt die Betriebskosten. Bei 100 Haushalten liegen allein die geschätzten monatlichen Relay-Kosten je nach Szenario zwischen 17,97 € und 41,93 €.
 
 Mit dem 100. Haushalt ist das Pilotziel erreicht. Wir kündigen das Ende der kostenlosen Phase vorab an. Der Zähler löst keine Zahlung aus. Wer danach die Cloud weiter nutzen möchte, bucht aktiv ein Abo. Es gibt keine rückwirkenden Gebühren. Die ersten 100 erhalten damit keinen dauerhaften Gratistarif. Nach dem Übergang bleibt der reguläre Betrieb auch bei sinkender Nutzerzahl bestehen. Die eigene Installation funktioniert unabhängig davon weiter.
 

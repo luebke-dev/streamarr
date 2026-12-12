@@ -285,7 +285,8 @@ const routes = [
         component: () => import('src/pages/admin/IndexerFormPage.vue'),
       },
       {
-        path: 'cloud',
+        path: 'link',
+        alias: '/admin/cloud',
         component: () => import('src/pages/admin/CloudPage.vue'),
       },
       {

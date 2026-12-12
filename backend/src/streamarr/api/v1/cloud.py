@@ -1,4 +1,4 @@
-"""Local administrator controls for Streamarr Cloud."""
+"""Local administrator controls for Streamarr Link."""
 
 import os
 import time
