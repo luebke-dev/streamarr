@@ -222,43 +222,32 @@ playback rather than after it.
 
 ## Games
 
-Games stream from the server over WebRTC, decoded by GStreamer into a native window
-of its own — on the desktop the picture is **never** drawn inside the app window,
-because the plan's architecture rule is that the webview is UI chrome and every
-video output is native.
+Choose **Play** on a game and focus the separate stream window. GStreamer decodes the WebRTC stream and SDL2 displays the frames and handles keyboard, mouse and controller input.
 
-**Gamepads work; keyboard and mouse do not yet.** The distinction is real and
-worth stating plainly:
+### In-game shortcuts
 
-* **Gamepads** are read by the app itself through `gilrs`, so they work — the
-  couch mode and the game use the same reader.
-* **Keyboard and mouse** would have to reach the game as well, and the picture is
-  in a window the *shell* created. Key events go to whichever window has the
-  focus, and a page cannot send events it never receives. Forwarding them needs
-  the shell's own window to handle its input, which is not built. The code says so
-  rather than installing listeners that could never fire.
+| Keys | Action |
+| --- | --- |
+| F11 or Ctrl+Alt+Shift+X | Toggle fullscreen |
+| Ctrl+Alt+Shift+Z | Release or recapture input |
+| Ctrl+Alt+Shift+M | Switch between relative and absolute mouse movement |
+| Ctrl+Alt+Shift+C | Toggle the local cursor |
+| Ctrl+Alt+Shift+L | Confine the mouse to the window or release it |
+| Ctrl+Alt+Shift+K | Toggle keyboard grab |
+| Ctrl+Alt+Shift+S | Show or hide stream statistics |
+| Ctrl+Alt+Shift+D | Minimize the game window |
+| Ctrl+Alt+Shift+Q | Exit the stream |
 
-!!! warning "Not verified against a live session"
-    The client pipeline is proven — a real GStreamer pipeline decodes a real WebRTC
-    stream over a real data channel, and input reaches the other side
-    (`DECODED=10 INPUT_SENT=6 INPUT_RECEIVED=6`, reproducible with
-    `cargo run --features spike --bin game-pipeline-check` in `frontend/src-tauri/player`).
-
-    That proof is **loopback to loopback**. It shows the client's own pipeline
-    works; it says nothing about interoperability with your server. A game
-    actually appearing on screen has not been observed.
+If the pointer stays in the center while the camera turns, relative mouse mode is active. Use **Ctrl+Alt+Shift+M** to point at items in a launcher or menu. Switch back for camera control.
 
 ### GStreamer is needed for games, and is not bundled
 
 Games need GStreamer **1.22 or newer** with several plugins: `webrtcbin`,
 `rtpjitterbuffer`, the H.264 depayloader and parser, a hardware decoder for your GPU
 (`vah264dec` on AMD, `nvh264dec` on NVIDIA, `avdec_h264` as the software
-fallback) and a sink for your display server (`waylandsink` on Wayland,
-`d3d11videosink` on Windows).
+fallback) and `appsink`. Install GStreamer separately using the [Windows instructions](#windows) or your Linux package manager.
 
-These are **not** bundled, for a reason worth knowing: which decoder is needed
-depends on the hardware, so a bundle would have to carry every variant. Install
-them from your distribution. On Fedora:
+On Fedora:
 
 ```bash
 sudo dnf install gstreamer1-plugins-good gstreamer1-plugins-bad-free \
@@ -270,10 +259,9 @@ showing a black rectangle.
 
 ### Gamepads
 
-Standard-layout pads (Xbox, DualShock, DualSense, 8BitDo, Stadia, Switch Pro, GameSir)
-are recognised by name. Anything else is treated as **non-standard layout**, which swaps
-the first four buttons. If your pad's A/B and X/Y are swapped, that is why — use the
-manual override in the settings.
+The native game window uses SDL2 controller mappings. Focus the window to send input. If A/B and X/Y are reversed, toggle the face-button swap in settings.
+
+With gamepad mouse emulation enabled, hold **Start** for at least 750 ms and release it. The left stick now moves the pointer. Repeat the gesture to return to game controls. A short press sends Start to the game in normal mode.
 
 ## Couch mode (desktop only)
 
@@ -508,29 +496,18 @@ What has been **measured**, and what has not:
   token as a query parameter while its segment URIs are relative, so the query is
   dropped (RFC 3986 §5.3) and every segment answers `401 No play token provided`.
   The player now sends the token as an `Authorization` header for the whole chain.
-- **A game's picture on screen.** The client is a real WebRTC peer: it answers the
-  server's offer, sets the remote and local description, and reaches `HTTP 101` and
-  `ICE Checking` against the live Lightrays service. It then fails at `ICE Failed`, and
-  the reason is on the **server**: the offer's SDP carries no candidates and the
-  trickled ones are the game container's Docker-internal `172.21.0.3`, which nothing
-  outside that Docker network can reach (the client's own candidates are right).
-  Negotiation is proven; the picture is not, and it is not this app's defect.
-- **Couch mode with a physical controller.** The geometry, the repeat rule and the
-  shell commands are covered by tests, and the keyboard path is tested end to end.
-  No gamepad has ever been plugged into this machine, so the controller path has
-  never been driven by a person.
+- **Live desktop gaming.** The [Windows test run](https://github.com/luebke-dev/streamarr/actions/runs/48960598254) decoded 430 of 430 H.264 frames over local WebRTC. Testing a remote LightRays stream at 5120 × 1440 with a physical controller on Windows remains open.
+- **Couch mode with a physical controller.** Automated tests cover navigation and key repeat. Physical controller testing remains open.
+
 - **The OIDC/browser login end to end.** The test server has `oidc_enabled: false`, so a
   real browser login cannot be exercised. The link's shape is checked against the server's
   own callback endpoint, read from its sources.
-- **Installing an update.** No release has been published, so no update has ever been
-  downloaded and installed. The feed answers `HTTP 404` today, which the app treats as
-  "no release yet" rather than as a failure.
+- **Installing an update.** The unsigned preview installers are distributed manually. An end-to-end update through the signed feed remains untested.
+
 - **A support report actually arriving.** The command's logic and the dialog are
   tested; no report has been sent to a running server and read back.
-- **Windows installation.** An NSIS installer is built by CI on `windows-latest` and
-  the job asserts the artefact exists — but **no person has built or clicked through
-  one**. That is a different kind of evidence from a build someone ran, and this
-  project has no Windows host to do it on.
+- **Interactive Windows installation.** CI silently installs the NSIS package, checks the bundled SDL2 library and opens a responsive app window. The interactive wizard and playback on a Windows 10 machine still need a manual check.
+
 - **AppImage *mounting*.** FUSE does not work in the build container
   (`fusermount` is absent), so the mounted image has never been started. The
   **extracted** AppImage was: through `AppRun` it runs until its timeout is reached
