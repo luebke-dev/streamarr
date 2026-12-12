@@ -596,3 +596,50 @@ class TestLightraysSteamStatus:
     async def test_status_unauthenticated(self, client: AsyncClient):
         resp = await client.get("/api/lightrays/steam/status")
         assert resp.status_code in (401, 403)
+
+
+class TestLightraysReconnect:
+    async def test_only_own_game(
+        self, client: AsyncClient, test_user: User, user_headers, game_media
+    ):
+        from jose import jwt
+
+        from streamarr.services import lightrays
+
+        record = {"user_id": str(test_user.guid), "media_id": str(game_media.guid)}
+        with (
+            patch("streamarr.api.v1.lightrays.get_session_record", return_value=record),
+            patch.object(lightrays, "LIGHTRAYS_JWT_SECRET", "test-only"),
+        ):
+            resp = await client.post(
+                "/api/lightrays/reconnect",
+                json={"session_id": "sess-123"},
+                headers=user_headers,
+            )
+        assert resp.status_code == 200
+        claims = jwt.decode(
+            resp.json()["ws_ticket"],
+            "test-only",
+            algorithms=["HS256"],
+            audience=lightrays.LIGHTRAYS_JWT_AUDIENCE,
+        )
+        assert claims["sid"] == "sess-123"
+        assert claims["scope"] == "lightrays:ws"
+        assert claims["sub"] == str(test_user.guid)
+        assert claims["exp"] - claims["iat"] <= 120
+
+    @pytest.mark.parametrize(
+        "record", [None, {"user_id": "someone-else", "media_id": str(uuid.uuid4())}]
+    )
+    async def test_denies_unknown_or_foreign(
+        self, client: AsyncClient, user_headers, record
+    ):
+        with patch(
+            "streamarr.api.v1.lightrays.get_session_record", return_value=record
+        ):
+            resp = await client.post(
+                "/api/lightrays/reconnect",
+                json={"session_id": "sess-123"},
+                headers=user_headers,
+            )
+        assert resp.status_code == 404

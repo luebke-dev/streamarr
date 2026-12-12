@@ -78,7 +78,11 @@ _warned_missing_secret = False
 
 
 def create_lightrays_token(
-    user_id: str, expires_minutes: int = 30, scope: str | None = None
+    user_id: str,
+    expires_minutes: int = 30,
+    scope: str | None = None,
+    *,
+    session_id: str | None = None,
 ) -> str:
     """Create a short-lived JWT for authenticating with Lightrays.
 
@@ -106,6 +110,8 @@ def create_lightrays_token(
     }
     if scope:
         payload["scope"] = scope
+    if session_id:
+        payload["sid"] = session_id
     return jwt.encode(payload, LIGHTRAYS_JWT_SECRET, algorithm="HS256")
 
 
