@@ -31,3 +31,20 @@ cat > "$res/drawable/splash.xml" <<'XML'
         android:drawable="@drawable/streamarr" />
 </layer-list>
 XML
+
+# Use the working tree for Kotlin sources and JVM tests, even with cached Yarn file dependencies.
+plugin=../../native/android/streamarr-player/android
+test -f "$1/$plugin/build.gradle"
+sed -i "s|../node_modules/@streamarr/capacitor-player/android|$plugin|" "$1/capacitor.settings.gradle"
+grep -Fq "$plugin" "$1/capacitor.settings.gradle"
+cp "$assets/MainActivity.java" "$main/java/media/streamarr/app/MainActivity.java"
+if ! grep -q 'supportsPictureInPicture' "$main/AndroidManifest.xml"; then
+  sed -i 's|android:launchMode="singleTask"|& android:supportsPictureInPicture="true"|' "$main/AndroidManifest.xml"
+fi
+grep -q 'supportsPictureInPicture="true"' "$main/AndroidManifest.xml"
+if ! grep -q 'android:windowBackground' "$res/values/styles.xml"; then
+  sed -i '/android:background">@null/a\        <item name="android:windowBackground">@android:color/black</item>\n        <item name="android:enforceNavigationBarContrast">false</item>' "$res/values/styles.xml"
+fi
+if ! grep -q 'release-signing.gradle' "$1/app/build.gradle"; then
+  printf '\napply from: "../../../native/android/release-signing.gradle"\n' >> "$1/app/build.gradle"
+fi

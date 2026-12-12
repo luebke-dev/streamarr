@@ -88,6 +88,7 @@
     <native-playback-view
       v-else-if="status === 'native-streaming'"
       :title="contentTitle"
+      :hint="nativePlaybackHint"
       :tracks="nativeTracks"
       :notices="nativePlayer.state.value.notices"
       :is-resuming="nativePlayer.state.value.isResuming"
@@ -186,7 +187,10 @@ import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 import { useDownloadPolling } from 'src/composables/useDownloadPolling'
 import { useViewingProgress } from 'src/composables/useViewingProgress'
 import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
+import { getNativePlayer } from 'src/services/nativePlayer'
+import { localPlaybackUrl } from 'src/services/nativeOffline'
+import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
 import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
@@ -534,6 +538,24 @@ const streamControlState = computed(() => ({
 // via player.src() so the reactive binding must not fire a second load.
 const videoSrc = ref('')
 
+/**
+ * Whether this playback goes to the native decoder instead of the `<video>` element.
+ *
+ * Only the UI-negotiated shell (Android) gets here: it needs a resolved stream URL, which
+ * `setupStreamablePlayback` produces below. The desktop shell resolves the stream itself
+ * and is started before the play endpoint is asked at all.
+ */
+const nativeSurfaceRequested = ref(false)
+
+/**
+ * The start position this playback was asked for, in seconds.
+ *
+ * Kept next to `options.start_position` on purpose: the server's own `start_position` echo
+ * is not the same number for a direct play, and a resume that silently starts at 0 is the
+ * bug users describe as "it forgot where I was".
+ */
+const requestedStartPosition = ref(0)
+
 // Load auto-skip preferences (intro/outro/credits) once per session.
 const loadPlaybackPreferences = async () => {
   if (playbackPrefs.value) return
@@ -572,11 +594,10 @@ const setupStreamablePlayback = async (playResponse) => {
   videoDuration.value = playResponse.duration || 0
   playToken.value = playResponse.token || ''
   sessionId.value = playResponse.session_id || ''
-  directStreamUrl.value = resolveDirectStreamUrl(
-    playResponse.direct_file_url,
-    playResponse.token,
-    playResponse.direct_play,
-  )
+  directStreamUrl.value =
+    playResponse.stream_info?.source === 'offline_file'
+      ? playResponse.direct_file_url
+      : resolveDirectStreamUrl(playResponse.direct_file_url, playResponse.token, playResponse.direct_play)
   transcodeStartPosition.value = playResponse.start_position || 0
   streamPosition.value = 0
   streamInfo.value = playResponse.stream_info || null
@@ -593,6 +614,24 @@ const setupStreamablePlayback = async (playResponse) => {
   // Persist audio track selected by backend so seeks reuse it
   if (playResponse.audio_track != null) {
     currentAudioTrackIndex.value = playResponse.audio_track
+  }
+
+  // Native handover on Android. Placed here, not earlier, because everything above is the
+  // page's own bookkeeping (session, token, markers, preferences) and the progress reporter
+  // depends on it. Nothing below this point runs for the native path: no HLS readiness wait
+  // and no `videoSrc`, because the element it would feed never exists.
+  if (nativeSurfaceRequested.value) {
+    const nativeUrl = directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value)
+    if (nativeUrl && !nativeUrl.startsWith('blob:')) {
+      await startNativeSurfacePlayback(playResponse, nativeUrl)
+      return
+    }
+    // A `blob:` URL is an object URL in *this* JavaScript context (the offline store). The
+    // native decoder cannot open it. That is a limitation to state, not a failure to hide:
+    // the playback stays on the web player and the log says why.
+    logger.info(
+      '[PlayPage] Offline-Objekt-URL kann der native Player nicht öffnen; Wiedergabe im Web-Player.',
+    )
   }
 
   const streamReady = directStreamUrl.value
@@ -612,6 +651,82 @@ const setupStreamablePlayback = async (playResponse) => {
   startProgressUpdates()
 }
 
+/**
+ * Hands a resolved stream to the native decoder (Android).
+ *
+ * The page has already done what the desktop shell does for itself — asked the play
+ * endpoint, applied the profile's device and codec parameters, received a URL. What is left
+ * is the handover.
+ *
+ * There is deliberately no fallback inside: if the decoder refuses the stream, the user gets
+ * the reason the plugin produced, not a `<video>` element that would hide it. The one
+ * exception is handled by the caller (a `blob:` URL, which native code cannot open).
+ */
+/**
+ * A managed subtitle as a `data:` URL, for the native player.
+ *
+ * The player cannot fetch `/media/{guid}/subtitles/{id}/content` itself: that endpoint wants the
+ * user token, while the player's data source carries the stream token — one source cannot send
+ * two `Authorization` headers. Subtitles are a few kilobytes, so the text is inlined here and the
+ * decoder reads it without a second credential path.
+ *
+ * Only a subtitle the server marks as default is taken; an item with several is a choice the
+ * track menu offers once playback runs.
+ */
+const fetchNativeSubtitle = async () => {
+  try {
+    const list = await mediaService.getItemSubtitles(uuid.value)
+    const chosen = Array.isArray(list) ? list.find((item) => item?.is_default) || list[0] : null
+    if (!chosen?.id) return null
+
+    const text = await mediaService.getItemSubtitleContent(uuid.value, chosen.id)
+    if (typeof text !== 'string' || !text.trim()) return null
+
+    return {
+      // btoa needs latin-1; encodeURIComponent/unescape round-trips UTF-8 safely.
+      dataUrl: `data:text/plain;base64,${btoa(unescape(encodeURIComponent(text)))}`,
+      language: chosen.language || null,
+    }
+  } catch (error) {
+    // A missing subtitle must never stop a film from playing.
+    logger.warn('[PlayPage] Externer Untertitel nicht ladbar:', error)
+    return null
+  }
+}
+
+const startNativeSurfacePlayback = async (playResponse, url) => {
+  await nativePlayer.subscribe()
+  try {
+    const subtitle = url.startsWith('file://') ? null : await fetchNativeSubtitle()
+    const summary = await nativePlayer.open({
+      url,
+      ...(subtitle ? { subtitleDataUrl: subtitle.dataUrl, subtitleLanguage: subtitle.language } : {}),
+      // No mimeType on purpose: the plugin infers it from the URL (`.m3u8` → HLS). Two
+      // guesses about the same fact are two chances to disagree.
+      //
+      // The token has to travel as a header, not only as `?token=` in the URL: the HLS
+      // playlist carries it, but the segment URLs inside the playlist do not. The web player
+      // solves this with the HLS plugin's `xhr.beforeRequest` (see `setupXhrAuth` in
+      // `useStreamSwap`), and a native client has to be told the same thing.
+      headers: playToken.value ? { Authorization: `Bearer ${playToken.value}` } : undefined,
+      startPosition: requestedStartPosition.value,
+      title: contentTitle.value,
+      itemGuid: uuid.value,
+      isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
+    })
+    status.value = 'native-streaming'
+    loading.value = false
+    lastPosition.value = 0
+    return summary
+  } catch (error) {
+    // Same rule as the desktop path: no silent fall back to the web player.
+    status.value = 'error'
+    errorMessage.value = String(error?.message || error)
+    loading.value = false
+    return null
+  }
+}
+
 const prefersOfflinePlayback = () => {
   const requested = String(route.query.offline || '').toLowerCase()
   return ['1', 'true', 'yes'].includes(requested) || navigator.onLine === false
@@ -619,6 +734,26 @@ const prefersOfflinePlayback = () => {
 
 const tryOfflinePlayback = async () => {
   if (!prefersOfflinePlayback()) return null
+
+  // On Android an offline copy is a file, not an object URL: the native decoder cannot open
+  // `blob:` (it would be a URL inside this JavaScript context), while `file://` is exactly what
+  // the player's DefaultDataSource reads from disk. Same decision as the web branch below, one
+  // layer lower — and it is why a downloaded film plays in airplane mode.
+  if (nativeSurfaceRequested.value) {
+    const localUrl = await localPlaybackUrl(uuid.value).catch(() => null)
+    if (localUrl) {
+      offlineObjectMediaGuid.value = uuid.value
+      return {
+        status: 'ready',
+        direct_play: true,
+        direct_file_url: localUrl,
+        duration: contentInfo.value?.duration || 0,
+        media_source_id: null,
+        message: 'Ready to play from the local copy',
+        stream_info: { source: 'offline_file' },
+      }
+    }
+  }
 
   try {
     const offlineEntry = await offlineStore.createObjectUrlForMedia(uuid.value)
@@ -700,6 +835,24 @@ const nativePlayer = useNativePlayback({
     updateProgressRef.current?.(position, duration)
   },
 })
+
+/**
+ * The hint under the title while a native playback runs.
+ *
+ * Empty on the desktop, where `NativePlaybackView`'s default text (mpv's window, F for
+ * fullscreen, Space to pause) is exactly right. Android needs its own sentence: there is no
+ * separate window, and there is no keyboard.
+ */
+watch(() => nativePlayer.state.value.error, (error) => {
+  if (!error || !nativeSurfaceRequested.value) return
+  errorMessage.value = error
+  loading.value = false
+  status.value = 'error'
+})
+
+const nativePlaybackHint = computed(() =>
+  isAndroidApp() ? t('playPage.nativePlayback.hintAndroid') : '',
+)
 const updateProgressRef = { current: null }
 
 // Report native mpv state through the same device channel as the web player.
@@ -805,6 +958,12 @@ const startPlayback = async () => {
   isStartingPlayback.value = true
 
   try {
+    // Keep the server's record of this device honest (codecs, containers, max resolution).
+    // Fire-and-forget on purpose: the play request below carries the same codecs as query
+    // parameters, so a slow or failing registration must never delay the film. It runs once
+    // per session and device.
+    registerDeviceCapabilities()
+
     const options = { ...DEFAULT_TRANSCODE_OPTIONS }
     const routeProfileId = stringRouteQuery('profile_id')
     const routeDeviceGuid = stringRouteQuery('device_guid')
@@ -827,6 +986,7 @@ const startPlayback = async () => {
     } else if (lastPosition.value > 0) {
       options.start_position = lastPosition.value
     }
+    requestedStartPosition.value = Number(options.start_position) || 0
     await loadSavedTrackPreferences()
     if (routeAudioTrack !== null && routeAudioTrack >= 0) {
       options.audio_track = routeAudioTrack
@@ -839,14 +999,26 @@ const startPlayback = async () => {
       options.subtitle_stream_index = routeSubtitleStreamIndex
     }
 
-    // Native playback on the desktop: mpv decodes the video in its own process, never
-    // the webview (ADR 001). It is deliberately *after* the download check below, so an
-    // item that is still downloading keeps showing the download screen and reaches this
-    // point again through the polling callback once it is available.
+    // Native playback: the video is decoded by a native player, never by a `<video>`
+    // element (ADR 001).
+    //
+    // Two shells reach it in two ways, and the adapter declares which one this is:
+    //  • `negotiation: 'shell'` (desktop) — the shell asks the play endpoint itself, so it
+    //    starts *before* the page does. Calling the play endpoint here as well would open a
+    //    second session for one playback.
+    //  • `negotiation: 'ui'` (Android) — Kotlin has no device identity, no token and no
+    //    server URL, so the page resolves the stream below and hands the URL over.
+    //
+    // It is deliberately *after* the download check below, so an item that is still
+    // downloading keeps showing the download screen and reaches this point again through
+    // the polling callback once it is available.
+    const native = getNativePlayer()
     const wantsNative = usesNativePlayback({
       isDesktop: isDesktopApp(),
+      isAndroid: isAndroidApp(),
       contentType: contentType.value,
     })
+    nativeSurfaceRequested.value = wantsNative && native?.negotiation === 'ui'
 
     const offlineResponse = await tryOfflinePlayback()
     if (offlineResponse) {
@@ -854,7 +1026,7 @@ const startPlayback = async () => {
       return
     }
 
-    if (wantsNative) {
+    if (wantsNative && native?.negotiation === 'shell') {
       await startNativePlayback()
       return
     }
@@ -1142,7 +1314,18 @@ watch(
           logger.debug('Failed to stop previous stream:', e.message),
         )
       }
-      if (videoJsPlayer.value && duration.value > 0) {
+      if (nativePlayer.state.value.active) {
+        // The native player knows its own position; asking it is the only way to report a
+        // stop that is accurate to the second the user actually left.
+        nativePlayer.stop().then((report) => {
+          if (!report || !report.position) return
+          updateProgress(
+            report.position,
+            nativePlayer.state.value.duration || videoDuration.value || duration.value,
+            { eventName: 'stop', uuid: oldId },
+          )
+        })
+      } else if (videoJsPlayer.value && duration.value > 0) {
         updateProgress(
           realPlayerTime(
             videoJsPlayer.value,
@@ -1238,6 +1421,20 @@ onUnmounted(() => {
   if (offlineObjectMediaGuid.value) {
     offlineStore.releaseObjectUrl(offlineObjectMediaGuid.value)
     offlineObjectMediaGuid.value = ''
+  }
+
+  // Release the native decoder. On Android the video lives in its own surface, so unmounting
+  // the page without this leaves it drawing over whatever comes next — and its last position
+  // is what the server should remember.
+  if (nativePlayer.state.value.active) {
+    nativePlayer.stop().then((report) => {
+      if (!report || !report.position) return
+      updateProgress(
+        report.position,
+        nativePlayer.state.value.duration || videoDuration.value,
+        { eventName: 'stop' },
+      )
+    })
   }
 
   // Stop streaming session and cleanup resources

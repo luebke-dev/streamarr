@@ -1,0 +1,120 @@
+/**
+ * The Android side of the Streamarr player.
+ *
+ * Versions are pinned to what Capacitor 7.6.x generates, because this module is compiled
+ * inside a Capacitor app (`frontend/src-capacitor/android`) and Gradle refuses a library
+ * whose AGP or Kotlin version disagrees with the root build:
+ *
+ *   Capacitor 7.6.9 template → AGP 8.7.2, Gradle 8.11.1, Kotlin 1.9.25,
+ *                              compileSdk 35, minSdk 23, JDK 21
+ *
+ * Media3 is pinned to 1.7.1 on purpose. 1.8.0 and later are built against compileSdk 36,
+ * and the Capacitor 7 template still generates 35 — the build fails with an AAR metadata
+ * check rather than anything readable. Moving to Media3 1.11.x is a two-step change:
+ * bump `compileSdkVersion`/`targetSdkVersion` in the generated `variables.gradle` (and
+ * check what targetSdk 36 changes at runtime) together with this version.
+ *
+ * The fallbacks below mirror the plugin template (`create-capacitor-plugin`), so the module
+ * also builds standalone where no root project properties exist.
+ */
+
+ext {
+    junitVersion = project.hasProperty('junitVersion') ? rootProject.ext.junitVersion : '4.13.2'
+    androidxJunitVersion = project.hasProperty('androidxJunitVersion') ? rootProject.ext.androidxJunitVersion : '1.2.1'
+    androidxEspressoCoreVersion = project.hasProperty('androidxEspressoCoreVersion') ? rootProject.ext.androidxEspressoCoreVersion : '3.6.1'
+    // Capacitor's `Plugin.getActivity()` is declared to return `AppCompatActivity?`. Without
+    // appcompat on the compile classpath the type cannot be resolved, and the failure is
+    // reported as "Unresolved reference: runOnUiThread" one line later — measured, and the
+    // reason this dependency is not optional.
+    androidxAppCompatVersion = project.hasProperty('androidxAppCompatVersion') ? rootProject.ext.androidxAppCompatVersion : '1.7.0'
+    media3Version = project.hasProperty('media3Version') ? rootProject.ext.media3Version : '1.7.1'
+}
+
+buildscript {
+    ext.kotlin_version = project.hasProperty("kotlin_version") ? rootProject.ext.kotlin_version : '1.9.25'
+    repositories {
+        google()
+        mavenCentral()
+    }
+    dependencies {
+        classpath 'com.android.tools.build:gradle:8.7.2'
+        classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
+    }
+}
+
+apply plugin: 'com.android.library'
+apply plugin: 'kotlin-android'
+
+android {
+    namespace "media.streamarr.player"
+    compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 35
+    defaultConfig {
+        minSdkVersion project.hasProperty('minSdkVersion') ? rootProject.ext.minSdkVersion : 23
+        targetSdkVersion project.hasProperty('targetSdkVersion') ? rootProject.ext.targetSdkVersion : 35
+        versionCode 1
+        versionName "0.1.0"
+        // The keep rules travel with the AAR into the app's release build; without this
+        // line the file exists but is never applied, and R8 is free to strip the
+        // `@PluginMethod` entry points in a minified release APK.
+        consumerProguardFiles 'proguard-rules.pro'
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+    lintOptions {
+        // Capacitor's own modules disable lint failures; a plugin inside an app build
+        // should not be the reason an APK stops building.
+        abortOnError = false
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+}
+
+kotlin {
+    jvmToolchain(21)
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+dependencies {
+    implementation fileTree(dir: 'libs', include: ['*.jar'])
+    implementation project(':capacitor-android')
+    // Needed for the *type* of `Plugin.getActivity()` (AppCompatActivity), not for any widget.
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+
+    // ExoPlayer plus the HLS module: `/api/v1/stream/{session}/playlist.m3u8` is what a
+    // transcode session returns, and HLS support is not part of the base artifact.
+    implementation "androidx.media3:media3-exoplayer:$media3Version"
+    implementation "androidx.media3:media3-exoplayer-hls:$media3Version"
+    // media3-ui brings PlayerView: the controller (play/pause, seek bar, time) that sits on
+    // the same surface as the video. Without it there is no way to pause or scrub on the
+    // phone — measured: the picture covers the WebView completely, so HTML controls cannot
+    // be reached, and the back gesture was the only interaction.
+    implementation "androidx.media3:media3-ui:$media3Version"
+
+    // media3-session: the `MediaSession` inside `PlaybackService`. That is what produces the
+    // notification, the lock-screen controls and the foreground state which lets the decoder
+    // keep running with the display off.
+    implementation "androidx.media3:media3-session:$media3Version"
+
+    implementation "androidx.core:core-ktx:1.15.0"
+
+    testImplementation "junit:junit:$junitVersion"
+    // `PlaybackRequest` parses a `JSObject`, and `JSObject` extends `org.json.JSONObject`.
+    // In Android unit tests that class resolves to the *stub* in `android.jar`, whose
+    // methods throw "not mocked" — so the parser would be untestable on the JVM without
+    // this. Deliberately not `returnDefaultValues = true`: that would turn the same
+    // problem into silently returning `null` and a test that passes for the wrong reason.
+    testImplementation "org.json:json:20240303"
+    androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
+    androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
+}

@@ -20,8 +20,10 @@ vi.mock('src/utils/logger', () => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }))
 
 let desktop = false
+let android = false
 vi.mock('src/utils/desktopPlatform', () => ({
   isDesktopApp: () => desktop,
+  isAndroidApp: () => android,
 }))
 
 // The module caches its result for the session, so each test needs a fresh copy.
@@ -33,6 +35,7 @@ async function freshModule() {
 describe('codec capability detection', () => {
   beforeEach(() => {
     desktop = false
+    android = false
     vi.clearAllMocks()
   })
 
@@ -107,5 +110,48 @@ describe('codec capability detection', () => {
     await detectCodecCapabilities()
 
     expect(invoke).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks the Android player, not the browser, on a phone', async () => {
+    // The device decodes through Media3 and MediaCodec; Chromium's answer would describe a
+    // decoder that never runs — and would hide that the phone handles HEVC.
+    android = true
+    const adapter = {
+      platform: 'android',
+      negotiation: 'ui',
+      capabilities: vi.fn().mockResolvedValue({
+        videoCodecs: ['h264', 'h265', 'av1'],
+        audioCodecs: ['aac', 'ac3'],
+        containers: ['mp4', 'mkv'],
+        maxResolution: '1344x2992',
+        supportsHdr: true,
+        source: 'android',
+      }),
+    }
+
+    // The module registry is reset so the factory and the composable share one instance.
+    vi.resetModules()
+    const { setNativePlayerFactory } = await import('src/services/nativePlayer')
+    setNativePlayerFactory(() => adapter)
+    const { detectCodecCapabilities } = await import('src/composables/usePlay')
+
+    const caps = await detectCodecCapabilities()
+
+    expect(adapter.capabilities).toHaveBeenCalled()
+    expect(caps.video_codecs).toContain('h265')
+    expect(caps.containers).toContain('mkv')
+    expect(caps.source).toBe('android')
+  })
+
+  it('does not pretend to know the device when no Android player is there', async () => {
+    // Same rule as the desktop: an empty answer beats a browser guess that would claim
+    // codecs the player may not have.
+    android = true
+
+    const { detectCodecCapabilities } = await freshModule()
+    const caps = await detectCodecCapabilities()
+
+    expect(caps.source).toBe('android-unavailable')
+    expect(caps.video_codecs).toEqual([])
   })
 })

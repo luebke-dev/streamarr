@@ -1,6 +1,6 @@
 <template>
   <transition name="slide-up">
-    <div v-if="playerStore.isVisible" class="audio-player">
+    <div v-if="playerStore.isVisible" class="audio-player" :style="bottomOffsetStyle">
       <!-- Progress bar at top of player -->
       <div class="progress-bar-container" @click="onProgressClick" @mousedown="onProgressDragStart">
         <div class="progress-bar-bg" />
@@ -282,6 +282,23 @@
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+
+/**
+ * Pixels to lift the bar by.
+ *
+ * On a phone this component no longer owns the bottom edge: the layout's bottom
+ * navigation does, and two fixed elements would overlap.
+ */
+const props = defineProps({
+  bottomOffset: {
+    type: Number,
+    default: 0,
+  },
+})
+
+const bottomOffsetStyle = computed(() =>
+  props.bottomOffset ? { bottom: `${props.bottomOffset}px` } : null,
+)
 
 const router = useRouter()
 const playerStore = useAudioPlayerStore()

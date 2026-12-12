@@ -105,6 +105,7 @@ describe('useOfflineStore', () => {
     const store = useOfflineStore()
     const entry = await store.createObjectUrlForMedia('media-1')
 
+    expect(store.findManifestItem('media-1', { forDownload: true })?.status).toBe('queued')
     expect(entry).toBeNull()
     expect(URL.createObjectURL).not.toHaveBeenCalled()
   })

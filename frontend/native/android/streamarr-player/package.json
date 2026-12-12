@@ -1,0 +1,30 @@
+{
+  "name": "@streamarr/capacitor-player",
+  "version": "0.1.0",
+  "description": "Native Android playback (Media3) for the Streamarr app: the interface stays the Quasar web app, this plugin decodes.",
+  "main": "src/index.js",
+  "types": "src/index.d.ts",
+  "files": [
+    "android/src/main/",
+    "android/build.gradle",
+    "android/proguard-rules.pro",
+    "src/"
+  ],
+  "author": "Sebastian Luebke <streamarr@luebke.dev>",
+  "license": "MIT",
+  "keywords": [
+    "capacitor",
+    "plugin",
+    "native",
+    "media3",
+    "exoplayer"
+  ],
+  "peerDependencies": {
+    "@capacitor/core": ">=7.0.0"
+  },
+  "capacitor": {
+    "android": {
+      "src": "android"
+    }
+  }
+}

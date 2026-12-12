@@ -7,10 +7,32 @@
 
 import { api } from 'boot/axios'
 import { logger } from 'src/utils/logger'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
+import { getNativePlayer } from 'src/services/nativePlayer'
 
 // Cache for detected codec capabilities
 let cachedCodecCapabilities = null
+
+/**
+ * Maps a shell's measured answer into the shape the play request and the dialog use.
+ *
+ * Both shells return the same camelCase keys — `CapabilityProbe.kt` was written against the
+ * desktop's contract on purpose — so this mapping exists once instead of twice, which is
+ * also why the two platforms cannot drift into reporting different field names.
+ *
+ * `source` is passed through when the shell names its own decoder and filled in otherwise:
+ * it is the field that lets a bug report tell a measurement from a browser guess.
+ */
+function fromShellCapabilities(native, fallbackSource) {
+  return {
+    video_codecs: native?.videoCodecs ?? [],
+    audio_codecs: native?.audioCodecs ?? [],
+    containers: native?.containers ?? [],
+    max_resolution: native?.maxResolution ?? null,
+    hdr_supported: native?.supportsHdr ?? false,
+    source: native?.source ?? fallbackSource,
+  }
+}
 
 /**
  * Detect browser codec capabilities using MediaCapabilities API and MediaSource
@@ -34,16 +56,7 @@ export async function detectCodecCapabilities() {
     try {
       const { invoke } = await import('@tauri-apps/api/core')
       const native = await invoke('capabilities')
-      const result = {
-        video_codecs: native.videoCodecs ?? [],
-        audio_codecs: native.audioCodecs ?? [],
-        containers: native.containers ?? [],
-        max_resolution: native.maxResolution ?? null,
-        hdr_supported: native.supportsHdr ?? false,
-        // Recorded so the interface can say *why* a value is what it is, and so a bug
-        // report distinguishes a measured value from a browser guess.
-        source: 'shell',
-      }
+      const result = fromShellCapabilities(native, 'shell')
       cachedCodecCapabilities = result
       return result
     } catch (error) {
@@ -59,6 +72,34 @@ export async function detectCodecCapabilities() {
         max_resolution: null,
         hdr_supported: false,
         source: 'shell-unavailable',
+      }
+      cachedCodecCapabilities = empty
+      return empty
+    }
+  }
+
+  // Android: the same reasoning with a different decoder. The WebView's answer describes
+  // Chromium; the app decodes through Media3 and MediaCodec, so the plugin is asked what
+  // the *device* can do. Without this the server judges the phone by the browser profile it
+  // was given, and a device that decodes HEVC natively still receives a transcode.
+  if (isAndroidApp()) {
+    try {
+      const native = await getNativePlayer()?.capabilities?.()
+      if (!native) throw new Error('Kein nativer Player-Adapter verfügbar')
+      const result = fromShellCapabilities(native, 'android')
+      cachedCodecCapabilities = result
+      return result
+    } catch (error) {
+      // Same rule as the desktop: an empty, honest answer rather than a browser guess that
+      // would claim codecs the player may not have.
+      logger.warn('Capabilities konnten vom Android-Player nicht gelesen werden:', error)
+      const empty = {
+        video_codecs: [],
+        audio_codecs: [],
+        containers: [],
+        max_resolution: null,
+        hdr_supported: false,
+        source: 'android-unavailable',
       }
       cachedCodecCapabilities = empty
       return empty

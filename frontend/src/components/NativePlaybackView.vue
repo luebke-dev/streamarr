@@ -22,7 +22,7 @@
       </p>
 
       <p class="native-playback__hint">
-        {{ $t('playPage.nativePlayback.hint') }}
+        {{ hint || $t('playPage.nativePlayback.hint') }}
       </p>
 
       <!--
@@ -158,6 +158,14 @@ import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
  */
 const props = defineProps({
   title: { type: String, default: '' },
+  /**
+   * Shell-specific replacement for the hint line.
+   *
+   * The default hint describes mpv's own window and its keyboard shortcuts (F, Space). Both
+   * are false on a phone, so Android passes its own sentence instead of leaving a true
+   * statement about the desktop on an Android screen. Empty means "use the default".
+   */
+  hint: { type: String, default: '' },
   notices: { type: Array, default: () => [] },
   isResuming: { type: Boolean, default: false },
   /// Whether the shell currently reports a pause, so the button can show the other action.

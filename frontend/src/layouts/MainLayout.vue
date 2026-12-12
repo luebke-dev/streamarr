@@ -3,6 +3,7 @@
     <q-header class="bg-dark">
       <q-toolbar class="stream-toolbar">
         <q-btn
+          v-if="!isMobile"
           flat
           dense
           round
@@ -48,6 +49,7 @@
           </q-btn>
 
           <q-btn
+            v-if="!isMobile"
             flat
             dense
             round
@@ -119,7 +121,7 @@
     </q-header>
 
     <CouchSearch v-model="tvSearch" />
-    <q-drawer v-model="leftDrawerOpen" :data-tv-drawer="String(leftDrawerOpen)" bordered>
+    <q-drawer v-if="!isMobile" v-model="leftDrawerOpen" :data-tv-drawer="String(leftDrawerOpen)" bordered>
       <q-list dense>
         <q-item-label header>{{ $t('drawer.menu') }}</q-item-label>
         <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
@@ -211,7 +213,81 @@
       <router-view />
     </q-page-container>
 
-    <AudioPlayer />
+    <AudioPlayer :bottom-offset="isMobile ? mobileNavHeight : 0" />
+
+    <!--
+      Bottom navigation, phone only. Four destinations is the Spotify-shaped decision:
+      home, search, library, history are what a viewer reaches for; everything else
+      (settings, account, admin) stays in the header's user menu.
+    -->
+    <q-footer v-if="isMobile" class="mobile-nav bg-dark">
+      <nav class="mobile-nav__bar" :aria-label="$t('mobileNav.label')">
+        <button
+          v-for="tab in mobileTabs"
+          :key="tab.key"
+          type="button"
+          class="mobile-nav__item"
+          :class="{ 'mobile-nav__item--active': tab.active }"
+          :aria-current="tab.active ? 'page' : undefined"
+          @click="tab.action"
+        >
+          <q-icon :name="tab.active ? tab.iconActive : tab.icon" size="24px" />
+          <span class="mobile-nav__label">{{ tab.label }}</span>
+        </button>
+      </nav>
+    </q-footer>
+
+    <!--
+      The drawer's content, kept reachable on a phone: libraries and the user's own
+      lists would otherwise be untouchable once the drawer is gone.
+    -->
+    <q-dialog v-model="librarySheetOpen" position="bottom">
+      <q-card class="mobile-sheet bg-dark text-white">
+        <q-card-section class="row items-center q-pb-none">
+          <div class="text-subtitle1">{{ $t('mobileNav.library') }}</div>
+          <q-space />
+          <q-btn
+            flat
+            dense
+            round
+            icon="mdi-close"
+            :aria-label="$t('common.close')"
+            v-close-popup
+          />
+        </q-card-section>
+        <q-list dense>
+          <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
+          <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
+        </q-list>
+        <q-list v-if="authStore.isLoggedIn" separator dense>
+          <q-item-label header class="row items-center justify-between">
+            {{ $t('drawer.myLists') }}
+            <q-btn flat dense round size="sm" icon="mdi-plus" @click="createNewList">
+              <q-tooltip>{{ $t('drawer.createNewList') }}</q-tooltip>
+            </q-btn>
+          </q-item-label>
+          <q-item
+            v-for="list in userLists"
+            :key="list.guid"
+            clickable
+            dense
+            @click="openListFromSheet(list.guid)"
+          >
+            <q-item-section avatar>
+              <q-icon name="mdi-format-list-bulleted" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>{{ list.name }}</q-item-label>
+            </q-item-section>
+          </q-item>
+          <q-item v-if="!listsLoading && userLists.length === 0" disable>
+            <q-item-section class="text-center">
+              <q-item-label class="text-grey-6">{{ $t('drawer.noLists') }}</q-item-label>
+            </q-item-section>
+          </q-item>
+        </q-list>
+      </q-card>
+    </q-dialog>
   </q-layout>
 </template>
 
@@ -234,6 +310,8 @@ import AudioPlayer from 'components/AudioPlayer.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { activeMobileTab } from 'src/composables/mobileNav'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 
 import { useCouchMode } from 'src/composables/useCouchMode'
@@ -250,10 +328,6 @@ const authStore = useAuthStore()
 const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
 const audioPlayerStore = useAudioPlayerStore()
-
-const audioPlayerPadding = computed(() => ({
-  paddingBottom: audioPlayerStore.isVisible ? '68px' : '0px',
-}))
 
 // Search functionality
 const searchQuery = ref('')
@@ -404,6 +478,84 @@ function tvAction(event) {
 }
 onMounted(() => document.addEventListener('streamarr-tv', tvAction))
 onUnmounted(() => document.removeEventListener('streamarr-tv', tvAction))
+
+/**
+ * Phone layout: the bottom bar instead of the drawer.
+ *
+ * Two conditions, and the second one is the important one: the Android app is a phone
+ * layout **in landscape too**. Measured on the Pixel, landscape is 2404px wide — a width
+ * breakpoint alone would bring the drawer back exactly in the orientation people watch
+ * films in. The browser keeps the breakpoint, because a resized window should switch.
+ */
+const isMobile = computed(() => isAndroidApp() || $q.screen.lt.md)
+
+/** Height of the bottom bar. The audio player sits on top of it, not underneath. */
+const mobileNavHeight = 56
+
+const librarySheetOpen = ref(false)
+
+const activeTab = computed(() =>
+  activeMobileTab({
+    path: route.path,
+    searchOpen: searchMode.value,
+    sheetOpen: librarySheetOpen.value,
+  }),
+)
+
+/**
+ * Destinations of the phone bottom bar.
+ *
+ * Search opens the header field instead of routing: the results page has no input of
+ * its own, so a plain `/search` would land on an empty list.
+ */
+const mobileTabs = computed(() => [
+  {
+    key: 'home',
+    label: t('mobileNav.home'),
+    icon: 'mdi-home-outline',
+    iconActive: 'mdi-home',
+    active: activeTab.value === 'home',
+    action: () => router.push('/'),
+  },
+  {
+    key: 'search',
+    label: t('mobileNav.search'),
+    icon: 'mdi-magnify',
+    iconActive: 'mdi-magnify',
+    active: activeTab.value === 'search',
+    action: () => openSearch(),
+  },
+  {
+    key: 'library',
+    label: t('mobileNav.library'),
+    icon: 'mdi-bookshelf',
+    iconActive: 'mdi-bookshelf',
+    active: activeTab.value === 'library',
+    action: () => {
+      librarySheetOpen.value = true
+    },
+  },
+])
+
+function openListFromSheet(listGuid) {
+  librarySheetOpen.value = false
+  navigateToList(listGuid)
+}
+
+// A navigation from inside the sheet leaves it open otherwise, covering the page.
+watch(
+  () => route.fullPath,
+  () => {
+    librarySheetOpen.value = false
+  },
+)
+
+// The player floats above the bottom bar, so the page needs room for both.
+const audioPlayerPadding = computed(() => ({
+  paddingBottom: audioPlayerStore.isVisible
+    ? `${68 + (isMobile.value ? mobileNavHeight : 0)}px`
+    : '0px',
+}))
 
 // Search functions
 function openSearch() {
@@ -705,6 +857,56 @@ onUnmounted(() => {
       }
     }
   }
+}
+
+.mobile-nav {
+  // Below the audio player (2000) and below modals, above page content.
+  z-index: 1500;
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
+  // Respect the gesture bar at the bottom of a modern Android phone.
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mobile-nav__bar {
+  display: flex;
+  align-items: stretch;
+  height: 56px;
+}
+
+.mobile-nav__item {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.62);
+  font-size: 11px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: color 0.15s ease;
+
+  &--active {
+    color: var(--q-primary);
+  }
+
+  &:active {
+    background: rgba(255, 255, 255, 0.06);
+  }
+}
+
+.mobile-nav__label {
+  line-height: 1.1;
+}
+
+.mobile-sheet {
+  width: 100%;
+  max-height: 70vh;
+  overflow-y: auto;
+  border-radius: 16px 16px 0 0;
 }
 
 .search-suggestions-menu {

@@ -10,6 +10,18 @@ export async function updateMyDevice(guid, payload) {
   return response.data
 }
 
+/**
+ * Registers what this device can actually play with the server.
+ *
+ * Separate from `updateMyDevice` because the backend keeps capabilities in their own field
+ * (`device_info.capabilities`) and validates them against a schema — sending them as part of
+ * the general device patch would be silently dropped.
+ */
+export async function updateMyDeviceCapabilities(guid, capabilities) {
+  const response = await api.put(`/api/devices/me/${guid}/capabilities`, capabilities)
+  return response.data
+}
+
 export async function removeMyDevice(guid) {
   const response = await api.delete(`/api/devices/me/${guid}`)
   return response.data

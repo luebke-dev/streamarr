@@ -1,0 +1,51 @@
+// Applied by android-resources/prepare.sh after Capacitor sync.
+//   STREAMARR_KEYSTORE                 path to the .jks
+//   STREAMARR_KEYSTORE_PASSWORD        store password
+//   STREAMARR_KEY_ALIAS                key alias
+//   STREAMARR_KEY_PASSWORD             key password (defaults to the store password)
+//   STREAMARR_VERSION_NAME             versionName, from frontend/package.json
+//   STREAMARR_VERSION_CODE             versionCode, monotonic integer
+//
+// The locals are deliberately *not* named `storePassword`/`keyPassword`/`keyAlias`: inside
+// `signingConfigs { release { … } }` those names are DSL methods, and a local with the same
+// name makes Groovy call the String as if it were the setter — measured as
+// "No signature of method: java.lang.String.call()".
+
+def keystorePath = System.getenv("STREAMARR_KEYSTORE")
+def storePass = System.getenv("STREAMARR_KEYSTORE_PASSWORD")
+def aliasValue = System.getenv("STREAMARR_KEY_ALIAS")
+def keyPass = System.getenv("STREAMARR_KEY_PASSWORD") ?: storePass
+
+android {
+    defaultConfig {
+        def pkg = new groovy.json.JsonSlurper().parse(rootProject.file("../package.json"))
+        def name = System.getenv("STREAMARR_VERSION_NAME") ?: pkg.version
+        def (year, month, day) = name.tokenize(".").collect { it.toInteger() }
+        versionName name
+        versionCode (System.getenv("STREAMARR_VERSION_CODE")?.toInteger() ?: (year * 10000 + month * 100 + day))
+    }
+
+    signingConfigs {
+        if (keystorePath && storePass && aliasValue) {
+            release {
+                storeFile file(keystorePath)
+                storePassword storePass
+                keyAlias aliasValue
+                keyPassword keyPass
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            // Only wired when the variables above exist. A release build without them stays
+            // unsigned on purpose: an APK signed with a made-up key that looks official is
+            // worse than an obviously unsigned one.
+            if (keystorePath && storePass && aliasValue) {
+                signingConfig signingConfigs.release
+            }
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+}

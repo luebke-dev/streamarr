@@ -1,0 +1,329 @@
+package media.streamarr.player
+
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import com.getcapacitor.Plugin
+import com.getcapacitor.PluginCall
+import com.getcapacitor.PluginMethod
+import com.getcapacitor.annotation.CapacitorPlugin
+
+/**
+ * The bridge between the web interface and the Android decoder.
+ *
+ * Every method is the mirror of one the desktop shell exposes, and the naming is chosen so
+ * `src/services/nativePlayerCapacitor.js` is a translation and not a second design:
+ *
+ *     load(stream) → play_media / open        stop()          → player_stop
+ *     setPaused    → player_set_paused        seek()          → player_seek
+ *     setTrack     → player_set_property      tracks()        → player_tracks
+ *     capabilities → capabilities             state()         → (desktop has no equivalent)
+ *
+ * # Why everything runs on the UI thread
+ *
+ * ExoPlayer requires its thread to have a `Looper`, and the surface has to be added to the
+ * view hierarchy there. The bridge dispatches calls on its own thread, so each method hops
+ * over explicitly — a decoder built on the bridge thread would throw on the first frame.
+ *
+ * # What is missing on purpose
+ *
+ * Nothing structural: playback lives in `PlaybackService` (foreground, `MediaSession`), so
+ * background audio, the notification and the lock-screen controls work. PiP is entered from
+ * the activity, which the service keeps alive.
+ * Offline copies live in [DownloadStore] and are keyed by media guid; the server's offline list
+ * (`/devices/{guid}/offline-items`) records the result, never the file itself.
+ */
+@CapacitorPlugin(name = "StreamarrPlayer")
+class StreamarrPlayerPlugin : Plugin() {
+
+    private var engine: PlayerEngine? = null
+    private var gameWindow: GameWindow? = null
+
+    @PluginMethod
+    fun setGameMode(call: PluginCall) {
+        val target = activity ?: return call.reject("Keine aktive Oberfläche")
+        val enabled = call.getBoolean("enabled") ?: return call.reject("enabled fehlt")
+        target.runOnUiThread {
+            if (enabled) {
+                val current = gameWindow ?: GameWindow(target).also { gameWindow = it }
+                current.enter()
+            } else {
+                gameWindow?.exit()
+                gameWindow = null
+            }
+            call.resolve()
+        }
+    }
+
+
+    /** App-storage downloads. Lazy: a plugin that never downloads never touches the disk. */
+    private val downloads by lazy { DownloadStore(context) }
+
+    /**
+     * What this device decodes, from MediaCodec — not from the WebView's codec list.
+     *
+     * Does not need the UI thread: it touches no player and no view.
+     */
+    @PluginMethod
+    fun capabilities(call: PluginCall) {
+        call.resolve(CapabilityProbe.snapshot(context))
+    }
+
+    /** Plays a stream the web layer resolved. Resolves with the `player:started` payload. */
+    @PluginMethod
+    fun load(call: PluginCall) {
+        val request = PlaybackRequest.from(call.data)
+        if (request == null) {
+            // Not repaired and not guessed: without a URL there is nothing to play, and
+            // playing "something" would show the user the wrong item instead of an error.
+            call.reject("Kein Stream übergeben: 'url' fehlt.")
+            return
+        }
+        withPlayer(call) { player ->
+            requestNotificationPermission()
+            call.resolve(player.load(request))
+        }
+    }
+
+    /**
+     * Asks for `POST_NOTIFICATIONS` the first time something plays.
+     *
+     * Android 13 refuses to *show* a notification without it — the foreground service still
+     * runs, so the film keeps playing, but the lock screen stays empty and the user has no way
+     * to pause from outside the app. Asked here rather than at startup because the permission
+     * only means something once there is something to control.
+     */
+    private fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+        val target = activity ?: return
+        val granted = ContextCompat.checkSelfPermission(
+            target,
+            Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            ActivityCompat.requestPermissions(
+                target,
+                arrayOf(Manifest.permission.POST_NOTIFICATIONS),
+                NOTIFICATION_REQUEST,
+            )
+        }
+    }
+
+    private companion object {
+        const val NOTIFICATION_REQUEST = 4321
+    }
+
+    /** The current state, for an interface that reloaded while the video kept playing. */
+    @PluginMethod
+    fun state(call: PluginCall) {
+        withPlayer(call) { player -> call.resolve(player.state()) }
+    }
+
+    @PluginMethod
+    fun stop(call: PluginCall) {
+        withPlayer(call) { player ->
+            // The interface needs the position a stop reached: that is what the shell
+            // reports to the server, and losing it would restart the item at the last
+            // ten-second progress tick.
+            val position = player.state().optDouble("position", 0.0)
+            player.stop()
+            call.resolve(JSObject().apply { put("position", position) })
+        }
+    }
+
+    @PluginMethod
+    fun setPaused(call: PluginCall) {
+        val paused = call.data.optBoolean("paused", false)
+        withPlayer(call) { player ->
+            player.setPaused(paused)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun seek(call: PluginCall) {
+        val seconds = call.data.optDouble("seconds", 0.0)
+        val relative = call.data.optBoolean("relative", false)
+        withPlayer(call) { player ->
+            player.seek(seconds, relative)
+            call.resolve()
+        }
+    }
+
+    /**
+     * Selects an audio or subtitle track.
+     *
+     * `trackId` is nullable by contract: `null` means "let Media3 choose" and is carried as
+     * JSON null, while `"off"` disables subtitles entirely. The two are not the same
+     * request, and collapsing them would turn subtitles back on for a user who just turned
+     * them off.
+     */
+    @PluginMethod
+    fun setTrack(call: PluginCall) {
+        val type = call.data.optString("type", "")
+        val trackId = if (call.data.isNull("trackId")) null else call.data.opt("trackId")
+        withPlayer(call) { player ->
+            if (type != "audio" && type != "subtitle") {
+                call.reject("Unbekannter Spurtyp: '$type' (erwartet: audio, subtitle).")
+                return@withPlayer
+            }
+            player.setTrack(type, trackId)
+            call.resolve()
+        }
+    }
+
+    /** The audio and subtitle tracks Media3 resolved after demuxing. */
+    @PluginMethod
+    fun tracks(call: PluginCall) {
+        withPlayer(call) { player -> call.resolve(player.tracks()) }
+    }
+
+    // --- Offline copies -------------------------------------------------------------------
+
+    /**
+     * Downloads one media item into app storage and reports progress as events.
+     *
+     * Resolves immediately: the interface must not wait for a 40-minute film. The three
+     * `download:*` events are the only truthful progress source, because the server's offline
+     * list is what records the *result* (`/devices/{guid}/offline-items`).
+     */
+    @PluginMethod
+    fun download(call: PluginCall) {
+        val mediaGuid = call.getString("mediaGuid")
+        val url = call.getString("url")
+        if (mediaGuid == null || !mediaGuid.matches(Regex("[a-zA-Z0-9_-]+")) || url.isNullOrBlank()) {
+            call.reject("Download braucht 'mediaGuid' und 'url'.")
+            return
+        }
+        val headers = PlaybackRequest.readHeaders(call.data)
+
+        downloads.download(
+            mediaGuid = mediaGuid,
+            url = url,
+            headers = headers,
+            onProgress = { done, total ->
+                emitToWeb(
+                    "download:progress",
+                    JSObject().apply {
+                        put("mediaGuid", mediaGuid)
+                        put("downloaded", done)
+                        put("total", total)
+                    },
+                )
+            },
+            onDone = { path, bytes ->
+                emitToWeb(
+                    "download:done",
+                    JSObject().apply {
+                        put("mediaGuid", mediaGuid)
+                        put("path", path)
+                        put("bytes", bytes)
+                    },
+                )
+            },
+            onError = { message ->
+                emitToWeb(
+                    "download:error",
+                    JSObject().apply {
+                        put("mediaGuid", mediaGuid)
+                        put("message", message)
+                    },
+                )
+            },
+        )
+        call.resolve(JSObject().apply { put("started", true) })
+    }
+
+    /** What is on this device, so the interface can mark titles as available offline. */
+    @PluginMethod
+    fun downloads(call: PluginCall) {
+        val items = JSArray()
+        downloads.list().forEach { entry ->
+            items.put(JSObject().apply { entry.forEach { (key, value) -> put(key, value) } })
+        }
+        call.resolve(JSObject().apply { put("items", items) })
+    }
+
+    @PluginMethod
+    fun deleteDownload(call: PluginCall) {
+        val mediaGuid = call.getString("mediaGuid")
+        if (mediaGuid.isNullOrBlank()) {
+            call.reject("Löschen braucht 'mediaGuid'.")
+            return
+        }
+        call.resolve(JSObject().apply { put("deleted", downloads.delete(mediaGuid)) })
+    }
+
+    /** The local path for a downloaded item, or `null`. Used to play without a network. */
+    @PluginMethod
+    fun localFile(call: PluginCall) {
+        val mediaGuid = call.getString("mediaGuid")
+        if (mediaGuid.isNullOrBlank()) {
+            call.reject("Abfrage braucht 'mediaGuid'.")
+            return
+        }
+        call.resolve(JSObject().apply { put("path", downloads.localPath(mediaGuid)) })
+    }
+
+    /**
+     * Event emission from a worker thread has to hop to the UI thread first.
+     *
+     * Takes a ready payload rather than a builder: the download callbacks run on the download
+     * executor, and building the object on the way is the caller's business — a lambda without
+     * a receiver is a lambda whose `this` is the plugin, not a `JSObject`.
+     */
+    private fun emitToWeb(name: String, payload: JSObject) {
+        activity?.runOnUiThread { notifyListeners(name, payload) }
+    }
+
+    override fun handleOnDestroy() {
+        // Released here and not only in `stop()`: an app that is killed from the recents
+        // list never calls `stop()`, and a decoder that outlives its activity keeps the
+        // audio hardware open.
+        val previous = engine
+        activity?.runOnUiThread {
+            gameWindow?.exit()
+            gameWindow = null
+            previous?.release()
+        }
+        engine = null
+        super.handleOnDestroy()
+    }
+
+    /**
+     * Runs `block` on the UI thread with the engine, or rejects the call when there is no
+     * activity to draw into.
+     */
+    private fun withPlayer(call: PluginCall, block: (PlayerEngine) -> Unit) {
+        val target = activity
+        if (target == null) {
+            call.reject("Keine Activity: der Player braucht eine Oberfläche zum Zeichnen.")
+            return
+        }
+        target.runOnUiThread {
+            try {
+                block(engineFor(target))
+            } catch (error: Exception) {
+                // The bridge would otherwise swallow the exception and the promise would
+                // never settle — an interface stuck on a spinner with no explanation.
+                call.reject(error.message ?: "Player-Fehler", error)
+            }
+        }
+    }
+
+    private fun engineFor(target: Activity): PlayerEngine {
+        engine?.let { return it }
+        val created = PlayerEngine(
+            context = target.applicationContext,
+            surface = PlayerSurface(target),
+            emit = { name, payload -> notifyListeners(name, payload) },
+        )
+        engine = created
+        return created
+    }
+}

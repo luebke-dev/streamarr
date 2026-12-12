@@ -1,0 +1,413 @@
+package media.streamarr.player
+
+import android.content.Context
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
+import androidx.media3.common.util.Util
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import com.getcapacitor.JSArray
+import com.getcapacitor.JSObject
+import org.json.JSONObject
+
+/**
+ * The decoder: Media3/ExoPlayer plus the surface it draws into.
+ *
+ * Kept separate from the bridge class so the state machine is testable without a Capacitor
+ * runtime, and so the phase-2 change — moving playback into a `MediaSessionService` —
+ * touches this file and one wiring point rather than every `@PluginMethod`.
+ *
+ * # What it deliberately does not emit
+ *
+ * `player:started` is not an event here. `load()` resolves with exactly that payload, and
+ * the interface applies it directly; emitting it as well would make the reducer run twice
+ * for one fact. Every other `player:*` name is emitted, because they arrive later.
+ *
+ * # Position reporting
+ *
+ * A 500 ms ticker while playing, rather than `onPositionDiscontinuity`: the interface needs
+ * a position for the progress bar and for resume reporting, and both tolerate half a
+ * second of staleness. Per-frame callbacks would wake the bridge 30–60 times a second for
+ * a number only the UI reads.
+ */
+class PlayerEngine(
+    private val context: Context,
+    private val surface: PlayerSurface,
+    private val emit: (name: String, payload: JSObject) -> Unit,
+) {
+    private var player: ExoPlayer? = null
+    private var loaded = false
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            emitState()
+            handler.postDelayed(this, TICK_MS)
+        }
+    }
+
+    /**
+     * Starts a playback and returns the `player:started` payload.
+     *
+     * Replaces whatever was playing: two `load()` calls in a row are a user changing their
+     * mind, and keeping the old player alive would leave a second audio stream running
+     * that nobody can see or stop.
+     */
+    fun load(request: PlaybackRequest): JSObject {
+        // The player is no longer released here. It belongs to the foreground service now, and
+        // rebuilding it on every `load()` would drop the notification, the audio focus and the
+        // wake lock for a title change. Replacing the media source is the smaller move — and
+        // it still guarantees one stream only, because there is exactly one player.
+        loaded = false
+        handler.removeCallbacks(ticker)
+
+        // The data source is built explicitly so the request headers reach *every* fetch: the
+        // HLS playlist, its segments and the key file. Without them the playlist parses and
+        // the first segment answers 401 — measured on the device.
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent(Util.getUserAgent(context, "Streamarr"))
+            .setDefaultRequestProperties(request.headers)
+            // A transcode session redirects to its segment host; without this the redirect
+            // target request loses the headers.
+            .setAllowCrossProtocolRedirects(true)
+
+        val created = playerOrCreate()
+
+        // `PlayerView.player` wires the video surface *and* the controller. Assigning the
+        // player to the view rather than the other way round is what Media3 expects; a
+        // second `setVideoSurfaceView` on top of it would fight the view's own handling.
+        surface.attach().player = created
+        val mediaItem = MediaItem.Builder()
+            .setUri(request.url)
+            .setMimeType(request.mimeType)
+            // The title is not decoration: without `MediaMetadata` the foreground service has
+            // nothing to announce. Measured — with an empty metadata the notification was never
+            // posted, `startForeground` was therefore never called, and Android killed the app
+            // with `ForegroundServiceDidNotStartInTimeException` five seconds into playback.
+            .setMediaMetadata(
+                MediaMetadata.Builder()
+                    .setTitle(request.title ?: "Streamarr")
+                    .build(),
+            )
+            // `mediaId` lives on the item, not on the metadata (verified by the compiler).
+            .setMediaId(request.itemGuid ?: request.url)
+            // An external subtitle rides along as a side-loaded configuration; without this the
+            // only selectable subtitles are the ones inside the container.
+            .setSubtitleConfigurations(
+                request.subtitleDataUrl?.let { dataUrl ->
+                    listOf(
+                        MediaItem.SubtitleConfiguration.Builder(Uri.parse(dataUrl))
+                            .setMimeType(MimeTypes.APPLICATION_SUBRIP)
+                            .setLanguage(request.subtitleLanguage)
+                            // Selected, so the viewer sees the subtitle they asked for without a
+                            // second trip through the track menu.
+                            .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
+                            .build(),
+                    )
+                } ?: emptyList(),
+            )
+            .build()
+
+        // Per load, not per player: the header set changes with every title. Building the
+        // source here is what keeps the play token out of any long-lived object.
+        //
+        // Wrapped in `DefaultDataSource.Factory` so the scheme decides: http(s) keeps the
+        // headers above, while file:// and content:// go to the local readers. Without the
+        // wrapper every URI is fetched over HTTP — which would make a downloaded film
+        // unreachable for exactly the reason it was downloaded.
+        val source = DefaultMediaSourceFactory(
+            DefaultDataSource.Factory(context, httpDataSourceFactory),
+        ).createMediaSource(mediaItem)
+        val startMs = if (request.startPosition > 0.0) {
+            (request.startPosition * 1000.0).toLong()
+        } else {
+            0L
+        }
+
+        created.setMediaSource(source, startMs)
+        created.prepare()
+        created.play()
+        player = created
+        // Foreground service: the notification, the lock-screen controls and the reason the
+        // decoder keeps running once the display is off. Started after `prepare()` so the
+        // session has a media item to announce.
+        PlaybackService.start(context)
+
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+        return request.summary()
+    }
+
+    /** The current state, for a WebView that reloaded mid-playback. */
+    fun state(): JSObject = statePayload()
+
+    fun setPaused(paused: Boolean) {
+        val current = player ?: return
+        if (paused) current.pause() else current.play()
+        emitState()
+    }
+
+    fun seek(seconds: Double, relative: Boolean) {
+        val current = player ?: return
+        val target = if (relative) {
+            current.currentPosition + (seconds * 1000.0).toLong()
+        } else {
+            (seconds * 1000.0).toLong()
+        }
+        current.seekTo(target.coerceAtLeast(0L))
+        emitState()
+    }
+
+    /**
+     * Selects a track, or hands the choice back to Media3.
+     *
+     * `trackId` is the id this engine produced in `tracks()` — the interface echoes it back
+     * unchanged, so any scheme works as long as both sides agree. `null` means "automatic",
+     * `"off"` means "no subtitles"; the two are distinct because a user who turned
+     * subtitles off must not get Media3's own pick back at the next scene.
+     */
+    fun setTrack(type: String, trackId: Any?) {
+        val current = player ?: return
+        val trackType = when (type) {
+            "audio" -> C.TRACK_TYPE_AUDIO
+            "subtitle" -> C.TRACK_TYPE_TEXT
+            else -> return
+        }
+
+        val builder = current.trackSelectionParameters.buildUpon()
+
+        if (trackId == OFF) {
+            builder.setTrackTypeDisabled(trackType, true)
+            current.trackSelectionParameters = builder.build()
+            emitState()
+            return
+        }
+
+        builder.setTrackTypeDisabled(trackType, false)
+        builder.clearOverridesOfType(trackType)
+
+        val index = (trackId as? Number)?.toInt()
+        if (index != null) {
+            val entry = enumerateTracks(current, trackType).getOrNull(index) ?: return
+            builder.addOverride(TrackSelectionOverride(entry.first.mediaTrackGroup, entry.second))
+        }
+
+        current.trackSelectionParameters = builder.build()
+        emitState()
+    }
+
+    /** The audio and subtitle tracks Media3 resolved after demuxing. */
+    fun tracks(): JSObject {
+        val current = player ?: return JSObject().apply {
+            put("audio", JSArray())
+            put("subtitles", JSArray())
+            put("selectedAudio", JSONObject.NULL)
+            put("selectedSubtitle", JSONObject.NULL)
+        }
+
+        return JSObject().apply {
+            put("audio", entries(current, C.TRACK_TYPE_AUDIO))
+            put("subtitles", entries(current, C.TRACK_TYPE_TEXT))
+            // Explicit JSON null instead of a Kotlin null: the bridge serialises the payload
+            // with org.json, where `put(key, null)` removes the key and the interface would
+            // read `undefined` instead of "nothing selected".
+            put("selectedAudio", selectedId(current, C.TRACK_TYPE_AUDIO) ?: JSONObject.NULL)
+            put("selectedSubtitle", selectedId(current, C.TRACK_TYPE_TEXT) ?: JSONObject.NULL)
+        }
+    }
+
+    /** Stops playback, releases the decoder and gives the interface its surface back. */
+    fun stop() {
+        val current = player
+        val finalPosition = positionSeconds()
+        releasePlayer(notify = false)
+        surface.detach()
+        if (current != null) {
+            emit("player:stopped", JSObject().apply { put("position", finalPosition) })
+        }
+    }
+
+    /** Releases everything. Called on `handleOnDestroy`, so no decoder outlives the app. */
+    fun release() {
+        releasePlayer(notify = false)
+        surface.detach()
+    }
+
+    /**
+     * Listens once per player, not once per `load()`.
+     *
+     * The player now outlives a playback, so attaching in `load()` would stack a listener per
+     * title and emit every event once per watched film — a leak that shows up as duplicated
+     * `player:state` events, not as a crash.
+     */
+    private fun attachListeners(player: ExoPlayer) {
+        player.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_READY -> {
+                        if (!loaded) {
+                            loaded = true
+                            emit("player:loaded", JSObject())
+                        }
+                        emitState()
+                    }
+                    Player.STATE_ENDED -> {
+                        emit("player:ended", JSObject().apply { put("position", positionSeconds()) })
+                        emitState()
+                    }
+                    else -> emitState()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) = emitState()
+
+            override fun onPlayerError(error: PlaybackException) {
+                // Media3 reports the failure after `load()` already returned, so the
+                // interface learns about it as an event — never as a rejected call it would
+                // have to attribute to the wrong step.
+                //
+                // The surface is released here as well. It sits **above** the WebView, so a
+                // player that fails and keeps it leaves the user on a black screen with no
+                // interface and no way back — the exact shape of "streaming doesn't work".
+                emit("player:error", JSObject().apply {
+                    put("message", error.message ?: error.errorCodeName)
+                    put("code", error.errorCode)
+                })
+                releasePlayer(notify = false)
+                surface.detach()
+            }
+
+            override fun onTracksChanged(tracks: Tracks) = emitState()
+        })
+    }
+
+    private fun releasePlayer(notify: Boolean) {
+        handler.removeCallbacks(ticker)
+        val current = player
+        player = null
+        loaded = false
+        if (current != null) {
+            if (PlaybackHolder.session != null) {
+                // The service owns the lifecycle: its `onDestroy` releases player and session,
+                // which is also what removes the notification.
+                PlaybackService.stop(context)
+            } else {
+                current.release()
+            }
+            PlaybackHolder.player = null
+            if (notify) emit("player:stopped", JSObject())
+        }
+    }
+
+    /**
+     * The one player of this process.
+     *
+     * Created on first use and handed to [PlaybackHolder], so the foreground service can
+     * announce it and the surface can attach to it. The wake mode is what keeps decoding
+     * alive with the display off — without it the CPU dozes within seconds and the film
+     * stalls while the notification claims it is playing.
+     */
+    private fun playerOrCreate(): ExoPlayer =
+        PlaybackHolder.player ?: ExoPlayer.Builder(context)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                    .build(),
+                // Audio focus is not optional on a phone: a navigation prompt or a call has
+                // to win, and a player that ignores it talks over the phone call.
+                true,
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .build()
+            .also { PlaybackHolder.player = it; attachListeners(it) }
+
+    private fun emitState() = emit("player:state", statePayload())
+
+    private fun statePayload(): JSObject {
+        val current = player
+        return JSObject().apply {
+            put("position", positionSeconds())
+            put("duration", durationSeconds())
+            // "Paused" is answered from the player's own state: a buffering player is not
+            // playing, but calling it paused would make the interface show a pause button
+            // the user did not press.
+            put("paused", current != null && !current.isPlaying && current.playbackState != Player.STATE_BUFFERING)
+            put("ended", current?.playbackState == Player.STATE_ENDED)
+            put("loaded", loaded)
+        }
+    }
+
+    private fun positionSeconds(): Double {
+        val current = player ?: return 0.0
+        val ms = current.currentPosition
+        return if (ms <= 0) 0.0 else ms / 1000.0
+    }
+
+    private fun durationSeconds(): Double {
+        val current = player ?: return 0.0
+        val ms = current.duration
+        // `C.TIME_UNSET` for a live stream or a container without a duration; reporting a
+        // negative duration would make the progress bar render backwards.
+        return if (ms == C.TIME_UNSET || ms <= 0) 0.0 else ms / 1000.0
+    }
+
+    /** Track ids are positions in this list, so both sides enumerate identically. */
+    private fun enumerateTracks(current: ExoPlayer, trackType: Int): List<Pair<Tracks.Group, Int>> {
+        val entries = mutableListOf<Pair<Tracks.Group, Int>>()
+        for (group in current.currentTracks.groups) {
+            if (group.type != trackType) continue
+            for (index in 0 until group.length) {
+                entries.add(group to index)
+            }
+        }
+        return entries
+    }
+
+    private fun entries(current: ExoPlayer, trackType: Int): JSArray {
+        val array = JSArray()
+        enumerateTracks(current, trackType).forEachIndexed { id, entry ->
+            val (group, index) = entry
+            val format = group.getTrackFormat(index)
+            array.put(JSObject().apply {
+                put("id", id)
+                put("label", format.label ?: format.language ?: "Track ${id + 1}")
+                put("language", format.language)
+                put("codec", format.sampleMimeType)
+                // `external` marks a sidecar subtitle file, which the interface labels
+                // differently from one inside the container.
+                put("external", format.sampleMimeType == null)
+                put("selected", group.isTrackSelected(index))
+            })
+        }
+        return array
+    }
+
+    private fun selectedId(current: ExoPlayer, trackType: Int): Int? {
+        enumerateTracks(current, trackType).forEachIndexed { id, entry ->
+            if (entry.first.isTrackSelected(entry.second)) return id
+        }
+        return null
+    }
+
+    private companion object {
+        /** How often the position is reported while playing. */
+        const val TICK_MS = 500L
+
+        /** Sentinel the interface uses for "subtitles off" (see `nativePlayerCapacitor.js`). */
+        const val OFF = "off"
+    }
+}
