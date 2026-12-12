@@ -9,8 +9,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 
-/** Temporary window settings owned by one Lightrays session. */
-internal class GameWindow(private val activity: Activity) {
+/** Temporary immersive settings shared by video and game playback. */
+internal class PlaybackWindow(private val activity: Activity) {
     private val window = activity.window
     private val controller = WindowCompat.getInsetsController(window, window.decorView)
     private val previousBehavior = controller.systemBarsBehavior

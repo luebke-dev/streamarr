@@ -60,7 +60,7 @@ class StreamarrPlayerPlugin : Plugin() {
         super.handleOnPause()
     }
 
-    private var gameWindow: GameWindow? = null
+    private var gameWindow: PlaybackWindow? = null
     private var gamePeer: GamePeer? = null
 
     @PluginMethod
@@ -107,7 +107,7 @@ class StreamarrPlayerPlugin : Plugin() {
         val enabled = call.getBoolean("enabled") ?: return call.reject("enabled fehlt")
         target.runOnUiThread {
             if (enabled) {
-                val current = gameWindow ?: GameWindow(target).also { gameWindow = it }
+                val current = gameWindow ?: PlaybackWindow(target).also { gameWindow = it }
                 current.enter()
                 if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
             } else {
@@ -203,6 +203,14 @@ class StreamarrPlayerPlugin : Plugin() {
         val paused = call.data.optBoolean("paused", false)
         withPlayer(call) { player ->
             player.setPaused(paused)
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
+    fun skipAction(call: PluginCall) {
+        withPlayer(call) { player ->
+            player.skipAction(call.data.optString("label", ""), call.data.optDouble("seconds", 0.0))
             call.resolve()
         }
     }

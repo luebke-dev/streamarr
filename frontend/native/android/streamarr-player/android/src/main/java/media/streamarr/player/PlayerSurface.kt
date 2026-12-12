@@ -1,6 +1,15 @@
 package media.streamarr.player
 
 import android.app.Activity
+import android.media.AudioManager
+import android.provider.Settings
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.widget.Button
+import android.widget.TextView
+import kotlin.math.abs
+import kotlin.math.roundToInt
 import android.graphics.Color
 import android.view.SurfaceView
 import android.view.ViewGroup
@@ -39,7 +48,17 @@ import androidx.media3.ui.PlayerView
 // `TrackSelectionDialogBuilder` (used through TrackMenu) is Media3's unstable API.
 @androidx.annotation.OptIn(UnstableApi::class)
 class PlayerSurface(private val activity: Activity) {
-    private var playerView: PlayerView? = null
+    private var playerView: GesturePlayerView? = null
+    private var immersive: PlaybackWindow? = null
+    private var brightness = -1f
+    private var skip: Button? = null
+    fun skipAction(label: String, onClick: () -> Unit) {
+        skip?.apply {
+            text = label
+            visibility = if (label.isBlank()) View.GONE else View.VISIBLE
+            setOnClickListener { onClick() }
+        }
+    }
 
     /**
      * Adds the view to the activity's content view and returns it, so the caller can attach
@@ -51,6 +70,8 @@ class PlayerSurface(private val activity: Activity) {
     fun attach(): PlayerView {
         playerView?.let { return it }
 
+        brightness = activity.window.attributes.screenBrightness
+        immersive = PlaybackWindow(activity).also { it.enter() }
         val created = GesturePlayerView(activity).apply {
             // The controller: shown on tap, hidden again after a few seconds so it does not
             // sit over the picture. `useController` is the whole point of PlayerView here.
@@ -73,6 +94,15 @@ class PlayerSurface(private val activity: Activity) {
         (created.videoSurfaceView as? SurfaceView)?.setZOrderMediaOverlay(true)
         created.onLongPress = {
             created.player?.let { TrackMenu.show(activity, it) }
+        }
+        val density = activity.resources.displayMetrics.density
+        skip = Button(activity).apply {
+            visibility = View.GONE
+            isAllCaps = false
+            created.addView(this, FrameLayout.LayoutParams(-2, -2, Gravity.END or Gravity.BOTTOM).apply {
+                marginEnd = (24 * density).toInt()
+                bottomMargin = (90 * density).toInt()
+            })
         }
         applySystemBarInsets(created)
         playerView = created
@@ -103,6 +133,10 @@ class PlayerSurface(private val activity: Activity) {
     fun detach() {
         val view = playerView ?: return
         playerView = null
+        skip = null
+        immersive?.exit()
+        immersive = null
+        activity.window.attributes = activity.window.attributes.apply { screenBrightness = brightness }
         // Drop the player first: a detached view that still holds one keeps the decoder
         // alive and the audio playing with nothing on screen.
         view.player = null
@@ -119,12 +153,62 @@ class PlayerSurface(private val activity: Activity) {
  * `dispatchTouchEvent` sees every event before any child can consume it, and still passes the
  * event on, so the controller behaves exactly as before.
  */
-private class GesturePlayerView(context: android.content.Context) : PlayerView(context) {
+@androidx.annotation.OptIn(UnstableApi::class)
+private class GesturePlayerView(private val host: Activity) : PlayerView(host) {
+    private val audio = host.getSystemService(AudioManager::class.java)
+    private val feedback = TextView(host).apply {
+        setTextColor(Color.WHITE)
+        setBackgroundColor(0xBB101722.toInt())
+        textSize = 20f
+        setPadding(32, 18, 32, 18)
+        visibility = View.GONE
+    }
+    private val hideFeedback = Runnable { feedback.visibility = View.GONE }
+    private var sliding = false
+    private var initial = 0f
+
+    init {
+        addView(feedback, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
+    }
+
+    private fun slide(start: MotionEvent, event: MotionEvent): Boolean {
+        val dy = start.y - event.y
+        if (!sliding) {
+            if (start.y > height * .72f || start.y < height * .08f ||
+                start.x in width * .35f..width * .65f ||
+                abs(dy) < maxOf(abs(start.x - event.x), 18 * resources.displayMetrics.density)) return false
+            sliding = true
+            initial = if (start.x < width / 2) {
+                host.window.attributes.screenBrightness.takeIf { it >= 0 } ?:
+                    (Settings.System.getInt(host.contentResolver, Settings.System.SCREEN_BRIGHTNESS, 128) / 255f)
+            } else {
+                audio.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() /
+                    audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1)
+            }
+        }
+        val light = start.x < width / 2
+        val level = (initial + dy / (height * .65f)).coerceIn(if (light) .03f else 0f, 1f)
+        if (light) {
+            host.window.attributes = host.window.attributes.apply { screenBrightness = level }
+        } else if (!audio.isVolumeFixed) {
+            val max = audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+            audio.setStreamVolume(AudioManager.STREAM_MUSIC, (max * level).roundToInt(), 0)
+        }
+        feedback.text = (if (light) "☀ " else "♫ ") + (level * 100).roundToInt() + "%"
+        feedback.visibility = View.VISIBLE
+        feedback.removeCallbacks(hideFeedback)
+        feedback.postDelayed(hideFeedback, 800)
+        return true
+    }
+
     var onLongPress: (() -> Unit)? = null
 
     private val detector = android.view.GestureDetector(
         context,
         object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onScroll(start: MotionEvent?, event: MotionEvent, dx: Float, dy: Float): Boolean =
+                start != null && slide(start, event)
+
             override fun onDoubleTap(event: android.view.MotionEvent): Boolean {
                 val current = player ?: return false
                 if (!current.isCurrentMediaItemSeekable || event.y > height * .75f) return false
@@ -146,7 +230,18 @@ private class GesturePlayerView(context: android.content.Context) : PlayerView(c
     )
 
     override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) sliding = false
+        val wasSliding = sliding
         detector.onTouchEvent(event)
+        if (sliding) {
+            if (!wasSliding) {
+                val cancel = MotionEvent.obtain(event)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+                cancel.recycle()
+            }
+            return true
+        }
         return super.dispatchTouchEvent(event)
     }
 }

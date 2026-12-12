@@ -290,7 +290,10 @@ const { activeIntroMarker, showSkipIntro, showSkipOutro, showSkipCredits, skipTo
     transcodeStartPosition,
     streamPosition,
     videoDuration,
-    onSkip: (seconds) => videoPlayerStore.seek(seconds),
+    onSkip: (seconds) => {
+      if (nativeSurfaceRequested.value) return seekNativeMarker(seconds)
+      videoPlayerStore.seek(seconds)
+    },
   })
 const playerWrapperRef = ref(null)
 
@@ -833,6 +836,7 @@ const handleStartPlaybackError = (err) => {
 // The native player. `onProgress` is the existing reporter, so both playback paths
 // report progress through one implementation.
 const nativePlayer = useNativePlayback({
+  onSeek: (seconds) => restartSurfaceStream(seconds),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
@@ -847,11 +851,87 @@ const nativePlayer = useNativePlayback({
  * fullscreen, Space to pause) is exactly right. Android needs its own sentence: there is no
  * separate window, and there is no keyboard.
  */
+let nativeOptions = null
+let nativeGeneration = 0
+let fallbackTried = false
+let switchingSurface = false
+
+function invalidateSurface() {
+  nativeGeneration++
+  nativeOptions = null
+  fallbackTried = switchingSurface = false
+}
+
+async function restartSurfaceStream(seconds, fallback = false) {
+  if (!nativeOptions || switchingSurface) return
+  const generation = nativeGeneration
+  const item = uuid.value
+  const options = { ...nativeOptions, start_position: seconds }
+  if (fallback) {
+    fallbackTried = true
+    Object.assign(options, {
+      video_codec: 'h264', audio_codec: 'aac',
+      supported_video_codecs: 'h264', supported_audio_codecs: 'aac',
+      supported_containers: 'mp4',
+    })
+  }
+  switchingSurface = true
+  try {
+    requestedStartPosition.value = seconds
+    if (currentMediaSourceId.value) options.media_source_id = currentMediaSourceId.value
+    if (sessionId.value && playToken.value) {
+      await stopStreaming(sessionId.value, playToken.value, false).catch(() => {})
+    }
+    if (generation !== nativeGeneration) return
+    const response = await startUnifiedPlayback(item, options)
+    if (generation !== nativeGeneration) {
+      if (response.session_id) await stopStreaming(response.session_id, response.token, false)
+      return
+    }
+    if (!response.session_id && !response.direct_file_url) throw new Error(t('playPage.failedToStartPlayback'))
+    nativeOptions = options
+    await setupStreamablePlayback(response)
+  } catch (error) {
+    if (generation !== nativeGeneration) return
+    await nativePlayer.stop()
+    handleStartPlaybackError(error)
+  } finally {
+    if (generation === nativeGeneration) switchingSurface = false
+  }
+}
+
 watch(() => nativePlayer.state.value.error, (error) => {
   if (!error || !nativeSurfaceRequested.value) return
-  errorMessage.value = error
+  const { errorCode, httpStatus, position } = nativePlayer.state.value
+  if (nativeOptions && !switchingSurface && !fallbackTried && errorCode >= 4001 && errorCode <= 4005) {
+    return restartSurfaceStream(position || requestedStartPosition.value, true)
+  }
+  errorMessage.value = httpStatus ? t('playPage.sourceHttpError', { code: httpStatus }) : error
   loading.value = false
   status.value = 'error'
+})
+
+function seekNativeMarker(seconds) {
+  if (seconds >= videoDuration.value && videoDuration.value > 0) return onVideoEnded()
+  return nativePlayer.seek(seconds)
+}
+
+watch(() => nativePlayer.state.value, (state) => {
+  if (!nativeSurfaceRequested.value || !state.loaded || switchingSurface || state.itemGuid !== uuid.value) return
+  streamPosition.value = Math.max(0, state.position - transcodeStartPosition.value)
+})
+watch(() => nativePlayer.state.value.ended, (ended) => {
+  if (ended && nativeSurfaceRequested.value && !switchingSurface) onVideoEnded()
+})
+
+watch(() => {
+  if (!nativeSurfaceRequested.value || !nativePlayer.state.value.loaded) return null
+  if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
+  if (showSkipCredits.value) return [t('player.skipCredits'), videoDuration.value]
+  if (showSkipOutro.value) return [t('player.skipOutro'), markers.value.outro_end]
+  return ['', 0]
+}, (action) => {
+  if (action) getNativePlayer()?.skipAction?.(...action).catch(e => logger.debug('Skip button unavailable', e))
 })
 
 const nativePlaybackHint = computed(() =>
@@ -1035,6 +1115,10 @@ const startPlayback = async () => {
       return
     }
 
+    if (nativeSurfaceRequested.value) {
+      nativeOptions = options
+      fallbackTried = false
+    }
     const playResponse = await startUnifiedPlayback(uuid.value, options)
 
     // Book files: open in BookReader directly
@@ -1087,6 +1171,10 @@ const startPlayback = async () => {
 const restartNativePlayback = async () => {
   // The stored position is ignored on purpose: the user asked to start over, and
   // passing `0` is how the shell is told so.
+  if (nativeSurfaceRequested.value) {
+    if (nativeOptions) return restartSurfaceStream(0)
+    return nativePlayer.seek(0)
+  }
   await nativePlayer.start(uuid.value, 0)
 }
 
@@ -1297,6 +1385,7 @@ const resetState = () => {
   videoJsPlayer.value = null
   playerState.value = null
   videoElement.value = null
+  invalidateSurface()
   isStartingPlayback.value = false // Reset playback guard
   resetEpisodeNavigation()
   resetPlaylistNavigation()
@@ -1401,7 +1490,9 @@ const {
 // Expose the 3-tier seek as a store action; remote-control, watch-party sync
 // and skip-markers call videoPlayerStore.seek() instead of a forward-reference
 // closure over handleSeek.
-videoPlayerStore.registerSeekHandler(handleSeek)
+videoPlayerStore.registerSeekHandler((seconds) =>
+  nativeSurfaceRequested.value ? nativePlayer.seek(seconds) : handleSeek(seconds),
+)
 
 onUnmounted(() => {
   playbackTimers.clearAll()
@@ -1449,6 +1540,7 @@ onUnmounted(() => {
   }
 
   // Final progress update - check if player and its element still exist
+  invalidateSurface()
   // videoJsPlayer may be disposed before onUnmounted is called
   if (videoJsPlayer.value && videoJsPlayer.value.el_ && duration.value > 0) {
     try {

@@ -63,6 +63,7 @@ export const PLAYER_EVENTS = [
   'player:ended',
   'player:stopped',
   'player:error',
+  'player:seek',
 ]
 
 /** @type {null | (() => object)} */
