@@ -14,35 +14,7 @@ async fn claim(pool: &Pool, household: Uuid) -> Result<Option<i32>> {
         .isolation_level(tokio_postgres::IsolationLevel::ReadCommitted)
         .start()
         .await?;
-    let phase: String = tx
-        .query_one("SELECT phase FROM pilot WHERE id=1 FOR UPDATE", &[])
-        .await?
-        .get(0);
-    // Recheck after acquiring the lock, including retries after the pilot fills.
-    let slot = if let Some(row) = tx
-        .query_opt("SELECT slot FROM grants WHERE household=$1", &[&household])
-        .await?
-    {
-        Some(row.get(0))
-    } else if phase == "open" {
-        let n: i32 = tx
-            .query_one(
-                "UPDATE pilot SET issued=issued+1,
-            phase=CASE WHEN issued+1=capacity THEN 'full' ELSE phase END
-            WHERE id=1 AND issued<capacity RETURNING issued",
-                &[],
-            )
-            .await?
-            .get(0);
-        tx.execute(
-            "INSERT INTO grants(household,slot) VALUES ($1,$2)",
-            &[&household, &n],
-        )
-        .await?;
-        Some(n)
-    } else {
-        None
-    };
+    let slot = streamarr_cloud::claim(&tx, household).await?;
     tx.commit().await?;
     Ok(slot)
 }
@@ -69,11 +41,7 @@ async fn check(config: Config) -> Result<()> {
         })
         .collect::<std::result::Result<Vec<_>, _>>()?;
     let db = pools[0].get().await?;
-    db.batch_execute("CREATE TABLE pilot(id int PRIMARY KEY CHECK(id=1), capacity int NOT NULL,
-        issued int NOT NULL CHECK(issued BETWEEN 0 AND capacity), phase text NOT NULL);
-        INSERT INTO pilot VALUES(1,100,0,'open');
-        CREATE TABLE grants(household uuid PRIMARY KEY CHECK(household <> '00000000-0000-0000-0000-000000000000'),
-        slot int UNIQUE NOT NULL CHECK(slot BETWEEN 1 AND 100));").await?;
+    db.batch_execute(include_str!("../../schema.sql")).await?;
     drop(db);
     let first = Uuid::new_v4();
     let retries = race(&pools, std::iter::repeat_n(first, 20)).await?;

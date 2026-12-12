@@ -1,0 +1,4 @@
+apiVersion: v2
+name: streamarr-cloud
+version: 0.1.0
+description: Streamarr Cloud account linking, relay credentials and usage API

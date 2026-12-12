@@ -425,6 +425,27 @@ export default {
     pageLayouts: 'Seiten-Layouts',
   },
 
+  cloud: {
+    refresh: 'Aktualisieren',
+    relay: 'Cloud-Relay für Spiele erlauben',
+    priority: 'Ein eigener TURN-Server hat Vorrang. Direkte Verbindungen sind weiterhin möglich.',
+    usage: 'Relay-Verbrauch pro Monat (UTC)',
+    measurement:
+      'Ausgehende Daten des Cloud-Relays nach Erfassungsmonat. Ein Strich bedeutet, dass keine Messwerte vorliegen.',
+    stale: 'Die Messung ist derzeit nicht bestätigt. Werte können unvollständig sein.',
+    intro:
+      'Verbinde diesen Server mit deinem Cloud-Konto. Die Nutzung des Cloud-Relays aktivierst du separat.',
+    start: 'Server verbinden',
+    match: 'Vergleiche beim Anmelden diesen Fingerabdruck',
+    confirm: 'Mit {email} verbinden',
+    login: 'Bei Streamarr Cloud anmelden',
+    unlink: 'Verbindung trennen',
+    unlinkHint:
+      'Der Server erhält keine neuen Cloud-Zugangsdaten. Bereits ausgegebene TURN-Daten gelten bis zum Ablauf weiter.',
+    offline: 'Cloud nicht erreichbar oder Anfrage abgelehnt. Bitte aktualisieren.',
+    linked: 'Das Konto ist bereits mit einem Server verbunden.',
+    full: 'Alle kostenlosen Pilotplätze sind vergeben.',
+  },
   adminRuntimes: {
     inactivity: 'Android bei Inaktivität benachrichtigen',
     inactivityHint: 'Eine Meldung pro Spielpause für den jeweiligen Nutzer. Eingaben auf allen verbundenen Geräten zählen. Das Spiel läuft weiter.',

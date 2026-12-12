@@ -10,6 +10,7 @@ from streamarr.api.v1.branding import router as branding_router
 from streamarr.api.v1.cast import router as cast_router
 from streamarr.api.v1.chapters import router as chapters_router
 from streamarr.api.v1.client_logs import router as client_logs_router
+from streamarr.api.v1.cloud import router as cloud_router
 from streamarr.api.v1.computing import router as computing_router
 from streamarr.api.v1.devices import router as devices_router
 from streamarr.api.v1.downloaders import router as downloaders_router
@@ -33,9 +34,9 @@ from streamarr.api.v1.lists import (
 from streamarr.api.v1.lists import (
     router as lists_router,
 )
-from streamarr.api.v1.mass_operations import router as mass_operations_router
 from streamarr.api.v1.localization import router as localization_router
 from streamarr.api.v1.lyrics import router as lyrics_router
+from streamarr.api.v1.mass_operations import router as mass_operations_router
 from streamarr.api.v1.media import router as media_router
 from streamarr.api.v1.media_markers import router as media_markers_router
 from streamarr.api.v1.metadata import router as metadata_router
@@ -69,6 +70,7 @@ router = APIRouter()
 
 # Authentication routes (no prefix, directly under /api/v1)
 router.include_router(auth_router)
+router.include_router(cloud_router, prefix="/cloud", tags=["cloud"])
 
 # Installation routes (no prefix, directly under /api/v1)
 router.include_router(install_router, prefix="/install", tags=["installation"])

@@ -27,6 +27,8 @@ pub struct AppState {
 }
 
 pub struct Session {
+    /// Temporary URI for future peers only. Never written to the session listing.
+    pub cloud_relay: Mutex<Option<(Instant, String)>>,
     pub stream: StreamSession,
     pub title: String,
     pub media_id: Option<String>,

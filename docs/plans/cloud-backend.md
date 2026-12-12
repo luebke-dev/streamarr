@@ -1,6 +1,6 @@
 # Streamarr Cloud Backend
 
-Entwurf zum [Cloud-Angebot](streamarr-cloud.md). Hochverfügbarkeit ist eine Voraussetzung für den öffentlichen Pilotbetrieb. Kubernetes ist unser bevorzugter Betriebsweg für die Cloud. Für die eigene Streamarr-Installation bleibt Docker Compose der Standard. Die einzige hier bereits getestete Komponente ist die [Platzvergabe](#lokaler-test).
+Entwurf zum [Cloud-Angebot](streamarr-cloud.md). Hochverfügbarkeit ist eine Voraussetzung für den öffentlichen Pilotbetrieb. Kubernetes ist unser bevorzugter Betriebsweg für die Cloud. Für die eigene Streamarr-Installation bleibt Docker Compose der Standard. [Implementierung und Betriebsanleitung](../../cloud/README.md) beschreiben den aktuellen Stand. Die HA-Ziele bleiben Abnahmekriterien.
 
 ## Welche Ausfälle müssen wir verkraften?
 
@@ -30,9 +30,9 @@ Ein Rust-Workspace mit gemeinsamen Protokolltypen und drei getrennt skalierbaren
 ### Verwaltung und Kopplung
 
 1. Cloud-Anmeldung über einen redundanten OIDC-Anbieter. Identität über Aussteller und Subject, Mitgliedschaften über Haushalt. Die [lokale Anmeldung](../../backend/src/streamarr/auth/) und lokale Gruppenrechte bleiben maßgeblich für Medien und Spiele.
-2. POST /v1/households mit Idempotenzschlüssel. Im Pilot gilt ein Platz je Haushalt. Für den Pilot nur einen Haushalt pro verifiziertem Eigentümer erlauben. Eindeutigkeit in der Datenbank durchsetzen. Gerätewechsel, erneute Kopplung und Löschung setzen den historischen Zähler nicht zurück.
-3. Der lokale Administrator startet POST /v1/pairings mit einem lokal erzeugten öffentlichen Schlüssel. Der angemeldete Eigentümer bestätigt den kurzlebigen Einmalcode und den Schlüsselfingerabdruck. Der lokale Server signiert eine Challenge. Erst nach beiden Bestätigungen die Installation atomar binden. Fehlversuche begrenzen, Code nur gehasht speichern, Schlüsselwechsel und Widerruf protokollieren.
-4. POST /v1/installations/{id}/leases prüft Schlüsselbesitz und Haushalt. Signierte, an Installation und Zweck gebundene Freigaben lokal am Edge prüfen. Als Startwert fünf Minuten Laufzeit, nach zwei Minuten mit Zufallsversatz erneuern. Widerruf aktiv verteilen. Bei abgelaufener Freigabe den Cloud-Zugang schließen. Die eigene URL bleibt erreichbar.
+2. Bei der ersten Aktivierung wird ein Haushalt pro OIDC-Identität angelegt. Kopplung und Pilotplatz werden gemeinsam bestätigt. Die historische Vergabe bleibt beim Trennen bestehen.
+3. Der lokale Administrator startet die Anmeldung im Browser. Die Cloud prüft OIDC mit PKCE, State und Nonce. Der Nutzer vergleicht den Fingerabdruck des lokal erzeugten Ed25519-Schlüssels und bestätigt danach die verifizierte E-Mail-Adresse in Streamarr.
+4. POST /v1/turn prüft die Kopplung und signierte Anfrage und erzeugt befristete Zugangsdaten. POST /v1/usage liefert sechs Monatswerte. Für den geplanten Fernzugriff zusätzlich gesonderte, am Edge überprüfbare Tunnelberechtigungen mit Widerruf vorsehen.
 5. POST /v1/backups vergibt eine kurze Upload-Freigabe für genau ein Objekt mit Größenlimit. [Einstellungen](../../backend/src/streamarr/api/v1/backups.py) ohne Geheimnisse exportieren, lokal authentifiziert verschlüsseln, direkt in redundant gespeicherten Objektspeicher übertragen. Wiederherstellungsschlüssel beim Nutzer. Prüfsumme, Formatversion und Vorschau vor dem Einspielen prüfen.
 
 Dauerhafte Tabellen für Identitäten, Haushalte, Installationsschlüssel, Pilotvergaben, Berechtigungen, Sicherungen und aggregierte Nutzung. Änderung und zugehöriges Ereignis gemeinsam in einer Transaktion speichern. Empfänger deduplizieren anhand der Ereignis-ID. Spätere Zahlungsereignisse zusätzlich über Anbieter und Ereignis-ID absichern. Die lokalen Serverabos bleiben getrennt. Bei Platz 100 schließt die Vergabe. Keine Zahlung ohne ausdrückliche Buchung, keine Cloud-Pflicht für KI oder MCP.
@@ -83,12 +83,12 @@ Mindestens zwei öffentliche Relay-Knoten in unterschiedlichen Ausfallbereichen.
 
 ## Lokaler Test
 
-Der [Rust-Versuch](spikes/cloud-pilot/src/main.rs) verwendet drei Pools mit je vier Verbindungen zu einer einzelnen PostgreSQL-Instanz. Nur die seltene Pilotvergabe serialisiert auf einer gesperrten Zeile. Nach dem Sperren prüft die Transaktion die Haushalts-ID erneut. Zähler und Platz werden gemeinsam bestätigt oder zurückgerollt.
+Der [Parallelitätstest](../../cloud/src/bin/pilot-check.rs) verwendet drei Pools mit je vier Verbindungen zu einer einzelnen PostgreSQL-Instanz. Nur die seltene Pilotvergabe serialisiert auf einer gesperrten Zeile. Nach dem Sperren prüft die Transaktion die Haushalts-ID erneut. Zähler und Platz werden gemeinsam bestätigt oder zurückgerollt.
 
 Für eine isolierte PostgreSQL-17-Testdatenbank auf 127.0.0.1 die Variable PILOT_TEST_DATABASE_URL setzen. Der Test legt ein zufällig benanntes Schema an und entfernt es anschließend.
 
 ```sh
-cargo run --locked --manifest-path docs/plans/spikes/cloud-pilot/Cargo.toml
+cargo run --locked --manifest-path cloud/Cargo.toml --bin pilot-check
 ```
 
 Geprüft werden 20 parallele Anfragen desselben Haushalts, ein erzwungener Schreibfehler, die lückenlose Vergabe bis Platz 99, 50 Bewerber für Platz 100 und Wiederholungen nach Schließung. Der Test misst weder Cluster-Failover noch maximalen Durchsatz.

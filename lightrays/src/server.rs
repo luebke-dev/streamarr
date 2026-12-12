@@ -113,6 +113,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     // ── API router (management + WebSocket on same port) ──────────────
     let api_app = Router::new()
         .route("/api/launch", post(handle_launch))
+        .route("/api/relay/:session_id", post(handle_relay))
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/stats/:session_id", get(handle_container_stats))
@@ -367,6 +368,77 @@ async fn session_timeout_reaper(state: Arc<AppState>, timeout_secs: u64) {
 // ─────────────────────────────────────────────────────────────────────────────
 // HTTP handlers
 // ─────────────────────────────────────────────────────────────────────────────
+
+#[derive(Deserialize)]
+struct Relay {
+    urls: String,
+    username: String,
+    credential: String,
+    expires_at: u64,
+}
+
+async fn handle_relay(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(relay): Json<Option<Relay>>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let owner = auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    )
+    .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    if state.config.jwt_secret.is_empty() || !owner.has_scope(&format!("lightrays:relay:{id}")) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let session = state
+        .sessions
+        .lock()
+        .await
+        .get(&id)
+        .cloned()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if session.owner_sub != owner.subject {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut ice = build_ice_servers(&state.config);
+    if state.config.turn_ice_url().is_none() {
+        if let Some(relay) = relay {
+            let endpoint = relay
+                .urls
+                .strip_prefix("turn:")
+                .ok_or(StatusCode::BAD_REQUEST)?;
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_secs();
+            let ttl = relay.expires_at.saturating_sub(now);
+            if !(1..=3660).contains(&ttl)
+                || !endpoint.split_once(':').is_some_and(|(host, port)| {
+                    !host.is_empty()
+                        && host
+                            .bytes()
+                            .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+                        && port.parse::<u16>().is_ok_and(|p| p > 0)
+                })
+                || relay.username.is_empty()
+                || relay.credential.is_empty()
+            {
+                return Err(StatusCode::BAD_REQUEST);
+            }
+            let uri = ServerConfig::relay_uri(endpoint, &relay.username, &relay.credential);
+            *session.cloud_relay.lock().await =
+                Some((Instant::now() + Duration::from_secs(ttl), uri));
+            ice.push(serde_json::json!({"urls":relay.urls,"username":relay.username,"credential":relay.credential}));
+        } else {
+            // A reconnect starts with the local configuration. Never reuse
+            // an earlier Cloud lease after opt-out or disconnect.
+            *session.cloud_relay.lock().await = None;
+        }
+    }
+    Ok(Json(serde_json::json!({"ice_servers":ice})))
+}
 
 async fn handle_launch(
     State(state): State<Arc<AppState>>,
@@ -703,6 +775,7 @@ async fn handle_launch(
     let (errors, compositor_error) = tokio::sync::watch::channel(false);
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
+        cloud_relay: Mutex::new(None),
         stream,
         title: launch.title.clone(),
         media_id: headers
@@ -1092,7 +1165,13 @@ async fn handle_websocket(
     let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
     let bitrate = session.bitrate_kbps;
     let stun_server = state.config.stun_server.clone();
-    let turn_server = state.config.turn_gstreamer_url();
+    let turn_server = if state.config.turn_ice_url().is_some() {
+        state.config.turn_gstreamer_url()
+    } else {
+        session.cloud_relay.lock().await.as_ref()
+            .filter(|(until, _)| *until > Instant::now())
+            .map(|(_, uri)| uri.clone()).unwrap_or_default()
+    };
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
         stream.set_video_preference(preference);

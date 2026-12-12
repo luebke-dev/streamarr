@@ -423,6 +423,26 @@ export default {
     pageLayouts: 'Page Layouts',
   },
 
+  cloud: {
+    refresh: 'Refresh',
+    relay: 'Allow cloud relay for games',
+    priority: 'Your own TURN server takes precedence. Direct connections remain available.',
+    usage: 'Monthly relay usage (UTC)',
+    measurement:
+      'Outbound cloud relay data by collection month. A dash means no measurements are available.',
+    stale: 'Collection is unconfirmed. Totals may be incomplete.',
+    intro: 'Connect this server to your cloud account. You can enable the cloud relay separately.',
+    start: 'Connect server',
+    match: 'Compare this fingerprint when signing in',
+    confirm: 'Connect to {email}',
+    login: 'Sign in to Streamarr Cloud',
+    unlink: 'Disconnect',
+    unlinkHint:
+      'This server will stop receiving new credentials. Existing TURN credentials remain valid until expiry.',
+    offline: 'Cloud unavailable or request rejected. Refresh to retry.',
+    linked: 'This account already has a linked server.',
+    full: 'All free pilot slots have been claimed.',
+  },
   adminRuntimes: {
     inactivity: 'Notify on Android after inactivity',
     inactivityHint: 'Each player receives one alert per idle period. Input from any connected device counts. The game keeps running.',
