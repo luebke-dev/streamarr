@@ -61,6 +61,14 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 ![Games library featuring The Battle for Wesnoth above the Ready to play row](docs/docs/assets/screenshots/games.jpg)
 
+### Playing on Android
+
+These two screenshots come from the same **Red Dead Redemption** session streamed through Lightrays to a Google Pixel. Tap the three dots to show or hide the touch controls.
+
+![Red Dead Redemption streamed to a Pixel with Streamarr’s virtual sticks, triggers and buttons visible](docs/docs/assets/screenshots/rdr-android-touch.jpg)
+
+![The same Android session at the ranch with the virtual controller hidden](docs/docs/assets/screenshots/rdr-android.jpg)
+
 ### Mobile web
 
 Browse your library, check a movie’s details or start a game from a phone. The native Android game streaming client is experimental.
@@ -71,7 +79,7 @@ Browse your library, check a movie’s details or start a game from a phone. The
   <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with a featured game and a row of posters" />
 </p>
 
-These screenshots show the Streamarr web client with sample data. [Artwork credits](docs/docs/assets/screenshots/credits.md)
+The web screenshots use a sample library. The Android screenshots show live gameplay. [Artwork credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 
