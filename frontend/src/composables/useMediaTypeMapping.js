@@ -62,11 +62,9 @@ export function useMediaTypeMapping() {
 
   function getPosterUrl(result) {
     if (result?.poster_path) {
-      if (result.poster_path.startsWith('http')) return result.poster_path
       return getTmdbImageUrl(result.poster_path, 'w500')
     }
     if (result?.backdrop_path) {
-      if (result.backdrop_path.startsWith('http')) return result.backdrop_path
       return getTmdbImageUrl(result.backdrop_path, 'w500')
     }
     return null

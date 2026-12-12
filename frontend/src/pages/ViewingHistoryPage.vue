@@ -23,7 +23,7 @@
         <q-td>
           <div class="row no-wrap items-center q-gutter-sm">
             <q-avatar square size="48px">
-              <img
+              <ArtworkImage
                 :src="getPosterUrl(row)"
                 :alt="getTitle(row)"
                 style="object-fit: cover; width: 100%; height: 100%"
@@ -155,6 +155,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

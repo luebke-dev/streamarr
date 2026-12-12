@@ -8,6 +8,35 @@
 import { api } from 'boot/axios'
 import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
 
+export const metadataPolicy = { ttlMs: 5 * 60_000, staleTtlMs: 24 * 60 * 60_000 }
+
+// Full detail responses can carry file locations and release URLs. Keep only
+// the fields needed to draw the preview before the fresh response arrives.
+const previewFields = [
+  'guid',
+  'title',
+  'original_title',
+  'description',
+  'tagline',
+  'media_type',
+  'cast',
+  'poster_path',
+  'backdrop_path',
+  'release_date',
+  'updated_at',
+  'last_metadata_updated_at',
+]
+
+function mediaPreview(item) {
+  return Object.fromEntries(previewFields.map((field) => [field, item[field]]))
+}
+
+export function invalidateMediaCache(guid) {
+  invalidateApiCache(`/api/media/${guid}`)
+  invalidateApiCache((key) => /\/(children|hierarchy|tracks|similar)$/.test(key.split('|')[3]))
+  invalidateApiCache('/api/page-layouts/')
+}
+
 /**
  * List media items with filtering and pagination
  * @param {Object} params - Query parameters
@@ -49,7 +78,14 @@ export async function getMediaItem(itemGuid, options = {}) {
   const response = await cachedApiGet(
     `/api/media/${itemGuid}`,
     { params },
-    { ttlMs: 60_000, staleTtlMs: 10 * 60_000 },
+    params.load_files || params.load_releases
+      ? {
+          ...metadataPolicy,
+          preview: mediaPreview,
+          previewGuid: itemGuid,
+          onPreview: options.onPreview,
+        }
+      : metadataPolicy,
   )
   return response.data
 }
@@ -61,6 +97,7 @@ export async function getMediaItem(itemGuid, options = {}) {
  */
 export async function createMediaItem(itemData) {
   const response = await api.post('/api/media', itemData)
+  invalidateMediaCache(response.data.guid)
   return response.data
 }
 
@@ -72,8 +109,7 @@ export async function createMediaItem(itemData) {
  */
 export async function updateMediaItem(itemGuid, updateData) {
   const response = await api.patch(`/api/media/${itemGuid}`, updateData)
-  invalidateApiCache(`/api/media/${itemGuid}`)
-  invalidateApiCache('/api/page-layouts/')
+  invalidateMediaCache(itemGuid)
   return response.data
 }
 
@@ -84,8 +120,7 @@ export async function updateMediaItem(itemGuid, updateData) {
  */
 export async function deleteMediaItem(itemGuid) {
   const response = await api.delete(`/api/media/${itemGuid}`)
-  invalidateApiCache(`/api/media/${itemGuid}`)
-  invalidateApiCache('/api/page-layouts/')
+  invalidateMediaCache(itemGuid)
   return response.data
 }
 
@@ -119,11 +154,7 @@ export async function searchMediaItems(query, options = {}) {
  */
 export async function getMediaItemChildren(itemGuid, orderBySequence = true) {
   const params = { order_by_sequence: orderBySequence }
-  const response = await cachedApiGet(
-    `/api/media/${itemGuid}/children`,
-    { params },
-    { ttlMs: 60_000, staleTtlMs: 10 * 60_000 },
-  )
+  const response = await cachedApiGet(`/api/media/${itemGuid}/children`, { params }, metadataPolicy)
   return response.data
 }
 
@@ -133,7 +164,7 @@ export async function getMediaItemChildren(itemGuid, orderBySequence = true) {
  * @returns {Promise} API response with show hierarchy
  */
 export async function getShowHierarchy(showGuid) {
-  const response = await api.get(`/api/media/shows/${showGuid}/hierarchy`)
+  const response = await cachedApiGet(`/api/media/shows/${showGuid}/hierarchy`, {}, metadataPolicy)
   return response.data
 }
 
@@ -143,7 +174,7 @@ export async function getShowHierarchy(showGuid) {
  * @returns {Promise} API response with album and tracks
  */
 export async function getAlbumTracks(albumGuid) {
-  const response = await api.get(`/api/media/albums/${albumGuid}/tracks`)
+  const response = await cachedApiGet(`/api/media/albums/${albumGuid}/tracks`, {}, metadataPolicy)
   return response.data
 }
 
@@ -193,6 +224,7 @@ export async function getMediaItemByExternalId(provider, externalId, mediaType =
 export async function updateMediaAvailability(itemGuid, status) {
   const params = { status }
   const response = await api.patch(`/api/media/${itemGuid}/availability`, null, { params })
+  invalidateMediaCache(itemGuid)
   return response.data
 }
 

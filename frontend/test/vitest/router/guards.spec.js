@@ -4,9 +4,16 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 // calls initialize(); a plain mutable object keeps the test free of pinia.
 const mockAuthStore = vi.hoisted(() => ({
   initialized: true,
+  serverUnavailable: false,
   isLoggedIn: false,
   isAdmin: false,
   initialize: vi.fn(),
+}))
+
+const downloads = vi.hoisted(() => [])
+vi.mock('src/services/offlineLibrary', () => ({
+  offlineItems: () => downloads,
+  offlineItem: (id) => downloads.find((item) => item.guid === id),
 }))
 
 vi.mock('src/stores/auth', () => ({
@@ -23,6 +30,8 @@ vi.mock('src/router/routes', () => {
   const Stub = { template: '<div />' }
   return {
     default: [
+      { path: '/offline', component: Stub },
+      { path: '/offline/play/:id', component: Stub },
       {
         path: '/auth',
         component: Stub,
@@ -63,12 +72,26 @@ function buildRouter() {
 beforeEach(() => {
   vi.clearAllMocks()
   mockAuthStore.initialized = true
+  downloads.length = 0
+  mockAuthStore.serverUnavailable = false
   mockAuthStore.isLoggedIn = false
   mockAuthStore.isAdmin = false
   mockAuthStore.initialize.mockResolvedValue(undefined)
 })
 
 describe('router navigation guard', () => {
+  it('limits a disconnected server session to the download list and granted files', async () => {
+    const router = buildRouter()
+    downloads.push({ guid: 'saved' })
+    mockAuthStore.serverUnavailable = true
+    await router.push('/admin')
+    expect(router.currentRoute.value.path).toBe('/offline')
+    await router.push('/offline/play/saved')
+    expect(router.currentRoute.value.path).toBe('/offline/play/saved')
+    await router.push('/offline/play/not-downloaded')
+    expect(router.currentRoute.value.path).toBe('/offline')
+  })
+
   it('redirects unauthenticated users on requiresAuth routes to /auth/login with redirect query', async () => {
     const router = buildRouter()
 

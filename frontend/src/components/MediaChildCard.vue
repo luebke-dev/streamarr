@@ -1,6 +1,6 @@
 <template>
   <q-card class="season-card cursor-pointer" @click="$emit('view-child', child)">
-    <q-img
+    <ArtworkImage
       :src="getPosterUrl(child) || getPosterUrl(parentItem)"
       :ratio="isAlbum ? 1 : 2 / 3"
       :class="isAlbum ? 'album-poster' : 'season-poster'"
@@ -10,7 +10,7 @@
           <q-icon :name="fallbackIcon" size="48px" color="grey-6" />
         </div>
       </template>
-    </q-img>
+    </ArtworkImage>
     <q-card-section>
       <div class="text-subtitle2 text-white" :class="{ ellipsis: isAlbum }">{{ child.title }}</div>
       <div v-if="isAlbum" class="text-caption text-grey-5">
@@ -24,6 +24,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 

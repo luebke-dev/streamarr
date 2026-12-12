@@ -1,4 +1,5 @@
 import { useI18n } from 'vue-i18n'
+import { overlayServeUrl } from 'src/utils/posters'
 import {
   getTmdbPosterUrl,
   getTmdbBackdropUrl,
@@ -26,12 +27,12 @@ export function useMediaHelpers() {
   const getPosterUrl = (media) => {
     if (media?.poster_url) return getTmdbPosterUrl(media.poster_url)
     if (!media?.poster_path) return null
-    return getTmdbPosterUrl(media.poster_path)
+    return overlayServeUrl(media) || getTmdbPosterUrl(media.poster_path)
   }
 
   const getBackdropUrl = (media) => {
     if (!media?.backdrop_path) return null
-    return getTmdbBackdropUrl(media.backdrop_path)
+    return overlayServeUrl(media, 'BACKDROP') || getTmdbBackdropUrl(media.backdrop_path)
   }
 
   const getStillUrl = (media) => {

@@ -1,7 +1,21 @@
 <template>
   <div class="media-detail-page">
     <!-- Loading Indicator -->
-    <MediaLoadingState v-if="loading" />
+    <div v-if="loading && preview" class="media-detail-content" aria-busy="true">
+      <MediaHeroSection
+        :poster-url="getPosterUrl(preview)"
+        :backdrop-url="getBackdropUrl(preview)"
+        :title="preview.title"
+        :original-title="preview.original_title"
+        :tagline="preview.tagline"
+      >
+        <template #meta-chips>
+          <div class="ellipsis-3-lines">{{ preview.description }}</div>
+        </template>
+      </MediaHeroSection>
+      <MediaCastRow v-if="preview.cast?.length" :cast-members="preview.cast" />
+    </div>
+    <MediaLoadingState v-else-if="loading" />
 
     <!-- Error State -->
     <MediaErrorState
@@ -95,7 +109,7 @@
                 size="sm"
               >
                 <q-avatar v-if="platform.logo_url" size="18px" class="q-mr-xs">
-                  <img :src="platform.logo_url" :alt="platform.name" />
+                  <ArtworkImage :src="platform.logo_url" :alt="platform.name" fit="contain" />
                 </q-avatar>
                 <q-icon v-else name="mdi-gamepad-variant" size="14px" class="q-mr-xs" />
                 {{ platform.name }}
@@ -290,6 +304,7 @@ import { MediaTypes } from 'src/composables/useUnifiedMedia'
 import * as mediaService from 'src/services/mediaService'
 import { logger } from 'src/utils/logger'
 
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import MediaErrorState from 'src/components/MediaErrorState.vue'
 import { getViewingHistory } from 'src/services/userMediaService'
@@ -305,6 +320,7 @@ import MediaExternalLinks from 'src/components/MediaExternalLinks.vue'
 export default {
   name: 'MediaDetailPage',
   components: {
+    ArtworkImage,
     MediaLoadingState,
     MediaErrorState,
     MediaHeroSection,
@@ -362,6 +378,7 @@ export default {
 
     // State
     const loading = ref(true)
+    const preview = ref(null)
     const error = ref(null)
     const mediaItem = ref(null)
     const parentItem = ref(null) // Season item (for episodes)
@@ -667,6 +684,7 @@ export default {
 
       // Claim this invocation's token; any later loadMediaItem() supersedes it.
       const loadId = ++currentLoadId
+      preview.value = null
       const isStale = () => loadId !== currentLoadId
 
       loading.value = true
@@ -706,6 +724,9 @@ export default {
 
         // Load media item with files and releases
         const data = await mediaService.loadMediaItem(guid, {
+          onPreview: (item) => {
+            if (!isStale() && item?.guid === guid) preview.value = item
+          },
           load_files: true,
           load_releases: true,
           load_external_ids: true,
@@ -1092,6 +1113,7 @@ export default {
 
     return {
       loading,
+      preview,
       error,
       mediaItem,
       files,

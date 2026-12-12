@@ -2,7 +2,7 @@
   <q-card flat class="episode-card bg-grey-9 cursor-pointer" @click="$emit('view-child', episode)">
     <div class="row no-wrap">
       <div class="episode-thumbnail">
-        <q-img :src="getPosterUrl(episode)" :ratio="16 / 9" class="full-height">
+        <ArtworkImage :src="getPosterUrl(episode)" :ratio="16 / 9" class="full-height">
           <template #error>
             <div class="absolute-full flex flex-center bg-grey-8">
               <q-icon name="mdi-television" size="48px" color="grey-6" />
@@ -16,7 +16,7 @@
           <div class="absolute-full flex flex-center episode-play-overlay">
             <q-icon name="mdi-play-circle" size="64px" color="white" />
           </div>
-        </q-img>
+        </ArtworkImage>
       </div>
 
       <div class="episode-info col">
@@ -55,6 +55,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 
 defineProps({

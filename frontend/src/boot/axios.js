@@ -177,7 +177,7 @@ export default defineBoot(({ app, router }) => {
           }
         } catch (refreshError) {
           logger.error('Token refresh failed:', refreshError)
-          // Redirect to login if refresh fails
+          if (![401, 403].includes(refreshError.response?.status)) return Promise.reject(refreshError)
           if (authStore) {
             authStore.logout()
           }

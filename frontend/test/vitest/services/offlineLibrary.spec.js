@@ -47,3 +47,16 @@ it('honours expiry, denial and missing permissions', async () => {
     expect(() => rememberDownload('new', {})).toThrow()
   }
 })
+
+it('uses an existing download grant during DNS failure but fails closed on a rejection', async () => {
+  get.mockRejectedValueOnce(new Error('DNS'))
+  expect(await checkDownloads()).toBe(false)
+  await checkDownloads()
+  rememberDownload('id', { media_title: 'Local' })
+  get.mockRejectedValueOnce(new Error('DNS'))
+  expect(await checkDownloads()).toBe(true)
+  expect(offlineItems()).toHaveLength(1)
+  get.mockRejectedValueOnce({ response: { status: 403 } })
+  expect(await checkDownloads()).toBe(false)
+  expect(offlineItems()).toEqual([])
+})

@@ -10,7 +10,7 @@
       <div v-if="hasEpisodeNumber" class="text-caption text-grey-4 q-mb-xs">
         S{{ episode.season_number }}E{{ episode.sequence_number }}
       </div>
-      <img
+      <ArtworkImage
         v-if="episode.poster_path"
         :src="getTmdbImageUrl(episode.poster_path, 'w300')"
         class="episode-tooltip-still"
@@ -22,6 +22,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 

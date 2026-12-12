@@ -14,10 +14,12 @@
  * @returns {string|null} serve URL when applicable, else null.
  */
 export function overlayServeUrl(item, target = 'POSTER') {
-  if (!item || !item.guid) return null
+  if (process.env.STREAMARR_DEMO || !item || !item.guid) return null
   const mt = item.media_type
   if (mt !== 'MOVIES' && mt !== 'SHOWS') return null
-  return `/api/overlays/serve/${item.guid}?target=${encodeURIComponent(target)}`
+  const revision = item.updated_at || item.last_metadata_updated_at
+  const version = revision ? '&v=' + encodeURIComponent(revision) : ''
+  return `/api/overlays/serve/${item.guid}?target=${encodeURIComponent(target)}${version}`
 }
 
 /**

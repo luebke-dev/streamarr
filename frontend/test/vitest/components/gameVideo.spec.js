@@ -1,5 +1,5 @@
 vi.mock('boot/axios', () => ({
-  api: { get: async () => ({ data: { next_episode: { guid: 'second' } } }) },
+  api: { get: async (path) => ({ data: path.startsWith('/api/overlays/') ? new Blob(['poster'], { type: 'image/jpeg' }) : { next_episode: { guid: 'second' } } }) },
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
@@ -425,9 +425,7 @@ it('shows countdown, changes audio tracks, moves the video and remembers the epi
   await view.vm.openPicker()
   await view.get('.q-item').trigger('click')
   await flushPromises()
-  expect(view.get('.now-playing img').attributes('src')).toBe(
-    '/api/overlays/serve/show?target=POSTER',
-  )
+  expect(view.get('.now-playing img').attributes('src')).toMatch(/^blob:/)
   expect(view.vm.snapshot()).toMatchObject({ kind: 'episode', season: 2, episode: 4, position: 95 })
   expect(view.vm.countdown).toBe(5)
   await view.get('.pip-message').trigger('click')

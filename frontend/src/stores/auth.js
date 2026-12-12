@@ -77,11 +77,14 @@ export const useAuthStore = defineStore('auth', () => {
     refreshToken.value = null
   }
 
+  const serverUnavailable = ref(false)
+
   async function fetchAuthStatus() {
     try {
       isLoading.value = true
       const response = await api.get('/api/auth/status')
 
+      serverUnavailable.value = false
       isAuthenticated.value = response.data.authenticated
       user.value = response.data.user
       oidcEnabled.value = response.data.oidc_enabled === true
@@ -92,6 +95,7 @@ export const useAuthStore = defineStore('auth', () => {
 
       return response.data
     } catch (error) {
+      serverUnavailable.value = !error.response || error.response.status >= 500
       logger.error('Failed to fetch auth status:', error)
       // Don't throw error to prevent blocking app initialization
       isAuthenticated.value = false
@@ -234,12 +238,12 @@ export const useAuthStore = defineStore('auth', () => {
       } else {
         logger.error('Failed to refresh token:', error)
       }
-      clearAuthState()
+      if ([401, 403].includes(error.response?.status)) await clearAuthState()
       throw error
     }
   }
 
-  function clearAuthState() {
+  async function clearAuthState() {
     clearTokensFromStorage()
     // The shell keeps its own copy of the credentials in the OS keyring, so clearing
     // only the browser storage would leave the session restorable on the next start —
@@ -251,11 +255,11 @@ export const useAuthStore = defineStore('auth', () => {
     user.value = null
     isAuthenticated.value = false
     // Purge cached personal API responses (watch history, library listings,
-    // profile data) from both the in-memory Map and localStorage so a logged-
+    // profile data) from both the in-memory Map and IndexedDB so a logged-
     // out user's data doesn't linger on shared/kiosk devices. Predicate `true`
     // matches every cache entry.
     try {
-      invalidateApiCache(() => true)
+      await invalidateApiCache()
     } catch (error) {
       logger.warn('Failed to clear API cache on logout:', error)
     }
@@ -283,7 +287,7 @@ export const useAuthStore = defineStore('auth', () => {
 
         // Falls OIDC Logout URL zurückgegeben wird
         if (response.data.logout_url) {
-          clearAuthState()
+          await clearAuthState()
           // Validate redirect URL — only allow same-origin or relative paths
           const logoutUrl = response.data.logout_url
           if (logoutUrl.startsWith('/') || logoutUrl.startsWith(window.location.origin)) {
@@ -297,7 +301,7 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     // Lokaler Logout
-    clearAuthState()
+    await clearAuthState()
   }
 
   async function initialize() {
@@ -342,18 +346,17 @@ export const useAuthStore = defineStore('auth', () => {
       await fetchAuthStatus()
 
       // Falls Token vorhanden aber nicht authentifiziert, versuche Refresh
-      if (accessToken.value && !isAuthenticated.value) {
+      if (accessToken.value && !isAuthenticated.value && !serverUnavailable.value) {
         try {
           await refreshAccessToken()
           await fetchAuthStatus()
         } catch (refreshError) {
           logger.error('Token refresh failed during initialization:', refreshError)
-          clearTokensFromStorage()
+          serverUnavailable.value = !refreshError.response || refreshError.response.status >= 500
         }
       }
     } catch (error) {
       logger.error('Auth initialization failed:', error)
-      clearTokensFromStorage()
     } finally {
       initialized.value = true
     }
@@ -511,6 +514,7 @@ export const useAuthStore = defineStore('auth', () => {
     oidcEnabled,
     localAuthEnabled,
     initialized,
+    serverUnavailable,
     refreshPromise,
     initPromise,
 

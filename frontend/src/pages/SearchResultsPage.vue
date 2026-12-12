@@ -116,7 +116,7 @@
 
           <template v-else>
             <aside v-if="preview" class="search-preview">
-              <q-img
+              <ArtworkImage
                 v-if="getPosterUrl(preview)"
                 :src="getPosterUrl(preview)"
                 class="preview-art"
@@ -182,6 +182,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

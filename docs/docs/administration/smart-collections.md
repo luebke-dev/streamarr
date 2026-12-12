@@ -55,6 +55,14 @@ Rendering happens entirely in the background — after import and file probing, 
 
 Bundled (disabled) defaults include 4K/1080p/720p resolution badges, an HEVC badge, a "downloadable" marker, and a family-safe badge.
 
+### Artwork and metadata caching
+
+With `STREAMARR_ARTWORK_CACHE_ENABLED=true` (the Compose default), the server shares provider images between preloading, overlay rendering and client requests. The source URL and transform options identify a variant. A poster and a backdrop can therefore have separate cache entries even for the same title.
+
+Android and browsers reuse images through their HTTP cache. Authenticated overlay responses are private and vary by authorization. A queued overlay can replace the fallback after 15 seconds. Other overlay responses may be reused for ten minutes.
+
+The local metadata cache uses IndexedDB and separates servers, accounts and interface languages. While signed in, the client syncs metadata for every accessible server file and its parent titles, subject to available device storage. It checks 16 version hashes on startup, reconnection, foregrounding and every 15 minutes while visible. Only changed ranges are fetched. A separate 32 MiB budget applies to transient API responses, with a 2 MiB limit per response. Series hierarchies, album tracks and person credits are fresh for five minutes and can be displayed during a background refresh for up to 24 hours. Details can show a cached preview while the app checks current files, releases and availability. Signing out clears cached metadata. Android uses the catalogue for descriptions and episode labels and saves small covers for downloads. Only permitted, unexpired files downloaded to that device can play offline. The catalogue itself grants no playback rights.
+
 ## Mass Operations
 
 Navigate to **Admin** -> **Mass Operations** for rule-based bulk metadata edits. A rule pairs a **target filter** (same style as smart-collection filters: media type, year/age ranges, availability, genres, `require_files`) with one **action**:

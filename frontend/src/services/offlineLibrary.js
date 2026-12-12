@@ -1,3 +1,4 @@
+import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
 import { getRefreshToken, getServerUrl } from 'src/utils/authStorage'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
@@ -77,7 +78,8 @@ export async function checkDownloads() {
     const limit = data.offline_download_limit
     allowed = limit === null || (Number.isInteger(limit) && limit > 0)
   } catch (error) {
-    if (!error.response) return false
+    if (!error.response || error.response.status >= 500)
+      return scope === offlineScope() && !!read(scope).allowed
   }
   if (scope !== offlineScope()) return false
   localStorage.setItem(scope, JSON.stringify({ ...read(scope), allowed }))
@@ -100,6 +102,7 @@ export function rememberDownload(guid, item) {
     type: item.media_type === 'MOVIES' ? 'movie' : 'episode',
   }
   localStorage.setItem(scope, JSON.stringify({ ...data, items }))
+  void pinOfflineArtwork().catch(() => {})
   return key
 }
 
@@ -107,7 +110,58 @@ export function forgetDownload(guid) {
   const scope = offlineScope()
   const data = scope && read(scope)
   if (!data?.items) return
+  if (data.items[guid]?.key) void saveOfflineCover(data.items[guid].key, null, () => true)
   if (!navigator.onLine) data.items[guid] = { guid, removed: true }
   else delete data.items[guid]
   localStorage.setItem(scope, JSON.stringify(data))
+}
+
+// A catalogue entry can supply labels, never a file handle or playback permission.
+export async function describeDownload(item) {
+  const owner = offlineScope()
+  const scope = owner && localStorage.getItem(owner + ':catalog')
+  if (!scope) return item
+  const media = await catalogEntry(scope, item.guid)
+  if (!media || media.guid !== item.guid) return item
+  const season = media.parent_guid && (await catalogEntry(scope, media.parent_guid))
+  const show = season?.parent_guid && (await catalogEntry(scope, season.parent_guid))
+  if (offlineScope() !== owner) return item
+  return {
+    ...item,
+    title: media.title || item.title,
+    description: media.description,
+    show_title: show?.title,
+    season_number: season?.sequence_number,
+    episode_number: media.sequence_number,
+    artworkGuid: [show, season, media].find((row) => row?.poster_path)?.guid,
+  }
+}
+
+export async function pinOfflineArtwork(signal) {
+  const owner = offlineScope()
+  if (!owner || !navigator.onLine) return
+  for (const download of offlineItems()) {
+    const current = () =>
+      !signal?.aborted &&
+      offlineScope() === owner &&
+      offlineItem(download.guid)?.key === download.key
+    if (!current()) return
+    if (await offlineCover(download.key)) continue
+    const item = await describeDownload(download)
+    if (!current() || !item.artworkGuid) continue
+    try {
+      const { data } = await api.get(
+        '/api/media/' + encodeURIComponent(item.artworkGuid) + '/images/poster/proxy',
+        {
+          params: { max_width: 240 },
+          responseType: 'blob',
+          signal,
+        },
+      )
+      if (data?.type?.startsWith('image/') && data.size <= 1024 * 1024)
+        await saveOfflineCover(item.key, data, current)
+    } catch {
+      // Artwork is optional. Playback is independent of provider availability.
+    }
+  }
 }

@@ -208,7 +208,7 @@ describe('useUnifiedMedia', () => {
   describe('getShowHierarchy', () => {
     it('calls the show hierarchy endpoint', async () => {
       await getShowHierarchy('show-guid')
-      expect(api.get).toHaveBeenCalledWith('/api/media/shows/show-guid/hierarchy')
+      expect(api.get).toHaveBeenCalledWith('/api/media/shows/show-guid/hierarchy', {})
     })
 
     it('returns response data', async () => {
@@ -222,7 +222,7 @@ describe('useUnifiedMedia', () => {
   describe('getAlbumTracks', () => {
     it('calls the album tracks endpoint', async () => {
       await getAlbumTracks('album-guid')
-      expect(api.get).toHaveBeenCalledWith('/api/media/albums/album-guid/tracks')
+      expect(api.get).toHaveBeenCalledWith('/api/media/albums/album-guid/tracks', {})
     })
   })
 

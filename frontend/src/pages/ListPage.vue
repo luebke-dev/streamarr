@@ -219,7 +219,7 @@
       >
         <template v-slot:body-cell-poster="props">
           <q-td :props="props" style="width: 50px; padding: 4px">
-            <q-img
+            <ArtworkImage
               v-if="getItemPoster(props.row)"
               :src="getItemPoster(props.row)"
               :ratio="2 / 3"
@@ -312,7 +312,7 @@
               <q-item v-for="item in addItemResults" :key="addItemResultKey(item)">
                 <q-item-section avatar>
                   <q-avatar rounded>
-                    <q-img v-if="addItemPoster(item)" :src="addItemPoster(item)" />
+                    <ArtworkImage v-if="addItemPoster(item)" :src="addItemPoster(item)" />
                     <q-icon v-else :name="addItemIcon(item)" />
                   </q-avatar>
                 </q-item-section>
@@ -350,6 +350,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch, onMounted, onUnmounted, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -470,13 +471,9 @@ const existingListItemKeys = computed(() => {
 // movies/shows so 4K/HDR badges show up on list cards.
 function getItemPoster(item) {
   if (!item.item_data) return null
-  const overlay = overlayServeUrl(
-    { guid: item.item_data.guid, media_type: item.item_data.media_type },
-    'POSTER',
-  )
+  const overlay = overlayServeUrl(item.item_data)
   if (overlay) return overlay
   if (!item.item_data.poster_path) return null
-  if (item.item_data.poster_path.startsWith('http')) return item.item_data.poster_path
   return getTmdbImageUrl(item.item_data.poster_path, 'w500')
 }
 

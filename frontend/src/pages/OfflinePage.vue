@@ -15,11 +15,29 @@
         clickable
         :to="{ path: '/offline/play/' + item.guid, query: { type: item.type, offline: '1' } }"
       >
-        <q-item-section avatar
-          ><q-icon color="primary" name="mdi-play-circle" size="32px"
-        /></q-item-section>
+        <q-item-section avatar>
+          <img
+            v-if="item.cover"
+            :src="item.cover"
+            width="56"
+            height="84"
+            class="rounded-borders"
+            alt=""
+          />
+          <q-icon v-else color="primary" name="mdi-play-circle" size="32px" />
+        </q-item-section>
         <q-item-section>
+          <q-item-label
+            v-if="item.show_title && item.season_number != null && item.episode_number != null"
+            caption
+            >{{ item.show_title }} · S{{ item.season_number }}E{{
+              item.episode_number
+            }}</q-item-label
+          >
           <q-item-label>{{ item.title }}</q-item-label>
+          <q-item-label v-if="item.description" caption lines="2">{{
+            item.description
+          }}</q-item-label>
           <q-item-label caption>{{ Math.ceil(item.bytes / 1048576) }} MB</q-item-label>
         </q-item-section>
         <q-item-section side>
@@ -36,7 +54,8 @@
   </q-page>
 </template>
 <script setup>
-import { onMounted, ref } from 'vue'
+import { offlineCover } from 'src/utils/apiCacheStorage'
+import { onMounted, onUnmounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useOfflineStore } from 'src/stores/offline'
@@ -44,6 +63,8 @@ import { listNativeDownloads, removeNativeDownload } from 'src/services/nativeOf
 import {
   checkDownloads,
   offlineItems,
+  describeDownload,
+  offlineScope,
   forgetDownload,
   refreshDownloads,
 } from 'src/services/offlineLibrary'
@@ -53,14 +74,34 @@ const loading = ref(true)
 const store = useOfflineStore()
 const q = useQuasar()
 const { t } = useI18n()
+let disposed = false
+onUnmounted(() => {
+  disposed = true
+  for (const item of items.value) if (item.cover) URL.revokeObjectURL(item.cover)
+})
 onMounted(async () => {
+  const owner = offlineScope()
   try {
     if (!(await checkDownloads())) return
     const files = new Map((await listNativeDownloads()).map((file) => [file.mediaGuid, file.bytes]))
-    await refreshDownloads(store, files)
-    items.value = offlineItems()
-      .filter((item) => files.has(item.key))
-      .map((item) => ({ ...item, bytes: files.get(item.key) }))
+    try {
+      await refreshDownloads(store, files)
+    } catch (error) {
+      if (error.response && error.response.status < 500) throw error
+    }
+    const downloads = offlineItems().filter((item) => files.has(item.key))
+    const rows = await Promise.all(
+      downloads.map(async (item) => ({
+        ...(await describeDownload(item)),
+        bytes: files.get(item.key),
+        blob: await offlineCover(item.key),
+      })),
+    )
+    if (disposed || owner !== offlineScope()) return
+    items.value = rows.map(({ blob, ...item }) => ({
+      ...item,
+      cover: blob && URL.createObjectURL(blob),
+    }))
   } catch {
     q.notify({ type: 'negative', message: t('mediaDetail.downloadFailed') })
   } finally {
@@ -73,6 +114,7 @@ function remove(item) {
     async () => {
       await removeNativeDownload(item.key)
       forgetDownload(item.guid)
+      if (item.cover) URL.revokeObjectURL(item.cover)
       items.value = items.value.filter((entry) => entry.guid !== item.guid)
       if (navigator.onLine)
         await store.updateOfflineItem(item.guid, { status: 'removed' }).catch(() => {})

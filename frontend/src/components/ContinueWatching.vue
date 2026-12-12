@@ -19,7 +19,7 @@
           flat
           @click="navigateToDetail(item)"
         >
-          <q-img
+          <ArtworkImage
             :src="getCardPosterUrl(item)"
             :alt="getTitle(item)"
             :ratio="isMusicItem(item) ? 1 : 16 / 9"
@@ -57,7 +57,7 @@
                 class="q-mt-sm"
               />
             </div>
-          </q-img>
+          </ArtworkImage>
         </q-card>
         <button
           v-if="item.live?.devices === 1"
@@ -76,6 +76,7 @@
 </template>
 
 <script>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, defineComponent, ref, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from 'stores/auth'
@@ -89,6 +90,7 @@ import { logger } from 'src/utils/logger'
 
 export default defineComponent({
   name: 'ContinueWatching',
+  components: { ArtworkImage },
   props: {
     contentType: {
       type: String,

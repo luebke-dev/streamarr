@@ -22,7 +22,7 @@
         >
           <q-card flat class="platform-card bg-grey-9 cursor-pointer">
             <q-card-section class="flex flex-center column q-pa-md" style="min-height: 120px">
-              <q-img
+              <ArtworkImage
                 v-if="platform.logo_url"
                 :src="platform.logo_url"
                 fit="contain"
@@ -48,6 +48,7 @@
 </template>
 
 <script setup>
+import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
