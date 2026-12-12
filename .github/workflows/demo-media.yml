@@ -1,0 +1,32 @@
+name: Prepare demo media
+on:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  media:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: films
+        with:
+          path: frontend/dist/demo/media
+          key: open-movies-${{ hashFiles('frontend/demo/media.sh') }}
+      - name: Encode open films
+        if: steps.films.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg
+          frontend/demo/media.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: demo-media
+          path: frontend/dist/demo/media
+          compression-level: 0
+          retention-days: 2
+          if-no-files-found: error
