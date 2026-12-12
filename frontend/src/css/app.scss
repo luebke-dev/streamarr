@@ -17,6 +17,11 @@ body.cordova {
   }
 }
 
+// Keep the app navigation out of the handheld stream, including its loading screen.
+body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
+  display: none !important;
+}
+
 // ADR 003: the native video picture is a Wayland subsurface *below* the webview, so the page
 // has to let it through. Scoped to playback on purpose — a permanently transparent window
 // would show the desktop through the whole app, which is not a product state.

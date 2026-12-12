@@ -11,6 +11,8 @@
 
     <!-- Stream View -->
     <div v-show="streaming && status !== 'error'" ref="streamContainerRef" class="stream-container">
+      <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
+      <video ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         v-if="
           streaming && status !== 'error' && touchDevice && touchEnabled && !controllerConnected
@@ -106,7 +108,6 @@
           <q-tooltip class="lt-lg">{{ $t('playPage.gameDisconnect') }}</q-tooltip>
         </q-btn>
       </div>
-      <video ref="videoRef" autoplay playsinline muted class="stream-video" />
       <!-- Debug overlay -->
       <div v-if="showDebug" class="debug-overlay">
         <div class="debug-title">{{ $t('playPage.gameDebugTitle') }}</div>

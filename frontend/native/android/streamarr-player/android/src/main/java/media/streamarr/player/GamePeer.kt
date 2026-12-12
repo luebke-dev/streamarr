@@ -68,7 +68,11 @@ internal class GamePeer(
         })
         surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         val frame = FrameLayout(web.context).also { layer = it }
-        frame.addView(surface, FrameLayout.LayoutParams(-1, -1, Gravity.CENTER))
+        // EXACTLY on both axes overrides WebRTC's aspect-fit measurement.
+        // Let the renderer measure within the screen and center the letterboxed frame.
+        val wrap = ViewGroup.LayoutParams.WRAP_CONTENT
+        frame.setBackgroundColor(Color.BLACK)
+        frame.addView(surface, FrameLayout.LayoutParams(wrap, wrap, Gravity.CENTER))
         val parent = web.parent as ViewGroup
         parent.addView(frame, parent.indexOfChild(web), ViewGroup.LayoutParams(-1, -1))
         web.setBackgroundColor(Color.TRANSPARENT)
