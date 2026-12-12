@@ -174,24 +174,32 @@ export function useNativeGameStream({ onEnded } = {}) {
   /** Follows the session state while the stream runs. */
   function startWatching() {
     stopWatching()
-    pollTimer = setInterval(async () => {
+    let polling = false
+    const timer = setInterval(async () => {
+      if (polling || timer !== pollTimer) return
+      polling = true
       try {
         const phase = await invoke('game_state')
+        if (timer !== pollTimer) return
         state.value = { ...state.value, phase }
         // `null` means the shell has no stream any more: it ended on its own.
-        if (phase === null || phase === 'ended' || phase === 'stopped' || phase === 'failed') {
+        if (phase === null || ['ended', 'stopped', 'failed', 'detached'].includes(phase)) {
           stopWatching()
           detachInput()
           // The controllers go back to the couch interface.
           couch.setSuppressed(false)
           state.value = { ...state.value, running: false }
-          void releaseServer()
+          if (phase === 'detached') state.value = { ...state.value, sessionId: null }
+          else void releaseServer()
           onEnded?.(phase)
         }
       } catch (error) {
         logger.warn('Spielzustand nicht abrufbar:', error)
+      } finally {
+        polling = false
       }
     }, 500)
+    pollTimer = timer
   }
 
   function stopWatching() {
@@ -284,7 +292,7 @@ export function useNativeGameStream({ onEnded } = {}) {
     }
   }
 
-  async function stop() {
+  async function stop({ release = true } = {}) {
     stopWatching()
     detachInput()
     couch.setSuppressed(false)
@@ -297,7 +305,8 @@ export function useNativeGameStream({ onEnded } = {}) {
       logger.warn('Spielestream konnte nicht beendet werden:', error)
       return false
     } finally {
-      await releaseServer()
+      if (release) await releaseServer()
+      else state.value = { ...state.value, sessionId: null }
     }
   }
 

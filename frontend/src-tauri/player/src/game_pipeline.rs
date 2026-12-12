@@ -550,7 +550,10 @@ mod gst_impl {
                 // choice would be wrong on every machine but the one it was made on.
                 let mut built = None;
                 for candidate in &plan.decoder_candidates {
-                    if let Ok(element) = gst::ElementFactory::make(candidate).build() {
+                    if let Ok(element) = gst::ElementFactory::make(candidate)
+                        .name("streamarr-game-decoder")
+                        .build()
+                    {
                         log::info!("Dekoder: {candidate}");
                         built = Some(element);
                         break;

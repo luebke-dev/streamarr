@@ -101,9 +101,15 @@ pub fn game_quality(state: State<'_, AppState>, bitrate: u32, fps: u32) -> Resul
     ))
 }
 
+#[tauri::command]
+pub fn game_keep_active(state: State<'_, AppState>) -> Result<(), String> {
+    state.games().send(GameCommand::KeepActive)
+}
+
 /// A command for the game thread.
 #[derive(Debug)]
 pub enum GameCommand {
+    KeepActive,
     ResumeInput,
     Volume(f64),
     Quality(u32, u32),
@@ -152,6 +158,7 @@ impl GameSnapshot {
                 SessionState::Streaming => "streaming",
                 SessionState::Resizing => "resizing",
                 SessionState::Ended { .. } => "ended",
+                SessionState::Detached => "detached",
                 SessionState::Stopped => "stopped",
                 SessionState::Failed { .. } => "failed",
             }
@@ -366,7 +373,7 @@ impl GameLaunchRequest {
             return (
                 "/api/lightrays/reconnect".into(),
                 serde_json::json!({
-                    "session_id": id, "media_id": self.media_guid, "mode": if self.takeover { "takeover" } else { "join" }
+                    "session_id": id, "media_id": self.media_guid,"width":self.width,"height":self.height, "mode": if self.takeover { "takeover" } else { "join" }
                 })
                 .to_string(),
             );
@@ -466,14 +473,14 @@ mod tests {
         assert_eq!(path, "/api/lightrays/reconnect");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({"session_id":"live","mode":"join","media_id":"g1"})
+            serde_json::json!({"session_id":"live","mode":"join","media_id":"g1","width":1280,"height":720})
         );
         game.takeover = true;
         let (path, body) = game.endpoint_and_body();
         assert_eq!(path, "/api/lightrays/reconnect");
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&body).unwrap(),
-            serde_json::json!({"session_id":"live","mode":"takeover","media_id":"g1"})
+            serde_json::json!({"session_id":"live","mode":"takeover","media_id":"g1","width":1280,"height":720})
         );
     }
 
@@ -759,6 +766,94 @@ pub mod live {
         ice: IceConfig,
         options: GameOptions,
     ) {
+        run_with_access(
+            endpoint,
+            commands,
+            state,
+            server_override,
+            ice,
+            options,
+            None,
+        )
+    }
+
+    pub(super) struct ReconnectAccess {
+        pub app: tauri::AppHandle,
+        pub server: String,
+        pub session_id: String,
+        pub joined_media: Option<String>,
+    }
+    fn renewal_body(sid: &str, joined: Option<&str>) -> String {
+        // A takeover is a single explicit user decision. Never evict another
+        // device on an automatic retry.
+        match joined {
+            Some(media) => serde_json::json!({"session_id":sid,"media_id":media,"mode":"join"}),
+            None => serde_json::json!({"session_id":sid}),
+        }
+        .to_string()
+    }
+    #[test]
+    fn retries_do_not_replay_takeover() {
+        let body = |joined| {
+            serde_json::from_str::<serde_json::Value>(&renewal_body("live", joined)).unwrap()
+        };
+        assert_eq!(body(None), serde_json::json!({"session_id":"live"}));
+        assert_eq!(
+            body(Some("g")),
+            serde_json::json!({"session_id":"live","mode":"join","media_id":"g"})
+        );
+    }
+    impl ReconnectAccess {
+        async fn renew(&self) -> Result<String, bool> {
+            use tauri::Manager;
+            let state = self.app.state::<crate::AppState>();
+            if state.device_server().base_url() != self.server {
+                return Err(false);
+            }
+            let token = crate::commands::bridge::current_access_token_for_report(&state)
+                .ok()
+                .flatten()
+                .ok_or(false)?;
+            let client = state.api().map_err(|_| true)?;
+            let response = client
+                .raw_request(&crate::api::RawRequest {
+                    method: "POST".into(),
+                    path: "/api/lightrays/reconnect".into(),
+                    base_url: None,
+                    headers: vec![
+                        ("Content-Type".into(), "application/json".into()),
+                        ("Authorization".into(), format!("Bearer {token}")),
+                    ],
+                    body: Some(renewal_body(&self.session_id, self.joined_media.as_deref())),
+                    timeout_ms: Some(4000),
+                })
+                .await
+                .map_err(|_| true)?;
+            if response.status != 200 {
+                return Err(matches!(response.status, 409 | 429 | 500..=599));
+            }
+            let crate::api::RawBody::Text(body) = response.body else {
+                return Err(false);
+            };
+            #[derive(serde::Deserialize)]
+            struct Ticket {
+                ws_ticket: String,
+            }
+            serde_json::from_str::<Ticket>(&body)
+                .map(|t| t.ws_ticket)
+                .map_err(|_| false)
+        }
+    }
+
+    pub(super) fn run_with_access(
+        endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
+        commands: std::sync::mpsc::Receiver<GameCommand>,
+        state: Arc<Mutex<SessionState>>,
+        server_override: Option<String>,
+        ice: IceConfig,
+        options: GameOptions,
+        access: Option<ReconnectAccess>,
+    ) {
         if let Err(err) = run_inner(
             endpoint,
             commands,
@@ -766,6 +861,7 @@ pub mod live {
             server_override,
             ice,
             options,
+            access,
         ) {
             log::error!("Spielstream abgebrochen: {err}");
             let mut guard = state.lock().unwrap();
@@ -777,6 +873,124 @@ pub mod live {
                     reason: err.to_string(),
                 };
             }
+        }
+    }
+
+    // Every return path, including a failed decoder or a new offer, must
+    // release the client's own relay allocations before stopping ICE.
+    struct ReceiverPeer {
+        metrics: Arc<Mutex<ReceiverMetrics>>,
+        pipeline: gst::Pipeline,
+        webrtc: gst::Element,
+    }
+
+    #[derive(Default)]
+    struct ReceiverMetrics {
+        pending: std::collections::VecDeque<(gst::ClockTime, std::time::Instant)>,
+        total_ms: f64,
+        samples: u32,
+        rtt: Option<f64>,
+        jitter: Option<f64>,
+    }
+
+    impl ReceiverMetrics {
+        fn frame(&mut self, input: bool, pts: gst::ClockTime, now: std::time::Instant) {
+            if input {
+                // Dropped frames never arrive on the output pad. Bound retained timestamps.
+                if self.pending.len() >= 32 {
+                    self.pending.pop_front();
+                }
+                self.pending.push_back((pts, now));
+            } else if let Some(i) = self.pending.iter().position(|(t, _)| *t == pts) {
+                let (_, start) = self.pending.remove(i).unwrap();
+                self.total_ms += now.saturating_duration_since(start).as_secs_f64() * 1000.;
+                self.samples += 1;
+            }
+        }
+        fn take_decode_ms(&mut self) -> f64 {
+            let mean = self.total_ms / self.samples.max(1) as f64;
+            self.samples = 0;
+            self.total_ms = 0.;
+            mean
+        }
+    }
+
+    #[test]
+    fn decoder_tracks_reordered_frames_and_bounds_missing_outputs() {
+        let mut m = ReceiverMetrics::default();
+        let now = std::time::Instant::now();
+        for n in 0..50 {
+            m.frame(true, gst::ClockTime::from_mseconds(n), now);
+        }
+        assert_eq!(m.pending.len(), 32);
+        for n in [49, 48, 1] {
+            m.frame(
+                false,
+                gst::ClockTime::from_mseconds(n),
+                now + std::time::Duration::from_millis(5),
+            );
+        }
+        assert_eq!(m.samples, 2);
+        assert_eq!(m.take_decode_ms(), 5.);
+        assert_eq!(m.take_decode_ms(), 0.);
+    }
+
+    impl ReceiverPeer {
+        fn poll_stats(&self) {
+            let metrics = self.metrics.clone();
+            let promise = gst::Promise::with_change_func(move |reply| {
+                let Ok(Some(report)) = reply else { return };
+                let mut jitter = None;
+                let mut rtt = None;
+                for (_, value) in report.iter() {
+                    let Ok(row) = value.get::<gst::Structure>() else {
+                        continue;
+                    };
+                    let millis = |key: &str| {
+                        row.get::<f64>(key)
+                            .ok()
+                            .filter(|v| v.is_finite() && *v >= 0.)
+                            .map(|v| v * 1000.)
+                    };
+                    match row.get::<gst_webrtc::WebRTCStatsType>("type") {
+                        Ok(gst_webrtc::WebRTCStatsType::CandidatePair) => {
+                            rtt = millis("current-round-trip-time").or(rtt);
+                        }
+                        Ok(gst_webrtc::WebRTCStatsType::InboundRtp)
+                            if row.get::<String>("kind").ok().as_deref() == Some("video") =>
+                        {
+                            jitter = millis("jitter").or(jitter);
+                        }
+                        _ => {}
+                    }
+                }
+                let mut m = metrics.lock().unwrap();
+                m.jitter = jitter;
+                m.rtt = rtt;
+            });
+            self.webrtc
+                .emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+        }
+    }
+
+    impl Drop for ReceiverPeer {
+        fn drop(&mut self) {
+            // The close action is available starting with GStreamer 1.28.
+            if glib::subclass::SignalId::lookup("close", self.webrtc.type_()).is_some() {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let promise = gst::Promise::with_change_func(move |_| {
+                    let _ = tx.send(());
+                });
+                self.webrtc.emit_by_name::<()>("close", &[&promise]);
+                if rx
+                    .recv_timeout(std::time::Duration::from_millis(500))
+                    .is_err()
+                {
+                    promise.interrupt();
+                    log::warn!("WebRTC close timed out")
+                }
+            }
+            let _ = self.pipeline.set_state(gst::State::Null);
         }
     }
 
@@ -794,6 +1008,7 @@ pub mod live {
         server_override: Option<String>,
         ice: IceConfig,
         options: GameOptions,
+        access: Option<ReconnectAccess>,
     ) -> Result<(), Box<dyn std::error::Error>> {
         use gstreamer as gst;
         use gstreamer::prelude::*;
@@ -826,39 +1041,12 @@ pub mod live {
             return Err("Für HEVC 4:4:4 fehlt der Softwaredecoder avdec_h265.".into());
         }
 
-        let pipeline = gst::Pipeline::new();
-        // With the server's ICE configuration, not without it. Until now the client
-        // ignored `ice_servers` completely, so the only candidates it knew were its own;
-        // the server's offer carries the game container's Docker-internal address and a
-        // relay is the only way through. `IceConfig` never sets an empty property, which
-        // is what stalled an earlier version of this pipeline.
-        log::info!(
-            "ICE-Konfiguration: stun={}, turn={}",
-            ice.stun_server.is_some(),
-            ice.turn_server.is_some()
-        );
-        let webrtc = make_webrtcbin_with_ice("recvonly", &ice)?;
-        pipeline.add(&webrtc)?;
-
         let mut screen = crate::commands::game_window::Window::new(options.clone())?;
         let creator = screen.canvas.texture_creator();
         let mut texture = None;
         let mut picture: Option<std::sync::mpsc::Receiver<Vec<u8>>> = None;
         let mut picture_texture = None;
         let mut dimensions = (0, 0);
-        let (sink_tx, sink_rx) = std::sync::mpsc::channel::<gstreamer_app::AppSink>();
-        let mut sink = None;
-        let (channel_tx, channel_rx) = std::sync::mpsc::channel::<gst_webrtc::WebRTCDataChannel>();
-        let mut channel = None;
-        webrtc.set_property("latency", options.latency.clamp(10, 150));
-        webrtc.connect("on-new-transceiver", false, |values| {
-            if let Ok(t) = values[1].get::<gst::glib::Object>() {
-                if t.find_property("do-nack").is_some() {
-                    t.set_property("do-nack", true);
-                }
-            }
-            None
-        });
         let network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
         let mut rates = LiveStats::default();
@@ -868,8 +1056,6 @@ pub mod live {
         let mut last_focus = None;
         let mut game_gain = 1.0_f64;
         let mut audio_volume = None;
-        let (volume_tx, volume_rx) = std::sync::mpsc::channel::<gst::Element>();
-
         // The outbound queue: GStreamer callbacks are not async, so they hand
         // serialised JSON to the websocket task.
         // `tokio::sync::mpsc`, not `std::sync::mpsc`: the receiver is held across
@@ -879,54 +1065,6 @@ pub mod live {
         let (outbound_tx, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         // And the inbound one.
         let (inbound_tx, inbound_rx) = std::sync::mpsc::channel::<ServerMessage>();
-
-        // ── ICE candidates ──
-        {
-            let outbound = outbound_tx.clone();
-            webrtc.connect("on-ice-candidate", false, move |values| {
-                let mline_index: u32 = values[1].get().unwrap_or(0);
-                let candidate: String = values[2].get().unwrap_or_default();
-                if !candidate.is_empty() {
-                    // Logged because a one-sided trickle looks exactly like a firewall
-                    // from the outside: ICE fails either way, and only the candidate
-                    // lists say which side stayed silent.
-                    log::info!("Spielstream: eigener Kandidat -> {candidate}");
-                    let _ = outbound.send(
-                        ClientMessage::Ice {
-                            candidate,
-                            mline_index,
-                        }
-                        .to_json(),
-                    );
-                }
-                None
-            });
-        }
-
-        // ── ICE and DTLS state ──
-        //
-        // Nothing observed this before, and the cost was diagnosability: with no
-        // frames arriving, the client could say only "negotiating", which does not
-        // distinguish "the answer was accepted" from "ICE never found a path" from
-        // "the media arrived but nothing decoded". Those need different fixes — a
-        // firewall, a candidate, a decoder — so the states are logged as they change.
-        for (signal, label) in [
-            ("notify::ice-connection-state", "ICE"),
-            ("notify::connection-state", "Verbindung"),
-        ] {
-            // The element is captured rather than read out of the signal's arguments:
-            // the values arrive as `glib::Value`, and downcasting them here was a dance
-            // with two different error types for no gain.
-            let observed = webrtc.clone();
-            webrtc.connect(signal, false, move |_values| {
-                let ice: gst_webrtc::WebRTCICEConnectionState =
-                    observed.property("ice-connection-state");
-                let connection: gst_webrtc::WebRTCPeerConnectionState =
-                    observed.property("connection-state");
-                log::info!("Spielstream: {label} geändert — ICE {ice:?}, Peer {connection:?}");
-                None
-            });
-        }
 
         // ── The counters the stats command reads ──
         //
@@ -941,20 +1079,104 @@ pub mod live {
         let negotiated_size: Arc<Mutex<Option<(u32, u32)>>> = Arc::new(Mutex::new(None));
         let started = std::time::Instant::now();
 
-        // ── The decode branch, built by the core ──
-        {
-            let pipeline_weak = pipeline.downgrade();
-            let plan_platform = Platform::current();
-            let plan_display = DisplayServer::current();
-            let frames_for_pad = frames.clone();
-            let measure = network.clone();
-            let decoder = if full_chroma {
-                "software".into()
-            } else {
-                options.decoder.clone()
-            };
-            let pacing = options.pacing;
-            webrtc.connect_pad_added(move |_webrtc, pad| {
+        // The host creates a new WebRTC peer on each connection. Keep SDL,
+        // the PiP texture and session counters alive across peer replacements.
+        let make_receiver = || -> Result<_, Box<dyn std::error::Error>> {
+            let pipeline = gst::Pipeline::new();
+            // With the server's ICE configuration, not without it. Until now the client
+            // ignored `ice_servers` completely, so the only candidates it knew were its own;
+            // the server's offer carries the game container's Docker-internal address and a
+            // relay is the only way through. `IceConfig` never sets an empty property, which
+            // is what stalled an earlier version of this pipeline.
+            log::info!(
+                "ICE-Konfiguration: stun={}, turn={}",
+                ice.stun_server.is_some(),
+                ice.turn_server.is_some()
+            );
+            let metrics = Arc::new(Mutex::new(ReceiverMetrics::default()));
+            let webrtc = make_webrtcbin_with_ice("recvonly", &ice)?;
+            pipeline.add(&webrtc)?;
+
+            let (sink_tx, sink_rx) = std::sync::mpsc::channel::<gstreamer_app::AppSink>();
+
+            let (channel_tx, channel_rx) =
+                std::sync::mpsc::channel::<gst_webrtc::WebRTCDataChannel>();
+
+            webrtc.set_property("latency", options.latency.clamp(10, 150));
+            webrtc.connect("on-new-transceiver", false, |values| {
+                if let Ok(t) = values[1].get::<gst::glib::Object>() {
+                    if t.find_property("do-nack").is_some() {
+                        t.set_property("do-nack", true);
+                    }
+                }
+                None
+            });
+            let (volume_tx, volume_rx) = std::sync::mpsc::channel::<gst::Element>();
+
+            // ── ICE candidates ──
+            {
+                let outbound = outbound_tx.clone();
+                webrtc.connect("on-ice-candidate", false, move |values| {
+                    let mline_index: u32 = values[1].get().unwrap_or(0);
+                    let candidate: String = values[2].get().unwrap_or_default();
+                    if !candidate.is_empty() {
+                        // Logged because a one-sided trickle looks exactly like a firewall
+                        // from the outside: ICE fails either way, and only the candidate
+                        // lists say which side stayed silent.
+                        log::info!("Spielstream: eigener Kandidat -> {candidate}");
+                        let _ = outbound.send(
+                            ClientMessage::Ice {
+                                candidate,
+                                mline_index,
+                            }
+                            .to_json(),
+                        );
+                    }
+                    None
+                });
+            }
+
+            // ── ICE and DTLS state ──
+            //
+            // Nothing observed this before, and the cost was diagnosability: with no
+            // frames arriving, the client could say only "negotiating", which does not
+            // distinguish "the answer was accepted" from "ICE never found a path" from
+            // "the media arrived but nothing decoded". Those need different fixes — a
+            // firewall, a candidate, a decoder — so the states are logged as they change.
+            for (signal, label) in [
+                ("notify::ice-connection-state", "ICE"),
+                ("notify::connection-state", "Verbindung"),
+            ] {
+                // The element is captured rather than read out of the signal's arguments:
+                // the values arrive as `glib::Value`, and downcasting them here was a dance
+                // with two different error types for no gain.
+                let weak = webrtc.downgrade();
+                webrtc.connect(signal, false, move |_values| {
+                    let observed = weak.upgrade()?;
+                    let ice: gst_webrtc::WebRTCICEConnectionState =
+                        observed.property("ice-connection-state");
+                    let connection: gst_webrtc::WebRTCPeerConnectionState =
+                        observed.property("connection-state");
+                    log::info!("Spielstream: {label} geändert — ICE {ice:?}, Peer {connection:?}");
+                    None
+                });
+            }
+
+            // ── The decode branch, built by the core ──
+            {
+                let pipeline_weak = pipeline.downgrade();
+                let plan_platform = Platform::current();
+                let plan_display = DisplayServer::current();
+                let frames_for_pad = frames.clone();
+                let measure = network.clone();
+                let decoder_metrics = metrics.clone();
+                let decoder = if full_chroma {
+                    "software".into()
+                } else {
+                    options.decoder.clone()
+                };
+                let pacing = options.pacing;
+                webrtc.connect_pad_added(move |_webrtc, pad| {
                 if pad.direction() != gst::PadDirection::Src { return; }
                 let Some(caps) = pad.current_caps() else { return; };
                 let Some(structure) = caps.structure(0) else { return; };
@@ -997,25 +1219,57 @@ pub mod live {
                     let first = attach_decode_branch(&pipeline, &plan, frames_for_pad.clone())?;
                     let video = pipeline.by_name("streamarr-game-video").ok_or("Videosenke fehlt")?
                         .downcast::<gstreamer_app::AppSink>().map_err(|_|"Videosenke ungültig")?;
-                    if pacing {video.set_property("sync",true);video.set_property("max-buffers",2u32);}
+                    if pacing {
+                        video.set_property("processing-deadline",0u64);
+                        video.set_property("sync",true);
+                        video.set_property("max-buffers",2u32);
+                    }
+                    if let Some(decoder) = pipeline.by_name("streamarr-game-decoder") {
+                        for name in ["sink", "src"] {
+                            let Some(pad) = decoder.static_pad(name) else { continue };
+                            let metrics = decoder_metrics.clone();
+                            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
+                                if let Some(pts) = info.buffer().and_then(|b| b.pts()) {
+                                    metrics.lock().unwrap().frame(name=="sink", pts, std::time::Instant::now());
+                                }
+                                gst::PadProbeReturn::Ok
+                            });
+                        }
+                    }
                     sink_tx.send(video)?;
                     pad.link(&first.static_pad("sink").ok_or("Videoanschluss fehlt")?)?;
                     Ok(())
                 };
                 if let Err(e) = link() { log::error!("WebRTC-Empfang: {e}"); }
             });
-        }
-        webrtc.connect("on-data-channel", false, move |values| {
-            let channel = values[1].get::<gst_webrtc::WebRTCDataChannel>().ok()?;
-            if channel.property::<String>("label") == INPUT_CHANNEL_LABEL {
-                let _ = channel_tx.send(channel);
-                log::info!("Eingabekanal verbunden");
             }
-            None
-        });
+            webrtc.connect("on-data-channel", false, move |values| {
+                let channel = values[1].get::<gst_webrtc::WebRTCDataChannel>().ok()?;
+                if channel.property::<String>("label") == INPUT_CHANNEL_LABEL {
+                    let _ = channel_tx.send(channel);
+                    log::info!("Eingabekanal verbunden");
+                }
+                None
+            });
 
-        pipeline.set_state(gst::State::Playing)?;
+            pipeline.set_state(gst::State::Playing)?;
 
+            Ok((
+                ReceiverPeer {
+                    pipeline,
+                    webrtc,
+                    metrics,
+                },
+                sink_rx,
+                channel_rx,
+                volume_rx,
+            ))
+        };
+        let (mut peer, mut sink_rx, mut channel_rx, mut volume_rx) = make_receiver()?;
+        let mut sink = None;
+        let mut channel = None;
+        let mut offered = false;
+        let mut offer_time = started;
         // ── The websocket, on its own runtime ──
         //
         // The async task never touches GStreamer: it owns the socket and moves
@@ -1040,6 +1294,7 @@ pub mod live {
                 server_override,
                 reconnect_state,
                 options.codec,
+                access,
             )
             .await
             {
@@ -1051,6 +1306,7 @@ pub mod live {
         //
         // Iterated rather than `run()`, so the command channel is drained: a
         // blocking main loop could never see an input message.
+        let mut offer_frames = None;
         loop {
             // Inbound frames first, so a state change is applied before input is
             // sent.
@@ -1068,7 +1324,21 @@ pub mod live {
                     continue;
                 }
                 if let ServerMessage::Offer { sdp } = &message {
-                    answer_offer(&webrtc, sdp, &outbound_tx);
+                    if offered {
+                        drop(peer);
+                        channel = None;
+                        sink = None;
+                        audio_volume = None;
+                        network.lock().unwrap().seq = None;
+                        rates.rtt_ms = None;
+                        rates.jitter_ms = None;
+                        rates.decode_ms = 0.;
+                        (peer, sink_rx, channel_rx, volume_rx) = make_receiver()?;
+                    }
+                    offered = true;
+                    offer_time = std::time::Instant::now();
+                    offer_frames = Some(frames.load(std::sync::atomic::Ordering::Relaxed));
+                    answer_offer(&peer.webrtc, sdp, &outbound_tx);
                 }
                 if let ServerMessage::Ice { candidate, .. } = &message {
                     log::info!("Spielstream: Kandidat vom Server -> {candidate}");
@@ -1078,7 +1348,7 @@ pub mod live {
                 // The session lives in `run_inner`'s caller scope; here the state
                 // machine's effect is what matters, and it is applied where the
                 // pipeline can see it.
-                apply_message(&mut guard, &message, &webrtc);
+                apply_message(&mut guard, &message, &peer.webrtc);
                 drop(guard);
             }
 
@@ -1103,7 +1373,7 @@ pub mod live {
             };
             if !screen.poll(send, send_pad)? {
                 *state.lock().unwrap() = SessionState::Stopped;
-                pipeline.set_state(gst::State::Null).ok();
+
                 return Ok(());
             }
             if let Ok(volume) = volume_rx.try_recv() {
@@ -1121,9 +1391,6 @@ pub mod live {
             if sample_time.elapsed().as_millis() >= 1000 {
                 let elapsed = sample_time.elapsed().as_secs_f64();
                 let now = frames.load(std::sync::atomic::Ordering::Relaxed);
-                if last_frames == 0 && now > 0 {
-                    let _ = outbound_tx.send(r#"{"type":"ready"}"#.into());
-                }
                 let (bytes, lost, received) = {
                     let n = network.lock().unwrap();
                     (n.bytes, n.lost, n.received)
@@ -1132,6 +1399,13 @@ pub mod live {
                 rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
                 rates.packets_lost = lost;
                 rates.packets_received = received;
+                peer.poll_stats();
+                {
+                    let mut m = peer.metrics.lock().unwrap();
+                    rates.decode_ms = m.take_decode_ms();
+                    rates.rtt_ms = m.rtt;
+                    rates.jitter_ms = m.jitter;
+                }
                 screen.update_stats(dimensions, rates.fps, rates.mbps, lost, lost > last_lost);
                 last_frames = now;
                 last_bytes = bytes;
@@ -1253,6 +1527,9 @@ pub mod live {
                             volume.set_property("volume", gain);
                         }
                     }
+                    GameCommand::KeepActive => {
+                        let _ = outbound_tx.send(ClientMessage::KeepActive.to_json());
+                    }
                     GameCommand::Quality(bitrate, fps) => {
                         let _ = outbound_tx.send(
                             serde_json::json!({
@@ -1273,10 +1550,6 @@ pub mod live {
                         let _ = outbound_tx.send(ClientMessage::Resize { width, height }.to_json());
                     }
                     GameCommand::Stats(reply) => {
-                        // Real numbers from the pipeline. Bitrate, RTT and jitter
-                        // stay `None` because nothing measures them yet, and a `0`
-                        // would be a claim the measurement does not support — the
-                        // panel prints a dash for those.
                         let decoded = frames.load(std::sync::atomic::Ordering::Relaxed);
                         let resolution = negotiated_size.lock().ok().and_then(|s| *s);
                         let _ = reply.send(LiveStats {
@@ -1291,24 +1564,24 @@ pub mod live {
                         if !guard.is_terminal() {
                             *guard = SessionState::Stopped;
                         }
-                        pipeline.set_state(gst::State::Null).ok();
+
                         return Ok(());
                     }
                 }
             }
 
-            if let Some(err) = pipeline
+            if let Some(err) = peer
+                .pipeline
                 .bus()
                 .and_then(|bus| bus.pop_filtered(&[gst::MessageType::Error]))
             {
                 if let gst::MessageView::Error(e) = err.view() {
                     let msg = format!("{}: {:?}", e.error(), e.debug());
-                    pipeline.set_state(gst::State::Null).ok();
+
                     return Err(msg.into());
                 }
             }
-            if started.elapsed().as_secs() > 25 && dimensions == (0, 0) {
-                pipeline.set_state(gst::State::Null).ok();
+            if offer_time.elapsed().as_secs() > 25 && (!offered || offer_frames.is_some()) {
                 return Err("Kein Bild nach 25 Sekunden".into());
             }
 
@@ -1319,9 +1592,12 @@ pub mod live {
             // negotiation and nothing more; the first decoded frame is the first honest
             // signal that media is flowing, and it is already counted here.
             let decoded = frames.load(std::sync::atomic::Ordering::Relaxed);
-            if decoded > 0 {
+            if offer_frames.is_some_and(|baseline| decoded > baseline) {
+                offer_frames = None;
+                rates.connections += 1;
+                let _ = outbound_tx.send(r#"{"type":"ready"}"#.into());
                 let mut guard = state.lock().unwrap();
-                if matches!(*guard, SessionState::Connecting | SessionState::Negotiating) {
+                if matches!(*guard, SessionState::Negotiating) {
                     log::info!("Spielstream läuft: erstes Bild dekodiert");
                     *guard = SessionState::Streaming;
                 }
@@ -1329,11 +1605,12 @@ pub mod live {
 
             // A terminal state ends the loop; the caller reports it.
             if state.lock().unwrap().is_terminal() {
-                pipeline.set_state(gst::State::Null).ok();
                 return Ok(());
             }
 
-            std::thread::sleep(std::time::Duration::from_millis(2));
+            if !redraw {
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
         }
     }
 
@@ -1434,7 +1711,11 @@ pub mod live {
 
     /// Applies one server message to the pipeline and the session state.
     fn apply_message(state: &mut SessionState, message: &ServerMessage, webrtc: &gst::Element) {
+        if state.is_terminal() {
+            return;
+        }
         match message {
+            ServerMessage::Detached => *state = SessionState::Detached,
             ServerMessage::Offer { sdp } => {
                 // Only the state moves here. The answer is produced by `webrtcbin` and
                 // sent by the caller, which is where the signalling socket is in reach —
@@ -1504,6 +1785,7 @@ pub mod live {
         server_override: Option<String>,
         state: Arc<Mutex<SessionState>>,
         codec: String,
+        access: Option<ReconnectAccess>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
         use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
@@ -1511,7 +1793,18 @@ pub mod live {
         // The policy needs a session, because "is anything left to reconnect to"
         // is a question about the session's state and nothing else can answer it.
         let launch = LaunchResponse {
-            session_id: String::new(),
+            session_id: access
+                .as_ref()
+                .map(|a| a.session_id.clone())
+                .unwrap_or_else(|| {
+                    url.split('?')
+                        .next()
+                        .unwrap_or_default()
+                        .rsplit('/')
+                        .next()
+                        .unwrap_or_default()
+                        .to_owned()
+                }),
             websocket_url: url.clone(),
             ws_ticket: ticket.clone(),
             ice_servers: Vec::new(),
@@ -1520,15 +1813,59 @@ pub mod live {
         let mut attempt = 1u32;
 
         loop {
-            let dropped = dial_and_pump(
-                &url,
-                &ticket,
-                &mut outbound,
-                &inbound,
-                server_override.as_deref(),
-                &codec,
-            )
-            .await;
+            if state.lock().unwrap().is_terminal() {
+                return Ok(());
+            }
+            let renewed = match (&access, attempt) {
+                (Some(access), 2..) => access.renew().await,
+                _ => Ok(ticket.clone()),
+            };
+            let dropped = match renewed {
+                Err(false) => {
+                    let mut guard = state.lock().unwrap();
+                    if !guard.is_terminal() {
+                        *guard = SessionState::Detached;
+                    }
+                    return Ok(());
+                }
+                Err(true) => Some("Ticket vorübergehend nicht verfügbar".into()),
+                Ok(current) => {
+                    if attempt > 1 {
+                        let mut guard = state.lock().unwrap();
+                        if guard.is_terminal() {
+                            return Ok(());
+                        }
+                        *guard = SessionState::Connecting;
+                        // ICE, SDP and input queued for a dead socket are obsolete.
+                        while outbound.try_recv().is_ok() {}
+                    }
+                    let connection = dial_and_pump(
+                        &url,
+                        &current,
+                        &mut outbound,
+                        &inbound,
+                        &state,
+                        server_override.as_deref(),
+                        &codec,
+                    );
+                    // Only the standalone live check runs without app access.
+                    let drop_after = if access.is_none() && attempt == 1 {
+                        std::env::var("GAME_DROP_AFTER")
+                            .ok()
+                            .and_then(|s| s.parse::<u64>().ok())
+                            .filter(|s| *s > 0)
+                    } else {
+                        None
+                    };
+                    if let Some(seconds) = drop_after {
+                        tokio::time::timeout(std::time::Duration::from_secs(seconds), connection)
+                            .await
+                            .unwrap_or_else(|_| Some("Testunterbrechung".into()))
+                    } else {
+                        connection.await
+                    }
+                }
+            };
 
             // The stream ended for a reason of its own — the server said so, or
             // the user stopped it. Nothing left to retry.
@@ -1580,6 +1917,7 @@ pub mod live {
         ticket: &str,
         outbound: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
         inbound: &std::sync::mpsc::Sender<ServerMessage>,
+        state: &Mutex<SessionState>,
         server_override: Option<&str>,
         codec: &str,
     ) -> Option<String> {
@@ -1639,10 +1977,12 @@ pub mod live {
             Ok::<_, Box<dyn std::error::Error + Send + Sync>>((ws, response))
         };
 
-        let (mut ws, _response) = match build_and_dial.await {
-            Ok(pair) => pair,
-            Err(err) => return Some(format!("Verbindung fehlgeschlagen: {err}")),
-        };
+        let (mut ws, _response) =
+            match tokio::time::timeout(std::time::Duration::from_secs(6), build_and_dial).await {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(err)) => return Some(format!("Verbindung fehlgeschlagen: {err}")),
+                Err(_) => return Some("Zeitüberschreitung beim Verbinden".into()),
+            };
 
         loop {
             let incoming = tokio::select! {
@@ -1662,6 +2002,12 @@ pub mod live {
             };
             match message {
                 Ok(Message::Text(text)) => match ServerMessage::parse(&text) {
+                    // Record the acknowledgement before the following Close frame
+                    // can trigger reconnect or cleanup on the game thread.
+                    Some(ServerMessage::Detached) => {
+                        *state.lock().unwrap() = SessionState::Detached;
+                        return None;
+                    }
                     Some(parsed) => {
                         if inbound.send(parsed).is_err() {
                             // The receiving side is gone: the game thread ended.
@@ -1736,13 +2082,13 @@ pub enum GameStartOutcome {
 /// moved into an async task.
 #[tauri::command]
 pub async fn game_start(
+    app: tauri::AppHandle,
     request: GameLaunchRequest,
     state: State<'_, AppState>,
 ) -> Result<GameStartOutcome, String> {
     #[cfg(not(feature = "gamestream"))]
     {
-        let _ = request;
-        let _ = state;
+        let _ = (app, request, state);
         // No `return`: this is the function's tail expression in this
         // configuration.
         Ok(GameStartOutcome::NotInBuild)
@@ -1750,7 +2096,7 @@ pub async fn game_start(
 
     #[cfg(feature = "gamestream")]
     {
-        start_stream(request, &state).await
+        start_stream(request, &state, app).await
     }
 }
 
@@ -1758,6 +2104,7 @@ pub async fn game_start(
 async fn start_stream(
     request: GameLaunchRequest,
     state: &State<'_, AppState>,
+    app: tauri::AppHandle,
 ) -> Result<GameStartOutcome, String> {
     use streamarr_desktop_player::game_session::{GameSession, LaunchResponse, ResolvedEndpoint};
 
@@ -1826,6 +2173,15 @@ async fn start_stream(
     let base = state.device_server().base_url();
     let endpoint = ResolvedEndpoint::from_launch(&base, &launch).map_err(|e| e.to_string())?;
     let session_id = launch.session_id.clone();
+    let access = live::ReconnectAccess {
+        app,
+        server: base.clone(),
+        session_id: session_id.clone(),
+        joined_media: request
+            .join_session
+            .as_ref()
+            .map(|_| request.media_guid.clone()),
+    };
 
     // The session is built here as well as in the thread so a launch with an
     // unusable endpoint is refused *before* a thread is spawned — the same
@@ -1845,13 +2201,14 @@ async fn start_stream(
         .spawn(move || {
             let ice =
                 streamarr_desktop_player::game_pipeline::IceConfig::from_ice_servers(&ice_servers);
-            crate::commands::game::live::run_configured(
+            crate::commands::game::live::run_with_access(
                 endpoint,
                 rx,
                 thread_state,
                 server_override,
                 ice,
                 request.options,
+                Some(access),
             );
         })
         .map_err(|err| format!("Der Spiel-Thread konnte nicht gestartet werden: {err}"))?;
@@ -1868,8 +2225,11 @@ async fn start_stream(
 #[tauri::command]
 pub fn game_state(state: State<'_, AppState>) -> Option<String> {
     let service = state.games();
-    service.forget_finished();
-    service.state().map(|s| {
+    let phase = service.state();
+    if phase.as_ref().is_some_and(SessionState::is_terminal) {
+        service.forget_finished();
+    }
+    phase.map(|s| {
         match s {
             SessionState::Launching => "launching",
             SessionState::Connecting => "connecting",
@@ -1877,6 +2237,7 @@ pub fn game_state(state: State<'_, AppState>) -> Option<String> {
             SessionState::Streaming => "streaming",
             SessionState::Resizing => "resizing",
             SessionState::Ended { .. } => "ended",
+            SessionState::Detached => "detached",
             SessionState::Stopped => "stopped",
             SessionState::Failed { .. } => "failed",
         }

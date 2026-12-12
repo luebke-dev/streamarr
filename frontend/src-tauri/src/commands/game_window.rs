@@ -96,6 +96,7 @@ pub struct Window {
     overlay: Option<(Vec<u8>, u32, u32)>,
     released: bool,
     menu_pad: Option<u32>,
+    exit_pending: bool,
     menu_sample: Option<Instant>,
     wait_release: bool,
     cursor: bool,
@@ -175,6 +176,7 @@ impl Window {
             fullscreen: options.fullscreen && std::env::var_os("STREAMARR_GAME_WINDOWED").is_none(),
             released: false,
             menu_pad: None,
+            exit_pending: false,
             menu_sample: None,
             wait_release: false,
             clipped: false,
@@ -224,8 +226,18 @@ impl Window {
         }
     }
 
+    fn request_exit(&mut self) -> bool {
+        let Some(app) = self.app.clone() else {
+            return false;
+        };
+        self.exit_pending = true;
+        self.show_panel(&app);
+        let _ = app.emit("game:pad-menu", "exit");
+        true
+    }
+
     pub fn resume_game(&mut self) {
-        if self.menu_pad.take().is_none() {
+        if self.menu_pad.take().is_none() && !self.exit_pending {
             return;
         }
         sdl2::hint::set(
@@ -236,6 +248,7 @@ impl Window {
                 "0"
             },
         );
+        self.exit_pending = false;
         self.wait_release = true;
         self.canvas.window_mut().restore();
         self.canvas.window_mut().raise();
@@ -282,7 +295,12 @@ impl Window {
                 | Event::Window {
                     win_event: WindowEvent::Close,
                     ..
-                } => return Ok(false),
+                } => {
+                    self.release(&mut send);
+                    if !self.request_exit() {
+                        return Ok(false);
+                    }
+                }
                 Event::Window {
                     win_event: WindowEvent::FocusLost,
                     ..
@@ -341,7 +359,11 @@ impl Window {
                     {
                         self.release(&mut send);
                         match sc {
-                            S::Q => return Ok(false),
+                            S::Q => {
+                                if !self.request_exit() {
+                                    return Ok(false);
+                                }
+                            }
                             S::Z => self.released = !self.released,
                             S::M => {
                                 self.capture = !self.capture;

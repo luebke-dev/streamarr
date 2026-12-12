@@ -138,7 +138,9 @@ impl ReconnectPolicy {
             SessionState::Ended { .. } => {
                 return ReconnectDecision::GiveUp(GiveUpReason::ContainerGone)
             }
-            SessionState::Stopped => return ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser),
+            SessionState::Detached | SessionState::Stopped => {
+                return ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser)
+            }
             SessionState::Failed { .. } => return ReconnectDecision::GiveUp(GiveUpReason::Failed),
             // Nothing dropped, nothing to do.
             _ if !dropped => return ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser),

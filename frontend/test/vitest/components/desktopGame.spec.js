@@ -6,15 +6,23 @@ const bridge = vi.hoisted(() => ({
   invoke: vi.fn(async () => {}),
   listen: vi.fn(async () => bridge.off),
   off: vi.fn(),
+  auth: { fetchGamingPreferences: async () => ({}), updateGamingPreferences: vi.fn() },
+  restore: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(async () => ({ data: {} })),
 }))
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: bridge.listen }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
 vi.mock('src/services/lightraysService', () => ({ renewGameTicket: vi.fn() }))
-vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({}) }))
-vi.mock('boot/axios', () => ({ api: {} }))
+vi.mock('src/stores/auth', () => ({ useAuthStore: () => bridge.auth }))
+vi.mock('boot/axios', () => ({ api: { get: bridge.get, post: bridge.post } }))
 vi.mock('src/components/GameVideo.vue', () => ({
-  default: { template: '<div />', methods: { action: vi.fn() } },
+  default: {
+    name: 'GameVideo',
+    template: '<div />',
+    methods: { action: vi.fn(), restore: bridge.restore },
+  },
 }))
 
 it('routes virtual controls and layout through the existing desktop game session', async () => {
@@ -68,9 +76,76 @@ it('routes virtual controls and layout through the existing desktop game session
   menu({ payload: 'guide' })
   await flushPromises()
   expect(bridge.invoke).toHaveBeenCalledWith('game_resume_input')
+  menu({ payload: 'exit' })
+  await flushPromises()
+  expect(view.get('.exit-card').exists()).toBe(true)
+  await view.get('.cancel-exit').trigger('click')
+  expect(bridge.invoke).toHaveBeenLastCalledWith('game_resume_input')
   await view.get('.disconnect').trigger('click')
-  expect(view.emitted('disconnected')).toHaveLength(1)
+  expect(view.emitted('disconnected')).toBeUndefined()
+  await view.get('.keep-game').trigger('click')
+  await flushPromises()
+  expect(bridge.invoke).toHaveBeenCalledWith('game_keep_active')
+  expect(view.emitted('disconnected')).toBeUndefined()
+  expect(bridge.invoke).not.toHaveBeenCalledWith('game_stop')
   view.unmount()
   expect(bridge.off).toHaveBeenCalledTimes(2)
   localStorage.clear()
+})
+
+it('restores a playing episode on the first desktop frame and keeps PiP through a reconnect', async () => {
+  bridge.auth.user = { guid: 'owner' }
+  bridge.get.mockResolvedValueOnce({
+    data: [
+      {
+        session_id: 'live',
+        context: {
+          media_age_seconds: 4.25,
+          media: {
+            kind: 'episode',
+            guid: 'episode',
+            position: 90.5,
+            paused: false,
+            video_volume: 23,
+          },
+        },
+      },
+    ],
+  })
+  const state = (phase) => ({ running: true, phase, width: 5120, height: 1440 })
+  const view = mount(GameStreamView, {
+    props: {
+      sessionId: 'live',
+      gameId: 'game',
+      attached: true,
+      takeover: true,
+      desktopState: state('connecting'),
+    },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true } },
+  })
+  try {
+    await flushPromises()
+    expect(bridge.restore).not.toHaveBeenCalled()
+    await view.setProps({ desktopState: state('streaming') })
+    await flushPromises()
+    expect(bridge.restore).toHaveBeenCalledWith(
+      expect.objectContaining({ guid: 'episode', position: 94.75, video_volume: 23 }),
+    )
+    const instance = view.getComponent({ name: 'GameVideo' }).vm.$.uid
+    for (const phase of ['connecting', 'negotiating', 'streaming']) {
+      await view.setProps({ desktopState: state(phase) })
+      await flushPromises()
+      expect(view.getComponent({ name: 'GameVideo' }).vm.$.uid).toBe(instance)
+    }
+    expect(bridge.restore).toHaveBeenCalledTimes(1)
+    expect(bridge.get).toHaveBeenCalledTimes(1)
+    await view.setProps({
+      desktopState: { ...state('streaming'), stats: { resolution: [1920, 1080] } },
+    })
+    await flushPromises()
+    expect(bridge.invoke).toHaveBeenCalledWith('game_quality', { bitrate: 20000, fps: 60 })
+  } finally {
+    view.unmount()
+    delete bridge.auth.user
+  }
 })

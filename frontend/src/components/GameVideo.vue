@@ -253,7 +253,7 @@
             min="0"
             max="100"
             :value="Math.round(music.volume * 100)"
-            @input="music.setVolume($event.target.valueAsNumber / 100)"
+            @input="adjustMusic($event.target.valueAsNumber / 100)"
           />
         </label>
         <output>{{ Math.round(music.volume * 100) }}%</output>
@@ -350,6 +350,7 @@ const props = defineProps({
   scale: { type: Number, default: 1 },
 })
 const music = shallowRef(null)
+let previousMusicVolume = null
 const track = computed(() => music.value?.currentTrack)
 const album = shallowRef(null)
 watch(track, async (song, _, onCleanup) => {
@@ -892,6 +893,8 @@ function close(endPosition) {
   startingDesktop = false
   if (music.value) {
     music.value.close()
+    if (previousMusicVolume !== null) music.value.setVolume(previousMusicVolume, false)
+    previousMusicVolume = null
     music.value = null
     emit('game-volume', media ? 1 : levels.value.gameVolume / 100)
   }
@@ -975,6 +978,10 @@ async function openPicker() {
   }
 }
 
+function adjustMusic(level) {
+  previousMusicVolume = null
+  music.value.setVolume(level)
+}
 async function chooseMedia(item, queue) {
   if (busy.value) return
   if (music.value) close()
@@ -982,6 +989,10 @@ async function chooseMedia(item, queue) {
     close()
     const audio = useAudioPlayerStore()
     music.value = audio
+    if (Number.isInteger(item.music_volume) && item.music_volume >= 0 && item.music_volume <= 100) {
+      previousMusicVolume = audio.volume
+      audio.setVolume(item.music_volume / 100, false)
+    }
     emit('show-toolbar')
     emit('game-volume', levels.value.pipGameVolume / 100)
     const track = { ...item.media_item, guid: item.song_guid }
@@ -1154,7 +1165,7 @@ function snapshot() {
     kind: music.value ? 'song' : movie.value ? 'movie' : 'episode',
     game_volume: levels.value.pipGameVolume,
     ...(music.value
-      ? {}
+      ? { music_volume: Math.round(music.value.volume * 100) }
       : {
           video_volume: muted.value ? 0 : levels.value.pipVideoVolume,
           ...trackContext(tracks.value),
@@ -1181,7 +1192,10 @@ async function restore(media) {
     if (Number.isInteger(value) && value >= 0 && value <= 100) levels.value[channel] = value
   }
   if (media.kind === 'song') {
-    await chooseMedia({ song_guid: media.guid, media_item: item }, [item])
+    await chooseMedia(
+      { song_guid: media.guid, media_item: item, music_volume: media.music_volume },
+      [item],
+    )
     if (track.value?.guid !== media.guid) return
     music.value.seek(media.position)
     if (media.paused && music.value.isPlaying) music.value.togglePlay()
@@ -1193,13 +1207,17 @@ async function restore(media) {
         show_title: media.show,
         season_number: media.season,
         episode_number: media.episode,
-        progress_seconds: Math.floor(media.position),
+        progress_seconds: Math.round(media.position),
         handoff: media,
       },
       media.paused,
     )
   }
 }
+// Also publish seeks, including controller shortcuts and intro skips.
+watch(position, (next, previous) => {
+  if (!busy.value && (next < previous - 1 || next > previous + 3)) emit('companion')
+})
 watch([episode, track, paused, () => music.value?.isPlaying], () => emit('companion'), {
   flush: 'post',
 })

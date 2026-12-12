@@ -3,6 +3,7 @@ import {
   hasTouchGameControls,
   readPreferences,
   streamSize,
+  webVideoRate,
 } from 'src/utils/gamePreferences'
 import { onScopeDispose, ref } from 'vue'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
@@ -24,7 +25,16 @@ function isDnsFailure(error) {
   )
 }
 
-export function useGameLaunch({ attachment = () => null, uuid, status, loading, errorMessage, t }) {
+export function useGameLaunch({
+  onDetached,
+  attachment = () => null,
+  uuid,
+  status,
+  loading,
+  errorMessage,
+  t,
+}) {
+  const gameSize = ref(null)
   const gameSessionId = ref('')
   const wsTicket = ref('')
   const websocketUrl = ref('')
@@ -42,6 +52,7 @@ export function useGameLaunch({ attachment = () => null, uuid, status, loading, 
       // The shell's session ended, so this is not an error. `goBack` is the
       // caller's, through the same `disconnected` route the web path uses.
       status.value = phase === 'failed' ? 'error' : 'idle'
+      if (phase === 'detached') onDetached?.()
       if (phase === 'failed') {
         errorMessage.value = t('playPage.failedToStartGame')
       }
@@ -95,11 +106,11 @@ export function useGameLaunch({ attachment = () => null, uuid, status, loading, 
           ...size,
           platform,
           fps: prefs.fps,
-          bitrateKbps: prefs.bitrate ? prefs.bitrate * 1000 : 10000,
+          bitrateKbps: webVideoRate(prefs, size),
         })
       // Only a failed name lookup proves the launch POST never reached the host.
       const data = target
-        ? await attachGameSession(game, target)
+        ? await attachGameSession(game, { ...target, ...size })
         : await launch().catch(async (error) => {
             if (!isDnsFailure(error) || document.hidden) throw error
             await new Promise((resolve) => setTimeout(resolve, 2000))
@@ -108,6 +119,7 @@ export function useGameLaunch({ attachment = () => null, uuid, status, loading, 
           })
 
       if (id !== launchId || uuid.value !== game) return
+      gameSize.value = size
       gameSessionId.value = data.session_id
       wsTicket.value = data.ws_ticket || ''
       websocketUrl.value = data.websocket_url || ''
@@ -172,8 +184,8 @@ export function useGameLaunch({ attachment = () => null, uuid, status, loading, 
   }
 
   /** Ends the native stream and tells the server. */
-  async function stopNativeGameStream() {
-    return native.stop()
+  async function stopNativeGameStream(options) {
+    return native.stop(options)
   }
 
   /** A live statistics reading for the debug panel. */
@@ -183,6 +195,7 @@ export function useGameLaunch({ attachment = () => null, uuid, status, loading, 
 
   return {
     gameSessionId,
+    gameSize,
     wsTicket,
     websocketUrl,
     gameIceServers,

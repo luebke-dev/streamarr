@@ -45,7 +45,15 @@ export async function renewGameTicket(sessionId) {
   return response.data.ws_ticket
 }
 
-export async function attachGameSession(mediaId, { session_id, mode }) {
+export async function attachGameSession(mediaId, { session_id, mode, width, height }) {
   if (!['join', 'takeover'].includes(mode)) throw new Error('Invalid session action')
-  return (await api.post('/api/lightrays/reconnect', { session_id, mode, media_id: mediaId })).data
+  return (
+    await api.post('/api/lightrays/reconnect', {
+      session_id,
+      mode,
+      media_id: mediaId,
+      width,
+      height,
+    })
+  ).data
 }

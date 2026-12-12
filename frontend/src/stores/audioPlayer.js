@@ -321,10 +321,10 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
-    setVolume(vol) {
+    setVolume(vol, persist = true) {
       this.volume = Math.max(0, Math.min(1, vol))
       if (this._audio) this._audio.volume = this.volume
-      LocalStorage.set('audio-player-volume', this.volume)
+      if (persist) LocalStorage.set('audio-player-volume', this.volume)
     },
 
     toggleRepeat() {

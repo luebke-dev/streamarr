@@ -23,7 +23,8 @@ vi.mock('src/services/mediaComponentsService', () => ({
 }))
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
+const platform = vi.hoisted(() => ({ android: true }))
+vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => platform.android }))
 vi.mock('src/utils/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,
@@ -391,4 +392,33 @@ it('locks surface and PiP taps until unlocked, but still shows connection loss',
   await tap()
   expect(visible()).toBe(false)
   view.unmount()
+})
+
+it('asks before leaving in a browser and waits for the host to acknowledge the detach', async () => {
+  platform.android = false
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'web' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QIcon: true, QTooltip: true, QSpinnerDots: true, GameVideo: true },
+    },
+  })
+  try {
+    await flushPromises()
+    expect(leave.mock.calls.at(-1)[0]()).toBe(false)
+    await flushPromises()
+    await view.get('.cancel-exit').trigger('click')
+    expect(view.find('.exit-card').exists()).toBe(false)
+    await view.get('.disconnect').trigger('click')
+    keepGameActive.mockClear()
+    await view.get('.keep-game').trigger('click')
+    await flushPromises()
+    expect(keepGameActive).toHaveBeenCalledOnce()
+    expect(view.emitted('disconnected')).toBeUndefined()
+    onDetached()
+    expect(view.emitted('disconnected')).toHaveLength(1)
+  } finally {
+    view.unmount()
+    platform.android = true
+  }
 })

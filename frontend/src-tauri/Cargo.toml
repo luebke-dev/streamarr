@@ -21,6 +21,7 @@ tauri-build = { version = "2", features = [] }
 libc = "0.2"
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
 # Deep links (`streamarr://…`) are how an OIDC login returns from the system browser: the
 # provider redirects to a URL the operating system hands back to the app. That is the only
 # way a native app receives a login from an external browser, and it is why the scheme has

@@ -14,7 +14,7 @@ The web interface is unchanged and still works in a browser. The desktop app emb
 same interface, but the video and the game stream are decoded outside it.
 
 !!! note "Preview status"
-    The Linux client has decoded a live 5120 × 1440 HEVC game stream. Windows tests cover installation, mpv playback and local WebRTC decoding. See [Limits](#limits) for test conditions.
+    The Linux client has decoded live 5120 × 1440 HEVC and AV1 game streams. Windows tests cover installation, mpv playback and local WebRTC decoding. See [Limits](#limits) for test conditions.
 
 ## Installation
 
@@ -218,7 +218,9 @@ Choose **Play** on a game and focus the separate stream window. GStreamer decode
 
 ### Ultrawide screens
 
-For a 5120 × 1440 display, select HEVC if the host and client support it. Open the statistics overlay with **Ctrl+Alt+Shift+S** and check the incoming resolution. LightRays scales a 5120 × 1440 session to 4096 × 1152 when it uses its H.264 fallback. LightRays applies this limit in its H.264 encoding path.
+While the desktop app is running and signed in, it checks your own game sessions every 15 seconds. In the foreground, the alert offers **Join** and **Take over** when one device is connected. In the background, Streamarr sends a system notification. Open **Continue Watching** to select the session. A game running only on this desktop stays silent. The administrator sets the inactivity reminder interval.
+
+For a 5120 × 1440 display, select HEVC or AV1 if the host and client support it. Open the statistics overlay with **Ctrl+Alt+Shift+S** and check the incoming resolution. LightRays scales a 5120 × 1440 session to 4096 × 1152 when it uses its H.264 fallback. LightRays applies this limit in its H.264 encoding path.
 
 If the overlay already shows 5120 × 1440 and there are black bars at the sides, check the game's display settings. A title screen or cinematic may use a narrower aspect ratio than the game itself.
 
@@ -236,7 +238,7 @@ Preview 4 adds the statistics overlay and packet loss warnings to Windows. Both 
 | Ctrl+Alt+Shift+K | Toggle keyboard grab |
 | Ctrl+Alt+Shift+S | Show or hide stream statistics |
 | Ctrl+Alt+Shift+D | Minimize the game window |
-| Ctrl+Alt+Shift+Q | Exit the stream |
+| Ctrl+Alt+Shift+Q | Choose whether to keep the game active or end the session |
 
 If the pointer stays in the center while the camera turns, relative mouse mode is active. Use **Ctrl+Alt+Shift+M** to point at items in a launcher or menu. Switch back for camera control.
 
@@ -482,6 +484,7 @@ What has been **measured**, and what has not:
 
 **Verified**
 
+- **Device switching on Linux.** In a test session with a 5120 × 1440 virtual display, Chromium received 4096 × 1152 over H.264. The native client joined at 1920 × 540 and resumed decoding after a forced signaling disconnect. A subsequent takeover released a held button on the virtual Xbox controller. Separate HEVC and AV1 checks decoded 5120 × 1440 in the native client.
 - **Live Linux stream.** The desktop diagnostic decoded 1,582 HEVC frames in 29 seconds at 5120 × 1440 over WebRTC from a remote LightRays server. The game reached its login screen. The test used a virtual display and measured decoded frames. It did not measure display latency or sustained frame rate during gameplay.
 - **Controller input.** An SDL virtual controller test checked independent stick, shoulder and trigger events, including input held while connecting and release on disconnect.
 - The app starts on Wayland, creates its configuration, and stores credentials in the OS

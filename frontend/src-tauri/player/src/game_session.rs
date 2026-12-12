@@ -153,6 +153,8 @@ pub enum SessionState {
     Resizing,
     /// The server said the container exited. Terminal.
     Ended { exit_code: Option<i64> },
+    /// The host released this peer. The game can continue on another client.
+    Detached,
     /// The client stopped it. Terminal.
     Stopped,
     /// Something failed. Terminal.
@@ -164,7 +166,7 @@ impl SessionState {
     pub fn is_terminal(&self) -> bool {
         matches!(
             self,
-            Self::Ended { .. } | Self::Stopped | Self::Failed { .. }
+            Self::Ended { .. } | Self::Detached | Self::Stopped | Self::Failed { .. }
         )
     }
 
@@ -314,6 +316,12 @@ impl GameSession {
                 Reaction::ContainerGone {
                     exit_code: *exit_code,
                 }
+            }
+            ServerMessage::Detached => {
+                if !self.state.is_terminal() {
+                    self.state = SessionState::Detached;
+                }
+                Reaction::Ignore
             }
             ServerMessage::Rumble { .. } => Reaction::Ignore,
             ServerMessage::PipelineError => {
@@ -696,6 +704,20 @@ mod tests {
     }
 
     #[test]
+    fn detached_peer_never_requests_a_server_stop() {
+        let mut s = session();
+        s.on_connected();
+        assert_eq!(
+            crate::protocol::ClientMessage::KeepActive.to_json(),
+            r#"{"type":"keep_active"}"#
+        );
+        let ack = ServerMessage::parse(r#"{"type":"detached"}"#).unwrap();
+        s.on_message(&ack);
+        assert_eq!(s.state, SessionState::Detached);
+        assert!(!s.stopped());
+    }
+
+    #[test]
     fn stopping_a_running_session_asks_the_server_to_stop() {
         let mut s = session();
         s.on_connected();
@@ -869,6 +891,7 @@ mod tests {
         let terminal = [
             SessionState::Ended { exit_code: None },
             SessionState::Stopped,
+            SessionState::Detached,
             SessionState::Failed {
                 reason: "x".to_string(),
             },

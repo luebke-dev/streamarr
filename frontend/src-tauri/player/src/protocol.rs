@@ -32,6 +32,8 @@ pub const INPUT_CHANNEL_LABEL: &str = "input";
 /// A message received from the Lightrays signalling WebSocket.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ServerMessage {
+    /// This peer has left the session, including after a takeover.
+    Detached,
     /// Initial SDP offer; the client answers it.
     Offer { sdp: String },
     /// Trickled ICE candidate.
@@ -67,6 +69,7 @@ impl ServerMessage {
         }
 
         match value.get("type").and_then(|v| v.as_str())? {
+            "detached" => Some(Self::Detached),
             "offer" => Some(Self::Offer {
                 sdp: value.get("sdp").and_then(|v| v.as_str())?.to_string(),
             }),
@@ -105,6 +108,8 @@ impl ServerMessage {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum ClientMessage {
+    #[serde(rename = "keep_active")]
+    KeepActive,
     /// SDP answer to the server's offer.
     Answer { sdp: String },
     /// Trickled ICE candidate. `sdpMLineIndex` must keep its camelCase name.

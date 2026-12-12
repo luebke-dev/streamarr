@@ -80,6 +80,7 @@
       </div>
       <video v-else ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
+        ref="touchPad"
         v-if="
           streaming &&
           status !== 'error' &&
@@ -148,7 +149,7 @@
               min="1"
               max="150"
               v-model.number="quality.bitrate"
-              @input="queueQuality"
+              @input="setManualRate"
             />
           </label>
           <q-toggle
@@ -527,7 +528,7 @@
             class="disconnect"
             :color="touchDevice ? undefined : 'negative'"
             tabindex="-1"
-            @click="onDisconnect"
+            @click="requestExit"
           >
             <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
               $t('playPage.gameDisconnect')
@@ -654,7 +655,7 @@ import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
 import TouchTrackpad from './TouchTrackpad.vue'
 import TouchGamepad from './TouchGamepad.vue'
-import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { setAndroidGameMode, requestControllerBattery } from 'src/services/nativePlayerCapacitor'
@@ -674,6 +675,7 @@ import { logger } from 'src/utils/logger'
 import { targets, neighbour } from 'src/utils/tvNavigation'
 import {
   videoRate,
+  webVideoRate,
   gameLimits,
   gameHealth,
   hasTouchGameControls,
@@ -685,7 +687,9 @@ import { useGameLayout, gamePosition, useGameControlProfile } from 'src/composab
 import GameVideo from './GameVideo.vue'
 const props = defineProps({
   desktopState: Object,
+  gameSize: Object,
   attached: Boolean,
+  takeover: Boolean,
   sessionId: { type: String, required: true },
   wsTicket: { type: String, default: '' },
   websocketUrl: { type: String, default: '' },
@@ -700,6 +704,7 @@ const gamePoster = usePosterSource(() =>
   getMediaImageUrl(props.gameMedia, { preferBackdrop: false, fallback: null }),
 )
 const gameVideo = ref(null)
+const touchPad = ref(null)
 const mediaDock = ref(null)
 const android = isAndroidApp()
 const immersive = ref(false)
@@ -707,9 +712,13 @@ const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
 const { controls, personal, selectProfile, flush } = useGameControlProfile(props.gameId, auth)
 const saved = readPreferences()
+const autoRate = ref(!saved.bitrate)
+const sourceSize = ref(props.desktopState || props.gameSize || { width: 1280, height: 720 })
+const suggestedRate = (fps) =>
+  (desktop ? videoRate : webVideoRate)({ ...saved, bitrate: 0, fps }, sourceSize.value) / 1000
 const quality = ref({
   fps: saved.fps || 60,
-  bitrate: saved.bitrate || (desktop ? videoRate(saved, props.desktopState) / 1000 : 10),
+  bitrate: saved.bitrate || suggestedRate(saved.fps),
   adaptive: saved.adaptive !== false,
   rumble: saved.rumble !== false,
   rumbleStrength: saved.rumbleStrength ?? 100,
@@ -728,7 +737,12 @@ function toggleTool(key) {
 }
 const resolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
 function tuneQuality() {
-  writePreferences({ ...readPreferences(), ...quality.value })
+  if (autoRate.value) quality.value.bitrate = suggestedRate(quality.value.fps)
+  writePreferences({
+    ...readPreferences(),
+    ...quality.value,
+    bitrate: autoRate.value ? 0 : quality.value.bitrate,
+  })
   stream.applyQuality()
 }
 function resizeTo(size) {
@@ -830,6 +844,7 @@ const stream = useLightraysStreaming({
   phoneRumble,
   android,
   onDetached: detached,
+  onInputReset: () => touchPad.value?.reset(),
   onPadMenu,
   quality: effective,
   nativeQuality: desktop
@@ -837,6 +852,7 @@ const stream = useLightraysStreaming({
         invoke('game_quality', params).catch((error) => logger.debug('Game quality', error))
     : null,
   rumbleEnabled: readPreferences().rumble !== false,
+  attached: props.attached,
   renewTicket: props.attached
     ? async (sid) =>
         (await attachGameSession(props.gameId, { session_id: sid, mode: 'join' })).ws_ticket
@@ -871,8 +887,8 @@ const stats = computed(() => {
     loss: stream.stats?.value?.loss,
     target: stream.stats?.value?.target,
     mbps: info.mbps?.toFixed(1) ?? '—',
-    rtt: Math.round(info.rtt_ms ?? 0),
-    jitter: info.jitter_ms ?? '—',
+    rtt: info.rtt_ms == null ? '—' : Math.round(info.rtt_ms),
+    jitter: info.jitter_ms?.toFixed(1) ?? '—',
   }
 })
 const controllerIcon = computed(() => {
@@ -882,6 +898,29 @@ const controllerIcon = computed(() => {
   if (/nintendo|joy-con/i.test(name)) return 'mdi-nintendo-switch'
   return 'mdi-gamepad-variant'
 })
+// A joined stream may be smaller than the display. Re-evaluate only on
+// resolution changes so a stats tick cannot undo congestion control.
+watch(
+  () => stats.value?.resolution,
+  (size) => {
+    const match = /^(\d+)[x×](\d+)$/.exec(size || '')
+    if (!match || !autoRate.value || !+match[1] || !+match[2]) return
+    sourceSize.value = { width: +match[1], height: +match[2] }
+    const rate = suggestedRate(quality.value.fps)
+    if (rate !== quality.value.bitrate) {
+      quality.value.bitrate = rate
+      stream.applyQuality()
+    }
+  },
+)
+if (desktop)
+  watch(
+    () => props.desktopState.phase,
+    (phase) => {
+      if (phase === 'streaming') stream.applyQuality()
+    },
+    { immediate: true },
+  )
 const health = computed(() => gameHealth(stats.value))
 if (android)
   watch(stats, (value) => {
@@ -916,20 +955,32 @@ watch(
 
 let qualityTimer,
   contextTimer,
-  sending = false,
+  sending = null,
   shared = false
+function setManualRate() {
+  autoRate.value = false
+  queueQuality()
+}
 function queueQuality() {
   clearTimeout(qualityTimer)
   qualityTimer = setTimeout(tuneQuality, 250)
 }
-async function publish() {
+async function flushContext() {
+  if (sending) await sending.catch(() => {})
+  await publish(true)
+}
+async function publish(parked = false) {
   if (disposed || sending || !streaming.value || !props.sessionId || !auth.user?.guid) return
   const media = gameVideo.value?.snapshot?.()
   if (media === undefined && gameVideo.value?.snapshot) return
-  sending = true
   try {
     const id = props.sessionId
-    const elapsed = await publishGameContext(id, stats.value, media || (shared ? null : undefined))
+    sending = publishGameContext(
+      id,
+      stats.value,
+      media ? { ...media, parked: parked === true } : shared ? null : undefined,
+    )
+    const elapsed = await sending
     if (disposed || props.sessionId !== id) return
     if (Number.isFinite(elapsed)) {
       sessionOrigin = performance.now() - elapsed * 1000
@@ -939,19 +990,24 @@ async function publish() {
   } catch {
     /* telemetry must never interrupt a game */
   } finally {
-    sending = false
+    sending = null
   }
 }
 let restored = false
 watch(
-  [streaming, () => props.sessionId],
+  [
+    () => streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
+    () => props.sessionId,
+  ],
   async ([active, id]) => {
     clearInterval(contextTimer)
     if (!active || !id || !auth.user?.guid) return
-    contextTimer = setInterval(publish, 10000)
+    contextTimer = setInterval(() => {
+      if (!exiting.value) void publish()
+    }, 10000)
     if (!restored && props.attached) {
       restored = true
-      const media = await companionForSession(id).catch(() => null)
+      const media = await companionForSession(id, props.takeover).catch(() => null)
       if (media && !disposed && props.sessionId === id) await gameVideo.value?.restore(media)
     }
     if (!disposed) void publish()
@@ -1157,7 +1213,7 @@ onBeforeRouteLeave(() => {
     keyboard.value = settingsOpen.value = false
     return false
   }
-  if (android && props.sessionId && status.value !== 'error') {
+  if (props.sessionId && status.value !== 'error') {
     requestExit()
     return false
   }
@@ -1179,7 +1235,9 @@ onMounted(async () => {
     const removePicture = unlisten
     const removePad = await listen('game:pad-menu', ({ payload }) => {
       if (disposed) return
-      if (payload === 'disconnected') {
+      if (payload === 'exit') {
+        requestExit()
+      } else if (payload === 'disconnected') {
         controllerMenu.value = false
         toolbarVisible.value = false
       } else if (payload === 'guide') {
@@ -1200,7 +1258,7 @@ onMounted(async () => {
     immersive.value = await setAndroidGameMode(true)
     if (stopRequested) return
   }
-  if (android) localGameSession.value = props.sessionId
+  if (android || desktop) localGameSession.value = props.sessionId
   stream.connectWebSocket(props.sessionId, props.wsTicket, props.iceServers, props.websocketUrl)
 })
 
@@ -1212,10 +1270,8 @@ onBeforeUnmount(() => {
   clearTimeout(qualityTimer)
   clearTimeout(exitTimer)
   unlisten?.()
-  if (android) {
-    if (localGameSession.value === props.sessionId) localGameSession.value = ''
-    setAndroidGameMode(false)
-  }
+  if (localGameSession.value === props.sessionId) localGameSession.value = ''
+  if (android) setAndroidGameMode(false)
   stream.stopStream()
 })
 
@@ -1234,10 +1290,8 @@ watch(toolbarVisible, (visible) => {
 watch(status, (next) => {
   if (next === 'error') {
     stream.stopStream(true)
-    if (android) {
-      if (localGameSession.value === props.sessionId) localGameSession.value = ''
-      setAndroidGameMode(false)
-    }
+    if (localGameSession.value === props.sessionId) localGameSession.value = ''
+    if (android) setAndroidGameMode(false)
   }
 })
 
@@ -1285,6 +1339,8 @@ function requestExit() {
   if (stopRequested || exitOpen.value) return
   exitFailed.value = false
   exitOpen.value = true
+  nextTick(() => wrapper.value?.querySelector('.cancel-exit')?.focus())
+  if (document.pointerLockElement) document.exitPointerLock?.()
   if (!padMenu.value) stream.suspendGamepad()
 }
 
@@ -1292,6 +1348,8 @@ function cancelExit() {
   if (exiting.value) return
   exitOpen.value = false
   stream.resumeGamepad()
+  if (desktop && !controllerMenu.value)
+    invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
 }
 
 function exitError() {
@@ -1309,9 +1367,11 @@ async function confirmExit(choice) {
       // No live socket can acknowledge keep_active during a network outage.
       if (interrupted.value) return detached()
       // Flush the latest position without holding up a disconnect on a weak link.
-      await Promise.race([publish(), new Promise((resolve) => setTimeout(resolve, 500))])
+      await Promise.race([flushContext(), new Promise((resolve) => setTimeout(resolve, 500))])
       if (disposed || stopRequested) return
-      if (!stream.keepGameActive()) return exitError()
+      if (desktop) await invoke('game_keep_active')
+      else if (!stream.keepGameActive()) return exitError()
+      if (disposed || stopRequested) return
       exitTimer = setTimeout(exitError, 5000)
       return
     }
@@ -1326,14 +1386,6 @@ async function onBack() {
   if (android && status.value !== 'error') return requestExit()
   await stopRemoteSession()
   emit('back')
-}
-
-async function onDisconnect() {
-  if (android) return requestExit()
-  if (desktop) return emit('disconnected')
-  await stopRemoteSession()
-  stream.stopStream()
-  emit('disconnected')
 }
 </script>
 

@@ -45,23 +45,11 @@
             <!-- Bottom overlay with title and progress -->
             <div class="absolute-bottom content-overlay q-pa-sm">
               <div class="text-subtitle2 ellipsis-2-lines text-white">{{ getTitle(item) }}</div>
-              <div v-if="['game', 'games'].includes(item.content_type)" class="text-caption">
-                <div v-if="item.live?.context?.resolution">
-                  {{ item.live.context.resolution }} · {{ item.live.context.fps }} FPS<br />
-                  {{ item.live.context.ping }} ms · {{ item.live.context.loss }}%
-                  {{ $t('playPage.packetLoss') }}
-                </div>
-                <q-icon name="mdi-gamepad-variant" />
-                {{
-                  $t(
-                    item.live?.devices >= 2
-                      ? 'viewingHistory.twoDevices'
-                      : 'viewingHistory.continuePlaying',
-                  )
-                }}
+              <div v-if="item.live?.devices >= 2" class="text-caption">
+                {{ $t('viewingHistory.twoDevices') }}
               </div>
               <q-linear-progress
-                v-else
+                v-else-if="!['game', 'games'].includes(item.content_type)"
                 :value="item.progress_percentage / 100"
                 color="primary"
                 track-color="grey-8"

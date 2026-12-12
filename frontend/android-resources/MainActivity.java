@@ -25,6 +25,14 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();
-        media.streamarr.player.PipSupport.INSTANCE.enterIfPlaying(this);
+        StreamarrPlayerPlugin plugin = player();
+        if (plugin != null) plugin.enterPictureInPicture();
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean active, android.content.res.Configuration config) {
+        super.onPictureInPictureModeChanged(active, config);
+        StreamarrPlayerPlugin plugin = player();
+        if (plugin != null) plugin.systemPipChanged(active);
     }
 }

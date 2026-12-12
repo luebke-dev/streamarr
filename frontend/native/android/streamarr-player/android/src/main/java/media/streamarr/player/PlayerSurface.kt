@@ -50,6 +50,25 @@ import androidx.media3.ui.PlayerView
 class PlayerSurface(private val activity: Activity, private val web: android.webkit.WebView) {
     private var playerView: GesturePlayerView? = null
     private var mini: PlayerView? = null
+    private var bounds: org.json.JSONObject? = null
+    private var pipContent = PipContent.NONE
+
+    internal fun systemPip(content: PipContent) {
+        pipContent = content
+        val video = mini ?: return
+        video.visibility = if (content == PipContent.GAME) View.INVISIBLE else View.VISIBLE
+        if (content == PipContent.VIDEO) {
+            video.translationX = 0f
+            video.translationY = 0f
+            video.layoutParams = video.layoutParams.apply {
+                width = ViewGroup.LayoutParams.MATCH_PARENT
+                height = ViewGroup.LayoutParams.MATCH_PARENT
+            }
+        } else if (content == PipContent.NONE) {
+            bounds?.let { video.placeGameVideo(web, it) }
+        }
+    }
+
     private var immersive: PlaybackWindow? = null
     private var brightness = -1f
     private var transcoding = false
@@ -57,7 +76,10 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     internal fun configure(options: com.getcapacitor.JSObject) {
         playerView?.extras?.configure(options)
         mini?.let { video ->
-            options.optJSONObject("bounds")?.let { video.placeGameVideo(web, it) }
+            if (pipContent == PipContent.NONE) options.optJSONObject("bounds")?.let {
+                bounds = it
+                video.placeGameVideo(web, it)
+            }
             if (options.has("videoVolume")) {
                 video.player?.volume = options.optDouble("videoVolume", 1.0).coerceIn(0.0, 1.0).toFloat()
             }
@@ -106,7 +128,10 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
         if (request.gameOverlay) mini?.let { return it }
         if (mini != null || request.gameOverlay) detach()
         if (request.gameOverlay) {
-            return gameVideo(web).also { mini = it }
+            return gameVideo(web).also {
+                mini = it
+                systemPip(pipContent)
+            }
         }
         transcoding = request.isTranscode
         playerView?.let {
@@ -187,6 +212,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     fun detach() {
         mini?.let { it.player = null; (it.parent as? ViewGroup)?.removeView(it) }
         mini = null
+        bounds = null
         val view = playerView ?: return
         showPartyDialog(false)
         view.extras.release()

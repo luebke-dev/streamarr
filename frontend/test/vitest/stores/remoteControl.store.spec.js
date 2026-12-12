@@ -374,7 +374,7 @@ describe('useRemoteControlStore', () => {
   describe('boot handler (remote_control)', async () => {
     function registerBootHandler() {
       const router = { push: vi.fn() }
-      bootRemoteControl({ router })
+      bootRemoteControl({ router, app: { config: { globalProperties: { $t: (key) => key } } } })
       const call = mockWs.on.mock.calls.find(([event]) => event === 'remote_control')
       return { router, handler: call?.[1] }
     }
