@@ -1,6 +1,6 @@
 # Streamarr Cloud
 
-**Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Endkundenpreise für den Pilotbetrieb sind festgelegt.
+**Produktvorschlag vom 12. Dezember 2026.** Es gibt noch keinen buchbaren Dienst. Die Pilotphase ist kostenlos. Die angegebenen Preise gelten erst nach der Pilotphase.
 
 ## Nutzen und Finanzierung
 
@@ -8,7 +8,13 @@ Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwi
 
 [Home Assistant Link](https://www.home-assistant.io/link/), vormals Home Assistant Cloud, verbindet Fernzugriff, verschlüsselte Backups, Sprachdienste und Support mit der Finanzierung von Open Source. [Nabu Casa](https://www.nabucasa.com/link/) nennt 7,50 EUR monatlich oder 75 EUR jährlich als Euro-Preise. Bei Streamarr bestimmen vor allem Video- und Spieleverkehr die Kosten.
 
-### Streamarr Cloud für einen Haushalt mit einem Server
+### Kostenlose Startphase bis einschließlich 100 Cloud-Haushalte
+
+Die ersten 100 Cloud-Haushalte nutzen Streamarr Cloud während der Pilotphase kostenlos. Ein Haushalt zählt einmal, unabhängig von Nutzerprofilen und Geräten. Es ist keine Zahlungsmethode erforderlich. Das Projekt trägt die Betriebskosten. Bei 100 Haushalten liegen allein die geschätzten monatlichen Relay-Kosten je nach Szenario zwischen 17,97 € und 41,93 €.
+
+Mit dem 100. Haushalt ist das Pilotziel erreicht. Wir kündigen das Ende der kostenlosen Phase vorab an. Der Zähler löst keine Zahlung aus. Wer danach die Cloud weiter nutzen möchte, bucht aktiv ein Abo. Es gibt keine rückwirkenden Gebühren. Die ersten 100 erhalten damit keinen dauerhaften Gratistarif. Nach dem Übergang bleibt der reguläre Betrieb auch bei sinkender Nutzerzahl bestehen. Die eigene Installation funktioniert unabhängig davon weiter.
+
+### Reguläre Preise nach der Pilotphase für einen Haushalt mit einem Server
 
 | Abrechnung | Bruttopreis | Pro Monat | Pro Jahr |
 | --- | ---: | ---: | ---: |
