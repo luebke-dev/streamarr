@@ -630,13 +630,7 @@ pub fn build_ice_servers(config: &ServerConfig) -> Vec<serde_json::Value> {
         let url = config.stun_server.replace("stun://", "stun:");
         servers.push(serde_json::json!({ "urls": url }));
     }
-    if !config.turn_server.is_empty() {
-        // turn_server contains just the host:port (or turn://host:port)
-        let base = config
-            .turn_server
-            .strip_prefix("turn://")
-            .unwrap_or(&config.turn_server);
-        let url = format!("turn:{base}");
+    if let Some(url) = config.turn_ice_url() {
         let mut entry = serde_json::json!({ "urls": url });
         if !config.turn_username.is_empty() {
             entry["username"] = serde_json::Value::String(config.turn_username.clone());
@@ -1035,6 +1029,32 @@ mod tests {
                 "RUN_GAMESCOPE=1".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn self_hosted_turn_uses_the_same_endpoint_on_both_peers() {
+        let mut config = test_config();
+        config.stun_server.clear();
+        config.turn_server.clear();
+        assert!(build_ice_servers(&config).is_empty());
+        assert!(config.turn_gstreamer_url().is_empty());
+        config.turn_username = "u@example".into();
+        config.turn_password = "p@:s/%".into();
+        for prefix in ["", "turn:", "turn://"] {
+            config.turn_server = format!("{prefix}relay.example.org:3478");
+            assert_eq!(
+                build_ice_servers(&config),
+                vec![serde_json::json!({
+                    "urls": "turn:relay.example.org:3478",
+                    "username": "u@example",
+                    "credential": "p@:s/%"
+                })]
+            );
+            assert_eq!(
+                config.turn_gstreamer_url(),
+                "turn://u%40example:p%40%3As%2F%25@relay.example.org:3478"
+            );
+        }
     }
 
     #[test]

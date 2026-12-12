@@ -51,6 +51,14 @@ Der Eingang liest den öffentlichen Hostnamen per SNI und leitet TLS zum lokalen
 - PostgreSQL mit einem schreibenden Primary und zwei Standbys in getrennten Ausfallbereichen. Mindestens eine synchrone Bestätigung bei kritischen Writes. Vor Promotion alten Primary isolieren und nachweisen, dass der Nachfolger alle bestätigten Transaktionen besitzt. Bei unklarer Datenlage Schreibpause. [CloudNativePG beschreibt die Grenzen synchroner Replikation beim Failover](https://cloudnative-pg.io/documentation/1.27/failover/). Operator und konkrete Version erst nach Partitionstest freigeben. Verschlüsselte WAL-Archive und Basissicherungen außerhalb des Clusters, Wiederherstellung auf einen Zeitpunkt regelmäßig proben.
 - Datenbankbudget über alle Repliken inklusive Updates begrenzen. Keine zentrale Redis-Abhängigkeit für den Betrieb der Tunnel. Für OIDC, Objektspeicher, Zertifikate und Schlüsselverwaltung Ausfälle separat testen. Cloud-Kosten für diese Infrastruktur zusätzlich zum [Relay-Rechner](relay-kosten.html) kalkulieren.
 
+## Eigener TURN-Server
+
+Betreiber können ein eigenes Relay ohne Cloud-Konto, Abo oder Cloud-Kontingent verwenden. [Compose und Helm](../docs/getting-started/installation.md#your-own-turn-server) reichen die bestehende Konfiguration an Lightrays weiter. Eigene TURN-Zugangsdaten bleiben zwischen Installation und berechtigten Clients. Kein Upload in die Cloud, auch bei einer Konfigurationssicherung.
+
+Für die Cloud-Integration gilt die lokale Auswahl. Direkte Verbindungen bleiben bevorzugt. Bei konfiguriertem eigenem TURN darf der Client ausschließlich eigene Relay-Kandidaten erhalten. Cloud-Backups und Fernzugriff ändern diese Auswahl nicht. Ein Wechsel zum Cloud-Relay erfordert eine ausdrückliche Freigabe. Bei unerreichbarem eigenen Relay die Ursache anzeigen und keine kostenpflichtige Weiterleitung starten.
+
+Abnahmetest für alle Clients mit blockiertem Direktweg und gesperrten Cloud-Endpunkten durchführen. Das ausgewählte ICE-Paar muss das eigene Relay nutzen. Mit aktivem Cloud-Konto wiederholen und prüfen, dass keine Cloud-Allocation und kein Relay-Verbrauch gebucht wurden.
+
 ## TURN für zwei externe Endpunkte
 
 Bei uns laufen Lightrays im Haushalt und der Client beispielsweise im Mobilfunk. Beide müssen eine öffentliche Relay-Adresse erreichen können. HTTP-Ingress und TURN haben unterschiedliche Anforderungen.
