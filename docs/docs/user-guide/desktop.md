@@ -240,6 +240,26 @@ Preview 4 adds the statistics overlay and packet loss warnings to Windows. Both 
 
 If the pointer stays in the center while the camera turns, relative mouse mode is active. Use **Ctrl+Alt+Shift+M** to point at items in a launcher or menu. Switch back for camera control.
 
+### Watching a series during a game
+
+In development builds with game streaming, press **Ctrl+Alt+Shift+P** in the game window to open Streamarr's control panel. Choose an episode from **Continue Watching**. The Linux client draws the episode over the game. Builds using an external mpv player open a small always-on-top window.
+
+On Linux, press **Ctrl+Alt+Shift+Z** to release the mouse. Drag the video to move it, scroll to resize it, or use the controls beside the picture. Click outside the video to resume game input.
+
+Hold **Ctrl+Alt+Shift** while pressing any of these keys in the game window.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume the episode |
+| Left / Right | Seek backward or forward 10 seconds |
+| Page Up / Page Down | Previous or next episode |
+| I | Skip the marked intro, credits or outro when available |
+| U | Mute or unmute the episode |
+| V | Switch picture size in the embedded player |
+| Backspace | Close the episode and keep playing |
+
+The Streamarr control panel also supports virtual sticks, a trackpad and an on-screen keyboard. Open **Customize touch controls** to move and resize the controls or configure stick lock.
+
 ### GStreamer is needed for games, and is not bundled
 
 Games need GStreamer **1.22 or newer** with several plugins: `webrtcbin`,

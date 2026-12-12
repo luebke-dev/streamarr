@@ -64,22 +64,37 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 ### Playing on Android
 
-On this Google Pixel, **Red Dead Redemption** is streaming from a Lightrays host while an episode plays in picture-in-picture (PiP). The native Android game client is experimental.
+Play **Red Dead Redemption** and watch **11.22.63** on the same screen. These captures come from a Google Pixel connected to a live Lightrays session. The native Android game client is experimental.
 
-![Red Dead Redemption on a Pixel with a series playing in the lower right, touch controls and the game toolbar open](docs/docs/assets/screenshots/rdr-android-pip.jpg)
+![Red Dead Redemption on a Pixel with touch controls, live stream statistics and the playback bar for 11.22.63 above the video](docs/docs/assets/screenshots/rdr-android-pip.jpg)
 
-1. **Resume a series.** Tap the three dots to open the game toolbar. Tap the PiP icon and choose an episode from **Continue Watching**.
-2. **Control playback.** Tap the PiP icon again to show or hide playback controls. Pause, seek, mute or switch episodes without leaving the game. Skip buttons appear when the episode has matching markers.
-3. **Arrange the controls.** Open **Customize touch controls** → **Edit layout**. Drag the video and controls into place, tap an item to resize it, then save. The D-pad and ABXY buttons each move as a group.
+- **Pick something to watch or listen to.** Tap an empty area of the game to reveal the toolbar. In trackpad mode, tap the top edge. Open **Media** to resume a series, choose a movie or play music.
+- **Control playback.** Use the row below the toolbar to seek or change episodes. Double-tap the video to pause or resume. Skip buttons appear when an episode has matching markers.
+- **Position the video.** Drag from the middle of the video. It moves out of the way when the toolbar opens and returns when it closes. Tap the lock to keep the video in place and prevent stray taps from opening the toolbar.
+
+<details>
+<summary>Locked screen and separate audio controls</summary>
+
+Tap the padlock at the top to unlock the toolbar. You can still double-tap the video or swipe up and down along its right edge to change the video volume.
+
+![Locked gameplay with the toolbar hidden, a padlock at the top and the episode in the upper right](docs/docs/assets/screenshots/rdr-android-locked.jpg)
+
+Tap the speaker in the toolbar to open **Volume**. The first slider adjusts Android media volume. The other two let you turn down the game while keeping the dialogue audible.
+
+![Android volume mixer with separate sliders for system media, game sound and video sound during Red Dead Redemption](docs/docs/assets/screenshots/rdr-android-mixer.jpg)
+
+</details>
+
+<details>
+<summary>Touch layouts and gameplay with the controller hidden</summary>
+
+Open **Customize touch controls** → **This game** to start with a copy of your default layout. Choose **Edit layout** to move or resize the video and controls. The D-pad and ABXY buttons each move as a group. Switching back to **Default** keeps your custom layout for later.
 
 For long stretches of movement, enable **Stick lock** for either stick. Drag to the outer ring until the lock appears, then lift your thumb. Tap the stick to release it.
 
-<details>
-<summary>More gameplay screenshots with touch controls shown and hidden</summary>
-
 ![Red Dead Redemption streamed to a Pixel with Streamarr’s virtual sticks, triggers and buttons visible](docs/docs/assets/screenshots/rdr-android-touch.jpg)
 
-![The same Android session at the ranch with the virtual controller hidden](docs/docs/assets/screenshots/rdr-android.jpg)
+![The Android session at the ranch with the virtual controller hidden](docs/docs/assets/screenshots/rdr-android.jpg)
 
 </details>
 
