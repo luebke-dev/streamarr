@@ -1145,10 +1145,14 @@ class TestContinueWatchingEpisodeDedup:
         assert items[0]["show_title"] == "Test Show"
         assert items[0]["season_number"] == 1
 
+    @pytest.mark.parametrize("episode_type", [MediaType.SHOWS, MediaType.EPISODES])
     async def test_continue_watching_episode_filter(
-        self, client: AsyncClient, test_user: User, user_headers, movie, show_hierarchy
+        self, client: AsyncClient, test_user: User, user_headers, movie, show_hierarchy,
+        db_session, episode_type,
     ):
-        """Continue watching with content_type=episode filter."""
+        """Both legacy show children and typed episodes belong in the picker."""
+        show_hierarchy["ep1"].media_type = episode_type
+        await db_session.commit()
         # Movie progress
         await client.post(
             "/api/viewing-history",
