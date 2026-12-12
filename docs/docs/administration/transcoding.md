@@ -69,12 +69,12 @@ Timeline scrubbing thumbnails are generated automatically alongside every video 
 
 ## Automatic intro detection
 
-The worker uses a separate Chromaprint container to compare the first ten minutes of episodes within a season. Set `CHROMAPRINT_IMAGE` on the worker to override `ghcr.io/luebke-dev/streamarr-fingerprint:main`. On Kubernetes, publish this image to a registry accessible to the job pods.
+The worker uses a separate Chromaprint container to compare the first ten minutes of episodes within a season. Set `CHROMAPRINT_IMAGE` on the worker to override `ghcr.io/luebke-dev/streamarr-fingerprint:stable`. On Kubernetes, publish this image to a registry accessible to the job pods.
 
 To build it locally on the Docker host, run the following command from the repository root.
 
 ```sh
-docker build --target fingerprint -f deployment/docker/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:main deployment/docker/ffmpeg
+docker build --target fingerprint -f deployment/docker/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:stable deployment/docker/ffmpeg
 ```
 
 For existing seasons, the admin endpoint `POST /api/media/seasons/{season_id}/detect-markers` queues analysis and fills missing fingerprints. Check the detected times before enabling automatic skipping.

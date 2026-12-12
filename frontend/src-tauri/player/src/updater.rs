@@ -79,14 +79,13 @@ impl Channel {
 
 /// A version, split into numeric components.
 ///
-/// The project's versions look like `2026.2.1`, but a pre-release suffix is possible in
-/// principle, so it is stripped rather than rejected — a version the app cannot parse must
-/// not stop it from updating.
+/// Keep the beta sequence so updates within a monthly preview line sort numerically.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Version {
     components: Vec<u64>,
     /// Whether this is a pre-release (`-beta.1`).
     prerelease: bool,
+    beta: Option<u64>,
 }
 
 impl Version {
@@ -117,6 +116,7 @@ impl Version {
         Some(Self {
             components,
             prerelease,
+            beta: suffix.and_then(|s| s.strip_prefix("beta.")?.parse().ok()),
         })
     }
 
@@ -134,6 +134,9 @@ impl Version {
         }
         // Same numbers: a release beats a pre-release of the same version, so a beta build
         // is offered the final release of the version it is already on.
+        if let (Some(mine), Some(theirs)) = (self.beta, other.beta) {
+            return mine > theirs;
+        }
         other.prerelease && !self.prerelease
     }
 }
@@ -443,6 +446,14 @@ mod tests {
         assert!(Version::parse("1.2.1")
             .unwrap()
             .is_newer_than(&Version::parse("1.2").unwrap()));
+    }
+
+    #[test]
+    fn numbered_betas_advance_in_numeric_order() {
+        let early = Version::parse("2026.12.0-beta.2").unwrap();
+        let late = Version::parse("2026.12.0-beta.10").unwrap();
+        assert!(late.is_newer_than(&early));
+        assert!(!early.is_newer_than(&late));
     }
 
     #[test]

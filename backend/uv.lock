@@ -1849,7 +1849,7 @@ wheels = [
 
 [[package]]
 name = "streamarr"
-version = "2026.2.1"
+version = "2026.12.0b1"
 source = { editable = "." }
 dependencies = [
     { name = "aiodocker" },

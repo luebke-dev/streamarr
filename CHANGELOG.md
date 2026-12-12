@@ -2,11 +2,11 @@
 
 All notable changes to Streamarr are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-calendar-ish versions — `year.release.patch` — see
+CalVer — `year.month.patch` — see
 [Releases](docs/docs/developer-guide/releases.md).
 
 Every released version has a matching `v<version>` tag and, once published, a
-GitHub Release carrying the desktop bundles and the upgrade notes. Changes that
+GitHub Release with generated notes and deployment files. Changes that
 need operator action (a migration to run, a setting to revisit) are listed under
 **Upgrade notes**, not hidden in a list of fixes.
 
@@ -17,6 +17,10 @@ the work that landed since the project became Streamarr, grouped the way a
 release note would group it. Everything before that is in `git log`.
 
 ### Upgrade notes
+
+- Docker Compose defaults to `stable`. The `latest` alias follows the same image.
+  Set `IMAGE_TAG=beta` to follow previews or `IMAGE_TAG=dev` for tested main builds.
+  Keep the database and keys together when migrating. See the [installation guide](docs/docs/getting-started/installation.md).
 
 - **PostgreSQL `mediatype` enum.** `AUTHORS` is now part of the enum. The
   migration runs with `alembic upgrade head`; without it, `/api/trailers`,

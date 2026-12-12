@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import platform
+import re
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from ipaddress import ip_address
@@ -93,7 +94,7 @@ def _is_private_or_local(address: str | None) -> tuple[bool, bool]:
 
 def _app_version() -> str:
     try:
-        return version("streamarr")
+        return re.sub(r"(?<=\d)b(\d+)$", r"-beta.\1", version("streamarr"))
     except PackageNotFoundError:
         return "unknown"
 
