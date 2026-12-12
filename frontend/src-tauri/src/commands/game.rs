@@ -368,6 +368,7 @@ fn default_bitrate() -> u32 {
 }
 
 impl GameLaunchRequest {
+    #[cfg(any(feature = "gamestream", test))]
     fn endpoint_and_body(&self) -> (String, String) {
         if let Some(id) = &self.join_session {
             return (
@@ -1275,8 +1276,6 @@ pub mod live {
         // The async task never touches GStreamer: it owns the socket and moves
         // strings. Anything else would put a thread-affine object into another
         // thread's hands.
-        let ticket = endpoint.ticket.clone().unwrap_or_default();
-        let url = endpoint.url.clone();
         // A clone for the reconnect loop: it asks "does anything still hold this
         // session" without going through the command channel, which the main loop
         // below drains.
@@ -1287,8 +1286,7 @@ pub mod live {
             .build()?;
         runtime.spawn(async move {
             if let Err(err) = signaling_loop(
-                url,
-                ticket,
+                endpoint,
                 outbound_rx,
                 inbound_tx,
                 server_override,
@@ -1778,8 +1776,7 @@ pub mod live {
     /// re-implementing the backoff here would be a second policy that could
     /// disagree with the tested one.
     async fn signaling_loop(
-        url: String,
-        ticket: String,
+        endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
         mut outbound: tokio::sync::mpsc::UnboundedReceiver<String>,
         inbound: std::sync::mpsc::Sender<ServerMessage>,
         server_override: Option<String>,
@@ -1790,6 +1787,8 @@ pub mod live {
         use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
         use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
 
+        let url = endpoint.url;
+        let ticket = endpoint.ticket.unwrap_or_default();
         // The policy needs a session, because "is anything left to reconnect to"
         // is a question about the session's state and nothing else can answer it.
         let launch = LaunchResponse {
