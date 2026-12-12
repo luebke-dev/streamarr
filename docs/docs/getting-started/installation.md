@@ -40,12 +40,15 @@ The interactive installer:
 
 ## Docker Compose (single host)
 
-The maintained production Compose file uses pre-built images from `registry.gitlab.com/streamarr.media`.
+The maintained production Compose file uses images from `ghcr.io/luebke-dev/streamarr-*`. The default `main` tag follows development builds. Set `IMAGE_TAG` to a published version or `sha-<full commit>` to pin a build.
 
 ```bash
 mkdir /srv/streamarr && cd /srv/streamarr
-# copy deployment/docker/docker-compose.yml and deployment/docker/.env.example here
+# Copy docker-compose.yml, frontend.conf.template and .env.example from deployment/docker here
 cp .env.example .env
+chmod 600 .env
+# Configure the values listed below before starting the stack.
+${EDITOR:-vi} .env
 docker compose up -d
 ```
 
