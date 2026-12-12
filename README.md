@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Streamarr</h1>
-<p align="center"><strong>Self-hosted media and game streaming in one library.</strong></p>
+<p align="center"><strong>Your media server, game streaming and library automation in one app.</strong></p>
 <p align="center">
   <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
   <a href="#screenshots">Screenshots</a> ·
@@ -15,7 +15,7 @@
   <a href="LICENSE">MIT license</a>
 </p>
 
-Watch a film, pick up a series or launch a game from the same home server. Streamarr brings movies, shows, music, games, books and photos together with shared search, accounts and lists. It runs on your hardware without subscriptions, license tiers or telemetry.
+Bring **movies, TV series, music, games, books and audiobooks** together on your own server. Play a game on your phone while a series runs in picture-in-picture. Queue an album while you browse, or open an EPUB right in your browser.
 
 ![Streamarr home screen featuring Sintel and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
 
@@ -23,14 +23,18 @@ Watch a film, pick up a series or launch a game from the same home server. Strea
 
 ## Get started
 
-On a fresh Linux machine, clone the repository and run the installer.
+For the current preview on Linux with Docker Compose 2.24 or newer, run
 
 ```bash
-git clone https://github.com/luebke-dev/streamarr.git
-sudo bash streamarr/deployment/install.sh
+mkdir streamarr && cd streamarr
+curl -fsSLo compose.yaml https://streamarr.luebke.dev/compose.yaml
+echo IMAGE_TAG=main > .env
+docker compose up -d --wait --wait-timeout 300
 ```
 
-It installs Docker, generates the secrets, and starts the stack. Setting things up by hand is just as supported — Docker Compose, Kubernetes (Helm), and Podman quadlets all live in [`deployment/`](deployment/). The [quick start](https://streamarr.luebke.dev/getting-started/quick-start/) then walks you through the setup wizard, your first library, and indexers.
+Open [Streamarr](http://localhost:3000/install) on the host to create your admin account and scan your first library. Streamarr generates its keys on first start and listens on localhost by default.
+
+[Remote setup, gaming and transcoding](https://streamarr.luebke.dev/getting-started/installation/) · [Compose file](deployment/docker/docker-compose.yml)
 
 ### Desktop preview
 
@@ -40,12 +44,12 @@ Both clients support media playback and native game streaming. On Windows, insta
 
 ## What's inside
 
-- **One library.** Search across movies, shows, music, games, books and photos. Save favourites and build lists across libraries.
+- **One library.** Search across movies, TV series, music, games, books, audiobooks and photos. Save favourites and build lists across libraries.
 - **Media playback.** Play files directly on compatible devices or let the server transcode them. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Pick a game from your library and play over Lightrays with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
 - **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
-- **Automated downloads.** Search configured indexers, follow new releases and choose quality and language preferences. Start watching while a download is in progress.
+- **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet, BitTorrent and Spotify downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
 
 The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev/docs/).

@@ -1,19 +1,20 @@
 # Welcome to Streamarr
 
-**Your all-in-one platform for media management, streaming, and automation.**
+**One self-hosted library for movies, TV series, music, games, books and audiobooks.**
 
 ## What is Streamarr?
 
-Streamarr combines what usually takes half a dozen tools: a streaming media center (like Jellyfin or Plex), download automation (like Sonarr/Radarr), and a WebRTC cloud-gaming service — in a single application, with one library, one user system, and one UI. Your media, your rules.
+Streamarr combines a media server, a music player, an EPUB reader, game streaming and library automation. Use one account to resume a series on another device, join a watch party or play a game from your GPU server.
 
-## One library, six media types
+## Explore the library
 
-| Media type | Highlights |
-|------------|------------|
+| Library | Features |
+| --- | --- |
 | [Movies](user-guide/movies.md) & [Shows](user-guide/shows.md) | TMDB/TVDB metadata, cast, trailers, localized translations |
 | [Music](user-guide/music.md) | Artists, albums, songs; persistent player with queue, shuffle, lyrics, and song identification |
 | [Games](user-guide/games.md) | IGDB metadata, Steam library import, playable in the browser via cloud streaming |
 | [Books](user-guide/books.md) | OpenLibrary metadata and an in-app EPUB reader |
+| [Audiobooks](user-guide/books.md#audiobooks) | Organize M4B titles and multi-file audiobooks in your Books library |
 | Photos | Photo libraries share the same unified media model |
 
 Explore people (actors, directors) across their filmography, and find everything with [search](user-guide/search.md) — typed autocomplete, saved filters, genre and platform browsing.
@@ -31,8 +32,10 @@ Explore people (actors, directors) across their filmography, and find everything
 
 ## Automate your library
 
+Streamarr can replace your *arr stack. Configure your indexers and download clients once, then follow a series to have new episodes added to your library automatically.
+
 - Newznab/Torznab [indexers](administration/indexers.md) with configurable quality and language scoring
-- [Download clients](administration/downloaders.md): SABnzbd and Deluge, plus three built-in Rust downloader services for usenet, torrents, and Spotify
+- [Built-in downloaders](administration/downloaders.md#the-built-in-downloader-services) for Usenet, BitTorrent and Spotify
 - Auto-download for monitored favorites, quality-upgrade scans, RSS sync, live download queue
 - Rule-based [smart collections and poster overlays](administration/smart-collections.md), fed by Trakt, IMDb, Letterboxd, AniList, MyAnimeList, MDBList, and TMDB lists
 
@@ -91,7 +94,7 @@ graph TB
 
 === "As an administrator"
 
-    1. [Install](getting-started/installation.md) Streamarr — one-line installer, Docker Compose, Helm, or Podman quadlets
+    1. [Install](getting-started/installation.md) Streamarr — Docker Compose, optional Linux installer, Helm, or Podman quadlets
     2. Follow the [quick start](getting-started/quick-start.md) through the setup wizard
     3. Create [libraries](administration/libraries.md) and configure [indexers](administration/indexers.md) and [download clients](administration/downloaders.md)
     4. Curate with [smart collections](administration/smart-collections.md), then set up [backups](administration/maintenance.md) and [monitoring](administration/monitoring.md)

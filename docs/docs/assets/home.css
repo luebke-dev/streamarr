@@ -17,7 +17,7 @@ button { cursor: pointer; font: inherit; color: inherit }
 .primary:hover { color: #031424; background: #b7e6ff }
 .primary span { margin-right: .4rem; font-size: .85em }
 section { padding: clamp(4rem, 8vw, 8rem) 0 }
-.intro, .feature { display: grid; grid-template-columns: 41% 55%; gap: 4%; align-items: center }
+.intro, .automation { display: grid; grid-template-columns: 41% 55%; gap: 4%; align-items: center }
 .intro { padding-top: clamp(3rem, 6vw, 6rem); padding-bottom: clamp(6rem, 10vw, 10rem) }
 .tag, .link { color: #88d4ff }
 .tag { text-transform: uppercase; letter-spacing: .16em; font-size: .77rem; font-weight: 700 }
@@ -31,9 +31,9 @@ small { display: block; margin-top: 1rem; color: #a7b6cc }
 .preview { position: relative; margin-right: 5% }
 main img { display: block; width: 100%; border: 1px solid #b5caff32; border-radius: 1.2rem; box-shadow: 0 20px 60px #0006 }
 .phone { position: absolute; width: 22%; bottom: -13%; right: -5%; border: 4px solid #243042; border-radius: 14% / 7% }
-.feature, #install, footer { border-top: 1px solid #ffffff16 }
-.feature { grid-template-columns: 55% 37%; gap: 8% }
-.movies { grid-template-columns: 37% 55% }
+.automation, #gaming, #install, footer { border-top: 1px solid #ffffff16 }
+.automation { grid-template-columns: 37% 55%; gap: 3rem 8% }
+
 #install { text-align: center }
 #install p { max-width: 60ch; margin-inline: auto }
 #install .actions { justify-content: center }
@@ -42,8 +42,8 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0 }
 footer { padding: 2rem 0; font-size: .9rem; color: #afbdd2 }
 footer span { margin-right: auto }
 @media (max-width: 850px) {
-  .intro, .feature { grid-template-columns: 100%; gap: 2.5rem }
-  .feature > div { grid-row: 1 }
+  .intro, .automation { grid-template-columns: 100%; gap: 2.5rem }
+  .automation > div:first-child { grid-row: 1 }
   h1 { font-size: clamp(3rem, 11vw, 5rem) }
   .intro { padding-top: 2rem }
   p { max-width: 54ch }
@@ -59,3 +59,79 @@ footer span { margin-right: auto }
 }
 
 #install .download { margin: 2rem auto .5rem }
+
+#gaming h2 { text-wrap: balance }
+#gaming p { max-width: 62ch }
+.gallery { display: grid; grid-template-columns: minmax(0, 2.35fr) minmax(305px, 1fr); align-items: center; gap: 2.5% }
+.gallery-screen { display: grid; position: relative; aspect-ratio: 1360 / 840; background: #030609; border-radius: 1.2rem; cursor: zoom-in }
+.gallery-screen img { position: absolute; height: 100%; object-fit: contain }
+.gallery-screen:is(:hover, :focus-visible) img { border-color: #83ceff }
+.gallery-options { display: grid; gap: .45rem }
+.gallery-options a { display: flex; gap: 4%; align-items: center; padding: .65rem; border-radius: .9rem; border: 1px solid transparent; line-height: 1.3 }
+.gallery-options a:hover { background: #ffffff0a }
+.gallery-options a[aria-current] { color: #9adaff; border-color: #83ceff8c; background: #83ceff12 }
+.gallery-options img { width: 32%; aspect-ratio: 1.85; object-fit: cover; border-radius: .5rem; box-shadow: none }
+.gallery-options small { font-weight: 400; margin-top: .3rem }
+.gallery-info { display: flex; align-items: baseline; flex-wrap: wrap; justify-content: space-between; gap: .8rem; margin-top: 1.5rem; font-size: .92rem; color: #a7b6cc }
+.gallery-info small { display: none }
+@media (max-width: 1050px) {
+  .gallery { grid-template-columns: 100%; gap: 1rem }
+  .gallery-options { grid-template-columns: repeat(4, minmax(0, 1fr)) }
+  .gallery-options a { flex-direction: column; text-align: center; padding: .45rem; gap: .5rem }
+  .gallery-options img { width: 100%; aspect-ratio: 1.8 }
+  .gallery-options small { display: none }
+  .gallery-info { margin-top: 1rem }
+  .gallery-info small { display: block; width: 100%; margin: 0; color: #f5f8ff; font-size: 1rem }
+}
+@media (max-width: 600px) {
+  .gallery-options { gap: .2rem; font-size: clamp(.72rem, 3.2vw, .9rem) }
+  .gallery-options a { padding: .23rem; border-radius: .55rem; overflow-wrap: anywhere }
+  .gallery-options img { border-radius: .3rem }
+  .gallery-info { font-size: .82rem }
+}
+
+.library-links { display: grid; grid-template-columns: repeat(3, max-content); column-gap: clamp(1rem, 3vw, 2.6rem); row-gap: .85rem; margin-bottom: 2rem }
+.library-links a { display: flex; align-items: center; gap: .55rem; font-size: .96rem }
+.library-links svg { width: 1.35rem; height: 1.35rem; fill: none; stroke: #88d4ff; stroke-width: 1.7; stroke-linejoin: round; stroke-linecap: round }
+@media (max-width: 440px), (min-width: 851px) and (max-width: 960px) {
+  .library-links { grid-template-columns: 1fr 1fr }
+}
+.tour { justify-content: center; flex-wrap: wrap; border-top: 1px solid #ffffff16; padding: 1.25rem 0; color: #b6dffc }
+.intro { padding-bottom: clamp(4rem, 7vw, 7rem) }
+#gaming, #library, #sharing { border-top: 1px solid #ffffff16 }
+#library p, #sharing p { max-width: 64ch }
+#gaming .gallery-screen { aspect-ratio: 2404 / 1080 }
+h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance }
+.shared, .together { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; align-items: center; margin-top: clamp(3rem, 6vw, 6rem) }
+.shared p { font-size: 1.08rem; margin: 1rem 0 }
+.streams { display: grid; grid-template-columns: repeat(2, 1fr); gap: 2rem 1rem; text-align: center; position: relative; font-weight: 600 }
+.host { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .6rem; padding: .8rem; color: #a7deff; background: #10233b; border: 1px solid #416488; border-radius: 1rem; position: relative }
+.host::after { position: absolute; content: ''; top: 100%; width: 52%; height: 2rem; border-inline: 1px solid #70c4f7 }
+.host img { width: 2rem; border: 0; box-shadow: none }
+.host small { margin: 0; font-weight: 400 }
+.seat img { aspect-ratio: 16/9; object-fit: cover; margin-bottom: .6rem; border-radius: .65rem }
+.together { margin-top: 0 }
+.workflow { list-style: none; padding: 0; margin: 0; counter-reset: step }
+.workflow li { counter-increment: step; position: relative; color: #b2bfd2; padding: 0 0 1.8rem 4rem }
+.workflow li:last-child { padding-bottom: 0 }
+.workflow li::before { content: counter(step, decimal-leading-zero); display: grid; place-items: center; position: absolute; left: 0; width: 2.6rem; height: 2.6rem; border: 1px solid #416488; border-radius: 50%; color: #88d4ff; background: #10233b; font-weight: 650 }
+.workflow li:not(:last-child)::after { content: ''; position: absolute; top: 2.7rem; bottom: 0; left: 1.3rem; border-left: 1px solid #416488 }
+.workflow a { display: block; color: #88d4ff; font-size: 1.15rem; margin-bottom: .35rem }
+.workflow a:hover { text-decoration: underline }
+.workflow b { color: white }
+.integrations { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem }
+#sharing .integrations { margin-top: 3rem }
+.integrations a { border-top: 1px solid #ffffff26; padding-top: 1rem; color: #b2bfd2; font-weight: 400 }
+.integrations strong { display: block; color: #88d4ff; margin-bottom: .4rem }
+.integrations a:hover strong { text-decoration: underline }
+@media (max-width: 850px) {
+  .shared, .together, .integrations { grid-template-columns: 100%; gap: 1.5rem }
+  .together div { grid-row: 1 }
+  .tour { display: grid; grid-template-columns: 1fr 1fr; font-size: .9rem; text-align: center }
+  .seat { font-size: .85rem }
+  .host small { width: 100% }
+  .gallery-screen { min-width: 0 }
+}
+@media (max-width: 1050px) {
+  #gaming .gallery-options { grid-template-columns: repeat(3, minmax(0, 1fr)) }
+}
