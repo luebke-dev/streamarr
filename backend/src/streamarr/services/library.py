@@ -552,6 +552,78 @@ class LibraryService:
                 disabled_types.add(item_type["name"])
         return disabled_types
 
+    async def _visible_media(
+        self, query, allowed_media_types, max_age, media_type=None, include_disabled_libraries=False,
+    ):
+        # Exclude items from disabled libraries
+        if not include_disabled_libraries:
+            disabled_types = await self.get_disabled_media_types()
+            if disabled_types:
+                query = query.where(MediaItem.media_type.notin_(disabled_types))
+
+        if max_age is not None:
+            from streamarr.utils.age_rating import age_filter_clause
+            query = query.where(age_filter_clause(max_age))
+
+        if media_type:
+            query = query.where(MediaItem.media_type == media_type)
+        if allowed_media_types is not None:
+            query = query.where(MediaItem.media_type.in_(allowed_media_types))
+
+        return query
+
+    async def _local_metadata_query(self, allowed_media_types, max_age):
+        query = await self._visible_media(select(MediaItem), allowed_media_types, max_age)
+        # Traverse only accessible ancestors. UNION also terminates cycles
+        # in malformed parent relationships. Apply the cursor last.
+        visible = query.with_only_columns(MediaItem.guid, MediaItem.parent_guid).subquery()
+        tree = (
+            select(visible.c.guid, visible.c.parent_guid)
+            .where(visible.c.guid.in_(select(MediaFile.media_item_guid)))
+            .cte("local_tree", recursive=True)
+        )
+        tree = tree.union(
+            select(visible.c.guid, visible.c.parent_guid)
+            .join(tree, visible.c.guid == tree.c.parent_guid)
+        )
+        return query.where(MediaItem.guid.in_(select(tree.c.guid)))
+
+    async def local_metadata_versions(self, allowed_media_types, max_age, language):
+        """Stable UUID ranges avoid invalidating the whole library on an insertion."""
+        from hashlib import sha256
+
+        from streamarr.models.media_translation import (
+            MediaItemTranslation as Translation,
+        )
+
+        query = await self._local_metadata_query(allowed_media_types, max_age)
+        query = (
+            query.with_only_columns(MediaItem.guid, MediaItem.updated_at, Translation.updated_at)
+            .outerjoin(
+                Translation,
+                (Translation.media_item_guid == MediaItem.guid)
+                & (Translation.language == (language or "en").split("-")[0].lower()),
+            )
+            .order_by(MediaItem.guid)
+        )
+        hashes = [sha256() for _ in range(16)]
+        for guid, updated, translated in await self.db.execute(query):
+            digest = hashes[guid.int >> 124]
+            digest.update(guid.bytes)
+            digest.update(f"{updated}/{translated}".encode())
+        return [digest.hexdigest() for digest in hashes]
+
+    async def local_metadata_page(self, allowed_media_types, max_age, bucket, after, limit):
+        query = await self._local_metadata_query(allowed_media_types, max_age)
+        if bucket is not None:
+            query = query.where(MediaItem.guid.between(
+                uuid.UUID(int=bucket << 124), uuid.UUID(int=((bucket + 1) << 124) - 1)
+            ))
+        if after is not None:
+            query = query.where(MediaItem.guid > after)
+        query = query.options(*_MEDIA_ITEM_SLIM_LOAD_OPTIONS).order_by(MediaItem.guid).limit(limit)
+        return list((await self.db.scalars(query)).all())
+
     async def list_media_items(
         self,
         library_guid: uuid.UUID | None = None,
@@ -620,22 +692,9 @@ class LibraryService:
         else:
             query = select(MediaItem).options(*_MEDIA_ITEM_LOAD_OPTIONS)
 
-        # Exclude items from disabled libraries
-        if not include_disabled_libraries:
-            disabled_types = await self.get_disabled_media_types()
-            if disabled_types:
-                query = query.where(MediaItem.media_type.notin_(disabled_types))
-
-        if max_age is not None:
-            from streamarr.utils.age_rating import age_filter_clause
-            query = query.where(age_filter_clause(max_age))
-
-        if media_type:
-            query = query.where(MediaItem.media_type == media_type)
-        if allowed_media_types is not None:
-            if not allowed_media_types:
-                return []
-            query = query.where(MediaItem.media_type.in_(allowed_media_types))
+        query = await self._visible_media(
+            query, allowed_media_types, max_age, media_type, include_disabled_libraries
+        )
 
         if search_term:
             pattern = f"%{search_term.strip()}%"

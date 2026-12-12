@@ -24,8 +24,8 @@ from streamarr.models.overlay import (
     OverlayTemplate,
 )
 from streamarr.overlays import OverlayService
-from streamarr.overlays.renderer import iter_template_entries
 from streamarr.overlays.context import build_render_context
+from streamarr.overlays.renderer import iter_template_entries
 from streamarr.overlays.service import _MEDIA_SCOPE_TOKENS, _resolve_image_url
 from streamarr.schemas.overlay import (
     BulkRerenderResponse,
@@ -259,8 +259,6 @@ async def preview_item(
     """
     service = await OverlayService.from_settings(db)
     try:
-        from streamarr.models.media import MediaItem
-
         item = await service._load_item(media_guid)  # noqa: SLF001 — public-by-intent helper
         if item is None:
             raise HTTPException(404, detail="Media item not found")
@@ -357,9 +355,9 @@ async def serve_overlay_artwork(
             application.output_path,
             media_type="image/jpeg",
             headers={
-                # Hash is encoded in the filename, so a different output
-                # path means a different URL. Aggressive cache is safe.
-                "Cache-Control": "public, max-age=86400, immutable",
+                # The public-facing URL stays the same when the renderer replaces the file.
+                "Cache-Control": "private, max-age=600",
+                "Vary": "Authorization",
                 "X-Overlay-Source": "cache",
             },
         )
@@ -369,7 +367,12 @@ async def serve_overlay_artwork(
     raw_source = (
         item.poster_path if target == OverlayTarget.POSTER else item.backdrop_path
     )
-    source_url = _resolve_image_url(raw_source, target)
+    # Uploaded images are authenticated local resources, never TMDB paths.
+    source_url = (
+        raw_source
+        if raw_source and raw_source.startswith(f"/api/media/{media_guid}/images/")
+        else _resolve_image_url(raw_source, target)
+    )
     if not source_url:
         raise HTTPException(404, detail="No source artwork for this item")
 
@@ -394,10 +397,11 @@ async def serve_overlay_artwork(
             # stable and can be cached much longer — that is what stops every
             # poster card from re-running this route on each page view.
             "Cache-Control": (
-                "public, max-age=15"
+                "private, max-age=15"
                 if render_queued
-                else f"public, max-age={_NO_TEMPLATE_REDIRECT_MAX_AGE}"
+                else f"private, max-age={_NO_TEMPLATE_REDIRECT_MAX_AGE}"
             ),
+            "Vary": "Authorization",
             "X-Overlay-Source": "fallback",
             "X-Overlay-Render-Queued": "true" if render_queued else "false",
         },

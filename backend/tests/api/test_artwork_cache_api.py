@@ -9,6 +9,7 @@ Covers the three ways the poster path used to be slow:
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import uuid
@@ -125,7 +126,9 @@ class TestArtworkProxyRateLimit:
         )
 
         assert resp.status_code == 200
-        assert seen_keys == [uuid.uuid5(uuid.NAMESPACE_URL, "artwork-proxy:203.0.113.9")]
+        assert seen_keys == [
+            uuid.uuid5(uuid.NAMESPACE_URL, "artwork-proxy:203.0.113.9")
+        ]
 
     async def test_denied_upstream_fetch_returns_429(
         self, client: AsyncClient, monkeypatch, tmp_path
@@ -172,6 +175,8 @@ class TestOverlayFallback:
         # No template is enabled in this test, so nothing renderable exists.
         assert queued == []
         assert resp.headers["x-overlay-render-queued"] == "false"
+        assert "private" in resp.headers["cache-control"]
+        assert "authorization" in resp.headers["vary"].lower()
         assert "max-age=600" in resp.headers["cache-control"]
 
     async def test_render_is_queued_and_redirect_short_lived_when_template_enabled(
@@ -210,6 +215,8 @@ class TestOverlayFallback:
         assert resp.status_code == 302
         assert queued == [((str(item.guid), "POSTER"), {})]
         assert resp.headers["x-overlay-render-queued"] == "true"
+        assert "private" in resp.headers["cache-control"]
+        assert "authorization" in resp.headers["vary"].lower()
         assert "max-age=15" in resp.headers["cache-control"]
 
 
@@ -246,3 +253,82 @@ class TestArtworkCacheKeyStability:
             ).encode("utf-8")
         ).hexdigest()
         assert first == expected
+
+
+async def test_warmup_and_image_requests_share_one_download(
+    client, monkeypatch, tmp_path
+):
+    from streamarr.api.v1 import media
+
+    monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_ENABLED", "true")
+    monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_DIR", str(tmp_path))
+    started = asyncio.Event()
+    release = asyncio.Event()
+    calls = []
+
+    async def fetch(url):
+        calls.append(url)
+        started.set()
+        await release.wait()
+        return b"complete", "image/jpeg"
+
+    monkeypatch.setattr(media, "_fetch_remote_image", fetch)
+    warming = asyncio.create_task(media.warm_artwork_cache_urls([_TMDB_URL]))
+    await asyncio.wait_for(started.wait(), 3)
+    path = "/api/media/images/proxy"
+    request = asyncio.create_task(client.get(path, params={"url": _TMDB_URL}))
+    await asyncio.sleep(0)
+    release.set()
+    assert await warming == 1
+    response = await request
+    assert response.content == b"complete"
+    assert response.headers["x-streamarr-artwork-cache"] == "hit"
+    assert "immutable" in response.headers["cache-control"]
+    again = await client.get(
+        path,
+        params={"url": _TMDB_URL},
+        headers={"If-None-Match": response.headers["etag"]},
+    )
+    assert again.status_code == 304
+    assert calls == [_TMDB_URL]
+    assert len(list(tmp_path.iterdir())) == 1
+
+
+async def test_uploaded_poster_stays_on_same_server(client, db_session, user_headers):
+    guid = uuid.uuid4()
+    path = f"/api/media/{guid}/images/poster/content/test.jpg"
+    await _create_item(db_session, guid=guid, poster_path=path)
+    response = await client.get(f"/api/overlays/serve/{guid}", headers=user_headers)
+    assert response.headers["location"] == path
+    assert "private" in response.headers["cache-control"]
+
+
+async def test_item_proxy_and_renderer_share_the_warmed_provider_variants(
+    client, db_session, user_headers, tmp_path, monkeypatch
+):
+    from streamarr.services.image_cache import ImageCacheService
+
+    root = tmp_path / "artwork"
+    monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_ENABLED", "true")
+    monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_DIR", str(root))
+    backdrop = _TMDB_URL.replace("w500", "w1280")
+    item = await _create_item(db_session, poster_path=_TMDB_URL, backdrop_path=backdrop)
+    _cache_file(root, _TMDB_URL, b"poster")
+    _cache_file(root, backdrop, b"backdrop")
+    renderer = ImageCacheService(cache_root=tmp_path / "renderer")
+    try:
+        assert (
+            await renderer.get_original(item.guid, _TMDB_URL)
+        ).read_bytes() == b"poster"
+        assert (
+            await renderer.get_original(item.guid, backdrop)
+        ).read_bytes() == b"backdrop"
+    finally:
+        await renderer.close()
+    response = await client.get(
+        f"/api/media/{item.guid}/images/poster/proxy", headers=user_headers
+    )
+    assert response.content == b"poster"
+    assert response.headers["x-streamarr-artwork-cache"] == "hit"
+    assert "private" in response.headers["cache-control"]
+    assert "authorization" in response.headers["vary"].lower()

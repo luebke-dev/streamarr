@@ -1,7 +1,7 @@
 """Disk-backed cache for original poster/backdrop images.
 
-The overlay renderer needs the *original* bytes of an item's poster to
-composite badges on top. We download once, store the raw bytes under
+The proxy, warmup and overlay renderer share provider artwork by URL and
+transform. For other originals the renderer stores raw bytes under
 ``<cache_root>/originals/<media_guid>.<ext>`` and serve them from disk
 on subsequent renders.
 
@@ -13,14 +13,19 @@ overlay outputs under ``overlays/<media_guid>/<source_hash>.jpg``.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import json
 import logging
 import mimetypes
 import uuid
 from pathlib import Path
 from typing import Final
+from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 import httpx
 
+from streamarr.services.cache_control import artwork_cache_enabled, artwork_cache_root
 from streamarr.utils.http import make_async_client
 from streamarr.utils.net import UnsafeUrlError, safe_get
 from streamarr.utils.retry import http_with_retries
@@ -37,6 +42,76 @@ _CONTENT_TYPE_EXT = {
     "image/webp": ".webp",
     "image/avif": ".avif",
 }
+
+
+# Hosts whose artwork the proxy endpoint is allowed to fetch (SSRF guard).
+ARTWORK_PROXY_HOSTS = {
+    "image.tmdb.org",
+    "images.igdb.com",
+    "covers.openlibrary.org",
+    "i.scdn.co",
+}
+
+
+def is_provider_artwork(url: str) -> bool:
+    parts = urlsplit(url)
+    return parts.scheme in {"http", "https"} and parts.hostname in ARTWORK_PROXY_HOSTS
+
+
+def artwork_cache_key(source_url: str, transform_params: dict[str, object]) -> str:
+    payload = json.dumps(
+        {"url": source_url, "transform": transform_params},
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+_ARTWORK_EXTENSIONS = {
+    "image/jpeg": "jpg",
+    "image/png": "png",
+    "image/webp": "webp",
+    "image/avif": "avif",
+    "image/gif": "gif",
+}
+
+
+def _artwork_extension(media_type: str) -> str:
+    return _ARTWORK_EXTENSIONS.get(media_type, "img")
+
+
+def cached_artwork(cache_key: str) -> Path | None:
+    # Bounded lookups even when the shared cache contains hundreds of thousands of files.
+    root = artwork_cache_root(create=True)
+    for extension in (*_ARTWORK_EXTENSIONS.values(), "img"):
+        path = root / f"{cache_key}.{extension}"
+        if path.is_file():
+            return path
+    return None
+
+
+def artwork_cache_path(cache_key: str, media_type: str) -> Path:
+    extension = _artwork_extension(media_type)
+    return (artwork_cache_root(create=True) / f"{cache_key}.{extension}").resolve()
+
+
+# Warmup and incoming requests share a lock only while this variant is in flight.
+_artwork_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def artwork_lock(key: str) -> asyncio.Lock:
+    return _artwork_locks.setdefault(key, asyncio.Lock())
+
+
+def write_artwork_cache_file(cache_path: Path, content: bytes) -> None:
+    """Atomically persist proxied artwork bytes to the on-disk cache."""
+    # Separate worker processes may still race. Publish only complete files.
+    tmp_path = cache_path.with_name(f".{uuid.uuid4().hex}.tmp")
+    try:
+        tmp_path.write_bytes(content)
+        tmp_path.replace(cache_path)
+    finally:
+        tmp_path.unlink(missing_ok=True)
 
 
 class ImageCacheError(Exception):
@@ -88,15 +163,26 @@ class ImageCacheService:
                 return candidate
         return None
 
-    async def get_original(
-        self, media_guid: uuid.UUID, source_url: str | None
-    ) -> Path:
+    async def get_original(self, media_guid: uuid.UUID, source_url: str | None) -> Path:
         """Return a disk path containing the original bytes.
 
         Downloads ``source_url`` on first access. Raises
         :class:`ImageCacheError` when no URL is given and nothing is
         cached yet.
         """
+        # A poster and a backdrop share a media GUID, but never a provider URL.
+        if source_url and artwork_cache_enabled() and is_provider_artwork(source_url):
+            key = artwork_cache_key(source_url, {})
+            async with artwork_lock(key):
+                path = cached_artwork(key)
+                if path is not None:
+                    if path.stat().st_size > _MAX_BYTES:
+                        raise ImageCacheError(
+                            "Cached original exceeds the rendering limit"
+                        )
+                    return path
+                return await self._download(media_guid, source_url, shared_key=key)
+
         cached = self.find_original(media_guid)
         if cached is not None:
             return cached
@@ -112,7 +198,7 @@ class ImageCacheService:
             return await self._download(media_guid, source_url)
 
     async def _download(
-        self, media_guid: uuid.UUID, source_url: str
+        self, media_guid: uuid.UUID, source_url: str, *, shared_key: str | None = None
     ) -> Path:
         async def do_request() -> httpx.Response:
             # block_private=True mirrors the media router's _fetch_remote_image:
@@ -131,21 +217,24 @@ class ImageCacheService:
                 f"Refusing to fetch unsafe image URL {source_url}: {exc}"
             )
         if response is None:
-            raise ImageCacheError(
-                f"Image fetch exhausted retries: {source_url}"
-            )
+            raise ImageCacheError(f"Image fetch exhausted retries: {source_url}")
         if response.status_code >= 400:
             raise ImageCacheError(
                 f"Image fetch {source_url} returned {response.status_code}"
             )
         if len(response.content) > _MAX_BYTES:
-            raise ImageCacheError(
-                f"Image at {source_url} exceeds {_MAX_BYTES} bytes"
-            )
+            raise ImageCacheError(f"Image at {source_url} exceeds {_MAX_BYTES} bytes")
 
         content_type = (
-            response.headers.get("content-type", "") or ""
-        ).split(";", 1)[0].lower()
+            (response.headers.get("content-type", "") or "").split(";", 1)[0].lower()
+        )
+        if shared_key is not None:
+            if content_type not in _ARTWORK_EXTENSIONS:
+                raise ImageCacheError("Unsupported provider artwork type")
+            target = artwork_cache_path(shared_key, content_type)
+            await asyncio.to_thread(write_artwork_cache_file, target, response.content)
+            return target
+
         ext = _CONTENT_TYPE_EXT.get(content_type)
         if ext is None:
             guess_ext, _ = mimetypes.guess_extension(content_type), None
@@ -153,11 +242,7 @@ class ImageCacheService:
 
         self.originals_dir.mkdir(parents=True, exist_ok=True)
         target = self.originals_dir / f"{media_guid}{ext}"
-        # Atomic-ish write: stage then rename. asyncio.to_thread keeps the
-        # event loop unblocked for large posters.
-        staging = target.with_suffix(target.suffix + ".part")
-        await asyncio.to_thread(staging.write_bytes, response.content)
-        await asyncio.to_thread(staging.replace, target)
+        await asyncio.to_thread(write_artwork_cache_file, target, response.content)
         logger.debug("image-cache stored %s (%d bytes)", target, len(response.content))
         return target
 
