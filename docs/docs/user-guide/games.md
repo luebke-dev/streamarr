@@ -1,6 +1,6 @@
 # Games
 
-streamarr.media includes a full games library with IGDB metadata — and you don't install anything to play: games run on the server and stream directly to your browser via **Lightrays**, streamarr.media's cloud-gaming service.
+streamarr.media includes a full games library with IGDB metadata — and you don't install anything to play: games run on the server and stream to your browser, Android app or desktop app via **Lightrays**, streamarr.media's cloud-gaming service.
 
 ## The Games Library
 
@@ -26,7 +26,7 @@ Game metadata comes from the **Internet Game Database (IGDB)** and includes:
 
 1. Open a game's detail page and press **Play**.
 2. If the game exists for more than one platform (for example an N64 ROM and a PC port), a **"Choose a version to play"** picker appears. Each version is labeled either **Play** (already on the server) or **Download & play**.
-3. The server launches a game session — you'll briefly see *"Launching game session…"* — and the stream appears in your browser.
+3. The server launches a game session — you'll briefly see *"Launching game session…"* — and the stream opens in your player.
 
 !!! note "Download & play"
     If the version you picked isn't stored on the server yet, streamarr.media starts downloading it and shows the same waiting screen used for movies and episodes: *"The game is downloading — this can take a moment."* The game launches automatically once the download finishes.
@@ -34,29 +34,80 @@ Game metadata comes from the **Internet Game Database (IGDB)** and includes:
 !!! tip "Steam games"
     Games that run on the Steam runtime open in Steam's Big Picture interface inside the stream. You only need to sign in to Steam once — your login and game data are kept per user and shared across all your Steam game sessions.
 
-Your saves and in-game settings are stored on the server, so you can disconnect and pick up where you left off in a later session.
+## Choosing a client
+
+These features describe the current development build. Desktop features refer to the native game window and its Streamarr control panel. See the [desktop guide](desktop.md#games) for dependencies and shortcuts.
+
+| Feature | Android app | Native desktop | Browser |
+| --- | --- | --- | --- |
+| Game video | Android WebRTC with WebView fallback | GStreamer and SDL2 | Browser WebRTC |
+| LightRays codec selection | H.264 by default | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
+| Active game preview and join from a live card | Yes | Yes | Yes |
+| Take over from a live card | Yes | Native game window | Yes |
+| Take over from a notification | Yes, when a slot is free | No notification action | No notification action |
+| Keep playing on a second device | Up to two devices per session | Same limit | Same limit |
+| Disconnect choice | Keep active or end session | No choice dialog | No choice dialog |
+| Physical gamepad and vibration | Android input | SDL2 | Gamepad API, browser dependent |
+| Virtual sticks, stick lock, trackpad and keyboard | Touch controls | Control panel | Touch devices with a coarse primary pointer |
+| Default and per-game control profiles | Yes | Control panel | Touch controls |
+| Guide button and D-pad navigation of the in-game toolbar | Yes | Guide opens the control panel | When the browser exposes Guide |
+| Fullscreen and match resolution | Yes | Yes | Yes |
+| Automatic bitrate changes based on packet loss | Optional | Optional | Optional |
+| Stream diagnostics | Tap status area | Click status area in panel | Click status area |
+| Clock, session duration and phone or controller battery | Android toolbar, battery when reported | Clock and duration | Clock and duration |
+| Watch a movie or series while playing | In-game video | Embedded on Linux or a separate player window depending on build | Video.js overlay |
+| Move and resize video | Drag and layout editor | Control panel and embedded player | Drag and layout editor |
+| Seek, change episode or skip marked segments | Yes | Yes | Yes |
+| Automatic next episode and available audio or subtitle tracks | Media options | Media options | Automatic next episode only |
+| Music from the in-game media picker | Yes | Yes | Yes |
+| Separate game and media levels | Mixer with Android volume controls | Game and media sliders | Game and media sliders |
+| Lower game audio during dialogue | Optional | No | Unavailable |
+| Session notifications and inactivity reminders | With notification access and server settings | No | No |
+
+For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the LightRays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
+
+### Switch devices during a game
+
+Open **Continue Watching** on another device signed in to the same account. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
+
+Choose **Take over** on a live card with one connected device to replace that connection. Both **Join** and **Take over** use the native player in the desktop app. The regular play action joins without interrupting the first device.
+
+On Android, use **Take over** in the notification to replace the other connection. The notification also lets you end your own session. The persistent notification stays hidden when this phone is the only connected device. The administrator controls the inactivity reminder separately.
+
+| What you want to keep | What happens when you switch |
+| --- | --- |
+| Running game | Join the live session. On Android choose **Keep active** when leaving. Save in the game before ending a session. |
+| Episode, movie or song | All three players can restore the current item, playback position and pause state. Music resumes with the current song only. |
+| Video size and position | Saved with the selected control layout. Use the same synced profile on both devices. |
+| Game and video mix | The session restores the two levels when the server supports them. System volume stays local. |
+| Audio and subtitles | Android and native desktop players match available tracks by language. The receiving player keeps its default when a language is unavailable. |
+
+The player normally reports playback progress every ten seconds. The server expires the session context after two minutes without updates. This timeout applies to the recent playback information, independently of the game's lifetime.
 
 ## Controls During a Session
 
-Your mouse and keyboard input is forwarded to the game. Clicking the video captures your mouse; a toolbar above the stream offers:
+In a desktop browser, click the video to capture the mouse. **Lock Mouse** captures relative movement and **Esc** releases it. **Fullscreen** changes the local view. **Match resolution** asks the host to resize the stream and can briefly interrupt the picture.
 
-| Button | What it does |
-|--------|--------------|
-| **Fullscreen** | Switches the stream to fullscreen |
-| **Match resolution** | Adjusts the remote resolution to your current window size |
-| **Lock Mouse** | Captures the mouse pointer for the game (press ``Esc`` to release) |
-| **Disconnect** | Ends the streaming session |
+On Android, tap an uncovered area of the game or press the controller's **Guide** button to show the toolbar. Tap the battery, clock, duration, FPS or ping to toggle diagnostics. **Media** opens the picker. The video controls appear below the toolbar during playback. Use the layout editor to resize the video. The video moves below the toolbar while it is open and returns to its saved position when it closes. Double-tap the video to pause or resume. Swipe vertically in its right quarter to adjust video volume. Drag from the middle to move it. Locking the Android toolbar also locks the video position. Double-tap and volume gestures still work.
 
-The toolbar also shows live stream statistics (bitrate, frame rate, and latency).
+Open the sliders icon and expand **Game toolbar** to choose which details and shortcuts to show on this device. The status button opens diagnostics with the stream quality rating. Android and browser diagnostics include average FPS and received game video data for the current connection. Data totals exclude audio, the companion video and network overhead.
 
-!!! tip
-    For first-person or mouse-driven games, use **Lock Mouse** together with **Fullscreen** — the game then receives raw mouse movement, just like playing locally.
+Android offers two optional limits under **Save energy**. Battery Saver, severe thermal stress or a battery level of 20% or less while unplugged can limit the game to 30 FPS and 8 Mbit/s. A separate slider limits game bitrate on cellular networks. Both are off by default. When conditions change, the player restores your configured limits.
+
+Use **Media** for video or music and **Volume** to balance game and media audio. **Adaptive bitrate** reduces the target after repeated packet loss and raises it gradually when the connection stabilizes. Live bitrate changes require a compatible host encoder.
 
 ### Controller and touch input
+
+On Android the controls can reach both edges of the screen, including the camera side. Increase the horizontal inset in the layout settings if the camera covers a button. In the native desktop window, **Guide** opens the control panel. Use either stick or the D-pad to navigate, **A** to select and **B** to go back. Press **Guide** again to return to the game. In browsers that reserve **Guide**, use **Ctrl+M** to toggle the toolbar.
+
 
 In a browser, focus the stream and press a controller button. If the right stick moves the camera and also activates a shoulder button, check whether a controller remapper is running. Streamarr sends stick movements, shoulder buttons and analog trigger pressure separately. The [desktop app](desktop.md#gamepads) uses SDL2 for controller input.
 
 On a touchscreen with a coarse primary pointer, open the stream toolbar to show or hide the on-screen gamepad. A connected controller takes priority and hides the touch controls. You can steer with both thumbs and hold a shoulder button or trigger at the same time. Switching away from the stream releases held controls.
+
+### Per-game layouts
+
+Open the touch control settings and switch from the default layout to the current game. Move the D-pad and face buttons as groups, resize controls or set the stick lock threshold. Save the layout to reuse it when the game starts. Signed-in users can sync these profiles across clients. Changing an individual game layout leaves the default intact.
 
 ## Gaming Settings
 
