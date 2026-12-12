@@ -17,6 +17,16 @@
         <p class="q-mt-md text-grey-4">{{ $t('installPage.checkingStatus') }}</p>
       </div>
 
+      <q-card v-else-if="statusFailed" dark class="login-card q-pa-lg" role="alert">
+        <FormBanner :message="t('setupGuide.statusFailed')" />
+        <q-btn
+          color="primary"
+          icon="mdi-refresh"
+          :label="t('setupGuide.retry')"
+          @click="checkInstallStatus"
+        />
+      </q-card>
+
       <!-- Already installed -->
       <q-card v-else-if="alreadyInstalled" dark class="login-card q-pa-lg">
         <q-card-section class="text-center">
@@ -58,7 +68,8 @@
             >
               <div class="q-gutter-md">
                 <q-input
-                  v-model="form.site_name"
+                  v-model.trim="form.site_name"
+                  maxlength="100"
                   :label="$t('installPage.siteName')"
                   outlined
                   dark
@@ -72,6 +83,7 @@
 
                 <q-select
                   v-model="form.locale"
+                  @update:model-value="changeLocale"
                   :options="localeOptions"
                   :label="$t('installPage.language')"
                   outlined
@@ -127,6 +139,12 @@
                   :label="$t('installPage.continue')"
                   @click="step = 3"
                 />
+                <q-btn
+                  flat
+                  icon="mdi-refresh"
+                  :label="t('setupGuide.recheck')"
+                  @click="checkInstallStatus"
+                />
                 <q-btn flat :label="$t('installPage.back')" @click="step = 1" />
               </q-stepper-navigation>
             </q-step>
@@ -139,10 +157,10 @@
               icon="mdi-account-star"
               :done="step > 3"
             >
-              <div class="q-gutter-md">
+              <q-form class="q-gutter-md" @submit="step = 4">
                 <div class="row q-col-gutter-md">
                   <q-input
-                    v-model="form.first_name"
+                    v-model.trim="form.first_name"
                     :label="$t('installPage.firstName')"
                     outlined
                     dark
@@ -155,7 +173,7 @@
                     </template>
                   </q-input>
                   <q-input
-                    v-model="form.last_name"
+                    v-model.trim="form.last_name"
                     :label="$t('installPage.lastName')"
                     outlined
                     dark
@@ -170,7 +188,7 @@
                 </div>
 
                 <q-input
-                  v-model="form.email"
+                  v-model.trim="form.email"
                   type="email"
                   :label="$t('installPage.email')"
                   outlined
@@ -202,18 +220,17 @@
                     mismatch: $t('installPage.passwordsMustMatch'),
                   }"
                 />
-              </div>
-
-              <q-stepper-navigation>
-                <q-btn
-                  unelevated
-                  @click="validateStep1"
-                  color="primary"
-                  :label="$t('installPage.continue')"
-                  icon-right="mdi-arrow-right"
-                />
-                <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
-              </q-stepper-navigation>
+                <q-stepper-navigation>
+                  <q-btn
+                    unelevated
+                    type="submit"
+                    color="primary"
+                    :label="$t('installPage.continue')"
+                    icon-right="mdi-arrow-right"
+                  />
+                  <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
+                </q-stepper-navigation>
+              </q-form>
             </q-step>
 
             <!-- Step 4: Confirm -->
@@ -312,6 +329,9 @@ import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { getInstallStatus, getInstallWizard, setupInstall } from 'src/services/authService'
+import { useAuthStore } from 'src/stores/auth'
+import { useSettingsStore } from 'src/stores/settings'
+import { loadLocale } from 'src/i18n'
 import { logger } from 'src/utils/logger'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
@@ -322,7 +342,10 @@ export default defineComponent({
   components: { PasswordPairField, FormBanner },
   setup() {
     const router = useRouter()
-    const { t } = useI18n()
+    const { t, locale, availableLocales, setLocaleMessage } = useI18n({ useScope: 'global' })
+    const auth = useAuthStore()
+    const settings = useSettingsStore()
+    const statusFailed = ref(false)
     const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
     const checkingStatus = ref(true)
@@ -339,7 +362,7 @@ export default defineComponent({
       password: '',
       password_confirm: '',
       site_name: 'Streamarr',
-      locale: 'de-DE',
+      locale: locale.value,
     })
 
     const localeOptions = [
@@ -357,18 +380,20 @@ export default defineComponent({
       return option ? option.label : locale
     }
 
-    const validateStep1 = () => {
-      if (!form.value.first_name || !form.value.last_name) return
-      if (!form.value.email || !isValidEmail(form.value.email)) return
-      if (!form.value.password || form.value.password.length < 8) return
-      if (!/(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/.test(form.value.password)) return
-      if (form.value.password !== form.value.password_confirm) return
-      step.value = 4
+    async function changeLocale(target) {
+      if (!availableLocales.includes(target)) {
+        const messages = await loadLocale(target)
+        if (messages) setLocaleMessage(target, messages)
+      }
+      if (form.value.locale !== target) return
+      locale.value = target
+      settings.setLanguage(target)
     }
 
     const checkInstallStatus = async () => {
       try {
         checkingStatus.value = true
+        statusFailed.value = false
         const data = await getInstallStatus()
         alreadyInstalled.value = data.installed
         if (!data.installed) {
@@ -377,7 +402,7 @@ export default defineComponent({
         }
       } catch (err) {
         logger.error('Error checking install status:', err)
-        alreadyInstalled.value = false
+        statusFailed.value = true
       } finally {
         checkingStatus.value = false
       }
@@ -397,11 +422,22 @@ export default defineComponent({
           locale: form.value.locale,
         })
 
-        if (data.success) {
-          await router.replace({ path: '/auth/login', query: { redirect: '/admin/setup' } })
+        if (!data.success) {
+          error.value = t('installPage.error')
+          return
         }
+        // The account already exists even if signing in fails. Never submit setup twice.
+        const { email, password } = form.value
+        form.value.password = form.value.password_confirm = ''
+        try {
+          await auth.localLogin(email, password)
+        } catch {
+          await router.replace({ path: '/auth/login', query: { redirect: '/admin/setup' } })
+          return
+        }
+        await router.replace('/admin/setup')
       } catch (err) {
-        logger.error('Installation error:', err)
+        logger.error('Installation error:', err.response?.status)
         error.value = err.response?.data?.detail || err.message || t('installPage.error')
       } finally {
         loading.value = false
@@ -425,7 +461,10 @@ export default defineComponent({
       localeOptions,
       isValidEmail,
       getLocaleLabel,
-      validateStep1,
+      t,
+      statusFailed,
+      changeLocale,
+      checkInstallStatus,
       handleInstall,
     }
   },

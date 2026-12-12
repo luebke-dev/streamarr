@@ -6,7 +6,7 @@
       <q-form @submit="createLibrary" class="q-gutter-md">
         <!-- Library Name -->
         <q-input
-          v-model="library.name"
+          v-model.trim="library.name"
           :label="$t('adminLibrary.libraryName')"
           :hint="$t('adminLibrary.libraryNameHint')"
           outlined
@@ -100,7 +100,7 @@
         />
         <!-- Library Path -->
         <q-input
-          v-model="library.path"
+          v-model.trim="library.path"
           :label="$t('adminLibrary.libraryPath')"
           :hint="$t('adminLibrary.libraryPathHint')"
           outlined
@@ -134,6 +134,7 @@
           color="positive"
         />
 
+        <FormBanner v-if="saveError" role="alert" :message="saveError" />
         <!-- Action Buttons -->
         <div class="row q-gutter-sm">
           <q-btn
@@ -168,6 +169,7 @@ import {
   getLibraryMetadataProviders,
   createLibrary as createLibraryRequest,
 } from 'src/services/libraryAdminService'
+import FormBanner from 'src/components/FormBanner.vue'
 import { logger } from 'src/utils/logger'
 
 const router = useRouter()
@@ -187,6 +189,7 @@ const library = ref({
 })
 
 const saving = ref(false)
+const saveError = ref('')
 const loadingPlugins = ref(false)
 const loadingMetadataProviders = ref(false)
 const plugins = ref([])
@@ -220,9 +223,18 @@ const availableMetadataProviders = computed(() => {
 // Watch for type changes to load plugins
 watch(
   () => library.value.type,
-  async (newType) => {
+  async (newType, oldType) => {
     if (newType) {
+      if (route.query.setup === 'libraries') {
+        const previous = libraryTypes.value.find((item) => item.value === oldType)
+        const selected = libraryTypes.value.find((item) => item.value === newType)
+        if (!library.value.name || library.value.name === previous?.label)
+          library.value.name = selected?.label || ''
+      }
       selectDefaultFolder(newType)
+      saveError.value = ''
+      plugins.value = []
+      metadataProviders.value = []
       library.value.plugin_id = '' // Reset plugin selection
       library.value.metadata_provider = '' // Reset metadata provider selection
       await Promise.all([loadPlugins(newType), loadMetadataProviders(newType)])
@@ -233,7 +245,9 @@ watch(
 async function loadPlugins(type) {
   loadingPlugins.value = true
   try {
-    plugins.value = await getLibraryPlugins(type)
+    const rows = await getLibraryPlugins(type)
+    if (library.value.type !== type) return
+    plugins.value = rows
 
     // Auto-select if only one plugin available
     if (plugins.value.length === 1) {
@@ -241,8 +255,9 @@ async function loadPlugins(type) {
     }
   } catch (error) {
     logger.error('Failed to load plugins:', error)
+    if (library.value.type === type) saveError.value = t('setupGuide.loadTypesFailed')
   } finally {
-    loadingPlugins.value = false
+    if (library.value.type === type) loadingPlugins.value = false
   }
 }
 
@@ -250,6 +265,7 @@ async function loadMetadataProviders(type) {
   loadingMetadataProviders.value = true
   try {
     const data = await getLibraryMetadataProviders(type)
+    if (library.value.type !== type) return
     metadataProviders.value = data.metadata_providers || []
 
     // Auto-select if only one provider available and configured
@@ -260,7 +276,7 @@ async function loadMetadataProviders(type) {
   } catch (error) {
     logger.error('Failed to load metadata providers:', error)
   } finally {
-    loadingMetadataProviders.value = false
+    if (library.value.type === type) loadingMetadataProviders.value = false
   }
 }
 
@@ -278,8 +294,16 @@ async function loadLibraryTypes() {
       description: type.description,
       icon: getLibraryIcon(type.type),
     }))
+    if (
+      route.query.setup === 'libraries' &&
+      !library.value.type &&
+      data.some((row) => row.type === route.query.type)
+    ) {
+      library.value.type = route.query.type
+    }
   } catch (error) {
     logger.error('Failed to load library types:', error)
+    saveError.value = t('setupGuide.loadTypesFailed')
   } finally {
     loadingLibraryTypes.value = false
   }
@@ -306,6 +330,8 @@ function showPathInfo() {
 }
 
 async function createLibrary() {
+  if (saving.value) return
+  saveError.value = ''
   saving.value = true
   try {
     const { metadata_provider, ...payload } = library.value
@@ -318,12 +344,13 @@ async function createLibrary() {
   } catch (error) {
     logger.error('Failed to create library:', error)
 
-    // Handle duplicate library type error (409 Conflict)
-    if (error.response?.status === 409) {
-      // silently ignore
-    } else {
-      // silently ignore
-    }
+    const detail = error.response?.data?.detail
+    saveError.value =
+      error.response?.status === 409
+        ? t('adminLibrary.duplicateLibraryTypeHint', { type: library.value.type })
+        : typeof detail === 'string' && detail
+          ? detail
+          : t('adminLibrary.createLibraryError')
   } finally {
     saving.value = false
   }

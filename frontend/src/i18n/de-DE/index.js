@@ -1988,6 +1988,19 @@ export default {
 
   // Installation Page
   setupGuide: {
+    statusFailed: 'Der Installationsstatus ist nicht verfügbar. Prüfe, ob der Server läuft, und versuche es erneut.',
+    recheck: 'Erneut prüfen',
+    loadTypesFailed: 'Bibliothekstypen oder Plugins konnten nicht geladen werden. Lade die Seite erneut.',
+    folderHint: 'Bei der Standardinstallation mit Docker Compose kopierst du einen Film auf dem Host nach data/library/movies. Wähle Filme und prüfe den Serverpfad /library/movies.',
+    quickStart: 'Optionale Schritte überspringen',
+    noLibraries: 'Noch keine aktive Bibliothek. Du kannst die Einrichtung abschließen und später eine hinzufügen.',
+    startScan: 'Abschließen und Scan starten',
+    scanTitle: 'Bibliotheksscan',
+    scanUnknown: 'Der Scanstatus ist nicht verfügbar. Prüfe die Aufgaben, bevor du erneut scannst.',
+    scanFailed: 'Der Scan ist fehlgeschlagen. Prüfe den Aufgabenverlauf und die Ordnerrechte.',
+    scanEmpty: 'Scan beendet. Keine lokalen Titel gefunden. Prüfe die eingebundenen Ordner und Leserechte. Starte den Scan unter Aufgaben erneut.',
+    scanReady: 'Scan beendet. Wähle einen lokalen Titel, um die Details zu öffnen.',
+    tasks: 'Aufgaben anzeigen',
     title: 'Einrichtung',
     later: 'Später',
     back: 'Zurück zur Einrichtung',
@@ -2021,7 +2034,7 @@ export default {
     finish: 'Übersicht',
     finishText: 'Prüfe die Auswahl. Der erste Scan läuft im Hintergrund. Den Fortschritt findest du unter Aufgaben.',
     scan: 'Aktive Bibliotheken jetzt scannen',
-    queued: 'Bibliotheksscan eingeplant',
+    queued: 'Der Scan läuft im Hintergrund. Du kannst diese Seite verlassen.',
     done: 'Zur Startseite',
     failed: 'Einrichtung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.',
   },
@@ -2063,7 +2076,7 @@ export default {
     step3Title: 'Bestätigung',
     step3Caption: 'Überprüfe deine Einstellungen',
     confirmationInfo:
-      'Bitte überprüfe deine Eingaben. Nach der Installation kannst du dich mit deinen Zugangsdaten anmelden.',
+      'Prüfe deine Angaben. Streamarr meldet dich anschließend an und öffnet die Bibliothekseinrichtung.',
     adminAccount: 'Administrator',
 
     // Navigation

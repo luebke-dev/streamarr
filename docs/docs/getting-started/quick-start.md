@@ -9,13 +9,18 @@ description: Create your first Streamarr administrator, connect a media folder, 
 After [installation](installation.md), open [the setup wizard](http://localhost:3000/install) on the server or through your SSH tunnel.
 
 1. Choose a server name and language.
-2. Check the server status and resolve blocking errors.
-3. Enter the first administrator's name, email and password.
-4. Review the details, complete setup and sign in. The server now rejects further first-account requests.
+2. Check storage and permissions. You can repeat the checks. A GPU is optional for direct playback.
+3. Enter the first administrator’s name, email and password. Review the details and complete setup.
+4. Streamarr signs you in and opens **Administration → Setup**. If prompted, sign in with the account you just created.
 
-The browser continues to `/admin/setup`. Add a library using a folder visible inside Streamarr. Review metadata providers, playback, optional services and the public server address. The final step lets you start a scan and open the home page. You can return to `/admin/setup` later as an administrator.
+### Play your first file
 
-The following sections explain the settings you can also change after setup.
+1. With the default Compose layout, put a browser-compatible movie in `data/library/movies` beside `compose.yaml`. For a custom data directory, use its `library/movies` folder. Give UID 1001 read access.
+2. Select **Movies** under **Libraries**. Check the suggested name, plugin and container path (`/library/movies`), then select **Create**.
+3. Select **Skip optional steps and review**. Leave the scan enabled and select **Finish and start scan**.
+4. Open a local title from the scan results and press **Watch**. If the results are empty, check the mount and permissions, then rerun the scan under **Administration → Tasks**.
+
+The scan continues in the background. You can reload the progress page or return to `/admin/setup` to configure additional libraries, playback, providers and the public address later.
 
 ## 2. Configure metadata providers
 
@@ -30,8 +35,8 @@ Go to **Administration → Metadata**. Each provider shows whether it is **Confi
 | MusicBrainz | Music | none required |
 | OpenLibrary | Books | none required |
 
-!!! tip "Providers first, libraries second"
-    Configure providers **before** creating libraries — the library form auto-selects a compatible metadata provider and warns you if none is configured for the chosen type.
+!!! tip "Optional metadata"
+    If you configure a compatible provider before creating the library, Streamarr can select it automatically. You can also add artwork and descriptions after the first scan.
 
 See [Metadata Providers](../administration/plugins.md) for details.
 
@@ -58,7 +63,7 @@ Skip this section if you only stream existing files. With at least one indexer a
 
 === "Download clients"
 
-    **Administration → Downloaders → Add Downloader.** Choose **SABnzbd** (Usenet), **Deluge** (torrents), or **SpotDL** (Spotify music), give it a label, and fill in the connection fields for that client type, including the SSL options. See [Download Clients](../administration/downloaders.md).
+    Under **Administration → Downloaders**, configure a built-in Usenet, BitTorrent or Spotify service or connect an external client. See [Download Clients](../administration/downloaders.md) for the corresponding Compose profiles and credentials.
 
 ## 5. Import trending content (optional)
 
