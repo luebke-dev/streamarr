@@ -2,52 +2,26 @@
   <!-- Prefix mode: render each matched per-user list as its own row -->
   <div v-if="prefixMode">
     <MediaRowSection
+      @play-item="$emit('play-item', $event)"
+      @item-click="$emit('navigate-to-item', $event)"
       v-for="sub in prefixLists"
       :key="sub.guid"
       :title="getListName(sub)"
       :items="sub.items"
-    >
-      <template #item="{ item }">
-        <PosterCard
-          :type="getItemType(item)"
-          :title="item.title"
-          :image-url="getPosterUrl(item)"
-          :subtitle="getItemSubtitle(item)"
-          :rating="item.rating"
-          :platforms="item.platforms"
-          :friend-watchers="item.friend_watchers"
-          :content-rating="item.content_rating"
-          :min-age="item.min_age"
-          @click="$emit('navigate-to-item', item)"
-          class="genre-media-card"
-        />
-      </template>
-    </MediaRowSection>
+    />
   </div>
 
   <!-- Normal single-list mode -->
   <MediaRowSection
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
     v-else
     :title="sectionTitle"
     :items="items"
     :loading="loading"
     :show-see-all="!!listGuid"
     @see-all="viewAll"
-  >
-    <template #item="{ item }">
-      <PosterCard
-        :type="getItemType(item)"
-        :title="item.title"
-        :image-url="getPosterUrl(item)"
-        :subtitle="getItemSubtitle(item)"
-        :rating="item.rating"
-        :platforms="item.platforms"
-        :friend-watchers="item.friend_watchers"
-        @click="$emit('navigate-to-item', item)"
-        class="genre-media-card"
-      />
-    </template>
-  </MediaRowSection>
+  />
 </template>
 
 <script setup>
@@ -57,7 +31,6 @@ import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { logger } from 'src/utils/logger'
 import { useMediaSection } from 'src/composables/useMediaSection'
 import { useListTranslation } from 'src/composables/useListTranslation'
-import PosterCard from 'src/components/PosterCard.vue'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -65,10 +38,10 @@ const props = defineProps({
   mediaType: { type: String, default: null },
 })
 
-defineEmits(['navigate-to-item'])
+defineEmits(['navigate-to-item', 'play-item'])
 
 const router = useRouter()
-const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
+const { getPosterUrl } = useMediaSection()
 const { getListName } = useListTranslation()
 
 const items = ref([])
@@ -85,7 +58,8 @@ const hasRenderedPrefixLists = computed(() =>
 const prefixMode = computed(() => !!props.section.config?.list_update_source_prefix)
 
 const listGuid = computed(
-  () => resolvedListGuid.value || props.section.rendered_list_guid || props.section.config?.list_guid,
+  () =>
+    resolvedListGuid.value || props.section.rendered_list_guid || props.section.config?.list_guid,
 )
 const sectionTitle = computed(() => {
   if (listData.value) return getListName(listData.value)

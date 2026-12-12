@@ -189,22 +189,10 @@ export default {
     backdrop: 'Backdrop',
     uploadArtwork: 'Upload artwork',
     gameStreaming: 'Game Streaming',
-    gameDebug: 'Debug',
-    gameDebugTitle: 'Stream Debug',
-    gameResolution: 'Resolution',
-    gameCodec: 'Codec',
-    gameBitrate: 'Bitrate',
-    gameJitter: 'Jitter',
-    gameDecode: 'Decode',
-    gamePacketsLost: 'Packets lost',
-    gameFramesDecoded: 'Frames decoded',
-    gameController: 'Controller',
-    gameControllerConnected: 'connected',
-    gameControllerNone: 'none',
     runtime: 'Runtime',
     runtimeHint: 'Container profile this game launches in (empty = default)',
     appRef: 'Launch target',
-    appRefHint: 'Substituted into the runtime\'s {app_ref} (e.g. Steam app id)',
+    appRefHint: "Substituted into the runtime's {app_ref} (e.g. Steam app id)",
     dockerImage: 'Docker image',
     dockerImageOverrideHint: 'Override the runtime image for this game (advanced)',
     defaultSteam: 'Steam default',
@@ -779,8 +767,7 @@ export default {
     },
     automation: {
       title: 'Automation',
-      description:
-        'Automatically keep libraries, favorites, and releases up to date.',
+      description: 'Automatically keep libraries, favorites, and releases up to date.',
       autodownload: 'Auto-download favorites (backwards search)',
       upgrades: 'Upgrade favorites to better releases',
       rssSync: 'RSS sync (poll indexers for new releases)',
@@ -1953,7 +1940,8 @@ export default {
       'When enabled, the automatic download selection considers codecs that users can play natively. When disabled, downloads are selected purely by quality and transcoded if needed.',
 
     trickplayCacheMax: 'Thumbnail preview cache',
-    trickplayCacheMaxHint: 'Maximum size of the trickplay cache (seek-bar preview thumbnails). Roughly 2 MB per hour of runtime, so a 3-hour film takes ~6 MB. Once the limit is exceeded, the least recently played entries are evicted — never one that is being watched. 0 = no limit.',
+    trickplayCacheMaxHint:
+      'Maximum size of the trickplay cache (seek-bar preview thumbnails). Roughly 2 MB per hour of runtime, so a 3-hour film takes ~6 MB. Once the limit is exceeded, the least recently played entries are evicted — never one that is being watched. 0 = no limit.',
     gigabytes: 'GB',
   },
 
@@ -1965,7 +1953,8 @@ export default {
     // is transcoding, and that playback resumed from a stored position.
     nativePlayback: {
       hint: 'Playback runs in its own window (mpv). Press F for fullscreen and Space to pause.',
-      hintAndroid: 'The video plays in the native player. Use the back gesture to return to the app.',
+      hintAndroid:
+        'The video plays in the native player. Use the back gesture to return to the app.',
       restart: 'Start from the beginning',
       audioTrack: 'Audio track',
       subtitleTrack: 'Subtitles',
@@ -1975,7 +1964,7 @@ export default {
         resuming: 'Resuming at {position}.',
         transcode: 'The server is transcoding this video, which costs server capacity.',
         resolution:
-          "The server name points to a different address than the profile — playback needs the address stored in the profile.",
+          'The server name points to a different address than the profile — playback needs the address stored in the profile.',
       },
     },
 
@@ -2011,13 +2000,38 @@ export default {
     transcodingTimeout: 'Transcoding timed out',
     capacityReached: 'Server transcoding capacity reached. Please try again later.',
     launchingGame: 'Launching game session…',
-    gameHostUnresolved: 'Could not resolve the server name. Check your Wi-Fi or VPN connection and try again.',
+    gameHostUnresolved:
+      'Could not resolve the server name. Check your Wi-Fi or VPN connection and try again.',
     failedToStartGame: 'Failed to start game streaming session',
     choosePlatform: 'Choose a version to play',
     play: 'Play',
     downloadAndPlay: 'Download & play',
     gameDownloading: 'The game is downloading — this can take a moment.',
     tryAgain: 'Try again',
+    gameDebug: 'Debug',
+    gameDebugTitle: 'Stream Debug',
+    gameResolution: 'Resolution',
+    gameCodec: 'Codec',
+    gameBitrate: 'Bitrate',
+    gameJitter: 'Jitter',
+    gameDecode: 'Decode',
+    gamePacketsLost: 'Packets lost',
+    gameFramesDecoded: 'Frames decoded',
+    gameController: 'Controller',
+    gameControllerConnected: 'connected',
+    gameControllerNone: 'none',
+    gameOptions: 'Customize touch controls',
+    gameKeyboard: 'On-screen keyboard',
+    gameTrackpad: 'Trackpad',
+    touchScale: 'Size (%)',
+    touchInset: 'Side inset',
+    touchOpacity: 'Opacity (%)',
+    mouseSpeed: 'Mouse speed',
+    gameReconnecting: 'Reconnecting…',
+    gameDevice: 'Streaming on this device',
+    gameInstalled: 'Installed',
+    gameLastPlayed: 'Last played',
+    gameMore: 'More actions',
     gameToolbar: 'Game toolbar',
     gameTouch: 'Touch controls',
     gameFullscreen: 'Fullscreen',
@@ -2027,7 +2041,8 @@ export default {
     gameStreaming: 'Game is streaming',
     // Native game stream (desktop app): the picture is drawn by the shell.
     nativeGame: {
-      shortcuts: 'F11 fullscreen · Ctrl+Alt+Shift+Z release mouse · M mouse mode · S statistics · Ctrl+Alt+Shift+Q end session',
+      shortcuts:
+        'F11 fullscreen · Ctrl+Alt+Shift+Z release mouse · M mouse mode · S statistics · Ctrl+Alt+Shift+Q end session',
       phase: {
         launching: 'Starting the game…',
         connecting: 'Connecting to the stream…',
@@ -2038,8 +2053,7 @@ export default {
         stopped: 'The stream was stopped.',
         failed: 'The stream failed.',
       },
-      hint:
-        'The game is drawn in its own window, not here. Controllers work directly; keyboard and mouse belong to that window while it has the focus.',
+      hint: 'The game is drawn in its own window, not here. Controllers work directly; keyboard and mouse belong to that window while it has the focus.',
     },
   },
 
@@ -3667,7 +3681,8 @@ export default {
     invalidElements: 'Elements must be a JSON array.',
     conditionEnable: 'Condition active (render overlay only when matched)',
     conditionDisabled: 'Without a condition the overlay applies to every in-scope item.',
-    conditionHint: 'Optional. Condition DSL, e.g. {"all":[{"field":"resolution.height","op":"gte","value":2160}]}',
+    conditionHint:
+      'Optional. Condition DSL, e.g. {"all":[{"field":"resolution.height","op":"gte","value":2160}]}',
     elementsHint: 'Ordered array of element dicts. See renderer docs.',
     preview: 'Live preview',
     previewMediaGuid: 'MediaItem GUID',
@@ -3729,7 +3744,7 @@ export default {
       y: 'Y position',
       padding: 'Padding (px)',
       pixelOffset: 'Pixel value',
-      pixelHint: 'Offset from the poster\'s top-left corner.',
+      pixelHint: "Offset from the poster's top-left corner.",
     },
   },
 
@@ -3799,7 +3814,8 @@ export default {
     active: 'Couch mode is on',
     // Screen-reader text: the mode is invisible to a sighted user, so it has to
     // be announced rather than only shown.
-    status: 'Couch mode active. Use the arrow keys or a controller to navigate, Enter to open, Escape to leave.',
+    status:
+      'Couch mode active. Use the arrow keys or a controller to navigate, Enter to open, Escape to leave.',
     noController: 'No controller found — the arrow keys work as well.',
     controller: 'Controller: {name}',
     controllers: '{count} controllers connected',

@@ -93,36 +93,56 @@
       <q-tooltip v-if="!$q.screen.gt.lg">{{ searchReleasesLabel }}</q-tooltip>
     </q-btn>
 
-    <!-- Instant Mix Button -->
     <q-btn
-      v-if="showInstantMix && !demo"
-      color="grey-7"
-      icon="mdi-shuffle-variant"
-      :aria-label="instantMixLabel"
-      :label="$q.screen.gt.lg ? instantMixLabel : ''"
+      v-if="$q.screen.lt.md && ((showInstantMix && !demo) || showRefreshMetadata)"
       outline
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
-      @click="$emit('instantMix')"
-      :loading="instantMixLoading"
-    >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ instantMixLabel }}</q-tooltip>
-    </q-btn>
-
-    <!-- Refresh Metadata Button -->
-    <q-btn
-      v-if="showRefreshMetadata"
       color="grey-7"
-      icon="mdi-refresh"
-      :aria-label="refreshMetadataLabel"
-      :label="$q.screen.gt.lg ? refreshMetadataLabel : ''"
-      outline
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
-      @click="$emit('refreshMetadata')"
-      :loading="refreshMetadataLoading"
+      icon="mdi-dots-horizontal"
+      :aria-label="t('playPage.gameMore')"
+      :loading="refreshMetadataLoading || instantMixLoading"
     >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ refreshMetadataLabel }}</q-tooltip>
+      <q-menu auto-close
+        ><q-list>
+          <q-item v-if="showInstantMix && !demo" clickable @click="$emit('instantMix')"
+            ><q-item-section>{{ instantMixLabel }}</q-item-section></q-item
+          >
+          <q-item v-if="showRefreshMetadata" clickable @click="$emit('refreshMetadata')"
+            ><q-item-section>{{ refreshMetadataLabel }}</q-item-section></q-item
+          >
+        </q-list></q-menu
+      >
     </q-btn>
+    <template v-else>
+      <!-- Instant Mix Button -->
+      <q-btn
+        v-if="showInstantMix && !demo"
+        color="grey-7"
+        icon="mdi-shuffle-variant"
+        :aria-label="instantMixLabel"
+        :label="$q.screen.gt.lg ? instantMixLabel : ''"
+        outline
+        :size="$q.screen.gt.lg ? 'lg' : 'md'"
+        @click="$emit('instantMix')"
+        :loading="instantMixLoading"
+      >
+        <q-tooltip v-if="!$q.screen.gt.lg">{{ instantMixLabel }}</q-tooltip>
+      </q-btn>
 
+      <!-- Refresh Metadata Button -->
+      <q-btn
+        v-if="showRefreshMetadata"
+        color="grey-7"
+        icon="mdi-refresh"
+        :aria-label="refreshMetadataLabel"
+        :label="$q.screen.gt.lg ? refreshMetadataLabel : ''"
+        outline
+        :size="$q.screen.gt.lg ? 'lg' : 'md'"
+        @click="$emit('refreshMetadata')"
+        :loading="refreshMetadataLoading"
+      >
+        <q-tooltip v-if="!$q.screen.gt.lg">{{ refreshMetadataLabel }}</q-tooltip>
+      </q-btn>
+    </template>
     <!-- Back Button -->
     <q-btn
       v-if="showBack"

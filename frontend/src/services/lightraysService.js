@@ -35,3 +35,12 @@ export async function getGamePlatforms(mediaGuid) {
 export function stopGameSession(sessionId) {
   return api.post('/api/lightrays/stop', { session_id: sessionId })
 }
+
+export async function renewGameTicket(sessionId) {
+  const response = await api.post(
+    '/api/lightrays/reconnect',
+    { session_id: sessionId },
+    { timeout: 3500 },
+  )
+  return response.data.ws_ticket
+}

@@ -182,6 +182,43 @@ describe('useLightraysStreaming gamepad', () => {
     return { messages, pad, wrapper, tick, channel, stream, socket, peer }
   }
 
+  it('releases keys and mouse buttons once on focus loss', async () => {
+    const { stream, messages, wrapper } = await connect(null)
+    stream.key('KeyW', true)
+    stream.mouseButton(2, true)
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('blur'))
+    expect(messages).toEqual([
+      { type: 'key', code: 'KeyW', pressed: true },
+      { type: 'mousebutton', button: 2, pressed: true },
+      { type: 'key', code: 'KeyW', pressed: false },
+      { type: 'mousebutton', button: 2, pressed: false },
+    ])
+    wrapper.unmount()
+  })
+
+  it('reconnects a running session and cancels pending retries on leave', async () => {
+    const { stream, socket, wrapper } = await connect(null)
+    vi.useFakeTimers()
+    try {
+      const reconnect = vi.fn(function () {
+        this.readyState = 1
+        this.close = vi.fn()
+      })
+      reconnect.OPEN = 1
+      vi.stubGlobal('WebSocket', reconnect)
+      socket.onclose()
+      expect(stream.status.value).toBe('reconnecting')
+      vi.advanceTimersByTime(3000)
+      expect(reconnect).toHaveBeenCalledWith('wss://streamarr.test/input', ['lightrays'])
+      reconnect.mock.instances[0].onclose()
+      wrapper.unmount()
+      vi.advanceTimersByTime(30000)
+      expect(reconnect).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
   it('releases touch controls when a physical pad takes over', async () => {
     const { stream, messages, wrapper } = await connect(null)
     const touch = { buttons: Array(16).fill(false), sticks: [1, 0, 0, 0], triggers: [0, 255] }

@@ -15,8 +15,10 @@
     </div>
 
     <div class="media-row">
-      <div v-if="loading" class="flex flex-center q-pa-md">
-        <q-spinner size="30px" color="primary" />
+      <div v-if="loading" class="media-scrollable-row" aria-busy="true">
+        <div v-for="i in 8" :key="i" class="media-item" aria-hidden="true">
+          <q-skeleton type="rect" class="rounded-borders" style="aspect-ratio: 2/3; height: auto" />
+        </div>
       </div>
 
       <div v-else-if="items.length === 0 && emptyText" class="media-row-placeholder">
@@ -32,6 +34,9 @@
             <PosterCard
               :type="getItemType(item)"
               :title="item.title"
+              :couch-id="String(item.guid || item.id || item.title)"
+              :friend-watchers="item.friend_watchers"
+              @tv-play="play(item)"
               :image-url="getPosterUrl(item)"
               :subtitle="getItemSubtitle(item)"
               :rating="item.rating"
@@ -42,6 +47,7 @@
               @click="$emit('item-click', item)"
             />
           </slot>
+          <slot name="caption" :item="item" />
         </div>
       </div>
     </div>
@@ -62,7 +68,16 @@ const props = defineProps({
   emptyIcon: { type: String, default: 'mdi-inbox-outline' },
 })
 
-defineEmits(['see-all', 'item-click'])
+const emit = defineEmits(['see-all', 'item-click', 'play-item'])
+function play(item) {
+  const guid = item.guid || (item.in_library && item.id)
+  if (!guid) return
+  const type = (item.media_type || item.type || '').toUpperCase()
+  if (['GAME', 'GAMES'].includes(type) && item.availability_status !== 'available') return
+  if (!['GAME', 'GAMES', 'MOVIE', 'MOVIES', 'SHOW', 'SHOWS', 'EPISODE', 'EPISODES'].includes(type))
+    return
+  emit('play-item', item.guid ? item : { ...item, guid })
+}
 
 const { getItemType, getPosterUrl, getItemSubtitle } = useMediaSection()
 

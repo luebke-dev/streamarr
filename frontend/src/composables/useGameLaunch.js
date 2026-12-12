@@ -1,4 +1,9 @@
-import { gameViewport, hasTouchGameControls } from 'src/utils/gamePreferences'
+import {
+  gameViewport,
+  hasTouchGameControls,
+  readPreferences,
+  streamSize,
+} from 'src/utils/gamePreferences'
 import { onScopeDispose, ref } from 'vue'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { launchGameSession, getGamePlatforms } from 'src/services/lightraysService'
@@ -64,20 +69,28 @@ export function useGameLaunch({ uuid, status, loading, errorMessage, t }) {
       const dpr = window.devicePixelRatio || 1
       const header = document.querySelector('.q-header')
       const headerH = header ? header.offsetHeight : 0
+      const fullscreen = isAndroidApp() && window.screen?.width && window.screen?.height
       const [viewportWidth, viewportHeight] = gameViewport(
-        window.innerWidth,
-        window.innerHeight,
+        fullscreen ? window.screen.width : window.innerWidth,
+        fullscreen ? window.screen.height : window.innerHeight,
         headerH,
-        hasTouchGameControls(),
+        fullscreen || hasTouchGameControls(),
       )
-      const rawWidth = Math.round(viewportWidth * dpr)
-      const rawHeight = Math.round(viewportHeight * dpr)
-      const evenWidth = rawWidth % 2 === 0 ? rawWidth : rawWidth + 1
-      const evenHeight = rawHeight % 2 === 0 ? rawHeight : rawHeight + 1
+      // WebView rounds CSS screen sizes. Round physical pixels once, to the nearest even pair.
+      const evenWidth = 2 * Math.round((viewportWidth * dpr) / 2)
+      const evenHeight = 2 * Math.round((viewportHeight * dpr) / 2)
       const width = Math.max(64, Math.min(7680, evenWidth))
       const height = Math.max(64, Math.min(4320, evenHeight))
 
-      const launch = () => launchGameSession(game, { width, height, platform })
+      const prefs = readPreferences()
+      const size = streamSize(prefs, { width, height })
+      const launch = () =>
+        launchGameSession(game, {
+          ...size,
+          platform,
+          fps: prefs.fps,
+          bitrateKbps: prefs.bitrate ? prefs.bitrate * 1000 : 10000,
+        })
       // Only a failed name lookup proves the launch POST never reached the host.
       const data = await launch().catch(async (error) => {
         if (!isDnsFailure(error) || document.hidden) throw error

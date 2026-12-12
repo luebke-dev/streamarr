@@ -50,7 +50,20 @@
             chip-size="sm"
           >
             <template #custom-chips>
-              <!-- Type-specific chips -->
+              <q-chip
+                v-if="isGame && mediaItem.availability_status === 'available'"
+                icon="mdi-check"
+                color="positive"
+                text-color="white"
+                size="sm"
+                >{{ $t('playPage.gameInstalled') }}</q-chip
+              >
+              <q-chip v-if="isGame && mediaItem.availability_status === 'downloadable'" size="sm">{{
+                $t('viewingHistory.gameDownload')
+              }}</q-chip>
+              <q-chip v-if="isGame && lastPlayed" size="sm"
+                >{{ $t('playPage.gameLastPlayed') }} · {{ lastPlayed }}</q-chip
+              >
               <q-chip
                 v-if="isMovie && mediaItem.runtime"
                 :label="formatRuntime(mediaItem.runtime)"
@@ -97,8 +110,8 @@
             :show-add-to-list="true"
             :show-favorite="true"
             :show-like="!isContainerType && !isUnavailable"
-            :show-played="!isContainerType && !isUnavailable"
-            :show-instant-mix="!isContainerType && !isUnavailable"
+            :show-played="!isGame && !isContainerType && !isUnavailable"
+            :show-instant-mix="!isGame && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
             :is-favorited="isFavorited"
             :monitored="favoriteMonitored"
@@ -277,6 +290,7 @@ import { logger } from 'src/utils/logger'
 
 import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import MediaErrorState from 'src/components/MediaErrorState.vue'
+import { getViewingHistory } from 'src/services/userMediaService'
 import MediaHeroSection from 'src/components/MediaHeroSection.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
@@ -358,6 +372,7 @@ export default {
     const playingMedia = ref(false) // Prevent double-play
     const isLiked = ref(false)
     const togglingLiked = ref(false)
+    const lastPlayed = ref(null)
     const isPlayed = ref(false)
     const togglingPlayed = ref(false)
     const loadingInstantMix = ref(false)
@@ -697,6 +712,15 @@ export default {
         if (isStale()) return
 
         mediaItem.value = data
+        lastPlayed.value = null
+        if (isGame.value) {
+          getViewingHistory({ content_guid: guid, per_page: 1 })
+            .then(({ items }) => {
+              const date = items?.[0]?.last_watched_at
+              if (!isStale() && date) lastPlayed.value = new Date(date).toLocaleDateString()
+            })
+            .catch((e) => logger.debug('Game history unavailable', e))
+        }
         files.value = data.files || []
         releases.value = data.releases || []
         externalLinks.value = data.external_links || []
@@ -1074,6 +1098,7 @@ export default {
       externalLinks,
       isLiked,
       togglingLiked,
+      lastPlayed,
       isPlayed,
       togglingPlayed,
       loadingInstantMix,

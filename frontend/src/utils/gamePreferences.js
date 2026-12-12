@@ -1,6 +1,10 @@
 const key = 'streamarr.desktop.game.v1'
 export const defaults = {
   resolution: 'auto',
+  touchMode: 'pad',
+  touchScale: 100,
+  touchOpacity: 90,
+  touchInset: 0,
   fps: 60,
   bitrate: 0,
   codec: 'auto',
