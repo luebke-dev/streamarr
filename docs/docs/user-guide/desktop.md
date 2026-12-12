@@ -13,10 +13,8 @@ cannot do two things the server can serve:
 The web interface is unchanged and still works in a browser. The desktop app embeds that
 same interface, but the video and the game stream are decoded outside it.
 
-!!! warning "Status"
-    The app is under active development. Media playback, login and profile management
-    work; game streaming is implemented but not yet verified against a live server.
-    See [Limits](#limits) for what has and has not been tested.
+!!! note "Preview status"
+    The Linux client has decoded a live 5120 × 1440 HEVC game stream. Windows tests cover installation, mpv playback and local WebRTC decoding. See [Limits](#limits) for test conditions.
 
 ## Installation
 
@@ -217,6 +215,14 @@ playback rather than after it.
 ## Games
 
 Choose **Play** on a game and focus the separate stream window. GStreamer decodes the WebRTC stream and SDL2 displays the frames and handles keyboard, mouse and controller input.
+
+### Ultrawide screens
+
+For a 5120 × 1440 display, select HEVC if the host and client support it. Open the statistics overlay with **Ctrl+Alt+Shift+S** and check the incoming resolution. LightRays scales a 5120 × 1440 session to 4096 × 1152 when it uses its H.264 fallback. LightRays applies this limit in its H.264 encoding path.
+
+If the overlay already shows 5120 × 1440 and there are black bars at the sides, check the game's display settings. A title screen or cinematic may use a narrower aspect ratio than the game itself.
+
+The statistics overlay is available in the Linux preview and in Windows builds after Preview 3.
 
 ### In-game shortcuts
 
@@ -456,6 +462,8 @@ What has been **measured**, and what has not:
 
 **Verified**
 
+- **Live Linux stream.** The desktop diagnostic decoded 1,582 HEVC frames in 29 seconds at 5120 × 1440 over WebRTC from a remote LightRays server. The game reached its login screen. The test used a virtual display and measured decoded frames. It did not measure display latency or sustained frame rate during gameplay.
+- **Controller input.** An SDL virtual controller test checked independent stick, shoulder and trigger events, including input held while connecting and release on disconnect.
 - The app starts on Wayland, creates its configuration, and stores credentials in the OS
   keyring.
 - **Sign-in against a live instance, and the session surviving a restart.** After a real
@@ -490,7 +498,7 @@ What has been **measured**, and what has not:
   token as a query parameter while its segment URIs are relative, so the query is
   dropped (RFC 3986 §5.3) and every segment answers `401 No play token provided`.
   The player now sends the token as an `Authorization` header for the whole chain.
-- **Live desktop gaming.** The [Windows test run](https://github.com/luebke-dev/streamarr/actions/runs/48960598254) decoded 430 of 430 H.264 frames over local WebRTC. Testing a remote LightRays stream at 5120 × 1440 with a physical controller on Windows remains open.
+- **Remote gaming on Windows 10.** The [Preview 3 Windows job](https://github.com/luebke-dev/streamarr/actions/runs/48963578412) tests H.264 over local WebRTC. Ultrawide playback from a remote host with a physical controller remains unverified.
 - **Couch mode with a physical controller.** Automated tests cover navigation and key repeat. Physical controller testing remains open.
 
 - **The OIDC/browser login end to end.** The test server has `oidc_enabled: false`, so a
