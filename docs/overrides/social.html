@@ -1,4 +1,4 @@
-  {% set title = page.meta.title if page and (page.is_homepage or page.meta.template == "link.html") else (page.title ~ " · Streamarr" if page else "Streamarr") %}
+  {% set title = (page.title ~ " · Streamarr" if page else "Streamarr") %}
   {% set description = (page.meta.description if page and page.meta else none) or config.site_description %}
   {% set image = config.site_url.rstrip("/") ~ "/assets/social-preview.png" %}
   {% set alt = "Streamarr home screen and mobile game library" %}

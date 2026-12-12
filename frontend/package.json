@@ -18,6 +18,7 @@
     "dev": "quasar dev",
     "dev:tauri": "tauri dev",
     "build": "quasar build",
+    "build:website": "node website/build.mjs",
     "build:tauri": "tauri build",
     "postinstall": "quasar prepare"
   },
@@ -55,6 +56,7 @@
     "postcss": "^8.4.14",
     "prettier": "^3.3.3",
     "vite-plugin-checker": "^0.10.3",
+    "vite": "^7.0.3",
     "vitest": "^3.0.0",
     "vue-eslint-parser": "^10.2.0"
   },

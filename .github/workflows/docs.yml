@@ -1,4 +1,4 @@
-name: Deploy docs to GitHub Pages
+name: Deploy website and docs to GitHub Pages
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - "docs/**"
       - "deployment/docker/**"
       - "frontend/src/**"
+      - "frontend/website/**"
       - "frontend/public/**"
       - "frontend/demo/**"
       - "frontend/index.html"
@@ -47,8 +48,6 @@ jobs:
           enable-cache: true
       - name: Build site
         run: uv run mkdocs build --strict
-      - name: Check search and social metadata
-        run: uv run python check-sharing.py
       - name: Publish the production Compose files
         run: |
           cp ../deployment/docker/docker-compose.yml site/compose.yaml
@@ -59,10 +58,16 @@ jobs:
           node-version: "22"
           cache: yarn
           cache-dependency-path: frontend/yarn.lock
-      - name: Build isolated guest client
+      - name: Render Quasar product website
         working-directory: frontend
         run: |
           yarn install --frozen-lockfile
+          yarn build:website
+      - name: Check search and social metadata
+        run: uv run python check-sharing.py
+      - name: Build isolated guest client
+        working-directory: frontend
+        run: |
           STREAMARR_DEMO=1 yarn build
           cp -r dist/demo ../docs/site/demo
           cp -r demo/art ../docs/site/demo/media
