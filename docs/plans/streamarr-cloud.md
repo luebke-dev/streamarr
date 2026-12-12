@@ -10,6 +10,10 @@ Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwi
 
 **Vorschlag für den Pilotversuch** — 5 EUR pro Monat oder 50 EUR pro Jahr für einen Server. Vor dem Verkauf Kosten für Speicher, Wiederherstellungen, Zahlungsabwicklung, Support und Steuern prüfen. Keine dauerhafte Zusage für Preis, Kapazität oder Verfügbarkeit vor dem Pilotversuch.
 
+## KI und MCP bleiben unabhängig
+
+Alle KI-Funktionen und MCP-Werkzeuge sollen ohne Streamarr-Cloud-Konto und ohne Abo verfügbar sein. Der [MCP-Server](../docs/administration/mcp.md) läuft in der eigenen Streamarr-Instanz. Auch externe Clients können ihn über die eigene HTTPS-Adresse erreichen. Betreiber sollen für KI zwischen lokalen Modellen und selbst gewählten Anbietern mit eigenem Schlüssel wählen können. Gebühren eines gewählten Anbieters sind separat. Die Cloud darf die Verbindung vereinfachen. Sie schaltet keine Werkzeuge frei und ist kein obligatorischer Weg für Prompts oder Bibliotheksdaten.
+
 ## Bestehende Funktionen erhalten
 
 - Wer Streamarr selbst hostet, kann Installation, eigene Domains, Fernzugriff über eigene Infrastruktur, MCP, Smart Play, lokale Sicherungen, Spiele und alle Clients weiterhin ohne Cloud-Konto nutzen.
@@ -25,16 +29,53 @@ Ein Haushalt betreibt Streamarr selbst und kann die Entwicklung durch ein freiwi
 
 ## Was kostet die Weiterleitung?
 
-Annahme für ausgehenden Nutzdatenverkehr in dezimalen GB, ohne Protokollaufwand. GB pro Stunde = Mbit/s × 0,45. Bei mehreren parallelen Sitzungen addieren sich die Bitraten. Die Tabelle verwendet beispielhaft 0,01 EUR pro ausgehendem GB und 30 Stunden im Monat. Das ist kein Anbieterangebot.
+Der [interaktive Rechner](relay-kosten.html) läuft lokal im Browser. Die Voreinstellungen sind Modellannahmen für eine europäische Region und keine Messwerte. Für einen zweiten Standort pro Region mit den dortigen Haushalten und jeweils eigener Reserve rechnen.
 
-| Durchschnittliche Bitrate | GB je Stunde | GB für 30 Stunden | Beispielkosten |
-| --- | ---: | ---: | ---: |
-| 5 Mbit/s | 2,25 | 67,5 | 0,68 EUR |
-| 20 Mbit/s | 9 | 270 | 2,70 EUR |
-| 50 Mbit/s | 22,5 | 675 | 6,75 EUR |
-| 100 Mbit/s | 45 | 1.350 | 13,50 EUR |
+### Preise und Kapazitätsannahmen
 
-Schon ein einzelner Spieler mit 50 Mbit/s kann in diesem Szenario mehr ausgehenden Traffic verursachen, als das Abo einbringt. Bei einer direkten Verbindung fließt der Stream zwischen Heimserver und Endgerät. Vermittlung und Betrieb verursachen weiterhin Kosten.
+Nettopreise einschließlich einer IPv4-Adresse laut Produktseiten, abgerufen am 12. Dezember 2026. Vor dem Kauf Preise, Verfügbarkeit und zulässige Nutzung bestätigen.
+
+| Relay | Monatlich | Einmalig | Enthaltener Ausgang | Geplante Kapazität je Richtung |
+| --- | ---: | ---: | --- | ---: |
+| [CX23](https://www.hetzner.com/cloud/cost-optimized/) | 5,99 € | 0 € | 20 TB | 150 Mbit/s |
+| [AX42](https://www.hetzner.com/dedicated-rootserver/ax42/) | 99 € | 49 € | Unbegrenzt am 1-Gbit-Port | 800 Mbit/s |
+| AX42 mit [10G-Option](https://docs.hetzner.com/robot/dedicated-server/dedicated-server-hardware/price-server-addons/) | ab 142 € | ab 49 € | 20 TB | 7.000 Mbit/s |
+
+Die 10G-Rechnung setzt eine kompatible Neubestellung voraus. [Anschluss und mögliche Hardwarekosten](https://docs.hetzner.com/robot/dedicated-server/network/10g-uplink/) vorab prüfen. Hetzner zählt [ausgehenden Traffic](https://docs.hetzner.com/robot/general/traffic/). Zusätzliches Volumen ist mit 1 €/TB angesetzt. Das bisherige Rechenbeispiel mit 0,01 €/GB entsprach 10 €/TB. Über den Preis je TB allein lassen sich die Kosten einer Lastspitze nicht vorhersagen.
+
+Die [Cloud-FAQ](https://docs.hetzner.com/cloud/technical-details/faq/) nennt typischerweise 300 bis 500 Mbit/s ohne Garantie. Ein Relay empfängt und sendet gleichzeitig. Im Pilotversuch kalkulieren wir vorsichtig mit 150 Mbit/s je Richtung und müssen Durchsatz, Paketverlust, CPU und Latenz bei parallelen HTTPS- und TURN-Sitzungen messen. Die Slots im Rechner entstehen aus der Bandbreite, keine feste Nutzerzahl pro Server.
+
+### Nutzungsprofile
+
+Je aktivem Haushalt summieren wir die Stunden aller außer Haus genutzten Geräte. GB pro Monat = Stunden × Mbit/s × 0,45 × 1,10 × Relay-Anteil. Der Aufschlag von 10 % ist eine Annahme für Protokolle und Rückverkehr. Der letzte Kostenvergleich simuliert jeweils 1.000 Haushalte desselben Typs mit einem Reserve-CX23.
+
+| Profil | Anteil | h/Monat | Mbit/s | GB bei 20 % | GB bei 100 % | CX23 pro Haushalt bei 100 % |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Musik | 10 % | 40 | 0,32 | 1,27 | 6,34 | 0,012 € |
+| Full HD | 40 % | 30 | 8 | 23,76 | 118,80 | 0,066 € |
+| 4K | 20 % | 40 | 25 | 99 | 495 | 0,276 € |
+| Gaming | 25 % | 40 | 50 | 198 | 990 | 0,677 € |
+| Vielspieler | 5 % | 100 | 80 | 792 | 3.960 | 3,336 € |
+
+### Monatliche CX23-Kosten für den Mix
+
+720 Stunden pro Monat. Zur Abendspitze rechnen wir mit dem Vierfachen der mittleren Zahl gleichzeitiger Streams je Profil, jeweils aufgerundet. Ganze Streams werden nach absteigender Bitrate auf die Knoten verteilt. Ein zusätzlicher Knoten bleibt als Reserve frei. Das Monatsvolumen ist für die Abrechnung gleichmäßig über die aktiven Knoten verteilt. Bei den hier gezeigten CX23-Szenarien fällt dadurch kein Mehrtraffic an. Kleine Gruppen können durch Rundung und gleichzeitige Profilspitzen überzeichnet sein.
+
+| Haushalte | Beide 20 % | Medien 100 %, Gaming 20 % | Beide 50 % | Beide 100 % |
+| ---: | ---: | ---: | ---: | ---: |
+| 100 | 17,97 € | 23,96 € | 29,95 € | 41,93 € |
+| 500 | 41,93 € | 71,88 € | 83,86 € | 161,73 € |
+| 1.000 | 71,88 € | 131,78 € | 161,73 € | 311,48 € |
+| 5.000 | 311,48 € | 610,98 € | 766,72 € | 1.521,46 € |
+| 10.000 | 616,97 € | 1.209,98 € | 1.521,46 € | 3.036,93 € |
+
+Bei 1.000 Haushalten und 20 % entstehen 118,53 TB ausgehend und etwa 1,56 Gbit/s in der Spitze. Die Kosten der 11 aktiven CX23 und einer Reserve betragen 71,88 €. Mit nur 100 Mbit/s pro Richtung steigt das auf 113,81 €, bei 250 Mbit/s sinkt es auf 47,92 €. Zwei aktive AX42 mit 1 Gbit/s und eine Reserve kosten 297 € monatlich und 147 € einmalig. Beim 10G-Modell fallen für einen aktiven und einen Reserveknoten mindestens 284 € Grundkosten sowie 98,53 € Mehrtraffic an. Die Einrichtung kostet mindestens 98 €.
+
+### Entscheidung für den Pilotbetrieb
+
+Für einen kleinen technischen Test mit zwei CX23 starten und bei 100 Haushalten im gemischten 20-Prozent-Szenario einen dritten Knoten vorsehen. Der zweite und dritte Knoten helfen nur, wenn der Verbindungsdienst die Sitzungen verteilen und nach einem Ausfall neu zuweisen kann. Vor Ausbau die real verfügbare Bandbreite und Vertragsbedingungen für den dauerhaften Betrieb prüfen. Bei mehreren Hundert Cloud-Instanzen sind Kontingente und Betrieb eigene Kostenfaktoren. Die großen Szenarien sind rechnerische Hochrechnungen.
+
+Für die erste Budgetplanung alle über den HTTP-Tunnel transportierten Filme und Musikstücke mit 100 % ansetzen. Den Anteil direkter Spielverbindungen messen. Beim Mischszenario ergeben sich rund 0,13 € monatliche Relay-Kosten je Haushalt bei 1.000 Haushalten. Bei überwiegend intensiver Nutzung kann allein der Relay-Betrieb mehrere Euro je Haushalt kosten. Erst mit echten Lastdaten Kontingente für weitergeleitetes Volumen festlegen. Unbegrenzte Direktverbindungen beibehalten. Vermittlung, Authentifizierung, Datenbank, Offsite-Backups, Monitoring, Personal, Zahlungsabwicklung und Steuern gehören in eine separate Gesamtkalkulation.
 
 ## Vor einer öffentlichen Beta
 
