@@ -17,6 +17,7 @@ from streamarr.services.container_profiles import (
     resolve_launch_config,
 )
 from streamarr.services.lightrays import (
+    create_lightrays_token,
     get_session_record,
     get_stats,
     launch_session,
@@ -92,7 +93,7 @@ class LaunchResponse(BaseModel):
     ice_servers: list[dict[str, Any]] = []
 
 
-class StopRequest(BaseModel):
+class SessionRequest(BaseModel):
     session_id: str
 
 
@@ -348,9 +349,35 @@ async def lightrays_launch(
     )
 
 
+@router.post("/reconnect")
+async def reconnect(
+    body: SessionRequest,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Renew only the owner's WebSocket access, without allocating a new stream."""
+    record = await get_session_record(body.session_id)
+    user_id = str(current_user.guid)
+    if not record or record.get("user_id") != user_id or not record.get("media_id"):
+        raise HTTPException(status_code=404, detail="Session not found")
+    if not permissions or permissions.max_game_streams <= 0:
+        raise HTTPException(status_code=403, detail="Game streaming disabled")
+    item = await MediaService(db).get_by_id(UUID(record["media_id"]))
+    if not item or item.media_type != MediaType.GAMES:
+        raise HTTPException(status_code=404, detail="Game not found")
+    require_media_play_access(current_user, permissions, item)
+    ticket = create_lightrays_token(
+        user_id, expires_minutes=2, scope="lightrays:ws", session_id=body.session_id
+    )
+    if not ticket:
+        raise HTTPException(status_code=503, detail="Ticket signing unavailable")
+    return {"ws_ticket": ticket}
+
+
 @router.post("/stop")
 async def lightrays_stop(
-    body: StopRequest, db: DatabaseSession, current_user: CurrentUser
+    body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
 ):
     """Stop an active Lightrays session."""
     try:
