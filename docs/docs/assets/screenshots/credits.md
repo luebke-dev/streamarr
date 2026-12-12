@@ -1,6 +1,6 @@
 # Screenshot credits
 
-These screenshots were captured from the Streamarr web client at [3b9970f](https://github.com/luebke-dev/streamarr/commit/3b9970fcd6e38e1cc53c72886e7933f1a8f7c01c) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.
+The web screenshots were captured from the Streamarr web client at [3b9970f](https://github.com/luebke-dev/streamarr/commit/3b9970fcd6e38e1cc53c72886e7933f1a8f7c01c) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.
 
 ## Films
 
@@ -13,6 +13,10 @@ Film stills and posters come from the [Blender Studio Open Movies collection](ht
 - [Sintel](https://studio.blender.org/projects/sintel/) by the Durian team, Blender Foundation
 - [Coffee Run](https://studio.blender.org/projects/coffee-run/) by Blender Animation Studio
 - [Big Buck Bunny](https://studio.blender.org/projects/big-buck-bunny/) by the Peach team, Blender Foundation
+
+## Android gameplay
+
+The Red Dead Redemption screenshots were captured on a Google Pixel running Streamarr during a live Lightrays session. Red Dead Redemption and its game artwork belong to Rockstar Games and their respective rights holders. The game is sold separately.
 
 ## Games
 
