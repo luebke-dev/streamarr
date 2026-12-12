@@ -78,7 +78,34 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(player.setPaused).toHaveBeenCalledWith(true)
   await bar.get('.sound').trigger('click')
   expect(mocks.playbackExtras).toHaveBeenCalledWith({ itemGuid: 'ep', muted: true })
-  await player.onAction({ action: 'controls' })
+  const target = view.get('.pip-target')
+  const box = { left: 20, top: 25, width: 120, height: 68 }
+  target.element.getBoundingClientRect = () => box
+  Object.defineProperty(target.element, 'offsetParent', {
+    value: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 600, height: 300 }) },
+  })
+  target.element.setPointerCapture = vi.fn()
+  const touch = { pointerId: 2, clientX: 40, clientY: 40 }
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointermove', { ...touch, clientX: 260 })
+  expect(target.element.style.left).toBe('50%')
+  expect(mocks.playbackExtras).toHaveBeenCalledWith({
+    itemGuid: 'ep',
+    bounds: {
+      x: 20 / innerWidth,
+      y: 25 / innerHeight,
+      width: 120 / innerWidth,
+      height: 68 / innerHeight,
+    },
+  })
+  await target.trigger('pointerup', touch)
+  expect(view.emitted('frame')[0][0].x).toBe(0.5)
+  await view.setProps({ frame: { x: 0.5, y: 0.1, size: 145 } })
+  expect(target.element.style.getPropertyValue('--pip-size')).toBe('1.45')
+  expect(target.element.style.left).toBe('50%')
+  expect(view.find('.video-controls').exists()).toBe(true)
+  await target.trigger('pointerdown', touch)
+  await target.trigger('pointerup', touch)
   expect(view.find('.video-controls').exists()).toBe(false)
   await view.vm.toggle()
   expect(view.find('.video-controls').exists()).toBe(true)

@@ -4,10 +4,10 @@
       v-for="(label, i) in ['L', 'R']"
       :key="label"
       :data-move="'stick' + i"
-      :style="{ ...gamePosition(positions['stick' + i]), '--lock-radius': lockRadius }"
+      :style="{ ...gamePosition(positions['stick' + i]), '--lock-radius': radius }"
       class="stick"
-      :aria-label="$t('playPage.stickLock', { stick: label })"
-      :class="[i ? 'right' : 'left', { locked: locked[i] }]"
+      :aria-label="enabled[i] ? $t('playPage.stickLock', { stick: label }) : label"
+      :class="[i ? 'right' : 'left', { locked: locked[i], latchable: enabled[i] }]"
       @pointerdown.prevent="start($event, i + 16)"
       @pointermove="move"
       @pointerup="end"
@@ -23,29 +23,42 @@
         <template v-else>{{ label }}</template>
       </span>
     </div>
-    <button
-      v-for="(label, i) in labels"
-      :key="i"
-      :data-move="'button' + i"
-      :style="gamePosition(positions['button' + i])"
-      type="button"
-      tabindex="-1"
-      :class="['key-' + i, { held: buttons[i] }]"
-      @pointerdown.prevent="start($event, i)"
-      @pointerup="end"
-      @pointercancel="end"
-      @lostpointercapture="end"
+    <div
+      v-for="group in groups"
+      :key="group.name"
+      :class="group.name"
+      :data-move="group.cluster ? group.name : undefined"
+      :style="group.cluster ? gamePosition(groupPosition(group)) : undefined"
     >
-      {{ label }}
-    </button>
+      <button
+        v-for="i in group.keys"
+        :key="i"
+        :data-move="group.cluster ? undefined : 'button' + i"
+        :style="group.cluster ? undefined : gamePosition(positions['button' + i])"
+        type="button"
+        tabindex="-1"
+        :class="['key-' + i, { held: buttons[i] }]"
+        @pointerdown.prevent="start($event, i)"
+        @pointerup="end"
+        @pointercancel="end"
+        @lostpointercapture="end"
+      >
+        {{ labels[i] }}
+      </button>
+    </div>
   </div>
 </template>
 
 <script setup>
 import { gamePosition } from 'src/composables/useGameLayout'
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, watch, ref, onMounted, onBeforeUnmount } from 'vue'
 
-defineProps({ positions: { type: Object, default: () => ({}) } })
+const props = defineProps({
+  positions: { type: Object, default: () => ({}) },
+  lockLeft: { type: Boolean, default: true },
+  lockRight: { type: Boolean, default: true },
+  lockRadius: { type: Number, default: 150 },
+})
 const emit = defineEmits(['input'])
 const labels = [
   'A',
@@ -65,11 +78,34 @@ const labels = [
   '◀',
   '▶',
 ]
+const groups = [
+  { name: 'abxy', cluster: true, keys: [0, 1, 2, 3] },
+  { name: 'dpad', cluster: true, keys: [12, 13, 14, 15] },
+  { name: 'single-keys', keys: [4, 5, 6, 7, 8, 9, 10, 11] },
+]
+function groupPosition(group) {
+  // Give existing layouts a starting point near the previously moved button.
+  return (
+    props.positions[group.name] ??
+    group.keys.map((i) => props.positions['button' + i]).find(Boolean)
+  )
+}
 const buttons = ref(labels.map(() => false))
 const axes = ref([0, 0, 0, 0])
 const held = new Map()
 const locked = ref([false, false])
-const lockRadius = 1.5
+const enabled = computed(() => [props.lockLeft, props.lockRight])
+const radius = computed(() => Math.min(220, Math.max(110, props.lockRadius)) / 100)
+watch(enabled, (states) => {
+  for (const [stick, active] of states.entries()) {
+    if (active || !locked.value[stick]) continue
+    locked.value[stick] = false
+    if (![...held.values()].includes(stick + 16)) {
+      axes.value.splice(stick * 2, 2, 0, 0)
+      publish()
+    }
+  }
+})
 
 function publish() {
   emit('input', {
@@ -104,8 +140,8 @@ function move(e) {
   const r = Math.hypot(x, y)
   // The dashed guide and the gesture use the same multiple of the stick radius.
   const stick = i - 16
-  if (e.type === 'pointermove' && rect.width > 0) {
-    const threshold = (rect.width / 2) * lockRadius
+  if (enabled.value[stick] && e.type === 'pointermove' && rect.width > 0) {
+    const threshold = (rect.width / 2) * radius.value
     if (r >= threshold) locked.value[stick] = true
     else if (r < threshold - rect.width * 0.08) locked.value[stick] = false
   }
@@ -193,7 +229,7 @@ button {
     font: bold 0.36em system-ui;
   }
 }
-.stick:active:not(.locked)::before {
+.stick.latchable:active:not(.locked)::before {
   content: '';
   position: absolute;
   inset: -1px;
@@ -217,47 +253,58 @@ button {
 .right {
   right: 0;
 }
+.single-keys {
+  display: contents;
+}
+.abxy,
+.dpad {
+  position: absolute;
+  font-size: 0.34em;
+  width: 7.8em;
+  height: 7.7em;
+  bottom: 8.35em;
+  pointer-events: none;
+  button {
+    font-size: 1em;
+  }
+}
+.abxy {
+  right: 0;
+}
+.dpad {
+  left: 0;
+}
 .key-0,
-.key-1,
-.key-2,
+.key-13 {
+  left: 2.4em;
+  bottom: 0;
+}
 .key-3,
-.key-12,
-.key-13,
-.key-14,
+.key-12 {
+  left: 2.4em;
+  top: 0;
+}
+.key-1,
 .key-15 {
-  bottom: 10.7em;
+  right: 0;
+  top: 2.35em;
+}
+.key-2,
+.key-14 {
+  left: 0;
+  top: 2.35em;
 }
 .key-0 {
-  right: 2.4em;
-  bottom: 8.35em;
   color: #95ffad;
 }
 .key-1 {
-  right: 0;
   color: #ff9696;
 }
 .key-2 {
-  right: 4.8em;
   color: #81cfff;
 }
 .key-3 {
-  right: 2.4em;
-  bottom: 13.05em;
   color: #ffdd79;
-}
-.key-12 {
-  left: 2.4em;
-  bottom: 13.05em;
-}
-.key-13 {
-  left: 2.4em;
-  bottom: 8.35em;
-}
-.key-14 {
-  left: 0;
-}
-.key-15 {
-  left: 4.8em;
 }
 .key-4,
 .key-5,

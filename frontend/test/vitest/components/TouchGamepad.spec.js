@@ -100,3 +100,47 @@ it('latches both sticks independently past their own radii and releases on tap o
   expect(left.locked()).toBe(false)
   view.unmount()
 })
+
+it('groups the face and direction buttons for layout changes but sends individual inputs', async () => {
+  const view = mount(TouchGamepad, {
+    global: { mocks: { $t: (key) => key } },
+    props: { positions: { abxy: { x: 0.7, y: 0.3, size: 150 }, button14: { x: 0.2, y: 0.1 } } },
+  })
+  const face = view.get('[data-move="abxy"]')
+  const pad = view.get('[data-move="dpad"]')
+  expect(face.findAll('button')).toHaveLength(4)
+  expect(pad.findAll('button')).toHaveLength(4)
+  expect(face.find('[data-move]').exists()).toBe(false)
+  expect(pad.element.style.left).toBe('20%')
+  expect(view.findAll('button[data-move]')).toHaveLength(8)
+  for (const [index, group] of [
+    [0, face],
+    [12, pad],
+  ]) {
+    const key = group.get('.key-' + index)
+    key.element.setPointerCapture = vi.fn()
+    await key.trigger('pointerdown', { pointerId: index + 1 })
+    expect(view.emitted('input').at(-1)[0].buttons[index]).toBe(true)
+  }
+  expect(view.emitted('input').at(-1)[0].buttons[0]).toBe(true)
+  view.unmount()
+})
+
+it('respects per-stick switches, a custom threshold and releases a disabled latch', async () => {
+  const { view, left, right, axes } = pad()
+  await view.setProps({ lockRight: false, lockRadius: 190 })
+  await left.down()
+  await left.move(0.8)
+  expect(left.locked()).toBe(false)
+  await left.move(1)
+  await left.up()
+  await right.down()
+  await right.move(1.2)
+  await right.up()
+  expect(axes()).toEqual([1, 0, 0, 0])
+  expect(right.locked()).toBe(false)
+  await view.setProps({ lockLeft: false })
+  expect(left.locked()).toBe(false)
+  expect(axes()).toEqual([0, 0, 0, 0])
+  view.unmount()
+})

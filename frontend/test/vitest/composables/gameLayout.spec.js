@@ -45,3 +45,21 @@ it('isolates layout drags and stores clamped coordinates only on save', () => {
   expect(controls.value.touchLayout).toEqual({})
   localStorage.clear()
 })
+
+it('saves sizes with positions and discards edits without mutating saved controls', () => {
+  const controls = ref({ touchLayout: { abxy: { x: 0.4, y: 0.6, size: 125 } } })
+  const editor = useGameLayout(controls)
+  editor.editLayout()
+  editor.selected.value = 'abxy'
+  editor.size.value = 155
+  expect(editor.positions.value.abxy).toEqual({ x: 0.4, y: 0.6, size: 155 })
+  expect(controls.value.touchLayout.abxy.size).toBe(125)
+  editor.finishLayout(false)
+  expect(editor.positions.value.abxy.size).toBe(125)
+  editor.editLayout()
+  editor.selected.value = 'pip'
+  editor.size.value = 300
+  editor.finishLayout(true)
+  expect(controls.value.touchLayout.pip.size).toBe(200)
+  expect(gamePosition(controls.value.touchLayout.abxy).zoom).toBe(1.25)
+})

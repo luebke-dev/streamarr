@@ -7,6 +7,7 @@
 <p align="center">
   <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
   <a href="#screenshots">Screenshots</a> ·
+  <a href="#playing-on-android">Android gameplay</a> ·
   <a href="https://streamarr.luebke.dev/">Website</a> ·
   <a href="https://streamarr.luebke.dev/demo/">Live demo</a> ·
   <a href="https://streamarr.luebke.dev/docs/">Documentation</a> ·
@@ -39,13 +40,13 @@ Both clients support media playback and native game streaming. On Windows, insta
 
 ## What's inside
 
-- **Six kinds of media, one library.** Movies and shows, music, games, books, photos — the same search, the same users, the same lists.
-- **Press play on something you don't have yet.** It searches your indexers, downloads it, and starts streaming while you wait.
-- **Downloads that keep up.** New releases for what you follow, quality upgrades, RSS, ranked by the quality and languages you actually want.
-- **Every screen you own.** Web, desktop (Linux, macOS, Windows), Android. Direct play where the device can handle it, transcoding where it can't, Chromecast/AirPlay/DLNA, and downloads for offline.
-- **Watch together.** Synchronised watch parties with a six-digit code, plus remote control for the other screens in the house.
-- **Game streaming.** Launch a title directly from its card and play with a controller or on-screen touch controls.
-- **Good neighbours.** Invite-based accounts, groups, parental controls, optional memberships, and an admin UI for every part of the system.
+- **One library.** Search across movies, shows, music, games, books and photos. Save favourites and build lists across libraries.
+- **Media playback.** Play files directly on compatible devices or let the server transcode them. Cast to another screen with Chromecast, AirPlay or DLNA.
+- **Game streaming.** Pick a game from your library and play over Lightrays with a controller, mouse and keyboard or touch controls.
+- **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
+- **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
+- **Automated downloads.** Search configured indexers, follow new releases and choose quality and language preferences. Start watching while a download is in progress.
+- **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
 
 The interface is available in English and German. For a feature-by-feature tour, see the [documentation](https://streamarr.luebke.dev/docs/).
 
@@ -63,15 +64,28 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 ### Playing on Android
 
-These two screenshots come from the same **Red Dead Redemption** session streamed through Lightrays to a Google Pixel. Tap the three dots to show or hide the touch controls.
+On this Google Pixel, **Red Dead Redemption** is streaming from a Lightrays host while an episode plays in picture-in-picture (PiP). The native Android game client is experimental.
+
+![Red Dead Redemption on a Pixel with a series playing in the lower right, touch controls and the game toolbar open](docs/docs/assets/screenshots/rdr-android-pip.jpg)
+
+1. **Resume a series.** Tap the three dots to open the game toolbar. Tap the PiP icon and choose an episode from **Continue Watching**.
+2. **Control playback.** Tap the PiP icon again to show or hide playback controls. Pause, seek, mute or switch episodes without leaving the game. Skip buttons appear when the episode has matching markers.
+3. **Arrange the controls.** Open **Customize touch controls** → **Edit layout**. Drag the video and controls into place, tap an item to resize it, then save. The D-pad and ABXY buttons each move as a group.
+
+For long stretches of movement, enable **Stick lock** for either stick. Drag to the outer ring until the lock appears, then lift your thumb. Tap the stick to release it.
+
+<details>
+<summary>More gameplay screenshots with touch controls shown and hidden</summary>
 
 ![Red Dead Redemption streamed to a Pixel with Streamarr’s virtual sticks, triggers and buttons visible](docs/docs/assets/screenshots/rdr-android-touch.jpg)
 
 ![The same Android session at the ranch with the virtual controller hidden](docs/docs/assets/screenshots/rdr-android.jpg)
 
+</details>
+
 ### Mobile web
 
-Browse your library, check a movie’s details or start a game from a phone. The native Android game streaming client is experimental.
+Browse your library, check a movie’s details or start a game from a phone browser.
 
 <p align="center">
   <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Mobile home screen featuring Spring and the Home, Search and Library tabs" />

@@ -87,7 +87,13 @@ onBeforeUnmount(() => {
   inset: 0;
   touch-action: none;
   user-select: none;
-  z-index: 2;
+}
+.trackpad {
+  pointer-events: none;
+}
+.surface,
+button {
+  pointer-events: auto;
 }
 button {
   position: absolute;
