@@ -138,7 +138,14 @@
         :icon="toolbarVisible ? 'mdi-chevron-up' : 'mdi-dots-horizontal'"
         @click="toolbarVisible = !toolbarVisible"
       />
-      <GameVideo v-if="android && status !== 'error'" ref="gameVideo" />
+      <GameVideo
+        v-if="android && status !== 'error'"
+        ref="gameVideo"
+        :editing="editing"
+        :position="positions.video"
+        :opacity="controls.touchOpacity / 100"
+        :scale="controls.touchScale / 100"
+      />
       <!-- Toolbar (Ctrl+M) -->
       <div
         data-move="toolbar"

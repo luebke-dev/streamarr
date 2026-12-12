@@ -1660,6 +1660,7 @@ export default {
     gameVideoEmpty: 'Keine angefangenen Folgen',
     gameVideoError: 'Folge konnte nicht geladen werden.',
     stickLock: 'Stick {stick} halten',
+    pipSize: 'Videogröße ändern',
     layoutEdit: 'Layout bearbeiten',
     layoutReset: 'Positionen zurücksetzen',
     layoutSave: 'Layout speichern',

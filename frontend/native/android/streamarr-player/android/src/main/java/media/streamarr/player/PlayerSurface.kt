@@ -56,11 +56,9 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     internal fun tick() = playerView?.extras?.tick()
     internal fun configure(options: com.getcapacitor.JSObject) {
         playerView?.extras?.configure(options)
-        for (name in listOf("previous", "next")) {
-            mini?.findViewWithTag<View>(name)?.apply {
-                isEnabled = options.optBoolean(name, false)
-                alpha = if (isEnabled) 1f else 0.3f
-            }
+        mini?.let { video ->
+            if (options.has("large")) video.setGameVideoSize(options.optBoolean("large"))
+            if (options.has("muted")) video.player?.volume = if (options.optBoolean("muted")) 0f else 1f
         }
     }
     private var skip: Button? = null
@@ -105,7 +103,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
         if (request.gameOverlay) mini?.let { return it }
         if (mini != null || request.gameOverlay) detach()
         if (request.gameOverlay) {
-            return gameVideo(activity, Button(activity).also { skip = it }, action).also { mini = it }
+            return gameVideo(activity, action).also { mini = it }
         }
         transcoding = request.isTranscode
         playerView?.let {
@@ -185,7 +183,6 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
     /** Removes the view again, so the interface is visible and no view is leaked. */
     fun detach() {
         mini?.let { it.player = null; (it.parent as? ViewGroup)?.removeView(it) }
-        if (mini != null) skip = null
         mini = null
         val view = playerView ?: return
         showPartyDialog(false)

@@ -2040,6 +2040,7 @@ export default {
     gameVideoEmpty: 'No episodes in progress',
     gameVideoError: 'Could not load episode.',
     stickLock: 'Hold stick {stick}',
+    pipSize: 'Resize video',
     layoutEdit: 'Edit layout',
     layoutReset: 'Reset positions',
     layoutSave: 'Save layout',
