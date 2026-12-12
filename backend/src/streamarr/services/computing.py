@@ -737,6 +737,7 @@ class ComputingService:
         content_title: str | None,
         library_path: str,
         audio_only: bool = False,
+        hdr_source: bool = False,
     ) -> str:
         """
         Start an HLS transcoding task.
@@ -824,6 +825,7 @@ class ComputingService:
             hw_accel=hw_accel,
             thread_count=thread_count,
             audio_only=audio_only,
+            hdr_source=hdr_source,
             default_crf=default_crf,
         )
 
@@ -923,6 +925,7 @@ class ComputingService:
                 resolution=resolution,
                 start_position=start_position,
                 input_path=str(input_path),
+                hdr_source=hdr_source,
             )
             await session_service.create_session(session_data)
             logger.info("Created transcoding session in Redis: %s", session_id)
@@ -1141,6 +1144,7 @@ class ComputingService:
         hw_accel: dict[str, Any] | None = None,
         thread_count: int = 0,
         audio_only: bool = False,
+        hdr_source: bool = False,
         default_crf: int | None = None,
     ) -> list[str]:
         """Build FFmpeg command for transcoding."""
@@ -1329,6 +1333,29 @@ class ComputingService:
         # Build video filter chain (skip for audio-only)
         vf_filters = []
 
+        # Downscale at high precision, convert the transfer function in linear
+        # light, then pad in SDR. Leaving PQ metadata on 8-bit AVC washes out
+        # the picture on clients that cannot display HDR in that codec.
+        if hdr_source and not audio_only and video_codec == "h264" and hw_type in (None, "nvenc", "qsv"):
+            size = self._parse_resolution(resolution) if resolution else None
+            if size:
+                w, h = size
+                vf_filters.append(
+                    f"scale={w}:{h}:force_original_aspect_ratio=decrease:force_divisible_by=2"
+                )
+                resolution = None
+            vf_filters.extend([
+                "format=yuv420p10le", "zscale=t=linear:npl=100", "format=gbrpf32le",
+                "zscale=p=bt709", "tonemap=tonemap=hable:desat=2",
+                "zscale=t=bt709:m=bt709:r=limited", "format=yuv420p",
+            ])
+            if size:
+                vf_filters.append(f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2")
+            cmd.extend([
+                "-colorspace", "bt709", "-color_primaries", "bt709",
+                "-color_trc", "bt709", "-color_range", "tv",
+            ])
+
         if audio_only:
             pass  # No video filters needed
         elif hw_accel and hw_accel.get("type") == "qsv" and video_codec != "copy":
@@ -1345,7 +1372,6 @@ class ComputingService:
                     logger.info("Added scaling to %sx%s", w, h)
 
             # Convert pixel format to nv12 (required for QSV encoder)
-            # This handles 10-bit HDR content (yuv420p10le -> nv12) with proper tone mapping
             vf_filters.append("format=nv12")
             logger.info("Added format=nv12 filter for QSV compatibility")
 

@@ -26,6 +26,7 @@ class TranscodingSessionCreate(BaseModel):
     resolution: str | None = None
     start_position: float | None = None
     input_path: str | None = None
+    hdr_source: bool = False
 
 
 class TranscodingSession(BaseModel):
@@ -48,6 +49,7 @@ class TranscodingSession(BaseModel):
     resolution: str | None = None
     start_position: float | None = None
     input_path: str | None = None
+    hdr_source: bool = False
     started_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     last_accessed_at: datetime = Field(default_factory=lambda: datetime.now(UTC))
     is_active: bool = True
@@ -75,6 +77,7 @@ class TranscodingSession(BaseModel):
             "resolution": self.resolution,
             "start_position": self.start_position,
             "input_path": self.input_path,
+            "hdr_source": self.hdr_source,
             "started_at": self.started_at.isoformat(),
             "last_accessed_at": self.last_accessed_at.isoformat(),
             "is_active": self.is_active,
@@ -106,6 +109,7 @@ class TranscodingSession(BaseModel):
             resolution=data.get("resolution"),
             start_position=data.get("start_position"),
             input_path=data.get("input_path"),
+            hdr_source=data.get("hdr_source", False),
             started_at=datetime.fromisoformat(data["started_at"])
             if data.get("started_at")
             else datetime.now(UTC),

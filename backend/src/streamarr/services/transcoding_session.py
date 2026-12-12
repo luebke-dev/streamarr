@@ -143,6 +143,7 @@ class TranscodingSessionService:
             resolution=session_data.resolution,
             start_position=session_data.start_position,
             input_path=session_data.input_path,
+            hdr_source=session_data.hdr_source,
             started_at=datetime.now(UTC),
             last_accessed_at=datetime.now(UTC),
             is_active=True,

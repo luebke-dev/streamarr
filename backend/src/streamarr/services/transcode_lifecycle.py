@@ -218,6 +218,7 @@ async def start_transcode_container(
     content_id: str | None = None,
     content_title: str | None = None,
     audio_only: bool = False,
+    hdr_source: bool = False,
 ) -> str:
     """
     Start a new FFmpeg transcoding session with customizable options.
@@ -298,4 +299,5 @@ async def start_transcode_container(
             content_title=content_title,
             library_path=base_path,
             audio_only=audio_only,
+            hdr_source=hdr_source,
         )
