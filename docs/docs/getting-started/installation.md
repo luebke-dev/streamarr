@@ -41,14 +41,25 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 | Profile | Services and requirements |
 | --- | --- |
 | `search` | Elasticsearch 9.2.0. Without it Streamarr uses PostgreSQL. |
+| `link` | Local TLS gateway for opt-in Streamarr Link remote access. No published ports. |
 | `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
 | `spotify`, `torrent`, `usenet` | Individual downloaders. Configure provider credentials where required. |
 | `sabnzbd` | Optional external Usenet client. |
 | `monitoring` | Prometheus on localhost:9090 and Grafana on localhost:3030. The initial Grafana admin password is stored in `data/secrets/monitoring/GRAFANA_PASSWORD`. |
 
+### Streamarr Link
+
+The hosted pilot is not open yet. For a private [Link deployment](https://github.com/luebke-dev/streamarr/tree/main/cloud), set `STREAMARR_CLOUD_URL` to the control API HTTPS origin in `.env`. Recreate the services with `docker compose up -d --wait`. Open **Admin → Streamarr Link** locally and pair your installation. Relay, remote access and backup are separate choices.
+
+For remote access, add `link` to your existing `COMPOSE_PROFILES` and set `STREAMARR_LINK_GATEWAY=link-gateway:443`. Recreate the services. Review network and user permissions before allowing internet access. If you restrict `ALLOWED_HOSTS`, include your assigned hostname. Caddy requests a certificate on the first visit. Use the local address for administration. Disabling access closes the tunnels.
+
+For backups, generate a recovery key and save it outside Streamarr before uploading. The only upload is the encrypted PostgreSQL dump. It includes accounts, sensitive database values, settings, library metadata and viewing history. Media files, Compose secrets and server files stay local. Keep a separate offline copy of your deployment snapshot, including the paired installation key. Nightly uploads reuse the scheduled dump and store the recovery key locally with restricted permissions. Stopping automatic backups removes that local key. The latest three completed uploads are retained, each up to 2 GiB.
+
+To retrieve a dump, enter its key and use **Retrieve backup**. Protect the decrypted file under `DATA_DIR/backups`. On a replacement host with a trusted paired snapshot and the original Link URL in `.env`, use `bash manage.sh fetch-link /path/to/snapshot` before starting services. Choose a dump and enter its recovery key at the prompt. The file appears in `recovered/`. Use the fresh-directory restore procedure below and pass the recovered file as the final argument, for example `bash manage.sh restore /path/to/snapshot /path/to/recovered.dump`. Keep the old server offline when reusing its identity. Without the recovery key the encrypted dump cannot be decrypted.
+
 ### Your own TURN server
 
-The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No [Streamarr Link](../link.md) account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
+The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No [Streamarr Link](https://streamarr.luebke.dev/link/) account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
 
 Set these values in `.env` and replace the example credentials with a dedicated TURN account.
 

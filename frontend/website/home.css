@@ -1,6 +1,6 @@
 * { box-sizing: border-box }
 :root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; color: #f5f8ff; background: #070b13 }
-body { margin: 0; background: radial-gradient(ellipse 55% 650px at 75% 330px, #193b6080, transparent) }
+body { color:inherit; font:inherit; margin: 0; background: radial-gradient(ellipse 55% 650px at 75% 330px, #193b6080, transparent) }
 header, main, footer { width: min(91%, 1300px); margin: auto }
 header, nav, .brand, .actions, footer, .shell { display: flex; align-items: center; gap: 1rem }
 header { padding: 1.4rem 0; justify-content: space-between }
@@ -15,7 +15,7 @@ button { cursor: pointer; font: inherit; color: inherit }
 .outline:hover { background: #ffffff13 }
 .primary { color: #031424; background: #86d4ff }
 .primary:hover { color: #031424; background: #b7e6ff }
-.primary span { margin-right: .4rem; font-size: .85em }
+.primary > span { margin-right: .4rem; font-size: .85em }
 section { padding: clamp(3rem, 6vw, 6rem) 0 }
 .intro, .automation { display: grid; grid-template-columns: 41% 55%; gap: 4%; align-items: center }
 .intro { padding: clamp(3rem, 6vw, 6rem) 0 0; gap: clamp(3rem, 7vw, 7rem) 4% }
@@ -110,7 +110,7 @@ footer span { margin-right: auto }
 }
 #gaming, #library, #sharing { border-top: 1px solid #ffffff16 }
 #library p, #sharing p { max-width: 64ch }
-h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance }
+h3 { font-weight:700; margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter-spacing: -.045em; text-wrap: balance }
 .shared, .together { display: grid; grid-template-columns: 1fr 1fr; gap: 7%; align-items: center; margin-top: clamp(3rem, 6vw, 6rem) }
 .shared p { font-size: 1.08rem; margin: 1rem 0 }
 @media (min-width: 851px) {
@@ -177,9 +177,9 @@ h3 { margin: 0; font-size: clamp(1.9rem, 3vw, 2.85rem); line-height: 1.1; letter
 .phone { pointer-events: none }
 .gallery-screen:after { content: '⤢'; position: absolute; top: .7rem; right: .7rem; color: white; font-size: 1.25rem; line-height: 1.6; text-align: center; width: 2rem; background: #070b13cf; border-radius: 50%; pointer-events: none }
 .gallery-screen img, #viewer img { touch-action: pan-y pinch-zoom }
-body:has(#viewer[open]) { overflow: hidden }
+body.link-page header .brand img { display:block }
 #viewer { padding: 0; border: 0; background: transparent; color: white; width: min(96vw, 1900px); max-width: none; max-height: 100dvh }
-#viewer::backdrop { background: rgb(3 6 11 / 96%) }
+.q-dialog__backdrop { background: rgb(3 6 11 / 96%) }
 .viewer-content { display: grid; justify-items: center }
 #viewer img { display: block; width: auto; height: auto; max-width: 100%; max-height: calc(100dvh - 8rem); object-fit: contain; border-radius: .55rem }
 .viewer-bar, .viewer-controls:not([hidden]) { display: flex; align-items: center; gap: 1rem; justify-content: center; padding: .5rem 0 }
@@ -196,7 +196,7 @@ body:has(#viewer[open]) { overflow: hidden }
 }
 @media (prefers-reduced-motion: no-preference) {
   .gallery-options a, .library-links a, .primary, .outline { transition: background-color .18s, border-color .18s, color .18s }
-  #viewer[open] { animation: reveal .16s ease-out }
+  #viewer { animation: reveal .16s ease-out }
   @keyframes reveal { from { opacity: 0; transform: translateY(6px) } }
 }
 
@@ -212,3 +212,4 @@ body:has(#viewer[open]) { overflow: hidden }
 @media (max-width: 360px) {
   header .brand img { display: none }
 }
+@media(max-width:520px){body.link-page header nav .outline { display:none }}

@@ -71,8 +71,8 @@ markdown_extensions:
   - pymdownx.tilde
 
 nav:
-  - Home: index.md
-  - Streamarr Link: link.md
+  - Home: https://streamarr.luebke.dev/
+  - Streamarr Link: https://streamarr.luebke.dev/link/
   - Documentation: docs.md
   - Getting Started:
     - Overview: getting-started/overview.md
