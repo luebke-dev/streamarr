@@ -64,31 +64,9 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 ### Playing on Android
 
-While you play, watch a movie or series in picture-in-picture or listen to music from your library. Control playback without leaving the game. The native Android game client is experimental.
+Stream games with touch controls or a gamepad in the experimental Android client. Watch movies and shows in picture-in-picture or listen to music while you play.
 
 ![A game streaming to a Google Pixel with touch controls, live stream statistics and a playback bar above the picture-in-picture video](docs/docs/assets/screenshots/rdr-android-pip.jpg)
-
-- **Pick something to watch or listen to.** Tap an empty area of the game to reveal the toolbar. In trackpad mode, tap the top edge. Open **Media** to resume a series, choose a movie or play music.
-- **Control playback.** Use the row below the toolbar to seek or change episodes. Double-tap the video to pause or resume. Skip buttons appear when an episode has matching markers.
-- **Position the video.** Drag from the middle of the video. It moves out of the way when the toolbar opens and returns when it closes. Tap the lock to keep the video in place and prevent stray taps from opening the toolbar.
-
-<details>
-<summary>Locked screen and separate audio controls</summary>
-
-Tap the padlock at the top to unlock the toolbar. You can still double-tap the video or swipe up and down along its right edge to change the video volume.
-
-Tap the speaker in the toolbar to open **Volume**. The first slider adjusts Android media volume. The other two let you turn down the game while keeping the dialogue audible.
-
-</details>
-
-<details>
-<summary>Touch layouts and stick lock</summary>
-
-Open **Customize touch controls** → **This game** to start with a copy of your default layout. Choose **Edit layout** to move or resize the video and controls. The D-pad and ABXY buttons each move as a group. Switching back to **Default** keeps your custom layout for later.
-
-For long stretches of movement, enable **Stick lock** for either stick. Drag to the outer ring until the lock appears, then lift your thumb. Tap the stick to release it.
-
-</details>
 
 ### Mobile web
 
@@ -100,7 +78,7 @@ Browse your library, check a movie’s details or start a game from a phone brow
   <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with a featured game and a row of posters" />
 </p>
 
-The web screenshots use a sample library. The Android screenshots show live gameplay. [Artwork credits](docs/docs/assets/screenshots/credits.md)
+The web screenshots use a sample library. The Android screenshot shows live gameplay. [Artwork credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 
