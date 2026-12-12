@@ -165,6 +165,12 @@ export default {
 
   // Media Detail (unified)
   mediaDetail: {
+    download: 'Save to device',
+    removeDownload: 'Delete download',
+    downloading: 'Downloading … {percent} %',
+    downloadQueued: 'Preparing …',
+    downloadFailed: 'Download failed',
+    downloadReady: 'Available on this device',
     notifyWhenAvailable: 'Notify when available',
     watching: 'Watching',
     searchingReleases: 'Searching releases...',
@@ -913,6 +919,12 @@ export default {
   },
 
   // Drawer/Navigation
+  mobileNav: {
+    label: 'Main navigation',
+    home: 'Home',
+    search: 'Search',
+    library: 'Library',
+  },
   drawer: {
     menu: 'Menu',
     myLists: 'My Lists',
@@ -1953,6 +1965,7 @@ export default {
     // is transcoding, and that playback resumed from a stored position.
     nativePlayback: {
       hint: 'Playback runs in its own window (mpv). Press F for fullscreen and Space to pause.',
+      hintAndroid: 'The video plays in the native player. Use the back gesture to return to the app.',
       restart: 'Start from the beginning',
       audioTrack: 'Audio track',
       subtitleTrack: 'Subtitles',

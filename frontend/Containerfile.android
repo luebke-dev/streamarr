@@ -16,7 +16,7 @@ COPY . .
 
 # Install dependencies. Clean the yarn 1.x global cache (it lives outside
 # /app) so the tarballs are not baked into the image layer.
-RUN yarn install --frozen-lockfile && yarn cache clean
+RUN yarn install --frozen-lockfile && cd src-capacitor && yarn install --frozen-lockfile
 
 # Build for Capacitor (produces dist/capacitor)
 RUN quasar build -m capacitor -T android --skip-pkg
@@ -30,7 +30,7 @@ ENV PATH="${PATH}:${ANDROID_HOME}/cmdline-tools/latest/bin:${ANDROID_HOME}/platf
 
 # Install Android SDK command-line tools
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        unzip wget && \
+        unzip wget curl ca-certificates && \
     mkdir -p ${ANDROID_HOME}/cmdline-tools && \
     cd /tmp && \
     wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdtools.zip && \
@@ -44,35 +44,21 @@ RUN yes | sdkmanager --licenses > /dev/null 2>&1 && \
     sdkmanager \
         "platform-tools" \
         "platforms;android-35" \
-        "build-tools;35.0.0"
+        "build-tools;35.0.0" "build-tools;34.0.0"
 
-WORKDIR /app
-
-# Copy capacitor project with built web assets
-COPY --from=quasar-build /app/src-capacitor /app
-
-# Install Node.js 22 for Capacitor CLI
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - && \
-    apt-get install -y nodejs && \
-    rm -rf /var/lib/apt/lists/*
-
-# Install capacitor deps and sync android platform
-RUN npm install && \
-    npx cap sync android
-
-COPY android-resources /app/android-resources
-COPY public/icons/favicon-512x512.png /app/streamarr.png
-RUN sh android-resources/prepare.sh android streamarr.png
-
-# Build the APK
-WORKDIR /app/android
-RUN chmod +x gradlew && \
-    ./gradlew assembleDebug --no-daemon
+# Capacitor sync has already generated the Android project and applied prepare.sh.
+# Keep the layout used by Gradle's relative plugin paths.
+COPY --from=quasar-build /app/src-capacitor /app/src-capacitor
+COPY --from=quasar-build /app/native/android /app/native/android
+WORKDIR /app/src-capacitor/android
+RUN grep -Fq '../../native/android/streamarr-player/android' capacitor.settings.gradle && \
+    chmod +x gradlew && \
+    ./gradlew :streamarr-capacitor-player:testDebugUnitTest assembleDebug --no-daemon
 
 # Stage 3: Extract APK
 FROM docker.io/library/alpine:3.22
 
-COPY --from=android-build /app/android/app/build/outputs/apk/debug/*.apk /apk/
+COPY --from=android-build /app/src-capacitor/android/app/build/outputs/apk/debug/*.apk /apk/
 
 # Default: copy APK to /out volume
 CMD ["sh", "-c", "cp /apk/*.apk /out/ && echo 'APK copied to /out/' && ls -lh /out/*.apk"]

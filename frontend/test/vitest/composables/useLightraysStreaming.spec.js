@@ -179,7 +179,7 @@ describe('useLightraysStreaming gamepad', () => {
     const tick = () => requestAnimationFrame.mock.calls.at(-1)[0]()
     tick()
     messages.length = 0
-    return { messages, pad, wrapper, tick, channel, stream }
+    return { messages, pad, wrapper, tick, channel, stream, socket, peer }
   }
 
   it('releases touch controls when a physical pad takes over', async () => {
@@ -196,6 +196,32 @@ describe('useLightraysStreaming gamepad', () => {
     messages.length = 0
     stream.touchGamepad(touch)
     expect(messages).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('limits Lightrays rumble to the active controller and stops on focus loss', async () => {
+    const pad = makePad()
+    const actuator = { playEffect: vi.fn(), reset: vi.fn() }
+    pad.vibrationActuator = actuator
+    const { socket, wrapper } = await connect(pad)
+    const send = async (player) => {
+      socket.onmessage({
+        data: JSON.stringify({ type: 'rumble', player, low: 65535, high: 0, duration: 9000 }),
+      })
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    await send(1)
+    expect(actuator.playEffect).not.toHaveBeenCalled()
+    await send(0)
+    expect(actuator.playEffect).toHaveBeenCalledWith('dual-rumble', {
+      duration: 5000,
+      strongMagnitude: 1,
+      weakMagnitude: 0,
+    })
+    window.dispatchEvent(new Event('blur'))
+    expect(actuator.reset).toHaveBeenCalledOnce()
+    await send(0)
+    expect(actuator.playEffect).toHaveBeenCalledOnce()
     wrapper.unmount()
   })
 

@@ -146,6 +146,49 @@
         </template>
       </MediaHeroSection>
 
+      <!--
+        Offline copy, Android only. The web build downloads through the offline view; a phone
+        keeps the file itself, so the control belongs next to the media it belongs to.
+      -->
+      <div
+        v-if="canDownload && ['MOVIES', 'EPISODES'].includes(mediaItem.media_type)"
+        class="q-px-xl q-pt-sm row items-center q-gutter-sm"
+        data-test="offline-download"
+      >
+        <q-btn
+          v-if="downloadStatus !== 'ready'"
+          outline
+          no-caps
+          icon="mdi-download"
+          color="primary"
+          :loading="downloadBusy"
+          :disable="downloadStatus === 'queued' || downloadStatus === 'downloading'"
+          :label="downloadLabel"
+          @click="startDownload()"
+        />
+        <template v-else>
+          <q-btn
+            outline
+            no-caps
+            icon="mdi-delete"
+            color="negative"
+            :label="$t('mediaDetail.removeDownload')"
+            :loading="downloadBusy"
+            @click="removeDownload()"
+          />
+          <span class="text-caption text-grey-5">{{ $t('mediaDetail.downloadReady') }}</span>
+        </template>
+
+        <q-linear-progress
+          v-if="downloadStatus === 'downloading'"
+          :value="downloadProgress / 100"
+          class="col"
+          rounded
+          size="8px"
+        />
+        <span v-if="downloadError" class="text-negative text-caption">{{ downloadError }}</span>
+      </div>
+
       <!-- Media Content -->
       <div class="media-content q-px-xl q-pt-md">
         <div>
@@ -220,6 +263,7 @@
 <script>
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { useOfflineDownload } from 'src/composables/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'stores/auth'
@@ -267,6 +311,26 @@ export default {
     const route = useRoute()
     const router = useRouter()
     const { t } = useI18n()
+
+    const mediaGuidRef = computed(() => String(route.params.guid || ''))
+    const {
+      canDownload,
+      status: downloadStatus,
+      progress: downloadProgress,
+      error: downloadError,
+      busy: downloadBusy,
+      start: startDownload,
+      remove: removeDownload,
+    } = useOfflineDownload(mediaGuidRef)
+
+    const downloadLabel = computed(() => {
+      if (downloadStatus.value === 'queued') return t('mediaDetail.downloadQueued')
+      if (downloadStatus.value === 'downloading') {
+        return t('mediaDetail.downloading', { percent: downloadProgress.value })
+      }
+      if (downloadStatus.value === 'failed') return t('mediaDetail.downloadFailed')
+      return t('mediaDetail.download')
+    })
     const $q = useQuasar()
     const authStore = useAuthStore()
     const audioPlayerStore = useAudioPlayerStore()
@@ -1054,6 +1118,16 @@ export default {
       placeholderIcon,
       placeholderText,
       playButtonLabel,
+      // Offline copy (Android): the composable's refs and actions, returned so the template
+      // can reach them. `setup()` here is the Options API's, not `<script setup>`.
+      canDownload,
+      downloadStatus,
+      downloadProgress,
+      downloadError,
+      downloadBusy,
+      downloadLabel,
+      startDownload,
+      removeDownload,
       mediaYear,
       mediaStatus,
       mediaStatusLabel,

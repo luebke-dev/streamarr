@@ -4,10 +4,14 @@
   "description": "A streaming media center.",
   "author": "Sebastian Lübke <streamarr@luebke.dev>",
   "private": true,
+  "scripts": {
+    "capacitor:sync:after": "if [ \"$CAPACITOR_PLATFORM_NAME\" = android ]; then sh ../android-resources/prepare.sh android ../public/icons/favicon-512x512.png; fi"
+  },
   "dependencies": {
     "@capacitor/android": "^7.0.0",
     "@capacitor/app": "^7.0.0",
-    "@capacitor/cli": "^7.0.0",
-    "@capacitor/core": "^7.0.0"
+    "@capacitor/cli": "^7.6.9",
+    "@capacitor/core": "^7.6.9",
+    "@streamarr/capacitor-player": "file:../native/android/streamarr-player"
   }
 }

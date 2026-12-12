@@ -57,6 +57,31 @@ export async function searchSubtitles(guid, params) {
   return response.data
 }
 
+/**
+ * The managed subtitles of one item (uploaded or URL-backed).
+ *
+ * Distinct from the *embedded* tracks inside the file: those come from the decoder, these from
+ * the server's per-item subtitle list.
+ */
+export async function getItemSubtitles(guid) {
+  const response = await api.get(`/api/media/${guid}/subtitles`)
+  return response.data
+}
+
+/** The text of one managed subtitle, as SRT/VTT text. */
+export async function getItemSubtitleContent(guid, subtitleId) {
+  const response = await api.get(`/api/media/${guid}/subtitles/${encodeURIComponent(subtitleId)}/content`, {
+    responseType: 'text',
+    transformResponse: [(data) => data],
+  })
+  return response.data
+}
+
+export async function searchItemSubtitles(guid, params) {
+  const response = await api.get(`/api/media/${guid}/subtitles/search`, { params })
+  return response.data
+}
+
 export async function downloadSubtitle(guid, payload) {
   const response = await api.post(`/api/media/${guid}/subtitles/download`, payload)
   return response.data

@@ -1,11 +1,17 @@
 /**
- * Native playback for the desktop app.
+ * Native playback, on whichever shell provides it.
  *
- * On the desktop the video is decoded by **mpv in its own process**, never by a `<video>`
- * element in the webview (ADR 001: the webview is UI chrome only). So this composable
- * does what the web player does — start playback, follow the position, report progress —
- * but the position comes from the shell's `player:state` events instead of from a media
- * element.
+ * The video is decoded by a native player next to the webview, never by a `<video>`
+ * element (ADR 001: the webview is UI chrome only). What differs between shells is *who
+ * resolves the stream*: the desktop shell asks the play endpoint itself, Android is handed
+ * a URL the page already resolved. That difference is declared by the adapter as
+ * `negotiation` and branched on here — the state machine, the progress reporting and the
+ * track selection below are shared, so the two platforms cannot disagree about what
+ * "playing", "watched" or "subtitles off" means.
+ *
+ * This composable does what the web player does — start playback, follow the position,
+ * report progress — but the position comes from the shell's `player:state` events instead
+ * of from a media element.
  *
  * # Why the position is reported through `useViewingProgress`
  *
@@ -18,15 +24,13 @@
  * # What it deliberately does not do
  *
  * It does not fall back to the web player when native playback fails. A silent fallback
- * would hide exactly the failures that matter — a missing mpv, a blocked port, a server
- * that refuses — and it would mean shipping a `<video>` path the plan excludes. The error
- * is shown instead, and the message says what to do.
+ * would hide exactly the failures that matter — a missing mpv, a blocked port, a refused
+ * decoder, a server that refuses — and it would mean shipping a `<video>` path the plan
+ * excludes. The error is shown instead, and the message says what to do.
  */
 
 import { ref, shallowRef, watch, onUnmounted } from 'vue'
-import { invoke } from '@tauri-apps/api/core'
-import { listen } from '@tauri-apps/api/event'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { getNativePlayer, NATIVE_PLAYER_CONTRACT_VERSION } from 'src/services/nativePlayer'
 import { logger } from 'src/utils/logger'
 
 /**
@@ -49,7 +53,8 @@ export function applyVideoBackdrop(isActive) {
 /**
  * The UI state of a native playback, derived from shell events.
  *
- * Kept as a plain reducer so the event handling is testable without a Tauri runtime.
+ * Kept as a plain reducer so the event handling is testable without a Tauri runtime or an
+ * Android device.
  */
 export function reducePlayerEvent(state, eventName, payload) {
   const next = { ...state }
@@ -74,14 +79,21 @@ export function reducePlayerEvent(state, eventName, payload) {
       next.loaded = Boolean(payload?.loaded) || state.loaded
       break
     case 'player:ended':
-      // mpv reports the position as the duration when a file ends; the shell decides
-      // what to *store* for that (the end-margin rules), so nothing is inferred here.
+      // The player reports the position as the duration when a file ends; the shell
+      // decides what to *store* for that (the end-margin rules), so nothing is inferred.
       next.ended = true
       next.paused = false
       break
     case 'player:stopped':
       next.active = false
       next.loaded = false
+      break
+    case 'player:error':
+      // Android reports a decode or network failure as an event rather than a rejected
+      // command, because the failure usually happens after `load()` already returned. It
+      // still ends the playback: a player in an error state shows nothing.
+      next.active = false
+      next.error = payload?.message ?? 'Wiedergabefehler'
       break
     default:
       break
@@ -110,12 +122,12 @@ export function initialPlayerState() {
 /**
  * Whether native playback should be used for this content.
  *
- * Only video. Books render in a reader and games stream through the Lightrays path, so
- * neither may be sent to mpv — and a book handed to mpv would look like a mysterious
- * failure to play anything.
+ * Only video and audio. Books render in a reader and games stream through the Lightrays
+ * path, so neither may be sent to a native video player — a book handed to mpv or to
+ * Media3 would look like a mysterious failure to play anything.
  */
-export function usesNativePlayback({ isDesktop, contentType }) {
-  if (!isDesktop) return false
+export function usesNativePlayback({ isDesktop = false, isAndroid = false, contentType } = {}) {
+  if (!isDesktop && !isAndroid) return false
   return contentType === 'movie' || contentType === 'episode' || contentType === 'audio'
 }
 
@@ -124,7 +136,7 @@ export function usesNativePlayback({ isDesktop, contentType }) {
  *
  * `onProgress(currentTime, duration)` is called with positions worth reporting; the caller
  * passes the existing progress reporter so both playback paths share one implementation.
- * Throttling lives in the core crate, so this calls only when the position actually
+ * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
 export function useNativePlayback({ onProgress } = {}) {
@@ -133,19 +145,20 @@ export function useNativePlayback({ onProgress } = {}) {
   // one place: the page is see-through exactly while the shell says a picture is playing.
   watch(
     () => state.value.active,
-    (active) => applyVideoBackdrop(active),
+    (active) => applyVideoBackdrop(active && getNativePlayer()?.platform === 'desktop'),
     { immediate: true },
   )
   const summary = shallowRef(null)
-  const unlisteners = []
+  /** Unsubscribe returned by the adapter, or `null` while not subscribed. */
+  let unsubscribe = null
   let lastReported = 0
 
   /** How far the position must move before another report is worth sending. */
   const REPORT_STEP_SECONDS = 10
 
-  function apply(eventName, payload) {
-    state.value = reducePlayerEvent(state.value, eventName, payload)
-    if (eventName === 'player:state' && typeof onProgress === 'function') {
+  function apply({ name, payload }) {
+    state.value = reducePlayerEvent(state.value, name, payload)
+    if (name === 'player:state' && typeof onProgress === 'function') {
       const { position, duration } = state.value
       // A pause, a seek backwards or a large step are all worth a report; a steady
       // playback is reported every ten seconds. The server's own rules then decide
@@ -161,56 +174,103 @@ export function useNativePlayback({ onProgress } = {}) {
     }
   }
 
+  /**
+   * The adapter, or an error that says why there is none.
+   *
+   * Every entry point goes through this: on a plain web build the composable is not
+   * supposed to be called at all (`usesNativePlayback` answers `false`), and a quiet
+   * `undefined` here would turn a programming mistake into a playback that never starts.
+   */
+  function requirePlayer() {
+    const player = getNativePlayer()
+    if (!player) {
+      throw new Error('Kein nativer Player verfügbar — die Weboberfläche spielt im Browser.')
+    }
+    if (player.contractVersion && player.contractVersion !== NATIVE_PLAYER_CONTRACT_VERSION) {
+      logger.warn(
+        `Player-Vertrag ${player.contractVersion} wird mit ` +
+          `${NATIVE_PLAYER_CONTRACT_VERSION} angesprochen.`,
+      )
+    }
+    return player
+  }
+
   /** Subscribes to the shell's player events. */
   async function subscribe() {
-    if (!isDesktopApp() || unlisteners.length > 0) return
-    for (const name of [
-      'player:started',
-      'player:loaded',
-      'player:state',
-      'player:ended',
-      'player:stopped',
-    ]) {
-      unlisteners.push(await listen(name, (event) => apply(name, event.payload)))
+    if (unsubscribe) return
+    const player = getNativePlayer()
+    if (!player) return
+    unsubscribe = await player.subscribe(apply)
+  }
+
+  async function unsubscribeEvents() {
+    const off = unsubscribe
+    unsubscribe = null
+    if (!off) return
+    try {
+      await off()
+    } catch (error) {
+      logger.warn('Ereignis konnte nicht abgemeldet werden:', error)
     }
   }
 
-  async function unsubscribe() {
-    while (unlisteners.length > 0) {
-      const off = unlisteners.pop()
-      try {
-        await off()
-      } catch (error) {
-        logger.warn('Ereignis konnte nicht abgemeldet werden:', error)
-      }
-    }
-  }
-
-  /** Starts playback of one item. */
+  /**
+   * Starts playback of one library item — the shell-negotiated path (desktop).
+   *
+   * On a shell whose `negotiation` is `'ui'` this throws: the caller has to resolve the
+   * stream first and call `open()`. See `negotiation` in `src/services/nativePlayer.js`.
+   */
   async function start(itemGuid, startOverride = null) {
     await subscribe()
     state.value = { ...initialPlayerState(), active: true, itemGuid }
     summary.value = null
     lastReported = 0
     try {
-      const result = await invoke('play_media', {
-        itemGuid,
-        startOverride: startOverride ?? null,
-      })
+      const result = await requirePlayer().start(itemGuid, startOverride)
       summary.value = result
       state.value = reducePlayerEvent(state.value, 'player:started', result)
       return result
     } catch (error) {
       // The message comes from the shell and already says what to do about it (the
       // diagnosis is produced where the failure is known).
-      state.value = { ...state.value, active: false, error: String(error) }
+      state.value = { ...state.value, active: false, error: String(error?.message || error) }
+      throw error
+    }
+  }
+
+  /**
+   * Plays a stream the page resolved itself — the UI-negotiated path (Android).
+   *
+   * `stream` is the plugin's own request shape (`PlaybackRequest.kt`): at minimum `url`
+   * and `mimeType`, optionally `startPosition`, `title`, `artworkUrl`, `itemGuid`,
+   * `subtitles` and `isLive`. Fields are passed through, not renamed, so there is one
+   * description of the contract instead of two.
+   */
+  async function open(stream) {
+    state.value = {
+      ...initialPlayerState(),
+      active: true,
+      itemGuid: stream?.itemGuid ?? null,
+      startPosition: stream?.startPosition ?? 0,
+    }
+    summary.value = null
+    lastReported = 0
+    try {
+      const result = await requirePlayer().open(stream)
+      summary.value = result
+      // The plugin answers with the same summary keys the desktop shell uses, so a shell
+      // that reports "resuming" and "transcoding" looks identical in the interface.
+      state.value = reducePlayerEvent(state.value, 'player:started', result)
+      return result
+    } catch (error) {
+      state.value = { ...state.value, active: false, error: String(error?.message || error) }
       throw error
     }
   }
 
   async function stop() {
     try {
-      const report = await invoke('player_stop')
+      const report = await requirePlayer().stop()
       lastReported = 0
       return report
     } catch (error) {
@@ -220,37 +280,37 @@ export function useNativePlayback({ onProgress } = {}) {
   }
 
   async function toggleFullscreen() {
-    return invoke('player_toggle_fullscreen')
+    return requirePlayer().toggleFullscreen?.()
   }
 
   async function setPaused(paused) {
-    await invoke('player_set_paused', { paused })
+    await requirePlayer().setPaused(paused)
   }
 
   async function seek(seconds, relative = false) {
-    await invoke('player_seek', { seconds, relative })
+    await requirePlayer().seek(seconds, relative)
   }
 
   async function setTrackProperty(name, value) {
-    await invoke('player_set_property', { name, value })
+    await requirePlayer().setTrackProperty(name, value)
   }
 
   /**
    * The audio and subtitle tracks of the current file.
    *
-   * Read from mpv, not from the browser's `TextTrack` API: a native client has no browser
-   * text tracks, and the browser's list would describe the stream the player was *given*
-   * rather than what mpv resolved after demuxing. For a container with several audio
-   * tracks those differ.
+   * Read from the native player, not from the browser's `TextTrack` API: a native client
+   * has no browser text tracks, and the browser's list would describe the stream the
+   * player was *given* rather than what it resolved after demuxing. For a container with
+   * several audio tracks those differ.
    *
    * Returns `null` when nothing is playing — the caller shows "no track selection" rather
    * than an error, because "nothing is playing" is not a failure.
    */
   async function fetchTracks() {
     try {
-      return await invoke('player_tracks')
+      return await requirePlayer().fetchTracks()
     } catch (error) {
-      // A missing track list must never stop playback; mpv's own choice is a fine
+      // A missing track list must never stop playback; the player's own choice is a fine
       // fallback, and the user keeps watching.
       logger.warn('Spuren konnten nicht gelesen werden:', error)
       return null
@@ -260,8 +320,9 @@ export function useNativePlayback({ onProgress } = {}) {
   /**
    * Switches the audio track.
    *
-   * Takes mpv's numeric track id, which is what `aid` expects. Accepts `null` to hand the
-   * choice back to mpv — the same thing as "Automatic" in the interface.
+   * Takes the player's own track id. Accepts `null` to hand the choice back to the player
+   * — the same thing as "Automatic" in the interface. The adapter translates the wording
+   * per shell (`aid` for mpv, a track-group selection for Media3).
    */
   async function selectAudioTrack(trackId) {
     await setTrackProperty('aid', trackId === null ? 'auto' : trackId)
@@ -270,23 +331,24 @@ export function useNativePlayback({ onProgress } = {}) {
   /**
    * Switches the subtitle track, or turns subtitles off.
    *
-   * `null` means "off", which mpv spells `no`. Passing `auto` instead would let mpv pick
-   * a subtitle the user just turned off, so the two cases are deliberately distinct here.
+   * `null` means "off". Passing `auto` instead would let the player pick a subtitle the
+   * user just turned off, so the two cases are deliberately distinct here.
    */
   async function selectSubtitleTrack(trackId) {
     await setTrackProperty('sid', trackId === null ? 'no' : trackId)
   }
 
   onUnmounted(() => {
-    unsubscribe()
+    unsubscribeEvents()
   })
 
   return {
     state,
     summary,
     subscribe,
-    unsubscribe,
+    unsubscribe: unsubscribeEvents,
     start,
+    open,
     stop,
     setPaused,
     toggleFullscreen,

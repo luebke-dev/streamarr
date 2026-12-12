@@ -11,6 +11,20 @@ export function isDesktopApp() {
   return desktopRuntime
 }
 
+/**
+ * Whether this is the Android shell (Capacitor, not a browser tab).
+ *
+ * Asks Capacitor rather than sniffing the user agent: the web build runs in Chrome on
+ * Android too, and it must keep the web player. `getPlatform()` is only meaningful when
+ * `isNativePlatform()` is true, so both are checked.
+ */
+export function isAndroidApp() {
+  if (typeof window === 'undefined') return false
+  const capacitor = window.Capacitor
+  if (!capacitor?.isNativePlatform?.()) return false
+  return capacitor.getPlatform?.() === 'android'
+}
+
 export async function getDesktopAppVersion() {
   if (!isDesktopApp()) return null
 

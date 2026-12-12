@@ -1,7 +1,7 @@
 <template>
   <div class="game-stream-wrapper" :class="{ handheld: touchDevice }">
     <!-- Loading / Launching -->
-    <div v-if="!streaming" class="flex flex-center loading-container">
+    <div v-if="!streaming && status !== 'error'" class="flex flex-center loading-container">
       <div class="text-center">
         <q-spinner-dots size="56px" color="primary" class="q-mb-md" />
         <div class="text-body1 text-grey-3">{{ statusText || $t('playPage.launchingGame') }}</div>
@@ -10,9 +10,11 @@
     </div>
 
     <!-- Stream View -->
-    <div v-show="streaming" ref="streamContainerRef" class="stream-container">
+    <div v-show="streaming && status !== 'error'" ref="streamContainerRef" class="stream-container">
       <TouchGamepad
-        v-if="streaming && touchDevice && touchEnabled && !controllerConnected"
+        v-if="
+          streaming && status !== 'error' && touchDevice && touchEnabled && !controllerConnected
+        "
         @input="stream.touchGamepad"
       />
       <q-btn
@@ -31,7 +33,15 @@
         :class="{ visible: toolbarVisible, mobile: touchDevice }"
         :inert="!toolbarVisible"
       >
-        <q-btn flat dense size="sm" icon="mdi-fullscreen" tabindex="-1" @click="onFullscreen">
+        <q-btn
+          v-if="!immersive"
+          flat
+          dense
+          size="sm"
+          icon="mdi-fullscreen"
+          tabindex="-1"
+          @click="onFullscreen"
+        >
           <span class="gt-md q-ml-xs">{{ $t('playPage.gameFullscreen') }}</span>
           <q-tooltip class="lt-lg">{{ $t('playPage.gameFullscreen') }}</q-tooltip>
         </q-btn>
@@ -101,7 +111,7 @@
       <div v-if="showDebug" class="debug-overlay">
         <div class="debug-title">{{ $t('playPage.gameDebugTitle') }}</div>
         <div>{{ $t('playPage.gameResolution') }}: {{ stats.resolution }}</div>
-        <div>{{ $t('playPage.gameCodec') }}: {{ stats.codec }}</div>
+        <div>{{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}</div>
         <div>FPS: {{ stats.fps }}</div>
         <div>{{ $t('playPage.gameBitrate') }}: {{ stats.mbps }} Mbps</div>
         <div>RTT: {{ stats.rtt }}ms</div>
@@ -137,13 +147,18 @@
 
 <script setup>
 import TouchGamepad from './TouchGamepad.vue'
-import { ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { onBeforeRouteLeave } from 'vue-router'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { setAndroidGameMode } from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
 import { stopGameSession } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
 import { hasTouchGameControls } from 'src/utils/gamePreferences'
 
+const android = isAndroidApp()
+const immersive = ref(false)
 const touchDevice = hasTouchGameControls()
 const touchEnabled = ref(true)
 const showDebug = ref(false)
@@ -163,46 +178,48 @@ const { status, statusText, streaming, stats, controllerConnected, controllerNam
 
 const videoRef = ref(null)
 const streamContainerRef = ref(null)
-const toolbarVisible = ref(true)
+const toolbarVisible = ref(!android || !touchDevice)
 
-// Connect to Lightrays WebSocket signaling as soon as we have session info
+// Quasar already forwards Android Back to the router. A second native listener
+// would navigate twice. Let the first Back reveal the hidden game toolbar.
+onBeforeRouteLeave(() => {
+  if (
+    android &&
+    status.value !== 'error' &&
+    streaming.value &&
+    !toolbarVisible.value &&
+    !stopRequested
+  ) {
+    toolbarVisible.value = true
+    return false
+  }
+})
+
 onMounted(() => {
   window.addEventListener('keydown', onKeyDown, true)
-  connectToSession()
+  if (android) {
+    setAndroidGameMode(true).then((active) => {
+      immersive.value = active
+    })
+  }
+  // Both elements use v-show and are already mounted. Bind before the first track arrives.
+  stream.bindInput(videoRef.value, streamContainerRef.value)
+  stream.connectWebSocket(props.sessionId, props.wsTicket, props.iceServers, props.websocketUrl)
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown, true)
+  if (android) {
+    setAndroidGameMode(false)
+    stopRemoteSession()
+  }
   stream.stopStream()
 })
 
-async function connectToSession() {
-  // The backend already launched the session; we just connect the WS
-  stream.connectWebSocket(props.sessionId, props.wsTicket, props.iceServers, props.websocketUrl)
-
-  // Bind input once video element is available
-  await nextTick()
-  pollBindInput()
-}
-
-function pollBindInput() {
-  // Video element may not be in DOM yet (v-show). Poll briefly.
-  let tries = 0
-  const iv = setInterval(() => {
-    tries++
-    if (videoRef.value && streamContainerRef.value) {
-      stream.bindInput(videoRef.value, streamContainerRef.value)
-      clearInterval(iv)
-    } else if (tries > 50) {
-      clearInterval(iv)
-    }
-  }, 100)
-}
-
-// Expose connectWebSocket for external use (re-use the composable's method)
-watch(streaming, (val) => {
-  if (!val && status.value !== 'error' && status.value !== 'idle') {
-    // streaming ended unexpectedly
+watch(status, (next) => {
+  if (next === 'error') {
+    stream.stopStream(true)
+    if (android) setAndroidGameMode(false)
   }
 })
 
@@ -229,8 +246,10 @@ function onMatchResolution() {
   document.activeElement?.blur()
 }
 
+let stopRequested = false
 async function stopRemoteSession() {
-  if (!props.sessionId) return
+  if (!props.sessionId || stopRequested) return
+  stopRequested = true
   try {
     await stopGameSession(props.sessionId)
   } catch (e) {

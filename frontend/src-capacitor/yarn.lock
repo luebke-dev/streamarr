@@ -12,10 +12,10 @@
   resolved "https://registry.yarnpkg.com/@capacitor/app/-/app-7.1.2.tgz#6b97ac3c36fc21a905142bb7b99f27b9bcbee48b"
   integrity sha512-d4I/oF/PRu4megL7/IGKYfe5j7yzSON1FRFgq6kH+m5kH6g7V+wyjHRLauCzGNjdRx4S+nWOumINds0qcRBtKg==
 
-"@capacitor/cli@^7.0.0":
-  version "7.5.0"
-  resolved "https://registry.yarnpkg.com/@capacitor/cli/-/cli-7.5.0.tgz#76028fbe271842a67b5c7d7beb7c47141c152b13"
-  integrity sha512-mlohsvLZjWrO5eAVTn1+dABNQwQawcphVp6NQVJZ3I4x2BAoNmJj53QflX7PYGUipL9gF9EM9Yiku3m1McxFZg==
+"@capacitor/cli@^7.6.9":
+  version "7.6.9"
+  resolved "https://registry.yarnpkg.com/@capacitor/cli/-/cli-7.6.9.tgz#d1d5cb38d94410e0eca8039b98144fb88e977df5"
+  integrity sha512-QBDEf38yBAFTJehbi5FvAmhDWV1I/e7Zr3Z6XX0Bj+9T+/OY5EkGbw5/1e+3oIyyeepq3WtdSkLWHs3VNH2gCA==
   dependencies:
     "@ionic/cli-framework-output" "^2.2.8"
     "@ionic/utils-subprocess" "^3.0.1"
@@ -35,10 +35,10 @@
     tslib "^2.8.1"
     xml2js "^0.6.2"
 
-"@capacitor/core@^7.0.0":
-  version "7.5.0"
-  resolved "https://registry.yarnpkg.com/@capacitor/core/-/core-7.5.0.tgz#75f2dbb63903086310b259b7af8823ae6f5f5608"
-  integrity sha512-4Y4trISe2Bp3lwsoGFoQIvgX4hiZO8S1Slmbz6oFaMxAuEc4noipQGCQx974PF4glwVVe/8+H3P9iEmCXtrUgA==
+"@capacitor/core@^7.6.9":
+  version "7.6.9"
+  resolved "https://registry.yarnpkg.com/@capacitor/core/-/core-7.6.9.tgz#5f33353b06bfa7dbb727046a40ee9fc36f8e7d9c"
+  integrity sha512-4DOh/xySC9S5ryhUIqpOppasIyi2WiTdF0JuZ/2DEs+vf5eunRzHDdNYBp1snA3faHciTw/3SVGXfR+WkYxsMA==
   dependencies:
     tslib "^2.1.0"
 
@@ -132,6 +132,9 @@
   integrity sha512-wgm9Ehl2jpeqP3zw/7mo3kRHFp5MEDhqAdwy1fTGkHAwnkGOVsgpvQhL8B5n1qlb01jV3n/bI0ZfZp5lWA1k4w==
   dependencies:
     minipass "^7.0.4"
+
+"@streamarr/capacitor-player@file:../native/android/streamarr-player":
+  version "0.1.0"
 
 "@types/fs-extra@^8.0.0":
   version "8.1.5"

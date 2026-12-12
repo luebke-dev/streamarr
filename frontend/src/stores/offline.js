@@ -112,11 +112,12 @@ export const useOfflineStore = defineStore('offline', () => {
     }
   }
 
-  function findManifestItem(mediaGuid) {
+  function findManifestItem(mediaGuid, { forDownload = false } = {}) {
     return manifestItems.value.find(
       (item) =>
         item.media_guid === mediaGuid &&
-        item.status === 'ready' &&
+        (item.status === 'ready' ||
+          (forDownload && ['queued', 'downloading'].includes(item.status))) &&
         item.download_url &&
         !isExpired(item),
     )
@@ -128,11 +129,12 @@ export const useOfflineStore = defineStore('offline', () => {
     if (objectUrlRequests.has(mediaGuid) && !force) return objectUrlRequests.get(mediaGuid)
 
     const request = (async () => {
+      const wasCached = Boolean(manifest.value)
       await fetchManifest({ force })
       let item = findManifestItem(mediaGuid)
       // The cached manifest's signed download URLs may have expired; retry once
       // with a forced refetch before giving up so still-valid URLs are used.
-      if (!item && !force) {
+      if (!item && !force && wasCached) {
         await fetchManifest({ force: true })
         item = findManifestItem(mediaGuid)
       }
@@ -162,6 +164,41 @@ export const useOfflineStore = defineStore('offline', () => {
     const next = { ...objectUrls.value }
     delete next[mediaGuid]
     objectUrls.value = next
+  }
+
+  /**
+   * Reports what became of one item on this device.
+   *
+   * The server owns the offline state machine (`queued → downloading → ready`); a client that
+   * downloads without reporting leaves the user looking at "queued" in every other client.
+   * Fields are sent as the schema expects them (`downloaded_bytes`, not `bytes`).
+   */
+  async function updateOfflineItem(
+    mediaGuid,
+    { deviceGuid = null, status, progress = null, downloadedBytes = null, totalBytes = null } = {},
+  ) {
+    const device = deviceGuid ? null : await loadCurrentDevice()
+    const targetDeviceGuid = deviceGuid || device?.guid
+    if (!targetDeviceGuid) throw new Error('No device is available for offline sync')
+
+    const body = { media_guid: mediaGuid, status }
+    if (progress != null) body.progress = Math.max(0, Math.min(100, progress))
+    if (downloadedBytes != null) body.downloaded_bytes = downloadedBytes
+    if (totalBytes != null && totalBytes > 0) body.total_bytes = totalBytes
+
+    const response = await api.post(`/api/devices/${targetDeviceGuid}/offline-items`, body)
+    const payload = response.data || { items: [], total: 0 }
+    deviceOfflineItems.value = {
+      ...deviceOfflineItems.value,
+      [targetDeviceGuid]: payload,
+    }
+    // The manifest carries the signed URL and the status the interface renders; it is stale the
+    // moment we report something, so it is dropped instead of patched by hand.
+    manifest.value = null
+    const nextManifests = { ...deviceManifests.value }
+    delete nextManifests[targetDeviceGuid]
+    deviceManifests.value = nextManifests
+    return payload
   }
 
   async function requestOfflineSync(mediaGuids, { deviceGuid = null, expiresAt = null } = {}) {
@@ -224,6 +261,7 @@ export const useOfflineStore = defineStore('offline', () => {
     findManifestItem,
     createObjectUrlForMedia,
     requestOfflineSync,
+    updateOfflineItem,
     releaseObjectUrl,
     clearObjectUrls,
     resetManifest,

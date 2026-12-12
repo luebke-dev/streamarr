@@ -79,4 +79,18 @@ describe('native playback notices', () => {
     expect(locale.playPage.nativePlayback.hint, `${name} hint`).toBeTruthy()
     expect(locale.playPage.nativePlayback.restart, `${name} restart`).toBeTruthy()
   })
+
+  it.each([
+    ['de-DE', deDE],
+    ['en-US', enUS],
+  ])('the Android hint exists in %s and does not mention mpv', (name, locale) => {
+    // Android reuses the desktop's status screen but not its sentence: there is no separate
+    // mpv window and no keyboard there. A missing key would render the raw key on a phone,
+    // and a copied sentence would tell the user to press F.
+    const hint = locale.playPage.nativePlayback.hintAndroid
+    expect(hint, `${name} is missing playPage.nativePlayback.hintAndroid`).toBeTruthy()
+    expect(hint.toLowerCase()).not.toContain('mpv')
+    expect(hint.toLowerCase()).not.toContain('leertaste')
+    expect(hint.toLowerCase()).not.toContain('space')
+  })
 })

@@ -25,6 +25,14 @@ import {
   useNativePlayback,
 } from 'src/composables/useNativePlayback'
 
+import { resetNativePlayer } from 'src/services/nativePlayer'
+
+beforeEach(() => {
+  vi.stubGlobal('__TAURI_INTERNALS__', { invoke })
+  resetNativePlayer()
+  invoke.mockReset()
+})
+
 describe('usesNativePlayback', () => {
   it('never uses native playback outside the desktop app', () => {
     // The web build must keep its existing player; the plan excludes changing it.

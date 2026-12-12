@@ -1,0 +1,45 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { it, expect, vi } from 'vitest'
+import { ref } from 'vue'
+import GameStreamView from 'src/components/GameStreamView.vue'
+
+const leave = vi.hoisted(() => vi.fn())
+const mode = vi.hoisted(() => vi.fn().mockResolvedValue(true))
+const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
+vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
+vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
+vi.mock('src/utils/gamePreferences', () => ({ hasTouchGameControls: () => true }))
+vi.mock('src/services/nativePlayerCapacitor', () => ({ setAndroidGameMode: mode }))
+vi.mock('src/services/lightraysService', () => ({ stopGameSession: stop }))
+vi.mock('src/composables/useLightraysStreaming', () => ({
+  useLightraysStreaming: () => ({
+    streaming: ref(true),
+    status: ref('streaming'),
+    controllerConnected: ref(false),
+    connectWebSocket: vi.fn(),
+    stopStream: vi.fn(),
+    bindInput: vi.fn(),
+  }),
+}))
+
+it('enters Android game mode and lets Back reveal the toolbar before leaving', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: {
+      mocks: { $t: (key) => key },
+      stubs: { QBtn: true, QTooltip: true, QSpace: true, QIcon: true, QSpinnerDots: true },
+    },
+  })
+  await flushPromises()
+  expect(mode).toHaveBeenCalledWith(true)
+  expect(view.find('.touch-pad').exists()).toBe(true)
+  const back = leave.mock.calls[0][0]
+  expect(back()).toBe(false)
+  await flushPromises()
+  expect(view.find('.stream-toolbar').classes()).toContain('visible')
+  expect(stop).not.toHaveBeenCalled()
+  expect(back()).toBeUndefined()
+  view.unmount()
+  expect(mode).toHaveBeenLastCalledWith(false)
+  expect(stop).toHaveBeenCalledExactlyOnceWith('session')
+})

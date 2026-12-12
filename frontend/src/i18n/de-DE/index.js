@@ -166,6 +166,12 @@ export default {
 
   // Media Detail (unified)
   mediaDetail: {
+    download: 'Auf Gerät speichern',
+    removeDownload: 'Download löschen',
+    downloading: 'Wird geladen … {percent} %',
+    downloadQueued: 'Wird vorbereitet …',
+    downloadFailed: 'Download fehlgeschlagen',
+    downloadReady: 'Auf diesem Gerät verfügbar',
     notifyWhenAvailable: 'Benachrichtigen wenn verfügbar',
     watching: 'Wird beobachtet',
     searchingReleases: 'Suche nach Releases...',
@@ -919,6 +925,12 @@ export default {
   },
 
   // Drawer/Navigation
+  mobileNav: {
+    label: 'Hauptnavigation',
+    home: 'Start',
+    search: 'Suche',
+    library: 'Bibliothek',
+  },
   drawer: {
     menu: 'Menü',
     myLists: 'Meine Listen',
@@ -1569,6 +1581,8 @@ export default {
     // ob der Server umrechnet und ob die Wiedergabe fortgesetzt wurde.
     nativePlayback: {
       hint: 'Die Wiedergabe läuft im eigenen Fenster (mpv). Mit F wird es vollbild, mit Leertaste pausiert.',
+      hintAndroid:
+        'Das Video läuft im nativen Player. Mit der Zurück-Geste kehrst du zur Oberfläche zurück.',
       restart: 'Von vorne beginnen',
       audioTrack: 'Tonspur',
       subtitleTrack: 'Untertitel',

@@ -143,7 +143,9 @@ export function useLightraysStreaming() {
 
   async function processMessage(event) {
     const msg = JSON.parse(event.data)
-    if (msg.type === 'offer') {
+    if (msg.type === 'rumble') {
+      rumble(msg)
+    } else if (msg.type === 'offer') {
       await handleOffer(msg.sdp)
     } else if (msg.type === 'ice') {
       const candidate = new RTCIceCandidate({
@@ -185,14 +187,25 @@ export function useLightraysStreaming() {
       iceServers,
     })
 
+    const connection = pc
     pc.ontrack = (event) => {
-      if (!videoEl) return
+      if (!videoEl || connection !== pc) return
+      // Ask the receiver for the shortest available playout delay.
+      try {
+        if (event.receiver && 'jitterBufferTarget' in event.receiver) {
+          event.receiver.jitterBufferTarget = 0
+        }
+      } catch (error) {
+        logger.debug('Receiver keeps its default playout delay', error)
+      }
       if (event.streams?.[0]) {
         videoEl.srcObject = event.streams[0]
       } else {
-        const ms = new MediaStream()
-        ms.addTrack(event.track)
-        videoEl.srcObject = ms
+        const tracks = videoEl.srcObject?.getTracks?.() || []
+        videoEl.srcObject = new MediaStream([
+          ...tracks.filter((track) => track.kind !== event.track.kind),
+          event.track,
+        ])
       }
       streaming.value = true
       setStatus('streaming', 'Streaming')
@@ -220,7 +233,10 @@ export function useLightraysStreaming() {
     }
 
     pc.oniceconnectionstatechange = () => {
-      if (pc.iceConnectionState === 'failed' || pc.iceConnectionState === 'disconnected') {
+      if (pc !== connection) return
+      if (pc.iceConnectionState === 'failed') {
+        releaseGamepad()
+        streaming.value = false
         setStatus('error', 'Connection lost')
       }
     }
@@ -325,7 +341,42 @@ export function useLightraysStreaming() {
     previous = { ...state, sticks }
   }
 
+  let vibrating = null
+
+  function stopRumble() {
+    const actuator = vibrating
+    vibrating = null
+    if (!actuator) return
+    try {
+      actuator.reset?.()?.catch?.(() => {})
+    } catch {
+      // The controller may already have disconnected.
+    }
+  }
+
+  function rumble({ player, low, high, duration }) {
+    if (player !== 0 || !streaming.value || suspended || gamepadIndex === null) return
+    if (![low, high, duration].every(Number.isFinite)) return
+    if (duration <= 0 || (low <= 0 && high <= 0)) return stopRumble()
+    const strength = (n) => Math.min(1, Math.max(0, n / 65535))
+    try {
+      const actuator = navigator.getGamepads?.()[gamepadIndex]?.vibrationActuator
+      if (!actuator?.playEffect) return
+      vibrating = actuator
+      actuator
+        .playEffect('dual-rumble', {
+          duration: Math.min(duration, 5000),
+          strongMagnitude: strength(low),
+          weakMagnitude: strength(high),
+        })
+        ?.catch?.(() => {})
+    } catch {
+      // Haptics are optional, even on controllers reporting a vibration actuator.
+    }
+  }
+
   function releaseGamepad() {
+    stopRumble()
     if (previous) syncGamepad(neutral)
     previous = null
     gamepadTransport = null
@@ -585,10 +636,9 @@ export function useLightraysStreaming() {
       let rtt = 0
       let jitter = 0
       let packetsLost = 0
-      let codec = ''
 
       s.forEach((report) => {
-        if (report.type === 'inbound-rtp' && report.mediaType === 'video') {
+        if (report.type === 'inbound-rtp' && (report.kind ?? report.mediaType) === 'video') {
           const now = performance.now()
           const dt = (now - lastTime) / 1000
           const bytes = report.bytesReceived || 0
@@ -612,7 +662,8 @@ export function useLightraysStreaming() {
             jitter: (jitter * 1000).toFixed(0),
             packetsLost,
             resolution: res,
-            codec,
+            codec: s.get(report.codecId)?.mimeType?.replace('video/', '') || '',
+            decoder: report.decoderImplementation || '',
             decodeTime,
           }
         }
@@ -620,11 +671,6 @@ export function useLightraysStreaming() {
         if (report.type === 'candidate-pair' && report.state === 'succeeded') {
           rtt = report.currentRoundTripTime ? (report.currentRoundTripTime * 1000).toFixed(0) : 0
           stats.value.rtt = rtt
-        }
-
-        if (report.type === 'codec' && report.mimeType?.includes('video')) {
-          codec = report.mimeType.replace('video/', '')
-          stats.value.codec = codec
         }
       })
     } catch (e) {
