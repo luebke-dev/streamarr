@@ -49,7 +49,7 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 
 ### Streamarr Link
 
-The hosted pilot is not open yet. For a private [Link deployment](https://github.com/luebke-dev/streamarr/tree/main/cloud), set `STREAMARR_CLOUD_URL` to the control API HTTPS origin in `.env`. Recreate the services with `docker compose up -d --wait`. Open **Admin → Streamarr Link** locally and pair your installation. Relay, remote access and backup are separate choices.
+The hosted pilot is not open yet. If you have access to a Link service, set `STREAMARR_CLOUD_URL` to the control API HTTPS origin in `.env`. Recreate the services with `docker compose up -d --wait`. Open **Admin → Streamarr Link** locally and pair your installation. Relay, remote access and backup are separate choices.
 
 For remote access, add `link` to your existing `COMPOSE_PROFILES` and set `STREAMARR_LINK_GATEWAY=link-gateway:443`. Recreate the services. Review network and user permissions before allowing internet access. If you restrict `ALLOWED_HOSTS`, include your assigned hostname. Caddy requests a certificate on the first visit. Use the local address for administration. Disabling access closes the tunnels.
 

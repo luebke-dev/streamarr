@@ -9,7 +9,8 @@
   <a href="#screenshots">Screenshots</a> ·
   <a href="#playing-on-android">Android gameplay</a> ·
   <a href="https://streamarr.luebke.dev/">Website</a> ·
-  <a href="https://streamarr.luebke.dev/demo/">Live demo</a> ·
+  <a href="https://github.com/luebke-dev/streamarr-website">Website source</a> ·
+  <a href="https://streamarr.luebke.dev/apps/">Apps</a> ·
   <a href="https://streamarr.luebke.dev/docs/">Documentation</a> ·
   <a href="https://github.com/luebke-dev/streamarr/issues">Report an issue</a> ·
   <a href="LICENSE">MIT license</a>
@@ -18,8 +19,6 @@
 Bring **movies, TV series, music, games, books and audiobooks** together on your own server. Play a game on your phone while a series runs in picture-in-picture. Queue an album while you browse, or open an EPUB right in your browser.
 
 ![Streamarr home screen featuring Sintel and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
-
-[Try the demo](https://streamarr.luebke.dev/demo/) to search and play [open films](https://streamarr.luebke.dev/assets/screenshots/credits/#demo) in the web client. Your guest session resets on reload or after 30 minutes of inactivity. Game streaming needs your own GPU host.
 
 ## Get started
 

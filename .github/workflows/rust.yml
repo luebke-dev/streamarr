@@ -1,7 +1,7 @@
 name: Rust CI
 
-# There is no cargo workspace: cloud/, lightrays/ and the three downloaders/ services are
-# five independent crates, each with its own Cargo.toml and committed Cargo.lock.
+# There is no cargo workspace: lightrays/ and the three downloaders/ services are
+# four independent crates, each with its own Cargo.toml and committed Cargo.lock.
 # Hence a matrix rather than one `cargo --workspace` invocation.
 #
 # System dependencies were derived from each crate's own build recipe and the
@@ -26,13 +26,11 @@ on:
     branches: [main]
     paths:
       - "lightrays/**"
-      - "cloud/**"
       - "downloaders/**"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
       - "lightrays/**"
-      - "cloud/**"
       - "downloaders/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
@@ -53,9 +51,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: cloud
-            path: cloud
-            apt: ""
           - name: lightrays
             path: lightrays
             apt: >-
