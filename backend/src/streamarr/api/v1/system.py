@@ -2,21 +2,24 @@
 
 from __future__ import annotations
 
+import os
 import platform
 import re
 from datetime import UTC, datetime
 from importlib.metadata import PackageNotFoundError, version
 from ipaddress import ip_address
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Query, Request, Response
 from pydantic import BaseModel
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
+    CurrentUser,
     DatabaseSession,
     UserPermissionsDep,
 )
 from streamarr.config import connection_settings
+from streamarr.services import cloud, link_remote
 from streamarr.services.cache_control import (
     artwork_cache_stats,
     cleanup_artwork_cache,
@@ -97,6 +100,24 @@ def _app_version() -> str:
         return re.sub(r"(?<=\d)b(\d+)$", r"-beta.\1", version("streamarr"))
     except PackageNotFoundError:
         return "unknown"
+
+
+@router.get("/link-route")
+async def link_route(
+    response: Response, user: CurrentUser, permissions: UserPermissionsDep
+) -> dict[str, str | None]:
+    """Expose only this installation's assigned endpoint to eligible clients."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if (
+        (user.is_superuser or permissions.remote_access_enabled)
+        and link_remote.gateway()
+        and os.getenv("STREAMARR_CLOUD_URL")
+        and (private := cloud.key())
+        and (data := link_remote.enabled(private))
+        and await link_remote.allowed()
+    ):
+        return {"url": "https://" + data["host"]}
+    return {"url": None}
 
 
 @router.get("/ping", response_model=str)

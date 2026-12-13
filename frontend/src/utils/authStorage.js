@@ -1,3 +1,4 @@
+import { shallowRef } from 'vue'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 
 export const ACCESS_TOKEN_KEY = 'access_token'
@@ -64,11 +65,20 @@ export function clearAuthTokens() {
   localStorage.removeItem(REFRESH_TOKEN_KEY)
 }
 
+// The configured server identifies the library even while Android uses Link.
+export const linkRoute = shallowRef(null)
+
 export function getServerUrl(fallback = '') {
+  const local = getConfiguredServerUrl(fallback)
+  return linkRoute.value?.local === local ? linkRoute.value.remote : local
+}
+
+export function getConfiguredServerUrl(fallback = '') {
   return localStorage.getItem(SERVER_URL_KEY) || fallback
 }
 
 export function setServerUrl(url) {
+  if (url !== getConfiguredServerUrl()) linkRoute.value = null
   setLocalStorageItem(SERVER_URL_KEY, url)
 }
 

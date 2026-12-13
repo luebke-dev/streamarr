@@ -1,6 +1,6 @@
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
-import { getRefreshToken, getServerUrl } from 'src/utils/authStorage'
+import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 
 // Namespace local file handles only. Permissions and media access are granted by the server.
@@ -10,7 +10,7 @@ export function offlineScope() {
     const payload = getRefreshToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
     const { sub, exp, type } = JSON.parse(atob(payload))
     if (type !== 'refresh' || !sub || !(exp * 1000 > Date.now())) return null
-    return 'streamarr:offline:' + getServerUrl() + ':' + sub
+    return 'streamarr:offline:' + getConfiguredServerUrl() + ':' + sub
   } catch {
     return null
   }

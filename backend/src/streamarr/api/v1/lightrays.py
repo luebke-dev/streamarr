@@ -6,7 +6,7 @@ import time
 from typing import Any, Literal
 from uuid import UUID
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from streamarr.api.dependencies import (
@@ -108,6 +108,7 @@ class SessionRequest(BaseModel):
 
 
 class ReconnectRequest(SessionRequest):
+    resume: bool = False
     width: int | None = Field(default=None, ge=64, le=8192)
     height: int | None = Field(default=None, ge=64, le=8192)
     mode: Literal["reconnect", "join", "takeover"] = "reconnect"
@@ -183,10 +184,35 @@ async def _safe_release_slot(user_id: str, token: str) -> None:
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 
+@router.post("/preflight/{media_id}")
+async def game_preflight(
+    media_id: UUID,
+    request: Request,
+    response: Response,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+):
+    """Check remote gaming access and ICE before allocating a GPU session."""
+    response.headers["Cache-Control"] = "private, no-store"
+    if request.headers.get("x-streamarr-remote") != "1":
+        return {"ice_servers": []}
+    if not permissions or permissions.max_game_streams <= 0:
+        raise HTTPException(403, "Game streaming disabled")
+    item = await MediaService(db).get_by_id(media_id)
+    if not item or item.media_type != MediaType.GAMES:
+        raise HTTPException(404, "Game not found")
+    require_media_play_access(current_user, permissions, item)
+    user_id = str(current_user.guid)
+    _, ice = await owned_sessions(user_id)
+    return {"ice_servers": await game_ice(user_id, None, ice, via_link=True)}
+
+
 @router.post("/launch/{media_id}", response_model=LaunchResponse)
 async def lightrays_launch(
     media_id: UUID,
     body: LaunchRequest,
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -372,7 +398,12 @@ async def lightrays_launch(
         session_id=session_id,
         websocket_url=data.get("websocket_url") or data.get("ws_url") or "",
         ws_ticket=data.get("ws_ticket") or "",
-        ice_servers=await game_ice(str(current_user.guid), session_id, data.get("ice_servers", [])) or [],
+        ice_servers=await game_ice(
+            str(current_user.guid),
+            session_id,
+            data.get("ice_servers", []),
+            via_link=request.headers.get("x-streamarr-remote") == "1",
+        ) or [],
     )
 
 
@@ -468,6 +499,7 @@ async def report_context(body: SessionContext, current_user: CurrentUser):
 @router.post("/reconnect")
 async def reconnect(
     body: ReconnectRequest,
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -483,7 +515,7 @@ async def reconnect(
         )
         if not session or session["media_id"] != str(body.media_id):
             raise HTTPException(status_code=404, detail="Session not found")
-        if session["devices"] >= 2:
+        if session["devices"] >= 2 and not (body.resume and body.mode == "join"):
             raise HTTPException(status_code=409, detail="Two devices already connected")
         scope += f" lightrays:{body.mode}"
         extra = {
@@ -507,7 +539,12 @@ async def reconnect(
     )
     if not ticket:
         raise HTTPException(status_code=503, detail="Ticket signing unavailable")
-    ice = await game_ice(user_id, body.session_id, extra.get("ice_servers"))
+    ice = await game_ice(
+        user_id,
+        body.session_id,
+        extra.get("ice_servers"),
+        via_link=request.headers.get("x-streamarr-remote") == "1",
+    )
     if ice is not None:
         extra["ice_servers"] = ice
     return {"ws_ticket": ticket, **extra}

@@ -112,3 +112,20 @@ it('shows the linked host and requests a database archive only after confirmatio
   expect(page.get('input[type="password"]').element.value).toBe('')
   page.unmount()
 })
+
+it('shows subscription management for a paired household without an active plan', async () => {
+  svc.cloudConnection.mockResolvedValue({
+    configured: true,
+    connected: true,
+    plan: 'inactive',
+    billing_url: 'https://api.streamarr.luebke.dev/billing',
+    backups: false,
+  })
+  svc.cloudBackup.mockResolvedValue({ items: [] })
+  const page = renderPage()
+  await flushPromises()
+  expect(page.text()).toContain('cloud.inactive')
+  expect(page.text()).toContain('cloud.billing')
+  expect(page.text()).not.toContain('cloud.create')
+  page.unmount()
+})
