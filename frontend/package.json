@@ -18,7 +18,6 @@
     "dev": "quasar dev",
     "dev:tauri": "tauri dev",
     "build": "quasar build",
-    "build:website": "node website/build.mjs",
     "build:tauri": "tauri build",
     "postinstall": "quasar prepare"
   },
