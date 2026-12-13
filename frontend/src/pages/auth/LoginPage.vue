@@ -184,7 +184,7 @@ import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
-import { getServerUrl, setServerUrl } from 'src/utils/authStorage'
+import { getConfiguredServerUrl, setServerUrl } from 'src/utils/authStorage'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
@@ -202,7 +202,7 @@ export default defineComponent({
     const loading = ref(false)
     const oidcLoading = ref(false)
     const error = ref('')
-    const serverUrl = ref(getServerUrl())
+    const serverUrl = ref(getConfiguredServerUrl())
     const serverUrlLocked = ref(false)
     const serverUrlSource = ref(null) // 'origin' | 'qr'
     // Show the server URL field only when there's no known server yet

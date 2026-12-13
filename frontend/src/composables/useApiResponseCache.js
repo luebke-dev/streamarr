@@ -1,6 +1,6 @@
 import { api } from 'boot/axios'
 import { useAuthStore } from 'src/stores/auth'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getConfiguredServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 import {
   catalogEntry,
@@ -24,7 +24,7 @@ function stableStringify(value) {
 
 export function catalogScope(user) {
   if (!user?.guid) return null
-  return JSON.stringify([getServerUrl() || 'same-origin', user.guid, user.ui_language])
+  return JSON.stringify([getConfiguredServerUrl() || 'same-origin', user.guid, user.ui_language])
 }
 
 function userScope() {
@@ -60,7 +60,7 @@ async function cachedApiRequest(
   if (process.env.STREAMARR_DEMO) {
     return isGet ? api.get(url, config) : api.post(url, body, config)
   }
-  const server = getServerUrl() || 'same-origin'
+  const server = getConfiguredServerUrl() || 'same-origin'
   const scope = userScope()
   const send = () => (isGet ? api.get(url, config) : api.post(url, body, config))
   // Never reuse an anonymous response across sign-ins or persist a bearer token.
@@ -75,7 +75,7 @@ async function cachedApiRequest(
   const persist = options.persist !== false
   const ttlMs = options.ttlMs ?? 60_000
   const staleTtlMs = options.staleTtlMs ?? 10 * 60_000
-  const current = () => scope === userScope() && server === (getServerUrl() || 'same-origin')
+  const current = () => scope === userScope() && server === (getConfiguredServerUrl() || 'same-origin')
   let cached = memoryCache.get(key)
   if (!cached && persist) {
     const generation = invalidation

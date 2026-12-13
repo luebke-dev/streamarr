@@ -1,0 +1,105 @@
+import { watch } from 'vue'
+import { getConfiguredServerUrl, getServerUrl, linkRoute } from 'src/utils/authStorage'
+import { setLocalStorageItem } from 'src/utils/storageQuota'
+
+const key = (local) => 'streamarr:link:' + local
+export const isLinkUrl = (url) =>
+  typeof url === 'string' && /^https:\/\/[a-f0-9]{32}\.link\.streamarr\.luebke\.dev$/.test(url)
+
+async function reachable(local) {
+  const controller = new AbortController()
+  let timer
+  try {
+    const probe = fetch(local.replace(/\/+$/, '') + '/api/system/ping', {
+      credentials: 'omit',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: controller.signal,
+    }).then(async (response) => response.ok && (await response.json()) === 'Streamarr')
+    // Some native fetch bridges don't implement abort.
+    return await Promise.race([
+      probe,
+      new Promise((resolve) => {
+        timer = setTimeout(() => resolve(false), 1800)
+      }),
+    ])
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+    controller.abort()
+  }
+}
+
+export async function startLinkRouting(api, auth) {
+  let revision = 0
+  const network = navigator.connection
+  let pendingProbe
+
+  function localReachable(local) {
+    if (pendingProbe?.local !== local) {
+      const probe = reachable(local).finally(() => {
+        if (pendingProbe?.probe === probe) pendingProbe = null
+      })
+      pendingProbe = { local, probe }
+    }
+    return pendingProbe.probe
+  }
+
+  async function select() {
+    const id = ++revision
+    const local = getConfiguredServerUrl()
+    const remote = localStorage.getItem(key(local))
+    if (!isLinkUrl(remote) || !local.startsWith('https://') || !navigator.onLine) return
+    const useLink = network?.type === 'cellular' || !(await reachable(local))
+    if (id !== revision || local !== getConfiguredServerUrl() || !navigator.onLine) return
+    linkRoute.value = useLink ? { local, remote } : null
+  }
+
+  async function discover() {
+    const local = getConfiguredServerUrl()
+    if (!auth.isLoggedIn || local !== getServerUrl() || !local.startsWith('https://')) return
+    const owner = auth.user?.guid
+    try {
+      const { data, config } = await api.get('/api/system/link-route', { _routeRetry: true })
+      if (
+        config.baseURL !== local ||
+        local !== getServerUrl() ||
+        !auth.isLoggedIn ||
+        owner !== auth.user?.guid
+      )
+        return
+      if (data?.url === null) localStorage.removeItem(key(local))
+      else if (isLinkUrl(data?.url)) setLocalStorageItem(key(local), data.url)
+      else return
+      ++revision
+    } catch {
+      // A transient failure or older server must not erase a known route.
+    }
+  }
+
+  await select()
+  watch([() => auth.isLoggedIn, () => auth.user?.guid, () => getServerUrl()], discover, {
+    immediate: true,
+  })
+  network?.addEventListener('change', select)
+  network?.addEventListener('typechange', select)
+  window.addEventListener('online', select)
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) void select()
+  })
+
+  return async (failed) => {
+    const local = getConfiguredServerUrl()
+    const remote = localStorage.getItem(key(local))
+    if (!navigator.onLine || !isLinkUrl(remote) || !local.startsWith('https://')) return false
+    if (failed !== local && failed !== remote) return false
+    if (failed !== getServerUrl()) return true
+    // A single slow request must not move all traffic off a working LAN.
+    const id = revision
+    const useLink = network?.type === 'cellular' || !(await localReachable(local))
+    if (local !== getConfiguredServerUrl() || !navigator.onLine) return false
+    if (id === revision) linkRoute.value = useLink ? { local, remote } : null
+    return failed !== getServerUrl()
+  }
+}

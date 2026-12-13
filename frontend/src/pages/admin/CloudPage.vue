@@ -57,7 +57,21 @@
               <div class="text-subtitle1 cloud-value">
                 {{ state.email || t('cloud.connected') }}
               </div>
-              <div v-if="state.plan === 'pilot'" class="text-grey-5">{{ t('cloud.pilot') }}</div>
+              <div
+                v-if="['pilot', 'monthly', 'yearly', 'inactive'].includes(state.plan)"
+                class="text-grey-5"
+              >
+                {{ t('cloud.' + state.plan) }}
+              </div>
+              <q-btn
+                v-if="state.billing_url"
+                class="q-mt-sm"
+                outline
+                no-caps
+                icon-right="mdi-open-in-new"
+                :label="t('cloud.billing')"
+                @click="openExternalUrl(state.billing_url)"
+              />
             </template>
             <template v-else-if="!state.offline">
               <p class="text-grey-5">{{ t('cloud.intro') }}</p>
@@ -146,7 +160,7 @@
               </h2>
               <q-toggle
                 :model-value="state.relay"
-                :disable="busy"
+                :disable="busy || (state.plan === 'inactive' && !state.relay)"
                 :label="t('cloud.relay')"
                 @update:model-value="(v) => load(v ? 'enable' : 'disable')"
               />
@@ -157,6 +171,9 @@
                 <div class="text-grey-5">{{ t('cloud.current') }}</div>
                 <div class="text-h4">
                   {{ usage.months[0].updated ? formatFileSize(usage.months[0].bytes) : '—' }}
+                </div>
+                <div v-if="projection != null" class="text-body2 q-my-xs">
+                  {{ t('cloud.projection', { amount: formatFileSize(projection) }) }}
                 </div>
                 <div class="text-caption text-grey-5">
                   {{ t('cloud.lastUsage') }} {{ timestamp(usage.months[0].updated) }}
@@ -225,6 +242,7 @@ import { useQuasar } from 'quasar'
 import { openExternalUrl } from 'src/utils/desktopPlatform'
 import { useI18n } from 'vue-i18n'
 import { cloudConnection, cloudUsage } from 'src/services/cloudService'
+import { relayProjection } from 'src/utils/gameDiagnostics'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
 
 const { t, locale } = useI18n()
@@ -233,6 +251,7 @@ const state = ref(null)
 const usage = ref(null)
 const busy = ref(false)
 const error = ref('')
+const projection = computed(() => relayProjection(usage.value))
 const maxBytes = computed(() => Math.max(1, ...(usage.value?.months || []).map((m) => m.bytes)))
 const connection = computed(() => {
   if (state.value?.offline || error.value === 'offline') return ['offlineLabel', 'red-9']
@@ -293,12 +312,12 @@ function unlink() {
 }
 let timer
 function resume() {
-  if (state.value?.url && !state.value.connected) void load()
+  if (state.value?.billing_url || (state.value?.url && !state.value.connected)) void load()
 }
 onMounted(() => {
   void load()
   timer = setInterval(() => {
-    if (state.value?.remote_enabled && !document.hidden) void load()
+    if (state.value?.connected && !document.hidden) void load()
   }, 15000)
   window.addEventListener('focus', resume)
 })

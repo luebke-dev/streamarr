@@ -1,8 +1,9 @@
 import { defineBoot } from '#q-app/wrappers'
 import axios from 'axios'
+import { startLinkRouting } from 'src/services/linkRouting'
 import { useAuthStore } from 'src/stores/auth'
 import { getAccessToken, getServerUrl, isNativePlatform } from 'src/utils/authStorage'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { installShellTransport } from 'src/utils/shellTransport'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from 'src/utils/logger'
@@ -100,7 +101,8 @@ export async function forgetShellTokens() {
   }
 }
 
-export default defineBoot(({ app, router }) => {
+export default defineBoot(async ({ app, router }) => {
+  let retryRoute
   const authStore = useAuthStore()
 
   // Request interceptor - add auth token to every request
@@ -109,6 +111,7 @@ export default defineBoot(({ app, router }) => {
       // Always re-read baseURL from localStorage so changes (e.g. after login or
       // settings update) take effect immediately without a full page reload.
       config.baseURL = getBaseURL()
+      if (retryRoute) config._routeOwner = authStore.user?.guid
       // Get token from localStorage directly to ensure it's always current
       // Don't overwrite if a custom Authorization header is already set (e.g. play tokens for stream API)
       const token = getAccessToken()
@@ -131,6 +134,19 @@ export default defineBoot(({ app, router }) => {
     },
     async (error) => {
       const originalRequest = error.config
+      if (
+        retryRoute &&
+        !error.response &&
+        !axios.isCancel(error) &&
+        ['get', 'head'].includes(originalRequest?.method) &&
+        originalRequest.url?.startsWith('/api/') &&
+        !originalRequest._routeRetry &&
+        (await retryRoute(originalRequest.baseURL)) &&
+        authStore.user?.guid === originalRequest._routeOwner
+      ) {
+        originalRequest._routeRetry = true
+        return api.request(originalRequest)
+      }
 
       // Skip retry logic for auth endpoints to avoid infinite loops
       const isAuthEndpoint =
@@ -213,6 +229,9 @@ export default defineBoot(({ app, router }) => {
   app.config.globalProperties.$api = api
   // ^ ^ ^ this will allow you to use this.$api (for Vue Options API form)
   //       so you can easily perform requests against your app's API
+  if (isAndroidApp()) {
+    retryRoute = await startLinkRouting(api, authStore)
+  }
 })
 
 export { api }

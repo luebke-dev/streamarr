@@ -5,7 +5,7 @@ vi.mock('src/boot/axios', () => ({ api: { get } }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
 vi.mock('src/utils/authStorage', () => ({
   getRefreshToken: () => localStorage.getItem('token'),
-  getServerUrl: () => localStorage.getItem('server'),
+  getConfiguredServerUrl: () => localStorage.getItem('server'),
 }))
 const { rememberDownload, checkDownloads, offlineItems } = await import(
   'src/services/offlineLibrary'

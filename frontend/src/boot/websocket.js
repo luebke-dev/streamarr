@@ -10,6 +10,7 @@ import { defineBoot } from '#q-app/wrappers'
 import { watch } from 'vue'
 import { useAuthStore } from 'src/stores/auth'
 import { useWebSocket } from 'src/composables/useWebSocket'
+import { getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 
 export default defineBoot(({ app }) => {
@@ -34,10 +35,10 @@ export default defineBoot(({ app }) => {
   // Reconnect after a token refresh. Watching the reactive store ref instead
   // of polling localStorage means this fires exactly once per rotation.
   watch(
-    () => authStore.accessToken,
-    (newToken, oldToken) => {
-      if (newToken && newToken !== oldToken && authStore.isAuthenticated) {
-        logger.debug('[WebSocket Boot] Token changed, reconnecting...')
+    [() => authStore.accessToken, () => getServerUrl()],
+    ([newToken]) => {
+      if (newToken && authStore.isAuthenticated) {
+        logger.debug('[WebSocket Boot] Token or route changed, reconnecting...')
         disconnect({ clearHandlers: false })
         setTimeout(() => {
           connect()

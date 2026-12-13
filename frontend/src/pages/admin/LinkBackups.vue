@@ -17,7 +17,7 @@
         :label="t('cloud.stop')"
         @click="execute('stop')"
       />
-      <template v-if="state.backups">
+      <template v-if="state.backups || state.plan === 'inactive'">
         <q-input
           v-model="key"
           :type="visible ? 'text' : 'password'"
@@ -55,7 +55,7 @@
           />
         </div>
         <p class="text-caption text-grey-5">{{ t('cloud.keyHint') }}</p>
-        <div class="row q-gutter-xs">
+        <div v-if="state.backups" class="row q-gutter-xs">
           <q-btn
             v-for="action in state.daily ? ['create'] : ['create', 'daily']"
             :key="action"
@@ -164,7 +164,7 @@ async function execute(action, id) {
   }
 }
 watch(
-  () => props.state.backups,
+  () => props.state.backups || props.state.plan === 'inactive',
   (enabled) => {
     if (enabled) void execute('list')
     else {

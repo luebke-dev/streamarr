@@ -8,7 +8,7 @@ import { refreshMetadata } from 'src/services/mediaService'
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
 vi.mock('boot/axios', () => ({ api: { get: mocks.get, post: mocks.post } }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => mocks }))
-vi.mock('src/utils/authStorage', () => ({ getServerUrl: () => mocks.server }))
+vi.mock('src/utils/authStorage', () => ({ getConfiguredServerUrl: () => mocks.server }))
 
 beforeEach(async () => {
   await invalidateApiCache(() => true)

@@ -72,6 +72,7 @@ async def status(current_user: CurrentSuperuser, response: Response):
             "connected": True,
             "email": result.get("email"),
             "plan": result.get("plan"),
+            "billing_url": f"{endpoint}/billing" if result.get("billing") is True else None,
             "host": (result.get("remote") or {}).get("host"),
             "backups": result.get("backups", False),
         }
@@ -121,7 +122,10 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
         except (ValueError, OSError, KeyError, TypeError) as exc:
             raise HTTPException(503, "Check gateway and remote access policy") from exc
     elif body.action == "enable":
-        if not (await remote(private, "status")).get("connected"):
+        info = await remote(private, "status")
+        if info.get("plan") == "inactive":
+            raise HTTPException(402, "Link subscription inactive")
+        if not info.get("connected"):
             raise HTTPException(409, "Server not linked")
         cloud.set_relay(private, True)
     elif body.action == "disable":
