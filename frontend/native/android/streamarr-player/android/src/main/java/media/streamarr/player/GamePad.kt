@@ -72,7 +72,7 @@ internal class PadState {
     }
 }
 
-internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit) : InputManager.InputDeviceListener {
+internal class GamePad(private val activity: Activity, private val emit: (JSObject) -> Unit) : InputManager.InputDeviceListener {
     private val manager = activity.getSystemService(InputManager::class.java)
     private var device: InputDevice? = null
     private var state = PadState()
@@ -114,14 +114,20 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
                 .takeIf { it in 0..100 }
         }
         val controller = batteryPercent()
-        val cellular = runCatching {
-            network.getNetworkCapabilities(network.activeNetwork)
-                ?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true
-        }.getOrDefault(false)
-        val hot = android.os.Build.VERSION.SDK_INT >= 29 &&
-            power.currentThermalStatus >= android.os.PowerManager.THERMAL_STATUS_SEVERE
-        return JSObject().put("powerSave", power.isPowerSaveMode).put("hot", hot)
-            .put("cellular", cellular).put("phone", phoneLevel).put("charging", phone.isCharging).put("battery",controller)
+        val caps = runCatching { network.getNetworkCapabilities(network.activeNetwork) }.getOrNull()
+        val transport = when {
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
+            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
+            else -> null
+        }
+        val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
+        return JSObject().put("powerSave", power.isPowerSaveMode)
+            .put("warm", thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
+            .put("hot", thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
+            .put("downstreamKbps", caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 })
+            .put("frequency", if (transport == "wifi") wifiFrequency(activity, caps) else null)
+            .put("network", transport).put("cellular", transport == "cellular").put("phone", phoneLevel).put("charging", phone.isCharging).put("battery",controller)
             .put("needsAccess", device != null && controller == null && bluetooth.needsAccess)
     }
 
@@ -162,7 +168,7 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
         }
         if (!state.key(event.keyCode, event.action == KeyEvent.ACTION_DOWN)) return false
         device = pad
-        if (event.repeatCount == 0) emit(state.snapshot(pad.name))
+        if (event.repeatCount == 0) emit(state.snapshot(pad.name).put("eventTime", event.eventTime))
         return true
     }
 
@@ -181,7 +187,7 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
             val flat = range(axis)?.flat ?: 0f
             if (abs(value) <= flat) 0f else value
         }
-        emit(state.snapshot(pad.name))
+        emit(state.snapshot(pad.name).put("eventTime", event.eventTime))
         return true
     }
 
@@ -232,3 +238,10 @@ internal class GamePad(activity: Activity, private val emit: (JSObject) -> Unit)
     }
     override fun onInputDeviceAdded(id: Int) = discover()
 }
+
+@Suppress("DEPRECATION")
+internal fun wifiFrequency(context: android.content.Context, caps: android.net.NetworkCapabilities?): Int? = runCatching {
+    val info = if (android.os.Build.VERSION.SDK_INT >= 31) caps?.transportInfo as? android.net.wifi.WifiInfo
+        else context.applicationContext.getSystemService(android.net.wifi.WifiManager::class.java)?.connectionInfo
+    info?.frequency?.takeIf { it > 0 }
+}.getOrNull()

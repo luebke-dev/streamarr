@@ -53,6 +53,43 @@ export function readPreferences() {
 export function writePreferences(settings) {
   localStorage.setItem(key, JSON.stringify(settings))
 }
+// Only encoder settings change on a handoff. The compositor keeps its size and rate.
+export function gameProfile(settings, network) {
+  const mobile = network === 'cellular'
+  const saved = settings.networkProfiles?.[network]
+  return {
+    fps: saved?.fps ?? settings.fps,
+    bitrate:
+      saved?.bitrate ??
+      (mobile
+        ? Math.min(settings.mobileLimit || 12, settings.bitrate || Infinity)
+        : settings.bitrate),
+    adaptive: saved?.adaptive ?? settings.adaptive !== false,
+  }
+}
+
+// These are initial rates only. The profile bitrate remains the user ceiling.
+export function gameStartRate({ frequency, ethernet, network } = {}, remote = false) {
+  if (remote || network === 'cellular') return 8
+  if (ethernet || network === 'ethernet') return 60
+  if (frequency >= 5925) return 50
+  if (frequency >= 4900) return 35
+  if (frequency >= 2400 && frequency < 2500) return 15
+  return undefined
+}
+
+export function gameSourceFps(settings) {
+  return Math.min(
+    120,
+    Math.max(
+      60,
+      settings.fps,
+      gameProfile(settings, 'wifi').fps,
+      gameProfile(settings, 'cellular').fps,
+    ),
+  )
+}
+
 // Share the physical screen size and limits between launch, resize and settings.
 export function displaySize() {
   if (typeof window === 'undefined') return { width: 1280, height: 720 }
@@ -76,7 +113,7 @@ export function streamSize(settings, display) {
   if (match) return { width: Number(match[1]), height: Number(match[2]) }
   return display
 }
-// WebRTC currently negotiates H.264 on browser and Android. Desktop codec
+// Use the H.264 fallback budget before WebRTC negotiation. Desktop codec
 // preferences must not double the rate for a stream without 4:4:4 chroma.
 export function webVideoRate(settings, display) {
   return videoRate({ ...settings, codec: 'h264' }, h264Size(display))
@@ -116,17 +153,20 @@ export function gameViewport(width, height, header, touch) {
 }
 
 export function gameLimits(settings, device = {}) {
-  const saving = !!(
-    settings.energySaver &&
-    (device.hot ||
-      device.powerSave ||
-      (device.phone != null && device.phone <= 20 && !device.charging))
-  )
+  const low = device.phone != null && !device.charging && device.phone <= 20
+  const saving = !!(settings.energySaver && (device.hot || device.powerSave || low))
+  let fps = settings.fps
+  if (saving) fps = Math.min(fps, 30)
+  else if (settings.dynamicResolution && settings.adaptive) {
+    if (device.hot || device.powerSave || low) fps = Math.min(fps, 60)
+    else if (device.warm || (device.phone != null && !device.charging && device.phone <= 30))
+      fps = Math.min(fps, 90)
+  }
   const mobile = device.cellular && settings.mobileLimit > 0
   return {
     ...settings,
     saving,
-    fps: saving ? Math.min(settings.fps, 30) : settings.fps,
+    fps,
     bitrate: Math.min(
       settings.bitrate,
       saving ? 8 : Infinity,
@@ -135,11 +175,100 @@ export function gameLimits(settings, device = {}) {
   }
 }
 
+// In priority order. Reuse the same thresholds for the toolbar and live warnings.
+function gameIssue(stats) {
+  if (stats.stalled) return { key: 'streamStalled', icon: 'mdi-video-off-outline' }
+  if (stats.loss >= 2)
+    return { key: 'streamLoss', icon: 'mdi-signal-off', value: Number(stats.loss).toFixed(1) }
+  // Android's link estimate can be far below the configured ceiling even
+  // on a healthy WLAN. Require both demand and evidence of congestion.
+  if (
+    stats.availableMbps > 0 &&
+    stats.availableMbps < stats.target * 0.7 &&
+    stats.mbps >= stats.availableMbps * 0.75 &&
+    stats.mbps <= stats.availableMbps * 1.2 &&
+    (stats.loss >= 0.5 || stats.jitter > 15 || stats.rtt > 40)
+  )
+    return {
+      key: 'streamBandwidth',
+      icon: 'mdi-speedometer-slow',
+      value: stats.availableMbps.toFixed(1),
+    }
+  if (stats.hot) return { key: 'tooHot', icon: 'mdi-thermometer-high' }
+  if (stats.jitter > 30)
+    return { key: 'streamJitter', icon: 'mdi-pulse', value: Math.round(stats.jitter) }
+  if (stats.rtt > 80)
+    return { key: 'streamLatency', icon: 'mdi-timer-outline', value: Math.round(stats.rtt) }
+  if (stats.decodeTime > 33)
+    return { key: 'streamDecode', icon: 'mdi-video-outline', value: Math.round(stats.decodeTime) }
+  return null
+}
+
 export function gameHealth(stats) {
   if (!stats?.frames && !stats?.fps) return 'waitingStats'
-  if (stats.loss >= 2 || stats.rtt > 80 || stats.jitter > 30 || stats.decodeTime > 33)
-    return 'qualityPoor'
+  if (gameIssue(stats)) return 'qualityPoor'
   if (stats.loss >= 0.5 || stats.rtt > 40 || stats.jitter > 15 || stats.decodeTime > 16)
     return 'qualityFair'
   return 'qualityGood'
+}
+
+// One sample per stats report. Hold the last reading across isolated good
+// reports so a fluctuating connection doesn't flash a banner every second.
+export function createGameWarning() {
+  let visible = null
+  let previous = null
+  let clear = 0
+  let baseline = 0
+  return (stats, fpsCap = 60) => {
+    if (!stats?.frames && !stats?.fps) {
+      baseline = 0
+      previous = visible = null
+      clear = 0
+      return null
+    }
+    // Learn the actual delivered rate, including games capped below the
+    // requested FPS. Don't flag a stable 30 FPS game on a 60 Hz stream.
+    const fps = Number(stats.fps)
+    const drop = fps > 0 && fps < Math.min(baseline, fpsCap) * 0.65
+    if (fps > 0 && !drop) baseline = baseline ? baseline * 0.8 + fps * 0.2 : fps
+    let issue = gameIssue(stats)
+    // Hardware decoders can pipeline several frames. A high per-frame
+    // latency alone need not interrupt the game if delivery stays smooth.
+    if (issue?.key === 'streamDecode' && fps >= fpsCap * 0.95 && stats.decodeTime < 50) issue = null
+    if (!issue && drop) issue = { key: 'streamFps', icon: 'mdi-chart-line', value: Math.round(fps) }
+    if (!issue) {
+      if (++clear >= 3) visible = null
+    } else {
+      clear = 0
+      if (issue.key === previous || issue.key === visible?.key || stats.stalled || stats.loss >= 10)
+        visible = issue
+    }
+    previous = issue?.key
+    return visible
+  }
+}
+
+// Short, edge-triggered notices share the same banner as persistent issues.
+export function gameNotices(now, before) {
+  const notices = []
+  if (before?.pad && !now.pad)
+    notices.push({ key: 'streamPadLost', icon: 'mdi-gamepad-variant-outline' })
+  if (now.network && before?.network && now.network !== before.network)
+    notices.push(
+      now.network === 'cellular'
+        ? { key: 'streamCellular', icon: 'mdi-signal-cellular-3' }
+        : { key: 'streamWifi', icon: 'mdi-wifi' },
+    )
+  const low = (value) => Number.isFinite(value) && value >= 0 && value <= 15
+  if (now.pad && low(now.battery) && (!before?.pad || !low(before.battery)))
+    notices.push({
+      key: 'streamPadBattery',
+      icon: 'mdi-gamepad-variant-outline',
+      value: now.battery,
+    })
+  if (!now.charging && low(now.phone) && (before?.charging || !low(before?.phone)))
+    notices.push({ key: 'streamPhoneBattery', icon: 'mdi-battery-alert', value: now.phone })
+  if (now.reduced && now.target > 0)
+    notices.push({ key: 'streamReduced', icon: 'mdi-arrow-down-bold', value: now.target })
+  return notices
 }

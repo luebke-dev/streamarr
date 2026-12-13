@@ -1,5 +1,13 @@
+import { Notify } from 'quasar'
+import { androidGameNetwork } from 'src/services/nativePlayerCapacitor'
+import { getServerUrl } from 'src/utils/authStorage'
+import { isLinkUrl } from 'src/services/linkRouting'
+import { probeRelay } from 'src/utils/gameDiagnostics'
 import {
   gameViewport,
+  gameProfile,
+  gameStartRate,
+  gameSourceFps,
   hasTouchGameControls,
   readPreferences,
   streamSize,
@@ -11,6 +19,7 @@ import {
   attachGameSession,
   launchGameSession,
   getGamePlatforms,
+  gamePreflight,
 } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 import { useNativeGameStream, usesNativeGameStream } from 'src/composables/useNativeGameStream'
@@ -99,14 +108,36 @@ export function useGameLaunch({
       const width = Math.max(64, Math.min(7680, evenWidth))
       const height = Math.max(64, Math.min(4320, evenHeight))
 
-      const prefs = readPreferences()
+      const saved = readPreferences()
+      const prefs = isAndroidApp()
+        ? {
+            ...saved,
+            ...gameProfile(saved, navigator.connection?.type === 'cellular' ? 'cellular' : 'wifi'),
+          }
+        : saved
       const size = streamSize(prefs, { width, height })
+      const remote = isLinkUrl(getServerUrl() || location.origin)
+      if (remote) {
+        const online = await gamePreflight(game)
+          .then((servers) => probeRelay(servers))
+          .catch((error) => {
+            if ([401, 403].includes(error.response?.status)) throw error
+            return false
+          })
+        if (id !== launchId || uuid.value !== game || document.hidden) return
+        // TURN is a fallback. A direct connection can still work.
+        if (!online) Notify.create({ type: 'warning', message: t('playPage.relayProbeFailed') })
+      }
+      const rate = webVideoRate(prefs, size)
+      const info = isAndroidApp() && !target ? await androidGameNetwork() : {}
+      if (id !== launchId || uuid.value !== game || document.hidden) return
+      const start = gameStartRate({ ...info, network: navigator.connection?.type }, remote)
       const launch = () =>
         launchGameSession(game, {
           ...size,
           platform,
-          fps: prefs.fps,
-          bitrateKbps: webVideoRate(prefs, size),
+          fps: isAndroidApp() ? gameSourceFps(saved) : prefs.fps,
+          bitrateKbps: start && prefs.adaptive !== false ? Math.min(start * 1000, rate) : rate,
         })
       // Only a failed name lookup proves the launch POST never reached the host.
       const data = target

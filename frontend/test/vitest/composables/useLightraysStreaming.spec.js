@@ -430,6 +430,10 @@ describe('Android Lightrays integration', () => {
           listeners['game:rtc']({ id, type: 'ice', candidate: 'local', sdpMLineIndex: 0 })
           return { sdp: 'native-answer' }
         }
+        if (request.action === 'sendPad') {
+          sent.push(...request.messages.map((msg) => JSON.parse(msg)))
+          return { sent: request.messages.length }
+        }
         if (request.action === 'send') sent.push(JSON.parse(request.message))
       }),
     }
@@ -446,7 +450,8 @@ describe('Android Lightrays integration', () => {
         readyState = 1
         send = vi.fn()
         close = vi.fn()
-        constructor() {
+        constructor(url) {
+          this.url = url
           socket = this
         }
       },
@@ -474,6 +479,32 @@ describe('Android Lightrays integration', () => {
     message({ type: 'detached' })
     await vi.waitFor(() => expect(socket.close).toHaveBeenCalledOnce())
     expect(stream.keepGameActive()).toBe(false)
+  })
+
+  it('seeds Android Wi-Fi, passes pacing to WebRTC and ignores GCC in manual mode', async () => {
+    settings.value.link = { frequency: 2412 }
+    settings.value.framePacing = 'fast'
+    message({ type: 'offer', sdp: 'offer' })
+    await flushPromises()
+    expect(plugin.gameRtc).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'open', pacing: 'fast' }),
+    )
+    listeners['game:rtc']({ id, type: 'frame' })
+    expect(socket.send).toHaveBeenCalledWith(
+      JSON.stringify({ type: 'quality', bitrate: 15000, fps: 60 }),
+    )
+    message({ type: 'bandwidth', kbps: 10000 })
+    await flushPromises()
+    expect(socket.send).toHaveBeenLastCalledWith(
+      JSON.stringify({ type: 'quality', bitrate: 9000, fps: 60 }),
+    )
+    settings.value.adaptive = false
+    stream.applyQuality()
+    message({ type: 'bandwidth', kbps: 2000 })
+    await flushPromises()
+    expect(socket.send).toHaveBeenLastCalledWith(
+      JSON.stringify({ type: 'quality', bitrate: 20000, fps: 60 }),
+    )
   })
 
   it('applies game volume at native negotiation and while playing', async () => {
@@ -616,8 +647,12 @@ describe('Android Lightrays integration', () => {
     listeners['game:rtc']({ id, type: 'channel', open: true })
     listeners['game:rtc']({ id, type: 'frame' })
     const buttons = Array(16).fill(false)
-    const pad = { name: 'Xbox', buttons, sticks: [0, 0, 1, -1], triggers: [0, 0] }
+    const pad = { name: 'Xbox', buttons, sticks: [0, 0, 1, -1], triggers: [0, 0], eventTime: 12345 }
     listeners['game:pad'](pad)
+    const calls = plugin.gameRtc.mock.calls.filter(([req]) => req.action === 'sendPad')
+    expect(calls).toHaveLength(1)
+    expect(calls[0][0]).toMatchObject({ eventTime: 12345, id })
+    expect(calls[0][0].messages).toHaveLength(22)
     window.dispatchEvent(
       Object.assign(new Event('gamepadconnected'), { gamepad: makePad({ buttons: { 5: true } }) }),
     )
@@ -639,6 +674,26 @@ describe('Android Lightrays integration', () => {
     expect(sent).toContainEqual({ type: 'gamepadbutton', index: 5, pressed: false })
     expect(sent).toContainEqual({ type: 'gamepadtrigger', index: 1, value: 0 })
     expect(stream.controllerConnected.value).toBe(false)
+  })
+  it('sends only the unsent part of a pad update over WebSocket', async () => {
+    message({ type: 'offer', sdp: 'offer' })
+    await vi.waitFor(() => expect(socket.send).toHaveBeenCalled())
+    listeners['game:rtc']({ id, type: 'channel', open: true })
+    listeners['game:rtc']({ id, type: 'frame' })
+    const pad = { buttons: Array(16).fill(false), sticks: [0, 0, 0, 0], triggers: [0, 0] }
+    stream.touchGamepad(pad)
+    await flushPromises()
+    socket.send.mockClear()
+    plugin.gameRtc.mockResolvedValueOnce({ sent: 1 })
+    stream.touchGamepad({ ...pad, sticks: [1, -1, 0, 0] })
+    await flushPromises()
+    expect(socket.send).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(socket.send.mock.calls[0][0])).toEqual({
+      type: 'gamepadaxis',
+      stick: 0,
+      axis: 1,
+      value: -1,
+    })
   })
   it('releases the game during media controls and consumes held menu buttons until release', async () => {
     message({ type: 'offer', sdp: 'offer' })
@@ -730,6 +785,14 @@ describe('Android Lightrays integration', () => {
               framesDecoded: frame,
               totalDecodeTime: 1 + frame * 0.003,
             },
+            {
+              id: 'active',
+              type: 'candidate-pair',
+              state: 'succeeded',
+              nominated: true,
+              currentRoundTripTime: 0.021,
+            },
+            { id: 'unused', type: 'candidate-pair', state: 'succeeded', currentRoundTripTime: 0.3 },
           ],
         }
     })
@@ -742,17 +805,28 @@ describe('Android Lightrays integration', () => {
         if (!stalled) frame += 60
         await vi.advanceTimersByTimeAsync(1000)
       }
+      message({ type: 'timing', capture_ms: 1.25, encode_ms: 2.5 })
+      await flushPromises()
       await sample(0)
+      expect(stream.stats.value).toMatchObject({ captureMs: 1.25, encodeMs: 2.5 })
       await sample(5)
       expect(stream.stats.value.target).toBe(20)
       await sample(5)
+      expect(stream.stats.value.captureMs).toBeUndefined()
+      expect(stream.stats.value.encodeMs).toBeUndefined()
       expect(stream.stats.value.decodeTime).toBe('3.0')
       expect(stream.stats.value.target).toBe(15)
+      expect(stream.stats.value.reduced).toBe(true)
       expect(stream.stats.value.battery).toBe(73)
       for (let i = 0; i < 12; i++) await sample(0)
       expect(stream.stats.value.target).toBe(16)
+      expect(stream.stats.value.reduced).toBe(false)
       socket.send.mockClear()
-      for (let i = 0; i < 9; i++) await sample(0, true)
+      expect(stream.stats.value.rtt).toBe('21')
+      expect(stream.stats.value.stalled).toBe(false)
+      for (let i = 0; i < 2; i++) await sample(0, true)
+      expect(stream.stats.value.stalled).toBe(true)
+      for (let i = 0; i < 7; i++) await sample(0, true)
       expect(
         socket.send.mock.calls.filter(([msg]) => JSON.parse(msg).type === 'keyframe'),
       ).toHaveLength(4)
@@ -775,6 +849,113 @@ describe('Android Lightrays integration', () => {
       },
     )
   }
+  describe('native Android reconnects', () => {
+    const offer = { type: 'offer', sdp: 'a=rtpmap:96 AV1/90000' }
+    let renewTicket
+    const order = () => new URL(socket.url).searchParams.get('codecs')
+    beforeEach(async () => {
+      wrapper.unmount()
+      await flushPromises()
+      vi.useFakeTimers()
+      vi.spyOn(document, 'hasFocus').mockReturnValue(false)
+      renewTicket = vi.fn(async () => 'renewed')
+      ;({ stream, wrapper } = mountStreaming({ android: true, renewTicket }))
+      stream.bindInput(makeVideo(), null)
+      stream.connectWebSocket('sid', 'first', [], 'wss://streamarr.test/input', ['av1', 'hevc'])
+      message(offer)
+      await vi.advanceTimersByTimeAsync(1)
+      listeners['game:rtc']({ id, type: 'frame' })
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    })
+    it('rejoins a visible PiP on ICE failure before a frame without demoting AV1', async () => {
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(3000)
+      message(offer)
+      await vi.advanceTimersByTimeAsync(1)
+      listeners['game:rtc']({ id, type: 'failed' })
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(order()).toBe('av1,hevc,h264')
+      expect(renewTicket).toHaveBeenCalledTimes(2)
+      message(offer)
+      await vi.advanceTimersByTimeAsync(1)
+      listeners['game:rtc']({ id, type: 'frame' })
+      expect(stream.streaming.value).toBe(true)
+    })
+    it('parks an established stream on hide without treating the acknowledgement as an exit', async () => {
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(socket.send).toHaveBeenLastCalledWith(JSON.stringify({ type: 'keep_active' }))
+      message({ type: 'detached' })
+      await vi.advanceTimersByTimeAsync(40000)
+      expect(socket.close).toHaveBeenCalledOnce()
+      expect(renewTicket).not.toHaveBeenCalled()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(renewTicket).toHaveBeenCalledOnce()
+      expect(order()).toBe('av1,hevc,h264')
+    })
+    it('does not resume an explicit leave after a visibility change', async () => {
+      stream.keepGameActive()
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      document.dispatchEvent(new Event('visibilitychange'))
+      message({ type: 'detached' })
+      await vi.advanceTimersByTimeAsync(1)
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(renewTicket).not.toHaveBeenCalled()
+      expect(stream.status.value).toBe('idle')
+    })
+    it('resumes once after a long background pause and cancels deferred work on leave', async () => {
+      const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(40000)
+      expect(renewTicket).not.toHaveBeenCalled()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      document.dispatchEvent(new Event('visibilitychange'))
+      await vi.advanceTimersByTimeAsync(1)
+      expect(renewTicket).toHaveBeenCalledOnce()
+      expect(order()).toBe('av1,hevc,h264')
+      hidden.mockReturnValue(true)
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(6000)
+      await stream.stopStream()
+      hidden.mockReturnValue(false)
+      document.dispatchEvent(new Event('visibilitychange'))
+      expect(renewTicket).toHaveBeenCalledOnce()
+    })
+    it('gives a late offer a full first-frame window', async () => {
+      socket.onclose()
+      await vi.advanceTimersByTimeAsync(10500)
+      message(offer)
+      await vi.advanceTimersByTimeAsync(2000)
+      listeners['game:rtc']({ id, type: 'frame' })
+      expect(stream.streaming.value).toBe(true)
+      expect(renewTicket).toHaveBeenCalledOnce()
+    })
+    it.each([
+      [0, 0, 'av1,hevc,h264'],
+      [12, 0, 'hevc,h264'],
+      [12, 10, 'av1,hevc,h264'],
+    ])(
+      'handles a first-frame timeout with %i received and %i decoded',
+      async (framesReceived, framesDecoded, expected) => {
+        socket.onclose()
+        await vi.advanceTimersByTimeAsync(3000)
+        message(offer)
+        await vi.advanceTimersByTimeAsync(1)
+        plugin.gameRtc.mockResolvedValueOnce({
+          rows: [{ id: 'rx', type: 'inbound-rtp', kind: 'video', framesReceived, framesDecoded }],
+        })
+        await vi.advanceTimersByTimeAsync(14000)
+        expect(order()).toBe(expected)
+      },
+    )
+  })
   it('keeps the native image through retry exhaustion and waits for a new frame', async () => {
     vi.useFakeTimers()
     vi.spyOn(document, 'hasFocus').mockReturnValue(true)
@@ -897,4 +1078,208 @@ it('waits for encoder feedback and recovers only with advancing native frames', 
   for (let n = 0; n < 100; n++) sample(0)
   expect(nativeQuality).toHaveBeenLastCalledWith({ bitrate: 20000, fps: 60 })
   wrapper.unmount()
+})
+
+it('renews the same game with the new origin before an old socket times out', async () => {
+  const { linkRoute, setServerUrl } = await import('src/utils/authStorage')
+  const local = 'https://home.internal'
+  setServerUrl(local)
+  const sockets = []
+  vi.useFakeTimers()
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      static OPEN = 1
+      readyState = 1
+      close = vi.fn()
+      constructor(url, protocols) {
+        sockets.push({ url, protocols, socket: this })
+      }
+    },
+  )
+  const renewTicket = vi.fn(async () => ({
+    ws_ticket: 'fresh',
+    ice_servers: [{ urls: 'turn:public' }],
+  }))
+  const { stream, wrapper } = mountStreaming({ android: true, renewTicket })
+  try {
+    stream.connectWebSocket('sid', 'old', [], 'wss://home.internal/api/lightrays-ws/sid')
+    let finish
+    renewTicket.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    linkRoute.value = { local, remote: 'https://remote.test' }
+    await vi.advanceTimersByTimeAsync(1)
+    expect(renewTicket).toHaveBeenCalledOnce()
+    expect(sockets[0].socket.close).not.toHaveBeenCalled()
+    finish({ ws_ticket: 'fresh' })
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sockets[0].socket.close).toHaveBeenCalledOnce()
+    expect(renewTicket).toHaveBeenCalledWith('sid')
+    expect(sockets[1].protocols).toEqual(['lightrays', 'fresh'])
+    expect(new URL(sockets[1].url).origin).toBe('wss://remote.test')
+    expect(new URL(sockets[1].url).search).toBe(new URL(sockets[0].url).search)
+    linkRoute.value = null
+    await vi.advanceTimersByTimeAsync(400)
+    expect(new URL(sockets[2].url).origin).toBe('wss://home.internal')
+  } finally {
+    wrapper.unmount()
+    linkRoute.value = null
+    localStorage.clear()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it.each([{ rtt_ms: 180 }, { jitter_ms: 44 }, { decode_ms: 42, fps: 25 }])(
+  'adapts to sustained pressure without packet loss %j',
+  (values) => {
+    const nativeQuality = vi.fn()
+    const { stream, wrapper } = mountStreaming({
+      quality: { value: { fps: 60, bitrate: 20, adaptive: true } },
+      nativeQuality,
+    })
+    for (let i = 1; i <= 4; i++)
+      stream.sampleNativeStats({
+        frames: i * 30,
+        packets_received: i * 100,
+        packets_lost: 0,
+        rtt_ms: 20,
+        ...(i > 1 ? values : {}),
+      })
+    expect(nativeQuality).toHaveBeenCalledExactlyOnceWith({ bitrate: 15000, fps: 60 })
+    wrapper.unmount()
+  },
+)
+
+it('reduces Android high refresh rates before scaling and respects manual control', () => {
+  const send = vi.fn()
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      static OPEN = 1
+      readyState = 1
+      send = send
+      close = vi.fn()
+    },
+  )
+  const quality = ref({ bitrate: 20, fps: 120, adaptive: true, dynamicResolution: true })
+  const { stream, wrapper } = mountStreaming({ android: true, quality })
+  try {
+    stream.connectWebSocket('sid', 'ticket', [], 'wss://server.test/api/lightrays-ws/sid', ['av1'])
+    let packets = 0,
+      lost = 0
+    const report = (loss) =>
+      stream.sampleNativeStats({
+        packets_received: (packets += 100),
+        packets_lost: (lost += loss),
+        frames: packets,
+      })
+    const last = () => JSON.parse(send.mock.lastCall[0])
+    report(0)
+    for (let i = 0; i < 5; i++) report(10)
+    expect(last()).toMatchObject({ scale: 100, fps: 90 })
+    for (let i = 0; i < 5; i++) report(10)
+    expect(last()).toMatchObject({ scale: 100, fps: 60 })
+    for (let i = 0; i < 5; i++) report(10)
+    expect(last()).toMatchObject({ scale: 80, fps: 60 })
+    for (let i = 0; i < 6; i++) report(0)
+    expect(last()).toMatchObject({ scale: 80, fps: 90 })
+    for (let i = 0; i < 6; i++) report(0)
+    expect(last()).toMatchObject({ scale: 80, fps: 120 })
+    for (let i = 0; i < 12; i++) report(0)
+    expect(last()).toMatchObject({ scale: 100, fps: 120 })
+    quality.value.fps = 60
+    stream.applyQuality(false, true)
+    expect(last().fps).toBe(60)
+    quality.value.fps = 120
+    stream.applyQuality(false, true)
+    for (let i = 0; i < 5; i++) report(0)
+    expect(last().fps).toBe(60)
+    report(0)
+    expect(last().fps).toBe(90)
+    for (let i = 0; i < 15; i++) report(10)
+    expect(last().scale).toBe(67)
+    quality.value.adaptive = false
+    stream.applyQuality()
+    expect(last()).toMatchObject({ scale: 100, fps: 120, bitrate: 20000 })
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('paces only sustained congestion and slowly restores the exact FPS cap', () => {
+  const nativeQuality = vi.fn()
+  const quality = ref({ bitrate: 20, fps: 55, adaptive: true })
+  const { stream, wrapper } = mountStreaming({ quality, nativeQuality })
+  let packets = 0,
+    lost = 0
+  function report(loss) {
+    stream.sampleNativeStats({
+      packets_received: (packets += 100),
+      packets_lost: (lost += loss),
+      frames: packets,
+    })
+  }
+  report(0)
+  for (let i = 0; i < 4; i++) report(10)
+  expect(stream.stats.value.targetFps).toBe(55)
+  report(10)
+  expect(stream.stats.value.targetFps).toBe(45)
+  for (let i = 0; i < 5; i++) report(0)
+  expect(stream.stats.value.targetFps).toBe(45)
+  report(0)
+  expect(nativeQuality.mock.lastCall[0].fps).toBe(55)
+  for (let i = 0; i < 5; i++) report(10)
+  quality.value.adaptive = false
+  stream.applyQuality()
+  expect(nativeQuality.mock.lastCall[0]).toEqual({ bitrate: 20000, fps: 55 })
+  wrapper.unmount()
+})
+
+it('drops failed encoders in order while retaining session and fit bounds', async () => {
+  const sockets = []
+  vi.stubGlobal(
+    'WebSocket',
+    class {
+      static OPEN = 1
+      readyState = 1
+      close = vi.fn()
+      constructor(url) {
+        this.url = new URL(url)
+        sockets.push(this)
+      }
+    },
+  )
+  const renewTicket = vi.fn(async () => 'renewed')
+  const { stream, wrapper } = mountStreaming({ android: true, renewTicket })
+  try {
+    stream.connectWebSocket(
+      'sid',
+      'first',
+      [],
+      'wss://server.test/api/lightrays-ws/sid?fit_width=1920',
+      ['av1', 'hevc'],
+    )
+    for (const [i, codecs] of ['av1,hevc,h264', 'hevc,h264', 'h264'].entries()) {
+      expect(sockets[i].url.searchParams.get('codecs')).toBe(codecs)
+      expect(sockets[i].url.searchParams.get('motion')).toBe('true')
+      expect(sockets[i].url.searchParams.get('fit_width')).toBe('1920')
+      sockets[i].onmessage({
+        data: JSON.stringify(
+          i === 0 ? { type: 'pipeline_error' } : { error: 'WebRTC start failed' },
+        ),
+      })
+      await flushPromises()
+    }
+    expect(renewTicket).toHaveBeenCalledTimes(2)
+    expect(sockets).toHaveLength(3)
+  } finally {
+    wrapper.unmount()
+    vi.unstubAllGlobals()
+  }
 })

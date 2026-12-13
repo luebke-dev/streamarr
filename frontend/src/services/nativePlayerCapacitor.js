@@ -201,6 +201,23 @@ export function listenAndroidPad(callback) {
       .catch(() => {})
 }
 
+export async function androidGameNetwork() {
+  try {
+    return (await nativePlugin()?.gameRtc?.({ action: 'network' })) ?? {}
+  } catch {
+    return {}
+  }
+}
+
+export async function androidGameCodecs({ width, height }, fps) {
+  try {
+    const codecs = await nativePlugin()?.gameRtc?.({ action: 'capabilities', width, height, fps })
+    return ['av1', 'hevc', 'h264'].filter((codec) => codecs?.[codec])
+  } catch {
+    return []
+  }
+}
+
 let nextPeerId = 0
 export function androidGamePeer(onEvent) {
   const plugin = nativePlugin()
@@ -215,12 +232,12 @@ export function androidGamePeer(onEvent) {
     }),
   )
   return {
-    async answer(sdp, iceServers, volume = 1) {
+    async answer(sdp, iceServers, volume = 1, fps = 60, pacing = 'balanced') {
       await listener
       if (closed) throw new Error('Peer closed')
       try {
         return await Promise.race([
-          call('open', { sdp, iceServers, volume }),
+          call('open', { sdp, iceServers, volume, fps, pacing }),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error('Android WebRTC timeout')), 8000)
           }),
@@ -229,20 +246,45 @@ export function androidGamePeer(onEvent) {
         clearTimeout(timer)
       }
     },
+    armInputProbe: () => call('inputProbe'),
+    setDisplayRate: (fps) => call('displayRate', { fps }),
     setVolume: (volume) => call('volume', { volume }),
     addIceCandidate: (data) => call('ice', data),
     send: (message) => call('send', { message }),
+    sendPad: (messages, eventTime) => call('sendPad', { messages, eventTime }),
     async getStats() {
-      const { rows, battery, phone, charging, needsAccess, powerSave, hot, cellular } =
-        await call('stats')
-      return Object.assign(new Map(rows.map((row) => [row.id, row])), {
+      const {
+        rows,
+        frequency,
+        inputProbe,
+        inputDispatchMs,
+        renderMs,
         battery,
         phone,
         charging,
         needsAccess,
         powerSave,
+        warm,
         hot,
         cellular,
+        network,
+        downstreamKbps,
+      } = await call('stats')
+      return Object.assign(new Map(rows.map((row) => [row.id, row])), {
+        frequency,
+        inputProbe,
+        inputDispatchMs,
+        renderMs,
+        battery,
+        phone,
+        charging,
+        needsAccess,
+        powerSave,
+        warm,
+        hot,
+        cellular,
+        network,
+        downstreamKbps,
       })
     },
     close() {

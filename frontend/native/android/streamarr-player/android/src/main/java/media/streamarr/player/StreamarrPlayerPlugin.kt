@@ -219,6 +219,23 @@ class StreamarrPlayerPlugin : Plugin() {
     @PluginMethod
     fun gameRtc(call: PluginCall) {
         val target = activity ?: return call.reject("No activity")
+        if (call.getString("action") == "network") {
+            val cm = target.getSystemService(android.net.ConnectivityManager::class.java)
+            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+            val info = JSObject()
+            if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+                info.put("frequency", wifiFrequency(target, caps))
+            if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true)
+                info.put("ethernet", true)
+            return call.resolve(info)
+        }
+        if (call.getString("action") == "capabilities") {
+            val codecs = runCatching {
+                GamePeer.capabilities(target, call.getInt("width") ?: 1280,
+                    call.getInt("height") ?: 720, call.getInt("fps") ?: 60)
+            }.getOrDefault(JSObject())
+            return call.resolve(codecs)
+        }
         val id = call.getString("id") ?: return call.reject("Missing peer id")
         target.runOnUiThread {
             if (call.getString("action") == "open") {
@@ -238,9 +255,19 @@ class StreamarrPlayerPlugin : Plugin() {
             val current = gamePeer?.takeIf { it.id == id }
                 ?: return@runOnUiThread call.reject("Peer closed")
             when (call.getString("action")) {
+                "inputProbe" -> current.armProbe()
+                "displayRate" -> current.displayRate(call.getInt("fps") ?: 60)
                 "volume" -> current.volume(call)
                 "ice" -> current.candidate(call)
                 "stats" -> return@runOnUiThread current.stats(call, pad?.batteries() ?: JSObject())
+                "sendPad" -> {
+                    val messages = call.getArray("messages")
+                        ?: return@runOnUiThread call.reject("Missing pad state")
+                    val eventTime = call.data.optLong("eventTime", 0L)
+                    var sent = 0
+                    while (sent < messages.length() && current.send(messages.optString(sent), eventTime)) sent++
+                    return@runOnUiThread call.resolve(JSObject().put("sent", sent))
+                }
                 "send" -> if (!current.send(call.getString("message") ?: "")) {
                     return@runOnUiThread call.reject("Input unavailable")
                 }
@@ -261,6 +288,14 @@ class StreamarrPlayerPlugin : Plugin() {
         val enabled = call.getBoolean("enabled") ?: return call.reject("enabled fehlt")
         target.runOnUiThread {
             observeVolume(enabled)
+            // Only joystick motion bypasses Android's frame batching. Leave
+            // WebView scrolling and touch resampling alone.
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                bridge.webView.requestUnbufferedDispatch(
+                    if (enabled) android.view.InputDevice.SOURCE_CLASS_JOYSTICK
+                    else android.view.InputDevice.SOURCE_CLASS_NONE
+                )
+            }
             if (enabled) {
                 val current = gameWindow ?: PlaybackWindow(target, bridge).also { gameWindow = it }
                 current.enter()

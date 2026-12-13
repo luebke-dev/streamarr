@@ -31,12 +31,15 @@ vi.mock('src/utils/gamePreferences', async (original) => ({
 }))
 vi.mock('src/services/nativePlayerCapacitor', () => ({
   setAndroidGameMode: mode,
+  androidGameNetwork: async () => ({}),
+  androidGameCodecs: async () => ['av1', 'h264'],
   requestControllerBattery: vi.fn(),
   androidMediaVolume: () => null,
   createCapacitorAdapter: () => ({ platform: 'android' }),
 }))
 vi.mock('src/services/lightraysService', () => ({
   stopGameSession: stop,
+  gameGpuPercent: vi.fn(async () => 98),
   renewGameTicket: vi.fn(),
 }))
 const endOwnGame = vi.hoisted(() => vi.fn().mockResolvedValue({}))
@@ -46,21 +49,24 @@ vi.mock('src/services/gameSessions', () => ({
   endOwnGame,
   publishGameContext: async () => 3599,
 }))
-let onDetached, onPadMenu, connected, live, phase
+let onDetached, onPadMenu, connected, live, phase, sampleStats, quality
 vi.mock('src/composables/useLightraysStreaming', () => ({
   useLightraysStreaming: (options) => {
+    quality = options.quality
     onDetached = options.onDetached
     onPadMenu = options.onPadMenu
     connected = ref(false)
+    sampleStats = ref({ fps: 59.9, mbps: '12.7', rtt: 12, phone: 97, charging: true, battery: 0 })
     live = ref(true)
     phase = ref('streaming')
     return {
       keepGameActive,
+      applyQuality: vi.fn(),
       suspendGamepad: vi.fn(),
       resumeGamepad: vi.fn(),
       streaming: live,
       status: phase,
-      stats: ref({ fps: 59.9, mbps: '12.7', rtt: 12, phone: 97, charging: true, battery: 0 }),
+      stats: sampleStats,
       controllerConnected: connected,
       capturePad: vi.fn(),
       connectWebSocket: vi.fn(),
@@ -69,6 +75,62 @@ vi.mock('src/composables/useLightraysStreaming', () => ({
     }
   },
 }))
+
+it('shows warnings only in the open Android toolbar and yields to reconnection', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  await flushPromises()
+  sampleStats.value = { fps: 30, loss: 12 }
+  await flushPromises()
+  expect(view.find('.stream-toolbar.visible').exists()).toBe(false)
+  expect(view.find('.stream-warning').exists()).toBe(false)
+  const video = view.getComponent({ name: 'GameVideo' })
+  video.vm.$emit('toggle-toolbar')
+  await flushPromises()
+  expect(view.get('.stream-toolbar.visible .media-dock + .stream-warning').text()).toContain(
+    'playPage.streamLoss',
+  )
+  video.vm.$emit('toggle-toolbar')
+  await flushPromises()
+  expect(view.find('.stream-warning').exists()).toBe(false)
+  phase.value = 'reconnecting'
+  await flushPromises()
+  expect(view.find('.stream-warning').exists()).toBe(false)
+  expect(view.get('.connection-notice').exists()).toBe(true)
+  view.unmount()
+})
+
+it('uses server utilization only when the FPS collapse persists', async () => {
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  for (const fps of [60, 60, 20, 20]) {
+    sampleStats.value = { fps }
+    await flushPromises()
+  }
+  view.getComponent({ name: 'GameVideo' }).vm.$emit('toggle-toolbar')
+  await flushPromises()
+  expect(view.get('.stream-warning').text()).toContain('playPage.streamGpu')
+  view.unmount()
+})
+
+it('honours the existing warnings preference', async () => {
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({warnings:false}))
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  view.getComponent({ name: 'GameVideo' }).vm.$emit('toggle-toolbar')
+  sampleStats.value = { fps: 30, loss: 12 }
+  await flushPromises()
+  expect(view.get('.stream-toolbar.visible').exists()).toBe(true)
+  expect(view.find('.stream-warning').exists()).toBe(false)
+  view.unmount()
+  localStorage.removeItem('streamarr.desktop.game.v1')
+})
 
 it('asks on Android Back and closes only the stream after a server acknowledgement', async () => {
   const view = mount(GameStreamView, {
@@ -84,7 +146,7 @@ it('asks on Android Back and closes only the stream after a server acknowledgeme
   expect(container.get('.stream-video').element.nextElementSibling).toBe(
     container.get('.touch-pad').element,
   )
-  const back = leave.mock.calls[0][0]
+  const back = leave.mock.calls.at(-1)[0]
   expect(back()).toBe(false)
   await flushPromises()
   expect(view.find('.exit-card').exists()).toBe(true)
@@ -421,5 +483,70 @@ it('asks before leaving in a browser and waits for the host to acknowledge the d
   } finally {
     view.unmount()
     platform.android = true
+  }
+})
+
+it('switches network limits in place and retains the WLAN settings', async () => {
+  const connection = Object.assign(new EventTarget(), { type: 'wifi' })
+  const original = Object.getOwnPropertyDescriptor(navigator, 'connection')
+  Object.defineProperty(navigator, 'connection', { configurable: true, value: connection })
+  const key = 'streamarr.desktop.game.v1'
+  localStorage.setItem(key, JSON.stringify({
+    bitrate: 58,
+    networkProfiles: { cellular: { bitrate: 8, fps: 30, adaptive: false } },
+  }))
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    expect(quality.value).toMatchObject({ fps: 60, bitrate: 58, adaptive: true })
+    connection.type = 'cellular'
+    connection.dispatchEvent(new Event('change'))
+    expect(quality.value).toMatchObject({ fps: 30, bitrate: 8, adaptive: false })
+    connection.type = 'wifi'
+    connection.dispatchEvent(new Event('change'))
+    expect(quality.value).toMatchObject({ fps: 60, bitrate: 58, adaptive: true })
+  } finally {
+    view.unmount()
+    if (original) Object.defineProperty(navigator, 'connection', original)
+    else delete navigator.connection
+    localStorage.removeItem(key)
+  }
+})
+
+it('limits high FPS live without overwriting the Android network profiles', async () => {
+  const key = 'streamarr.desktop.game.v1'
+  const networkProfiles = {
+    wifi: { fps: 120, bitrate: 58, adaptive: true },
+    cellular: { fps: 60, bitrate: 12, adaptive: true },
+  }
+  localStorage.setItem(key, JSON.stringify({ networkProfiles }))
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    for (const [info, fps] of [
+      [{ phone: 80 }, 120],
+      [{ phone: 30 }, 90],
+      [{ phone: 20 }, 60],
+      [{ phone: 20, charging: true }, 120],
+      [{ warm: true }, 90],
+      [{ hot: true }, 60],
+      [{ powerSave: true }, 60],
+      [{ network: 'cellular' }, 60],
+      [{ network: 'wifi' }, 120],
+    ]) {
+      sampleStats.value = { network: 'wifi', ...info }
+      await flushPromises()
+      expect(quality.value).toMatchObject({ fps, sourceFps: 120 })
+    }
+    expect(JSON.parse(localStorage.getItem(key)).networkProfiles).toEqual(networkProfiles)
+  } finally {
+    view.unmount()
+    localStorage.removeItem(key)
   }
 })
