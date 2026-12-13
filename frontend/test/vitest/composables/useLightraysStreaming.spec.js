@@ -507,6 +507,104 @@ describe('Android Lightrays integration', () => {
     )
   })
 
+  it('gives local Wi-Fi a head start without losing TURN candidates', async () => {
+    settings.value.link = { network: 'wifi' }
+    vi.useFakeTimers()
+    try {
+      message({ type: 'offer', sdp: 'offer' })
+      await flushPromises()
+      expect(plugin.gameRtc).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'open', preferWifi: true }),
+      )
+      socket.send.mockClear()
+      const ice = (type) =>
+        listeners['game:rtc']({ id, type: 'ice', candidate: 'a typ ' + type + ' x' })
+      ice('relay')
+      ice('host')
+      await vi.advanceTimersByTimeAsync(149)
+      expect(socket.send).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(1)
+      expect(socket.send).toHaveBeenCalledTimes(3)
+      expect(socket.send.mock.calls[1][0]).toContain('typ host')
+      expect(socket.send.mock.calls[2][0]).toContain('typ relay')
+      ice('srflx')
+      expect(socket.send.mock.calls[3][0]).toContain('typ srflx')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('overlaps a native renewal until the renderer confirms the first frame and recovers a known direct rate', async () => {
+    wrapper.unmount()
+    vi.useFakeTimers()
+    settings.value = {
+      fps: 120,
+      adaptive: true,
+      bitrate: 60,
+      link: { network: 'wifi', frequency: 5200 },
+    }
+    const renewTicket = vi.fn(async () => ({ ws_ticket: 'fresh', ice_servers: [] }))
+    ;({ stream, wrapper } = mountStreaming({ android: true, quality: settings, renewTicket }))
+    let n = 0
+    const base = plugin.gameRtc.getMockImplementation()
+    plugin.gameRtc.mockImplementation(async (request) => {
+      if (request.action !== 'stats') return base(request)
+      n++
+      return {
+        rows: [
+          {
+            id: 'rx',
+            type: 'inbound-rtp',
+            kind: 'video',
+            packetsReceived: n * 500,
+            framesDecoded: n * 120,
+          },
+          {
+            id: 'pair',
+            type: 'candidate-pair',
+            state: 'succeeded',
+            localCandidateId: 'l',
+            remoteCandidateId: 'r',
+            currentRoundTripTime: 0.004,
+          },
+          { id: 'l', candidateType: 'host' },
+          { id: 'r', candidateType: 'host' },
+        ],
+      }
+    })
+    try {
+      stream.connectWebSocket('test', 'old', [], 'wss://streamarr.test/input')
+      message({ type: 'offer', sdp: 'offer' })
+      await flushPromises()
+      listeners['game:rtc']({ id, type: 'frame' })
+      await vi.advanceTimersByTimeAsync(4000)
+      const old = socket
+      const first = id
+      settings.value.link.frequency = 2412
+      await stream.handoff('wifi')
+      await flushPromises()
+      expect(socket).not.toBe(old)
+      expect(old.close).not.toHaveBeenCalled()
+      expect(new URL(socket.url).searchParams.get('handoff')).toBe('true')
+      expect(new URL(socket.url).searchParams.get('prefer_lan')).toBe('true')
+      message({ type: 'offer', sdp: 'offer' })
+      await flushPromises()
+      expect(plugin.gameRtc).toHaveBeenCalledWith(
+        expect.objectContaining({ action: 'open', previousId: first }),
+      )
+      expect(plugin.gameRtc).not.toHaveBeenCalledWith({ action: 'close', id: first })
+      listeners['game:rtc']({ id, type: 'frame', gapMs: 310.45 })
+      expect(old.close).toHaveBeenCalledOnce()
+      expect(plugin.gameRtc).toHaveBeenCalledWith({ action: 'close', id: first })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(stream.stats.value).toMatchObject({ gapMs: 310, target: 15 })
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(stream.stats.value.target).toBe(35)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('applies game volume at native negotiation and while playing', async () => {
     stream.setGameVolume(0.35)
     message({ type: 'offer', sdp: 'offer' })
@@ -775,6 +873,10 @@ describe('Android Lightrays integration', () => {
       if (action === 'stats')
         return {
           battery: 73,
+          rendered: Math.floor(frame / 2),
+          renderSkipped: 4,
+          frameP95: 33.25,
+          chargeUah: 3200000,
           rows: [
             {
               type: 'inbound-rtp',
@@ -814,6 +916,14 @@ describe('Android Lightrays integration', () => {
       await sample(5)
       expect(stream.stats.value.captureMs).toBeUndefined()
       expect(stream.stats.value.encodeMs).toBeUndefined()
+      expect(stream.stats.value).toMatchObject({
+        fps: 30,
+        decodedFps: 60,
+        averageFps: 30,
+        renderSkipped: 4,
+        frameP95: 33.25,
+        chargeUah: 3200000,
+      })
       expect(stream.stats.value.decodeTime).toBe('3.0')
       expect(stream.stats.value.target).toBe(15)
       expect(stream.stats.value.reduced).toBe(true)
@@ -1125,6 +1235,15 @@ it('renews the same game with the new origin before an old socket times out', as
     linkRoute.value = null
     await vi.advanceTimersByTimeAsync(400)
     expect(new URL(sockets[2].url).origin).toBe('wss://home.internal')
+    await stream.handoff('wifi')
+    expect(sockets).toHaveLength(3)
+    await vi.advanceTimersByTimeAsync(2000)
+    await Promise.all([stream.handoff('wifi'), stream.handoff('wifi')])
+    await vi.advanceTimersByTimeAsync(1)
+    expect(sockets).toHaveLength(4)
+    expect(sockets[3].url).toBe(sockets[2].url)
+    expect(sockets[3].protocols).toEqual(['lightrays', 'fresh'])
+    expect(renewTicket).toHaveBeenLastCalledWith('sid')
   } finally {
     wrapper.unmount()
     linkRoute.value = null

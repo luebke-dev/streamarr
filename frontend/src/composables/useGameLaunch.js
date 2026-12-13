@@ -131,7 +131,10 @@ export function useGameLaunch({
       const rate = webVideoRate(prefs, size)
       const info = isAndroidApp() && !target ? await androidGameNetwork() : {}
       if (id !== launchId || uuid.value !== game || document.hidden) return
-      const start = gameStartRate({ ...info, network: navigator.connection?.type }, remote)
+      const start = gameStartRate(
+        { ...info, network: info.network ?? navigator.connection?.type },
+        remote,
+      )
       const launch = () =>
         launchGameSession(game, {
           ...size,

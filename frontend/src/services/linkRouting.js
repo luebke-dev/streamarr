@@ -31,6 +31,12 @@ async function reachable(local) {
   }
 }
 
+// A WebView can report the same connection type on two different networks.
+let selectGameRoute
+export function refreshGameRoute(transport) {
+  return selectGameRoute?.(transport)
+}
+
 export async function startLinkRouting(api, auth) {
   let revision = 0
   const network = navigator.connection
@@ -46,12 +52,13 @@ export async function startLinkRouting(api, auth) {
     return pendingProbe.probe
   }
 
-  async function select() {
+  async function select(transport) {
     const id = ++revision
     const local = getConfiguredServerUrl()
     const remote = localStorage.getItem(key(local))
     if (!isLinkUrl(remote) || !local.startsWith('https://') || !navigator.onLine) return
-    const useLink = network?.type === 'cellular' || !(await reachable(local))
+    const type = typeof transport === 'string' ? transport : network?.type
+    const useLink = type === 'cellular' || !(await reachable(local))
     if (id !== revision || local !== getConfiguredServerUrl() || !navigator.onLine) return
     linkRoute.value = useLink ? { local, remote } : null
   }
@@ -78,6 +85,7 @@ export async function startLinkRouting(api, auth) {
     }
   }
 
+  selectGameRoute = select
   await select()
   watch([() => auth.isLoggedIn, () => auth.user?.guid, () => getServerUrl()], discover, {
     immediate: true,

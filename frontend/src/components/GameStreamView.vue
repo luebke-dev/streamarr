@@ -228,6 +228,30 @@
               @update:model-value="tuneQuality"
             />
             <p class="text-caption">{{ $t('playPage.energyHint') }}</p>
+            <label v-if="quality.energySaver">
+              {{ $t('playPage.playTarget') }} ·
+              {{ quality.playMinutes ? quality.playMinutes + ' min' : $t('playPage.automatic') }}
+              <input
+                type="range"
+                min="0"
+                max="240"
+                step="15"
+                v-model.number="quality.playMinutes"
+                @change="tuneQuality"
+              />
+            </label>
+            <p class="text-caption">
+              {{
+                device.charging
+                  ? $t('playPage.phoneCharging')
+                  : device.minutes == null
+                    ? $t('playPage.batteryLearning')
+                    : $t('playPage.batteryTime', { minutes: device.minutes })
+              }}
+              <span v-if="quality.energySaver && quality.playMinutes && device.remaining != null">
+                · {{ $t('playPage.targetLeft', { minutes: device.remaining }) }}
+              </span>
+            </p>
           </details>
           <details v-if="touchDevice">
             <summary>{{ $t('playPage.gameToolbar') }}</summary>
@@ -458,6 +482,21 @@
               @click="requestControllerBattery"
             />
           </template>
+          <q-btn
+            v-if="android"
+            class="force-saving"
+            flat
+            dense
+            :icon="forceSaving ? 'mdi-leaf-circle' : 'mdi-leaf'"
+            :color="effective.saving ? 'green-4' : undefined"
+            :aria-label="$t(forceSaving ? 'playPage.releaseSaving' : 'playPage.forceSaving')"
+            :aria-pressed="forceSaving"
+            @click="toggleSaving"
+          >
+            <q-tooltip>{{
+              $t(forceSaving ? 'playPage.releaseSaving' : 'playPage.forceSaving')
+            }}</q-tooltip>
+          </q-btn>
           <button
             type="button"
             class="stream-status"
@@ -472,7 +511,7 @@
               :aria-label="$t('playPage.tooHot')"
             />
             <q-icon
-              v-else-if="effective.saving"
+              v-else-if="!android && effective.saving"
               name="mdi-leaf"
               color="green-4"
               :aria-label="$t('playPage.energySaver')"
@@ -496,6 +535,12 @@
                 />
                 {{ stats?.phone == null ? '—' : stats.phone + '%' }}
               </span>
+              <span
+                v-if="batteryTime"
+                class="battery-time"
+                :aria-label="$t('playPage.batteryTime', { minutes: device.minutes })"
+                >≈ {{ batteryTime }}</span
+              >
               <span
                 v-if="controllerConnected && !stats?.needsAccess"
                 :class="{ slow: stats?.battery <= 15 }"
@@ -653,6 +698,16 @@
           FPS: {{ stats.fps }} / {{ stats.targetFps || effective.fps }}
           <span v-if="stats.averageFps != null"> · Ø {{ stats.averageFps }}</span>
         </div>
+        <div v-if="android && stats.gapMs != null">
+          {{ $t('playPage.gameFrameGap') }} · {{ stats.gapMs }} ms
+        </div>
+        <div v-if="android && stats.rendered != null">
+          {{ $t('playPage.decodedFps') }} · {{ stats.decodedFps }} FPS ·
+          {{ $t('playPage.renderSkipped') }} ≥ {{ stats.renderSkipped }}
+          <span v-if="stats.frameP95 != null">
+            · {{ $t('playPage.frameInterval') }} P95 {{ stats.frameP95.toFixed(1) }} ms</span
+          >
+        </div>
         <div>{{ $t('playPage.gameBitrate') }}: {{ stats.mbps }} Mbps</div>
         <div v-if="gpuPercent != null">{{ $t('playPage.streamGpuLoad') }} · {{ gpuPercent }}%</div>
         <div class="pipeline-times">
@@ -771,6 +826,7 @@ import { isAndroidApp } from 'src/utils/desktopPlatform'
 import {
   androidGameCodecs,
   androidGameNetwork,
+  listenGameNetwork,
   setAndroidGameMode,
   requestControllerBattery,
 } from 'src/services/nativePlayerCapacitor'
@@ -797,6 +853,7 @@ import {
   videoRate,
   webVideoRate,
   gameLimits,
+  gameBatteryBudget,
   gameProfile,
   gameSourceFps,
   gameHealth,
@@ -856,12 +913,28 @@ const quality = ref({
   rumble: saved.rumble !== false,
   rumbleStrength: saved.rumbleStrength ?? 100,
   energySaver: !!saved.energySaver,
+  ...(android && { playMinutes: saved.playMinutes || 0 }),
 })
 const device = ref({})
+const estimateBattery = gameBatteryBudget()
+const batteryTime = computed(() => {
+  const { minutes, charging } = device.value
+  if (charging || minutes == null) return ''
+  return minutes < 60
+    ? minutes + ' min'
+    : Math.floor(minutes / 60) + 'h ' + String(minutes % 60).padStart(2, '0') + 'm'
+})
+// Manual override belongs to this stream, independent of the saved automatic policy.
+const forceSaving = ref(false)
+function toggleSaving() {
+  forceSaving.value = !forceSaving.value
+  stream.applyQuality()
+}
 const effective = computed(() =>
   gameLimits(
     {
       ...quality.value,
+      forceSaving: forceSaving.value,
       fps: android ? Math.min(sourceFps, quality.value.fps) : quality.value.fps,
       sourceFps,
       dynamicResolution: android,
@@ -902,6 +975,21 @@ function changePacing(mode) {
   quality.value.framePacing = mode
   tuneQuality()
   stream.renegotiate()
+}
+let stopNetworkWatch, networkTimer, networkId
+let networkRevision = 0
+function onNetworkChange() {
+  const revision = ++networkRevision
+  clearTimeout(networkTimer)
+  networkTimer = setTimeout(async () => {
+    const info = await androidGameNetwork()
+    if (disposed || revision !== networkRevision || !info.id || info.id === networkId) return
+    networkId = info.id
+    linkInfo.value = info
+    device.value = { ...device.value, network: info.network, cellular: info.network === 'cellular' }
+    syncNetwork()
+    void stream.handoff(info.network)
+  }, 250)
 }
 function syncNetwork() {
   const type = device.value.network
@@ -1268,7 +1356,8 @@ if (android)
   watch(stats, (value) => {
     if (!value || interrupted.value) return
     const previous = effective.value
-    device.value = value
+    const budget = estimateBattery(value, quality.value.energySaver ? quality.value.playMinutes : 0)
+    device.value = { ...value, ...budget }
     if (value.network)
       linkInfo.value = { frequency: value.frequency, ethernet: value.network === 'ethernet' }
     syncNetwork()
@@ -1610,10 +1699,14 @@ onMounted(async () => {
       androidGameCodecs(sourceSize.value, sourceFps),
       androidGameNetwork(),
     ])
+    if (disposed || stopRequested) return
     codecs = available
     linkInfo.value = info
-    if (disposed) return
-    if (stopRequested) return
+    networkId = info.id
+    device.value = { network: info.network, cellular: info.network === 'cellular' }
+    syncNetwork()
+    stopNetworkWatch = listenGameNetwork(onNetworkChange)
+    onNetworkChange()
   }
   if (android || desktop) localGameSession.value = props.sessionId
   stream.connectWebSocket(
@@ -1629,6 +1722,8 @@ onBeforeUnmount(() => {
   navigator.connection?.removeEventListener('change', syncNetwork)
   navigator.connection?.removeEventListener('typechange', syncNetwork)
   if (qualityTimer) tuneQuality()
+  stopNetworkWatch?.()
+  clearTimeout(networkTimer)
   summarize()
   window.removeEventListener('keydown', onKeyDown, true)
   disposed = true
@@ -2024,6 +2119,15 @@ async function onBack() {
   }
 }
 .batteries {
+  display: grid;
+  justify-items: start;
+  .battery-time {
+    color: #c4d9ef;
+  }
+  .battery-time:not(:last-child) {
+    grid-column: 2;
+    grid-row: 1;
+  }
   align-items: flex-start;
   color: #e4edf9;
   .q-icon {
