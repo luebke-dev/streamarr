@@ -131,16 +131,36 @@
               @click="resizeTo(size)"
             />
           </div>
+          <strong v-if="android"
+            ><q-icon :name="network === 'wifi' ? 'mdi-wifi' : 'mdi-signal-cellular-3'" />
+            {{ $t('playPage.networkProfile') }} ·
+            {{
+              network === 'cellular'
+                ? $t('playPage.cellular')
+                : linkInfo.ethernet
+                  ? 'Ethernet'
+                  : 'Wi-Fi'
+            }}
+            <template v-if="network === 'wifi' && linkInfo.frequency">
+              ·
+              {{ linkInfo.frequency >= 5925 ? 6 : linkInfo.frequency >= 4900 ? 5 : 2.4 }}
+              GHz</template
+            ></strong
+          >
           <label
-            >{{ $t('playPage.fpsCap') }} · {{ quality.fps }}
+            >{{ $t('playPage.fpsCap') }} · {{ stats?.targetFps || effective.fps }} /
+            {{ quality.fps }}
             <input
               type="range"
               min="15"
-              :max="Math.max(60, saved.fps)"
+              :max="android ? 120 : Math.max(60, saved.fps)"
               step="5"
               v-model.number="quality.fps"
               @input="queueQuality"
             />
+            <small v-if="android && quality.fps > sourceFps">{{
+              $t('playPage.nextFps', { fps: sourceFps })
+            }}</small>
           </label>
           <label
             >{{ stats?.target || quality.bitrate }} / {{ quality.bitrate }} Mbit/s
@@ -152,11 +172,34 @@
               @input="setManualRate"
             />
           </label>
+          <div v-if="android">
+            <strong>{{ $t('playPage.framePacing') }}</strong>
+            <div class="row">
+              <q-btn
+                v-for="mode in ['fast', 'balanced', 'smooth']"
+                :key="mode"
+                dense
+                flat
+                no-caps
+                :aria-pressed="quality.framePacing === mode"
+                :color="quality.framePacing === mode ? 'light-blue-3' : 'white'"
+                :label="$t('playPage.pacingModes.' + mode)"
+                @click="changePacing(mode)"
+              />
+            </div>
+            <div class="text-caption">{{ $t('playPage.pacingHint') }}</div>
+          </div>
+          <q-toggle
+            v-model="warningsEnabled"
+            dense
+            :label="$t('playPage.streamWarnings')"
+            @update:model-value="saveWarnings"
+          />
           <q-toggle
             v-model="quality.adaptive"
             dense
-            :label="$t('playPage.adaptive')"
-            @update:model-value="tuneQuality"
+            :label="$t(android ? 'playPage.adaptiveAndroid' : 'playPage.adaptive')"
+            @update:model-value="changeAdaptation"
           />
           <q-toggle
             v-if="controllerConnected || phoneRumble"
@@ -177,7 +220,7 @@
             />
           </label>
           <details v-if="android">
-            <summary>{{ $t('playPage.energySaver') }} · {{ $t('playPage.cellular') }}</summary>
+            <summary>{{ $t('playPage.energySaver') }}</summary>
             <q-toggle
               dense
               v-model="quality.energySaver"
@@ -185,17 +228,6 @@
               @update:model-value="tuneQuality"
             />
             <p class="text-caption">{{ $t('playPage.energyHint') }}</p>
-            <label
-              >{{ $t('playPage.mobileLimit') }} ·
-              {{ quality.mobileLimit ? quality.mobileLimit + ' Mbit/s' : $t('playPage.noLimit') }}
-              <input
-                type="range"
-                min="0"
-                max="50"
-                v-model.number="quality.mobileLimit"
-                @input="queueQuality"
-              />
-            </label>
           </details>
           <details v-if="touchDevice">
             <summary>{{ $t('playPage.gameToolbar') }}</summary>
@@ -536,7 +568,16 @@
             <q-tooltip class="lt-lg">{{ $t('playPage.gameDisconnect') }}</q-tooltip>
           </q-btn>
         </div>
-        <div ref="mediaDock" class="media-dock game-control-bar" />
+        <div ref="mediaDock" class="media-dock toolbar-dock game-control-bar" />
+        <div
+          v-if="toolbarVisible && warning && !interrupted && !editing && !exitOpen && !showDebug"
+          class="stream-warning toolbar-dock game-control-bar"
+          role="status"
+          aria-live="polite"
+        >
+          <q-icon :name="warning.icon" size="17px" />
+          <span>{{ $t('playPage.' + warning.key, { value: warning.value }) }}</span>
+        </div>
         <div v-if="interrupted" class="connection-notice" role="status" aria-live="polite">
           <q-icon name="mdi-wifi-off" size="20px" />
           <span>{{ $t('playPage.gameConnectionLost') }}</span>
@@ -567,6 +608,33 @@
         <div class="debug-title">
           {{ $t('playPage.gameDebugTitle') }} · {{ $t('playPage.' + health) }}
         </div>
+        <div class="route-label">
+          {{
+            $t(
+              'playPage.' +
+                (stats.route === 'turn'
+                  ? 'viaTurn'
+                  : stats.route === 'direct'
+                    ? 'directRtc'
+                    : 'routeUnknown'),
+            )
+          }}
+          · {{ $t('playPage.chartWindow') }}
+        </div>
+        <div class="stream-charts">
+          <div v-for="line in charts" :key="line.metric" :style="{ color: line.color }">
+            {{ line.label }} · {{ line.current }}
+            <svg viewBox="0 0 116 25" preserveAspectRatio="none" aria-hidden="true">
+              <path d="M0 24H116M0 12H116" stroke="#ffffff22" />
+              <polyline
+                :points="line.points"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.6"
+              />
+            </svg>
+          </div>
+        </div>
         <div v-if="stats.hot">{{ $t('playPage.tooHot') }}</div>
         <div v-if="effective.saving || stats.cellular">
           {{ effective.fps }} FPS · {{ effective.bitrate }} Mbit/s
@@ -575,16 +643,56 @@
           {{ $t('playPage.videoBytes') }} · {{ (stats.videoBytes / 1e6).toFixed(1) }} MB
         </div>
         <div>{{ $t('playPage.gameResolution') }}: {{ stats.resolution }}</div>
-        <div>{{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}</div>
         <div>
-          FPS: {{ stats.fps }}
+          {{ $t('playPage.gameCodec') }}: {{ stats.codec }} {{ stats.decoder }}
+          <span v-if="stats.hardwareAccelerated != null">
+            · {{ stats.hardwareAccelerated ? 'HW' : 'SW' }}</span
+          >
+        </div>
+        <div>
+          FPS: {{ stats.fps }} / {{ stats.targetFps || effective.fps }}
           <span v-if="stats.averageFps != null"> · Ø {{ stats.averageFps }}</span>
         </div>
         <div>{{ $t('playPage.gameBitrate') }}: {{ stats.mbps }} Mbps</div>
-        <div>RTT: {{ stats.rtt }}ms</div>
+        <div v-if="gpuPercent != null">{{ $t('playPage.streamGpuLoad') }} · {{ gpuPercent }}%</div>
+        <div class="pipeline-times">
+          <div v-for="stage in latencyStages" :key="stage.label">
+            <span>{{ $t(stage.label) }}</span>
+            <strong>{{ stage.value == null ? '—' : stage.value + ' ms' }}</strong>
+          </div>
+        </div>
         <div>{{ $t('playPage.gameJitter') }}: {{ stats.jitter }}ms</div>
-        <div>{{ $t('playPage.gameDecode') }}: {{ stats.decodeTime }}ms/frame</div>
-        <div>{{ $t('playPage.gamePacketsLost') }}: {{ stats.packetsLost }}</div>
+        <div v-if="stats.gccMbps">GCC · {{ stats.gccMbps.toFixed(1) }} Mbit/s</div>
+        <div v-if="stats.bufferMs != null">
+          {{ $t('playPage.gameBuffer') }} · {{ stats.bufferMs }} ms
+        </div>
+        <div v-if="android && stats.renderMs != null">
+          <q-btn
+            dense
+            flat
+            no-caps
+            size="sm"
+            icon="mdi-timer-outline"
+            :label="$t('playPage.inputTest')"
+            @click.stop="stream.armInputProbe()"
+          />
+          <span v-if="stats.inputProbe">{{
+            Number(stats.inputProbe) > 0
+              ? '≈ ' + stats.inputProbe + ' ms'
+              : $t('playPage.probe.' + stats.inputProbe)
+          }}</span>
+          <div v-if="stats.inputDispatchMs != null">
+            {{ $t('playPage.inputDispatch') }} · {{ stats.inputDispatchMs }} ms
+          </div>
+        </div>
+        <div v-if="stats.renderMs != null">EGL · {{ stats.renderMs.toFixed(1) }} ms</div>
+        <div v-if="stats.processMs != null">
+          {{ $t('playPage.gameProcessing') }} · {{ stats.processMs }} ms
+        </div>
+        <div>
+          {{ $t('playPage.gamePacketsLost') }}: {{ stats.packetsLost }} ·
+          {{ (stats.loss || 0).toFixed(1) }}%
+        </div>
         <div>{{ $t('playPage.gameFramesDecoded') }}: {{ stats.frames }}</div>
         <div>
           {{ $t('playPage.gameController') }}:
@@ -639,7 +747,9 @@
       <div class="text-center">
         <q-icon name="mdi-alert-circle" size="80px" color="negative" />
         <div class="text-h5 text-white q-mt-lg">{{ $t('playPage.error') }}</div>
-        <div class="text-body1 text-grey-4 q-mt-sm q-mb-lg">{{ statusText }}</div>
+        <div class="text-body1 text-grey-4 q-mt-sm q-mb-lg">
+          {{ statusText === 'noVideoReceived' ? $t('playPage.noVideoReceived') : statusText }}
+        </div>
         <div class="q-gutter-sm">
           <q-btn color="primary" :label="$t('playPage.retry')" @click="$emit('retry')" />
           <q-btn color="grey-7" :label="$t('playPage.goBack')" outline @click="onBack" />
@@ -658,7 +768,12 @@ import TouchGamepad from './TouchGamepad.vue'
 import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
-import { setAndroidGameMode, requestControllerBattery } from 'src/services/nativePlayerCapacitor'
+import {
+  androidGameCodecs,
+  androidGameNetwork,
+  setAndroidGameMode,
+  requestControllerBattery,
+} from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
 import { useInterval } from 'src/composables/useInterval'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
@@ -669,7 +784,12 @@ import {
   companionForSession,
   publishGameContext,
 } from 'src/services/gameSessions'
-import { attachGameSession, stopGameSession, renewGameTicket } from 'src/services/lightraysService'
+import {
+  attachGameSession,
+  stopGameSession,
+  renewGameTicket,
+  gameGpuPercent,
+} from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
 import { targets, neighbour } from 'src/utils/tvNavigation'
@@ -677,7 +797,11 @@ import {
   videoRate,
   webVideoRate,
   gameLimits,
+  gameProfile,
+  gameSourceFps,
   gameHealth,
+  createGameWarning,
+  gameNotices,
   hasTouchGameControls,
   readPreferences,
   writePreferences,
@@ -712,21 +836,40 @@ const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
 const { controls, personal, selectProfile, flush } = useGameControlProfile(props.gameId, auth)
 const saved = readPreferences()
-const autoRate = ref(!saved.bitrate)
+const warningsEnabled = ref(saved.warnings !== false)
+function saveWarnings(warnings) {
+  writePreferences({ ...readPreferences(), warnings })
+}
+const linkInfo = ref({})
+const network = ref(navigator.connection?.type === 'cellular' ? 'cellular' : 'wifi')
+const initial = android ? gameProfile(saved, network.value) : saved
+const sourceFps = gameSourceFps(saved)
+const autoRate = ref(!initial.bitrate)
 const sourceSize = ref(props.desktopState || props.gameSize || { width: 1280, height: 720 })
 const suggestedRate = (fps) =>
   (desktop ? videoRate : webVideoRate)({ ...saved, bitrate: 0, fps }, sourceSize.value) / 1000
 const quality = ref({
-  fps: saved.fps || 60,
-  bitrate: saved.bitrate || suggestedRate(saved.fps),
-  adaptive: saved.adaptive !== false,
+  framePacing: saved.framePacing || 'balanced',
+  fps: initial.fps,
+  bitrate: initial.bitrate || suggestedRate(initial.fps),
+  adaptive: initial.adaptive !== false,
   rumble: saved.rumble !== false,
   rumbleStrength: saved.rumbleStrength ?? 100,
   energySaver: !!saved.energySaver,
-  mobileLimit: saved.mobileLimit || 0,
 })
 const device = ref({})
-const effective = computed(() => gameLimits(quality.value, device.value))
+const effective = computed(() =>
+  gameLimits(
+    {
+      ...quality.value,
+      fps: android ? Math.min(sourceFps, quality.value.fps) : quality.value.fps,
+      sourceFps,
+      dynamicResolution: android,
+      link: android ? { ...linkInfo.value, network: network.value } : undefined,
+    },
+    device.value,
+  ),
+)
 const hiddenTools = ref(Array.isArray(saved.hiddenTools) ? saved.hiddenTools : [])
 const shown = (key) => !touchDevice || !hiddenTools.value.includes(key)
 function toggleTool(key) {
@@ -738,11 +881,37 @@ function toggleTool(key) {
 const resolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
 function tuneQuality() {
   if (autoRate.value) quality.value.bitrate = suggestedRate(quality.value.fps)
-  writePreferences({
-    ...readPreferences(),
-    ...quality.value,
-    bitrate: autoRate.value ? 0 : quality.value.bitrate,
-  })
+  clearTimeout(qualityTimer)
+  qualityTimer = null
+  const prefs = readPreferences()
+  const { fps, bitrate, adaptive, ...shared } = quality.value
+  const profile = { fps, bitrate: autoRate.value ? 0 : bitrate, adaptive }
+  if (android) {
+    prefs.networkProfiles = { ...prefs.networkProfiles, [network.value]: profile }
+  } else Object.assign(prefs, profile)
+  writePreferences({ ...prefs, ...shared })
+  stream.applyQuality()
+}
+function changeAdaptation() {
+  tuneQuality()
+  // The GStreamer pacer is part of the negotiated transport.
+  if (android) stream.renegotiate()
+}
+function changePacing(mode) {
+  if (quality.value.framePacing === mode) return
+  quality.value.framePacing = mode
+  tuneQuality()
+  stream.renegotiate()
+}
+function syncNetwork() {
+  const type = device.value.network
+  const next = ['wifi', 'cellular'].includes(type) ? type : navigator.connection?.type
+  if (!['wifi', 'cellular'].includes(next) || network.value === next) return
+  if (qualityTimer) tuneQuality()
+  network.value = next
+  const profile = gameProfile(readPreferences(), next)
+  autoRate.value = !profile.bitrate
+  Object.assign(quality.value, profile, { bitrate: profile.bitrate || suggestedRate(profile.fps) })
   stream.applyQuality()
 }
 function resizeTo(size) {
@@ -813,7 +982,14 @@ const tools = computed(() => [
 ])
 const showDebug = ref(false)
 
-const emit = defineEmits(['back', 'retry', 'disconnected', 'fullscreen', 'match-resolution'])
+const emit = defineEmits([
+  'summary',
+  'back',
+  'retry',
+  'disconnected',
+  'fullscreen',
+  'match-resolution',
+])
 
 // Only the input transport changes. SDL already owns WebRTC and physical controllers.
 const nativeInput = desktop
@@ -854,7 +1030,7 @@ const stream = useLightraysStreaming({
   rumbleEnabled: readPreferences().rumble !== false,
   attached: props.attached,
   renewTicket: props.attached
-    ? (sid) => attachGameSession(props.gameId, { session_id: sid, mode: 'join' })
+    ? (sid) => attachGameSession(props.gameId, { session_id: sid, mode: 'join', resume: true })
     : renewGameTicket,
   nativeInput,
 })
@@ -880,16 +1056,103 @@ const stats = computed(() => {
     resolution: width + '×' + height,
     frames: info.frames ?? 0,
     fps: info.fps ?? 0,
+    captureMs: info.capture_ms,
+    encodeMs: info.encode_ms,
     decodeTime: info.decode_ms?.toFixed(1) ?? '—',
     packetsLost: info.packets_lost ?? '—',
     codec: saved.codec,
     loss: stream.stats?.value?.loss,
+    stalled: stream.stats?.value?.stalled,
+    reduced: stream.stats?.value?.reduced,
     target: stream.stats?.value?.target,
     mbps: info.mbps?.toFixed(1) ?? '—',
     rtt: info.rtt_ms == null ? '—' : Math.round(info.rtt_ms),
     jitter: info.jitter_ms?.toFixed(1) ?? '—',
   }
 })
+const latencyStages = computed(() => {
+  const s = stats.value
+  const ms = (n) => (Number.isFinite(n) ? n.toFixed(1) : null)
+  return [
+    { label: 'playPage.gameCapture', value: !interrupted.value ? ms(s?.captureMs) : null },
+    { label: 'playPage.gameEncode', value: !interrupted.value ? ms(s?.encodeMs) : null },
+    { label: 'playPage.gameNetworkRtt', value: s?.rtt > 0 ? s.rtt : null },
+    {
+      label: 'playPage.gameDecode',
+      value: !interrupted.value && s?.decodeTime > 0 ? s.decodeTime : null,
+    },
+  ]
+})
+const history = ref([])
+let firstFrame,
+  previousReport,
+  bytes = 0,
+  frames = 0,
+  seconds = 0
+watch(stats, (sample) => {
+  if (!streaming.value || interrupted.value || !sample || document.hidden) {
+    previousReport = null
+    return
+  }
+  const now = performance.now()
+  if (firstFrame == null && (sample.frames || sample.fps)) firstFrame = now
+  if (firstFrame == null) return
+  const dt = previousReport == null ? 0 : (now - previousReport) / 1000
+  previousReport = now
+  if (dt > 0 && dt < 4) {
+    seconds += dt
+    frames += (Number(sample.fps) || 0) * dt
+    if (desktop) bytes += (Number(sample.mbps) || 0) * dt * 125000
+  }
+  if (!desktop) bytes = sample.receivedBytes ?? sample.videoBytes ?? bytes
+  if (history.value.length && now - history.value.at(-1).time < 800) return
+  history.value = [
+    ...history.value.filter((row) => now - row.time < 30000),
+    {
+      time: now,
+      fps: sample.fps,
+      rtt: sample.rtt,
+      loss: sample.loss,
+      mbps: sample.mbps,
+    },
+  ].slice(-30)
+})
+const charts = computed(() =>
+  [
+    ['fps', 'FPS', 60, '#6be3be'],
+    ['rtt', 'ms', 80, '#8dcfff'],
+    ['mbps', 'Mbit/s', 10, '#c1afff'],
+    ['loss', '%', 2, '#ffc980'],
+  ].map(([metric, unit, floor, color]) => {
+    const rows = history.value
+    const values = rows.map((row) => Number(row[metric]) || 0)
+    const max = Math.max(floor, ...values)
+    const points = values
+      .map((value, i) =>
+        [116 - ((rows.at(-1).time - rows[i].time) * 116) / 30000, 24 - (23 * value) / max].join(
+          ',',
+        ),
+      )
+      .join(' ')
+    return {
+      metric,
+      color,
+      points,
+      label: metric === 'mbps' ? 'Bitrate' : metric.toUpperCase(),
+      current: values.length
+        ? values.at(-1).toFixed(metric === 'loss' || metric === 'mbps' ? 1 : 0) + ' ' + unit
+        : '—',
+    }
+  }),
+)
+function summarize() {
+  if (firstFrame == null || !seconds) return
+  emit('summary', {
+    duration: formatTime(Math.floor((performance.now() - firstFrame) / 1000)),
+    fps: Math.round(stats.value?.averageFps ?? frames / seconds),
+    bytes: Math.round(bytes),
+  })
+}
 const controllerIcon = computed(() => {
   const name = controllerName?.value || ''
   if (/xbox|xinput/i.test(name)) return 'mdi-microsoft-xbox'
@@ -903,7 +1166,8 @@ watch(
   () => stats.value?.resolution,
   (size) => {
     const match = /^(\d+)[x×](\d+)$/.exec(size || '')
-    if (!match || !autoRate.value || !+match[1] || !+match[2]) return
+    if (stats.value?.encoderScale < 100 || !match || !autoRate.value || !+match[1] || !+match[2])
+      return
     sourceSize.value = { width: +match[1], height: +match[2] }
     const rate = suggestedRate(quality.value.fps)
     if (rate !== quality.value.bitrate) {
@@ -921,13 +1185,95 @@ if (desktop)
     { immediate: true },
   )
 const health = computed(() => gameHealth(stats.value))
+const problem = ref(null)
+const notice = ref(null)
+const gpuPercent = ref(null)
+const sampleWarning = createGameWarning()
+const warning = computed(() => {
+  if (!warningsEnabled.value) return null
+  if (problem.value?.key === 'streamStalled') return problem.value
+  if (notice.value?.key === 'streamReduced' && problem.value?.key === 'streamLoss')
+    return { ...notice.value, key: 'streamLossReduced' }
+  if (notice.value) return notice.value
+  if (problem.value?.key === 'streamFps' && gpuPercent.value >= 95)
+    return { key: 'streamGpu', icon: 'mdi-expansion-card', value: gpuPercent.value }
+  return problem.value
+})
+
+// Only request server stats during sustained frame drops or when diagnostics
+// are open. Old servers and unsupported GPUs keep the generic FPS warning.
+watch(
+  () =>
+    streaming.value &&
+    !interrupted.value &&
+    (showDebug.value || problem.value?.key === 'streamFps') &&
+    props.sessionId,
+  (id, _, cleanup) => {
+    gpuPercent.value = null
+    if (!id) return
+    let stopped = false
+    let timer
+    async function readGpu() {
+      let value = null
+      try {
+        value = await gameGpuPercent(id)
+      } catch {
+        // Optional telemetry must never disrupt playback.
+      }
+      if (stopped) return
+      gpuPercent.value = value
+      timer = setTimeout(readGpu, 5000)
+    }
+    void readGpu()
+    cleanup(() => {
+      stopped = true
+      clearTimeout(timer)
+    })
+  },
+)
+
+let previousDevice
+let noticeTimer
+const pendingNotices = []
+function advanceNotice() {
+  notice.value = pendingNotices.shift() ?? null
+  if (notice.value) noticeTimer = setTimeout(advanceNotice, 3500)
+}
+watch(
+  [stats, streaming, interrupted, () => stats.value?.stalled, warningsEnabled, controllerConnected],
+  ([sample, live, lost, , enabled, pad], [lastSample]) => {
+    if (!live || lost || !enabled || document.hidden) {
+      problem.value = sampleWarning(null)
+      if (!enabled) previousDevice = undefined
+      clearTimeout(noticeTimer)
+      pendingNotices.length = 0
+      notice.value = null
+      return
+    }
+    if (!sample) return
+    if (sample !== lastSample || sample.stalled)
+      problem.value = sampleWarning(sample, sample.targetFps || effective.value.fps)
+    const type = sample.network ?? navigator.connection?.type
+    const network = ['cellular', 'wifi'].includes(type) ? type : previousDevice?.network
+    const current = { ...sample, pad, network, reduced: sample !== lastSample && sample.reduced }
+    for (const event of gameNotices(current, previousDevice)) {
+      if (event.key === notice.value?.key) notice.value = event
+      else if (!pendingNotices.some((item) => item.key === event.key)) pendingNotices.push(event)
+    }
+    if (!notice.value) advanceNotice()
+    previousDevice = current
+  },
+)
 if (android)
   watch(stats, (value) => {
     if (!value || interrupted.value) return
     const previous = effective.value
     device.value = value
+    if (value.network)
+      linkInfo.value = { frequency: value.frequency, ethernet: value.network === 'ethernet' }
+    syncNetwork()
     if (previous.fps !== effective.value.fps || previous.bitrate !== effective.value.bitrate)
-      stream.applyQuality()
+      stream.applyQuality(false, true)
   })
 let disposed = false
 let sessionOrigin
@@ -1251,23 +1597,46 @@ onMounted(async () => {
     if (disposed) unlisten()
     return
   }
+  let codecs
   // Listen before enabling Android game mode, which reports already connected pads.
   stream.bindInput(videoRef.value, streamContainerRef.value)
   if (android) {
+    navigator.connection?.addEventListener('change', syncNetwork)
+    navigator.connection?.addEventListener('typechange', syncNetwork)
+    syncNetwork()
     immersive.value = await setAndroidGameMode(true)
+    if (disposed || stopRequested) return
+    const [available, info] = await Promise.all([
+      androidGameCodecs(sourceSize.value, sourceFps),
+      androidGameNetwork(),
+    ])
+    codecs = available
+    linkInfo.value = info
+    if (disposed) return
     if (stopRequested) return
   }
   if (android || desktop) localGameSession.value = props.sessionId
-  stream.connectWebSocket(props.sessionId, props.wsTicket, props.iceServers, props.websocketUrl)
+  stream.connectWebSocket(
+    props.sessionId,
+    props.wsTicket,
+    props.iceServers,
+    props.websocketUrl,
+    codecs,
+  )
 })
 
 onBeforeUnmount(() => {
+  navigator.connection?.removeEventListener('change', syncNetwork)
+  navigator.connection?.removeEventListener('typechange', syncNetwork)
+  if (qualityTimer) tuneQuality()
+  summarize()
   window.removeEventListener('keydown', onKeyDown, true)
   disposed = true
   flush()
   clearInterval(contextTimer)
   clearTimeout(qualityTimer)
   clearTimeout(exitTimer)
+  clearTimeout(noticeTimer)
   unlisten?.()
   if (localGameSession.value === props.sessionId) localGameSession.value = ''
   if (android) setAndroidGameMode(false)
@@ -1515,7 +1884,21 @@ async function onBack() {
   cursor: none;
 }
 
+.stream-charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+  margin: 6px 0;
+  svg {
+    display: block;
+    width: 100%;
+    height: 24px;
+  }
+}
 .debug-overlay {
+  max-width: min(94vw, 430px);
+  max-height: calc(100dvh - 60px);
+  overflow: auto;
   position: absolute;
   top: 48px;
   right: 12px;
@@ -1527,8 +1910,28 @@ async function onBack() {
   border-radius: 6px;
   border: 1px solid rgba(0, 255, 0, 0.3);
   z-index: 20;
-  pointer-events: none;
-  line-height: 1.6;
+  pointer-events: auto;
+  line-height: 1.4;
+
+  .pipeline-times {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 16px;
+    margin: 8px 0;
+    padding: 7px 0;
+    border-block: 1px solid #ffffff24;
+    div {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 4px;
+    }
+    strong {
+      color: #8dcfff;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+  }
 
   .debug-title {
     font-weight: bold;
@@ -1773,7 +2176,7 @@ async function onBack() {
 .media-dock:empty {
   display: none;
 }
-.media-dock {
+.toolbar-dock {
   display: flex;
   align-items: center;
   width: fit-content;
@@ -1784,6 +2187,17 @@ async function onBack() {
   border-top: 0;
   border-radius: 0 0 20px 20px;
 }
+.stream-warning {
+  justify-content: center;
+  gap: 6px;
+  padding: 5px 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  color: #ffe2ae;
+  font-size: 13px;
+  font-weight: 500;
+  pointer-events: none;
+}
 @container (max-width: 680px) {
   .media-dock {
     max-width: 100%;
@@ -1791,11 +2205,11 @@ async function onBack() {
     scrollbar-width: none;
   }
 }
-.stream-toolbar:not(.mobile) .media-dock {
+.stream-toolbar:not(.mobile) .toolbar-dock {
   background: var(--game-panel);
   border-color: #ffffff1a;
 }
-.stream-toolbar.mobile .media-dock {
+.stream-toolbar.mobile .toolbar-dock {
   &::before,
   &::after {
     content: '';

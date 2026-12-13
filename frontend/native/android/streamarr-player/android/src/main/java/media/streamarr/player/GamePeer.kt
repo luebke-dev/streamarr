@@ -1,6 +1,9 @@
 package media.streamarr.player
 
+import android.content.Context
 import android.graphics.Color
+import android.media.MediaCodecList
+import android.os.Build
 import android.media.AudioAttributes
 import org.webrtc.audio.JavaAudioDeviceModule
 import android.os.Handler
@@ -69,6 +72,9 @@ internal class GamePeer(
     private val main = Handler(Looper.getMainLooper())
     private var factory: PeerConnectionFactory? = null
     private var peer: PeerConnection? = null
+    private var motion: DataChannel? = null
+    private var sequence = 0L
+    private val settled = arrayOfNulls<Runnable>(4)
     private var input: DataChannel? = null
     private var audio: AudioTrack? = null
     private var gain = 1.0
@@ -88,6 +94,22 @@ internal class GamePeer(
         emit(data.put("type", type).put("id", id))
     }
 
+    private var requestedFps = 60
+    private var previousRate = 0
+    @Volatile private var renderMs = -1.0
+    private var sampled = 0
+
+    fun displayRate(fps: Int) {
+        requestedFps = fps.coerceIn(15, 240)
+        if (Build.VERSION.SDK_INT < 30 || previousRate == requestedFps) return
+        val surface = display.renderer?.holder?.surface ?: return
+        if (!surface.isValid) return
+        runCatching {
+            surface.setFrameRate(requestedFps.toFloat(), android.view.Surface.FRAME_RATE_COMPATIBILITY_DEFAULT)
+            previousRate = requestedFps
+        }
+    }
+
     fun open(call: PluginCall) {
         pending = call
         volume(call)
@@ -103,11 +125,7 @@ internal class GamePeer(
                 .setPassword(server.optString("credential")).createIceServer()
         })
         config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
-        if (!initialized) {
-            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions
-                .builder(web.context.applicationContext).createInitializationOptions())
-            initialized = true
-        }
+        initialize(web.context)
         val context = display.context()
         // The default WebRTC track routes to call volume. Games and Media3
         // use the same Android media volume with independent per-track gains.
@@ -117,15 +135,29 @@ internal class GamePeer(
                 .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
                 .build())
             .createAudioDeviceModule()
+        val fps = (call.getInt("fps") ?: 60).coerceIn(15, 240)
+        // The Java receiver has no jitterBufferTarget. Bound WebRTC playout
+        // per factory, before the decoder, without retaining its GL texture.
+        val playout = when (call.getString("pacing")) {
+            "fast" -> "min_ms:0,max_ms:0"
+            "smooth" -> "min_ms:30,max_ms:80"
+            else -> "min_ms:0,max_ms:${(1000 / fps).coerceAtLeast(10)}"
+        }
+        // The default 8 ms decode spacing is nearly an entire 120 Hz period.
+        // Leave headroom for scheduling jitter and bound the queue in low-delay modes.
+        val timing = if (fps >= 90 && call.getString("pacing") != "smooth")
+            "WebRTC-ZeroPlayoutDelay/min_pacing:4ms,max_decode_queue_size:2/" else ""
         val rtc = try {
             PeerConnectionFactory.builder()
+                .setFieldTrials("WebRTC-ForcePlayoutDelay/$playout/$timing")
                 .setAudioDeviceModule(device)
-                .setVideoDecoderFactory(DefaultVideoDecoderFactory(context))
+                .setVideoDecoderFactory(gameDecoderFactory(context, fps))
                 .createPeerConnectionFactory().also { factory = it }
         } finally {
             device.release()
         }
         display.attach(web, context)
+        displayRate(fps)
         val connection = checkNotNull(rtc.createPeerConnection(config, this)).also { peer = it }
         connection.setRemoteDescription(object : Negotiation() {
             override fun onSetSuccess() = post {
@@ -161,23 +193,66 @@ internal class GamePeer(
             call.getInt("sdpMLineIndex") ?: 0, call.getString("candidate") ?: ""))
     }
 
-    fun send(message: String): Boolean {
+    @Volatile private var probe: InputProbe? = null
+
+    fun armProbe() {
+        probe = InputProbe()
+    }
+
+    fun send(message: String, eventTime: Long = 0L): Boolean {
         val channel = input ?: return false
-        return channel.state() == DataChannel.State.OPEN &&
-            channel.send(DataChannel.Buffer(ByteBuffer.wrap(message.toByteArray()), false))
+        if (closed || channel.state() != DataChannel.State.OPEN) return false
+        probe?.input(message, eventTime)
+        fun transmit(dc: DataChannel, text: String) =
+            dc.send(DataChannel.Buffer(ByteBuffer.wrap(text.toByteArray()), false))
+        if (!message.contains("\"gamepadaxis\"")) return transmit(channel, message)
+        val axis = runCatching { org.json.JSONObject(message) }.getOrNull() ?: return false
+        val stick = axis.optInt("stick", -1)
+        val direction = axis.optInt("axis", -1)
+        if (stick !in 0..1 || direction !in 0..1 || axis.optInt("player", 0) != 0)
+            return transmit(channel, message)
+        val index = stick * 2 + direction
+        settled[index]?.let { main.removeCallbacks(it) }
+        settled[index] = null
+        val update = axis.put("seq", ++sequence).toString()
+        val fast = motion
+        if (axis.optDouble("value", 0.0) == 0.0 || fast == null ||
+            fast.state() != DataChannel.State.OPEN || !transmit(fast, update))
+            return transmit(channel, update)
+        // Repair a lost last movement even if the player holds the stick still.
+        val repair = Runnable {
+            settled[index] = null
+            if (!closed && channel.state() == DataChannel.State.OPEN) transmit(channel, update)
+        }
+        settled[index] = repair
+        main.postDelayed(repair, 50)
+        return true
     }
 
     fun stats(call: PluginCall, batteries: JSObject) {
         peer?.getStats { report ->
             val rows = JSArray()
             for (stat in report.statsMap.values) {
-                if (stat.type !in listOf("inbound-rtp", "candidate-pair", "codec")) continue
+                if (stat.type !in listOf("inbound-rtp", "candidate-pair", "codec", "transport", "local-candidate", "remote-candidate")) continue
                 val row = JSObject().put("id", stat.id).put("type", stat.type)
                 for ((key, value) in stat.members) {
-                    if (value is String || value is Number) row.put(key, value)
+                    if (stat.type.endsWith("-candidate") && key != "candidateType") continue
+                    if (stat.type == "transport" && key != "selectedCandidatePairId") continue
+                    if (value is String || value is Number || value is Boolean) row.put(key, value)
+                }
+                val decoder = stat.members["decoderImplementation"] as? String
+                if (decoder != null && Build.VERSION.SDK_INT >= 29) {
+                    decoders.firstOrNull { it.name == decoder }?.let {
+                        row.put("hardwareAccelerated", it.isHardwareAccelerated)
+                    }
                 }
                 rows.put(row)
             }
+            probe?.let {
+                batteries.put("inputProbe", it.result())
+                it.dispatchMs?.let { ms -> batteries.put("inputDispatchMs", ms) }
+            }
+            if (renderMs >= 0) batteries.put("renderMs", renderMs)
             call.resolve(batteries.put("rows", rows))
         } ?: call.reject("Peer closed")
     }
@@ -191,6 +266,14 @@ internal class GamePeer(
                 // Renderer callbacks only fire once per surface. Signal the first
                 // frame of each replacement track even if the size is unchanged.
                 track.addSink { frame ->
+                    // Scale zero asks EGL for completion only, without a bitmap readback.
+                    if (sampled++ % 30 == 0) {
+                        val submitted = System.nanoTime()
+                        surface.addFrameListener({
+                            renderMs = (System.nanoTime() - submitted) / 1e6
+                        }, 0f)
+                    }
+                    probe?.sample(surface)
                     surface.onFrame(frame)
                     if (frame.rotatedWidth != width || frame.rotatedHeight != height) {
                         val first = width == 0
@@ -200,7 +283,10 @@ internal class GamePeer(
                         post {
                             display.videoSize = android.util.Size(size.getInt("width"), size.getInt("height"))
                             event("size", size)
-                            if (first) event("frame")
+                            if (first) {
+                                displayRate(requestedFps)
+                                event("frame")
+                            }
                         }
                     }
                 }
@@ -221,7 +307,10 @@ internal class GamePeer(
     }
 
     override fun onDataChannel(channel: DataChannel) = post {
-        if (channel.label() != "input") {
+        if (channel.label() == "motion") {
+            motion?.dispose()
+            motion = channel
+        } else if (channel.label() != "input") {
             channel.dispose()
         } else {
             input = channel
@@ -249,8 +338,12 @@ internal class GamePeer(
     fun close() {
         if (closed) return
         closed = true
+        probe = null
         pending?.reject("Peer closed")
         pending = null
+        settled.filterNotNull().forEach { main.removeCallbacks(it) }
+        motion?.dispose()
+        motion = null
         input?.unregisterObserver()
         input?.dispose()
         audio = null
@@ -258,5 +351,37 @@ internal class GamePeer(
         factory?.dispose()
     }
 
-    companion object { private var initialized = false }
+    companion object {
+        private var initialized = false
+        @Synchronized private fun initialize(context: Context) {
+            if (initialized) return
+            PeerConnectionFactory.initialize(PeerConnectionFactory.InitializationOptions
+                .builder(context.applicationContext).createInitializationOptions())
+            initialized = true
+        }
+
+        private val decoders by lazy {
+            MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.filter { !it.isEncoder }
+        }
+
+        fun capabilities(context: Context, width: Int, height: Int, fps: Int): JSObject {
+            val result = JSObject()
+            if (Build.VERSION.SDK_INT < 29) return result
+            initialize(context)
+            val rtc = HardwareVideoDecoderFactory().supportedCodecs.map { it.name.uppercase() }
+            for ((codec, mime) in mapOf("AV1" to "video/av01", "H265" to "video/hevc", "H264" to "video/avc")) {
+                if (codec !in rtc) continue
+                val decoder = decoders.firstOrNull { info ->
+                    info.isHardwareAccelerated && mime in info.supportedTypes && runCatching {
+                        val video = info.getCapabilitiesForType(mime).videoCapabilities!!
+                        fun align(n: Int, step: Int) = ((n + step - 1) / step) * step
+                        video.areSizeAndRateSupported(align(width, video.widthAlignment),
+                            align(height, video.heightAlignment), fps.toDouble())
+                    }.getOrDefault(false)
+                }
+                if (decoder != null) result.put(if (codec == "H265") "hevc" else codec.lowercase(), decoder.name)
+            }
+            return result
+        }
+    }
 }

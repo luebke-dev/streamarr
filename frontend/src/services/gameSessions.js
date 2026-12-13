@@ -91,7 +91,14 @@ export function watchAndroidGames(router, auth) {
   }
   let listening = false
   watch(
-    [() => auth.initialized, owner, () => auth.accessToken, () => auth.gamingEnabled, localGameSession],
+    [
+      () => auth.initialized,
+      owner,
+      () => auth.accessToken,
+      () => auth.gamingEnabled,
+      localGameSession,
+      () => getServerUrl(),
+    ],
     () => {
       if (!auth.initialized) return
       if (!listening) {

@@ -6,6 +6,9 @@ import {
   listenAndroidPad,
 } from 'src/services/nativePlayerCapacitor'
 import { logger } from 'src/utils/logger'
+import { isLinkUrl } from 'src/services/linkRouting'
+import { gameStartRate } from 'src/utils/gamePreferences'
+import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
 import { padReader } from 'src/utils/tvNavigation'
 import { useInterval } from 'src/composables/useInterval'
@@ -115,11 +118,57 @@ export function useLightraysStreaming({
   // ── WebSocket signaling ──
   let msgQueue = Promise.resolve()
 
-  let resumeSession, reconnectTimer, connectTimeout
+  let resumeSession, reconnectTimer, connectTimeout, resumeWhenVisible
+  let parkingSocket, leavingSocket
   let reconnectAttempts = 0
+  let renewal = 0
+  let switching = false
+  let codecs = []
+  let timing, timingAt
+  let gccMbps, gccAt, displayFps, lastReport
+  const estimate = () => (performance.now() - gccAt < 4000 ? gccMbps : undefined)
+  function startupRate() {
+    if (!quality?.value.adaptive) return quality?.value.bitrate
+    const hint = gameStartRate(quality.value.link, remotePath)
+    return Math.min(hint ?? Infinity, quality.value.bitrate)
+  }
+  function renegotiate() {
+    if (android && resumeSession && renewTicket && !switching) changeTransport()
+  }
+  let offeredCodec
+  function changeTransport() {
+    resumeWhenVisible = undefined
+    clearTimeout(reconnectTimer)
+    clearTimeout(connectTimeout)
+    switching = true
+    reconnectAttempts = 1
+    if (!streaming.value) setStatus('reconnecting', 'Reconnecting…')
+    void resumeSession()
+  }
+  function retryCodec() {
+    const index = codecs.indexOf(offeredCodec)
+    if (switching || !resumeSession || !renewTicket || index < 0 || offeredCodec === 'h264')
+      return false
+    codecs = codecs.slice(index + 1)
+    closeTransport(true)
+    changeTransport()
+    return true
+  }
+  const instance = android ? globalThis.crypto?.randomUUID?.() : null
+  if (android)
+    watch(
+      () => getServerUrl(),
+      () => {
+        if (!resumeSession || !renewTicket || status.value === 'error') return
+        // Acquire the next ticket while the current peer is still rendering.
+        changeTransport()
+      },
+    )
   // Retries always use the existing session. Leave media mounted even if
   // automatic recovery times out so the user can retry or leave explicitly.
   function interrupted() {
+    resumeWhenVisible = undefined
+    switching = false
     closeTransport(true)
     setStatus('interrupted', 'Disconnected')
   }
@@ -131,8 +180,13 @@ export function useLightraysStreaming({
   }
   function transportLost() {
     if (!ws || status.value === 'error') return
+    if (switching) {
+      closeTransport(true)
+      setStatus('reconnecting', 'Reconnecting…')
+      return
+    }
     if (reconnectAttempts >= 2) return interrupted()
-    if (!streaming.value && !reconnectAttempts) {
+    if (!streaming.value && !reconnectAttempts && !(android && renewTicket && resumeSession)) {
       setStatus('error', 'Disconnected')
       return
     }
@@ -144,8 +198,14 @@ export function useLightraysStreaming({
     const deadline = Date.now() + 24000
     function whenOnline() {
       if (resume !== resumeSession) return
-      if (Date.now() > deadline) return interrupted()
-      if (document.hidden || navigator.onLine === false || (android && !document.hasFocus())) {
+      // PiP can be visible without focus. A fully hidden Android WebView
+      // can freeze timers, so resume from visibilitychange with a fresh ticket.
+      if (android && document.hidden) {
+        resumeWhenVisible = whenOnline
+        return
+      }
+      if (document.hidden || navigator.onLine === false) {
+        if (Date.now() > deadline) return interrupted()
         reconnectTimer = setTimeout(whenOnline, 500)
         return
       }
@@ -153,19 +213,39 @@ export function useLightraysStreaming({
     }
     reconnectTimer = setTimeout(whenOnline, ++reconnectAttempts * 3000)
   }
-  function connectWebSocket(sid, ticket, iceServersConfig, websocketUrl) {
+  function connectWebSocket(sid, ticket, iceServersConfig, websocketUrl, supported) {
+    resumeWhenVisible = undefined
+    if (supported) codecs = [...new Set([...supported, 'h264'])]
+    offeredCodec = codecs[0]
     if (iceServersConfig && iceServersConfig.length > 0) {
       iceServers = iceServersConfig
     }
-    const url = resolveWebSocketUrl(websocketUrl, sid)
+    remotePath = isLinkUrl(getServerUrl() || location.origin)
+    timing = timingAt = undefined
+    gccAt = gccMbps = displayFps = undefined
+    target = startupRate()
+    scaleIndex = 0
+    targetFps = quality?.value.fps
+    let url = resolveWebSocketUrl(websocketUrl, sid)
+    if (android && ticket && (instance || codecs.length)) {
+      const endpoint = new URL(url)
+      endpoint.searchParams.set('motion', 'true')
+      if (instance) endpoint.searchParams.set('instance', instance)
+      if (quality?.value.adaptive) endpoint.searchParams.set('gcc', 'true')
+      if (target > 0) endpoint.searchParams.set('start_kbps', String(Math.round(target * 1000)))
+      if (codecs.length) endpoint.searchParams.set('codecs', codecs.join(','))
+      url = endpoint.href
+    }
     const protocols = ticket ? ['lightrays', ticket] : ['lightrays']
     const socket = new WebSocket(url, protocols)
     ws = socket
     resumeSession = async function resume() {
+      const current = ++renewal
       let refreshed = ticket
       if (ticket && renewTicket) {
         try {
           const renewed = await renewTicket(sid)
+          if (current !== renewal || resume !== resumeSession) return
           refreshed = typeof renewed === 'string' ? renewed : renewed?.ws_ticket
           if (Array.isArray(renewed?.ice_servers)) {
             iceServersConfig = renewed.ice_servers
@@ -173,13 +253,14 @@ export function useLightraysStreaming({
           }
           if (!refreshed) throw new Error('Empty game ticket')
         } catch (error) {
+          if (current !== renewal || resume !== resumeSession) return
           if ([401, 403, 404].includes(error.response?.status)) {
             if (resume === resumeSession) interrupted()
             return
           }
           // Never replay a takeover ticket. A fresh join must preserve
           // connections established while this client was offline.
-          if (attached) {
+          if (attached || android) {
             if (resume !== resumeSession) return
             if (reconnectAttempts >= 2) return interrupted()
             reconnectAttempts++
@@ -191,10 +272,18 @@ export function useLightraysStreaming({
           refreshed = ticket
         }
       }
-      if (resume === resumeSession) connectWebSocket(sid, refreshed, iceServersConfig, websocketUrl)
+      if (resume !== resumeSession) return
+      switching = false
+      if (ws) {
+        closeTransport(true)
+        setStatus('reconnecting', 'Reconnecting…')
+      }
+      connectWebSocket(sid, refreshed, iceServersConfig, websocketUrl)
     }
     if (reconnectAttempts)
       connectTimeout = setTimeout(() => {
+        // This timeout also covers the WebSocket handshake. No information
+        // about decoder compatibility is available at this stage.
         if (socket === ws && !streaming.value) transportLost()
       }, 8000)
 
@@ -226,7 +315,11 @@ export function useLightraysStreaming({
 
   function resolveWebSocketUrl(websocketUrl, sid) {
     const fallbackPath = `/api/lightrays-ws/${sid}`
-    const value = websocketUrl || fallbackPath
+    let value = websocketUrl || fallbackPath
+    if (android && getServerUrl() && /^(https?|wss?):/.test(value)) {
+      const endpoint = new URL(value)
+      if (endpoint.pathname === fallbackPath) value = endpoint.pathname + endpoint.search
+    }
     if (value.startsWith('ws://') || value.startsWith('wss://')) {
       return value
     }
@@ -249,11 +342,45 @@ export function useLightraysStreaming({
   async function processMessage(event) {
     const msg = JSON.parse(event.data)
     if (msg.type === 'detached') {
+      if (parkingSocket === ws) {
+        closeTransport(true)
+        setStatus('reconnecting', 'Reconnecting…')
+        if (document.hidden) resumeWhenVisible = changeTransport
+        else changeTransport()
+        return
+      }
       await stopStream()
       onDetached?.()
+    } else if (msg.type === 'timing') {
+      const ms = (n) => (Number.isFinite(n) && n >= 0 ? n : null)
+      timing = { captureMs: ms(msg.capture_ms), encodeMs: ms(msg.encode_ms) }
+      timingAt = performance.now()
     } else if (msg.type === 'rumble') {
       rumble(msg)
+    } else if (
+      msg.type === 'bandwidth' &&
+      android &&
+      quality?.value.adaptive &&
+      msg.kbps >= 1000 &&
+      msg.kbps <= 160000
+    ) {
+      gccMbps = msg.kbps / 1000
+      gccAt = performance.now()
+      // Leave space for audio and retransmissions. Let the sampled loop raise
+      // bitrate, but react immediately to a substantial measured drop.
+      if (gccMbps < target * 0.9 && streaming.value) {
+        target = Math.max(1, Math.floor(gccMbps * 0.9))
+        tune()
+      }
     } else if (msg.type === 'offer') {
+      const codec = /^a=rtpmap:\d+ (AV1|H265|H264)\//im.exec(msg.sdp)?.[1]?.toLowerCase()
+      offeredCodec = codec === 'h265' ? 'hevc' : codec
+      // Tune before answering. A congested relay may otherwise never deliver
+      // the first frame that starts the adaptive stats loop.
+      if ((remotePath || quality?.value.link) && quality?.value.adaptive) {
+        target = startupRate()
+        tune()
+      }
       await handleOffer(msg.sdp)
     } else if (msg.type === 'ice') {
       const candidate = {
@@ -271,6 +398,11 @@ export function useLightraysStreaming({
       await stopStream(true)
     } else if (reconnectAttempts && msg.error === 'session already has an active stream') {
       transportLost()
+    } else if (
+      (msg.type === 'pipeline_error' || msg.error === 'WebRTC start failed') &&
+      retryCodec()
+    ) {
+      return
     } else if (msg.error) {
       if (reconnectAttempts) interrupted()
       else setStatus('error', msg.error)
@@ -350,6 +482,18 @@ export function useLightraysStreaming({
         dataChannel = event.open
           ? {
               readyState: 'open',
+              sendPad(messages, eventTime) {
+                // A single bridge call per controller event, without waiting
+                // for a timer or merging separate press and release events.
+                const fallback = (sent = 0) => {
+                  if (peer !== pc || socket.readyState !== WebSocket.OPEN) return
+                  for (const message of messages.slice(sent)) socket.send(message)
+                }
+                peer.sendPad(messages, eventTime).then(
+                  (result) => fallback(result?.sent),
+                  () => fallback(),
+                )
+              },
               send(message) {
                 peer.send(message).catch(() => {
                   if (peer === pc && socket.readyState === WebSocket.OPEN) socket.send(message)
@@ -359,18 +503,35 @@ export function useLightraysStreaming({
           : null
         syncAndroidPad()
       } else if (event.type === 'failed') {
-        retryInWebView = !nativeVideo
+        // GamePeer emits this for ICE failure, including before the first frame.
+        logger.debug('Lightrays ICE failed', offeredCodec)
         transportLost()
       }
     })
     if (!peer) return false
     pc = peer
+    // Native answer() has its own deadline. A slow socket must not consume
+    // the time allowed for SDP negotiation or receiving the first video frame.
+    clearTimeout(connectTimeout)
     let answer
+    let rejected = false
     try {
-      answer = await peer.answer(sdp, iceServers, gameVolume)
-      if (!answer.sdp || /^m=video 0 /m.test(answer.sdp)) throw new Error('Video rejected')
+      answer = await peer.answer(
+        sdp,
+        iceServers,
+        gameVolume,
+        quality?.value.sourceFps,
+        quality?.value.framePacing,
+      )
+      rejected = /^m=video 0 /m.test(answer.sdp)
+      if (!answer.sdp || rejected) throw new Error('Video rejected')
     } catch (error) {
-      if (peer !== pc) return true
+      if (peer !== pc || socket !== ws) return true
+      if (rejected && retryCodec()) return true
+      if (!rejected && reconnectAttempts) {
+        transportLost()
+        return true
+      }
       peer.close()
       pc = null
       logger.debug('Using WebView WebRTC', error)
@@ -381,12 +542,43 @@ export function useLightraysStreaming({
     socket.send(JSON.stringify({ type: 'answer', sdp: answer.sdp }))
     answered = true
     for (const ice of candidates) socket.send(ice)
-    frameTimeout = setTimeout(() => {
-      if (peer === pc && !nativeVideo) {
+    frameTimeout = setTimeout(
+      async () => {
+        if (peer !== pc || socket !== ws || nativeVideo) return
+        if (renewTicket) {
+          // A timeout without complete video frames points to transport trouble.
+          // Only demote a codec if media reached the decoder and it produced nothing.
+          let video
+          let timer
+          try {
+            const report = await Promise.race([
+              peer.getStats(),
+              new Promise((resolve) => {
+                timer = setTimeout(resolve, 1000)
+              }),
+            ])
+            video =
+              report &&
+              [...report.values()].find(
+                (row) => row.type === 'inbound-rtp' && (row.kind ?? row.mediaType) === 'video',
+              )
+          } catch (error) {
+            logger.debug('First frame stats unavailable', error)
+          } finally {
+            clearTimeout(timer)
+          }
+          if (peer !== pc || socket !== ws || nativeVideo) return
+          if (!(video?.framesReceived > 0 && video.framesDecoded === 0)) {
+            transportLost()
+            return
+          }
+          if (retryCodec()) return
+        }
         retryInWebView = true
-        setStatus('error', 'No video received')
-      }
-    }, 20000)
+        setStatus('error', 'noVideoReceived')
+      },
+      offeredCodec && offeredCodec !== 'h264' ? 8000 : 20000,
+    )
     for (const ice of pendingCandidates.splice(0)) await peer.addIceCandidate(ice)
     return true
   }
@@ -597,19 +789,22 @@ export function useLightraysStreaming({
     }
     if (transport !== gamepadTransport) previous = null
     gamepadTransport = transport
+    const messages = transport.sendPad ? [] : null
+    const send = messages ? (msg) => messages.push(JSON.stringify(msg)) : sendInput
     state.buttons.forEach((pressed, index) => {
-      if (previous?.buttons[index] !== pressed) sendInput({ type: 'gamepadbutton', index, pressed })
+      if (previous?.buttons[index] !== pressed) send({ type: 'gamepadbutton', index, pressed })
     })
     state.triggers.forEach((value, index) => {
-      if (previous?.triggers[index] !== value) sendInput({ type: 'gamepadtrigger', index, value })
+      if (previous?.triggers[index] !== value) send({ type: 'gamepadtrigger', index, value })
     })
     const sticks = state.sticks.map((value, index) => {
       const last = previous?.sticks[index]
       if (last === value || (value !== 0 && Math.abs(last - value) < GAMEPAD_AXIS_EPSILON))
         return last
-      sendInput({ type: 'gamepadaxis', stick: index < 2 ? 0 : 1, axis: index % 2, value })
+      send({ type: 'gamepadaxis', stick: index < 2 ? 0 : 1, axis: index % 2, value })
       return value
     })
+    if (messages?.length) transport.sendPad(messages, state.eventTime)
     previous = { ...state, sticks }
   }
 
@@ -918,8 +1113,27 @@ export function useLightraysStreaming({
     suspended = false
   }
   function visibilityChanged() {
-    if (document.hidden) suspendGamepad()
-    else if (document.hasFocus()) resumeGamepad()
+    if (document.hidden) {
+      suspendGamepad()
+      // Visible Android PiP keeps streaming. When the WebView really goes
+      // away, park only this peer before Android can freeze its socket.
+      if (
+        android &&
+        nativeVideo &&
+        streaming.value &&
+        renewTicket &&
+        !switching &&
+        !parkingSocket &&
+        !leavingSocket &&
+        keepGameActive(true)
+      )
+        parkingSocket = ws
+    } else {
+      if (document.hasFocus()) resumeGamepad()
+      const resume = resumeWhenVisible
+      resumeWhenVisible = undefined
+      resume?.()
+    }
   }
 
   function stopGamepadPolling() {
@@ -1089,8 +1303,9 @@ export function useLightraysStreaming({
 
   // Wait for the server's detached event before leaving. Older hosts
   // would otherwise destroy the game after the reconnect grace period.
-  function keepGameActive() {
+  function keepGameActive(background = false) {
     if (!ws || ws.readyState !== WebSocket.OPEN) return false
+    if (!background) leavingSocket = ws
     ws.send(JSON.stringify({ type: 'keep_active' }))
     return true
   }
@@ -1103,6 +1318,7 @@ export function useLightraysStreaming({
     statsInterval.stop()
     resetVideo(keepFrame)
     const socket = ws
+    parkingSocket = leavingSocket = undefined
     ws = null
     if (socket && socket.readyState <= WebSocket.OPEN) socket.close()
     pc?.close()
@@ -1116,7 +1332,9 @@ export function useLightraysStreaming({
   }
 
   async function stopStream(keepStatus = false) {
+    switching = false
     resumeSession = null
+    resumeWhenVisible = undefined
     clearTimeout(reconnectTimer)
     reconnectAttempts = 0
     closeTransport()
@@ -1124,7 +1342,11 @@ export function useLightraysStreaming({
   }
 
   // ── Stats ──
+  let remotePath = false
   let videoBytes = 0
+  let receivedBytes = 0,
+    lastPayload = 0,
+    minRtt = Infinity
   let decodedFrames = 0
   let measuredSeconds = 0
   let lastBytes = 0
@@ -1140,19 +1362,44 @@ export function useLightraysStreaming({
     cooldown = 0,
     healthy = 0,
     bad = 0,
-    target
+    target,
+    targetFps,
+    pressure = 0,
+    stable = 0
+  const scales = [100, 80, 67, 50]
+  let scaleIndex = 0
   function tune() {
     if (!quality || (!nativeQuality && ws?.readyState !== WebSocket.OPEN)) return
-    const { fps } = quality.value
+    const fps = targetFps ?? quality.value.fps
     target ??= quality.value.bitrate
     const bitrate = Math.round(target * 1000)
     if (nativeQuality) return nativeQuality({ bitrate, fps })
-    ws.send(JSON.stringify({ type: 'quality', bitrate, fps }))
+    if (nativeVideo && fps !== displayFps && pc?.setDisplayRate) {
+      displayFps = fps
+      pc.setDisplayRate(fps).catch(() => {})
+    }
+    ws.send(
+      JSON.stringify({
+        type: 'quality',
+        bitrate,
+        fps,
+        scale: quality.value.dynamicResolution ? scales[scaleIndex] : undefined,
+      }),
+    )
   }
-  function applyQuality() {
+  function applyQuality(starting = false, deviceChanged = false) {
     if (quality?.value.rumble === false || quality?.value.rumbleStrength === 0) stopRumble()
-    target = undefined
-    healthy = bad = cooldown = 0
+    target =
+      starting === true
+        ? startupRate()
+        : (remotePath || android) && quality?.value.adaptive
+          ? Math.min(target ?? startupRate(), quality.value.bitrate)
+          : undefined
+    // Clamp immediately, but require clean reports before raising the rate again.
+    const cap = quality?.value.fps
+    targetFps = deviceChanged && quality?.value.adaptive ? Math.min(targetFps ?? cap, cap) : cap
+    if (!quality?.value.adaptive || starting === true) scaleIndex = 0
+    healthy = bad = cooldown = pressure = stable = 0
     tune()
   }
   function sampleNativeStats(info) {
@@ -1163,11 +1410,22 @@ export function useLightraysStreaming({
         packetsReceived: info.packets_received,
         packetsLost: info.packets_lost,
         framesDecoded: info.frames,
+        fps: info.fps,
+        decode: info.decode_ms,
+        rtt: info.rtt_ms,
+        jitterMs: info.jitter_ms,
       },
       performance.now(),
     )
     lastFrames = info.frames ?? null
-    stats.value = { ...stats.value, loss, target }
+    stats.value = {
+      ...stats.value,
+      loss,
+      target,
+      targetFps,
+      reduced,
+      stalled: performance.now() - lastFrameTime > 1500,
+    }
   }
   let lastKeyframe = -Infinity
   function requestKeyframe(now) {
@@ -1175,10 +1433,14 @@ export function useLightraysStreaming({
     lastKeyframe = now
     ws.send(JSON.stringify({ type: 'keyframe' }))
   }
+  let reduced = false
   function sampleVideo(report, now) {
+    reduced = false
     const progressing =
       report.framesDecoded == null || lastFrames == null || report.framesDecoded > lastFrames
     if (document.hidden || progressing) lastFrameTime = now
+    const rtt = Number(report.rtt)
+    if (rtt > 0) minRtt = Math.min(minRtt, rtt)
     const received = report.packetsReceived
     const lost = report.packetsLost || 0
     if (
@@ -1189,7 +1451,7 @@ export function useLightraysStreaming({
     ) {
       lastPackets = received
       lastLost = lost
-      bad = healthy = cooldown = 0
+      bad = healthy = cooldown = pressure = stable = 0
       return 0
     }
     const missing = Math.max(0, lost - lastLost)
@@ -1198,15 +1460,67 @@ export function useLightraysStreaming({
     lastLost = lost
     const loss = total > 0 ? (100 * missing) / total : 0
     if (total < 30) {
-      bad = healthy = 0
-      return loss
+      bad = healthy = pressure = stable = 0
+      // A single late packet in a tiny sample is not a reliable loss rate.
+      return 0
     }
     if (quality?.value.adaptive) {
-      bad = loss >= 2 ? bad + 1 : 0
+      targetFps ??= quality.value.fps
+      const delayed = rtt > Math.max(80, minRtt + 45) || report.jitterMs > 30
+      const decoding = report.decode > 33 && report.fps > 0 && report.fps < targetFps * 0.85
+      const saturated =
+        report.availableMbps > 0 &&
+        report.availableMbps < target * 0.8 &&
+        report.mbps >= report.availableMbps * 0.75 &&
+        report.mbps <= report.availableMbps * 1.2 &&
+        (loss >= 0.5 || report.jitterMs > 15 || rtt > minRtt + 25)
+      const strained = delayed || decoding || saturated
+      // Delay from distance or a slow decoder cannot always be fixed by
+      // reducing bitrate. Bound those reductions unless loss confirms congestion.
+      const reduce =
+        loss >= 2 ||
+        saturated ||
+        (strained && target > (remotePath ? 5 : quality.value.bitrate * 0.35))
+      bad = reduce ? bad + 1 : 0
       // An encoder still sending packets while the decoder is frozen
       // is not evidence that the bitrate can increase.
-      healthy = loss < 0.5 && progressing ? healthy + 1 : 0
-      const ceiling = quality.value.bitrate
+      healthy = !strained && loss < 0.5 && progressing ? healthy + 1 : 0
+      // Rate control gets the first chance. Change pacing only after five
+      // consecutive stressed reports and recover one step per six clean reports.
+      const highRate = android && targetFps > 60
+      const struggling =
+        decoding || loss >= 8 || ((strained || loss >= 2) && (highRate || target <= 6))
+      pressure = struggling && !document.hidden ? pressure + 1 : 0
+      stable = progressing && !document.hidden && !strained && loss < 1 ? stable + 1 : 0
+      const previousFps = targetFps
+      const previousScale = scaleIndex
+      // At high refresh rates reduce the peer to 90/60 before sacrificing
+      // resolution. The shared game keeps its original size and frame rate.
+      if (
+        !highRate &&
+        quality.value.dynamicResolution &&
+        pressure >= 5 &&
+        scaleIndex < scales.length - 1
+      ) {
+        scaleIndex++
+        pressure = stable = 0
+      } else if (scaleIndex && targetFps === quality.value.fps && stable >= 12) {
+        scaleIndex--
+        pressure = stable = 0
+      } else if (pressure >= 5 || (stable >= 6 && targetFps < quality.value.fps)) {
+        const cap = quality.value.fps
+        const steps = [15, 20, 24, 30, 45, 60, 90, 120, 144, 165, 180, 240]
+        targetFps =
+          pressure >= 5
+            ? (steps.filter((step) => step < targetFps).pop() ?? targetFps)
+            : Math.min(cap, steps.find((step) => step > targetFps) ?? cap)
+        pressure = stable = 0
+      }
+      const bandwidth = estimate()
+      const ceiling = Math.min(
+        quality.value.bitrate,
+        bandwidth ? Math.max(1, Math.floor(bandwidth * 0.9)) : Infinity,
+      )
       const severe = loss >= 10
       // Allow two reports for the encoder and in-flight packets to catch up.
       const reducing = cooldown === 0 && (severe || bad >= 2)
@@ -1215,22 +1529,31 @@ export function useLightraysStreaming({
       if (reducing || healthy >= (recovering ? 6 : 12)) {
         if (reducing) cooldown = 2
         const next = reducing
-          ? Math.max(Math.min(3, ceiling), Math.round(target * (severe ? 0.6 : 0.75)))
+          ? Math.min(
+              target,
+              Math.max(Math.min(3, ceiling), Math.round(target * (severe ? 0.6 : 0.75))),
+            )
           : Math.min(
               ceiling,
               target +
                 Math.max(
                   1,
-                  recovering ? Math.ceil((ceiling - target) / 4) : Math.round(ceiling * 0.05),
+                  remotePath
+                    ? Math.floor(target * 0.2)
+                    : recovering
+                      ? Math.ceil((ceiling - target) / 4)
+                      : Math.round(ceiling * 0.05),
                 ),
             )
         bad = healthy = 0
         if (next !== target) {
+          reduced = next < target
           target = next
-          tune()
+          if (previousFps === targetFps && previousScale === scaleIndex) tune()
         }
-        if (reducing && !nativeQuality) requestKeyframe(now)
+        if (reducing && !nativeQuality && (!progressing || severe)) requestKeyframe(now)
       }
+      if (previousFps !== targetFps || previousScale !== scaleIndex) tune()
     }
     return loss
   }
@@ -1240,7 +1563,9 @@ export function useLightraysStreaming({
       const current = pc
       const s = await current.getStats()
       if (pc !== current) return
-      let rtt = 0
+      const { rtt, route, availableMbps, payload } = gameTransport(s)
+      receivedBytes += payload >= lastPayload ? payload - lastPayload : payload
+      lastPayload = payload
       let jitter = 0
       let packetsLost = 0
 
@@ -1272,7 +1597,19 @@ export function useLightraysStreaming({
               : 0
           lastDecodeTime = report.totalDecodeTime
 
-          const loss = sampleVideo(report, now)
+          const bufferMs = counterDelay(
+            report,
+            lastReport,
+            'jitterBufferDelay',
+            'jitterBufferEmittedCount',
+          )
+          const processMs = counterDelay(
+            report,
+            lastReport,
+            'totalProcessingDelay',
+            'framesDecoded',
+          )
+          lastReport = report
           const frames = report.framesDecoded
           const measured =
             lastFrames != null && frames >= lastFrames && dt > 0
@@ -1282,21 +1619,52 @@ export function useLightraysStreaming({
             decodedFrames += frames - lastFrames
             measuredSeconds += dt
           }
+          const loss = sampleVideo(
+            {
+              packetsReceived: report.packetsReceived,
+              packetsLost,
+              framesDecoded: frames,
+              fps: report.framesPerSecond ?? measured,
+              decode: decodeTime,
+              jitterMs: jitter * 1000,
+              rtt,
+              availableMbps,
+              mbps: bps / 1e6,
+            },
+            now,
+          )
           lastFrames = frames ?? null
           stats.value = {
             mbps: (bps / 1e6).toFixed(1),
             fps: report.framesPerSecond ?? measured,
             frames: report.framesDecoded || 0,
             rtt,
+            availableMbps,
             jitter: (jitter * 1000).toFixed(0),
             packetsLost,
             loss,
             target,
+            targetFps,
+            encoderScale: scales[scaleIndex],
+            reduced,
+            hardwareAccelerated: report.hardwareAccelerated,
+            bufferMs,
+            processMs,
+            inputProbe: s.inputProbe,
+            inputDispatchMs: s.inputDispatchMs,
+            ...(now - timingAt < 3000 ? timing : {}),
+            renderMs: s.renderMs,
+            frequency: s.frequency,
+            gccMbps: estimate(),
             averageFps: measuredSeconds ? Math.round(decodedFrames / measuredSeconds) : null,
             videoBytes,
+            receivedBytes,
+            route,
             powerSave: s.powerSave,
+            warm: s.warm,
             hot: s.hot,
             cellular: s.cellular,
+            network: s.network,
             battery: s.battery,
             phone: s.phone,
             charging: s.charging,
@@ -1307,14 +1675,10 @@ export function useLightraysStreaming({
             decodeTime,
           }
         }
-
-        if (report.type === 'candidate-pair' && report.state === 'succeeded') {
-          rtt = report.currentRoundTripTime ? (report.currentRoundTripTime * 1000).toFixed(0) : 0
-          stats.value.rtt = rtt
-        }
       })
       if (document.hidden) lastFrameTime = performance.now()
       const stall = performance.now() - lastFrameTime
+      stats.value.stalled = streaming.value && stall > 1500
       if (streaming.value && stall > 8000) transportLost()
       else if (stall > 1500) requestKeyframe(performance.now())
     } catch (e) {
@@ -1328,13 +1692,16 @@ export function useLightraysStreaming({
     if (reconnectAttempts) stats.value = { ...stats.value, mbps: '—', fps: 0, rtt: 0 }
     reconnectAttempts = 0
     statsInterval.stop()
+    lastPayload = 0
+    minRtt = Infinity
     lastBytes = 0
+    lastReport = undefined
     lastDecodeTime = undefined
     lastFrames = null
     lastKeyframe = -Infinity
     lastPackets = lastLost = undefined
     lastFrameTime = lastTime = performance.now()
-    applyQuality()
+    applyQuality(true)
     statsInterval.start()
   }
 
@@ -1365,8 +1732,10 @@ export function useLightraysStreaming({
     moveMouse,
     bindInput,
     unbindInput,
+    armInputProbe: () => pc?.armInputProbe?.()?.catch(() => {}),
     applyResolution,
     applyQuality,
+    renegotiate,
     sampleNativeStats,
     sendResize,
     toggleFullscreen,

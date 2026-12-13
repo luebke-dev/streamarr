@@ -2,7 +2,11 @@ import { it, expect } from 'vitest'
 import {
   defaults,
   gameLimits,
+  gameProfile,
+  gameSourceFps,
   gameHealth,
+  createGameWarning,
+  gameNotices,
   displaySize,
   h264Size,
   videoRate,
@@ -79,4 +83,110 @@ it('grades the current stream only after video arrives', () => {
   expect(gameHealth({ fps: 60, jitter: '18' })).toBe('qualityFair')
   expect(gameHealth({ fps: 60, loss: 2 })).toBe('qualityPoor')
   expect(gameHealth({ fps: 60, decodeTime: '34' })).toBe('qualityPoor')
+})
+
+it('filters spikes, holds through brief recovery and resets when disconnected', () => {
+  const sample = createGameWarning()
+  const good = { fps: 60 }
+  const poor = { fps: 60, loss: 2.45 }
+  expect(sample(poor)).toBeNull()
+  expect(sample(good)).toBeNull()
+  expect(sample(poor)).toBeNull()
+  expect(sample(poor)).toMatchObject({ key: 'streamLoss', value: '2.5' })
+  expect(sample(good)).toBeTruthy()
+  expect(sample(good)).toBeTruthy()
+  expect(sample(good)).toBeNull()
+  expect(sample({ frames: 2, loss: 10, jitter: 50 }).key).toBe('streamLoss')
+  expect(sample({ frames: 2, loss: 20, stalled: true }).key).toBe('streamStalled')
+  expect(sample(null)).toBeNull()
+  expect(sample(poor)).toBeNull()
+})
+
+it.each([
+  [{ rtt: '95' }, 'streamLatency'],
+  [{ jitter: 33 }, 'streamJitter'],
+  [{ decodeTime: '38.0' }, 'streamDecode'],
+  [{ hot: true }, 'tooHot'],
+])('identifies sustained stream problems %j', (values, key) => {
+  const sample = createGameWarning()
+  expect(sample(values)).toBeNull()
+  expect(sample({ ...values, fps: 30 })).toBeNull()
+  expect(sample({ ...values, fps: 30 }).key).toBe(key)
+})
+
+it('measures sustained FPS drops against the real baseline and respects the cap', () => {
+  const sample = createGameWarning()
+  for (let i = 0; i < 10; i++) expect(sample({ fps: 30 })).toBeNull()
+  expect(sample({ fps: 15 }, 15)).toBeNull()
+  expect(sample({ fps: 12 })).toBeNull()
+  expect(sample({ fps: 12 })).toMatchObject({ key: 'streamFps', value: 12 })
+})
+
+it('requires a bandwidth estimate and ignores static scenes', () => {
+  const sample = createGameWarning()
+  const quiet = { fps: 60, target: 20, mbps: '0.1' }
+  expect(sample(quiet)).toBeNull()
+  expect(sample(quiet)).toBeNull()
+  const healthy = {
+    ...quiet,
+    target: 60,
+    availableMbps: 41.3,
+    mbps: '21.2',
+    rtt: 3,
+    decodeTime: 35,
+  }
+  expect(sample(healthy)).toBeNull()
+  expect(sample(healthy)).toBeNull()
+  const stale = { ...healthy, availableMbps: 6.8, mbps: '29.9', loss: 0.6 }
+  expect(sample(stale)).toBeNull()
+  expect(sample(stale)).toBeNull()
+  const low = { ...quiet, mbps: '6.5', availableMbps: 7.5, loss: 1 }
+  expect(sample(low)).toBeNull()
+  expect(sample(low)).toMatchObject({ key: 'streamBandwidth', value: '7.5' })
+})
+
+it('reports real transport, battery and controller transitions only once', () => {
+  const start = { pad: true, network: 'wifi', phone: 12, charging: true, battery: null }
+  expect(gameNotices(start)).toEqual([])
+  const low = { ...start, battery: 0, charging: false, network: 'cellular' }
+  expect(gameNotices(low, start).map((n) => n.key)).toEqual([
+    'streamCellular',
+    'streamPadBattery',
+    'streamPhoneBattery',
+  ])
+  expect(gameNotices(low, low)).toEqual([])
+  expect(gameNotices({ ...start, pad: false }, low).map((n) => n.key)).toEqual([
+    'streamPadLost',
+    'streamWifi',
+  ])
+})
+
+it('separates Android rate and FPS limits without resizing on handoff', () => {
+  const prefs = { ...defaults, bitrate: 58, mobileLimit: 7 }
+  expect(gameProfile(prefs, 'cellular').bitrate).toBe(7)
+  expect(gameProfile(prefs, 'wifi').bitrate).toBe(58)
+  prefs.networkProfiles = {
+    cellular: { bitrate: 6, fps: 30, adaptive: false },
+    wifi: { bitrate: 42, fps: 90, adaptive: true },
+  }
+  expect(gameProfile(prefs, 'cellular')).toEqual(prefs.networkProfiles.cellular)
+  expect(gameProfile(prefs, 'wifi')).toEqual(prefs.networkProfiles.wifi)
+  expect(gameSourceFps(prefs)).toBe(90)
+  expect(gameSourceFps({ ...prefs, fps: 144 })).toBe(120)
+})
+
+it('bounds adaptive Android FPS by heat, power and battery without raising the selected cap', () => {
+  const base = { fps: 120, bitrate: 58, adaptive: true, dynamicResolution: true }
+  const fps = (device, settings = {}) => gameLimits({ ...base, ...settings }, device).fps
+  expect(fps({})).toBe(120)
+  expect(fps({ warm: true })).toBe(90)
+  expect(fps({ hot: true, warm: true, charging: true })).toBe(60)
+  expect(fps({ phone: 30 })).toBe(90)
+  expect(fps({ phone: 20 })).toBe(60)
+  expect(fps({ phone: 10, charging: true })).toBe(120)
+  expect(fps({ powerSave: true })).toBe(60)
+  expect(fps({ hot: true }, { energySaver: true })).toBe(30)
+  expect(fps({ phone: 10 }, { fps: 45 })).toBe(45)
+  expect(fps({ warm: true }, { adaptive: false })).toBe(120)
+  expect(fps({ warm: true }, { dynamicResolution: false })).toBe(120)
 })

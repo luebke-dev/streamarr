@@ -53,6 +53,7 @@
 
     <!-- SDL owns the game picture. Reuse the touch and PiP surface as its control panel. -->
     <GameStreamView
+      @summary="gameSummary"
       v-else-if="status === 'native-game-streaming' && nativeGameState?.running"
       :desktop-state="nativeGameState"
       :attached="Boolean(route.query.session)"
@@ -79,6 +80,7 @@
 
     <!-- Game Streaming via Lightrays (web path) -->
     <GameStreamView
+      @summary="gameSummary"
       v-else-if="status === 'game-streaming'"
       :session-id="gameSessionId"
       :game-size="gameSize"
@@ -188,7 +190,8 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useFavorite } from 'src/composables/useFavorite'
 import { useOfflineStore } from 'stores/offline'
 import { useRemoteControlStore } from 'stores/remoteControl'
-import { Dialog } from 'quasar'
+import { Dialog, Notify } from 'quasar'
+import { formatFileSize } from 'src/composables/useMediaFormatters'
 import PartyDialog from 'components/PartyDialog.vue'
 import { usePartyStore } from 'stores/party'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
@@ -247,6 +250,15 @@ const IdentifySongDialog = defineAsyncComponent(() => import('components/Identif
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
+function gameSummary({ duration, fps, bytes }) {
+  Notify.create({
+    icon: 'mdi-gamepad-variant-outline',
+    timeout: 7500,
+    message: t('playPage.summaryTitle'),
+    caption: t('playPage.summaryDetails', { duration, fps, data: formatFileSize(bytes) }),
+    position: 'bottom',
+  })
+}
 const authStore = useAuthStore()
 const wsStore = useWebSocket()
 const offlineStore = useOfflineStore()

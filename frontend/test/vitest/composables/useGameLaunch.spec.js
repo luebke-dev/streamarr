@@ -6,6 +6,7 @@ import { attachGameSession, launchGameSession } from 'src/services/lightraysServ
 vi.mock('src/services/lightraysService', () => ({
   attachGameSession: vi.fn(),
   launchGameSession: vi.fn(),
+  gamePreflight: vi.fn(),
 }))
 const native = vi.hoisted(() => ({ start: vi.fn(), enabled: false }))
 vi.mock('src/composables/useNativeGameStream', () => ({
@@ -149,5 +150,41 @@ it.each(['join', 'takeover'])('keeps desktop %s in the native window', async (mo
     expect(state.status.value).toBe('native-game-streaming')
   } finally {
     native.enabled = false
+  }
+})
+
+it('checks Link before allocating a game and starts below the saved bitrate', async () => {
+  const { setServerUrl } = await import('src/utils/authStorage')
+  const { gamePreflight } = await import('src/services/lightraysService')
+  setServerUrl('https://' + 'b'.repeat(32) + '.link.streamarr.luebke.dev')
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ bitrate: 58, adaptive: true }))
+  gamePreflight.mockResolvedValue([{ urls: 'turn:relay.example:3478' }])
+  vi.stubGlobal(
+    'RTCPeerConnection',
+    class {
+      createDataChannel() {}
+      async createOffer() {
+        return {}
+      }
+      async setLocalDescription() {
+        this.onicecandidate({ candidate: { type: 'relay' } })
+      }
+      close() {}
+    },
+  )
+  launchGameSession.mockResolvedValue({ session_id: 'game' })
+  try {
+    await game.launchGameStream()
+    expect(gamePreflight).toHaveBeenCalledWith('game')
+    expect(gamePreflight.mock.invocationCallOrder[0]).toBeLessThan(
+      launchGameSession.mock.invocationCallOrder[0],
+    )
+    expect(launchGameSession).toHaveBeenCalledWith(
+      'game',
+      expect.objectContaining({ bitrateKbps: 8000 }),
+    )
+  } finally {
+    localStorage.clear()
+    vi.unstubAllGlobals()
   }
 })
