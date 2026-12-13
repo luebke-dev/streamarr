@@ -323,7 +323,7 @@ impl GameSession {
                 }
                 Reaction::Ignore
             }
-            ServerMessage::Rumble { .. } => Reaction::Ignore,
+            ServerMessage::Timing { .. } | ServerMessage::Rumble { .. } => Reaction::Ignore,
             ServerMessage::PipelineError => {
                 if self.state.is_terminal() {
                     return Reaction::Ignore;

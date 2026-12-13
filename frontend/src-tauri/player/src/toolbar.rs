@@ -262,6 +262,8 @@ pub struct LiveStats {
     pub resolution: Option<(u32, u32)>,
     /// Mean decode time per frame, in milliseconds.
     pub decode_ms: f64,
+    pub capture_ms: Option<f64>,
+    pub encode_ms: Option<f64>,
     /// How long the stream has been running.
     pub elapsed: Duration,
 }
@@ -370,6 +372,8 @@ impl StatsTracker {
             connections: 0,
             resolution: self.resolution,
             decode_ms,
+            capture_ms: None,
+            encode_ms: None,
             elapsed: now.saturating_duration_since(self.started),
         }
     }
@@ -400,7 +404,7 @@ impl LiveStats {
             Some(ms) => format!("{ms:.0} ms"),
             None => "—".to_string(),
         };
-        vec![
+        let mut lines = vec![
             format!("{:.1} Mbit/s", self.mbps),
             format!("{:.0} fps", self.fps),
             resolution,
@@ -409,7 +413,14 @@ impl LiveStats {
             format!("{} verloren", self.packets_lost),
             format!("{:.1} ms Decode", self.decode_ms),
             format!("{:.0} s", self.elapsed.as_secs_f64()),
-        ]
+        ];
+        if let Some(ms) = self.capture_ms {
+            lines.push(format!("{ms:.1} ms Capture"))
+        }
+        if let Some(ms) = self.encode_ms {
+            lines.push(format!("{ms:.1} ms Encoder"))
+        }
+        lines
     }
 }
 
