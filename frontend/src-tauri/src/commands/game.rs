@@ -1051,6 +1051,7 @@ pub mod live {
         let network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
         let mut rates = LiveStats::default();
+        let mut timing_at = std::time::Instant::now();
         let mut last_frames = 0;
         let mut last_bytes = 0;
         let mut last_lost = 0;
@@ -1311,6 +1312,16 @@ pub mod live {
             while let Ok(message) = inbound_rx.try_recv() {
                 // Answered first, while the socket is in reach: `webrtcbin` makes the
                 // answer, and something has to carry it back.
+                if let ServerMessage::Timing {
+                    capture_ms,
+                    encode_ms,
+                } = &message
+                {
+                    rates.capture_ms = *capture_ms;
+                    rates.encode_ms = *encode_ms;
+                    timing_at = std::time::Instant::now();
+                    continue;
+                }
                 if let ServerMessage::Rumble {
                     player,
                     low,
@@ -1322,6 +1333,8 @@ pub mod live {
                     continue;
                 }
                 if let ServerMessage::Offer { sdp } = &message {
+                    rates.capture_ms = None;
+                    rates.encode_ms = None;
                     if offered {
                         drop(peer);
                         channel = None;
@@ -1395,6 +1408,10 @@ pub mod live {
                 };
                 rates.fps = (now - last_frames) as f64 / elapsed;
                 rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
+                if timing_at.elapsed().as_secs() >= 3 {
+                    rates.capture_ms = None;
+                    rates.encode_ms = None;
+                }
                 rates.packets_lost = lost;
                 rates.packets_received = received;
                 peer.poll_stats();
@@ -1741,7 +1758,7 @@ pub mod live {
                     exit_code: *exit_code,
                 };
             }
-            ServerMessage::Rumble { .. } => {}
+            ServerMessage::Timing { .. } | ServerMessage::Rumble { .. } => {}
             ServerMessage::PipelineError => {
                 *state = SessionState::Failed {
                     reason: "Die Pipeline des Servers ist fehlgeschlagen.".to_string(),

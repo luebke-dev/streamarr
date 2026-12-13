@@ -40,6 +40,10 @@ pub enum ServerMessage {
     Ice { candidate: String, mline_index: u32 },
     /// The per-session container exited. The stream is over.
     ContainerDied { exit_code: Option<i64> },
+    Timing {
+        capture_ms: Option<f64>,
+        encode_ms: Option<f64>,
+    },
     /// Controller vibration requested by the game.
     Rumble {
         player: usize,
@@ -87,6 +91,10 @@ impl ServerMessage {
             }),
             "container_died" => Some(Self::ContainerDied {
                 exit_code: value.get("exit_code").and_then(|v| v.as_i64()),
+            }),
+            "timing" => Some(Self::Timing {
+                capture_ms: value["capture_ms"].as_f64().filter(|n| *n >= 0.),
+                encode_ms: value["encode_ms"].as_f64().filter(|n| *n >= 0.),
             }),
             "rumble" => Some(Self::Rumble {
                 player: value.get("player")?.as_u64()?.try_into().ok()?,
