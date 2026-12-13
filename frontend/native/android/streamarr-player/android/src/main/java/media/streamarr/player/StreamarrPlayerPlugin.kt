@@ -167,8 +167,34 @@ class StreamarrPlayerPlugin : Plugin() {
         }
     }
 
+    private var stopNetworkWatch: (() -> Unit)? = null
+
+    private fun watchGameNetwork(activity: android.app.Activity) {
+        if (android.os.Build.VERSION.SDK_INT < 24 || stopNetworkWatch != null) return
+        val cm = activity.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: android.net.Network) {
+                activity.runOnUiThread {
+                    if (gameWindow != null && cm.activeNetwork == network)
+                        notifyListeners("game:network", JSObject())
+                }
+            }
+        }
+        runCatching { cm.registerDefaultNetworkCallback(callback) }.onSuccess {
+            stopNetworkWatch = { runCatching { cm.unregisterNetworkCallback(callback) } }
+        }
+    }
+
     private var gameWindow: PlaybackWindow? = null
     private var gamePeer: GamePeer? = null
+    private var outgoingPeer: GamePeer? = null
+
+    private fun closeGamePeers() {
+        outgoingPeer?.close()
+        outgoingPeer = null
+        gamePeer?.close()
+        gamePeer = null
+    }
     private val gameDisplay = GameDisplay()
     private var systemPip = PipContent.NONE
     private var webGameReady = false
@@ -221,8 +247,15 @@ class StreamarrPlayerPlugin : Plugin() {
         val target = activity ?: return call.reject("No activity")
         if (call.getString("action") == "network") {
             val cm = target.getSystemService(android.net.ConnectivityManager::class.java)
-            val caps = cm.getNetworkCapabilities(cm.activeNetwork)
-            val info = JSObject()
+            val active = cm.activeNetwork
+            val caps = cm.getNetworkCapabilities(active)
+            val info = JSObject().put("id", active?.networkHandle?.toString())
+            if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true)
+                info.put("network", "cellular")
+            else if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
+                info.put("network", "wifi")
+            else if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true)
+                info.put("network", "ethernet")
             if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
                 info.put("frequency", wifiFrequency(target, caps))
             if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true)
@@ -240,7 +273,9 @@ class StreamarrPlayerPlugin : Plugin() {
         target.runOnUiThread {
             if (call.getString("action") == "open") {
                 if (gameWindow == null) return@runOnUiThread call.reject("Game mode inactive")
-                gamePeer?.close()
+                outgoingPeer?.close()
+                outgoingPeer = gamePeer?.takeIf { it.id == call.getString("previousId") }
+                if (outgoingPeer == null) gamePeer?.close()
                 val next = GamePeer(id, bridge.webView, gameDisplay) { notifyListeners("game:rtc", it) }
                 gamePeer = next
                 try {
@@ -251,6 +286,11 @@ class StreamarrPlayerPlugin : Plugin() {
                     next.fail()
                 }
                 return@runOnUiThread
+            }
+            if (call.getString("action") == "close" && outgoingPeer?.id == id) {
+                outgoingPeer?.close()
+                outgoingPeer = null
+                return@runOnUiThread call.resolve()
             }
             val current = gamePeer?.takeIf { it.id == id }
                 ?: return@runOnUiThread call.reject("Peer closed")
@@ -299,15 +339,17 @@ class StreamarrPlayerPlugin : Plugin() {
             if (enabled) {
                 val current = gameWindow ?: PlaybackWindow(target, bridge).also { gameWindow = it }
                 current.enter()
+                watchGameNetwork(target)
                 if (pad == null) pad = GamePad(target) { notifyListeners("game:pad", it) }
             } else {
                 systemPipChanged(false)
                 webGameReady = false
-                gamePeer?.close()
-                gamePeer = null
+                closeGamePeers()
                 pad?.close()
                 pad = null
                 gameDisplay.release(bridge.webView)
+                stopNetworkWatch?.invoke()
+                stopNetworkWatch = null
                 gameWindow?.exit()
                 gameWindow = null
             }
@@ -570,6 +612,8 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        stopNetworkWatch?.invoke()
+        stopNetworkWatch = null
         // Released here and not only in `stop()`: an app that is killed from the recents
         // list never calls `stop()`, and a decoder that outlives its activity keeps the
         // audio hardware open.
@@ -577,8 +621,7 @@ class StreamarrPlayerPlugin : Plugin() {
         activity?.runOnUiThread {
             if (GameSessions.onUnauthorized === renewGameAccess) GameSessions.onUnauthorized = null
             observeVolume(false)
-            gamePeer?.close()
-            gamePeer = null
+            closeGamePeers()
             pad?.close()
             pad = null
             gameDisplay.release(bridge.webView)

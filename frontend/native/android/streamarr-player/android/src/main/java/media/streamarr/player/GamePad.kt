@@ -113,6 +113,8 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
             phoneLevel = phone.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY)
                 .takeIf { it in 0..100 }
         }
+        val charge = phone.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
+            .takeIf { it > 0 }
         val controller = batteryPercent()
         val caps = runCatching { network.getNetworkCapabilities(network.activeNetwork) }.getOrNull()
         val transport = when {
@@ -127,6 +129,7 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
             .put("hot", thermal >= android.os.PowerManager.THERMAL_STATUS_SEVERE)
             .put("downstreamKbps", caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 })
             .put("frequency", if (transport == "wifi") wifiFrequency(activity, caps) else null)
+            .put("chargeUah", charge)
             .put("network", transport).put("cellular", transport == "cellular").put("phone", phoneLevel).put("charging", phone.isCharging).put("battery",controller)
             .put("needsAccess", device != null && controller == null && bluetooth.needsAccess)
     }

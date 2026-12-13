@@ -26,13 +26,52 @@ internal class GameDisplay {
         private set
     private var layer: FrameLayout? = null
     var videoSize: android.util.Size? = null
+    val frames = GameFrames()
+
+    // Owned by the game window. Peers share threads, EGL and the audio module
+    // only when their decoder and playout settings match.
+    private val factories = mutableMapOf<String, PeerConnectionFactory>()
+    private val leases = mutableMapOf<String, Int>()
+    private var latest: String? = null
+
+    fun acquire(key: String, build: () -> PeerConnectionFactory): PeerConnectionFactory {
+        val factory = factories.getOrPut(key, build)
+        latest = key
+        leases[key] = (leases[key] ?: 0) + 1
+        prune()
+        return factory
+    }
+
+    fun relinquish(key: String) {
+        val users = leases.getValue(key)
+        if (users == 1) leases.remove(key) else leases[key] = users - 1
+        prune()
+    }
+
+    private fun prune() {
+        for (key in factories.keys.toList())
+            if (key != latest && key !in leases) factories.remove(key)?.dispose()
+    }
+
+    // Only the newest peer to deliver video may submit frames. An outgoing
+    // decoder may still be draining while its replacement is negotiating.
+    private var generation = 0L
+    private var showing = 0L
+    fun nextPeer() = ++generation
+
+    @Synchronized fun present(source: Long, draw: () -> Unit) {
+        if (source < showing) return
+        showing = source
+        draw()
+    }
 
     fun context(): EglBase.Context = (egl ?: EglBase.create().also { egl = it }).eglBaseContext
 
     fun attach(web: WebView, context: EglBase.Context) {
         if (renderer != null) return
+        frames.reset()
         val surface = SurfaceViewRenderer(web.context).also { renderer = it }
-        surface.init(context, null)
+        surface.init(context, null, EglBase.CONFIG_PLAIN, GameDrawer(frames))
         surface.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FIT)
         val frame = FrameLayout(web.context).also { layer = it }
         // EXACTLY on both axes overrides WebRTC's aspect-fit measurement.
@@ -49,6 +88,8 @@ internal class GameDisplay {
 
     fun release(web: WebView) {
         if (egl == null) return
+        latest = null
+        prune()
         renderer?.release()
         layer?.let { (it.parent as? ViewGroup)?.removeView(it) }
         if ((web.parent as? ViewGroup)?.findViewWithTag<android.view.View>(GAME_VIDEO_TAG) == null) {
@@ -70,7 +111,9 @@ internal class GamePeer(
     private val emit: (JSObject) -> Unit
 ) : PeerConnection.Observer {
     private val main = Handler(Looper.getMainLooper())
-    private var factory: PeerConnectionFactory? = null
+    private var factoryKey: String? = null
+    private val generation = display.nextPeer()
+    private var audible = false
     private var peer: PeerConnection? = null
     private var motion: DataChannel? = null
     private var sequence = 0L
@@ -81,7 +124,7 @@ internal class GamePeer(
 
     fun volume(call: PluginCall) {
         gain = call.data.optDouble("volume", 1.0).coerceIn(0.0, 1.0)
-        audio?.setVolume(gain)
+        if (audible) audio?.setVolume(gain)
     }
     private var pending: PluginCall? = null
     private var closed = false
@@ -125,16 +168,12 @@ internal class GamePeer(
                 .setPassword(server.optString("credential")).createIceServer()
         })
         config.sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
+        if (call.getBoolean("preferWifi") == true) {
+            config.networkPreference = PeerConnection.AdapterType.WIFI
+            config.iceCheckIntervalWeakConnectivityMs = 25
+        }
         initialize(web.context)
         val context = display.context()
-        // The default WebRTC track routes to call volume. Games and Media3
-        // use the same Android media volume with independent per-track gains.
-        val device = JavaAudioDeviceModule.builder(web.context.applicationContext)
-            .setAudioAttributes(AudioAttributes.Builder()
-                .setUsage(AudioAttributes.USAGE_MEDIA)
-                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
-                .build())
-            .createAudioDeviceModule()
         val fps = (call.getInt("fps") ?: 60).coerceIn(15, 240)
         // The Java receiver has no jitterBufferTarget. Bound WebRTC playout
         // per factory, before the decoder, without retaining its GL texture.
@@ -147,15 +186,27 @@ internal class GamePeer(
         // Leave headroom for scheduling jitter and bound the queue in low-delay modes.
         val timing = if (fps >= 90 && call.getString("pacing") != "smooth")
             "WebRTC-ZeroPlayoutDelay/min_pacing:4ms,max_decode_queue_size:2/" else ""
-        val rtc = try {
-            PeerConnectionFactory.builder()
-                .setFieldTrials("WebRTC-ForcePlayoutDelay/$playout/$timing")
-                .setAudioDeviceModule(device)
-                .setVideoDecoderFactory(gameDecoderFactory(context, fps))
-                .createPeerConnectionFactory().also { factory = it }
-        } finally {
-            device.release()
+        val key = "$fps/$playout/$timing"
+        val rtc = display.acquire(key) {
+            // The default WebRTC track routes to call volume. Games and Media3
+            // use the same Android media volume with independent per-track gains.
+            val device = JavaAudioDeviceModule.builder(web.context.applicationContext)
+                .setAudioAttributes(AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .build())
+                .createAudioDeviceModule()
+            try {
+                PeerConnectionFactory.builder()
+                    .setFieldTrials("WebRTC-ForcePlayoutDelay/$playout/$timing")
+                    .setAudioDeviceModule(device)
+                    .setVideoDecoderFactory(gameDecoderFactory(context, fps))
+                    .createPeerConnectionFactory()
+            } finally {
+                device.release()
+            }
         }
+        factoryKey = key
         display.attach(web, context)
         displayRate(fps)
         val connection = checkNotNull(rtc.createPeerConnection(config, this)).also { peer = it }
@@ -252,6 +303,9 @@ internal class GamePeer(
                 batteries.put("inputProbe", it.result())
                 it.dispatchMs?.let { ms -> batteries.put("inputDispatchMs", ms) }
             }
+            val sample = display.frames.sample()
+            batteries.put("rendered", sample.rendered).put("renderSkipped", sample.skipped)
+            sample.p95?.let { batteries.put("frameP95", it) }
             if (renderMs >= 0) batteries.put("renderMs", renderMs)
             call.resolve(batteries.put("rows", rows))
         } ?: call.reject("Peer closed")
@@ -263,29 +317,40 @@ internal class GamePeer(
                 val surface = display.renderer ?: return@post
                 var width = 0
                 var height = 0
-                // Renderer callbacks only fire once per surface. Signal the first
-                // frame of each replacement track even if the size is unchanged.
+                var first = true
                 track.addSink { frame ->
-                    // Scale zero asks EGL for completion only, without a bitmap readback.
-                    if (sampled++ % 30 == 0) {
-                        val submitted = System.nanoTime()
-                        surface.addFrameListener({
-                            renderMs = (System.nanoTime() - submitted) / 1e6
-                        }, 0f)
-                    }
-                    probe?.sample(surface)
-                    surface.onFrame(frame)
-                    if (frame.rotatedWidth != width || frame.rotatedHeight != height) {
-                        val first = width == 0
-                        width = frame.rotatedWidth
-                        height = frame.rotatedHeight
-                        val size = JSObject().put("width", width).put("height", height)
-                        post {
-                            display.videoSize = android.util.Size(size.getInt("width"), size.getInt("height"))
-                            event("size", size)
-                            if (first) {
-                                displayRate(requestedFps)
-                                event("frame")
+                    display.present(generation) {
+                        // A zero-size listener runs after EGL draws, without
+                        // reading pixels back. Signal ready only at that boundary.
+                        val opening = first
+                        first = false
+                        if (opening || sampled++ % 30 == 0) {
+                            val submitted = System.nanoTime()
+                            surface.addFrameListener({
+                                renderMs = (System.nanoTime() - submitted) / 1e6
+                                if (opening) {
+                                    val gap = display.frames.lastIntervalMs()
+                                    post {
+                                        audible = true
+                                        audio?.setVolume(gain)
+                                        displayRate(requestedFps)
+                                        val data = JSObject()
+                                        gap?.let { data.put("gapMs", it) }
+                                        event("frame", data)
+                                    }
+                                }
+                            }, 0f)
+                        }
+                        probe?.sample(surface)
+                        display.frames.submit()
+                        surface.onFrame(frame)
+                        if (frame.rotatedWidth != width || frame.rotatedHeight != height) {
+                            width = frame.rotatedWidth
+                            height = frame.rotatedHeight
+                            val size = JSObject().put("width", width).put("height", height)
+                            post {
+                                display.videoSize = android.util.Size(size.getInt("width"), size.getInt("height"))
+                                event("size", size)
                             }
                         }
                     }
@@ -293,7 +358,7 @@ internal class GamePeer(
             }
             is AudioTrack -> post {
                 audio = track
-                track.setVolume(gain)
+                track.setVolume(if (audible) gain else 0.0)
             }
         }
     }
@@ -348,7 +413,7 @@ internal class GamePeer(
         input?.dispose()
         audio = null
         peer?.dispose()
-        factory?.dispose()
+        factoryKey?.let(display::relinquish)
     }
 
     companion object {
