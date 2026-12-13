@@ -237,6 +237,11 @@ fn unix_now() -> u64 {
 /// exists only so old clients get a controlled 401 instead of a parse error.
 #[derive(Deserialize)]
 pub struct WsAuthQuery {
+    pub instance: Option<String>,
+    pub codecs: Option<String>,
+    pub gcc: Option<bool>,
+    pub motion: Option<bool>,
+    pub start_kbps: Option<u32>,
     pub fit_width: Option<u32>,
     pub fit_height: Option<u32>,
     #[allow(dead_code)]

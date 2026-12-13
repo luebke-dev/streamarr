@@ -77,7 +77,66 @@ pub fn close_relays(webrtcbin: &gst::Element) -> bool {
 /// Configure STUN and TURN servers on the webrtcbin element. TURN URLs
 /// contain credentials in the userinfo portion, so the log line uses
 /// [`redact_turn_url`] to avoid leaking them.
+// Docker bridge only. Publish this same UDP range 1:1 on the LAN address.
+// Keep all ICE candidates, including STUN and TURN, for other networks.
+const LAN_MIN: u32 = 48100;
+const LAN_MAX: u32 = 48115;
+
+fn lan_address() -> Option<std::net::Ipv4Addr> {
+    std::env::var("LIGHTRAYS_LAN_IP")
+        .ok()?
+        .parse::<std::net::Ipv4Addr>()
+        .ok()
+        .filter(|ip| ip.is_private())
+}
+
+fn lan_candidate(candidate: &str, lan: std::net::Ipv4Addr) -> Option<String> {
+    let mut parts: Vec<_> = candidate.split_ascii_whitespace().collect();
+    if parts.len() < 8
+        || !parts[2].eq_ignore_ascii_case("udp")
+        || parts[6..8] != ["typ", "host"]
+        || !(LAN_MIN..=LAN_MAX).contains(&parts[5].parse::<u32>().ok()?)
+    {
+        return None;
+    }
+    let ip = parts[4].parse::<std::net::Ipv4Addr>().ok()?;
+    if ip == lan || !ip.is_private() {
+        return None;
+    }
+    let host = lan.to_string();
+    parts[4] = &host;
+    Some(parts.join(" "))
+}
+
+#[test]
+fn maps_only_published_udp_host_candidates() {
+    let ip = "192.168.1.5".parse().unwrap();
+    let host = "candidate:1 1 UDP 1234 172.20.0.2 48103 typ host generation 0";
+    assert_eq!(
+        lan_candidate(host, ip),
+        Some(host.replace("172.20.0.2", "192.168.1.5"))
+    );
+    for s in [
+        host.replace("host", "relay"),
+        host.replace("UDP", "tcp"),
+        host.replace("48103", "48116"),
+        host.replace("172.20.0.2", "::1"),
+    ] {
+        assert!(lan_candidate(&s, ip).is_none());
+    }
+}
+
 pub fn configure_ice(webrtcbin: &gst::Element, stun_server: &str, turn_server: &str) {
+    if lan_address().is_some() {
+        if let Some(ice) = webrtcbin.property::<Option<glib::Object>>("ice-agent") {
+            if ice.find_property("min-rtp-port").is_some()
+                && ice.find_property("max-rtp-port").is_some()
+            {
+                ice.set_property("max-rtp-port", LAN_MAX);
+                ice.set_property("min-rtp-port", LAN_MIN);
+            }
+        }
+    }
     if !stun_server.is_empty() {
         webrtcbin.set_property_from_str("stun-server", stun_server);
         log::info!("STUN server: {}", stun_server);
@@ -192,6 +251,12 @@ pub fn setup_signals(
 
             let inner = inner_clone.lock();
             if let Some(tx) = &inner.signaling_tx {
+                if let Some(mapped) = lan_address().and_then(|lan| lan_candidate(&candidate, lan)) {
+                    let _ = tx.send(SignalingMessage::IceCandidate {
+                        mline_index,
+                        candidate: mapped,
+                    });
+                }
                 let _ = tx.send(SignalingMessage::IceCandidate {
                     mline_index,
                     candidate,
@@ -318,35 +383,48 @@ pub fn spawn_bus_watch(
 pub fn setup_data_channel(
     webrtcbin: &gst::Element,
     receive: impl Fn(&str) + Send + Sync + 'static,
+    motion: bool,
 ) {
-    let options = gst::Structure::builder("application/x-datachannel")
-        .field("ordered", true)
+    let receive = Arc::new(receive);
+    for label in ["input", "motion"] {
+        if label == "motion" && !motion {
+            continue;
+        }
+        let receive = receive.clone();
+        let options =
+            gst::Structure::builder("application/x-datachannel").field("ordered", label == "input");
+        let options = if label == "motion" {
+            options.field("max-retransmits", 0i32)
+        } else {
+            options
+        }
         .build();
 
-    let channel_result: Result<glib::Object, _> =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            webrtcbin.emit_by_name::<glib::Object>("create-data-channel", &[&"input", &options])
-        }));
+        let channel_result: Result<glib::Object, _> =
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                webrtcbin.emit_by_name::<glib::Object>("create-data-channel", &[&label, &options])
+            }));
 
-    match channel_result {
-        Ok(channel) => {
-            channel.connect("on-open", false, |_| {
-                log::info!("WebRTC data channel 'input' opened");
-                None
-            });
+        match channel_result {
+            Ok(channel) => {
+                channel.connect("on-open", false, move |_| {
+                    log::info!("WebRTC data channel '{label}' opened");
+                    None
+                });
 
-            channel.connect("on-message-string", false, move |values| {
-                if let Ok(message) = values[1].get::<String>() {
-                    // The WebSocket fallback uses the same peer input routing.
-                    receive(&message);
-                }
-                None
-            });
+                channel.connect("on-message-string", false, move |values| {
+                    if let Ok(message) = values[1].get::<String>() {
+                        // The WebSocket fallback uses the same peer input routing.
+                        receive(&message);
+                    }
+                    None
+                });
 
-            log::info!("WebRTC data channel 'input' created");
-        }
-        Err(_) => {
-            log::warn!("Data channel creation failed — input will use WebSocket fallback");
+                log::info!("WebRTC data channel '{label}' created");
+            }
+            Err(_) => {
+                log::warn!("Data channel {label} unavailable");
+            }
         }
     }
 }
@@ -382,4 +460,41 @@ mod tests {
         // not crash and should leave it untouched.
         assert_eq!(redact_turn_url("host:3478"), "host:3478");
     }
+}
+
+// BUNDLE uses one sender. Feed estimates back to the existing per-peer
+// quality controller so the user cap and manual mode remain authoritative.
+pub fn enable_gcc(
+    bin: &gst::Element,
+    kbps: u32,
+    tx: tokio::sync::mpsc::UnboundedSender<SignalingMessage>,
+) {
+    bin.connect("request-aux-sender", false, move |_| {
+        let Ok(gcc) = gst::ElementFactory::make("rtpgccbwe")
+            .property("max-bitrate", 160_000_000u32)
+            // Static menus can look like a slow path. Keep a conservative
+            // pacing window for the next burst. Actual encoder rate can
+            // still fall below it on loss, jitter or delayed packets.
+            .property("min-bitrate", kbps.clamp(1000, 15000) * 1000)
+            .property("estimated-bitrate", kbps.clamp(1000, 150000) * 1000)
+            .build()
+        else {
+            return Some(None::<gst::Element>.to_value());
+        };
+        let last = std::sync::Mutex::new(None::<std::time::Instant>);
+        let sender = tx.clone();
+        gcc.connect_notify(Some("estimated-bitrate"), move |obj, _| {
+            let Ok(mut last) = last.try_lock() else {
+                return;
+            };
+            if last.is_some_and(|t| t.elapsed().as_millis() < 250) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+            let _ = sender.send(SignalingMessage::Bandwidth(
+                obj.property::<u32>("estimated-bitrate") / 1000,
+            ));
+        });
+        Some(gcc.to_value())
+    });
 }

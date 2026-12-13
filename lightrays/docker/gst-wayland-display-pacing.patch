@@ -1,0 +1,60 @@
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -419,21 +419,16 @@
+                     state.input_context.path_add_device(&path);
+                 }
+                 Event::Msg(Command::Buffer(buffer_sender, tracer)) => {
+-                    let wait = if let Some(last_render) = state.last_render {
+-                        let base_info = state.video_info.as_ref().unwrap().clone();
+-                        let framerate = base_info.fps();
+-                        let duration = Duration::from_secs_f64(
+-                            framerate.denom() as f64 / framerate.numer() as f64,
+-                        );
+-                        let time_passed = Instant::now().duration_since(last_render);
+-                        if time_passed < duration {
+-                            Some(duration - time_passed)
+-                        } else {
+-                            None
+-                        }
+-                    } else {
+-                        None
+-                    };
++                    // Keep the cadence on the original timeline. Timer setup and
++                    // wakeup jitter must not accumulate on every frame.
++                    let now = Instant::now();
++                    let deadline = state.last_render.map(|last| {
++                        let fps = state.video_info.as_ref().unwrap().fps();
++                        let period = Duration::from_secs_f64(fps.denom() as f64 / fps.numer() as f64);
++                        let next = last + period;
++                        // Rebase after stalls instead of emitting a catch-up burst.
++                        if now.saturating_duration_since(next) > period / 2 { now } else { next }
++                    }).unwrap_or(now);
+
+                     let render = move |state: &mut State, now: Instant| {
+                         let _span = match tracer {
+@@ -523,10 +518,9 @@
+                         }
+                     };
+
+-                    match wait {
+-                        Some(duration) => {
++                    if deadline > now {
+                             if let Err(err) = state.handle.insert_source(
+-                                Timer::from_duration(duration),
++                                Timer::from_deadline(deadline),
+                                 move |now, _, data| {
+                                     render(data, now);
+                                     TimeoutAction::Drop
+@@ -535,9 +529,9 @@
+                                 tracing::error!(?err, "Event loop error.");
+                                 state.should_quit = true;
+                             };
+-                        }
+-                        None => render(state, Instant::now()),
+-                    };
++                    } else {
++                        render(state, deadline);
++                    }
+                 }
+                 #[cfg(feature = "cuda")]
+                 Event::Msg(Command::UpdateCUDABufferPool(pool)) => {

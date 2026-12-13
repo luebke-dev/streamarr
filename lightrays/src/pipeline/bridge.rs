@@ -1,14 +1,36 @@
 //! One compositor sink, independently paced encoders. A slow or disconnected
 //! receiver must never stall the compositor or steal frames from another peer.
+use gst::prelude::*;
 use gstreamer as gst;
 use gstreamer_app as app;
 use parking_lot::Mutex;
 use std::sync::Arc;
 
 #[derive(Clone, Default)]
-pub struct Frames(Arc<Mutex<Vec<app::AppSrc>>>);
+pub struct Frames(
+    Arc<Mutex<Vec<app::AppSrc>>>,
+    Arc<Mutex<Option<gst::Context>>>,
+);
 
 impl Frames {
+    // appsink/appsrc separates the pipelines, so normal context queries
+    // cannot reach the compositor. NVENC needs the very same CUDA context.
+    pub fn bind_cuda_context(&self, source: &gst::Element) {
+        let mut query = gst::query::Context::new("gst.cuda.context");
+        let ctx = source
+            .static_pad("src")
+            .filter(|pad| pad.query(&mut query))
+            .and_then(|_| query.context_owned());
+        *self.1.lock() = ctx;
+    }
+
+    pub fn apply_cuda_context(&self, pipeline: &gst::Pipeline) {
+        if let Some(ctx) = self.1.lock().clone() {
+            pipeline.set_context(&ctx);
+            log::info!("Shared compositor CUDA context with encoder");
+        }
+    }
+
     pub fn install(&self, sink: &app::AppSink) {
         let frames = self.clone();
         sink.set_callbacks(

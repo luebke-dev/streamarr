@@ -57,6 +57,7 @@ pub struct Peers {
     pub shared: bool,
     closed: bool,
     clients: HashMap<u64, tokio::sync::watch::Sender<bool>>,
+    instances: HashMap<uuid::Uuid, u64>,
 }
 
 impl Peers {
@@ -64,14 +65,36 @@ impl Peers {
         self.clients.len()
     }
 
+    #[cfg(test)]
     pub fn enter(&mut self, shared: bool) -> Option<(u64, tokio::sync::watch::Receiver<bool>)> {
-        if self.closed || self.len() >= 2 || (!shared && self.len() > 0) {
+        self.enter_instance(shared, None)
+    }
+
+    // The WebSocket ticket has already authenticated the owner. An instance
+    // identifies one player mount, never a user or an authorization grant.
+    pub fn enter_instance(
+        &mut self,
+        shared: bool,
+        instance: Option<uuid::Uuid>,
+    ) -> Option<(u64, tokio::sync::watch::Receiver<bool>)> {
+        if self.closed {
+            return None;
+        }
+        let replacing = instance.and_then(|key| self.instances.remove(&key));
+        if let Some(old) = replacing {
+            if let Some(tx) = self.clients.remove(&old) {
+                let _ = tx.send(true);
+            }
+        } else if self.len() >= 2 || (!shared && self.len() > 0) {
             return None;
         }
         self.shared |= shared;
         self.generation += 1;
         let (tx, rx) = tokio::sync::watch::channel(false);
         self.clients.insert(self.generation, tx);
+        if let Some(key) = instance {
+            self.instances.insert(key, self.generation);
+        }
         Some((self.generation, rx))
     }
 
@@ -86,7 +109,8 @@ impl Peers {
     }
 
     pub fn leave(&mut self, id: u64) -> Option<u64> {
-        self.clients.remove(&id);
+        self.clients.remove(&id)?;
+        self.instances.retain(|_, current| *current != id);
         (self.len() == 0 && !self.closed).then_some(self.generation)
     }
 
@@ -160,6 +184,20 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn network_switch_replaces_only_the_same_player() {
+        let mut peers = Peers::default();
+        let key = Some(uuid::Uuid::new_v4());
+        let (old, disconnected) = peers.enter_instance(false, key).unwrap();
+        let (_, other) = peers.enter(true).unwrap();
+        assert!(peers.enter_instance(true, Some(uuid::Uuid::new_v4())).is_none());
+        let (_, current) = peers.enter_instance(false, key).unwrap();
+        assert!(*disconnected.borrow());
+        assert!(!*other.borrow() && !*current.borrow());
+        assert_eq!(peers.leave(old), None);
+        assert_eq!(peers.len(), 2);
+    }
+
     #[test]
     fn takeover_is_deferred_and_old_grace_cannot_stop_a_new_client() {
         let mut peers = Peers::default();

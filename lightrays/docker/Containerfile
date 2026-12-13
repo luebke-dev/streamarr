@@ -8,7 +8,7 @@
 ###############################################################################
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Stage 1: Build gst-wayland-display from source (Rust + cargo-c)
+# Stage 1: Build gst-wayland-display from source (Rust)
 # ─────────────────────────────────────────────────────────────────────────────
 FROM docker.io/library/ubuntu:24.04 AS gst-wl-builder
 
@@ -30,7 +30,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain 1.89.0 \
-    && cargo install cargo-c --version 0.10.18 --locked
+    && cargo --version
 
 # Pin upstream so the local patches keep applying cleanly. Bump the SHA
 # when you pull in new upstream fixes and re-verify the patches.
@@ -42,15 +42,9 @@ WORKDIR /build/gst-wayland-display
 
 # Local patches on top of upstream. Resize patch: let VideoInfo updates hit
 # the wayland Output after it's been created so games see the new resolution.
-COPY docker/gst-wayland-display-resize.patch /tmp/gst-wayland-display-resize.patch
-RUN git apply /tmp/gst-wayland-display-resize.patch
-
-RUN cargo cinstall --prefix=/usr/local --release 2>&1
-
-RUN mkdir -p /output && \
-    cp -v /usr/local/lib/gstreamer-1.0/libgstwaylanddisplaysrc.so /output/ 2>/dev/null || \
-    find /usr/local -name "*.so" -path "*/gstreamer*" -exec cp -v {} /output/ \; || \
-    find /usr/local -name "libgstwaylanddisplay*" -exec cp -v {} /output/ \;
+COPY docker/gst-wayland-display-*.patch docker/build-wayland.sh docker/nv12.rs docker/nv12.cu /tmp/
+ARG GST_WAYLAND_CUDA=auto
+RUN sh /tmp/build-wayland.sh
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 1b: Build lightrays binary
@@ -72,6 +66,15 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain 1.89.0
+
+# Build the RTP congestion controller against the same GStreamer ABI as
+# webrtcbin. The upstream crate ships a lockfile and supports GStreamer 1.20+.
+WORKDIR /build/rsrtp
+RUN curl -fsSL https://static.crates.io/crates/gst-plugin-rtp/gst-plugin-rtp-0.14.4.crate -o /tmp/rsrtp.crate \
+    && echo "f9ebe0f18d57c0e0e9f2c6173ca0cc5eb70a6e4cefa5ed46d05a75e085b65917  /tmp/rsrtp.crate" | sha256sum -c - \
+    && tar -xzf /tmp/rsrtp.crate --strip-components=1 \
+    && cargo build --locked --release --lib \
+    && strip target/release/libgstrsrtp.so
 
 # Copy Rust source
 COPY ./ /build/lightrays-stream/
@@ -95,6 +98,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gstreamer1.0-plugins-good \
         gstreamer1.0-plugins-bad \
         gstreamer1.0-plugins-ugly \
+        gstreamer1.0-gl \
         gstreamer1.0-libav \
         gstreamer1.0-x \
         gstreamer1.0-pulseaudio \
@@ -114,7 +118,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 # ── gst-wayland-display GStreamer plugin ─────────────────────────────────────
 COPY --from=gst-wl-builder /output/*.so /usr/local/lib/gstreamer-1.0/
+COPY --from=builder /build/rsrtp/target/release/libgstrsrtp.so /usr/local/lib/gstreamer-1.0/
+COPY --from=builder /build/rsrtp/LICENSE-MPL-2.0 /usr/share/doc/gst-plugin-rtp/
 ENV GST_PLUGIN_PATH="/usr/local/lib/gstreamer-1.0"
+# Do not cache a GPU-less registry in the runtime image.
+RUN export GST_REGISTRY=/tmp/lightrays-build-registry.bin \
+    && gst-inspect-1.0 rtpgccbwe >/dev/null \
+    && gst-inspect-1.0 rtphdrexttwcc >/dev/null \
+    && rm -f "$GST_REGISTRY"
 RUN ldconfig
 
 WORKDIR /app

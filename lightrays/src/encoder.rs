@@ -68,6 +68,30 @@ impl VideoPreference {
         }
     }
 
+    pub fn from_client(codecs: &str, available: impl Fn(&str) -> bool) -> Self {
+        for codec in codecs.split(',') {
+            match codec {
+                "av1"
+                    if ["nvav1enc", "av1parse", "rtpav1pay"]
+                        .into_iter()
+                        .all(&available) =>
+                {
+                    return Self::Av1;
+                }
+                "hevc"
+                    if ["nvh265enc", "h265parse", "rtph265pay"]
+                        .into_iter()
+                        .all(&available) =>
+                {
+                    return Self::Hevc;
+                }
+                "h264" => break,
+                _ => {}
+            }
+        }
+        Self::H264
+    }
+
     pub fn select(self, width: u32) -> (String, bool) {
         if self == Self::Av1
             && ["nvav1enc", "av1parse", "rtpav1pay"]
@@ -88,14 +112,54 @@ impl VideoPreference {
     }
 }
 
+#[test]
+fn respects_client_codecs_and_missing_plugins() {
+    use VideoPreference::*;
+    assert_eq!(
+        VideoPreference::from_client("av1,h264", |p| p != "av1parse"),
+        H264
+    );
+    assert_eq!(
+        VideoPreference::from_client("av1,hevc", |p| p != "rtpav1pay"),
+        Hevc
+    );
+    assert_eq!(VideoPreference::from_client("av1,hevc", |_| true), Av1);
+    assert_eq!(
+        VideoPreference::from_client("bogus,h264,av1", |_| true),
+        H264
+    );
+}
+
 pub fn nv_pipeline(codec: &str, bitrate: u32, fps: u32, full_chroma: bool) -> String {
+    nv_video(codec, bitrate, fps, full_chroma, None, false)
+}
+
+pub fn vbv(kbps: u32, fps: u32) -> u32 {
+    kbps.saturating_mul(2).div_ceil(fps.max(1)).max(1)
+}
+
+pub fn nv_video(
+    codec: &str,
+    bitrate: u32,
+    fps: u32,
+    full_chroma: bool,
+    cuda_size: Option<(u32, u32)>,
+    busy: bool,
+) -> String {
     let (format, caps) = match (codec, full_chroma) {
+        ("nvh264enc", _) => ("NV12", "video/x-h264,profile=constrained-baseline"),
         ("nvav1enc", _) => ("NV12", "video/x-av1,stream-format=obu-stream,alignment=tu"),
         ("nvh265enc", true) => ("Y444", "video/x-h265,profile=main-444"),
         ("nvh265enc", false) => ("NV12", "video/x-h265,profile=main"),
         _ => unreachable!(),
     };
-    format!("videoconvert n-threads=4 ! video/x-raw,format={format} ! {codec} bitrate={bitrate} gop-size={fps} name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! {caps} ! ")
+    let input = match cuda_size {
+        Some((w,h)) => format!("cudaupload ! cudaconvertscale ! capsfilter name=streamarr_size caps=\"video/x-raw(memory:CUDAMemory),format={format},width={w},height={h},pixel-aspect-ratio=1/1\""),
+        None => format!("videoconvert n-threads=4 ! video/x-raw,format={format}"),
+    };
+    let preset = if busy { "p2" } else { "p4" };
+    let buffer = vbv(bitrate, fps);
+    format!("{input} ! {codec} bitrate={bitrate} gop-size={fps} vbv-buffer-size={buffer} name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset={preset} tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! {caps} ! ")
 }
 
 /// Pick the best encoder for the given width.
@@ -146,12 +210,7 @@ pub fn build_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32, is_h265: bo
                          mbbrc=auto ! \
              video/x-h264,profile=constrained-baseline ! "
         ),
-        "nvh264enc" => format!(
-            "videoconvert n-threads=4 ! video/x-raw,format=NV12 ! \
-             nvh264enc bitrate={bitrate} gop-size={fps} \
-             name=streamarr_nvenc zerolatency=true rc-lookahead=0 preset=p4 tune=ultra-low-latency spatial-aq=true multi-pass=two-pass-quarter bframes=0 strict-gop=true rc-mode=cbr ! \
-             video/x-h264,profile=constrained-baseline ! "
-        ),
+        "nvh264enc" => nv_pipeline(encoder, bitrate, fps, false),
         _ => format!(
             "videoconvert ! video/x-raw,format=I420 ! \
              x264enc tune=zerolatency bitrate={bitrate} speed-preset=ultrafast \
@@ -190,6 +249,14 @@ fn build_h265_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32) -> String 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gpu_path_preserves_dimensions_and_budget() {
+        let path = nv_video("nvav1enc", 15000, 60, false, Some((2404, 1080)), true);
+        assert!(path.contains("CUDAMemory),format=NV12,width=2404,height=1080"));
+        assert!(path.contains("vbv-buffer-size=500") && path.contains("preset=p2"));
+        assert!(!path.contains("videoconvert"));
+    }
 
     #[test]
     fn nvenc_uses_nv12_and_modern_presets() {

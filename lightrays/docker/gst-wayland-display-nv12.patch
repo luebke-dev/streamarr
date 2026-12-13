@@ -1,0 +1,187 @@
+diff --git a/gst-plugin-wayland-display/src/waylandsrc/imp.rs b/gst-plugin-wayland-display/src/waylandsrc/imp.rs
+index 2d67299..88ca1d7 100644
+--- a/gst-plugin-wayland-display/src/waylandsrc/imp.rs
++++ b/gst-plugin-wayland-display/src/waylandsrc/imp.rs
+@@ -435,7 +435,7 @@ impl ElementImpl for WaylandDisplaySrc {
+             {
+                 let cuda_caps = gst_video::VideoCapsBuilder::new()
+                     .features([cuda::CAPS_FEATURE_MEMORY_CUDA_MEMORY])
+-                    .format_list([VideoFormat::Bgra, VideoFormat::Rgba])
++                    .format_list([VideoFormat::Bgra, VideoFormat::Rgba, VideoFormat::Nv12])
+                     .height_range(..i32::MAX)
+                     .width_range(..i32::MAX)
+                     .framerate_range(Fraction::new(1, 1)..Fraction::new(i32::MAX, 1))
+@@ -536,7 +536,7 @@ impl BaseSrcImpl for WaylandDisplaySrc {
+         {
+             let cuda_caps = gst_video::VideoCapsBuilder::new()
+                 .features([cuda::CAPS_FEATURE_MEMORY_CUDA_MEMORY])
+-                .format_list([VideoFormat::Bgra, VideoFormat::Rgba])
++                .format_list([VideoFormat::Bgra, VideoFormat::Rgba, VideoFormat::Nv12])
+                 .height_range(..i32::MAX)
+                 .width_range(..i32::MAX)
+                 .framerate_range(Fraction::new(1, 1)..Fraction::new(i32::MAX, 1))
+@@ -721,6 +721,11 @@ impl BaseSrcImpl for WaylandDisplaySrc {
+                     // let's pick the first DRM format that matches the base format
+                     let state = self.state.lock().unwrap();
+                     let dma_formats = state.as_ref().unwrap().display.get_supported_dma_formats();
++                    let nv12 = base_video_info.format() == VideoFormat::Nv12;
++                    let base_video_info = if nv12 {
++                        VideoInfo::builder(VideoFormat::Bgra,base_video_info.width(),base_video_info.height())
++                            .fps(base_video_info.fps()).build()?
++                    } else {base_video_info};
+                     let chosen_format =
+                         gst_video_format_name_to_drm_fourcc(base_video_info.format().to_string())
+                             .expect("failed to get drm format");
+@@ -733,6 +738,7 @@ impl BaseSrcImpl for WaylandDisplaySrc {
+                     let video_info =
+                         VideoInfoDmaDrm::new(base_video_info, format.code as u32, modifier);
+                     GstVideoInfo::CUDA(CUDAParams {
++                        nv12,
+                         video_info,
+                         cuda_context: cuda_context.unwrap(),
+                     })
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index c0d6d08..57ff78a 100644
+--- a/wayland-display-core/src/comp/mod.rs
++++ b/wayland-display-core/src/comp/mod.rs
+@@ -371,7 +371,7 @@ pub(crate) fn init(
+                                     .display()
+                                     .get_display_handle()
+                                     .handle;
+-                                let allocator = GsCUDABuf::new(
++                                let mut allocator = GsCUDABuf::new(
+                                     render_node.unwrap(),
+                                     base_info.cuda_context,
+                                     base_info.video_info,
+@@ -379,6 +379,7 @@ pub(crate) fn init(
+                                     &egl_display,
+                                 )
+                                 .expect("Failed to create GsCUDABuf");
++                                allocator.nv12 = base_info.nv12;
+                                 state.output_buffer = Some(GsBufferType::CUDA(allocator));
+                             }
+                         },
+diff --git a/wayland-display-core/src/comp/rendering.rs b/wayland-display-core/src/comp/rendering.rs
+index 237ba7c..a90f415 100644
+--- a/wayland-display-core/src/comp/rendering.rs
++++ b/wayland-display-core/src/comp/rendering.rs
+@@ -83,6 +83,12 @@ impl State {
+             [0.0, 0.0, 0.0, 1.0],
+         )?;
+
++        // The GL producer must finish before the CUDA texture is sampled.
++        #[cfg(feature = "cuda")]
++        if matches!(&self.output_buffer, Some(crate::utils::allocator::GsBufferType::CUDA(b)) if b.nv12) {
++            render_output_result.sync.wait().map_err(|_| OutputDamageTrackerError::Rendering(GlesError::MappingError))?;
++        }
++
+         match self
+             .output_buffer
+             .clone()
+diff --git a/wayland-display-core/src/utils/allocator/cuda/ffi.rs b/wayland-display-core/src/utils/allocator/cuda/ffi.rs
+index dd4038c..1f3855f 100644
+--- a/wayland-display-core/src/utils/allocator/cuda/ffi.rs
++++ b/wayland-display-core/src/utils/allocator/cuda/ffi.rs
+@@ -2,6 +2,9 @@
+ #![allow(non_camel_case_types)]
+ #![allow(non_snake_case)]
+
++#[path = "nv12.rs"]
++pub(super) mod nv12;
++
+ use crate::utils::allocator::cuda::CUDAContext;
+ use gst::ffi as gst_ffi;
+ use gst::ffi::{GstContext, GstElement, GstQuery};
+diff --git a/wayland-display-core/src/utils/allocator/cuda/mod.rs b/wayland-display-core/src/utils/allocator/cuda/mod.rs
+index 3ba30e3..420a75d 100644
+--- a/wayland-display-core/src/utils/allocator/cuda/mod.rs
++++ b/wayland-display-core/src/utils/allocator/cuda/mod.rs
+@@ -439,6 +439,7 @@ impl CUDAContext {
+
+ #[derive(Debug)]
+ pub struct CUDAImage {
++    converter: Option<ffi::nv12::Converter>,
+     #[allow(dead_code)]
+     egl_image: EGLImage,
+     cuda_graphic_resource: CUgraphicsResource,
+@@ -458,11 +459,27 @@ impl CUDAImage {
+             )?;
+         }
+         Ok(CUDAImage {
++            converter: None,
+             egl_image,
+             cuda_graphic_resource: cuda_resource,
+         })
+     }
+
++    pub fn nv12_buffer(
++        &mut self,
++        info: &VideoInfoDmaDrm,
++        ctx: &CUDAContext,
++        pool: Option<&CUDABufferPool>,
++    ) -> Result<GstBuffer, Box<dyn std::error::Error>> {
++        let _guard = ffi::CudaContextGuard::new(ctx)?;
++        if self.converter.is_none() {
++            let frame = unsafe { ffi::get_cuda_egl_functions()?.get_mapped_egl_frame(self.cuda_graphic_resource, 0, 0)? };
++            self.converter = Some(ffi::nv12::Converter::new(&frame,ctx,info.width(),info.height())?);
++            tracing::info!("CUDA array to NV12 active (no BGRA staging)");
++        }
++        self.converter.as_ref().unwrap().convert(ctx,pool.map(|p| p.pool))
++    }
++
+     pub fn to_gst_buffer(
+         &self,
+         dma_video_info: VideoInfoDmaDrm,
+@@ -502,6 +519,8 @@ impl CUDAImage {
+
+ impl Drop for CUDAImage {
+     fn drop(&mut self) {
++        // Destroy the texture before unregistering the EGL resource.
++        drop(self.converter.take());
+         let cuda_egl_fn = ffi::get_cuda_egl_functions().expect("Failed to get CUDA EGL functions");
+         unsafe {
+             cuda_egl_fn
+diff --git a/wayland-display-core/src/utils/allocator/mod.rs b/wayland-display-core/src/utils/allocator/mod.rs
+index 337a26f..0108472 100644
+--- a/wayland-display-core/src/utils/allocator/mod.rs
++++ b/wayland-display-core/src/utils/allocator/mod.rs
+@@ -130,6 +130,7 @@ impl GsDmaBuf {
+ #[cfg(feature = "cuda")]
+ #[derive(Debug, Clone)]
+ pub struct GsCUDABuf {
++    pub(crate) nv12: bool,
+     buffer: Dmabuf,
+     video_info: VideoInfoDmaDrm,
+     // Set in compositor by UpdateCUDABufferPool
+@@ -183,6 +184,7 @@ impl GsCUDABuf {
+                 };
+
+                 Some(GsCUDABuf {
++                    nv12: false,
+                     buffer,
+                     video_info,
+                     buffer_pool,
+@@ -345,7 +347,10 @@ impl GsBuffer<GlesRenderer> for GsBufferType {
+             GsBufferType::CUDA(buffer) => {
+                 let cuda_ctx = buffer.cuda_context.lock().unwrap();
+                 let buffer_pool = buffer.buffer_pool.lock().unwrap();
+-                let cuda_image = buffer.cuda_image.lock().unwrap();
++                let mut cuda_image = buffer.cuda_image.lock().unwrap();
++                if buffer.nv12 {
++                    return cuda_image.nv12_buffer(&buffer.video_info, &cuda_ctx, buffer_pool.as_ref());
++                }
+
+                 Ok(cuda_image.to_gst_buffer(
+                     buffer.video_info.clone(),
+diff --git a/wayland-display-core/src/utils/video_info.rs b/wayland-display-core/src/utils/video_info.rs
+index 3ffbf4a..1af077d 100644
+--- a/wayland-display-core/src/utils/video_info.rs
++++ b/wayland-display-core/src/utils/video_info.rs
+@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
+ #[cfg(feature = "cuda")]
+ #[derive(Debug, Clone)]
+ pub struct CUDAParams {
++    pub nv12: bool,
+     pub video_info: VideoInfoDmaDrm,
+     pub cuda_context: Arc<Mutex<cuda::CUDAContext>>,
+ }

@@ -11,6 +11,123 @@ WebRTC desktop streaming server written in Rust. Streams a virtual Wayland compo
 - **PulseAudio** per-session audio sinks
 - **Ultra-wide support** — automatic H.265 fallback for resolutions wider than 4096px
 
+## Adaptive Android streaming
+
+Android selects a hardware decoder and sends an initial bitrate and supported
+codecs when joining a session. Automatic mode uses TWCC feedback when the
+NVENC host provides both `rtpgccbwe` (GStreamer Rust RTP plugin) and
+`rtphdrexttwcc`. Without these plugins the client still adjusts bitrate and
+frame rate from receiver statistics. Confirm negotiated feedback in the logs
+with `TWCC answer: true` and look for a live GCC estimate in diagnostics.
+
+The three playback modes set WebRTC playout delay hints. Immediate targets
+zero extra buffering, Balanced requests one frame with a 10 ms minimum for
+the upper bound, and Smooth requests 30–80 ms. At 90 FPS or higher the
+first two modes shorten minimum decode spacing to 4 ms and bound the
+low-delay queue to two frames in the bundled Android WebRTC SDK.
+A mode change reconnects the peer while preserving the game. The EGL sample
+measures submission to the renderer callback. It excludes physical scanout.
+Receive-to-decode time includes jitter buffering and decoding.
+
+Stream diagnostics show four separate timings. Capture measures compositor
+rendering through GPU synchronization, excluding the frame-rate wait.
+Encoder timing matches input and output buffers by segment running time and
+includes encoder queuing. Each peer receives one-second averages through
+the authenticated signalling socket. Network RTT is a round trip, while
+decode time is measured locally per frame. These values cannot be added
+to obtain input-to-display latency. Missing samples appear as a dash.
+
+For a one-shot controller estimate, tap **Input → image** in Android stream
+diagnostics, wait for a still scene, then move the right stick. A small
+sample of the rendered texture is compared locally for up to 750 ms after
+input. The test expires after ten seconds. It includes game response time
+and sampling overhead. It excludes controller polling before dispatch and
+physical scanout. Moving scenes and menu transitions can skew the result.
+
+On NVIDIA hosts, make the driver-compatible NVRTC library and its matching
+builtins available to the container. Check `gst-inspect-1.0 cudaconvertscale`
+inside the running container. With CUDA support, Lightrays uploads RGBx once
+per peer and keeps scaled NV12 frames in GPU memory through NVENC.
+Set `LIGHTRAYS_DISABLE_CUDA_CONVERT=1` to use CPU conversion for comparison.
+System-memory capture is the default. To use native CUDA capture, build
+with the GStreamer CUDA development library (build argument
+`GST_WAYLAND_CUDA=1` requires it, `auto` detects it, `0` disables it).
+Use `LIGHTRAYS_CUDA_DEVICE=0` for the first visible NVIDIA GPU after running
+`sh docker/check-dmabuf.sh /dev/dri/renderD129 CUDA` in an isolated container
+with the same driver and devices. Substitute the host render node. For a
+different GPU also set `CUDA_DEVICE_ID` in the test. The native path skips
+GStreamer GL upload and shares BGRA CUDA buffers across peers. The pinned
+compositor copies EGL data into device memory once and each encoder converts
+to its own output format. Regular video frames stay on the GPU. Session
+previews still require a CPU readback. Unset `LIGHTRAYS_CUDA_DEVICE` to
+return to the configured DMA-BUF or system-memory path.
+
+For 8-bit 4:2:0 streams, test the direct CUDA array path with
+`sh docker/check-dmabuf.sh /dev/dri/renderD129 NV12` and set
+`LIGHTRAYS_CUDA_NV12=1` alongside `LIGHTRAYS_CUDA_DEVICE=0` if it passes.
+This requires a compatible EGL array and NVRTC at runtime. One kernel reads
+the compositor texture and writes shared BT.709 NV12 buffers. This skips
+the BGRA staging copy. Peers requesting another size still need scaling.
+Odd dimensions and older plugins use BGRA. Leave this option off for 4:4:4.
+Unset it to revert after a driver or NVRTC failure.
+
+For the GL alternative, on an NVIDIA host with EGL, GStreamer
+GL and CUDA interop, opt into shared DMA-BUF capture with
+`LIGHTRAYS_DMABUF=1`, `GST_GL_WINDOW=surfaceless`, `GST_GL_PLATFORM=egl`
+and `GST_GL_API=opengl`. The compositor imports DMA-BUF into GL and converts
+to BGRA before uploading to CUDA. This avoids a CPU round trip for video.
+GPU texture conversion still takes place. Check actual game imagery before
+enabling this configuration permanently. Unset `LIGHTRAYS_DMABUF` to revert.
+
+Run `sh docker/check-dmabuf.sh /dev/dri/renderD129` in a disposable container
+with the same GPU devices and driver mounted, substituting your render node.
+The test draws SMPTE bars on a temporary Wayland output and checks pixel
+values after CUDA conversion. Passing `RGBA` as a second argument reproduces
+the previous path for comparison. On our RTX 5090 the AB24 texture passed
+through GL without conversion and produced corrupt video despite successful
+caps negotiation. BGRA forces GL to materialize the converted texture.
+This is separate from the [Wolf fourcc fix](https://github.com/games-on-whales/wolf/pull/425),
+already included in the pinned compositor revision.
+
+Android supports up to 120 FPS in each network profile. A higher capture
+rate takes effect at the next game launch. With adaptation enabled, sustained
+pressure first lowers high frame rates in steps from 120 to 90 to 60 FPS.
+Further pressure can reduce encoder size to 80%, 67% and 50% before the
+frame rate drops below 60. Recovery restores FPS first. Display size and
+other peers remain unchanged. On battery, the adaptive cap is 90 FPS at
+30% charge and 60 FPS at 20%. Moderate and severe thermal warnings apply
+the same caps even while charging. The optional energy saver can lower the
+limit to 30 FPS and 8 Mbit/s.
+
+Visible Android picture-in-picture keeps the peer connected. When Android
+hides the game completely, the app requests that the server keep it active
+until the idle timeout. Returning to the app requests a new ticket for the
+same game. A connection timeout or ICE failure preserves the codec order.
+
+Android requests a separate unordered motion channel for sticks.
+Release and final stick positions also travel over the reliable input channel.
+
+For Docker bridge deployments only, set `LIGHTRAYS_LAN_IP` to the private IPv4
+address of the Docker host. Publish UDP 48100–48115 one-to-one on that address
+and allow the range from trusted client networks. For example, use
+`192.168.1.10:48100-48115:48100-48115/udp` under Compose `ports`.
+Keep these ports separate from TURN allocations. ICE retains relay candidates
+when direct connectivity fails. Host networking needs no port mapping.
+
+Example Compose override for a host with CUDA 12.9. Set `NVRTC_LIB_DIR`
+to the directory containing both libraries. Match the builtins filename
+to your installed toolkit and use a driver compatible with that toolkit.
+
+```yaml
+services:
+  lightrays:
+    volumes:
+      - ${NVRTC_LIB_DIR}/libnvrtc.so.12:/usr/local/lib/nvrtc/libnvrtc.so:ro
+      - ${NVRTC_LIB_DIR}/libnvrtc-builtins.so.12.9:/usr/local/lib/nvrtc/libnvrtc-builtins.so.12.9:ro
+    environment:
+      LD_LIBRARY_PATH: /usr/local/lib/nvrtc:/usr/local/nvidia/lib:/usr/local/nvidia/lib64
+```
+
 ## Native desktop streaming
 
 Build the Streamarr desktop client with the `gamestream` feature, SDL2 development
