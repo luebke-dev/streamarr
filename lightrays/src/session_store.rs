@@ -58,6 +58,8 @@ pub struct Peers {
     closed: bool,
     clients: HashMap<u64, tokio::sync::watch::Sender<bool>>,
     instances: HashMap<uuid::Uuid, u64>,
+    // At most one outgoing transport per authenticated player slot.
+    retiring: HashMap<u64, (u64, tokio::sync::watch::Sender<bool>)>,
 }
 
 impl Peers {
@@ -67,7 +69,7 @@ impl Peers {
 
     #[cfg(test)]
     pub fn enter(&mut self, shared: bool) -> Option<(u64, tokio::sync::watch::Receiver<bool>)> {
-        self.enter_instance(shared, None)
+        self.enter_instance(shared, None, false)
     }
 
     // The WebSocket ticket has already authenticated the owner. An instance
@@ -76,14 +78,20 @@ impl Peers {
         &mut self,
         shared: bool,
         instance: Option<uuid::Uuid>,
+        handoff: bool,
     ) -> Option<(u64, tokio::sync::watch::Receiver<bool>)> {
         if self.closed {
             return None;
         }
         let replacing = instance.and_then(|key| self.instances.remove(&key));
         if let Some(old) = replacing {
+            self.ready(old);
             if let Some(tx) = self.clients.remove(&old) {
-                let _ = tx.send(true);
+                if handoff {
+                    self.retiring.insert(self.generation + 1, (old, tx));
+                } else {
+                    let _ = tx.send(true);
+                }
             }
         } else if self.len() >= 2 || (!shared && self.len() > 0) {
             return None;
@@ -98,6 +106,12 @@ impl Peers {
         Some((self.generation, rx))
     }
 
+    pub fn ready(&mut self, id: u64) {
+        if let Some((_, tx)) = self.retiring.remove(&id) {
+            let _ = tx.send(true);
+        }
+    }
+
     pub fn takeover(&self, id: u64) {
         if self.clients.contains_key(&id) {
             for (&other, tx) in &self.clients {
@@ -109,6 +123,8 @@ impl Peers {
     }
 
     pub fn leave(&mut self, id: u64) -> Option<u64> {
+        self.ready(id);
+        self.retiring.retain(|_, (old, _)| *old != id);
         self.clients.remove(&id)?;
         self.instances.retain(|_, current| *current != id);
         (self.len() == 0 && !self.closed).then_some(self.generation)
@@ -124,6 +140,7 @@ impl Peers {
 
     pub fn close(&mut self) {
         self.closed = true;
+        self.retiring.clear();
         for tx in self.clients.values() {
             let _ = tx.send(true);
         }
@@ -185,13 +202,36 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
 mod tests {
     use super::*;
     #[test]
+    fn handoff_holds_one_outgoing_transport_until_ready_or_failure() {
+        let mut peers = Peers::default();
+        let key = Some(uuid::Uuid::new_v4());
+        let (old_id, old) = peers.enter_instance(false, key, false).unwrap();
+        let (_, second) = peers.enter(true).unwrap();
+        let (new_id, new) = peers.enter_instance(true, key, true).unwrap();
+        assert_eq!(peers.len(), 2);
+        assert!(peers.enter(true).is_none());
+        assert!(!*old.borrow());
+        peers.ready(new_id);
+        assert!(*old.borrow());
+        assert_eq!(peers.leave(old_id), None);
+        assert!(!*new.borrow() && !*second.borrow());
+        let (failed, _) = peers.enter_instance(true, key, true).unwrap();
+        peers.leave(failed);
+        assert!(*new.borrow());
+        assert!(!*second.borrow());
+        assert!(peers.retiring.is_empty());
+    }
+
+    #[test]
     fn network_switch_replaces_only_the_same_player() {
         let mut peers = Peers::default();
         let key = Some(uuid::Uuid::new_v4());
-        let (old, disconnected) = peers.enter_instance(false, key).unwrap();
+        let (old, disconnected) = peers.enter_instance(false, key, false).unwrap();
         let (_, other) = peers.enter(true).unwrap();
-        assert!(peers.enter_instance(true, Some(uuid::Uuid::new_v4())).is_none());
-        let (_, current) = peers.enter_instance(false, key).unwrap();
+        assert!(peers
+            .enter_instance(true, Some(uuid::Uuid::new_v4()), false)
+            .is_none());
+        let (_, current) = peers.enter_instance(false, key, false).unwrap();
         assert!(*disconnected.borrow());
         assert!(!*other.borrow() && !*current.borrow());
         assert_eq!(peers.leave(old), None);
