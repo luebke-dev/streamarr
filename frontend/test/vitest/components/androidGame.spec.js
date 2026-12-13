@@ -9,6 +9,9 @@ import GameStreamView from 'src/components/GameStreamView.vue'
 
 const account = vi.hoisted(() => ({ user: null }))
 const leave = vi.hoisted(() => vi.fn())
+const networkInfo = vi.hoisted(() => vi.fn(async () => ({})))
+const watchNetwork = vi.hoisted(() => vi.fn())
+const handoff = vi.hoisted(() => vi.fn())
 const mode = vi.hoisted(() => vi.fn().mockResolvedValue(true))
 const stop = vi.hoisted(() => vi.fn().mockResolvedValue(null))
 vi.mock('src/stores/auth', () => ({
@@ -31,7 +34,8 @@ vi.mock('src/utils/gamePreferences', async (original) => ({
 }))
 vi.mock('src/services/nativePlayerCapacitor', () => ({
   setAndroidGameMode: mode,
-  androidGameNetwork: async () => ({}),
+  androidGameNetwork: networkInfo,
+  listenGameNetwork: watchNetwork,
   androidGameCodecs: async () => ['av1', 'h264'],
   requestControllerBattery: vi.fn(),
   androidMediaVolume: () => null,
@@ -61,6 +65,7 @@ vi.mock('src/composables/useLightraysStreaming', () => ({
     phase = ref('streaming')
     return {
       keepGameActive,
+      handoff,
       applyQuality: vi.fn(),
       suspendGamepad: vi.fn(),
       resumeGamepad: vi.fn(),
@@ -547,6 +552,76 @@ it('limits high FPS live without overwriting the Android network profiles', asyn
     expect(JSON.parse(localStorage.getItem(key)).networkProfiles).toEqual(networkProfiles)
   } finally {
     view.unmount()
+    localStorage.removeItem(key)
+  }
+})
+
+it('renews once per Android default network even between two Wi-Fi networks', async () => {
+  vi.useFakeTimers()
+  const stop = vi.fn()
+  networkInfo.mockResolvedValue({ id: 'one', network: 'wifi' })
+  watchNetwork.mockReturnValue(stop)
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    const [notify] = watchNetwork.mock.lastCall
+    await vi.advanceTimersByTimeAsync(300)
+    expect(handoff).not.toHaveBeenCalled()
+    for (const [id, network] of [['two', 'wifi'], ['three', 'cellular'], ['four', 'wifi']]) {
+      networkInfo.mockResolvedValue({ id, network })
+      notify()
+      notify()
+      await vi.advanceTimersByTimeAsync(300)
+      expect(handoff).toHaveBeenLastCalledWith(network)
+      notify()
+      await vi.advanceTimersByTimeAsync(300)
+    }
+    expect(handoff).toHaveBeenCalledTimes(3)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+    networkInfo.mockResolvedValue({})
+  }
+  expect(stop).toHaveBeenCalledOnce()
+})
+
+it('shows estimated play time by the phone and forces saving independently of the profile', async () => {
+  const key = 'streamarr.desktop.game.v1'
+  const saved = JSON.stringify({ fps: 120, bitrate: 45, adaptive: false, energySaver: false })
+  localStorage.setItem(key, saved)
+  const clock = vi.spyOn(performance, 'now').mockReturnValue(0)
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    const toggle = view.get('.toolbar-row .force-saving')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    await toggle.trigger('click')
+    expect(toggle.attributes('aria-pressed')).toBe('true')
+    expect(quality.value).toMatchObject({ fps: 30, bitrate: 8, saving: true })
+    expect(view.find('.battery-time').exists()).toBe(false)
+    for (let second = 0; second <= 60; second += 5) {
+      clock.mockReturnValue(second * 1000)
+      sampleStats.value = { phone: 80, chargeUah: 2460000 - second * 400, charging: false }
+      await flushPromises()
+    }
+    expect(view.get('.stream-status .batteries .battery-time').text()).toBe('≈ 1h 42m')
+    connected.value = true
+    sampleStats.value = { phone: 80, charging: true, battery: 44 }
+    await flushPromises()
+    expect(view.find('.battery-time').exists()).toBe(false)
+    expect(view.get('.batteries').text()).toContain('44%')
+    await toggle.trigger('click')
+    expect(quality.value).toMatchObject({ fps: 120, bitrate: 45, saving: false })
+    expect(localStorage.getItem(key)).toBe(saved)
+  } finally {
+    view.unmount()
+    clock.mockRestore()
     localStorage.removeItem(key)
   }
 })

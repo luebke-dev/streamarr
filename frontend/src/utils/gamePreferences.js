@@ -27,6 +27,7 @@ export const defaults = {
   rumble: true,
   rumbleStrength: 100,
   energySaver: false,
+  playMinutes: 0,
   mobileLimit: 0,
   hiddenTools: [],
   controllers: 1,
@@ -152,9 +153,56 @@ export function gameViewport(width, height, header, touch) {
   return [Math.max(width, height), Math.min(width, height)]
 }
 
+// Only estimate from continuous, unplugged gameplay. Keep raw samples local.
+export function gameBatteryBudget() {
+  let samples = []
+  let previous, goal, minutes
+  let elapsed = 0
+  let constrained = false
+  return ({ phone, chargeUah, charging }, target, now = performance.now()) => {
+    const gap = now - previous
+    previous = now
+    if (goal !== target) {
+      goal = target
+      elapsed = 0
+      constrained = false
+    } else if (gap > 0 && gap <= 5000) elapsed += gap
+    const remaining = Math.max(0, goal - elapsed / 60000)
+    if (charging || !(phone > 0 && phone <= 100) || gap > 5000 || gap < 0) {
+      samples = []
+      minutes = undefined
+      constrained = false
+    }
+    if (
+      !charging &&
+      phone > 0 &&
+      phone <= 100 &&
+      (!samples.length || now - samples.at(-1).now >= 5000)
+    ) {
+      samples.push({ now, phone, chargeUah })
+      while (now - samples[0].now > 180000) samples.shift()
+      const start = samples[0]
+      const duration = (now - start.now) / 60000
+      const used = start.chargeUah - chargeUah
+      let estimate
+      if (duration >= 1 && chargeUah > 0 && used > 0) estimate = (duration * chargeUah) / used
+      else if (duration >= 2 && start.phone - phone >= 2)
+        estimate = (duration * phone) / (start.phone - phone)
+      minutes = estimate > 0 && estimate < 1440 ? Math.round(estimate) : undefined
+    }
+    // Leave 5 percentage points in reserve and avoid oscillating near the goal.
+    const usable = minutes * Math.max(0, 1 - 5 / phone)
+    constrained = remaining > 0 && usable < remaining * (constrained ? 1.15 : 1)
+    return { minutes, remaining: Math.ceil(remaining), constrained }
+  }
+}
+
 export function gameLimits(settings, device = {}) {
   const low = device.phone != null && !device.charging && device.phone <= 20
-  const saving = !!(settings.energySaver && (device.hot || device.powerSave || low))
+  const saving = !!(
+    settings.forceSaving ||
+    (settings.energySaver && (device.hot || device.powerSave || low || device.constrained))
+  )
   let fps = settings.fps
   if (saving) fps = Math.min(fps, 30)
   else if (settings.dynamicResolution && settings.adaptive) {

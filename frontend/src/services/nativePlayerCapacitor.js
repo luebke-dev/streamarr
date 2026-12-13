@@ -193,8 +193,10 @@ export function createCapacitorAdapter(runtime = null) {
 }
 
 // Keep signalling and the Lightrays input protocol in the shared client.
-export function listenAndroidPad(callback) {
-  const listener = nativePlugin()?.addListener?.('game:pad', callback)
+export const listenAndroidPad = (callback) => listenGameEvent('game:pad', callback)
+export const listenGameNetwork = (callback) => listenGameEvent('game:network', callback)
+function listenGameEvent(name, callback) {
+  const listener = nativePlugin()?.addListener?.(name, callback)
   return () =>
     Promise.resolve(listener)
       .then((handle) => handle?.remove())
@@ -232,12 +234,13 @@ export function androidGamePeer(onEvent) {
     }),
   )
   return {
-    async answer(sdp, iceServers, volume = 1, fps = 60, pacing = 'balanced') {
+    id,
+    async answer(sdp, iceServers, volume = 1, fps = 60, pacing = 'balanced', transport = {}) {
       await listener
       if (closed) throw new Error('Peer closed')
       try {
         return await Promise.race([
-          call('open', { sdp, iceServers, volume, fps, pacing }),
+          call('open', { sdp, iceServers, volume, fps, pacing, ...transport }),
           new Promise((_, reject) => {
             timer = setTimeout(() => reject(new Error('Android WebRTC timeout')), 8000)
           }),
@@ -259,6 +262,10 @@ export function androidGamePeer(onEvent) {
         inputProbe,
         inputDispatchMs,
         renderMs,
+        rendered,
+        renderSkipped,
+        frameP95,
+        chargeUah,
         battery,
         phone,
         charging,
@@ -275,6 +282,10 @@ export function androidGamePeer(onEvent) {
         inputProbe,
         inputDispatchMs,
         renderMs,
+        rendered,
+        renderSkipped,
+        frameP95,
+        chargeUah,
         battery,
         phone,
         charging,
