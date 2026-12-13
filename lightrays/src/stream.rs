@@ -30,6 +30,7 @@ use crate::encoder::{build_encoder_pipeline, H264_MAX_WIDTH};
 
 pub enum SignalingMessage {
     SdpOffer(String),
+    Bandwidth(u32),
     IceCandidate { mline_index: u32, candidate: String },
 }
 
@@ -80,6 +81,7 @@ pub(crate) struct Compositor {
 /// `Streaming`; teardown back to `CompositorRunning` clears this struct
 /// without touching the compositor.
 pub(crate) struct Webrtc {
+    output_size: (u32, u32),
     pub(crate) pipeline: gst::Pipeline,
     pub(crate) webrtcbin: gst::Element,
     pub(crate) subscription: crate::pipeline::bridge::Subscription,
@@ -156,6 +158,10 @@ pub(crate) struct SessionInner {
     /// retro container. Sessions without it drop gamepad messages and never
     /// open a UDP socket.
     video_preference: VideoPreference,
+    gcc: bool,
+    busy: bool,
+    motion: bool,
+    last_keyframe: Option<Instant>,
     packet_size: u32,
     audio_channels: u32,
     virtual_pad: Vec<crate::virtual_pad::Pad>,
@@ -273,6 +279,7 @@ fn fits_peer_without_upscaling_or_cropping() {
 /// High-performance streaming session managing compositor + WebRTC pipelines.
 #[derive(Clone)]
 pub struct StreamSession {
+    timing: Arc<Mutex<crate::pipeline::timing::Timing>>,
     fps_limit: Arc<AtomicU64>,
     frames: crate::pipeline::bridge::Frames,
     routes: Arc<Mutex<crate::peer_inputs::Inputs>>,
@@ -303,6 +310,7 @@ impl StreamSession {
 
         Ok(Self {
             fps_limit: Arc::new(AtomicU64::new(fps as u64)),
+            timing: Default::default(),
             frames: Default::default(),
             routes: Default::default(),
             input_id: 0,
@@ -335,6 +343,10 @@ impl StreamSession {
                 input_last_refill: Instant::now(),
                 input_activity: Arc::new(AtomicI64::new(unix_secs_now())),
                 video_preference: VideoPreference::H264,
+                gcc: false,
+                busy: false,
+                motion: false,
+                last_keyframe: None,
                 packet_size: 1200,
                 audio_channels: 2,
                 virtual_pad: Vec::new(),
@@ -376,6 +388,9 @@ impl StreamSession {
         // Watch the compositor bus so a waylanddisplaysrc crash tears the
         // session down instead of silently freezing the stream (R-M4).
         let watch_bus = compositor.pipeline.bus();
+        if let Some(source) = compositor.element.as_ref() {
+            self.frames.bind_cuda_context(source);
+        }
         self.frames.install(
             compositor
                 .sink
@@ -444,7 +459,7 @@ impl StreamSession {
                 inner.phase
             );
         }
-        inner.signaling_tx = Some(signaling_tx);
+        inner.signaling_tx = Some(signaling_tx.clone());
 
         // Store config for pipeline restart on resize
         inner.webrtc_bitrate_kbps = bitrate_kbps;
@@ -457,12 +472,6 @@ impl StreamSession {
         let av1 = encoder_name == "nvav1enc";
         let full =
             inner.video_preference == VideoPreference::Hevc444 && encoder_name == "nvh265enc";
-        let encoder_fragment = if av1 || full {
-            crate::encoder::nv_pipeline(&encoder_name, bitrate_kbps, inner.fps, full)
-        } else {
-            build_encoder_pipeline(&encoder_name, bitrate_kbps, inner.fps, is_h265)
-        };
-
         // Pin the encoder's input resolution with a videoscale + caps filter.
         // The wayland compositor's caps don't switch instantly during a
         // resolution change (`change_resolution` updates the compositor
@@ -486,7 +495,50 @@ impl StreamSession {
         } else {
             (inner.width, inner.height)
         };
-        let scale_fragment = format!("videoscale ! video/x-raw,width={out_w},height={out_h} ! ");
+        let nv = matches!(
+            encoder_name.as_str(),
+            "nvav1enc" | "nvh265enc" | "nvh264enc"
+        );
+        let cuda = nv
+            && !full
+            && std::env::var_os("LIGHTRAYS_DISABLE_CUDA_CONVERT").is_none()
+            && ["cudaupload", "cudaconvertscale"]
+                .iter()
+                .all(|n| gst::ElementFactory::find(n).is_some());
+        let scale_fragment = if cuda {
+            String::new()
+        } else {
+            let download = if crate::pipeline::compositor::gpu_capture() {
+                "cudadownload ! video/x-raw ! "
+            } else {
+                ""
+            };
+            format!("{download}videoscale ! capsfilter name=streamarr_size caps=\"video/x-raw,width={out_w},height={out_h},pixel-aspect-ratio=1/1\" ! ")
+        };
+        let encoder_fragment = if nv {
+            crate::encoder::nv_video(
+                &encoder_name,
+                bitrate_kbps,
+                inner.fps,
+                full,
+                cuda.then_some((out_w, out_h)),
+                inner.busy,
+            )
+        } else {
+            build_encoder_pipeline(&encoder_name, bitrate_kbps, inner.fps, is_h265)
+        };
+        let encoder_fragment = if cuda && crate::pipeline::compositor::gpu_capture() {
+            encoder_fragment
+                .strip_prefix("cudaupload ! ")
+                .unwrap_or(&encoder_fragment)
+        } else {
+            &encoder_fragment
+        };
+        let gcc = inner.gcc
+            && nv
+            && ["rtpgccbwe", "rtphdrexttwcc"]
+                .iter()
+                .all(|n| gst::ElementFactory::find(n).is_some());
 
         // Match RTP encoding-name to the selected bitstream.
         let (parse_pay, rtp_caps) = if av1 {
@@ -504,6 +556,12 @@ impl StreamSession {
                 "h264parse config-interval=-1 ! rtph264pay aggregate-mode=zero-latency config-interval=-1 pt=96".to_string(),
                 "application/x-rtp,media=video,encoding-name=H264,payload=96".to_string(),
             )
+        };
+
+        let rtp_caps = if gcc {
+            format!("{rtp_caps},extmap-3=(string)http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01,rtcp-fb-transport-cc=(boolean)true")
+        } else {
+            rtp_caps
         };
 
         // Audio source
@@ -525,8 +583,8 @@ impl StreamSession {
         let parse_pay = format!("{parse_pay} mtu={mtu}");
         let pipeline_str = format!(
             "appsrc name=wolf_wl_src is-live=true do-timestamp=true \
-               format=time max-buffers=4 block=false leaky-type=downstream \
-             ! queue max-size-buffers=4 max-size-bytes=0 max-size-time=0 leaky=downstream \
+               format=time max-buffers=1 block=false leaky-type=downstream \
+             ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream \
              ! {scale_fragment}{encoder_fragment}\
              {parse_pay} \
              ! {rtp_caps} \
@@ -549,9 +607,14 @@ impl StreamSession {
             .downcast::<gst::Pipeline>()
             .map_err(|_| anyhow::anyhow!("Not a Pipeline"))?;
 
+        self.frames.apply_cuda_context(&pipeline);
         let webrtcbin = pipeline
             .by_name("webrtc")
             .ok_or_else(|| anyhow::anyhow!("webrtcbin not found in pipeline"))?;
+
+        if gcc {
+            crate::webrtc::enable_gcc(&webrtcbin, bitrate_kbps, signaling_tx);
+        }
 
         // Video is linked first by parse_launch. Offer retransmissions before
         // negotiation so the receiver can request missing RTP packets.
@@ -581,13 +644,30 @@ impl StreamSession {
             .or_else(|| pipeline.by_name("vaapiencodeh264-0"))
             .or_else(|| pipeline.by_name("vaapiencodeh265-0"))
             .or_else(|| pipeline.by_name("vah264lpenc0"))
-            .or_else(|| pipeline.by_name("vah265lpenc0"));
+            .or_else(|| pipeline.by_name("vah265lpenc0"))
+            .or_else(|| {
+                pipeline
+                    .iterate_elements()
+                    .into_iter()
+                    .flatten()
+                    .find(|element| {
+                        element
+                            .factory()
+                            .is_some_and(|factory| factory.name() == encoder_name.as_str())
+                    })
+            });
+        *self.timing.lock() = Default::default();
         if let Some(encoder) = encoder {
             let start = std::time::Instant::now();
             // Input pad
             if let Some(pad) = encoder.static_pad("sink") {
                 let counter = Arc::new(AtomicU64::new(0));
-                pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                let timing = self.timing.clone();
+                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                    let now = Instant::now();
+                    if let Some(pts) = crate::pipeline::timing::running_time(pad, info) {
+                        timing.lock().enter(pts, now);
+                    }
                     let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
                     if n % 60 == 0 {
                         let secs = start.elapsed().as_secs_f64();
@@ -600,7 +680,12 @@ impl StreamSession {
             if let Some(pad) = encoder.static_pad("src") {
                 let counter = Arc::new(AtomicU64::new(0));
                 let start2 = std::time::Instant::now();
-                pad.add_probe(gst::PadProbeType::BUFFER, move |_pad, _info| {
+                let timing = self.timing.clone();
+                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                    let now = Instant::now();
+                    if let Some(pts) = crate::pipeline::timing::running_time(pad, info) {
+                        timing.lock().leave(pts, now);
+                    }
                     let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
                     if n % 60 == 0 {
                         let secs = start2.elapsed().as_secs_f64();
@@ -619,25 +704,23 @@ impl StreamSession {
         // Pace this peer before scaling and encoding. Never slow the shared compositor.
         let limit = self.fps_limit.clone();
         let clock = Instant::now();
-        let next = AtomicU64::new(0);
+        let timing = self.timing.clone();
+        let cadence = Mutex::new(FrameCadence::default());
         let source_fps = inner.fps as u64;
         if let Some(pad) = src.static_pad("src") {
-            pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
-                let now = clock.elapsed().as_micros() as u64;
+            pad.add_probe(gst::PadProbeType::BUFFER, move |_, info| {
                 let fps = limit.load(Ordering::Relaxed).max(1);
-                if fps >= source_fps {
-                    return gst::PadProbeReturn::Ok;
+                if cadence
+                    .lock()
+                    .accept(clock.elapsed().as_nanos() as u64, fps, source_fps)
+                {
+                    if let Some(buffer) = info.buffer() {
+                        timing.lock().capture(buffer);
+                    }
+                    gst::PadProbeReturn::Ok
+                } else {
+                    gst::PadProbeReturn::Drop
                 }
-                let period = 1_000_000 / fps;
-                let deadline = next.load(Ordering::Relaxed);
-                if now + period / 4 < deadline {
-                    return gst::PadProbeReturn::Drop;
-                }
-                next.store(
-                    deadline.max(now.saturating_sub(period / 4)) + period,
-                    Ordering::Relaxed,
-                );
-                gst::PadProbeReturn::Ok
             });
         }
         inner.bridge_stop = Arc::new(AtomicBool::new(false));
@@ -664,7 +747,7 @@ impl StreamSession {
         }
 
         // Create data channel for input events
-        crate::webrtc::setup_data_channel(&webrtcbin, self.receiver());
+        crate::webrtc::setup_data_channel(&webrtcbin, self.receiver(), inner.motion);
         let subscription = self.frames.attach(src);
 
         // Actively poll the WebRTC pipeline bus for fatal errors (R-M3).
@@ -680,6 +763,7 @@ impl StreamSession {
         }
 
         inner.webrtc = Some(Webrtc {
+            output_size: (out_w, out_h),
             pipeline,
             webrtcbin,
             subscription,
@@ -703,6 +787,10 @@ impl StreamSession {
         let sdp = gst_sdp::SDPMessage::parse_buffer(sdp_text.as_bytes())
             .map_err(|e| anyhow::anyhow!("Failed to parse SDP answer: {e}"))?;
 
+        log::info!(
+            "TWCC answer: {}",
+            sdp_text.contains("transport-wide-cc") && sdp_text.contains(" transport-cc")
+        );
         let answer =
             gst_webrtc::WebRTCSessionDescription::new(gst_webrtc::WebRTCSDPType::Answer, sdp);
 
@@ -791,8 +879,18 @@ impl StreamSession {
         inner.packet_size = packet_size;
         inner.audio_channels = channels;
     }
-    pub fn set_video_preference(&self, preference: VideoPreference) {
-        self.inner.lock().video_preference = preference;
+    pub fn set_video_preference(
+        &self,
+        preference: VideoPreference,
+        gcc: bool,
+        busy: bool,
+        motion: bool,
+    ) {
+        let mut inner = self.inner.lock();
+        inner.video_preference = preference;
+        inner.gcc = gcc;
+        inner.busy = busy;
+        inner.motion = motion;
     }
 
     pub fn feedback(&self) -> Vec<String> {
@@ -868,6 +966,38 @@ impl StreamSession {
         self.inner.lock().pipeline_error_tx = Some(tx);
     }
 
+    // Only renegotiate raw caps on this subscriber. Keep the shared display intact.
+    pub fn scale_encoder(&self, percent: u32) {
+        let (filter, (w, h)) = {
+            let inner = self.inner.lock();
+            let Some(peer) = inner.webrtc.as_ref() else {
+                return;
+            };
+            let Some(filter) = peer.pipeline.by_name("streamarr_size") else {
+                return;
+            };
+            (filter, peer.output_size)
+        };
+        let mut caps = filter.property::<gst::Caps>("caps");
+        let Some(s) = caps.make_mut().structure_mut(0) else {
+            return;
+        };
+        let dimension = |n: u32| (((n * percent + 100) / 200).max(1) * 2) as i32;
+        let (width, height) = (dimension(w), dimension(h));
+        if s.get::<i32>("width").ok() == Some(width) && s.get::<i32>("height").ok() == Some(height)
+        {
+            return;
+        }
+        s.set("width", width);
+        s.set("height", height);
+        log::info!("Encoder output {width}x{height} ({percent}%)");
+        filter.set_property("caps", &caps);
+    }
+
+    pub fn timing_report(&self) -> String {
+        self.timing.lock().report()
+    }
+
     pub fn tune_peer(&self, bitrate: u32, fps: u32) {
         let mut inner = self.inner.lock();
         self.fps_limit
@@ -878,6 +1008,7 @@ impl StreamSession {
                 .as_ref()
                 .and_then(|w| w.pipeline.by_name("streamarr_nvenc"))
             {
+                encoder.set_property("vbv-buffer-size", crate::encoder::vbv(bitrate, fps));
                 encoder.set_property("bitrate", bitrate);
                 inner.webrtc_bitrate_kbps = bitrate;
             }
@@ -886,7 +1017,14 @@ impl StreamSession {
 
     /// Request an IDR keyframe from the encoder.
     pub fn request_keyframe(&self) {
-        let inner = self.inner.lock();
+        let mut inner = self.inner.lock();
+        if inner
+            .last_keyframe
+            .is_some_and(|t| t.elapsed().as_millis() < 500)
+        {
+            return;
+        }
+        inner.last_keyframe = Some(Instant::now());
         if let Some(webrtc) = inner.webrtc.as_ref() {
             let structure = gst::Structure::builder("GstForceKeyUnit")
                 .field("all-headers", true)
@@ -1151,9 +1289,55 @@ impl StreamSession {
     }
 }
 
+/// Select the nearest source frame on an absolute timeline. Rebasing on each
+/// late arrival loses frames at non-integral ratios such as 120 -> 90 Hz.
+#[derive(Default)]
+struct FrameCadence {
+    rate: u64,
+    next_ns: u64,
+}
+
+impl FrameCadence {
+    fn accept(&mut self, now: u64, rate: u64, source: u64) -> bool {
+        if rate >= source {
+            self.rate = 0;
+            return true;
+        }
+        let period = 1_000_000_000 / rate;
+        let tolerance = 500_000_000 / source;
+        if self.rate != rate || now.saturating_sub(self.next_ns) >= period {
+            self.rate = rate;
+            self.next_ns = now + period;
+            return true;
+        }
+        if now + tolerance < self.next_ns {
+            return false;
+        }
+        self.next_ns += period;
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractional_cadence_resists_timer_jitter_and_resets_after_stalls() {
+        for rate in [24, 30, 45, 60, 90, 120] {
+            let mut cadence = FrameCadence::default();
+            let delivered = (0..1200u64)
+                .filter(|i| {
+                    let now = i * 1_000_000_000 / 120 + (i % 5) * 90_000;
+                    cadence.accept(now, rate, 120)
+                })
+                .count();
+            assert_eq!(delivered as u64, 10 * rate);
+            assert!(cadence.accept(12_000_000_000, 60, 120));
+            assert!(!cadence.accept(12_001_000_000, 60, 120));
+            assert!(cadence.accept(12_002_000_000, 90, 120));
+        }
+    }
 
     fn new_session() -> StreamSession {
         StreamSession::new(
@@ -1205,6 +1389,18 @@ mod tests {
 
 fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
     let info = gstreamer_video::VideoInfo::from_caps(sample.caps()?).ok()?;
+    // convert_sample expects system-memory caps. Map the buffer only for a requested JPEG.
+    let mapped;
+    let sample = if sample.caps()?.features(0)?.contains("memory:CUDAMemory") {
+        let caps = info.to_caps().ok()?;
+        mapped = gst::Sample::builder()
+            .buffer(&sample.buffer_owned()?)
+            .caps(&caps)
+            .build();
+        &mapped
+    } else {
+        sample
+    };
     let scale = (640.0 / info.width() as f64)
         .min(360.0 / info.height() as f64)
         .min(1.0);
@@ -1223,7 +1419,18 @@ fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
 #[test]
 fn notification_preview_encodes_raw_frame() {
     gst::init().unwrap();
-    let info = gstreamer_video::VideoInfo::builder(gstreamer_video::VideoFormat::Bgra, 1280, 360)
+    check_preview_format(gstreamer_video::VideoFormat::Bgra);
+}
+
+#[test]
+fn notification_preview_encodes_nv12_frame() {
+    gst::init().unwrap();
+    check_preview_format(gstreamer_video::VideoFormat::Nv12);
+}
+
+#[cfg(test)]
+fn check_preview_format(format: gstreamer_video::VideoFormat) {
+    let info = gstreamer_video::VideoInfo::builder(format, 1280, 360)
         .build()
         .unwrap();
     let sample = gst::Sample::builder()

@@ -18,7 +18,7 @@ ENV RUSTUP_HOME=/usr/local/rustup \
 
 RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
     | sh -s -- -y --default-toolchain 1.89.0 \
-    && cargo install cargo-c --version 0.10.18 --locked
+    && cargo --version
 
 ARG GST_WAYLAND_DISPLAY_REV=bc021a4
 RUN git clone https://github.com/games-on-whales/gst-wayland-display.git \
@@ -26,12 +26,6 @@ RUN git clone https://github.com/games-on-whales/gst-wayland-display.git \
     && git -C /build/gst-wayland-display checkout "$GST_WAYLAND_DISPLAY_REV"
 WORKDIR /build/gst-wayland-display
 
-COPY docker/gst-wayland-display-resize.patch /tmp/gst-wayland-display-resize.patch
-RUN git apply /tmp/gst-wayland-display-resize.patch
-
-RUN cargo cinstall --prefix=/usr/local --release 2>&1
-
-RUN mkdir -p /output && \
-    cp -v /usr/local/lib/gstreamer-1.0/libgstwaylanddisplaysrc.so /output/ 2>/dev/null || \
-    find /usr/local -name "*.so" -path "*/gstreamer*" -exec cp -v {} /output/ \; || \
-    find /usr/local -name "libgstwaylanddisplay*" -exec cp -v {} /output/ \;
+COPY docker/gst-wayland-display-*.patch docker/build-wayland.sh docker/nv12.rs docker/nv12.cu /tmp/
+ARG GST_WAYLAND_CUDA=auto
+RUN sh /tmp/build-wayland.sh

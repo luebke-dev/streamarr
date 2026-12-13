@@ -403,39 +403,42 @@ async fn handle_relay(
         return Err(StatusCode::NOT_FOUND);
     }
     let mut ice = build_ice_servers(&state.config);
-    if state.config.turn_ice_url().is_none() {
-        if let Some(relay) = relay {
-            let endpoint = relay
-                .urls
-                .strip_prefix("turn:")
-                .ok_or(StatusCode::BAD_REQUEST)?;
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let ttl = relay.expires_at.saturating_sub(now);
-            if !(1..=3660).contains(&ttl)
-                || !endpoint.split_once(':').is_some_and(|(host, port)| {
-                    !host.is_empty()
-                        && host
-                            .bytes()
-                            .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
-                        && port.parse::<u16>().is_ok_and(|p| p > 0)
-                })
-                || relay.username.is_empty()
-                || relay.credential.is_empty()
-            {
-                return Err(StatusCode::BAD_REQUEST);
-            }
-            let uri = ServerConfig::relay_uri(endpoint, &relay.username, &relay.credential);
-            *session.cloud_relay.lock().await =
-                Some((Instant::now() + Duration::from_secs(ttl), uri));
-            ice.push(serde_json::json!({"urls":relay.urls,"username":relay.username,"credential":relay.credential}));
-        } else {
-            // A reconnect starts with the local configuration. Never reuse
-            // an earlier Cloud lease after opt-out or disconnect.
-            *session.cloud_relay.lock().await = None;
+    if let Some(relay) = relay {
+        let endpoint = relay
+            .urls
+            .strip_prefix("turn:")
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let ttl = relay.expires_at.saturating_sub(now);
+        if !(1..=3660).contains(&ttl)
+            || !endpoint.split_once(':').is_some_and(|(host, port)| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+                    && port.parse::<u16>().is_ok_and(|p| p > 0)
+            })
+            || relay.username.is_empty()
+            || relay.credential.is_empty()
+        {
+            return Err(StatusCode::BAD_REQUEST);
         }
+        let uri = ServerConfig::relay_uri(endpoint, &relay.username, &relay.credential);
+        *session.cloud_relay.lock().await = Some((Instant::now() + Duration::from_secs(ttl), uri));
+        // A scoped lease replaces the LAN relay for this connection only.
+        ice.retain(|entry| {
+            entry["urls"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("stun:"))
+        });
+        ice.push(serde_json::json!({"urls":relay.urls,"username":relay.username,"credential":relay.credential}));
+    } else {
+        // A reconnect starts with the local configuration. Never reuse
+        // an earlier Cloud lease after opt-out or disconnect.
+        *session.cloud_relay.lock().await = None;
     }
     Ok(Json(serde_json::json!({"ice_servers":ice})))
 }
@@ -967,7 +970,48 @@ async fn handle_stop(
     Json(serde_json::json!({"status": "stopped"})).into_response()
 }
 
-/// Return Docker container CPU + memory stats for a session.
+// Cache across viewers, including unavailable readings. Never attribute a
+// different card's utilization to a session on a multi-GPU host.
+fn gpu_percent(output: &str) -> Option<u8> {
+    output.trim().parse::<u8>().ok().filter(|v| *v <= 100)
+}
+
+async fn server_gpu_percent() -> Option<u8> {
+    static CACHE: Mutex<Option<(Instant, Option<u8>)>> = Mutex::const_new(None);
+    let mut cache = CACHE.lock().await;
+    if let Some((at, value)) = *cache {
+        if at.elapsed() < Duration::from_secs(4) {
+            return value;
+        }
+    }
+    let value = tokio::time::timeout(
+        Duration::from_millis(800),
+        tokio::process::Command::new("nvidia-smi")
+            .args([
+                "--query-gpu=utilization.gpu",
+                "--format=csv,noheader,nounits",
+            ])
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .filter(|result| result.status.success())
+    .and_then(|result| gpu_percent(std::str::from_utf8(&result.stdout).ok()?));
+    *cache = Some((Instant::now(), value));
+    value
+}
+
+#[test]
+fn gpu_readings_require_a_single_valid_device() {
+    assert_eq!(gpu_percent(" 98\n"), Some(98));
+    assert_eq!(gpu_percent("N/A"), None);
+    assert_eq!(gpu_percent("101"), None);
+    assert_eq!(gpu_percent("13\n99\n"), None);
+}
+
+/// Return Docker container CPU + memory stats and optional GPU utilization.
 async fn handle_container_stats(
     Path(session_id): Path<String>,
     State(state): State<Arc<AppState>>,
@@ -1021,7 +1065,13 @@ async fn handle_container_stats(
     };
 
     match runtime.stats(&container_name).await {
-        Ok(stats) => Json(serde_json::json!(stats)).into_response(),
+        Ok(stats) => {
+            let mut data = serde_json::json!(stats);
+            if let Some(percent) = server_gpu_percent().await {
+                data["gpu_percent"] = percent.into();
+            }
+            Json(data).into_response()
+        }
         Err(e) => {
             log::warn!("Failed to get stats for {}: {}", container_name, e);
             (
@@ -1066,9 +1116,14 @@ async fn handle_ws_upgrade(
         return forbidden("Not authorized for this session").into_response();
     }
 
-    let preference = crate::encoder::VideoPreference::from_header(
-        headers.get("x-streamarr-hevc").map(|v| v.as_bytes()),
-    );
+    let preference = match query.codecs.as_deref() {
+        Some(codecs) => crate::encoder::VideoPreference::from_client(codecs, |name| {
+            gstreamer::ElementFactory::find(name).is_some()
+        }),
+        None => crate::encoder::VideoPreference::from_header(
+            headers.get("x-streamarr-hevc").map(|v| v.as_bytes()),
+        ),
+    };
     let takeover = principal.has_scope("lightrays:takeover");
     let shared = takeover || principal.has_scope("lightrays:join");
     if shared && principal.subject != session.owner_sub {
@@ -1077,13 +1132,7 @@ async fn handle_ws_upgrade(
     ws.protocols(["lightrays"])
         .on_upgrade(move |socket| {
             handle_websocket(
-                socket,
-                session_id,
-                state,
-                preference,
-                shared,
-                takeover,
-                query.fit_width.zip(query.fit_height),
+                socket, session_id, state, preference, shared, takeover, query,
             )
         })
         .into_response()
@@ -1096,8 +1145,12 @@ async fn handle_websocket(
     preference: crate::encoder::VideoPreference,
     shared: bool,
     mut takeover: bool,
-    bounds: Option<(u32, u32)>,
+    query: WsAuthQuery,
 ) {
+    let bounds = query.fit_width.zip(query.fit_height);
+    let instance = query
+        .instance
+        .and_then(|id| uuid::Uuid::parse_str(&id).ok());
     let (mut ws_tx, mut ws_rx) = socket.split();
 
     // Look up session
@@ -1119,7 +1172,7 @@ async fn handle_websocket(
         return;
     };
     let mut peers = session.peers.lock().await;
-    let admission = peers.enter(shared);
+    let admission = peers.enter_instance(shared, instance);
     if let Some((id, _)) = &admission {
         peer.register_inputs(*id, takeover);
     }
@@ -1163,18 +1216,25 @@ async fn handle_websocket(
         .map(|s| format!("{s}.monitor"))
         .unwrap_or_default();
     let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-    let bitrate = session.bitrate_kbps;
+    let bitrate = query
+        .start_kbps
+        .filter(|v| (1000..=150000).contains(v))
+        .unwrap_or(session.bitrate_kbps);
+    let gcc = query.gcc.unwrap_or(false);
+    let motion = query.motion.unwrap_or(false);
+    let busy = server_gpu_percent().await.is_some_and(|p| p >= 90);
     let stun_server = state.config.stun_server.clone();
-    let turn_server = if state.config.turn_ice_url().is_some() {
-        state.config.turn_gstreamer_url()
-    } else {
-        session.cloud_relay.lock().await.as_ref()
-            .filter(|(until, _)| *until > Instant::now())
-            .map(|(_, uri)| uri.clone()).unwrap_or_default()
-    };
+    let turn_server = session
+        .cloud_relay
+        .lock()
+        .await
+        .take()
+        .filter(|(until, _)| *until > Instant::now())
+        .map(|(_, uri)| uri)
+        .unwrap_or_else(|| state.config.turn_gstreamer_url());
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
-        stream.set_video_preference(preference);
+        stream.set_video_preference(preference, gcc, busy, motion);
         stream.start_webrtc(
             bitrate,
             &audio_device,
@@ -1186,6 +1246,13 @@ async fn handle_websocket(
     })
     .await;
 
+    // A client negotiating optional codecs can reconnect with H.264.
+    let encoder_failure =
+        if query.codecs.is_some() && preference != crate::encoder::VideoPreference::H264 {
+            PeerExit::Disconnected
+        } else {
+            PeerExit::Failed
+        };
     if !matches!(webrtc_result, Ok(Ok(()))) {
         metrics::WEBRTC_FAILURES_TOTAL.inc();
         log::error!("WebRTC start failed: {webrtc_result:?}");
@@ -1194,7 +1261,7 @@ async fn handle_websocket(
                 serde_json::json!({"error":"WebRTC start failed"}).to_string(),
             ))
             .await;
-        finish_peer(state, session, session_id, id, peer, PeerExit::Failed).await;
+        finish_peer(state, session, session_id, id, peer, encoder_failure).await;
         return;
     }
     metrics::WEBRTC_CONNECTIONS_TOTAL.inc();
@@ -1216,6 +1283,9 @@ async fn handle_websocket(
 
     let mut feedback = tokio::time::interval(std::time::Duration::from_millis(8));
     feedback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut timing = tokio::time::interval(Duration::from_secs(1));
+    timing.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    timing.reset();
     let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(ready_timeout);
     let mut waiting = shared;
@@ -1244,8 +1314,8 @@ async fn handle_websocket(
                             let _ = ws_tx.send(Message::Close(None)).await;
                             break;
                         }
-                        if waiting && serde_json::from_str::<serde_json::Value>(&text)
-                            .is_ok_and(|msg| msg["type"] == "ready") {
+                        if text == r#"{"type":"ready"}"# || (waiting && serde_json::from_str::<serde_json::Value>(&text)
+                            .is_ok_and(|msg| msg["type"] == "ready")) {
                             waiting=false;
                             if takeover {
                                 let peers=session.peers.lock().await;
@@ -1268,6 +1338,9 @@ async fn handle_websocket(
                     _ => {}
                 }
             }
+            _ = timing.tick() => {
+                if ws_tx.send(Message::Text(peer.timing_report())).await.is_err() { break; }
+            }
             _ = feedback.tick() => {
                 for msg in session.stream.feedback() {
                     if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
@@ -1275,6 +1348,10 @@ async fn handle_websocket(
             }
             sig = sig_rx.recv() => {
                 match sig {
+                    Some(SignalingMessage::Bandwidth(kbps)) => {
+                        let json = serde_json::json!({"type":"bandwidth","kbps":kbps}).to_string();
+                        if ws_tx.send(Message::Text(json)).await.is_err() { break; }
+                    }
                     Some(SignalingMessage::SdpOffer(sdp)) => {
                         let json = serde_json::json!({"type": "offer", "sdp": sdp}).to_string();
                         if ws_tx.send(Message::Text(json)).await.is_err() {
@@ -1311,7 +1388,7 @@ async fn handle_websocket(
                     log::warn!("Pipeline error for session {} — tearing down", session_id);
                     let json = serde_json::json!({ "type": "pipeline_error" }).to_string();
                     let _ = ws_tx.send(Message::Text(json)).await;
-                    exit = PeerExit::Failed;
+                    exit = encoder_failure;
                     break;
                 }
             }
@@ -1411,6 +1488,9 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer:
                 (data["bitrate"].as_u64(), data["fps"].as_u64())
             {
                 peer.tune_peer(kbps as u32, fps as u32);
+                if let Some(scale @ (50 | 67 | 80 | 100)) = data["scale"].as_u64() {
+                    peer.scale_encoder(scale as u32);
+                }
             }
         }
         "keyframe" => {

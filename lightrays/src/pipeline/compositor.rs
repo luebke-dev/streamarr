@@ -51,6 +51,40 @@ pub fn cleanup_stale_sockets(xdg_runtime_dir: &str) {
     }
 }
 
+fn cuda_device() -> Option<u32> {
+    let id = std::env::var("LIGHTRAYS_CUDA_DEVICE")
+        .ok()?
+        .parse::<u32>()
+        .ok()?;
+    if id > i32::MAX as u32 {
+        return None;
+    }
+    static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    (*AVAILABLE.get_or_init(|| {
+        gst::ElementFactory::find("waylanddisplaysrc").is_some_and(|factory| {
+            factory.static_pad_templates().iter().any(|pad| {
+                let caps = pad.caps();
+                (0..caps.size()).any(|i| {
+                    caps.features(i)
+                        .is_some_and(|f| f.contains("memory:CUDAMemory"))
+                })
+            })
+        })
+    }))
+    .then_some(id)
+}
+
+pub fn gpu_capture() -> bool {
+    let available = |name: &str| gst::ElementFactory::find(name).is_some();
+    available("cudaconvertscale")
+        && available("cudadownload")
+        && (cuda_device().is_some()
+            || (std::env::var("LIGHTRAYS_DMABUF").as_deref() == Ok("1")
+                && available("glupload")
+                && available("glcolorconvert")
+                && available("cudaupload")))
+}
+
 /// Start the `waylanddisplaysrc` compositor pipeline at the given size
 /// and frame rate. Returns the populated [`Compositor`] plus the socket
 /// name (`wayland-0`, ...).
@@ -71,10 +105,42 @@ pub fn start(
         "software".to_string()
     };
 
+    let cuda = cuda_device().filter(|_| gpu_capture());
+    let device = cuda
+        .map(|id| format!("cuda-device-id={id}"))
+        .unwrap_or_default();
+    let (kind, upload) = if let Some(id) = cuda {
+        log::info!("Native CUDA capture on device {id}");
+        let nv12 = std::env::var("LIGHTRAYS_CUDA_NV12").as_deref() == Ok("1")
+            && width % 2 == 0
+            && height % 2 == 0
+            && gst::ElementFactory::find("waylanddisplaysrc").is_some_and(|factory| {
+                let caps = gst::Caps::builder("video/x-raw")
+                    .features(["memory:CUDAMemory"])
+                    .field("format", "NV12")
+                    .build();
+                factory
+                    .static_pad_templates()
+                    .iter()
+                    .any(|pad| pad.caps().can_intersect(&caps))
+            });
+        if nv12 {
+            ("video/x-raw(memory:CUDAMemory),format=NV12,colorimetry=bt709,interlace-mode=progressive,pixel-aspect-ratio=1/1", "")
+        } else {
+            ("video/x-raw(memory:CUDAMemory),format=BGRA", "")
+        }
+    } else if gpu_capture() {
+        // Force GL to render into a regular texture before CUDA import.
+        // Passing through the external AB24 texture yields corrupt frames on NVIDIA.
+        log::info!("DMA-BUF capture via EGL and CUDA");
+        ("video/x-raw(memory:DMABuf),format=DMA_DRM","! glupload ! glcolorconvert ! video/x-raw(memory:GLMemory),format=BGRA ! cudaupload ! video/x-raw(memory:CUDAMemory),format=BGRA")
+    } else {
+        ("video/x-raw", "")
+    };
     let pipeline_str = format!(
-        "waylanddisplaysrc render_node={render_node} name=wolf_wl_src \
+        "waylanddisplaysrc render_node={render_node} {device} name=wolf_wl_src \
          ! capsfilter name=res_filter \
-           caps=video/x-raw,width={width},height={height},framerate={fps}/1 \
+           caps=\"{kind},width={width},height={height},framerate={fps}/1\" {upload} \
          ! appsink name=compositor_sink emit-signals=false \
            sync=false max-buffers=2 drop=true"
     );

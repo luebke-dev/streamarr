@@ -8,6 +8,7 @@ pub struct Inputs(HashMap<u64, Device>);
 #[derive(Default)]
 struct Device {
     pending: bool,
+    axis_sequence: [u64; 4],
     held: HashMap<Control, Value>,
 }
 
@@ -83,6 +84,14 @@ impl Inputs {
             return;
         };
         if let Some((key, held)) = control(v) {
+            // Motion and reliable state updates can arrive out of order.
+            if let (Control::Axis(0, stick, axis), Some(seq)) = (&key, v["seq"].as_u64()) {
+                let latest = &mut device.axis_sequence[(stick * 2 + axis) as usize];
+                if seq <= *latest {
+                    return;
+                }
+                *latest = seq;
+            }
             if held {
                 device.held.insert(key, v.clone());
             } else {
@@ -198,4 +207,17 @@ mod tests {
         i.leave(2, |v| released = v["pressed"] == false);
         assert!(released)
     }
+}
+
+#[test]
+fn delayed_motion_cannot_undo_a_release() {
+    let mut inputs = Inputs::default();
+    inputs.enter(1, false);
+    let mut sent = Vec::new();
+    for (axis, seq, value) in [(0, 2, 1), (0, 4, 0), (0, 3, -1), (0, 4, 0), (1, 1, 1)] {
+        let v =
+            serde_json::json!({"type":"gamepadaxis","stick":0,"axis":axis,"seq":seq,"value":value});
+        inputs.route(1, &v, |v| sent.push(v["value"].as_i64().unwrap()));
+    }
+    assert_eq!(sent, [1, 0, 1]);
 }

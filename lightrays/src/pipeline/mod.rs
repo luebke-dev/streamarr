@@ -2,3 +2,4 @@
 
 pub mod bridge;
 pub mod compositor;
+pub mod timing;
