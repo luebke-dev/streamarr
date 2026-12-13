@@ -126,7 +126,28 @@ fn maps_only_published_udp_host_candidates() {
     }
 }
 
-pub fn configure_ice(webrtcbin: &gst::Element, stun_server: &str, turn_server: &str) {
+// A published host path should not wait seconds for STUN gathering.
+// Keep the normal retry count and all relay candidates. Link and retry
+// connections use libnice defaults.
+fn tune_lan_gathering(ice: &glib::Object) {
+    if ice.find_property("agent").is_none() {
+        return;
+    }
+    if let Some(agent) = ice.property::<Option<glib::Object>>("agent") {
+        if agent.type_().name() == "NiceAgent"
+            && agent.find_property("stun-initial-timeout").is_some()
+        {
+            agent.set_property("stun-initial-timeout", 60u32);
+        }
+    }
+}
+
+pub fn configure_ice(
+    webrtcbin: &gst::Element,
+    stun_server: &str,
+    turn_server: &str,
+    prefer_lan: bool,
+) {
     if lan_address().is_some() {
         if let Some(ice) = webrtcbin.property::<Option<glib::Object>>("ice-agent") {
             if ice.find_property("min-rtp-port").is_some()
@@ -134,6 +155,9 @@ pub fn configure_ice(webrtcbin: &gst::Element, stun_server: &str, turn_server: &
             {
                 ice.set_property("max-rtp-port", LAN_MAX);
                 ice.set_property("min-rtp-port", LAN_MIN);
+                if prefer_lan {
+                    tune_lan_gathering(&ice);
+                }
             }
         }
     }
@@ -432,6 +456,18 @@ pub fn setup_data_channel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lan_gathering_only_shortens_the_initial_timeout() {
+        gst::init().unwrap();
+        let peer = gst::ElementFactory::make("webrtcbin").build().unwrap();
+        let ice = peer.property::<glib::Object>("ice-agent");
+        let agent = ice.property::<glib::Object>("agent");
+        let retries = agent.property::<u32>("stun-max-retransmissions");
+        tune_lan_gathering(&ice);
+        assert_eq!(agent.property::<u32>("stun-initial-timeout"), 60);
+        assert_eq!(agent.property::<u32>("stun-max-retransmissions"), retries);
+    }
 
     #[test]
     fn releases_an_ice_agent_even_before_the_first_frame() {

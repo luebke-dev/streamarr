@@ -1172,7 +1172,8 @@ async fn handle_websocket(
         return;
     };
     let mut peers = session.peers.lock().await;
-    let admission = peers.enter_instance(shared, instance);
+    let handoff = query.handoff == Some(true) && instance.is_some();
+    let admission = peers.enter_instance(shared, instance, handoff);
     if let Some((id, _)) = &admission {
         peer.register_inputs(*id, takeover);
     }
@@ -1234,7 +1235,13 @@ async fn handle_websocket(
         .unwrap_or_else(|| state.config.turn_gstreamer_url());
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
-        stream.set_video_preference(preference, gcc, busy, motion);
+        stream.set_video_preference(
+            preference,
+            gcc,
+            busy,
+            motion,
+            query.prefer_lan == Some(true),
+        );
         stream.start_webrtc(
             bitrate,
             &audio_device,
@@ -1288,7 +1295,7 @@ async fn handle_websocket(
     timing.reset();
     let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(ready_timeout);
-    let mut waiting = shared;
+    let mut waiting = shared || handoff;
     // Message loop: multiplex between browser→server, GStreamer→browser, and container death
     loop {
         tokio::select! {
@@ -1317,6 +1324,9 @@ async fn handle_websocket(
                         if text == r#"{"type":"ready"}"# || (waiting && serde_json::from_str::<serde_json::Value>(&text)
                             .is_ok_and(|msg| msg["type"] == "ready")) {
                             waiting=false;
+                            if handoff {
+                                session.peers.lock().await.ready(id);
+                            }
                             if takeover {
                                 let peers=session.peers.lock().await;
                                 peer.take_inputs();

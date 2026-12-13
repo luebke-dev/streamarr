@@ -238,6 +238,8 @@ fn unix_now() -> u64 {
 #[derive(Deserialize)]
 pub struct WsAuthQuery {
     pub instance: Option<String>,
+    pub handoff: Option<bool>,
+    pub prefer_lan: Option<bool>,
     pub codecs: Option<String>,
     pub gcc: Option<bool>,
     pub motion: Option<bool>,

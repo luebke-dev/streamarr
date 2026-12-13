@@ -161,6 +161,7 @@ pub(crate) struct SessionInner {
     gcc: bool,
     busy: bool,
     motion: bool,
+    prefer_lan: bool,
     last_keyframe: Option<Instant>,
     packet_size: u32,
     audio_channels: u32,
@@ -346,6 +347,7 @@ impl StreamSession {
                 gcc: false,
                 busy: false,
                 motion: false,
+                prefer_lan: false,
                 last_keyframe: None,
                 packet_size: 1200,
                 audio_channels: 2,
@@ -633,6 +635,7 @@ impl StreamSession {
             &webrtcbin,
             &inner.webrtc_stun_server,
             &inner.webrtc_turn_server,
+            inner.prefer_lan,
         );
 
         // Setup signal handlers (negotiation, ICE, state changes, bus)
@@ -885,12 +888,14 @@ impl StreamSession {
         gcc: bool,
         busy: bool,
         motion: bool,
+        prefer_lan: bool,
     ) {
         let mut inner = self.inner.lock();
         inner.video_preference = preference;
         inner.gcc = gcc;
         inner.busy = busy;
         inner.motion = motion;
+        inner.prefer_lan = prefer_lan;
     }
 
     pub fn feedback(&self) -> Vec<String> {
