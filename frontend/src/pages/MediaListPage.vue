@@ -142,6 +142,7 @@ import {
   provideLayoutEditor,
   layoutExists as sharedLayoutExists,
 } from 'src/composables/useLayoutEditor'
+import { arrangeHome, readHomePreferences } from 'src/services/homeSections'
 import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
 import AddSectionButton from 'src/components/sections/AddSectionButton.vue'
@@ -159,6 +160,7 @@ provideLayoutEditor(editor)
 // Layout state
 const loadingLayout = ref(false)
 const layoutSections = ref([])
+const homePrefs = ref({})
 const layoutExists = sharedLayoutExists
 const isFallbackLayout = ref(false)
 const creatingLayout = ref(false)
@@ -178,6 +180,10 @@ const isGames = computed(() => mediaType.value === MediaTypes.GAMES)
 // Sections to display: edit mode shows all (from editor), normal mode shows enabled only
 const displaySections = computed(() => {
   if (editor.editMode.value) return editor.allSections.value
+  if (isHomePage.value) {
+    const visible = arrangeHome(layoutSections.value, homePrefs.value)
+    return visible.length ? visible : layoutSections.value
+  }
   return layoutSections.value
 })
 
@@ -257,11 +263,16 @@ async function loadLayout() {
         { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
       )
     } else {
-      response = await fetchLayout(
-        `/api/page-layouts/slug/home${renderedSuffix}`,
-        {},
-        { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
-      )
+      const [layout, preferences] = await Promise.all([
+        fetchLayout(
+          `/api/page-layouts/slug/home${renderedSuffix}`,
+          {},
+          { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
+        ),
+        readHomePreferences().catch(() => ({})),
+      ])
+      response = layout
+      homePrefs.value = preferences
     }
     const layout = response.data
     layoutExists.value = true

@@ -47,6 +47,23 @@ export function useSearchAPI(router) {
   const typeCounts = ref({})
   let lastSearch = { query: null, filters: {} }
 
+  const pagination = {
+    searchResults,
+    listResults,
+    totalResults,
+    searchSource,
+    currentPage,
+    totalPages,
+    typeCounts,
+  }
+  function snapshot() {
+    return Object.fromEntries(Object.entries(pagination).map(([key, state]) => [key, state.value]))
+  }
+  function resume(saved, query, filters) {
+    for (const [key, state] of Object.entries(pagination)) state.value = saved[key]
+    lastSearch = { query, filters }
+  }
+
   // Lookup tables / option lists
   const genreNames = ref({})
   const allGenreOptions = ref([])
@@ -325,6 +342,8 @@ export function useSearchAPI(router) {
     containerOptions,
     contentRatingOptions,
     genreNames,
+    snapshot,
+    resume,
     // actions
     performSearch,
     loadMore,

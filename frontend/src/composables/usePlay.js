@@ -6,6 +6,7 @@
  */
 
 import { api } from 'boot/axios'
+import { getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import { getNativePlayer } from 'src/services/nativePlayer'
@@ -523,8 +524,9 @@ export async function seekPlayback(mediaId, position, currentSessionId = null, o
   return response.data
 }
 
-export async function getMediaStreams(contentId) {
-  return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000 })).data
+export async function getMediaStreams(contentId, sourceId) {
+  const params=sourceId?{media_source_id:sourceId}:undefined
+  return (await api.get(`/api/media/${contentId}/streams`, { timeout: 10000, params })).data
 }
 
 /**
@@ -550,8 +552,7 @@ export async function getTrickplayManifest(sessionId, token) {
  * @returns {string} Full URL to HLS playlist
  */
 export function getPlaylistUrl(sessionId, token) {
-  const baseUrl = api.defaults.baseURL || window.location.origin
-  return `${baseUrl}/api/stream/${sessionId}/playlist.m3u8?token=${encodeURIComponent(token)}`
+  return streamUrl(`${sessionId}/playlist.m3u8`, token)
 }
 
 /**
@@ -561,8 +562,18 @@ export function getPlaylistUrl(sessionId, token) {
  * @returns {string} Full URL to the direct media file stream
  */
 export function getDirectFileUrl(token) {
-  const baseUrl = api.defaults.baseURL || window.location.origin
-  return `${baseUrl}/api/stream/file?token=${encodeURIComponent(token)}`
+  return streamUrl('file', token)
+}
+
+export function getAudioFileUrl(token) {
+  return streamUrl('audio/file', token)
+}
+
+// Native players and HTML audio bypass the Axios request interceptor.
+// Resolve the active LAN/Link route each time a source is opened.
+function streamUrl(path, token) {
+  const baseUrl = getServerUrl(window.location.origin).replace(/\/+$/, '')
+  return `${baseUrl}/api/stream/${path}?token=${encodeURIComponent(token)}`
 }
 
 /**

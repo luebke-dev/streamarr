@@ -57,6 +57,7 @@ export function useMediaTracks({
   const trackTimers = useTimeoutRegistry()
   let savedTrackPreferences = null
   let loadedTracksContentId = null
+  let loadedSourceId = null
   let listenerPlayer = null
 
   const subtitleLabel = (stream, fallback) => {
@@ -105,7 +106,12 @@ export function useMediaTracks({
   }
 
   const resetTrackStateForContent = (contentId) => {
-    if (loadedTracksContentId === contentId) return
+    if (
+      loadedTracksContentId === contentId &&
+      loadedSourceId === videoPlayerStore.currentMediaSourceId
+    )
+      return
+    loadedSourceId = videoPlayerStore.currentMediaSourceId
     releaseManagedSubtitleTracks()
     audioTracks.value = []
     subtitleTracks.value = []
@@ -119,7 +125,9 @@ export function useMediaTracks({
     if (!preferences) return null
     if (kind === 'audio') {
       if (preferences.selected_audio_track_index != null) {
-        return items.findIndex((item) => item.streamIndex === preferences.selected_audio_track_index)
+        return items.findIndex(
+          (item) => item.streamIndex === preferences.selected_audio_track_index,
+        )
       }
       if (preferences.selected_audio_language) {
         return items.findIndex((item) => item.language === preferences.selected_audio_language)
@@ -130,7 +138,9 @@ export function useMediaTracks({
       return items.findIndex((item) => item.id === preferences.selected_subtitle_track_id)
     }
     if (preferences.selected_subtitle_track_index != null) {
-      return items.findIndex((item) => item.streamIndex === preferences.selected_subtitle_track_index)
+      return items.findIndex(
+        (item) => item.streamIndex === preferences.selected_subtitle_track_index,
+      )
     }
     if (preferences.selected_subtitle_language) {
       return items.findIndex((item) => item.language === preferences.selected_subtitle_language)
@@ -139,10 +149,12 @@ export function useMediaTracks({
   }
 
   const loadTracksFromAPI = async (contentId) => {
+    const sourceId = videoPlayerStore.currentMediaSourceId
     resetTrackStateForContent(contentId)
     try {
-      const data = await getMediaStreams(contentId)
+      const data = await getMediaStreams(contentId, sourceId)
       const preferences = await loadSavedTrackPreferences(contentId)
+      if (contentId !== getContentId() || sourceId !== videoPlayerStore.currentMediaSourceId) return
 
       logger.debug('[useMediaTracks] API response:', data)
       logger.debug('[useMediaTracks] Quality options from API:', data.quality_options)
@@ -528,6 +540,13 @@ export function useMediaTracks({
       }
     },
     { immediate: true },
+  )
+
+  watch(
+    () => videoPlayerStore.currentMediaSourceId,
+    (sourceId) => {
+      if (sourceId && getContentId() && getContentType()) loadTracksFromAPI(getContentId())
+    },
   )
 
   // Watch for contentId changes (when it becomes available)

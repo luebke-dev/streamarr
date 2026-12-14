@@ -1,5 +1,6 @@
 <template>
-  <q-page class="play-page" :data-tv-game="status === 'game-streaming' ? '' : undefined">
+  <q-page class="play-page" :class="{'mini-video':mini}" :data-tv-game="status === 'game-streaming' ? '' : undefined">
+    <q-btn v-if="mini && status!=='streamable'" class="absolute-top-right z-top" flat round icon="mdi-close" :aria-label="t('common.close')" @click="emit('dismiss')" />
     <!-- Status screens: loading, downloading, error, no-release -->
     <PlayStatusScreen
       v-if="loading || status === 'downloading' || status === 'error' || status === 'no-release'"
@@ -137,7 +138,12 @@
       />
 
       <!-- Custom Player Controls Overlay -->
-      <CustomPlayerControls
+      <div v-if="mini" class="mini-controls">
+        <q-btn flat round icon="mdi-arrow-expand" :aria-label="t('settings.expandVideo')" @click="emit('expand')" />
+        <q-btn flat round :icon="isPlaying?'mdi-pause':'mdi-play'" :aria-label="t(isPlaying?'common.pause':'common.play')" @click="togglePlayPause" />
+        <q-btn flat round icon="mdi-close" :aria-label="t('common.close')" @click="emit('dismiss')" />
+      </div>
+      <CustomPlayerControls v-show="!mini"
         :player-state="playerControlState"
         :media-state="mediaControlState"
         :navigation-state="navigationControlState"
@@ -156,19 +162,23 @@
         @select-quality="handleQualityChange"
         @identify-song="handleIdentifySong"
         @report-problem="showReportDialog = true"
-      />
+      >
+        <template #window-control>
+          <q-btn v-if="!isAndroidApp() && !isDesktopApp() && !partyStore.isInParty" class="minimize-video" flat round dense icon="mdi-picture-in-picture-bottom-right" :aria-label="t('settings.miniVideo')" @click="emit('minimize')" />
+        </template>
+      </CustomPlayerControls>
 
       <!-- Report Problem Dialog -->
       <ReportProblemDialog v-model="showReportDialog" :media-uuid="uuid" @submitted="goBack" />
 
       <!-- Skip Intro/Outro Overlays -->
       <SkipOverlay
-        :visible="showSkipIntro"
+        :visible="!mini && showSkipIntro"
         :label="$t('player.skipIntro')"
         @skip="skipToPosition(activeIntroMarker?.end)"
       />
       <SkipOverlay
-        :visible="showSkipOutro || showSkipCredits"
+        :visible="!mini && (showSkipOutro || showSkipCredits)"
         :label="showSkipCredits ? $t('player.skipCredits') : $t('player.skipOutro')"
         @skip="skipToPosition(showSkipCredits ? videoDuration : markers?.outro_end)"
       />
@@ -247,8 +257,20 @@ const PlayStatusScreen = defineAsyncComponent(() => import('components/PlayStatu
 const ReportProblemDialog = defineAsyncComponent(() => import('components/ReportProblemDialog.vue'))
 const IdentifySongDialog = defineAsyncComponent(() => import('components/IdentifySongDialog.vue'))
 
-const route = useRoute()
+const props=defineProps({playbackRoute:Object,mini:Boolean})
+const emit=defineEmits(['minimize','expand','dismiss','advance'])
+const currentRoute=useRoute()
+const route = {
+  get params() { return (props.playbackRoute || currentRoute).params },
+  get query() { return (props.playbackRoute || currentRoute).query },
+  get path() { return (props.playbackRoute || currentRoute).path },
+  get fullPath() { return (props.playbackRoute || currentRoute).fullPath },
+}
 const router = useRouter()
+const playbackNavigation={
+  replace:target=>props.mini?emit('advance',target):router.replace(target),
+  back:()=>props.mini?emit('dismiss'):router.back(),
+}
 const { t } = useI18n()
 function gameSummary({ duration, fps, bytes }) {
   Notify.create({
@@ -492,7 +514,7 @@ const {
   playPreviousEpisode,
   playNextEpisode,
   resetEpisodeNavigation,
-} = useEpisodeNavigation({ uuid, contentType, router })
+} = useEpisodeNavigation({ uuid, contentType, router:playbackNavigation })
 
 const {
   resetPlaylistNavigation,
@@ -508,7 +530,7 @@ const {
   playlistId,
   playlistIndex,
   contentType,
-  router,
+  router:playbackNavigation,
   episodeNavigation: {
     hasPreviousEpisode,
     hasNextEpisode,
@@ -1344,7 +1366,7 @@ const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl
     wsStore,
     videoJsPlayer,
     nativePlayer,
-    router,
+    router: playbackNavigation,
     remoteControlStore,
     transcodeStartPosition,
     onSeek: (position) => videoPlayerStore.seek(position),
@@ -1427,7 +1449,7 @@ updateProgressRef.current = updateProgress
 const { checkContent: checkServerContent } = usePlaybackBootstrap({
   uuid,
   contentType,
-  router,
+  router: playbackNavigation,
   contentInfo,
   videoDuration,
   status,
@@ -1523,7 +1545,7 @@ function leaveGame() {
 }
 
 const goBack = () => {
-  router.back()
+  playbackNavigation.back()
 }
 
 // Player picked a platform/version: launch it. If its ROM isn't downloaded
@@ -1757,6 +1779,11 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.play-page.mini-video {
+  position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom)); width:min(390px,calc(100vw - 32px)); aspect-ratio:16/9; min-height:0!important; z-index:1900; border-radius:14px; overflow:hidden; box-shadow:0 6px 32px #0009;
+  .player-wrapper {height:100%}
+}
+.mini-controls { position:absolute; inset:auto 0 0; display:flex; justify-content:space-between; padding:8px; background:linear-gradient(transparent,#000b); color:white; }
 .play-page {
   background: #0a0a0a;
   padding: 0;

@@ -14,6 +14,19 @@
         </div>
       </div>
 
+      <div class="row q-gutter-sm q-mb-lg">
+        <q-btn
+          v-for="section in ['home','playback', 'gaming']"
+          :key="section"
+          outline
+          rounded
+          no-caps
+          :icon="section==='home'?'mdi-home-outline':section === 'gaming' ? 'mdi-gamepad-variant' : 'mdi-play-circle-outline'"
+          :label="$t('settings.' + section)"
+          @click="$refs[section].$el.scrollIntoView({ block: 'start' })"
+        />
+      </div>
+
       <!-- Profile Section -->
       <div class="row q-col-gutter-md q-mb-lg">
         <!-- Profile Information -->
@@ -332,10 +345,11 @@
       </div>
 
       <!-- Playback Preferences Section -->
-      <PlaybackSection />
+      <PlaybackSection ref="playback" style="scroll-margin-top: 80px" />
 
       <!-- Gaming Preferences Section -->
-      <GamingSection />
+      <HomeSection ref="home" style="scroll-margin-top:80px" />
+      <GamingSection ref="gaming" style="scroll-margin-top: 80px" />
 
       <!-- Devices Section -->
       <DevicesSection @current-device-removed="onCurrentDeviceRemoved" />
@@ -517,6 +531,7 @@ import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vu
 import DevicesSection from 'src/components/user-settings/DevicesSection.vue'
 import DesktopReportDialog from 'src/components/DesktopReportDialog.vue'
 import PlaybackSection from 'src/components/user-settings/PlaybackSection.vue'
+import HomeSection from 'src/components/user-settings/HomeSection.vue'
 import GamingSection from 'src/components/user-settings/GamingSection.vue'
 import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/utils/mediaLanguages'
 

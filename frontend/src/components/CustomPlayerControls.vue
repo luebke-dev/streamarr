@@ -250,6 +250,7 @@
       <q-btn flat round dense color="white" @click="$emit('back')" class="back-button">
         <q-icon name="mdi-arrow-left" :size="iconSizeLg" />
       </q-btn>
+      <slot name="window-control" />
       <div class="title-info">
         <div class="title-text">{{ title }}</div>
         <div v-if="subtitle" class="subtitle-text">{{ subtitle }}</div>
@@ -260,6 +261,7 @@
 </template>
 
 <script setup>
+import {formatEndTime as formatEnd} from 'src/composables/useMediaFormatters'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -420,19 +422,7 @@ const volumeIcon = computed(() => {
 })
 
 // Methods
-const formatEndTime = () => {
-  const remainingSeconds = totalDuration.value - realCurrentTime.value
-  if (!isFinite(remainingSeconds) || remainingSeconds < 0) return '--:--'
-
-  const now = new Date()
-  const endTime = new Date(now.getTime() + remainingSeconds * 1000)
-
-  return endTime.toLocaleTimeString(locale.value, {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-}
+const formatEndTime = () => formatEnd(totalDuration.value-realCurrentTime.value,locale.value)
 
 const handleOverlayClick = (e) => {
   // Only toggle play/pause if clicking on the overlay itself, not on controls

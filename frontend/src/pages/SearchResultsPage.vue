@@ -13,6 +13,8 @@
         </div>
 
         <q-btn
+          rounded
+          no-wrap
           outline
           no-caps
           icon="mdi-tune-variant"
@@ -115,7 +117,7 @@
           </div>
 
           <template v-else>
-            <aside v-if="preview" class="search-preview">
+            <aside v-if="tvActive && preview" class="search-preview">
               <ArtworkImage
                 v-if="getPosterUrl(preview)"
                 :src="getPosterUrl(preview)"
@@ -127,22 +129,28 @@
                 <p>{{ preview.description || preview.overview || preview.tagline }}</p>
               </div>
             </aside>
-            <div class="results-grid">
-              <PosterCard
-                v-for="(item, idx) in searchResults"
-                :key="resultKey(item, idx)"
-                :type="getCardType(item)"
-                :title="item.title"
-                :image-url="getPosterUrl(item)"
-                :subtitle="getSubtitle(item)"
-                :rating="item.rating"
-                :platforms="item.platforms"
-                :couch-id="String(resultKey(item, idx))"
-                @focusin="selected = item"
-                @mouseenter="selected = item"
-                @click="navigateToResult(item)"
-              />
-            </div>
+            <SearchGrid
+              class="results-grid"
+              :items="searchResults"
+              :card-type="getCardType"
+              v-slot="{ item, index: idx }"
+            >
+              <div :key="resultKey(item, idx)" class="search-item">
+                <PosterCard
+                  :type="getCardType(item)"
+                  :title="item.title"
+                  :image-url="getPosterUrl(item)"
+                  :subtitle="getSubtitle(item)"
+                  :rating="item.rating"
+                  :platforms="item.platforms"
+                  :couch-id="String(resultKey(item, idx))"
+                  @focusin="selected = item"
+                  @mouseenter="selected = item"
+                  @click="navigateToResult(item)"
+                />
+                <PosterCaption :item="item" :subtitle="getSubtitle(item)" />
+              </div>
+            </SearchGrid>
 
             <!-- The button auto-loads the next page once it scrolls into view, and
                  stays clickable for keyboard and screen-reader users. (QIntersection
@@ -181,10 +189,19 @@
   </q-page>
 </template>
 
+<script>
+// Only the last search, in memory for the lifetime of its signed-in account.
+const searches = new WeakMap()
+</script>
 <script setup>
+import SearchGrid from 'components/SearchGrid.vue'
+import PosterCaption from 'components/PosterCaption.vue'
+import { useAuthStore } from 'src/stores/auth'
+import { useCouchMode } from 'src/composables/useCouchMode'
+
 import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { computed, ref } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { useRoute, useRouter, onBeforeRouteLeave } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import SearchFilterBar from 'components/SearchFilterBar.vue'
 import PosterCard from 'components/PosterCard.vue'
@@ -201,6 +218,7 @@ import {
   PANEL_FILTER_KEYS,
 } from 'src/utils/searchOptions'
 
+const { active: tvActive } = useCouchMode()
 const route = useRoute()
 const router = useRouter()
 const { t } = useI18n()
@@ -218,6 +236,8 @@ const {
 
 // Data layer (results, loading, options, WebSocket, navigation).
 const {
+  snapshot,
+  resume,
   searchResults,
   listResults,
   totalResults,
@@ -240,7 +260,48 @@ const {
   filterStudioOptions,
 } = useSearchAPI(router)
 
+const account = useAuthStore().user
+const previous = searches.get(account)
+searches.delete(account)
+let restore =
+  previous &&
+  previous.path === route.fullPath &&
+  previous.position === window.history.state?.position
+    ? previous
+    : null
+onBeforeRouteLeave(() => {
+  if (account && !loading.value && searchResults.value.length) {
+    searches.set(account, {
+      path: route.fullPath,
+      position: window.history.state?.position,
+      data: snapshot(),
+      filtersOpen: filtersOpen.value,
+      focus:
+        document.activeElement?.dataset.couchItem ||
+        document.querySelector('.search-item [data-tv-focus]')?.dataset.couchItem,
+    })
+  }
+})
+let frame
+onMounted(() => {
+  const id = restore?.focus
+  if (id)
+    frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => {
+        document
+          .querySelector('.search-item [data-couch-item="' + CSS.escape(id) + '"]')
+          ?.focus({ preventScroll: true })
+      })
+    })
+})
+onBeforeUnmount(() => cancelAnimationFrame(frame))
 onQueryChange((q, activeFilters) => {
+  if (restore && route.fullPath === restore.path) {
+    filtersOpen.value = restore.filtersOpen
+    resume(restore.data, q || null, activeFilters)
+    return
+  }
+  restore = null
   if (q || Object.keys(activeFilters).length > 0) {
     performSearch(q || null, activeFilters)
   }
@@ -265,9 +326,7 @@ const resultSummary = computed(() =>
   t('searchResultsPage.resultsFound', { count: totalResults.value }),
 )
 const resultsHeading = computed(() =>
-  searchQuery.value
-    ? t('searchResultsPage.forQuery', { query: searchQuery.value })
-    : t('searchResultsPage.searchResults'),
+  searchQuery.value ? searchQuery.value : t('searchResultsPage.searchResults'),
 )
 
 const selected = ref(null)
@@ -276,7 +335,7 @@ const preview = computed(() =>
 )
 
 function resultKey(item, idx) {
-  return getResultKey(item) ?? idx
+  return item.guid ?? getResultKey(item) ?? idx
 }
 
 // --- Type tabs -------------------------------------------------------------
@@ -346,6 +405,7 @@ function onSentinel(entry) {
 
 <style lang="scss" scoped>
 .search-results-page {
+  overflow-anchor: none;
   min-height: 100%;
 }
 
@@ -355,6 +415,9 @@ function onSentinel(entry) {
   margin: 0 auto;
 }
 
+.search-item {
+  min-width: 0;
+}
 .search-preview {
   display: flex;
   align-items: center;
@@ -402,13 +465,15 @@ function onSentinel(entry) {
 }
 
 .search-header__title {
-  display: flex;
-  align-items: baseline;
-  gap: 10px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 0 10px;
   min-width: 0;
 }
 
 .search-header__count {
+  grid-column: 2;
   flex-shrink: 0;
   font-size: 0.85rem;
   opacity: 0.65;

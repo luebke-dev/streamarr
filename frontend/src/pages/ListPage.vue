@@ -165,6 +165,7 @@
           <div v-for="item in gridItems" :key="item.guid" class="col-6 col-sm-4 col-md-3 col-lg-2">
             <div class="relative-position">
               <PosterCard
+                style="margin-bottom: 0"
                 :title="getItemTitle(item)"
                 :image-url="getItemPoster(item)"
                 :type="mapItemType(item.item_type)"
@@ -173,6 +174,10 @@
                 :couch-id="couchIdFor(item)"
                 :couch-focused="couch.active.value && couch.focusId.value === couchIdFor(item)"
                 @click="navigateToItem(item)"
+              />
+              <PosterCaption
+                :item="{ ...item, title: getItemTitle(item) }"
+                :subtitle="String(getItemYear(item) || '')"
               />
               <div v-if="canRemoveItems" class="absolute-top-right q-ma-xs" style="z-index: 1">
                 <q-btn
@@ -363,6 +368,7 @@ import {
   useListsStore,
 } from 'src/stores/lists'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { logger } from 'src/utils/logger'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
@@ -462,9 +468,7 @@ const canEditList = computed(() => {
 const canRemoveItems = computed(() => canEditList.value)
 
 const existingListItemKeys = computed(() => {
-  return new Set(
-    [...gridItems.value, ...(listItems.value || [])].map(listItemKey).filter(Boolean),
-  )
+  return new Set([...gridItems.value, ...(listItems.value || [])].map(listItemKey).filter(Boolean))
 })
 
 // Get item poster URL — prefer the overlay-serve route for local
@@ -492,7 +496,9 @@ function getItemYear(item) {
 }
 
 function addItemResultKey(item) {
-  return String(item.id || item.guid || item.tmdb_id || item.igdb_id || item.spotify_id || item.title)
+  return String(
+    item.id || item.guid || item.tmdb_id || item.igdb_id || item.spotify_id || item.title,
+  )
 }
 
 function addItemGuid(item) {
