@@ -2006,6 +2006,7 @@ watch(
     if (!active || !surface) return
     document.body.classList.add('streamarr-native-video')
     stream.bindInput(surface, streamContainerRef.value)
+    if (!gameDialog.value && !gameVideo.value?.visible) surface.focus({ preventScroll: true })
     cleanup(() => {
       document.body.classList.remove('streamarr-native-video')
       if (document.pointerLockElement === surface) document.exitPointerLock?.()
