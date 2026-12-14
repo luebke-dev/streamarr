@@ -59,6 +59,7 @@ pub enum PlayerCommand {
     /// which owns the IPC socket. A clone kept in the shared state would be one more thing
     /// to keep in sync, and it would be wrong exactly when a track is added mid-playback.
     TrackList(Sender<TrackList>),
+    Metrics(Sender<serde_json::Value>),
     /// Resizing stays on the GL-owning render thread.
     Resize(u32, u32),
     /// Stop and end the thread.
@@ -75,6 +76,8 @@ pub struct PlaybackSummary {
     /// Whether the stream reaches mpv through the loopback tunnel.
     pub uses_tunnel: bool,
     pub start_position: f64,
+    #[serde(default)]
+    pub stream_offset: f64,
     pub is_resuming: bool,
     pub is_transcode: bool,
     /// What the interface should tell the user, as structured facts.
@@ -216,7 +219,8 @@ pub async fn play_media(
     item_guid: String,
     start_override: Option<f64>,
     game_overlay: Option<bool>,
-) -> Result<PlaybackSummary, String> {
+    quality_height: Option<u32>,
+) -> Result<serde_json::Value, String> {
     let request = state
         .playback()
         .generation
@@ -246,7 +250,39 @@ pub async fn play_media(
         env!("CARGO_PKG_VERSION"),
     );
 
-    let path = play_path(&item_guid, &capabilities);
+    // The stored position comes from the user's viewing history. A failure here must not
+    // stop playback: not knowing where the user stopped is worse than starting over, but
+    // far better than not playing at all.
+    let (stored_position, stored_duration, already_played) =
+        fetch_user_data(&client, &state, &item_guid).await;
+
+    let mut path = play_path(&item_guid, &capabilities);
+    if let Some(height) = quality_height {
+        let (limit, size) = match height {
+            2160 => ("4k", "3840x2160"),
+            1080 => ("1080p", "1920x1080"),
+            720 => ("720p", "1280x720"),
+            480 => ("480p", "854x480"),
+            360 => ("360p", "640x360"),
+            _ => return Err("Unbekannte Auflösung".into()),
+        };
+        let original = capabilities.max_resolution.as_str();
+        path = path.replace(
+            &format!("client_max_resolution={original}"),
+            &format!("client_max_resolution={limit}"),
+        );
+        path.push_str(&format!("&resolution={size}"));
+    }
+    // Seek on the server before encoding. Otherwise a cold HLS resume decodes
+    // every preceding segment before the first requested frame is available.
+    let requested = start_override.unwrap_or_else(|| {
+        streamarr_desktop_player::playback::ResumePolicy::default()
+            .decide(stored_position, stored_duration, already_played)
+            .position()
+    });
+    if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0.0 {
+        path.push_str(&format!("&start_position={requested:.3}"));
+    }
     let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
     if let Some(token) = stored_token(&state) {
         headers.push(("Authorization".to_string(), format!("Bearer {token}")));
@@ -286,12 +322,6 @@ pub async fn play_media(
     let play = streamarr_desktop_player::playback::PlayResponse::parse(&body)
         .map_err(|e| e.to_string())?;
 
-    // The stored position comes from the user's viewing history. A failure here must not
-    // stop playback: not knowing where the user stopped is worse than starting over, but
-    // far better than not playing at all.
-    let (stored_position, stored_duration, already_played) =
-        fetch_user_data(&client, &state, &item_guid).await;
-
     let mut plan: PlaybackPlan = plan_playback(
         &play,
         &profile.server,
@@ -318,18 +348,39 @@ pub async fn play_media(
     // matches what it was just told for this playback.
     let _ = &device;
 
+    let stream_offset = if plan.is_transcode && !game_overlay.unwrap_or(false) {
+        body.get("start_position")
+            .and_then(serde_json::Value::as_f64)
+            .unwrap_or_default()
+            .max(0.0)
+    } else {
+        0.0
+    };
+    if stream_offset > 0.0 {
+        plan.start_position = stream_offset;
+        plan.is_resuming = true;
+    }
     let overlay = game_overlay.unwrap_or(false);
     if overlay && !state.games().is_running() {
         return Err("Kein aktiver Spielstream".into());
     }
-    start_player(
+    let summary = start_player(
         &app,
         &state,
         item_guid,
         plan,
+        stream_offset,
         overlay.then_some(request),
         body.get("markers").cloned(),
-    )
+    )?;
+    // Only the calling webview needs the session-scoped credential for
+    // sprite requests and cleanup. Keep it out of global player events.
+    let mut result = serde_json::to_value(summary).map_err(|e| e.to_string())?;
+    if !overlay && play.session_id.is_some() {
+        result["session_id"] = serde_json::json!(play.session_id);
+        result["play_token"] = serde_json::json!(play.token);
+    }
+    Ok(result)
 }
 
 /// The remaining steps, shared by the command and by tests that fake the network.
@@ -338,6 +389,7 @@ fn start_player(
     state: &State<'_, AppState>,
     item_guid: String,
     plan: PlaybackPlan,
+    stream_offset: f64,
     picture_request: Option<u64>,
     markers: Option<serde_json::Value>,
 ) -> Result<PlaybackSummary, String> {
@@ -392,20 +444,12 @@ fn start_player(
             .extra_args
             .extend(["--ontop", "--geometry=25%+32+64", "--no-fullscreen"].map(String::from));
     }
-    if overlay {
-        // mpv keeps options between files, including the previous episode's start offset.
-        options.extra_args.extend([
-            "--pause=no".into(),
-            format!("--start={:.3}", plan.start_position),
-        ]);
-    } else if plan.start_position > 0.0 {
-        // An argument rather than a property set after loading: a missing resume
-        // argument restarts the film silently, which presents as "resume sometimes
-        // doesn't work" rather than as a bug.
-        options
-            .extra_args
-            .push(format!("--start={:.3}", plan.start_position));
-    }
+    // The shared libmpv handle retains the last PiP episode's pause and resume
+    // options. Explicitly reset both when starting a regular video, too.
+    options.extra_args.extend([
+        "--pause=no".into(),
+        format!("--start={:.3}", plan.start_position - stream_offset),
+    ]);
     if let Some(tunnel) = &tunnel {
         // `--http-proxy` is the option mpv exposes for FFmpeg's HTTP protocol; measured
         // to work (mpv 0.41). TLS is unaffected: the hostname in the URL is unchanged,
@@ -496,6 +540,8 @@ fn start_player(
         .ok_or("kein vor GTK angelegtes libmpv-Handle")?;
 
     let state_handle = Arc::new(Mutex::new(PlayerState {
+        position: stream_offset,
+        duration: plan.media_duration.unwrap_or_default(),
         idle: false,
         ..Default::default()
     }));
@@ -507,6 +553,7 @@ fn start_player(
         url_host: plan.stream_host.clone(),
         uses_tunnel: tunnel.is_some(),
         start_position: plan.start_position,
+        stream_offset,
         is_resuming: plan.is_resuming,
         is_transcode: plan.is_transcode,
         notices: notices_for(&plan),
@@ -834,6 +881,8 @@ fn monitor(
     let mut meter = None::<DialogueMeter>;
     #[cfg(feature = "libmpv")]
     let mut sampled = std::time::Instant::now();
+    // A growing event playlist reports only the already encoded prefix.
+    let fixed_duration = summary.is_transcode && state.lock().unwrap().duration > 0.0;
     let mut last_published = PlayerState::default();
     let mut emitted_started = false;
 
@@ -854,7 +903,7 @@ fn monitor(
                 }
                 PlayerCommand::Seek(position) => {
                     let _ = mpv.send(&serde_json::json!({
-                        "command": ["set_property", "time-pos", position.max(0.0)]
+                        "command": ["set_property", "time-pos", (position - summary.stream_offset).max(0.0)]
                     }));
                 }
                 PlayerCommand::SeekRelative(delta) => {
@@ -903,6 +952,24 @@ fn monitor(
                             log::warn!("Videofläche konnte nicht angepasst werden: {error}");
                         }
                     }
+                }
+                PlayerCommand::Metrics(reply) => {
+                    let mut data = serde_json::Map::new();
+                    #[cfg(feature = "libmpv")]
+                    {
+                        let Backend::InProcess { player, .. } = &mpv;
+                        for key in [
+                            "width", "height", "video-format", "audio-codec-name",
+                            "container-fps", "video-bitrate", "audio-bitrate", "hwdec-current",
+                            "audio-params/channel-count", "frame-drop-count", "volume", "mute",
+                            "panscan", "brightness",
+                        ] {
+                            if let Some(value) = player.property(key) {
+                                data.insert(key.to_string(), value.into());
+                            }
+                        }
+                    }
+                    let _ = reply.send(data.into());
                 }
                 PlayerCommand::TrackList(reply) => {
                     // Read here, on the thread that owns the socket. A send failure means
@@ -966,6 +1033,15 @@ fn monitor(
                     .get("name")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
+                if property == "duration" && fixed_duration {
+                    continue;
+                }
+                let data = match (property, data.as_f64()) {
+                    ("time-pos", Some(seconds)) if summary.stream_offset > 0.0 => {
+                        serde_json::json!(seconds + summary.stream_offset)
+                    }
+                    _ => data,
+                };
                 let changed = {
                     let mut guard = state.lock().unwrap();
                     guard.apply_event(property, &data)
@@ -1039,7 +1115,9 @@ async fn fetch_user_data(
         method: "GET".to_string(),
         path: format!("/api/media/{item_guid}/user-data"),
         base_url: None,
-        headers: Vec::new(),
+        headers: stored_token(state)
+            .map(|token| vec![("Authorization".to_string(), format!("Bearer {token}"))])
+            .unwrap_or_default(),
         body: None,
         timeout_ms: Some(20_000),
     };
@@ -1052,7 +1130,10 @@ async fn fetch_user_data(
             return (0.0, None, false);
         }
     };
-    let _ = state;
+    if response.status != 200 {
+        log::warn!("Wiedergabeposition nicht verfügbar (HTTP {})", response.status);
+        return (0.0, None, false);
+    }
     let RawBody::Text(text) = response.body else {
         return (0.0, None, false);
     };
@@ -1233,16 +1314,7 @@ pub fn player_set_property(
     // interface, and a page should not be able to set arbitrary properties — the
     // webview is not trusted to that degree, and `options/…` properties would let it
     // change how mpv runs.
-    const ALLOWED: [&str; 7] = [
-        "duckGame",
-        "aid",
-        "sid",
-        "volume",
-        "mute",
-        "speed",
-        "sub-visibility",
-    ];
-    if !ALLOWED.contains(&name.as_str()) {
+    if !property_is_allowed(&name) {
         return Err(format!(
             "Die Eigenschaft `{name}` darf nicht gesetzt werden."
         ));
@@ -1250,6 +1322,14 @@ pub fn player_set_property(
     state
         .playback()
         .send(PlayerCommand::SetProperty(name, value))
+}
+
+#[tauri::command]
+pub async fn player_metrics(state: State<'_, AppState>) -> Result<serde_json::Value, String> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    state.playback().send(PlayerCommand::Metrics(tx))?;
+    rx.recv_timeout(std::time::Duration::from_secs(1))
+        .map_err(|_| "Keine Wiedergabeinformationen".into())
 }
 
 /// Toggle the same top-level that hosts the embedded video.
@@ -1326,7 +1406,9 @@ pub fn play_path(
 /// and the webview is not trusted far enough to set arbitrary properties —
 /// `options/...` would let a page change how mpv runs, and `input-...` could rebind keys.
 pub fn property_is_allowed(name: &str) -> bool {
-    const ALLOWED: [&str; 7] = [
+    const ALLOWED: [&str; 9] = [
+        "panscan",
+        "brightness",
         "duckGame",
         "aid",
         "sid",

@@ -92,10 +92,11 @@ export function createTauriAdapter(runtime = null) {
     },
 
     /** Starts one library item. The shell resolves the stream itself. */
-    async start(itemGuid, startOverride = null, gameOverlay = false) {
+    async start(itemGuid, startOverride = null, gameOverlay = false, qualityHeight = null) {
       return invoke('play_media', {
         itemGuid,
         startOverride: startOverride ?? null,
+        ...(qualityHeight ? { qualityHeight } : {}),
         ...(gameOverlay ? { gameOverlay: true } : {}),
       })
     },
@@ -130,6 +131,8 @@ export function createTauriAdapter(runtime = null) {
     },
 
     /** Audio and subtitle tracks from mpv, not from a `<video>` element. */
+    metrics: () => invoke('player_metrics'),
+
     async fetchTracks() {
       return invoke('player_tracks')
     },
