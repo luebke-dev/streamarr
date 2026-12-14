@@ -191,6 +191,29 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
     const surface = view.get('.stream-video')
     surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720 })
+    const keyEvent = (type, key, code, repeat = false) =>
+      window.dispatchEvent(new KeyboardEvent(type, { key, code, repeat, cancelable: true }))
+    const keyboard = () =>
+      bridge.invoke.mock.calls
+        .filter(([cmd, p]) => cmd === 'game_input' && p.message.type === 'key')
+        .map(([, p]) => p.message)
+    const start = keyboard().length
+    for (const [k, code] of [
+      ['w', 'KeyW'],
+      ['a', 'Unidentified'],
+      ['s', ''],
+      ['d', 'KeyD'],
+    ]) {
+      keyEvent('keydown', k, code)
+      keyEvent('keydown', k, code, true)
+    }
+    keyEvent('keyup', 'D', 'KeyD')
+    window.dispatchEvent(new Event('blur'))
+    window.dispatchEvent(new Event('focus'))
+    expect(keyboard().slice(start)).toEqual([
+      ...['KeyW', 'KeyA', 'KeyS', 'KeyD'].map((code) => ({ type: 'key', code, pressed: true })),
+      ...['KeyD', 'KeyW', 'KeyA', 'KeyS'].map((code) => ({ type: 'key', code, pressed: false })),
+    ])
     await surface.trigger('mousemove', { clientX: 640, clientY: 360 })
     expect(bridge.invoke).toHaveBeenCalledWith('game_input', {
       message: { type: 'mouseabs', x: 2560, y: 720, w: 5120, h: 1440 },

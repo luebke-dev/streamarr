@@ -820,23 +820,36 @@ export function useLightraysStreaming({
     heldKeys.clear()
     heldButtons.clear()
   }
+  // Prefer physical positions. Some WebKitGTK layouts only supply the
+  // printable key or a legacy virtual key code.
+  function physicalKey(e) {
+    if (e.code && e.code !== 'Unidentified') return e.code
+    if (/^[a-z]$/i.test(e.key)) return 'Key' + e.key.toUpperCase()
+    if (/^[0-9]$/.test(e.key)) return 'Digit' + e.key
+    if (e.keyCode >= 65 && e.keyCode <= 90) return 'Key' + String.fromCharCode(e.keyCode)
+    return e.key === ' ' ? 'Space' : ''
+  }
   function onKeydown(e) {
-    if (!streaming.value) return
-    if (suspended || e.target?.closest?.('.video-picker, .exit-card')) return
+    if (!streaming.value || e.defaultPrevented || document.hidden) return
+    if (e.target?.closest?.('.video-picker, .exit-card, input, textarea, [contenteditable=true]'))
+      return
     if (e.ctrlKey && e.key === 'm') return
+    const code = physicalKey(e)
+    if (!code) return
+    if (nativeInput && suspended && document.hasFocus() && !videoEl?.closest('[inert]'))
+      resumeGamepad()
+    if (suspended) return
     e.preventDefault()
     e.stopPropagation()
-    key(e.code, true)
+    if (!heldKeys.has(code)) key(code, true)
   }
 
   function onKeyup(e) {
-    if (!streaming.value) return
-    if ((suspended || e.target?.closest?.('.video-picker, .exit-card')) && !heldKeys.has(e.code))
-      return
-    if (e.ctrlKey && e.key === 'm') return
+    const code = physicalKey(e)
+    if (!streaming.value || !heldKeys.has(code)) return
     e.preventDefault()
     e.stopPropagation()
-    key(e.code, false)
+    key(code, false)
   }
 
   // Lightrays uses W3C positions. Keep the two triggers separate from
@@ -1345,8 +1358,9 @@ export function useLightraysStreaming({
   function bindInput(video, container) {
     videoEl = video
     streamContainerEl = container
-    document.addEventListener('keydown', onKeydown, true)
-    document.addEventListener('keyup', onKeyup, true)
+    const keyboardTarget = nativeInput ? window : document
+    keyboardTarget.addEventListener('keydown', onKeydown, true)
+    keyboardTarget.addEventListener('keyup', onKeyup, true)
     document.addEventListener('pointerlockchange', onPointerlockchange)
     videoEl?.addEventListener('mousemove', onMousemove, true)
     videoEl?.addEventListener('mousedown', onMousedown, true)
@@ -1375,8 +1389,9 @@ export function useLightraysStreaming({
   }
 
   function unbindInput() {
-    document.removeEventListener('keydown', onKeydown, true)
-    document.removeEventListener('keyup', onKeyup, true)
+    const keyboardTarget = nativeInput ? window : document
+    keyboardTarget.removeEventListener('keydown', onKeydown, true)
+    keyboardTarget.removeEventListener('keyup', onKeyup, true)
     document.removeEventListener('pointerlockchange', onPointerlockchange)
     videoEl?.removeEventListener('mousemove', onMousemove, true)
     videoEl?.removeEventListener('mousedown', onMousedown, true)
