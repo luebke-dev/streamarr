@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import func, text, types
+from sqlalchemy import ForeignKey, func, text, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -186,3 +186,13 @@ class User(Base):
         back_populates="addressee",
         cascade="all, delete-orphan",
     )
+
+
+class TwitchCredential(Base):
+    """Deliberately separate from User and all client-synced preferences."""
+
+    __tablename__ = "twitch_credential"
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        types.Uuid, ForeignKey("user.guid", ondelete="CASCADE"), primary_key=True
+    )
+    sealed: Mapped[bytes] = mapped_column(types.LargeBinary, nullable=False)

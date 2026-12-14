@@ -272,8 +272,27 @@ No `/system` line means the platform needs a BIOS but the folder was not found. 
 
 **Content fails to extract.** The ROM is a `.7z` archive for a core that needs uncompressed input. See the note above.
 
+## Twitch account linking
+
+1. Register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps). Streamarr uses [device authorization](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow). If registration requires a redirect URL, use `http://localhost:3000`. The device flow does not use a callback.
+2. As a server admin, open **Settings → Gaming → Twitch → Public Twitch client ID**. Save the client ID for this installation. A client secret is unnecessary.
+3. Each broadcaster selects **Connect with Twitch** and approves the displayed code on Twitch. Streamarr requests `channel:read:stream_key` for publishing and `channel:manage:broadcast` for title, category and tags.
+
+Keep the Streamarr server secret stable. It protects the encrypted credentials in the database. Redis holds short-lived encrypted sign-in requests. Changing the application ID requires users to reconnect. Stop any other publisher using the same Twitch channel before starting a broadcast.
+
 ## Related
 
 - [Games](../user-guide/games.md) for the player-facing experience
 - [Libraries](libraries.md) for scanning and platform filters
 - [Page Layouts](page-layouts.md) for the sections on the games browse page
+
+## ContentCreatorr studio
+
+Streamarr can send one owner's game and audio to ContentCreatorr. The studio selects scenes, fallback, chat and public destinations. In the player the broadcast button controls the private studio input. Stopping that input can leave the studio's backup program on air. Stop publishing in ContentCreatorr to take the channel offline.
+
+For Compose, apply deployment/contentcreatorr.compose.yaml after docker-compose.yml. Point CONTENTCREATORR_BACKEND_ENV and CONTENTCREATORR_INGEST_ENV to separate private env files. For Helm use existing Secrets via contentcreatorr.backendSecret and contentcreatorr.ingestSecret.
+
+- Both services need CONTENTCREATORR_OWNER set to the Streamarr user GUID.
+- The backend needs CONTENTCREATORR_URL (HTTPS studio origin) and CONTENTCREATORR_TOKEN (CC_STREAMARR).
+- Lightrays needs CONTENTCREATORR_INGEST (RTMPS base ending in /live) and CONTENTCREATORR_INGEST_KEY (STREAMARR_KEY).
+- Keep platform credentials in the studio. Other users retain their own direct integrations. Verify the input with the studio stopped before arming public destinations.

@@ -74,6 +74,11 @@ spec:
             {{- if .Values.lightrays.securityContext.readOnlyRootFilesystem }}
             readOnlyRootFilesystem: true
             {{- end }}
+          {{- with .Values.contentcreatorr.ingestSecret }}
+          envFrom:
+            - secretRef:
+                name: {{ . | quote }}
+          {{- end }}
           env:
             - name: LIGHTRAYS_HOSTNAME
               value: {{ include "streamarr.lightraysHost" . | quote }}
@@ -98,6 +103,8 @@ spec:
               value: {{ .Values.lightrays.gowImage | quote }}
             - name: LIGHTRAYS_RECONNECT_GRACE_SECS
               value: {{ .Values.lightrays.reconnectGraceSeconds | quote }}
+            - name: LIGHTRAYS_TWITCH_GRACE_SECS
+              value: {{ .Values.lightrays.twitchGraceSeconds | quote }}
             - name: LIGHTRAYS_WS_TICKET_TTL_SECS
               value: {{ .Values.lightrays.wsTicketTtlSeconds | quote }}
             - name: LIGHTRAYS_SESSION_TIMEOUT_SECS

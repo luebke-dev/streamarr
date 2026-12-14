@@ -137,8 +137,26 @@ Changes apply to your next session.
 !!! warning "Server-side feature"
     Cloud gaming has to be set up by your administrator (it needs a GPU-equipped streaming service). Administrators configure ROM folders, BIOS files, and emulator cores in [Retro Game Streaming](../administration/game-streaming.md). They can also limit how many game streams your account may run at once, or disable game streaming for an account entirely, and on servers with paid plans it may be part of a specific [membership](membership.md) tier. If **Play** fails with a permission error, contact your admin.
 
+## Broadcast a game on Twitch
+
+Open **Settings → Gaming → Twitch** and choose **Connect with Twitch**. Confirm the displayed code on Twitch. If the button is missing, ask your admin to [configure the public client ID](../administration/game-streaming.md#twitch-account-linking). You can also use a manual stream key for broadcasting only.
+
+When you link an account, two switches control automatic updates. The first sets the title to the game name and changes the category only on a unique match. The second replaces the current Twitch tags with tags based on the title and genres. Both are enabled by default. Changes persist on Twitch after the broadcast ends.
+
+In the game toolbar, select **Twitch** to open the controls. **Go live** publishes game video and game audio from the server. **Sending** indicates an active upload. **LIVE** means Twitch has also reported the linked channel online. Choose **Stop** to end the broadcast.
+
+**Chat** shows incoming messages locally. Your chat overlay, companion media, touch controls and microphone stay out of the broadcast.
+
 ## Next Steps
 
 - [Streaming & Playback](streaming.md) — how video streaming works
 - [Lists & Collections](lists.md) — organize games into lists
 - [User Settings](settings.md) — all per-user preferences
+
+## Facecam and microphone with ContentCreatorr
+
+During a live ContentCreatorr game broadcast, open the broadcast bar and select the camera or microphone icon. Grant the requested permission on that device. Both start off. Select the same icon again to stop sharing. A red indicator remains visible while the bar is hidden. Use headphones to prevent microphone pickup of game audio.
+
+ContentCreatorr adds the facecam in the upper right and mixes your microphone into the public program, including enabled recordings and clips. The local game view shows a preview of the same camera crop, even when the controls hide. The preview lets touches pass through and moves aside for the media window. Its placement does not change the public broadcast. Switching apps, entering Android system picture-in-picture or ending the stream stops sharing. Enable the inputs again when you return. The feature requires the configured studio owner and a secure app or browser context.
+
+**Settings → Gaming → ContentCreatorr → Remove facecam background** is enabled by default for the next camera activation. The local preview always shows the original camera crop. ContentCreatorr receives that crop, removes the background on the server, and blends the foreground into the broadcast and its recordings. No extra video stream is downloaded for the preview. Keep sensitive items out of view because segmentation can make mistakes. Update ContentCreatorr first, as older servers cannot accept background removal requests.

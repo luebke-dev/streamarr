@@ -107,6 +107,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let state = Arc::new(AppState {
         config,
         sessions: Mutex::new(HashMap::new()),
+        twitch_control: Mutex::new(()),
         runtime,
     });
 
@@ -117,6 +118,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/stats/:session_id", get(handle_container_stats))
+        .route("/api/twitch/:session_id", post(crate::twitch::control))
         .route("/api/lightrays-ws/:session_id", get(handle_ws_upgrade))
         .route("/health", get(handle_health))
         .route("/ready", get(handle_ready))
@@ -319,12 +321,14 @@ async fn session_timeout_reaper(state: Arc<AppState>, timeout_secs: u64) {
                 // an actively-played session sends input over the data
                 // channel (not the signalling WS), so WS-only activity
                 // tracking would falsely time it out.
-                if session.peers.lock().await.len() > 0 {
+                let mut peers = session.peers.lock().await;
+                if peers.len() > 0 {
                     continue;
                 }
                 let last_activity = *session.last_activity_at.lock().await;
                 let input_idle = session.stream.seconds_since_input();
                 if last_activity.elapsed() > timeout && input_idle as u64 > timeout_secs {
+                    peers.close();
                     expired.push(id);
                 }
             }
@@ -778,6 +782,7 @@ async fn handle_launch(
     let (errors, compositor_error) = tokio::sync::watch::channel(false);
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
+        twitch: Mutex::new(None),
         cloud_relay: Mutex::new(None),
         stream,
         title: launch.title.clone(),
@@ -1268,7 +1273,7 @@ async fn handle_websocket(
                 serde_json::json!({"error":"WebRTC start failed"}).to_string(),
             ))
             .await;
-        finish_peer(state, session, session_id, id, peer, encoder_failure).await;
+        finish_peer(state, session, session_id, id, peer, encoder_failure, None).await;
         return;
     }
     metrics::WEBRTC_CONNECTIONS_TOTAL.inc();
@@ -1287,6 +1292,7 @@ async fn handle_websocket(
     // Set when the message loop breaks because of a fatal pipeline error,
     // so the post-loop cleanup skips the reconnect grace window.
     let mut exit = PeerExit::Disconnected;
+    let mut limits = None;
 
     let mut feedback = tokio::time::interval(std::time::Duration::from_millis(8));
     feedback.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -1311,6 +1317,12 @@ async fn handle_websocket(
                 match msg {
                     Some(Ok(Message::Text(text))) => {
                         *session.last_activity_at.lock().await = Instant::now();
+                        if text.starts_with(r#"{"type":"idle_limits","#) {
+                            if let Ok(value) = serde_json::from_str::<IdleLimits>(&text) {
+                                limits = Some(value);
+                            }
+                            continue;
+                        }
                         // This socket is already authenticated for this exact game.
                         // A deliberate detach releases only this peer. The idle reaper
                         // owns the game's lifetime until a client resumes it.
@@ -1412,7 +1424,32 @@ async fn handle_websocket(
 
     metrics::WEBRTC_CONNECTIONS_ACTIVE.dec();
     log::info!("WebSocket closed for session {}", session_id);
-    finish_peer(state, session, session_id, id, peer, exit).await;
+    finish_peer(state, session, session_id, id, peer, exit, limits).await;
+}
+
+#[derive(Deserialize)]
+struct IdleLimits {
+    game_minutes: u16,
+    twitch_minutes: u16,
+}
+
+impl IdleLimits {
+    fn delays(&self, game: Option<u64>, twitch: u64) -> (Option<u64>, u64) {
+        let desired = u64::from(self.game_minutes.clamp(1, 60)) * 60;
+        let lifetime = desired.min(game.unwrap_or(desired));
+        (Some(lifetime), twitch.min(u64::from(self.twitch_minutes) * 60).min(lifetime))
+    }
+}
+
+#[test]
+fn disconnected_limits_never_extend_the_host_or_game_deadline() {
+    let limits = IdleLimits { game_minutes: 20, twitch_minutes: 10 };
+    assert_eq!(limits.delays(Some(3600), 3600), (Some(1200), 600));
+    assert_eq!(limits.delays(Some(300), 3600), (Some(300), 300));
+    assert_eq!(limits.delays(None, 30), (Some(1200), 30));
+    assert_eq!(limits.delays(Some(0), 3600), (Some(0), 0));
+    let now = IdleLimits { game_minutes: 60, twitch_minutes: 0 };
+    assert_eq!(now.delays(None, 3600), (Some(3600), 0));
 }
 
 enum PeerExit {
@@ -1445,6 +1482,7 @@ async fn finish_peer(
     id: u64,
     peer: StreamSession,
     exit: PeerExit,
+    limits: Option<IdleLimits>,
 ) {
     peer.release_inputs();
     let _ = tokio::task::spawn_blocking(move || peer.stop_webrtc_pipeline()).await;
@@ -1452,11 +1490,28 @@ async fn finish_peer(
     let Some(generation) = peers.leave(id) else {
         return;
     };
+    // Count idle time from the last departure, even after a long input-free session.
+    *session.last_activity_at.lock().await = Instant::now();
     session.stream.release_gamepad();
     drop(peers);
-    let Some(delay) = exit.cleanup_delay(state.config.reconnect_grace_secs) else {
-        return;
-    };
+    let game = exit.cleanup_delay(state.config.reconnect_grace_secs);
+    let twitch = state.config.twitch_grace_secs;
+    let (delay, twitch_delay) = limits.map_or((game, twitch), |l| l.delays(game, twitch));
+    // Stop only this broadcast if the last device stays away. Rejoining
+    // invalidates both timers, even if it immediately disconnects again.
+    if delay.is_none_or(|d| twitch_delay < d) {
+        let weak = Arc::downgrade(&session);
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(twitch_delay)).await;
+            if let Some(session) = weak.upgrade() {
+                let mut slot = session.twitch.lock().await;
+                if session.peers.lock().await.unattended(generation) && slot.take().is_some() {
+                    log::info!("Twitch stopped after {twitch_delay}s without a player");
+                }
+            }
+        });
+    }
+    let Some(delay) = delay else { return };
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(delay)).await;
         if session.peers.lock().await.expire(generation) {

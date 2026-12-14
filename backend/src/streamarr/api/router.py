@@ -59,6 +59,7 @@ from streamarr.api.v1.suggestions import router as suggestions_router
 from streamarr.api.v1.system import router as system_router
 from streamarr.api.v1.tasks import router as tasks_router
 from streamarr.api.v1.trailers import router as trailers_router
+from streamarr.api.v1.twitch import router as twitch_router
 from streamarr.api.v1.user_data import router as user_data_router
 from streamarr.api.v1.users import router as users_router
 from streamarr.api.v1.viewing_history import router as viewing_history_router
@@ -92,6 +93,7 @@ router.include_router(
 )
 router.include_router(filters_router, prefix="/filters", tags=["filters"])
 router.include_router(libraries_router, prefix="/libraries", tags=["libraries"])
+router.include_router(twitch_router, prefix="/lightrays/twitch", tags=["lightrays"])
 router.include_router(lightrays_router, prefix="/lightrays", tags=["lightrays"])
 router.include_router(localization_router, prefix="/localization", tags=["localization"])
 router.include_router(media_router, prefix="/media", tags=["media"])

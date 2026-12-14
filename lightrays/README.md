@@ -170,9 +170,40 @@ or `no available ports` in the coturn logs warrants investigation.
   device nodes and their udev metadata. Each PC session can request one to
   four Xbox-compatible pads. Only its virtual devices go to the game container.
 - `LIGHTRAYS_LOCAL_APPS` points to an optional, operator-managed read-only
-  JSON object keyed by media ID. Each entry supplies `owner`, `image`,
-  `home`, `binds` and a profile lock `group`. Treat this file as privileged
+  JSON object keyed by the part of the application ID after the owner prefix.
+  For game-scoped runtimes this is the media ID. For a user-scoped runtime it
+  is the profile name with characters outside `[a-zA-Z0-9._-]` removed.
+  Use a unique ASCII profile name so two collections cannot collide.
+  Each entry supplies `owner`, `image`, `home`, `binds` and a profile lock
+  `group`. Treat this file as privileged
   host configuration and keep private manifests out of source control.
+
+### Multiple games in one launcher
+
+Create one custom game runtime for the collection, for example
+`local-trilogy`, with state scope **Per user**. In the operator's manifest
+use the single key `local-trilogy` for the launcher, including the owner's
+ID, the matching runtime image, a private home, the required binds and a
+lock group shared by the collection. A private entry only authorizes its
+configured owner.
+
+Assign that runtime to each game's streaming settings. Leave the launch
+target empty for a shared menu. If the launcher supports selecting a title,
+provide a distinct target for each game and use the runtime's `{app_ref}`
+placeholder in the appropriate environment variable. The launcher must
+interpret that variable. Choosing a runtime alone cannot select a chapter.
+
+The session keeps the selected game's media ID. The launcher uses the
+same per-user application ID across the collection. Keep the profile name
+stable because renaming it changes that ID.
+
+## Twitch broadcasting
+
+In Streamarr, open **Settings → Gaming → Twitch** and save your Twitch stream key over HTTPS. Streamarr encrypts the key per account using the server secret. Changing `SECRET_KEY` requires entering the key again. Keep GStreamer debug logging disabled during public broadcasts because protocol traces can include credentials.
+
+Select the Twitch icon in the game toolbar to start a public broadcast. Select the red stop button to end it. The game server sends the session compositor and its PulseAudio monitor to Twitch over RTMPS. Anything displayed inside the game container is visible to viewers. Client controls, companion media and the phone microphone stay local. The broadcast ends when the session closes or no player is connected for 15 seconds.
+
+The independent output uses H.264 at 1080p60 and 6 Mbps with stereo AAC at 160 kbps. It requires a spare encoder and adequate server upload bandwidth. The game server needs GStreamer with `rtmp2sink`, TLS support, `flvmux`, `voaacenc`, `aacparse`, `h264parse`, `videorate` and the session audio source. CUDA capture uses NVENC. System-memory capture can also use x264.
 
 ## Quick Start
 
@@ -222,7 +253,8 @@ All configuration is via environment variables:
 | `LIGHTRAYS_JWT_SECRET` | *(empty)* | HS256 secret for JWT verification (required unless explicitly disabled) |
 | `LIGHTRAYS_AUTH_DISABLED` | `false` | Must be `true` to start without `LIGHTRAYS_JWT_SECRET` |
 | `LIGHTRAYS_SESSION_TIMEOUT_SECS` | `3600` | Idle-based session timeout (0 = disabled) |
-| `LIGHTRAYS_RECONNECT_GRACE_SECS` | `30` | Grace period before stopping a disconnected session |
+| `LIGHTRAYS_RECONNECT_GRACE_SECS` | `3600` | Time to reconnect after the last device disconnects. Explicit parking uses the session timeout. |
+| `LIGHTRAYS_TWITCH_GRACE_SECS` | `3600` | Maximum time a public broadcast continues without any connected player, including parked games. Set to 0 to stop immediately. Ending the game always stops Twitch. |
 | `LIGHTRAYS_WS_TICKET_TTL_SECS` | `120` | Short-lived WebSocket ticket lifetime |
 | `LIGHTRAYS_DUMP_CONTAINER_LOGS` | `false` | Dump container log tails on early exit (verbose; off by default) |
 | `RUST_LOG` | `info` | Log level |
