@@ -77,3 +77,26 @@ it('suppresses local sessions and repeat alerts and validates the account on cli
   await takeover()
   expect(router.push).toHaveBeenCalledTimes(1)
 })
+
+it('dismisses the takeover prompt on joining and stays quiet even if another device joins', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const dismiss = vi.fn()
+  Notify.create.mockReturnValueOnce(dismiss)
+  const row = { session_id: 'game', devices: 1, input_idle_seconds: 0, inactivity_minutes: 30 }
+  api.get.mockResolvedValue({ data: [row] })
+  stop = watchDesktopGames(
+    {},
+    reactive({ initialized: true, isLoggedIn: true, user: { guid: 'a' } }),
+    async () => true,
+    (k) => k,
+  )
+  await vi.advanceTimersByTimeAsync(1)
+  expect(Notify.create).toHaveBeenCalledTimes(1)
+  localGameSession.value = 'game'
+  expect(dismiss).toHaveBeenCalledOnce()
+  row.devices = 2
+  row.input_idle_seconds = 2000
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(Notify.create).toHaveBeenCalledTimes(1)
+})
