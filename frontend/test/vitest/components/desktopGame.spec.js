@@ -2,6 +2,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import GameStreamView from 'src/components/GameStreamView.vue'
+import { localGameSession } from 'src/services/gameSessions'
 
 const bridge = vi.hoisted(() => ({
   invoke: vi.fn(async () => {}),
@@ -176,6 +177,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
   })
   try {
     await flushPromises()
+    expect(localGameSession.value).toBe('native')
     expect(view.find('.desktop-panel').exists()).toBe(true)
     await view.setProps({
       desktopState: {
@@ -214,5 +216,6 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
   } finally {
     view.unmount()
   }
+  expect(localGameSession.value).toBe('')
   expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
 })

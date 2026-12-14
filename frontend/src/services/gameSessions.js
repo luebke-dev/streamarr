@@ -149,6 +149,14 @@ export function watchDesktopGames(router, auth, reveal, t) {
       let stopped = false
       let timer
       let seen = new Map()
+      const notices = new Map()
+      const unwatch = watch(
+        localGameSession,
+        (id) => {
+          if (id) notices.get(id)?.()
+        },
+        { flush: 'sync' },
+      )
       const current = () => !stopped && auth.isLoggedIn && auth.user?.guid === owner
       const sessions = async () => (await api.get('/api/lightrays/sessions')).data
       async function act(id, mode) {
@@ -163,6 +171,8 @@ export function watchDesktopGames(router, auth, reveal, t) {
         }
       }
       async function announce(row, idle) {
+        const id = row.session_id
+        const remote = () => current() && localGameSession.value !== id
         const title = row.title || 'Streamarr'
         const body = t(
           'viewingHistory.' + (idle ? 'idleGame' : row.devices ? 'remoteGame' : 'parkedGame'),
@@ -171,19 +181,24 @@ export function watchDesktopGames(router, auth, reveal, t) {
         if (!document.hasFocus()) {
           try {
             const { invoke } = await import('@tauri-apps/api/core')
-            if (current()) await invoke('notify_game_session', { title, body })
+            if (remote()) await invoke('notify_game_session', { title, body })
             return
           } catch {
             logger.warn('Desktop game notification unavailable')
           }
         }
-        if (!current()) return
+        if (!remote()) return
         const action = (label, mode) => ({
           label: t('viewingHistory.' + label),
           color: 'white',
           handler: () => act(row.session_id, mode),
         })
-        Notify.create({
+        notices.get(id)?.()
+        const dismiss = Notify.create({
+          group: false,
+          onDismiss: () => {
+            if (notices.get(id) === dismiss) notices.delete(id)
+          },
           message: title,
           caption: body,
           icon: 'sports_esports',
@@ -195,6 +210,7 @@ export function watchDesktopGames(router, auth, reveal, t) {
                 ? [action('joinGame', 'join'), action('takeOverGame', 'takeover')]
                 : [action('continuePlaying', 'join')],
         })
+        notices.set(id, dismiss)
       }
       async function poll() {
         try {
@@ -208,7 +224,7 @@ export function watchDesktopGames(router, auth, reveal, t) {
             const idle =
               row.inactivity_minutes > 0 && row.input_idle_seconds >= 60 * row.inactivity_minutes
             next.set(id, { idle, local, devices: row.devices })
-            if (local && row.devices <= 1) continue
+            if (local) continue
             if (!prior || (idle && !prior.idle) || (row.devices !== prior.devices && !prior.local))
               void announce(row, idle)
           }
@@ -221,6 +237,8 @@ export function watchDesktopGames(router, auth, reveal, t) {
       }
       cleanup(() => {
         stopped = true
+        unwatch()
+        for (const dismiss of notices.values()) dismiss?.()
         clearTimeout(timer)
       })
       void poll()

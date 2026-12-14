@@ -1924,6 +1924,7 @@ onBeforeRouteLeave(() => {
 })
 
 onMounted(async () => {
+  if (android || desktop) localGameSession.value = props.sessionId
   window.addEventListener('keydown', onKeyDown, true)
   if (desktop) {
     for (const name of ['focus', 'blur', 'resize']) window.addEventListener(name, syncWindow)
@@ -1990,7 +1991,6 @@ onMounted(async () => {
     stopNetworkWatch = listenGameNetwork(onNetworkChange)
     onNetworkChange()
   }
-  if (android || desktop) localGameSession.value = props.sessionId
   stream.connectWebSocket(
     props.sessionId,
     props.wsTicket,
