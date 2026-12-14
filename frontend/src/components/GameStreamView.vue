@@ -2,7 +2,7 @@
   <div ref="wrapper" class="game-stream-wrapper" :class="{ handheld: touchDevice }">
     <!-- Loading / Launching -->
     <div
-      v-if="!streaming && !interrupted && status !== 'error'"
+      v-if="(!streaming || waitingForSurface) && !interrupted && status !== 'error'"
       class="flex flex-center loading-container"
     >
       <div class="text-center">
@@ -16,7 +16,7 @@
 
     <!-- Stream View -->
     <div
-      v-show="(streaming || interrupted) && status !== 'error'"
+      v-show="((streaming && !waitingForSurface) || interrupted) && status !== 'error'"
       :inert="!!gameDialog"
       ref="streamContainerRef"
       class="stream-container"
@@ -66,34 +66,14 @@
         <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
       </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
-      <div v-if="desktop && !embedded" class="desktop-panel">
-        <h2>{{ gameTitle || $t('playPage.gameStreaming') }}</h2>
-        <p>
-          {{
-            $t('playPage.nativeGame.phase.' + (desktopState.phase || 'connecting'), {
-              resolution: stats.resolution,
-            })
-          }}
-        </p>
-        <p>{{ $t('playPage.nativeGame.shortcuts') }}</p>
-        <p>{{ $t('playPage.nativeGame.picture') }}</p>
-        <p>{{ $t('playPage.nativeGame.hud') }}</p>
-        <q-btn
-          class="resume-game"
-          color="primary"
-          icon="mdi-controller"
-          :label="$t('playPage.nativeGame.resume')"
-          @click="resumeDesktop"
-        />
-      </div>
       <div
-        v-else-if="embedded"
+        v-if="embedded"
         ref="videoRef"
         class="stream-video desktop-input"
         tabindex="-1"
         @pointerdown="focusGame"
       />
-      <video v-else ref="videoRef" autoplay playsinline muted class="stream-video" />
+      <video v-else-if="!desktop" ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         ref="touchPad"
         v-if="
@@ -155,13 +135,21 @@
               @click="resizeTo(size)"
             />
           </div>
-          <strong v-if="android"
-            ><q-icon :name="network === 'wifi' ? 'mdi-wifi' : 'mdi-signal-cellular-3'" />
+          <strong v-if="android || (desktop && network)"
+            ><q-icon
+              :name="
+                network === 'ethernet'
+                  ? 'mdi-ethernet'
+                  : network === 'wifi'
+                    ? 'mdi-wifi'
+                    : 'mdi-signal-cellular-3'
+              "
+            />
             {{ $t('playPage.networkProfile') }} ·
             {{
               network === 'cellular'
                 ? $t('playPage.cellular')
-                : linkInfo.ethernet
+                : network === 'ethernet' || linkInfo.ethernet
                   ? 'Ethernet'
                   : 'Wi-Fi'
             }}
@@ -177,7 +165,7 @@
             <input
               type="range"
               min="15"
-              :max="android ? 120 : Math.max(60, saved.fps)"
+              :max="android || desktop ? 120 : Math.max(60, saved.fps)"
               step="5"
               v-model.number="quality.fps"
               @input="queueQuality"
@@ -196,7 +184,7 @@
               @input="setManualRate"
             />
           </label>
-          <div v-if="android">
+          <div v-if="android || desktop">
             <strong>{{ $t('playPage.framePacing') }}</strong>
             <div class="row">
               <q-btn
@@ -211,7 +199,7 @@
                 @click="changePacing(mode)"
               />
             </div>
-            <div class="text-caption">{{ $t('playPage.pacingHint') }}</div>
+            <div v-if="android" class="text-caption">{{ $t('playPage.pacingHint') }}</div>
           </div>
           <q-toggle
             v-model="warningsEnabled"
@@ -409,6 +397,17 @@
             </div>
             <span class="tool-divider" aria-hidden="true" />
           </template>
+          <q-btn
+            v-if="desktop && !embedded && !waitingForSurface"
+            class="resume-game"
+            flat
+            round
+            icon="mdi-controller"
+            :aria-label="$t('playPage.nativeGame.resume')"
+            @click="resumeDesktop"
+          >
+            <q-tooltip>{{ $t('playPage.nativeGame.resume') }}</q-tooltip>
+          </q-btn>
           <TwitchButton
             ref="twitchButton"
             v-if="!editing"
@@ -786,6 +785,12 @@
           </div>
         </div>
         <div>{{ $t('playPage.gameJitter') }}: {{ stats.jitter }}ms</div>
+        <div v-if="desktop && (stats.fastMotion || stats.dmaBuf)">
+          {{
+            [stats.fastMotion && 'Motion', stats.dmaBuf && 'DMA-BUF'].filter(Boolean).join(' · ')
+          }}
+        </div>
+        <div v-if="desktop && stats.encoderScale < 100">Encoder · {{ stats.encoderScale }} %</div>
         <div v-if="stats.gccMbps">GCC · {{ stats.gccMbps.toFixed(1) }} Mbit/s</div>
         <div v-if="stats.bufferMs != null">
           {{ $t('playPage.gameBuffer') }} · {{ stats.bufferMs }} ms
@@ -1063,6 +1068,11 @@ const desktop = Boolean(props.desktopState)
 // The native renderer is selected once. A missed stats sample must not
 // tear down input or paint the control panel over a running game.
 const embedded = ref(false)
+// Until the shell reports the presentation mode, keep the regular loader.
+// Only an explicitly separate SDL surface needs the fallback controls.
+const waitingForSurface = computed(
+  () => desktop && !embedded.value && props.desktopState.stats?.embedded !== false,
+)
 const nativePointer = ref(false)
 if (desktop)
   watch(
@@ -1110,8 +1120,14 @@ function saveWarnings(warnings) {
   writePreferences({ ...readPreferences(), warnings })
 }
 const linkInfo = ref({})
-const network = ref(navigator.connection?.type === 'cellular' ? 'cellular' : 'wifi')
-const initial = android ? gameProfile(saved, network.value) : saved
+const network = ref(
+  desktop
+    ? props.desktopState.network
+    : navigator.connection?.type === 'cellular'
+      ? 'cellular'
+      : 'wifi',
+)
+const initial = android || desktop ? gameProfile(saved, network.value) : saved
 const sourceFps = gameSourceFps(saved)
 const autoRate = ref(!initial.bitrate)
 const sourceSize = ref(props.desktopState || props.gameSize || { width: 1280, height: 720 })
@@ -1149,7 +1165,7 @@ const effective = computed(() =>
       forceSaving: forceSaving.value,
       fps: android ? Math.min(sourceFps, quality.value.fps) : quality.value.fps,
       sourceFps,
-      dynamicResolution: android,
+      dynamicResolution: android || desktop,
       link: android ? { ...linkInfo.value, network: network.value } : undefined,
     },
     device.value,
@@ -1172,7 +1188,7 @@ function tuneQuality() {
   const profile = { fps, bitrate: autoRate.value ? 0 : bitrate, adaptive }
   writePreferences({
     ...prefs,
-    ...gameProfilePatch(prefs, android ? network.value : null, profile),
+    ...gameProfilePatch(prefs, android || desktop ? network.value : null, profile),
     ...shared,
   })
   stream.applyQuality()
@@ -1186,7 +1202,7 @@ function changePacing(mode) {
   if (quality.value.framePacing === mode) return
   quality.value.framePacing = mode
   tuneQuality()
-  stream.renegotiate()
+  if (android) stream.renegotiate()
 }
 let stopNetworkWatch, networkTimer, networkId
 let networkRevision = 0
@@ -1206,7 +1222,12 @@ function onNetworkChange() {
 function syncNetwork() {
   const type = device.value.network
   const next = ['wifi', 'cellular'].includes(type) ? type : navigator.connection?.type
-  if (!['wifi', 'cellular'].includes(next) || network.value === next) return
+  if (!['wifi', 'cellular'].includes(next)) return
+  switchProfile(next)
+}
+if (desktop) watch(() => props.desktopState.network, switchProfile)
+function switchProfile(next) {
+  if (network.value === next) return
   if (qualityTimer) tuneQuality()
   network.value = next
   const profile = gameProfile(readPreferences(), next)
@@ -1377,12 +1398,17 @@ const stats = computed(() => {
   return {
     resolution: width + '×' + height,
     frames: info.frames ?? 0,
-    fps: info.fps ?? 0,
+    fps: Math.round(info.fps ?? 0),
     captureMs: info.capture_ms,
     encodeMs: info.encode_ms,
     decodeTime: info.decode_ms?.toFixed(1) ?? '—',
     packetsLost: info.packets_lost ?? '—',
-    codec: saved.codec,
+    codec: info.video_codec === 'h265' ? 'HEVC' : info.video_codec?.toUpperCase() || saved.codec,
+    gccMbps: info.gcc_kbps ? info.gcc_kbps / 1000 : undefined,
+    targetFps: stream.stats?.value?.targetFps,
+    encoderScale: stream.stats?.value?.encoderScale,
+    fastMotion: info.fast_motion,
+    dmaBuf: info.dma_buf,
     loss: stream.stats?.value?.loss,
     stalled: stream.stats?.value?.stalled,
     reduced: stream.stats?.value?.reduced,
@@ -2396,24 +2422,6 @@ async function onBack() {
   }
 }
 
-.desktop-panel {
-  pointer-events: none;
-  .resume-game {
-    pointer-events: auto;
-  }
-  margin: auto;
-  width: min(52%, 640px);
-  text-align: center;
-  color: #b6c7d9;
-  h2 {
-    color: white;
-    font-size: clamp(20px, 3vw, 36px);
-    line-height: 1.15;
-  }
-}
-.stream-container:has(.desktop-panel) {
-  background: radial-gradient(ellipse at center, #172f49, #080f1d 80%);
-}
 .stream-video {
   width: 100%;
   height: 100%;

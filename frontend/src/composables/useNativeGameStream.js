@@ -26,7 +26,13 @@
  * The same reasoning as `useNativePlayback`: one path, no disguise.
  */
 
-import { readPreferences, streamSize, videoRate, displaySize } from 'src/utils/gamePreferences'
+import {
+  gameProfile,
+  readPreferences,
+  streamSize,
+  videoRate,
+  displaySize,
+} from 'src/utils/gamePreferences'
 import { ref, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
@@ -45,6 +51,11 @@ export function usesNativeGameStream() {
   const forced = window.__STREAMARR_FORCE_NATIVE_GAME__
   if (forced !== undefined) return Boolean(forced)
   return isDesktopApp()
+}
+
+async function desktopNetwork() {
+  const network = (await invoke('game_network').catch(() => null)) || navigator.connection?.type
+  return ['wifi', 'ethernet', 'cellular'].includes(network) ? network : null
 }
 
 /**
@@ -133,7 +144,9 @@ export function useNativeGameStream({ onEnded } = {}) {
       }
       return null
     }
-    const options = readPreferences()
+    const prefs = readPreferences()
+    const transport = await desktopNetwork()
+    const options = transport ? { ...prefs, ...gameProfile(prefs, transport) } : prefs
     const { width, height } = streamSize(options, displaySize())
     try {
       // The shell does the launch *and* the pipeline; this call returns as soon
@@ -150,7 +163,7 @@ export function useNativeGameStream({ onEnded } = {}) {
           options,
         },
       })
-      state.value = reduceGameOutcome(state.value, outcome)
+      state.value = reduceGameOutcome({ ...state.value, network: transport }, outcome)
       if (state.value.running) {
         // Order matters: the couch poll is stopped *before* this one starts, so
         // no event is drained by the wrong reader in between.
@@ -174,14 +187,17 @@ export function useNativeGameStream({ onEnded } = {}) {
   /** Follows the session state while the stream runs. */
   function startWatching() {
     stopWatching()
-    let polling = false
+    let polling = false,
+      checks = 0
     const timer = setInterval(async () => {
       if (polling || timer !== pollTimer) return
       polling = true
       try {
         const phase = await invoke('game_state')
         if (timer !== pollTimer) return
-        state.value = { ...state.value, phase }
+        const network = ++checks % 10 === 0 ? await desktopNetwork() : state.value.network
+        if (timer !== pollTimer) return
+        state.value = { ...state.value, phase, network }
         // `null` means the shell has no stream any more: it ended on its own.
         if (phase === null || ['ended', 'stopped', 'failed', 'detached'].includes(phase)) {
           stopWatching()

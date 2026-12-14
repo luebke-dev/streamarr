@@ -1981,20 +1981,6 @@ export default {
       buttons: { menu: 'Menü', media: 'Medien', audio: 'Ton', broadcast: 'Broadcast', leave: 'Verlassen' },
       hud: 'Strg+Alt+Umschalt + H Menü, P Medien, A Ton, B Live',
       resume: 'Zurück zum Spiel',
-      picture: 'PiP · Strg+Alt+Umschalt halten und P für die Serienauswahl drücken. Leertaste pausiert, ← / → springen 10 s, Bild ↑ / ↓ wechseln die Folge, I überspringt das Intro, U schaltet stumm, V ändert die Größe und die Rücktaste schließt das Video.',
-      shortcuts:
-        'F11 Vollbild · Strg+Alt+Umschalt+Z Maus freigeben · M Mausmodus · S Statistik · Strg+Alt+Umschalt+Q Verlassen-Dialog',
-      phase: {
-        launching: 'Spiel wird gestartet…',
-        connecting: 'Verbindung zum Stream…',
-        negotiating: 'Verbindung wird ausgehandelt…',
-        streaming: 'Das Spiel läuft in einem eigenen Fenster ({resolution}).',
-        resizing: 'Stream wird auf die neue Größe umgebaut…',
-        ended: 'Das Spiel ist beendet.',
-        stopped: 'Der Stream wurde beendet.',
-        failed: 'Der Stream ist fehlgeschlagen.',
-      },
-      hint: 'Das Spiel wird in einem eigenen Fenster gezeichnet, nicht hier. Controller funktionieren direkt; Tastatur und Maus gehören zu diesem Fenster, solange es den Fokus hat.',
     },
   },
 
