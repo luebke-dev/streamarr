@@ -58,6 +58,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
         val video = mini ?: return
         video.visibility = if (content == PipContent.GAME) View.INVISIBLE else View.VISIBLE
         if (content == PipContent.VIDEO) {
+            video.alpha = 1f
             video.translationX = 0f
             video.translationY = 0f
             video.layoutParams = video.layoutParams.apply {
