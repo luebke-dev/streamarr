@@ -994,6 +994,8 @@ mod events {
     const EVENT_PROPERTY_CHANGE: c_int = 22;
     const EVENT_END_FILE: c_int = 7;
     const EVENT_FILE_LOADED: c_int = 8;
+    const END_FILE_REASON_STOP: c_int = 2;
+    const END_FILE_REASON_REDIRECT: c_int = 5;
     const FORMAT_FLAG: c_int = 3;
     const FORMAT_DOUBLE: c_int = 5;
 
@@ -1072,7 +1074,15 @@ mod events {
                     let error = if event.data.is_null() {
                         0
                     } else {
-                        unsafe { *(event.data as *const c_int).add(1) }
+                        let fields = event.data as *const c_int;
+                        // The same handle serves consecutive episodes. A stop can arrive
+                        // after the next monitor starts. Only the stop command owns that
+                        // transition. A playlist redirect also continues playback.
+                        let reason = unsafe { *fields };
+                        if matches!(reason, END_FILE_REASON_STOP | END_FILE_REASON_REDIRECT) {
+                            continue;
+                        }
+                        unsafe { *fields.add(1) }
                     };
                     return Some(serde_json::json!({"event": "end-file", "error": error}));
                 }
@@ -1432,6 +1442,31 @@ mod session_tests {
         // `option_pairs` forces `vo=libmpv`, so the test overrides it afterwards.
         player.mpv.set_option("vo", "null").expect("vo=null");
         player
+    }
+
+    #[test]
+    fn episode_switch_ignores_delayed_stop_but_reports_real_eof() {
+        let player = playing("av://lavfi:testsrc2=size=160x90:rate=10");
+        let wait_for = |expected: &str| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while Instant::now() < deadline {
+                if let Some(event) = player.next_event(Duration::from_millis(100)) {
+                    if event["event"] == expected {
+                        return event;
+                    }
+                    assert_ne!(event["event"], "end-file", "premature end: {event}");
+                }
+            }
+            panic!("missing {expected}");
+        };
+        wait_for("file-loaded");
+        player.stop().unwrap();
+        // Leave the stop notification queued, just as when it arrives after prepare().
+        player
+            .load("av://lavfi:testsrc2=size=160x90:rate=10:duration=0.5")
+            .unwrap();
+        wait_for("file-loaded");
+        assert_eq!(wait_for("end-file")["error"], 0);
     }
 
     #[test]

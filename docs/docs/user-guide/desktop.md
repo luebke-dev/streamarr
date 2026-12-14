@@ -218,7 +218,7 @@ playback rather than after it.
 
 ## Games
 
-Choose **Play** on a game and focus the separate stream window. GStreamer decodes the WebRTC stream and SDL2 displays the frames and handles keyboard, mouse and controller input.
+Choose **Play** on a game. On Linux with Wayland and libmpv, the game and controls share the main window. The fallback player uses an SDL window.
 
 ### Ultrawide screens
 
@@ -228,29 +228,44 @@ For a 5120 × 1440 display, select HEVC or AV1 if the host and client support it
 
 If the overlay already shows 5120 × 1440 and there are black bars at the sides, check the game's display settings. A title screen or cinematic may use a narrower aspect ratio than the game itself.
 
-Preview 4 adds the statistics overlay and packet loss warnings to Windows. Both Linux and Windows use the same keyboard shortcuts.
+Check the display refresh rate separately from the stream FPS. The desktop diagnostics show frame pacing, decoder throughput and the active DMA-BUF color path. The Linux client accepts NV12 and P010. For BT.2020 sources tagged PQ or HLG, it maps the image to SDR on the GPU. The current LightRays game capture sends SDR. A 10-bit decoder alone cannot enable HDR passthrough.
+
+### Measuring input delay
+
+Open diagnostics and select **Input → picture**. Wait for a still scene, then turn the camera briefly. The estimate starts when the app sends input and ends at the first visible change in the decoded game image, provided a second game frame confirms the change. PiP and toolbar redraws are excluded. The estimate excludes device polling before transmission and monitor scanout. Camera animation, scene cuts or lack of contrast can distort individual results. Repeat the test in the same scene.
+
+### Game-specific input
+
+Open the game toolbar and select **Customize touch controls**. Switch from the default layout to the current game and open **Mouse and controller**. Relative motion, mouse sensitivity, button swaps, scrolling, stick deadzone and controller mouse mode follow that profile. Switch back to the default layout to use your shared settings again.
+
+### Camera and microphone
+
+Under **Settings → Cloud Gaming → ContentCreatorr**, choose a camera and microphone. **Test locally** shows a preview or a level meter for up to 30 seconds. Closing the panel stops capture. Streamarr uses your selection the next time you enable that source. If the device is unavailable, choose another device or the system default.
 
 ### In-game shortcuts
+
+In **Settings → Cloud Gaming → In-game shortcuts**, change the final key of each shortcut. Picking a key that is already in use swaps the two assignments. Reconnect for changes to take effect. F11 remains available. The table shows the defaults.
 
 | Keys | Action |
 | --- | --- |
 | F11 or Ctrl+Alt+Shift+X | Toggle fullscreen |
-| Ctrl+Alt+Shift+Z | Release or recapture input |
-| Ctrl+Alt+Shift+M | Switch between relative and absolute mouse movement |
-| Ctrl+Alt+Shift+C | Toggle the local cursor |
-| Ctrl+Alt+Shift+L | Confine the mouse to the window or release it |
-| Ctrl+Alt+Shift+K | Toggle keyboard grab |
+| Ctrl+Alt+Shift+M | Show the toolbar and release the mouse. Press again to hide the toolbar and capture the mouse. |
+| Ctrl+Alt+Shift+A | Open volume controls |
+| Ctrl+Alt+Shift+B | Show broadcast controls |
+| Ctrl+Alt+Shift+P | Choose media |
 | Ctrl+Alt+Shift+S | Show or hide stream statistics |
 | Ctrl+Alt+Shift+D | Minimize the game window |
 | Ctrl+Alt+Shift+Q | Choose whether to keep the game active or end the session |
 
-If the pointer stays in the center while the camera turns, relative mouse mode is active. Use **Ctrl+Alt+Shift+M** to point at items in a launcher or menu. Switch back for camera control.
+Relative gaming mouse is on by default for new profiles. It lets you keep turning the camera at the edge of the window. If an existing profile stops turning there, enable **Relative gaming mouse** in the desktop streaming settings and reconnect. Turn it off for games that need absolute cursor positioning. The game must have focus to capture the mouse.
 
 ### Watching a series during a game
 
-In development builds with game streaming, press **Ctrl+Alt+Shift+P** in the game window to open Streamarr's control panel. Choose an episode from **Continue Watching**. The Linux client draws the episode over the game. Builds using an external mpv player open a small always-on-top window.
+Press **Ctrl+Alt+Shift+P** to open the media picker. Choose an episode from **Continue Watching**. The next available episode starts automatically when the current episode ends. The countdown shows the last ten seconds. Close PiP to stop watching while the game stays open. The Linux client draws the episode over the game. Builds using an external mpv player open a small always-on-top window.
 
-On Linux, press **Ctrl+Alt+Shift+Z** to release the mouse. Drag the video to move it, scroll to resize it, or use the controls beside the picture. Click outside the video to resume game input.
+On Linux, press **Ctrl+Alt+Shift+M** to show the toolbar and release the mouse. Drag the video to move it, scroll to resize it, or use the controls beside the picture. Click outside the video to resume game input.
+
+In the media bar, open **Media options → PiP transparency** to see more of the game behind your video. Move the slider from 0% (opaque) to 90% (faint). This preference stays on the device and applies to subsequent episodes. The toolbar and subtitles drawn outside the video keep their own opacity.
 
 Hold **Ctrl+Alt+Shift** while pressing any of these keys in the game window.
 

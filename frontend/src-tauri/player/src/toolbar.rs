@@ -293,6 +293,8 @@ pub struct LiveStats {
     #[serde(default)]
     pub dma_buf: bool,
     #[serde(default)]
+    pub color_mode: Option<GameColor>,
+    #[serde(default)]
     pub video_codec: Option<crate::game_pipeline::VideoCodec>,
     #[serde(default)]
     pub controller_connected: bool,
@@ -432,6 +434,7 @@ impl StatsTracker {
             game_gain: None,
             fast_motion: false,
             dma_buf: false,
+            color_mode: None,
             video_codec: None,
             controller_connected: false,
             mbps: self.mbps,
@@ -870,4 +873,17 @@ mod tests {
         assert!(later > early);
         assert!(later >= Duration::from_secs(30));
     }
+}
+
+/// Color conversion actually used on the game surface.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub enum GameColor {
+    #[serde(rename="SDR")]
+    Sdr,
+    #[serde(rename="10-bit SDR")]
+    Sdr10,
+    #[serde(rename="HDR10 PQ → SDR")]
+    Pq,
+    #[serde(rename="HLG → SDR")]
+    Hlg,
 }

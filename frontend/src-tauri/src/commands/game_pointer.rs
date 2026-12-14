@@ -63,6 +63,7 @@ impl Dispatch<WlSeat, Shared> for State {
 use streamarr_desktop_player::keymap::browser_code;
 #[derive(Default)]
 struct Movement {
+    shortcuts: std::collections::HashSet<String>,
     focused: bool,
     active: bool,
     held: std::collections::BTreeSet<&'static str>,
@@ -82,12 +83,31 @@ impl Movement {
             let chord = ctrl && modifier("Alt") && modifier("Shift");
             // Keep the shell's overlay and fullscreen shortcuts local.
             if code == "F11"
-                || (ctrl && code == "KeyM")
                 || (chord
-                    && matches!(
-                        code,
-                        "KeyX" | "KeyH" | "KeyZ" | "KeyA" | "KeyB" | "KeyP" | "KeyQ" | "KeyS"
-                    ))
+                    && if self.shortcuts.is_empty() {
+                        matches!(
+                            code,
+                            "KeyX"
+                                | "KeyM"
+                                | "KeyA"
+                                | "KeyB"
+                                | "KeyP"
+                                | "KeyQ"
+                                | "KeyS"
+                                | "KeyD"
+                                | "Space"
+                                | "ArrowLeft"
+                                | "ArrowRight"
+                                | "PageUp"
+                                | "PageDown"
+                                | "KeyI"
+                                | "KeyU"
+                                | "KeyV"
+                                | "Backspace"
+                        )
+                    } else {
+                        self.shortcuts.contains(code)
+                    })
             {
                 return;
             }
@@ -251,6 +271,9 @@ impl GamePointer {
         })
     }
 
+    pub fn set_shortcuts(&self, bindings: &std::collections::HashMap<String, String>) {
+        self.motion.lock().unwrap().movement.shortcuts = bindings.keys().cloned().collect();
+    }
     // Use physical seat events for movement on the focused game surface only.
     // Release every held key on focus loss, including shortcut modifiers.
     pub fn movement(&mut self, active: bool, mut send: impl FnMut(&str, bool)) -> bool {
@@ -304,9 +327,18 @@ impl GamePointer {
             ((now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1000000) as u32).wrapping_sub(event);
         (elapsed < 2000).then_some(elapsed as f64)
     }
+    // Let the WebView request pointer lock if Wayland cannot supply raw motion.
+    pub fn supports_mode(&self, relative: bool) -> bool {
+        !relative || self.relative.is_some()
+    }
+
     pub fn update(&mut self, active: bool, relative: bool) -> Option<(f64, f64)> {
         let mut m = self.motion.lock().unwrap();
-        if !active || !m.available {
+        let mode_changed = self
+            .grab
+            .as_ref()
+            .is_some_and(|g| matches!(g, Grab::Relative(..)) != relative);
+        if !active || !m.available || mode_changed {
             if self.grab.take().is_some() {
                 log::info!("Spielmaus freigegeben");
                 m.locked = false;
@@ -381,6 +413,49 @@ impl Drop for GamePointer {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_full_toolbar_chord_consumes_m() {
+        let mut m = Movement {
+            active: true,
+            focused: true,
+            ..Default::default()
+        };
+        // Linux evdev codes for Ctrl, Alt, Shift and M.
+        for key in [29, 56, 42] {
+            m.transition(key, true);
+        }
+        m.pending.clear();
+        m.transition(50, true);
+        m.transition(50, false);
+        assert!(m.pending.is_empty());
+        for key in [42, 56] {
+            m.transition(key, false);
+        }
+        m.pending.clear();
+        m.transition(50, true);
+        m.transition(50, false);
+        assert_eq!(m.pending, [("KeyM", true), ("KeyM", false)]);
+    }
+    #[test]
+    fn shortcut_and_focus_loss_do_not_leave_held_keys() {
+        let mut m = Movement {
+            active: true,
+            focused: true,
+            shortcuts: ["Space".to_string()].into(),
+            ..Default::default()
+        };
+        for k in [17, 29, 56, 42, 57, 50] {
+            m.transition(k, true);
+        }
+        assert!(!m.held.contains("Space"));
+        assert!(m.held.contains("KeyM"));
+        m.pending.clear();
+        m.focused = false;
+        m.reset();
+        m.reset();
+        assert_eq!(m.pending.len(), 5);
+        assert!(m.pending.iter().all(|(_, p)| !*p));
+    }
     #[test]
     fn movement_uses_physical_edges_and_releases_on_reset() {
         let mut m = Movement {

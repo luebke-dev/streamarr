@@ -126,29 +126,12 @@ pub async fn api_request(
     // Credentials are attached here and never handed to the page.
     let mut headers = headers.unwrap_or_default();
 
-    // The refresh endpoint authenticates with the **refresh** token, not the access
-    // token. The server's `verify_refresh_token` reads the httpOnly cookie or the
-    // `Authorization` header, and a desktop client has no cookie — so the header is the
-    // only way. Attaching the access token, which the generic branch below does, is why a
-    // restart could not restore a session: the server answered `400`, the page reported
-    // "Token refresh failed", and the user was back at the login form with a perfectly
-    // good refresh token in the keyring.
-    //
-    // Matched on the path rather than on the method, because the shell is the only place
-    // that knows which credential belongs to which endpoint — and it owns both.
-    let refresh_path = is_refresh_path(&path);
-    if refresh_path {
-        if let Some(refresh) = current_refresh_token(&state)? {
-            headers.push(("Authorization".to_string(), format!("Bearer {refresh}")));
-        }
-        // No refresh token: the branch below runs instead, so the server's own answer
-        // (rather than a local guess) is what the page reports.
-    }
-
-    let already_authorised = headers
+    if is_refresh_path(&path) {
+        set_refresh_header(&mut headers, current_refresh_token(&state)?);
+    } else if !headers
         .iter()
-        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"));
-    if !already_authorised {
+        .any(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+    {
         if let Some(token) = current_access_token(&state)? {
             headers.push(("Authorization".to_string(), format!("Bearer {token}")));
         }
@@ -211,6 +194,24 @@ pub(crate) fn current_access_token_for_report(state: &AppState) -> Result<Option
 fn current_access_token(state: &AppState) -> Result<Option<String>, String> {
     let tokens = state.tokens.lock().unwrap();
     Ok(tokens.load().map(|pair| pair.access_token))
+}
+
+// The native adapter can supply a refresh token too. A second Authorization
+// field is rejected by nginx before the request reaches the auth service.
+fn set_refresh_header(headers: &mut Vec<(String, String)>, refresh: Option<String>) {
+    let mut supplied = None;
+    headers.retain(|(name, value)| {
+        if !name.eq_ignore_ascii_case("authorization") {
+            return true;
+        }
+        if supplied.is_none() {
+            supplied = Some(value.clone());
+        }
+        false
+    });
+    if let Some(value) = refresh.map(|token| format!("Bearer {token}")).or(supplied) {
+        headers.push(("Authorization".into(), value));
+    }
 }
 
 /// The long-lived token, which only the refresh endpoint may be given.
@@ -406,7 +407,30 @@ mod bridge_tests {
     //! the stored token worked against the server as soon as it was sent
     //! (`POST /api/auth/refresh` → 200).
 
-    use super::is_refresh_path;
+    use super::{is_refresh_path, set_refresh_header};
+
+    #[test]
+    fn refresh_has_one_credential_even_with_native_headers() {
+        let mut h = vec![
+            ("authorization".into(), "Bearer old".into()),
+            ("Accept".into(), "application/json".into()),
+            ("AUTHORIZATION".into(), "Bearer stale".into()),
+        ];
+        set_refresh_header(&mut h, Some("current".into()));
+        assert_eq!(
+            h,
+            vec![
+                ("Accept".into(), "application/json".into()),
+                ("Authorization".into(), "Bearer current".into())
+            ]
+        );
+        let before = h.clone();
+        set_refresh_header(&mut h, None);
+        assert_eq!(h, before);
+        let mut empty = vec![];
+        set_refresh_header(&mut empty, None);
+        assert!(empty.is_empty());
+    }
 
     #[test]
     fn the_refresh_endpoint_is_recognised() {

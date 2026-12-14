@@ -232,18 +232,23 @@ impl GameSurface {
         Ok(())
     }
 
-    pub fn draw(&mut self, layout: PictureLayout, size: [u32; 2]) -> Result<(), String> {
+    pub fn draw(
+        &mut self,
+        layout: PictureLayout,
+        size: [u32; 2],
+        new_frame: bool,
+    ) -> Result<(), String> {
         if self.sizes[0].0 == 0 {
             return Ok(());
         }
         if size[0] > 0 && size[1] > 0 && self.canvas.size() != (size[0] as i32, size[1] as i32) {
             self.canvas.resize((size[0], size[1]))?;
         }
-        self.paint(layout);
+        self.paint(layout, new_frame);
         self.canvas.present()
     }
 
-    fn paint(&self, layout: PictureLayout) {
+    fn paint(&self, layout: PictureLayout, new_frame: bool) {
         let (w, h) = self.canvas.size();
         let (vw, vh) = self.sizes[0];
         let scale = (w as f64 / vw as f64).min(h as f64 / vh as f64);
@@ -265,7 +270,7 @@ impl GameSurface {
             // Downsample the entire game so a stationary crosshair cannot hide motion.
             // Overwrite the test viewport before presentation. Never sample PiP or HUD.
             let mut probe = self.probe.borrow_mut();
-            if w >= 16 && h >= 9 && probe.active(std::time::Instant::now()) {
+            if new_frame && w >= 16 && h >= 9 && probe.active(std::time::Instant::now()) {
                 gl.viewport(0, 0, 16, 9);
                 draw_game();
                 let mut patch = [0; 16 * 9 * 4];
@@ -287,7 +292,21 @@ impl GameSurface {
                 let r = super::game_window::picture_rect((w as u32, h as u32), layout);
                 gl.viewport(r.x(), h - r.bottom(), r.width() as i32, r.height() as i32);
                 gl.uniform_1_i32(mode.as_ref(), 2);
+                // BGR0 frames carry no alpha. Blend just the video plane, keeping the
+                // opaque game output and WebView controls independent of this setting.
+                let alpha = layout.opacity.clamp(0., 1.) as f32;
+                if alpha < 1. {
+                    gl.enable(glow::BLEND);
+                    gl.blend_color(0., 0., 0., alpha);
+                    gl.blend_func_separate(
+                        glow::CONSTANT_ALPHA,
+                        glow::ONE_MINUS_CONSTANT_ALPHA,
+                        glow::ZERO,
+                        glow::ONE,
+                    );
+                }
                 gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                gl.disable(glow::BLEND);
             }
         }
     }
@@ -341,11 +360,19 @@ fn native_underlay_pixel_test() {
         x: 0.,
         y: 0.,
         size: 100.,
+        ..Default::default()
     };
     surface.probe.borrow_mut().arm(std::time::Instant::now());
+    for _ in 0..6 {
+        surface.paint(layout, false);
+    }
+    assert_eq!(
+        surface.probe.borrow().status(std::time::Instant::now()).0,
+        1
+    );
     for i in 0..6 {
         surface.pip = i % 2 == 1;
-        surface.paint(layout);
+        surface.paint(layout, true);
     }
     assert_eq!(
         surface.probe.borrow().status(std::time::Instant::now()).0,
@@ -353,7 +380,15 @@ fn native_underlay_pixel_test() {
     );
     surface.probe.borrow_mut().input(std::time::Instant::now());
     surface.upload(0, w, h, 640, &vec![16; 640 * 360]).unwrap();
-    surface.paint(layout);
+    surface.paint(layout, true);
+    surface.paint(layout, false);
+    assert!(surface
+        .probe
+        .borrow()
+        .status(std::time::Instant::now())
+        .1
+        .is_none());
+    surface.paint(layout, true);
     assert!(surface
         .probe
         .borrow()
@@ -361,15 +396,28 @@ fn native_underlay_pixel_test() {
         .1
         .is_some());
     surface.upload(0, w, h, 640, &vec![235; 640 * 360]).unwrap();
-    surface.paint(layout);
+    surface.paint(layout, true);
     let game = sample(&surface.gl, 320, 180);
     let pip = sample(&surface.gl, 20, 340);
     assert!(game[..3].iter().all(|c| *c > 245), "{game:?}");
     assert!(pip[0] > 245 && pip[1] < 10 && pip[2] < 10, "{pip:?}");
+    surface.paint(
+        PictureLayout {
+            opacity: 0.5,
+            ..layout
+        },
+        false,
+    );
+    let mixed = sample(&surface.gl, 20, 340);
+    assert!(
+        mixed[0] > 245 && (120..=135).contains(&mixed[1]) && (120..=135).contains(&mixed[2]),
+        "{mixed:?}"
+    );
+    assert_eq!(sample(&surface.gl, 320, 180), game);
     surface.pip = false;
-    surface.paint(layout);
+    surface.paint(layout, true);
     assert_eq!(sample(&surface.gl, 20, 340), game);
-    surface.draw(layout, [800, 450]).unwrap();
+    surface.draw(layout, [800, 450], true).unwrap();
     assert_eq!(unsafe { surface.gl.get_error() }, glow::NO_ERROR);
     if std::env::var_os("STREAMARR_TEST_DMABUF").is_some() {
         use gstreamer as gst;
@@ -387,10 +435,47 @@ fn native_underlay_pixel_test() {
         let image = image.expect("VA sample");
         eprintln!("DMA sample {:?}", image.caps());
         assert_eq!(surface.import_frame(&image), Some((5120, 1440)));
-        surface.paint(layout);
+        surface.paint(layout, true);
         let red = sample(&surface.gl, 320, 180);
         assert!(red[0] > 210 && red[1] < 50 && red[2] < 50, "{red:?}");
         pipeline.set_state(gst::State::Null).unwrap();
+        for (color, mode) in [
+            (
+                "bt2100-pq",
+                streamarr_desktop_player::toolbar::GameColor::Pq,
+            ),
+            (
+                "bt2100-hlg",
+                streamarr_desktop_player::toolbar::GameColor::Hlg,
+            ),
+        ] {
+            let hdr=gst::parse::launch(&format!("videotestsrc num-buffers=3 pattern=white ! video/x-raw,format=P010_10LE,colorimetry={color},width=5120,height=1440 ! vah265enc ! h265parse ! vah265dec ! videoconvert ! appsink name=screen sync=false")).unwrap().downcast::<gst::Pipeline>().unwrap();
+            let out = hdr
+                .by_name("screen")
+                .unwrap()
+                .downcast::<gstreamer_app::AppSink>()
+                .unwrap();
+            super::game_dma::negotiate(&out);
+            hdr.set_state(gst::State::Playing).unwrap();
+            let sample10 = out.try_pull_sample(gst::ClockTime::from_seconds(5));
+            hdr.set_state(gst::State::Null).unwrap();
+            let image = sample10.expect("HDR sample");
+            assert_eq!(
+                surface.import_frame(&image),
+                Some((5120, 1440)),
+                "{:?}",
+                image.caps()
+            );
+            assert_eq!(
+                surface.dma.as_ref().unwrap().format,
+                mode,
+                "{:?}",
+                image.caps()
+            );
+            surface.paint(layout, true);
+            let white = sample(&surface.gl, 320, 180);
+            assert!(white[..3].iter().all(|c| *c > 210), "{mode:?} {white:?}");
+        }
         // Drivers can pin DMA memory for a decoder's lifetime. A fresh
         // receiver negotiates system memory rather than mutating a live pool.
         let cpu=gst::parse::launch("videotestsrc num-buffers=4 pattern=red ! video/x-raw,format=NV12,width=5120,height=1440 ! vah265enc ! h265parse ! vah265dec ! videoconvert ! video/x-raw,format=I420 ! appsink name=screen sync=false").unwrap().downcast::<gst::Pipeline>().unwrap();
@@ -422,7 +507,7 @@ fn native_underlay_pixel_test() {
                 )
                 .unwrap();
         }
-        surface.paint(layout);
+        surface.paint(layout, true);
         let red = sample(&surface.gl, 320, 180);
         assert!(red[0] > 210 && red[1] < 50 && red[2] < 50, "{red:?}");
     }

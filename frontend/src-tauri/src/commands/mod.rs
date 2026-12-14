@@ -19,9 +19,9 @@ pub mod bridge;
 pub mod couch;
 pub mod deeplink;
 pub mod game;
-mod game_monitor;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_dma;
+mod game_monitor;
 #[cfg(feature = "gamestream")]
 mod game_motion;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
