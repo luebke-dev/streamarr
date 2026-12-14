@@ -2020,6 +2020,32 @@ class TestGetMediaStreams:
         assert data["subtitle_streams"] == []
         assert data["quality_options"] == []
 
+    async def test_streams_are_scoped_to_the_selected_version(
+        self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
+    ):
+        from streamarr.models.media import MediaFile
+
+        item = await _create_media_item(db_session)
+        other = await _create_media_item(db_session)
+        selected = uuid.uuid4()
+        foreign = uuid.uuid4()
+        for guid, owner, quality in [
+            (uuid.uuid4(), item.guid, "2160p"),
+            (selected, item.guid, "720p"),
+            (foreign, other.guid, "1080p"),
+        ]:
+            db_session.add(MediaFile(
+                guid=guid, media_item_guid=owner, file_path=f"/movies/{guid}.mkv",
+                quality=quality, probe_data='{"audio_streams":[{"language":"deu"}]}' if guid == selected else None,
+            ))
+        await db_session.commit()
+        path = f"/api/media/{item.guid}/streams"
+        response = await client.get(f"{path}?media_source_id={selected}", headers=user_headers)
+        assert response.status_code == 200
+        assert response.json()["audio_streams"][0]["language"] == "deu"
+        response = await client.get(f"{path}?media_source_id={foreign}", headers=user_headers)
+        assert response.status_code == 404
+
     async def test_streams_with_structured_probe_data(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
     ):
