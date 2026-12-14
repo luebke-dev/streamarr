@@ -13,7 +13,8 @@ vi.mock('src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
-import { effectScope } from 'vue'
+import { linkRoute, setServerUrl, SERVER_URL_KEY } from 'src/utils/authStorage'
+import { effectScope, nextTick } from 'vue'
 import {
   getNativePlayer,
   isNativePlaybackAvailable,
@@ -137,6 +138,32 @@ describe('capacitor adapter', () => {
     // No renaming here: `PlaybackRequest.kt` is the one description of this shape, and a
     // second translation would need keeping in sync.
     expect(plugin.load).toHaveBeenCalledWith(stream)
+  })
+
+  it.each([true, false])('keeps buffered video across route changes (overlay %s)', async (gameOverlay) => {
+    const local = 'https://home.test'
+    const remote = 'https://remote.test'
+    const plugin = fakePlugin({ setStreamRoute: vi.fn() })
+    const adapter = createCapacitorAdapter(plugin)
+    setServerUrl(local)
+    try {
+      await adapter.open({ url: local + '/api/stream/live/playlist.m3u8', gameOverlay })
+      linkRoute.value = { local, remote }
+      await nextTick()
+      expect(plugin.setStreamRoute).toHaveBeenCalledWith({ source: local, target: remote })
+      linkRoute.value = null
+      await nextTick()
+      expect(plugin.setStreamRoute).toHaveBeenLastCalledWith({ source: local, target: local })
+      expect(plugin.load).toHaveBeenCalledOnce()
+      expect(plugin.stop).not.toHaveBeenCalled()
+      await adapter.stop()
+      linkRoute.value = { local, remote }
+      await nextTick()
+      expect(plugin.setStreamRoute).toHaveBeenCalledTimes(2)
+    } finally {
+      linkRoute.value = null
+      localStorage.removeItem(SERVER_URL_KEY)
+    }
   })
 
   it('reports the same event names the desktop emits', async () => {
