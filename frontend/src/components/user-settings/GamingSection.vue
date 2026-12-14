@@ -10,6 +10,54 @@
           {{ $t('settings.gamingDescription') }}
         </div>
 
+        <DesktopStreamSettings v-if="isDesktopApp()" />
+        <GameDeviceSettings v-else />
+        <TwitchSettings />
+        <q-expansion-item
+          v-if="touch"
+          class="rounded-borders q-mb-lg"
+          style="border: 1px solid rgba(127, 127, 127, 0.3)"
+          icon="mdi-gesture-tap"
+          :label="t('playPage.gameTouch')"
+          :caption="t('playPage.layoutDefault')"
+        >
+          <div class="q-pa-md q-gutter-y-md">
+            <div class="text-caption text-grey-5">{{ t('settings.gameLayoutHint') }}</div>
+            <q-select
+              v-model="controls.touchMode"
+              outlined
+              dense
+              emit-value
+              map-options
+              :label="t('playPage.gameTouch')"
+              :options="[
+                { value: 'pad', label: t('playPage.gameController') },
+                { value: 'mouse', label: t('playPage.gameTrackpad') },
+                { value: 'off', label: t('settings.gameTouchOff') },
+              ]"
+            />
+            <div class="row items-center">
+              <span class="q-mr-sm">{{ t('playPage.lockSticks') }}</span>
+              <q-toggle v-model="controls.lockLeft" :label="t('playPage.lockLeft')" />
+              <q-toggle v-model="controls.lockRight" :label="t('playPage.lockRight')" />
+            </div>
+            <div
+              v-for="field in touchFields"
+              v-show="field.key !== 'lockRadius' || controls.lockLeft || controls.lockRight"
+              :key="field.key"
+            >
+              {{ t('playPage.' + field.key) }} · {{ controls[field.key] }}
+              <q-slider
+                v-model="controls[field.key]"
+                :min="field.min"
+                :max="field.max"
+                :step="field.step || 1"
+                label
+                :aria-label="t('playPage.' + field.key)"
+              />
+            </div>
+          </div>
+        </q-expansion-item>
         <div class="q-gutter-md">
           <div>
             <div class="text-subtitle2 q-mb-sm">
@@ -62,7 +110,7 @@
               :label-value="`${prefs.mouse_speed.toFixed(1)}x`"
               label-always
               :disable="updating"
-              @change="save"
+              @change="save('mouse')"
             />
           </div>
 
@@ -112,22 +160,6 @@
             </div>
           </div>
         </div>
-        <DesktopStreamSettings v-if="isDesktopApp()" />
-        <div v-else class="q-mt-lg">
-          <h6 class="q-my-sm">{{ t('playPage.gameDevice') }}</h6>
-          <div v-if="isAndroidApp()" class="text-caption text-grey-5">
-            {{ t('settings.padGuide') }}
-          </div>
-          <q-toggle v-model="device.rumble" :label="t('settings.padRumble')" />
-          <q-select
-            v-model="device.resolution"
-            :options="['auto', '1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']"
-            :label="t('playPage.gameResolution')"
-          />
-          <q-select v-model="device.fps" :options="[30, 60, 90, 120]" label="FPS" />
-          <div class="q-mt-md">{{ device.bitrate || 10 }} Mbit/s</div>
-          <q-slider v-model="device.bitrate" :min="1" :max="150" label />
-        </div>
       </q-card-section>
     </q-card>
   </div>
@@ -136,8 +168,16 @@
 <script setup>
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
-import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
-import { ref, computed, onMounted, watch } from 'vue'
+import GameDeviceSettings from './GameDeviceSettings.vue'
+import TwitchSettings from './TwitchSettings.vue'
+import { useGameControlProfile } from 'src/composables/useGameLayout'
+import {
+  readPreferences,
+  writePreferences,
+  hasTouchGameControls,
+  touchFields,
+} from 'src/utils/gamePreferences'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
 import { logger } from 'src/utils/logger'
@@ -145,14 +185,9 @@ import { logger } from 'src/utils/logger'
 const { t } = useI18n()
 const authStore = useAuthStore()
 
-const device = ref(readPreferences())
-if (!device.value.bitrate) device.value.bitrate = 10
-watch(
-  device,
-  ({ resolution, fps, bitrate, rumble }) =>
-    writePreferences({ ...readPreferences(), resolution, fps, bitrate, rumble }),
-  { deep: true },
-)
+const touch = !isDesktopApp() && (isAndroidApp() || hasTouchGameControls())
+const { controls, applyProfiles, flush } = useGameControlProfile(null, authStore)
+onBeforeUnmount(flush)
 const updating = ref(false)
 const prefs = ref({
   keyboard_layout: 'us',
@@ -187,6 +222,7 @@ const keyboardLayoutOptions = [
 async function load() {
   try {
     const response = await authStore.fetchGamingPreferences()
+    if (touch) applyProfiles(response)
     prefs.value = {
       keyboard_layout: response.keyboard_layout || 'us',
       mouse_speed: typeof response.mouse_speed === 'number' ? response.mouse_speed : 1.0,
@@ -200,7 +236,7 @@ async function load() {
   }
 }
 
-async function save() {
+async function save(field) {
   updating.value = true
   try {
     const saved = await authStore.updateGamingPreferences({ ...prefs.value })
@@ -209,6 +245,8 @@ async function save() {
       mouseSpeed: saved.mouse_speed,
       deadzone: saved.analog_deadzone,
     })
+    if (touch && field === 'mouse' && typeof saved.mouse_speed === 'number')
+      controls.value.mouseSpeed = saved.mouse_speed
     // Reflect server-side clamping / defaults back into the UI so the
     // slider stays in sync with what the backend actually stored.
     prefs.value = {

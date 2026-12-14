@@ -20,7 +20,7 @@
           emit-value
           map-options
           :label="$t('mediaDetail.runtime')"
-          :hint="$t('mediaDetail.runtimeHint')"
+          :hint="sharedRuntime ? $t('mediaDetail.sharedRuntimeHint') : $t('mediaDetail.runtimeHint')"
           :loading="loadingRuntimes"
         />
       </div>
@@ -101,9 +101,19 @@ const isGame = computed(() => props.mediaItem?.media_type === MediaTypes.GAMES)
 const normalizedImage = computed(() => normalizeDockerImage(dockerImage.value))
 const validationError = computed(() => validateDockerImage(normalizedImage.value))
 
+const sharedRuntime = computed(() =>
+  runtimes.value.some((entry) => entry.name === runtime.value && entry.state_scope === 'user'),
+)
+
 const runtimeOptions = computed(() =>
   runtimes.value.map((r) => ({
-    label: r.is_builtin ? `${r.name} (${t('adminRuntimes.builtin')})` : r.name,
+    label: [
+      r.name,
+      r.is_builtin && t('adminRuntimes.builtin'),
+      r.state_scope === 'user' && t('adminRuntimes.scope.user'),
+    ]
+      .filter(Boolean)
+      .join(' · '),
     value: r.name,
   })),
 )

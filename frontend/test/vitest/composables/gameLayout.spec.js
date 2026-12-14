@@ -128,3 +128,20 @@ it('loads the signed-in controller layouts and syncs edits without stream settin
   expect(profiles.default.bitrate).toBeUndefined()
   localStorage.clear()
 })
+
+it('edits the synced default in settings without replacing game-specific layouts', () => {
+  localStorage.clear()
+  const auth = { updateGamingPreferences: vi.fn(async () => ({})) }
+  const layout = useGameControlProfile(null, auth)
+  const game = { active: true, controls: { touchOpacity: 33 } }
+  layout.applyProfiles({ controller_profiles: { default: { touchOpacity: 70 }, game } })
+  expect(layout.controls.value.touchOpacity).toBe(70)
+  expect(auth.updateGamingPreferences).not.toHaveBeenCalled()
+  layout.controls.value.lockRadius = 185
+  layout.flush()
+  const { controller_profiles: profiles } = auth.updateGamingPreferences.mock.calls[0][0]
+  expect(profiles.default.lockRadius).toBe(185)
+  expect(profiles.game).toEqual(game)
+  expect(readPreferences().lockRadius).toBe(185)
+  localStorage.clear()
+})

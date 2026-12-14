@@ -72,3 +72,34 @@ export async function gamePreflight(mediaId) {
   })
   return data.ice_servers
 }
+
+const twitch = '/api/lightrays/twitch'
+
+export async function twitchAccount() {
+  try {
+    return (await api.get(twitch + '/account')).data
+  } catch (error) {
+    if (error.response?.status !== 404) throw error
+    return (await api.get(twitch)).data
+  }
+}
+export const twitchChannel = async () => (await api.get(twitch + '/channel')).data
+export const twitchConnect = async () => (await api.post(twitch + '/connect')).data
+export const twitchActivate = async (flow) => (await api.post(twitch + '/activate', { flow })).data
+export const twitchApp = (client_id) => api.put(twitch + '/app', { client_id })
+export const twitchAutomation = (automatic, tags) =>
+  api.put(twitch + '/automation', { automatic, tags })
+
+export async function setTwitchKey(key) {
+  const response = key ? await api.put(twitch, { key }) : await api.delete(twitch)
+  return response.data.configured
+}
+
+export async function twitchCommand(sessionId, action) {
+  const result = (
+    await api.post(twitch + '/' + encodeURIComponent(sessionId) + '/' + action, null, {
+      timeout: 7500,
+    })
+  ).data
+  return ['status', 'facecam', 'mic'].includes(action) ? result : result.status
+}

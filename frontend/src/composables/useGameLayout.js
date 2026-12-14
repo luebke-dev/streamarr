@@ -48,31 +48,29 @@ export function useGameControlProfile(gameId, auth) {
       if (changed) void upload()
     }
   }
+  function applyProfiles(data) {
+    cloud = data.controller_profiles || {}
+    if (changed) return upload()
+    applying = true
+    try {
+      if (cloud.default) standard.value = snapshot({ ...settings, ...cloud.default })
+      const synced = gameId && cloud[gameId]
+      if (synced?.controls) {
+        custom.value = snapshot({ ...standard.value, ...synced.controls })
+        personal.value = Boolean(synced.active)
+      }
+    } finally {
+      applying = false
+    }
+    if (gameId && (!cloud.default || (profile && !cloud[gameId]))) {
+      changed = true
+      void upload()
+    }
+  }
   if (auth?.user?.guid && gameId) {
-    auth
-      .fetchGamingPreferences()
-      .then((data) => {
-        cloud = data.controller_profiles || {}
-        if (changed) return upload()
-        applying = true
-        try {
-          if (cloud.default) standard.value = snapshot({ ...settings, ...cloud.default })
-          const synced = cloud[gameId]
-          if (synced?.controls) {
-            custom.value = snapshot({ ...standard.value, ...synced.controls })
-            personal.value = Boolean(synced.active)
-          }
-        } finally {
-          applying = false
-        }
-        if (!cloud.default || (profile && !cloud[gameId])) {
-          changed = true
-          void upload()
-        }
-      })
-      .catch(() => {
-        pending = true
-      })
+    auth.fetchGamingPreferences().then(applyProfiles).catch(() => {
+      pending = true
+    })
   }
   let timer
   function flush() {
@@ -108,7 +106,7 @@ export function useGameControlProfile(gameId, auth) {
     { deep: true, flush: 'sync' },
   )
 
-  return { controls, personal, selectProfile, flush }
+  return { controls, personal, selectProfile, flush, applyProfiles }
 }
 
 // Fractions of the available travel keep even large controls inside their own
