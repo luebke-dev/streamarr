@@ -35,11 +35,19 @@ pub enum ServerMessage {
     /// This peer has left the session, including after a takeover.
     Detached,
     /// Initial SDP offer; the client answers it.
-    Offer { sdp: String },
+    Offer {
+        sdp: String,
+    },
     /// Trickled ICE candidate.
-    Ice { candidate: String, mline_index: u32 },
+    Ice {
+        candidate: String,
+        mline_index: u32,
+    },
     /// The per-session container exited. The stream is over.
-    ContainerDied { exit_code: Option<i64> },
+    ContainerDied {
+        exit_code: Option<i64>,
+    },
+    Bandwidth(u32),
     Timing {
         capture_ms: Option<f64>,
         encode_ms: Option<f64>,
@@ -54,7 +62,9 @@ pub enum ServerMessage {
     /// The GStreamer pipeline failed server-side.
     PipelineError,
     /// The server reported an error in a JSON field.
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 impl ServerMessage {
@@ -92,6 +102,10 @@ impl ServerMessage {
             "container_died" => Some(Self::ContainerDied {
                 exit_code: value.get("exit_code").and_then(|v| v.as_i64()),
             }),
+            "bandwidth" => match value["kbps"].as_u64()? {
+                n @ 1000..=160000 => Some(Self::Bandwidth(n as u32)),
+                _ => None,
+            },
             "timing" => Some(Self::Timing {
                 capture_ms: value["capture_ms"].as_f64().filter(|n| *n >= 0.),
                 encode_ms: value["encode_ms"].as_f64().filter(|n| *n >= 0.),

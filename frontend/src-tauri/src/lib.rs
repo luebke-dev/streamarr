@@ -307,6 +307,7 @@ pub fn run() {
             commands::game::game_keep_active,
             commands::game::game_pad_input,
             commands::game::game_stats,
+            commands::game::game_network,
             commands::game::game_resize,
             commands::game::game_stop,
             commands::game::game_toggle_fullscreen,

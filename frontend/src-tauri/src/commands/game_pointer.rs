@@ -59,12 +59,12 @@ impl Dispatch<WlSeat, Shared> for State {
     }
 }
 
-const KEYS: [(u32, &str); 4] = [(17, "KeyW"), (30, "KeyA"), (31, "KeyS"), (32, "KeyD")];
+use streamarr_desktop_player::keymap::browser_code;
 #[derive(Default)]
 struct Movement {
     focused: bool,
     active: bool,
-    held: [bool; 4],
+    held: std::collections::BTreeSet<&'static str>,
     pending: Vec<(&'static str, bool)>,
 }
 impl Movement {
@@ -72,19 +72,38 @@ impl Movement {
         if !self.active || !self.focused {
             return;
         }
-        if let Some(i) = KEYS.iter().position(|&(k, _)| k == key) {
-            if self.held[i] != down {
-                self.held[i] = down;
-                self.pending.push((KEYS[i].1, down));
+        let Some(code) = browser_code(key) else {
+            return;
+        };
+        if down {
+            let modifier = |name: &str| self.held.iter().any(|k| k.starts_with(name));
+            let ctrl = modifier("Control");
+            let chord = ctrl && modifier("Alt") && modifier("Shift");
+            // Keep the shell's overlay and fullscreen shortcuts local.
+            if code == "F11"
+                || (ctrl && code == "KeyM")
+                || (chord
+                    && matches!(
+                        code,
+                        "KeyX" | "KeyH" | "KeyZ" | "KeyA" | "KeyB" | "KeyP" | "KeyQ" | "KeyS"
+                    ))
+            {
+                return;
             }
+            if !self.held.insert(code) {
+                return;
+            }
+        } else if !self.held.remove(code) {
+            return;
         }
+        self.pending.push((code, down));
     }
     fn reset(&mut self) {
-        self.pending.clear();
-        for (_, code) in KEYS {
+        // Keep pending releases even if focus loss and HUD teardown coincide.
+        self.pending.retain(|(_, pressed)| !*pressed);
+        for code in std::mem::take(&mut self.held) {
             self.pending.push((code, false));
         }
-        self.held = [false; 4];
     }
 }
 impl Dispatch<WlKeyboard, (WlSurface, Shared)> for State {
@@ -223,7 +242,7 @@ impl GamePointer {
     }
 
     // Use physical seat events for movement on the focused game surface only.
-    // Send neutral state on entry too, so reconnects recover stale host keys.
+    // Release every held key on focus loss, including shortcut modifiers.
     pub fn movement(&mut self, active: bool, mut send: impl FnMut(&str, bool)) -> bool {
         let mut m = self.motion.lock().unwrap();
         if self.keyboard.is_none() && m.has_keyboard {
@@ -238,6 +257,11 @@ impl GamePointer {
         if enabled != movement.active {
             movement.active = enabled;
             movement.reset();
+            if enabled {
+                for code in ["KeyW", "KeyA", "KeyS", "KeyD"] {
+                    movement.pending.push((code, false));
+                }
+            }
         }
         for (code, pressed) in movement.pending.drain(..) {
             send(code, pressed);
@@ -328,7 +352,7 @@ mod tests {
             focused: true,
             ..Default::default()
         };
-        for (key, code) in KEYS {
+        for (key, code) in [(17, "KeyW"), (42, "ShiftLeft"), (57, "Space"), (16, "KeyQ")] {
             m.transition(key, true);
             m.transition(key, true);
             m.transition(key, false);
@@ -337,9 +361,10 @@ mod tests {
         }
         m.transition(17, true);
         m.reset();
-        assert_eq!(m.pending, KEYS.map(|(_, code)| (code, false)));
+        m.reset();
+        assert_eq!(m.pending, [("KeyW", false)]);
         m.focused = false;
         m.transition(17, true);
-        assert!(!m.held[0]);
+        assert!(m.held.is_empty());
     }
 }

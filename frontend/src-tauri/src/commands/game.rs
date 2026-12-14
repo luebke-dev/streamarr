@@ -136,10 +136,18 @@ pub fn game_volume(state: State<'_, AppState>, gain: f64) -> Result<(), String> 
 }
 
 #[tauri::command]
-pub fn game_quality(state: State<'_, AppState>, bitrate: u32, fps: u32) -> Result<(), String> {
+pub fn game_quality(
+    state: State<'_, AppState>,
+    bitrate: u32,
+    fps: u32,
+    scale: Option<u32>,
+    frame_pacing: Option<String>,
+) -> Result<(), String> {
     state.games().send(GameCommand::Quality(
         bitrate.clamp(1000, 150_000),
         fps.clamp(15, 240),
+        scale.filter(|s| matches!(s, 50 | 67 | 80 | 100)),
+        frame_pacing,
     ))
 }
 
@@ -155,7 +163,7 @@ pub enum GameCommand {
     ResumeInput,
     Hud(GameHud),
     Volume(f64),
-    Quality(u32, u32),
+    Quality(u32, u32, Option<u32>, Option<String>),
     ToggleFullscreen,
     Layout(PictureLayout, tauri::AppHandle),
     Picture(std::sync::mpsc::Receiver<Vec<u8>>),
@@ -326,6 +334,8 @@ pub struct GameOptions {
     pub fullscreen: bool,
     pub vsync: bool,
     pub pacing: bool,
+    pub frame_pacing: Option<String>,
+    pub adaptive: bool,
     pub stats: bool,
     pub warnings: bool,
     pub linear: bool,
@@ -354,6 +364,8 @@ impl Default for GameOptions {
             fullscreen: true,
             vsync: true,
             pacing: false,
+            frame_pacing: None,
+            adaptive: true,
             stats: false,
             warnings: true,
             linear: true,
@@ -1038,6 +1050,12 @@ pub mod live {
         }
     }
 
+    fn pace(video: &gstreamer_app::AppSink, mode: &str) {
+        video.set_property("processing-deadline", 0u64);
+        video.set_property("max-buffers", if mode == "smooth" { 2u32 } else { 1u32 });
+        video.set_property("sync", mode != "fast");
+    }
+
     /// The stream's own thread: pipeline, main loop and input.
     ///
     /// The structure mirrors `spike-webrtc.rs`, which was proven against the
@@ -1113,6 +1131,18 @@ pub mod live {
         let network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
         let mut rates = LiveStats::default();
+        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+        let mut fallback_pending = false;
+        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+        let allow_dma = std::cell::Cell::new(embedded.as_ref().is_some_and(|s| s.dma.is_some()));
+        let restart = Arc::new(tokio::sync::Notify::new());
+        let restart_signal = restart.clone();
+        let codec_shared = Arc::new(Mutex::new(None));
+        let mut pacing = options
+            .frame_pacing
+            .clone()
+            .unwrap_or_else(|| if options.pacing { "smooth" } else { "fast" }.to_owned());
+        let mut gcc_at = None::<std::time::Instant>;
         #[cfg(all(feature = "libmpv", target_os = "linux"))]
         if let Some(surface) = &embedded {
             rates.native_pointer = surface.pointer.is_some();
@@ -1243,7 +1273,9 @@ pub mod live {
                 } else {
                     options.decoder.clone()
                 };
-                let pacing = options.pacing;
+                #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                let allow_dma = allow_dma.get();
+                let codec_stat = codec_shared.clone();
                 webrtc.connect_pad_added(move |_webrtc, pad| {
                 if pad.direction() != gst::PadDirection::Src { return; }
                 let Some(caps) = pad.current_caps() else { return; };
@@ -1287,10 +1319,10 @@ pub mod live {
                     let first = attach_decode_branch(&pipeline, &plan, frames_for_pad.clone())?;
                     let video = pipeline.by_name("streamarr-game-video").ok_or("Videosenke fehlt")?
                         .downcast::<gstreamer_app::AppSink>().map_err(|_|"Videosenke ungültig")?;
-                    if pacing {
-                        video.set_property("processing-deadline",0u64);
-                        video.set_property("sync",true);
-                        video.set_property("max-buffers",2u32);
+                    *codec_stat.lock().unwrap()=Some(codec);
+                    #[cfg(all(feature="libmpv",target_os="linux"))]
+                    if allow_dma && pipeline.by_name("streamarr-game-decoder").and_then(|d|d.factory()).is_some_and(|f|matches!(f.name().as_str(),"vah265dec"|"vah264dec"|"vaav1dec")){
+                        crate::commands::game_dma::negotiate(&video);
                     }
                     if let Some(decoder) = pipeline.by_name("streamarr-game-decoder") {
                         for name in ["sink", "src"] {
@@ -1313,7 +1345,10 @@ pub mod live {
             }
             webrtc.connect("on-data-channel", false, move |values| {
                 let channel = values[1].get::<gst_webrtc::WebRTCDataChannel>().ok()?;
-                if channel.property::<String>("label") == INPUT_CHANNEL_LABEL {
+                if matches!(
+                    channel.property::<String>("label").as_str(),
+                    INPUT_CHANNEL_LABEL | "motion"
+                ) {
                     let _ = channel_tx.send(channel);
                     log::info!("Eingabekanal verbunden");
                 }
@@ -1336,6 +1371,8 @@ pub mod live {
         let (mut peer, mut sink_rx, mut channel_rx, mut volume_rx) = make_receiver()?;
         let mut sink = None;
         let mut channel = None;
+        let mut motion_channel = None;
+        let motion = std::cell::RefCell::new(crate::commands::game_motion::Motion::default());
         let mut offered = false;
         let mut offer_time = started;
         // ── The websocket, on its own runtime ──
@@ -1351,6 +1388,13 @@ pub mod live {
             .worker_threads(1)
             .enable_all()
             .build()?;
+        let mut endpoint = endpoint;
+        let mut url = tauri::Url::parse(&endpoint.url)?;
+        url.query_pairs_mut().append_pair("motion", "true");
+        if options.adaptive {
+            url.query_pairs_mut().append_pair("gcc", "true");
+        }
+        endpoint.url = url.to_string();
         runtime.spawn(async move {
             if let Err(err) = signaling_loop(
                 endpoint,
@@ -1360,6 +1404,7 @@ pub mod live {
                 reconnect_state,
                 options.codec,
                 access,
+                restart_signal,
             )
             .await
             {
@@ -1380,6 +1425,14 @@ pub mod live {
             while let Ok(message) = inbound_rx.try_recv() {
                 // Answered first, while the socket is in reach: `webrtcbin` makes the
                 // answer, and something has to carry it back.
+                if let ServerMessage::Bandwidth(kbps) = &message {
+                    if gcc_at.is_none() {
+                        log::info!("Spielstream: GCC-Bandbreitenschätzung aktiv");
+                    }
+                    rates.gcc_kbps = Some(*kbps);
+                    gcc_at = Some(std::time::Instant::now());
+                    continue;
+                }
                 if let ServerMessage::Timing {
                     capture_ms,
                     encode_ms,
@@ -1406,6 +1459,15 @@ pub mod live {
                     if offered {
                         drop(peer);
                         channel = None;
+                        rates.dma_buf = false;
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        {
+                            fallback_pending = false;
+                        }
+                        motion_channel = None;
+                        motion.replace(Default::default());
+                        rates.gcc_kbps = None;
+                        *codec_shared.lock().unwrap() = None;
                         sink = None;
                         audio_volume = None;
                         network.lock().unwrap().seq = None;
@@ -1431,13 +1493,44 @@ pub mod live {
                 drop(guard);
             }
 
-            if let Ok(next) = channel_rx.try_recv() {
-                channel = Some(next);
+            while let Ok(next) = channel_rx.try_recv() {
+                if next.property::<String>("label") == "motion" {
+                    log::info!("Spielstream: Motion-Kanal verbunden");
+                    motion_channel = Some(next)
+                } else {
+                    channel = Some(next);
+                }
             }
             if let Ok(next) = sink_rx.try_recv() {
+                pace(&next, &pacing);
                 sink = Some(next);
             }
+            let reliable = |data: &str| {
+                channel
+                    .as_ref()
+                    .is_some_and(|c| c.send_string_full(Some(data)).is_ok())
+            };
+            let fast = motion_channel
+                .as_ref()
+                .filter(|c| c.ready_state() == gst_webrtc::WebRTCDataChannelState::Open);
+            rates.fast_motion = fast.is_some();
+            let fast_send =
+                |data: &str| fast.is_some_and(|c| c.send_string_full(Some(data)).is_ok());
+            motion
+                .borrow_mut()
+                .flush(std::time::Instant::now(), reliable);
+            let route = |data| {
+                motion
+                    .borrow_mut()
+                    .route(data, std::time::Instant::now(), fast_send, reliable)
+            };
             let send = |message: InputMessage| {
+                if matches!(message,InputMessage::GamepadAxis{value,..} if value.is_finite()) {
+                    if let Ok(data) = serde_json::to_value(&message) {
+                        route(data);
+                    }
+                    return;
+                }
                 if let (Some(ch), Some(json)) = (&channel, InputChannel::encode(&message)) {
                     match ch.send_string_full(Some(&json)) {
                         Err(e) => log::debug!("Eingabe: {e}"),
@@ -1457,9 +1550,7 @@ pub mod live {
             };
             let send_pad = |player: usize, mut data: serde_json::Value| {
                 data["player"] = player.into();
-                channel
-                    .as_ref()
-                    .is_some_and(|ch| ch.send_string_full(Some(&data.to_string())).is_ok())
+                route(data)
             };
             #[cfg(all(feature = "libmpv", target_os = "linux"))]
             let native_movement = if let Some(pointer) = embedded
@@ -1576,72 +1667,97 @@ pub mod live {
                 .and_then(|s| s.try_pull_sample(gst::ClockTime::ZERO))
             {
                 use gstreamer_video::prelude::*;
-                let info = gstreamer_video::VideoInfo::from_caps(
-                    sample.caps().ok_or("Videoformat fehlt")?,
-                )?;
-                let frame = gstreamer_video::VideoFrameRef::from_buffer_ref_readable(
-                    sample.buffer().ok_or("Bild fehlt")?,
-                    &info,
-                )?;
-                let (w, h) = (info.width(), info.height());
-                if (w, h) != dimensions {
-                    log::info!("Spielausgabe: {}x{} {:?}", w, h, info.format());
-                    screen.show()?;
-                    if !screen.embedded {
-                        screen.canvas.set_logical_size(w, h)?;
-                        texture = Some(creator.create_texture_streaming(
-                            if full_chroma {
-                                sdl2::pixels::PixelFormatEnum::RGB888
-                            } else {
-                                sdl2::pixels::PixelFormatEnum::IYUV
-                            },
-                            w,
-                            h,
-                        )?);
-                        if options.linear {
-                            texture
-                                .as_mut()
-                                .unwrap()
-                                .set_scale_mode(sdl2::render::ScaleMode::Linear);
+                let dma = sample
+                    .caps()
+                    .and_then(|c| c.features(0))
+                    .is_some_and(|f| f.contains("memory:DMABuf"));
+                if dma {
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    if let Some(surface) = embedded.as_mut() {
+                        if let Some(size) = surface.import_frame(&sample) {
+                            if dimensions != size || !rates.dma_buf {
+                                log::info!("Spielausgabe: {}x{} DMA-BUF", size.0, size.1);
+                                screen.show()?;
+                                dimensions = size;
+                                *negotiated_size.lock().unwrap() = Some(size);
+                            }
+                            rates.dma_buf = true;
+                            redraw = true;
+                        } else if allow_dma.replace(false) {
+                            log::warn!("DMA-BUF-Import fehlgeschlagen, verbinde mit I420 neu");
+                            fallback_pending = true;
+                            restart.notify_one();
                         }
                     }
-                    dimensions = (w, h);
-                    *negotiated_size.lock().unwrap() = Some(dimensions);
-                }
-                #[cfg(all(feature = "libmpv", target_os = "linux"))]
-                if let Some(surface) = &mut embedded {
-                    for i in 0..if full_chroma { 1 } else { 3 } {
-                        let (pw, ph) = if i == 0 {
-                            (w, h)
+                } else {
+                    rates.dma_buf = false;
+                    let info = gstreamer_video::VideoInfo::from_caps(
+                        sample.caps().ok_or("Videoformat fehlt")?,
+                    )?;
+                    let frame = gstreamer_video::VideoFrameRef::from_buffer_ref_readable(
+                        sample.buffer().ok_or("Bild fehlt")?,
+                        &info,
+                    )?;
+                    let (w, h) = (info.width(), info.height());
+                    if (w, h) != dimensions {
+                        log::info!("Spielausgabe: {}x{} {:?}", w, h, info.format());
+                        screen.show()?;
+                        if !screen.embedded {
+                            screen.canvas.set_logical_size(w, h)?;
+                            texture = Some(creator.create_texture_streaming(
+                                if full_chroma {
+                                    sdl2::pixels::PixelFormatEnum::RGB888
+                                } else {
+                                    sdl2::pixels::PixelFormatEnum::IYUV
+                                },
+                                w,
+                                h,
+                            )?);
+                            if options.linear {
+                                texture
+                                    .as_mut()
+                                    .unwrap()
+                                    .set_scale_mode(sdl2::render::ScaleMode::Linear);
+                            }
+                        }
+                        dimensions = (w, h);
+                        *negotiated_size.lock().unwrap() = Some(dimensions);
+                    }
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    if let Some(surface) = &mut embedded {
+                        for i in 0..if full_chroma { 1 } else { 3 } {
+                            let (pw, ph) = if i == 0 {
+                                (w, h)
+                            } else {
+                                (w.div_ceil(2), h.div_ceil(2))
+                            };
+                            surface.upload(
+                                i,
+                                pw,
+                                ph,
+                                frame.plane_stride()[i],
+                                frame.plane_data(i as u32)?,
+                            )?;
+                        }
+                        redraw = true;
+                    }
+                    if let Some(tex) = texture.as_mut() {
+                        let pitch = frame.plane_stride();
+                        if full_chroma {
+                            tex.update(None, frame.plane_data(0)?, pitch[0] as usize)?;
                         } else {
-                            (w.div_ceil(2), h.div_ceil(2))
-                        };
-                        surface.upload(
-                            i,
-                            pw,
-                            ph,
-                            frame.plane_stride()[i],
-                            frame.plane_data(i as u32)?,
-                        )?;
+                            tex.update_yuv(
+                                None,
+                                frame.plane_data(0)?,
+                                pitch[0] as usize,
+                                frame.plane_data(1)?,
+                                pitch[1] as usize,
+                                frame.plane_data(2)?,
+                                pitch[2] as usize,
+                            )?;
+                        }
+                        redraw = true;
                     }
-                    redraw = true;
-                }
-                if let Some(tex) = texture.as_mut() {
-                    let pitch = frame.plane_stride();
-                    if full_chroma {
-                        tex.update(None, frame.plane_data(0)?, pitch[0] as usize)?;
-                    } else {
-                        tex.update_yuv(
-                            None,
-                            frame.plane_data(0)?,
-                            pitch[0] as usize,
-                            frame.plane_data(1)?,
-                            pitch[1] as usize,
-                            frame.plane_data(2)?,
-                            pitch[2] as usize,
-                        )?;
-                    }
-                    redraw = true;
                 }
             }
             if redraw || screen.picture_dirty || screen.expire_chat() {
@@ -1690,13 +1806,16 @@ pub mod live {
                     GameCommand::KeepActive => {
                         let _ = outbound_tx.send(ClientMessage::KeepActive.to_json());
                     }
-                    GameCommand::Quality(bitrate, fps) => {
-                        let _ = outbound_tx.send(
-                            serde_json::json!({
-                                "type": "quality", "bitrate": bitrate, "fps": fps
-                            })
-                            .to_string(),
-                        );
+                    GameCommand::Quality(bitrate, fps, scale, mode) => {
+                        if let Some(mode) =
+                            mode.filter(|m| matches!(m.as_str(), "fast" | "balanced" | "smooth"))
+                        {
+                            pacing = mode;
+                            if let Some(video) = sink.as_ref() {
+                                pace(video, &pacing);
+                            }
+                        }
+                        let _ = outbound_tx.send(serde_json::json!({"type":"quality","bitrate":bitrate,"fps":fps,"scale":scale}).to_string());
                     }
                     GameCommand::ToggleFullscreen => screen.toggle_fullscreen()?,
                     // SDL already reads this pad. Do not duplicate the webview poll.
@@ -1718,6 +1837,10 @@ pub mod live {
                         let resolution = negotiated_size.lock().ok().and_then(|s| *s);
                         let _ = reply.send(LiveStats {
                             embedded: screen.embedded,
+                            video_codec: *codec_shared.lock().unwrap(),
+                            gcc_kbps: rates
+                                .gcc_kbps
+                                .filter(|_| gcc_at.is_some_and(|t| t.elapsed().as_secs() < 4)),
                             controller_connected: screen.has_controller(),
                             frames: decoded,
                             resolution,
@@ -1744,6 +1867,24 @@ pub mod live {
                 if let gst::MessageView::Error(e) = err.view() {
                     let msg = format!("{}: {:?}", e.error(), e.debug());
 
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    if fallback_pending {
+                        continue;
+                    }
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    if !rates.dma_buf
+                        && peer
+                            .pipeline
+                            .by_name("streamarr-game-decoder")
+                            .and_then(|d| d.factory())
+                            .is_some_and(|f| f.name().starts_with("va"))
+                        && allow_dma.replace(false)
+                    {
+                        fallback_pending = true;
+                        log::warn!("VA-Ausgabe fehlgeschlagen, verbinde mit I420 neu: {msg}");
+                        restart.notify_one();
+                        continue;
+                    }
                     return Err(msg.into());
                 }
             }
@@ -1909,7 +2050,9 @@ pub mod live {
                     exit_code: *exit_code,
                 };
             }
-            ServerMessage::Timing { .. } | ServerMessage::Rumble { .. } => {}
+            ServerMessage::Bandwidth(_)
+            | ServerMessage::Timing { .. }
+            | ServerMessage::Rumble { .. } => {}
             ServerMessage::PipelineError => {
                 *state = SessionState::Failed {
                     reason: "Die Pipeline des Servers ist fehlgeschlagen.".to_string(),
@@ -1951,6 +2094,7 @@ pub mod live {
         state: Arc<Mutex<SessionState>>,
         codec: String,
         access: Option<ReconnectAccess>,
+        restart: Arc<tokio::sync::Notify>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
         use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
@@ -2029,7 +2173,10 @@ pub mod live {
                             .await
                             .unwrap_or_else(|_| Some("Testunterbrechung".into()))
                     } else {
-                        connection.await
+                        tokio::select! {
+                            result=connection=>result,
+                            _=restart.notified()=>Some("Dekoder mit Systemspeicher neu verbinden".into())
+                        }
                     }
                 }
             };
@@ -2716,4 +2863,39 @@ mod reconnect_tests {
 #[tauri::command]
 pub fn game_toggle_fullscreen(state: State<'_, AppState>) -> Result<(), String> {
     state.games().send(GameCommand::ToggleFullscreen)
+}
+
+/// Only return the transport class. Never expose interface names to the UI.
+#[tauri::command]
+pub fn game_network() -> Option<&'static str> {
+    #[cfg(target_os = "linux")]
+    {
+        let routes = std::fs::read_to_string("/proc/net/route").ok()?;
+        let (name, _) = routes
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                let name = fields.next()?;
+                if fields.next()? != "00000000" {
+                    return None;
+                }
+                Some((name, fields.nth(4)?.parse::<u32>().ok()?))
+            })
+            .min_by_key(|(_, metric)| *metric)?;
+        if name.starts_with("wl")
+            || std::path::Path::new("/sys/class/net")
+                .join(name)
+                .join("wireless")
+                .is_dir()
+        {
+            return Some("wifi");
+        }
+        if name.starts_with("ww") || name.starts_with("rmnet") {
+            return Some("cellular");
+        }
+        if name.starts_with("en") || name.starts_with("eth") {
+            return Some("ethernet");
+        }
+    }
+    None
 }
