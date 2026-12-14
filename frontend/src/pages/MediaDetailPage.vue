@@ -136,7 +136,7 @@
             :played-loading="togglingPlayed"
             :instant-mix-loading="loadingInstantMix"
             :refresh-metadata-loading="refreshingMetadata"
-            :play-loading="isSearching"
+            :play-loading="isSearching || (isGame && playingMedia)"
             :play-label="
               isUnavailable
                 ? availability?.is_watched
@@ -162,7 +162,18 @@
             @toggle-played="togglePlayed"
             @instant-mix="playInstantMix"
             @refresh-metadata="refreshMetadata"
-          />
+          >
+            <template #custom-actions>
+              <q-btn
+                v-if="gameSession"
+                outline
+                icon="mdi-plus"
+                :label="$t('viewingHistory.newGameSession')"
+                :disable="playingMedia"
+                @click="playMedia(true)"
+              />
+            </template>
+          </MediaActionButtons>
           <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
         </template>
       </MediaHeroSection>
@@ -288,6 +299,7 @@ import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useOfflineDownload } from 'src/composables/useOfflineDownload'
 import { useI18n } from 'vue-i18n'
+import { useGameResume } from 'src/composables/useGameResume'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'stores/auth'
 import { useAudioPlayerStore } from 'stores/audioPlayer'
@@ -575,7 +587,14 @@ export default {
 
     const placeholderText = computed(() => t(`${mediaType.value}.noPosterAvailable`))
 
+    const { session: gameSession, resume: resumeGame } = useGameResume(
+      computed(() => isGame.value && !remoteControlStore.hasRemoteTarget ? mediaItem.value?.guid : null),
+      router,
+      (key) => $q.notify({ type: 'warning', message: t(key) }),
+    )
+
     const playButtonLabel = computed(() => {
+      if (gameSession.value) return t('viewingHistory.continuePlaying')
       if (isGame.value) return t('common.playGame')
       if (isBook.value) return t('common.read')
       if (isMusic.value || isArtist.value || isAlbum.value || isSong.value)
@@ -629,7 +648,7 @@ export default {
     })
 
     const isUnavailable = computed(() => {
-      return availability.value?.status === 'unavailable'
+      return !gameSession.value && availability.value?.status === 'unavailable'
     })
 
     const isSearching = computed(() => {
@@ -838,7 +857,7 @@ export default {
     }
 
     // Play media
-    async function playMedia() {
+    async function playMedia(newSession = false) {
       if (!mediaItem.value) return
 
       // Prevent double-execution
@@ -850,6 +869,8 @@ export default {
       playingMedia.value = true
 
       try {
+        if (isGame.value && !newSession && await resumeGame()) return
+
         // For shows and seasons, use availability target
         if ((isShow.value || isSeason.value) && availability.value?.target_guid) {
           if (await playSelectedRemoteTarget(availability.value.target_guid, 'episode')) {
@@ -1138,6 +1159,8 @@ export default {
       isLiked,
       togglingLiked,
       lastPlayed,
+      gameSession,
+      playingMedia,
       isPlayed,
       togglingPlayed,
       loadingInstantMix,

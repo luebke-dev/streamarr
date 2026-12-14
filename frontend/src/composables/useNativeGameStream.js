@@ -1,3 +1,4 @@
+import { shortcutMap } from 'src/utils/gameShortcuts'
 /**
  * Native game streaming for the desktop app.
  *
@@ -145,6 +146,21 @@ export function useNativeGameStream({ onEnded } = {}) {
       return null
     }
     const prefs = readPreferences()
+    prefs.shortcuts = shortcutMap(prefs.shortcuts)
+    const profile = prefs.touchProfiles?.[itemGuid]
+    if (profile?.active && profile.controls) {
+      for (const field of [
+        'relative',
+        'mouseSpeed',
+        'swapMouse',
+        'reverseScroll',
+        'deadzone',
+        'swapFace',
+        'padMouse',
+      ]) {
+        if (profile.controls[field] != null) prefs[field] = profile.controls[field]
+      }
+    }
     const transport = await desktopNetwork()
     const options = transport ? { ...prefs, ...gameProfile(prefs, transport) } : prefs
     const { width, height } = streamSize(options, displaySize())

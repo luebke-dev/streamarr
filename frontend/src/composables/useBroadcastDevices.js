@@ -1,3 +1,4 @@
+import { broadcastConstraints } from 'src/utils/broadcastInputs'
 import { onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
 import { twitchCommand } from 'src/services/lightraysService'
 
@@ -61,22 +62,7 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
         await d.context.audioWorklet.addModule('/broadcast-mic.js')
         if (!current()) return
       }
-      const stream = await navigator.mediaDevices.getUserMedia(
-        mic
-          ? {
-              audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-              video: false,
-            }
-          : {
-              audio: false,
-              video: {
-                facingMode: { ideal: 'user' },
-                width: { ideal: 640 },
-                height: { ideal: 360 },
-                frameRate: { ideal: 15, max: 20 },
-              },
-            },
-      )
+      const stream = await navigator.mediaDevices.getUserMedia(broadcastConstraints(kind))
       if (!current()) {
         stream.getTracks().forEach((t) => t.stop())
         return

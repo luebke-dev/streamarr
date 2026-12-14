@@ -60,7 +60,7 @@ export const defaults = {
   controllers: 1,
   swapFace: false,
   padMouse: true,
-  relative: false,
+  relative: true,
   swapMouse: false,
   reverseScroll: false,
   grabKeyboard: false,

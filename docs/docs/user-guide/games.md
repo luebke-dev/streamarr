@@ -47,7 +47,6 @@ These features describe the current development build. Desktop features refer to
 | Game video | Android WebRTC with WebView fallback | GStreamer and SDL2 | Browser WebRTC |
 | LightRays codec selection | H.264 by default | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
 | Active game preview and join from a live card | Yes | Yes | Yes |
-| Take over from a live card | Yes | Native game window | Yes |
 | Take over from a notification | Yes, when a slot is free | In-app alert when a slot is free | No notification action |
 | Keep playing on a second device | Up to two devices per session | Same limit | Same limit |
 | Disconnect choice | Keep active or end session | Same options | Same options |
@@ -65,7 +64,7 @@ These features describe the current development build. Desktop features refer to
 | Automatic next episode and available audio or subtitle tracks | Media options | Media options | Automatic next episode only |
 | Music from the in-game media picker | Yes | Yes | Yes |
 | Separate game and media levels | Mixer with Android volume controls | Game and media sliders | Game and media sliders |
-| Lower game audio during dialogue | Optional | No | Unavailable |
+| Lower game audio during dialogue | Optional | Optional | Unavailable |
 | Session notifications and inactivity reminders | With notification access and server settings | No | No |
 
 For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the LightRays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
@@ -74,9 +73,11 @@ For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-sc
 
 Open **Continue Watching** on another device signed in to the same account. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
 
-Choose **Take over** on a live card with one connected device to replace that connection. Both **Join** and **Take over** use the native player in the desktop app. The regular play action joins without interrupting the first device.
+A pulsing multicolor frame marks a running game. With reduced motion enabled the frame stays still. Selecting the card keeps the first device connected and moves sound and picture-in-picture playback to the joining device. Open **Connected devices** in the game toolbar to move sound and PiP back or disconnect the other player. Both devices must run a compatible version. The other player needs to be reachable to process a disconnect. If contact is lost, the remaining player can recover audio after about 12 seconds.
 
-The original device stays connected until the new player reports its first frame. LightRays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
+To replace that connection, choose **Take over** in the Android notification or the desktop in-app alert.
+
+During a takeover, the original device stays connected until the new player reports its first frame. LightRays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
 
 LightRays fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
 
@@ -92,7 +93,7 @@ On Android, use **Take over** in the notification to replace the other connectio
 | Audio mix | The session restores the game and video or music levels when the server supports them. System volume stays local. |
 | Audio and subtitles | Android and native desktop players match available tracks by language. The receiving player keeps its default when a language is unavailable. |
 
-The player reports playback progress every ten seconds and when you pause, resume or seek. During a direct takeover, Streamarr estimates the current position from the age of the last report if it is at most 12 seconds old. Paused media and sessions left with **Keep active** resume at the saved position. Buffering and network delays can affect accuracy. The server expires the session context after two minutes without updates. This timeout applies to the recent playback information, independently of the game's lifetime.
+The device playing audio reports progress every 2.5 seconds and when you pause, resume or seek. When switching devices, Streamarr estimates the current position from the age of the last report if it is at most 12 seconds old. Paused media and sessions left with **Keep active** resume at the saved position. Buffering and network delays can affect accuracy. The server keeps the playback information for the configured game session timeout and removes it when the session is released.
 
 ## Controls During a Session
 

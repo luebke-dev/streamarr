@@ -16,6 +16,7 @@
           tabindex="0"
           @keydown.enter.prevent="navigateToDetail(item)"
           class="continue-watching-card cursor-pointer"
+          :class="{ 'live-game': item.live }"
           flat
           @click="navigateToDetail(item)"
         >
@@ -29,9 +30,6 @@
             <!-- Dark gradient overlay -->
             <div class="absolute-full overlay-gradient"></div>
 
-            <span v-if="item.live" class="live-game">
-              <span class="live-dot" /> {{ $t('viewingHistory.liveGame') }}
-            </span>
             <!-- Play button in center -->
             <q-icon
               v-if="!(item.live?.devices >= 2)"
@@ -59,16 +57,6 @@
             </div>
           </ArtworkImage>
         </q-card>
-        <button
-          v-if="item.live?.devices === 1"
-          type="button"
-          class="takeover"
-          :aria-label="$t('viewingHistory.takeOverGame') + ' · ' + getTitle(item)"
-          @click="navigateToPlay(item, 'takeover')"
-        >
-          <q-icon name="mdi-monitor-share" />
-          {{ $t('viewingHistory.takeOverGame') }}
-        </button>
       </div>
     </div>
     <div v-else class="text-grey-6">{{ emptyPlaceholder }}</div>
@@ -132,10 +120,21 @@ export default defineComponent({
         if (pending === version) pending = null
       }
     }
+    // LightRays caches captures for eight seconds. Only poll this often while live.
     const timer = useInterval(refreshSessions, 15000)
-    function navigateToPlay(item, mode = 'join') {
+    const previewTimer = useInterval(refreshSessions, 8500)
+    watch(() => sessions.value.length > 0, (live) => {
+      if (live) {
+        timer.stop()
+        previewTimer.start()
+      } else {
+        previewTimer.stop()
+        if (supportsGames.value && authStore.user?.guid) timer.start()
+      }
+    })
+    function navigateToPlay(item) {
       if (!item.live) return playHistory(item)
-      if (item.live.devices < 2) return router.push(gameRoute(item.live, mode))
+      if (item.live.devices < 2) return router.push(gameRoute(item.live))
       refreshSessions()
     }
     const loading = ref(false)
@@ -253,26 +252,35 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.live-game {
+.live-game::after {
+  content: '';
   position: absolute;
-  top: 9px;
-  left: 9px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  background: rgba(9, 13, 20, 0.85);
-  color: white;
-  font-size: 12px;
-  font-weight: 600;
-  line-height: 1;
-  padding: 6px 9px;
-  border-radius: 20px;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  padding: 3px;
+  border-radius: inherit;
+  background: linear-gradient(115deg, #18edce, #38a7ff 28%, #a777ff 55%, #ff59ad 78%, #ffab58);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
 }
-.live-dot {
-  width: 7px;
-  height: 7px;
-  background: #ff525e;
-  border-radius: 50%;
+
+@media (prefers-reduced-motion: no-preference) {
+  .live-game::after {
+    animation: live-frame 2.2s ease-in-out infinite alternate, live-colors 12s linear infinite;
+  }
+}
+
+@keyframes live-frame {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+
+@keyframes live-colors {
+  from { filter: hue-rotate(0deg); }
+  to { filter: hue-rotate(360deg); }
 }
 
 .continue-watching-card {
@@ -297,19 +305,6 @@ export default defineComponent({
   border-radius: 3px;
 }
 
-.takeover {
-  position: absolute;
-  right: 6px;
-  top: 6px;
-  z-index: 2;
-  cursor: pointer;
-  border: 1px solid #ffffff50;
-  border-radius: 20px;
-  color: white;
-  background: #090d14e6;
-  padding: 5px 8px;
-  font-size: 12px;
-}
 .continue-watching-item {
   position: relative;
   flex: 0 0 clamp(210px, 22vw, 360px);

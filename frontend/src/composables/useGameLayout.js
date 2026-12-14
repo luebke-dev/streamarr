@@ -11,6 +11,12 @@ const controlKeys = [
   'touchOpacity',
   'touchInset',
   'mouseSpeed',
+  'relative',
+  'swapMouse',
+  'reverseScroll',
+  'deadzone',
+  'swapFace',
+  'padMouse',
 ]
 
 // Only controller settings belong to a profile. Encoder settings and audio stay device-wide.
@@ -68,9 +74,12 @@ export function useGameControlProfile(gameId, auth) {
     }
   }
   if (auth?.user?.guid && gameId) {
-    auth.fetchGamingPreferences().then(applyProfiles).catch(() => {
-      pending = true
-    })
+    auth
+      .fetchGamingPreferences()
+      .then(applyProfiles)
+      .catch(() => {
+        pending = true
+      })
   }
   let timer
   function flush() {
