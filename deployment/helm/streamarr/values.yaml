@@ -336,7 +336,8 @@ lightrays:
   publicUrl: ""
   defaultRuntimeProfile: gow-steam
   gowImage: ghcr.io/games-on-whales/steam:edge
-  reconnectGraceSeconds: 30
+  reconnectGraceSeconds: 3600
+  twitchGraceSeconds: 3600
   wsTicketTtlSeconds: 120
   # Idle-based session timeout (seconds). Streamarr aligns its Redis TTL
   # with this value so both sides garbage-collect stale sessions together.
@@ -428,3 +429,7 @@ ingress:
     frontend: "/"
     backend: "/api"
     lightrays: "/lightrays"
+
+contentcreatorr:
+  backendSecret: ""
+  ingestSecret: ""

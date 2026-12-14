@@ -282,7 +282,7 @@ fn fits_peer_without_upscaling_or_cropping() {
 pub struct StreamSession {
     timing: Arc<Mutex<crate::pipeline::timing::Timing>>,
     fps_limit: Arc<AtomicU64>,
-    frames: crate::pipeline::bridge::Frames,
+    pub(crate) frames: crate::pipeline::bridge::Frames,
     routes: Arc<Mutex<crate::peer_inputs::Inputs>>,
     input_id: u64,
     inputs: Option<Arc<Mutex<SessionInner>>>,

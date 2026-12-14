@@ -18,6 +18,7 @@ use std::time::Instant;
 use tokio::sync::Mutex;
 
 pub struct AppState {
+    pub twitch_control: Mutex<()>,
     pub config: ServerConfig,
     pub sessions: Mutex<HashMap<String, Arc<Session>>>,
     /// Pluggable container runtime. `None` means no backend was
@@ -27,6 +28,7 @@ pub struct AppState {
 }
 
 pub struct Session {
+    pub twitch: Mutex<Option<crate::twitch::Broadcast>>,
     /// Temporary URI for future peers only. Never written to the session listing.
     pub cloud_relay: Mutex<Option<(Instant, String)>>,
     pub stream: StreamSession,
@@ -130,8 +132,12 @@ impl Peers {
         (self.len() == 0 && !self.closed).then_some(self.generation)
     }
 
+    pub fn unattended(&self, generation: u64) -> bool {
+        self.generation == generation && self.len() == 0 && !self.closed
+    }
+
     pub fn expire(&mut self, generation: u64) -> bool {
-        if self.generation != generation || self.len() != 0 || self.closed {
+        if !self.unattended(generation) {
             return false;
         }
         self.close();
@@ -168,6 +174,7 @@ pub async fn stop_session(state: &AppState, session_id: &str) {
 }
 
 async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&dyn Runtime>) {
+    session.twitch.lock().await.take();
     session.peers.lock().await.close();
     // R-M5: StreamSession::stop blocks (pipeline NULL + thread join, up to
     // ~3 s) — run it on a blocking worker so it never stalls a Tokio worker.

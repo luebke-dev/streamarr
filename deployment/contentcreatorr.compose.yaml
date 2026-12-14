@@ -1,0 +1,8 @@
+# Apply after docker-compose.yml. Paths are relative to the main compose file.
+services:
+  backend-python:
+    env_file:
+      - ${CONTENTCREATORR_BACKEND_ENV:?Path to private backend environment file}
+  lightrays:
+    env_file:
+      - ${CONTENTCREATORR_INGEST_ENV:?Path to private ingest environment file}

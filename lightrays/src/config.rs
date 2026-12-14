@@ -53,6 +53,7 @@ pub struct ServerConfig {
     pub session_timeout_secs: u64,
     /// Grace period after WebSocket disconnect before the session is stopped.
     pub reconnect_grace_secs: u64,
+    pub twitch_grace_secs: u64,
     /// Short-lived WebSocket ticket lifetime in seconds.
     pub ws_ticket_ttl_secs: u64,
     /// Server-side image used by the built-in Games on Whales Steam profile.
@@ -219,7 +220,11 @@ impl ServerConfig {
             reconnect_grace_secs: std::env::var("LIGHTRAYS_RECONNECT_GRACE_SECS")
                 .ok()
                 .and_then(|v| v.parse().ok())
-                .unwrap_or(30),
+                .unwrap_or(3600),
+            twitch_grace_secs: std::env::var("LIGHTRAYS_TWITCH_GRACE_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(3600),
             ws_ticket_ttl_secs: std::env::var("LIGHTRAYS_WS_TICKET_TTL_SECS")
                 .ok()
                 .and_then(|v| v.parse().ok())

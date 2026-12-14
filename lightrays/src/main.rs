@@ -18,6 +18,7 @@ mod runtime;
 mod server;
 mod session_store;
 mod stream;
+mod twitch;
 mod webrtc;
 
 use anyhow::{bail, Result};
