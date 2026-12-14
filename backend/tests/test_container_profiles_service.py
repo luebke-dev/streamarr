@@ -419,6 +419,28 @@ class TestResolveStateScope:
         assert cfg["profile_name"] == "steam"
 
     @pytest.mark.asyncio
+    async def test_collection_uses_one_launcher_per_user(self, db_session: AsyncSession):
+        await cp.create(
+            db_session,
+            name="local-trilogy",
+            kind="custom",
+            docker_image="repo/launcher:1",
+            state_scope="user",
+            env={"GAME": "{app_ref}"},
+        )
+        keys = set()
+        for part in ("one", "two", "three"):
+            cfg = await cp.resolve_launch_config(
+                db_session, _media({"profile": "local-trilogy", "app_ref": part})
+            )
+            assert cfg["app_env"] == {"GAME": part}
+            keys.add(cp.compute_app_id("alice", part, cfg["state_scope"], cfg["profile_name"]))
+            assert cp.compute_app_id(
+                "bob", part, cfg["state_scope"], cfg["profile_name"]
+            ) == "bob-local-trilogy"
+        assert keys == {"alice-local-trilogy"}
+
+    @pytest.mark.asyncio
     async def test_game_scope_for_generic_profile(self, db_session: AsyncSession):
         # A profile created without an explicit scope is "game"-scoped.
         await cp.create(

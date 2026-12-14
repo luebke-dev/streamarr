@@ -123,6 +123,29 @@ fi
 
 log "core=$CORE_SO"
 log "rom=$RETRO_ROM"
+# On NVIDIA, nested Xwayland may fall back to llvmpipe and present
+# intermittent black frames. Let ParaLLEl present directly to Lightrays.
+if [[ ${CORE_SO##*/} == mupen64plus_next_libretro.so && -n ${WAYLAND_DISPLAY:-} &&
+      -e /etc/vulkan/icd.d/nvidia_icd.json && ${RETRO_N64_VULKAN:-1} == 1 ]]; then
+    session_cfg=$(mktemp -d)
+    core=Mupen64Plus-Next
+    mkdir -p "$session_cfg/$core"
+    opts="$session_cfg/$core/$core.opt"
+    original="$HOME/config/$core/$core.opt"
+    if [[ -f $original ]]; then
+        sed -E '/^mupen64plus-(rdp|rsp)-plugin[[:space:]]*=/d' "$original" > "$opts"
+    fi
+    printf '%s\n' 'mupen64plus-rdp-plugin = "parallel"' 'mupen64plus-rsp-plugin = "parallel"' >> "$opts"
+    {
+        if [[ -n $APPEND_ARGS ]]; then cat "$OVERRIDE_CFG"; fi
+        printf '%s\n' 'video_driver = "vulkan"' 'game_specific_options = "false"'
+        printf 'core_options_path = "%s"\nrgui_config_directory = "%s"\n' "$opts" "$session_cfg"
+    } > "$session_cfg/video.cfg"
+    log "Launching N64 directly on Wayland with Vulkan and ParaLLEl"
+    exec retroarch -L "$CORE_SO" "$RETRO_ROM" --config "$KIOSK_CFG" --fullscreen \
+        --appendconfig "$session_cfg/video.cfg" ${RETROARCH_ARGS:-}
+fi
+
 log "Launch: gamescope -W $W -H $H -r $R ${GAMESCOPE_ARGS:-} -- retroarch -L <core> <rom> --config $KIOSK_CFG ${APPEND_ARGS}"
 
 # The core and ROM are passed as single arguments (robust to spaces);
