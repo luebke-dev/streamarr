@@ -9,15 +9,22 @@ import os
 
 import uvicorn
 
-from streamarr.database import sessionmanager
+from streamarr.config import settings
+from streamarr.database import DatabaseSessionManager
 from streamarr.services.network_runtime import get_network_runtime_config
 
 logger = logging.getLogger(__name__)
 
 
 async def _load_runtime_config():
-    async with sessionmanager.session() as db:
-        return await get_network_runtime_config(db)
+    # asyncio.run closes this loop before uvicorn starts its own. Never
+    # hand an asyncpg connection from this bootstrap loop to the API pool.
+    bootstrap = DatabaseSessionManager(settings.database_url)
+    try:
+        async with bootstrap.session() as db:
+            return await get_network_runtime_config(db)
+    finally:
+        await bootstrap.close()
 
 
 def main() -> None:
