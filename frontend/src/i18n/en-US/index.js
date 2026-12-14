@@ -2359,20 +2359,6 @@ export default {
       buttons: { menu: 'Menu', media: 'Media', audio: 'Audio', broadcast: 'Broadcast', leave: 'Leave' },
       hud: 'Ctrl+Alt+Shift + H Menu, P Media, A Audio, B Live',
       resume: 'Return to game',
-      picture: 'PiP · Hold Ctrl+Alt+Shift and press P to choose a series. Space pauses, ← / → seek 10 s, Page Up / Down switch episodes, I skips, U mutes, V resizes and Backspace closes the video.',
-      shortcuts:
-        'F11 fullscreen · Ctrl+Alt+Shift+Z release mouse · M mouse mode · S statistics · Ctrl+Alt+Shift+Q leave dialog',
-      phase: {
-        launching: 'Starting the game…',
-        connecting: 'Connecting to the stream…',
-        negotiating: 'Negotiating the connection…',
-        streaming: 'The game is running in its own window ({resolution}).',
-        resizing: 'Rebuilding the stream at the new size…',
-        ended: 'The game has ended.',
-        stopped: 'The stream was stopped.',
-        failed: 'The stream failed.',
-      },
-      hint: 'The game is drawn in its own window, not here. Controllers work directly; keyboard and mouse belong to that window while it has the focus.',
     },
   },
 

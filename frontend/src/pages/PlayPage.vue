@@ -52,14 +52,14 @@
       </div>
     </div>
 
-    <!-- SDL owns the game picture. Reuse the touch and PiP surface as its control panel. -->
+    <!-- The native player shares the game controls and overlays. -->
     <GameStreamView
       @summary="gameSummary"
-      v-else-if="status === 'native-game-streaming' && nativeGameState?.running"
-      :desktop-state="nativeGameState"
+      v-else-if="status === 'native-game-streaming' && nativeGame?.running"
+      :desktop-state="nativeGame"
       :attached="Boolean(route.query.session)"
       :takeover="route.query.mode === 'takeover'"
-      :session-id="nativeGameState.sessionId || ''"
+      :session-id="nativeGame.sessionId || ''"
       :key="'desktop-' + uuid"
       :game-media="contentInfo"
       :game-id="uuid"
@@ -68,17 +68,6 @@
       @fullscreen="toggleGameFullscreen"
       @disconnected="disconnectNativeGame(false)"
     />
-    <NativeGameView
-      v-else-if="status === 'native-game-streaming'"
-      :title="contentTitle"
-      :phase="nativeGamePhase"
-      :state="nativeGameState"
-      @match-resolution="matchGameResolution"
-      @fullscreen="toggleGameFullscreen"
-      @disconnect="disconnectNativeGame()"
-      @close="disconnectNativeGame()"
-    />
-
     <!-- Game Streaming via Lightrays (web path) -->
     <GameStreamView
       @summary="gameSummary"
@@ -251,7 +240,6 @@ const VideoPlayer = defineAsyncComponent(() =>
 const CustomPlayerControls = defineAsyncComponent(() => import('components/CustomPlayerControls.vue'))
 const SkipOverlay = defineAsyncComponent(() => import('components/SkipOverlay.vue'))
 const GameStreamView = defineAsyncComponent(() => import('components/GameStreamView.vue'))
-const NativeGameView = defineAsyncComponent(() => import('components/NativeGameView.vue'))
 const BookReader = defineAsyncComponent(() => import('components/BookReader.vue'))
 const PlayStatusScreen = defineAsyncComponent(() => import('components/PlayStatusScreen.vue'))
 const ReportProblemDialog = defineAsyncComponent(() => import('components/ReportProblemDialog.vue'))
@@ -393,8 +381,6 @@ const {
   t,
 })
 
-// The native game stream's state and phase, for `NativeGameView`.
-const nativeGameState = computed(() => nativeGame.value)
 /**
  * A live reading for the stats panel, once a second.
  *
@@ -410,11 +396,6 @@ onMounted(() => {
 })
 onUnmounted(() => {
   if (gameStatsTimer) clearInterval(gameStatsTimer)
-})
-
-const nativeGamePhase = computed(() => {
-  if (nativeGame.value?.error) return 'failed'
-  return nativeGame.value?.phase || 'connecting'
 })
 
 /**

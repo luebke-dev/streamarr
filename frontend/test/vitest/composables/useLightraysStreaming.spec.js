@@ -473,9 +473,11 @@ describe('Android Lightrays integration', () => {
     wrapper.unmount()
     vi.unstubAllGlobals()
   })
-  it("sends both limits on connection before a possible network loss", () => {
+  it('sends both limits on connection before a possible network loss', () => {
     socket.onopen()
-    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "idle_limits", game_minutes: 55, twitch_minutes: 12 }))
+    expect(socket.send).toHaveBeenCalledWith(
+      JSON.stringify({ type: 'idle_limits', game_minutes: 55, twitch_minutes: 12 }),
+    )
   })
   it('keeps the transport open until the host acknowledges keep_active', async () => {
     expect(stream.keepGameActive()).toBe(true)
@@ -1406,4 +1408,37 @@ it('drops failed encoders in order while retaining session and fit bounds', asyn
     wrapper.unmount()
     vi.unstubAllGlobals()
   }
+})
+
+it('uses desktop bandwidth feedback and scales the encoder without resizing the game', () => {
+  const nativeQuality = vi.fn()
+  const quality = {
+    value: {
+      bitrate: 40,
+      fps: 60,
+      adaptive: true,
+      dynamicResolution: true,
+      framePacing: 'balanced',
+    },
+  }
+  const { stream, wrapper } = mountStreaming({ quality, nativeQuality, nativeInput: vi.fn() })
+  stream.sampleNativeStats({ packets_received: 100, packets_lost: 0, gcc_kbps: 10000 })
+  expect(nativeQuality).toHaveBeenCalledWith({
+    bitrate: 9000,
+    fps: 60,
+    scale: 100,
+    framePacing: 'balanced',
+  })
+  for (let n = 1; n <= 6; n++)
+    stream.sampleNativeStats({ packets_received: 100 + n * 90, packets_lost: n * 10 })
+  expect(nativeQuality.mock.calls.some(([p]) => p.scale === 80)).toBe(true)
+  quality.value.adaptive = false
+  stream.applyQuality()
+  expect(nativeQuality).toHaveBeenLastCalledWith({
+    bitrate: 40000,
+    fps: 60,
+    scale: 100,
+    framePacing: 'balanced',
+  })
+  wrapper.unmount()
 })

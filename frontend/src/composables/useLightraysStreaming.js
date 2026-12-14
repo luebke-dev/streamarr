@@ -429,21 +429,8 @@ export function useLightraysStreaming({
       timingAt = performance.now()
     } else if (msg.type === 'rumble') {
       rumble(msg)
-    } else if (
-      msg.type === 'bandwidth' &&
-      android &&
-      quality?.value.adaptive &&
-      msg.kbps >= 1000 &&
-      msg.kbps <= 160000
-    ) {
-      gccMbps = msg.kbps / 1000
-      gccAt = performance.now()
-      // Leave space for audio and retransmissions. Let the sampled loop raise
-      // bitrate, but react immediately to a substantial measured drop.
-      if (gccMbps < target * 0.9 && streaming.value) {
-        target = Math.max(1, Math.floor(gccMbps * 0.9))
-        tune()
-      }
+    } else if (msg.type === 'bandwidth' && android) {
+      bandwidth(msg.kbps)
     } else if (msg.type === 'offer') {
       const codec = /^a=rtpmap:\d+ (AV1|H265|H264)\//im.exec(msg.sdp)?.[1]?.toLowerCase()
       offeredCodec = codec === 'h265' ? 'hevc' : codec
@@ -1504,7 +1491,13 @@ export function useLightraysStreaming({
     const fps = targetFps ?? quality.value.fps
     target ??= quality.value.bitrate
     const bitrate = Math.round(target * 1000)
-    if (nativeQuality) return nativeQuality({ bitrate, fps })
+    if (nativeQuality)
+      return nativeQuality({
+        bitrate,
+        fps,
+        ...(quality.value.dynamicResolution && { scale: scales[scaleIndex] }),
+        ...(quality.value.framePacing && { framePacing: quality.value.framePacing }),
+      })
     if (nativeVideo && fps !== displayFps && pc?.setDisplayRate) {
       displayFps = fps
       pc.setDisplayRate(fps).catch(() => {})
@@ -1533,9 +1526,19 @@ export function useLightraysStreaming({
     healthy = bad = cooldown = pressure = stable = 0
     tune()
   }
+  function bandwidth(kbps) {
+    if (!quality?.value.adaptive || !Number.isFinite(kbps) || kbps < 1000 || kbps > 160000) return
+    gccMbps = kbps / 1000
+    gccAt = performance.now()
+    if (gccMbps < target * 0.9 && streaming.value) {
+      target = Math.max(1, Math.floor(gccMbps * 0.9))
+      tune()
+    }
+  }
   function sampleNativeStats(info) {
     if (!quality || !Number.isFinite(info?.packets_received)) return
     target ??= quality.value.bitrate
+    bandwidth(info.gcc_kbps)
     const loss = sampleVideo(
       {
         packetsReceived: info.packets_received,
@@ -1545,6 +1548,8 @@ export function useLightraysStreaming({
         decode: info.decode_ms,
         rtt: info.rtt_ms,
         jitterMs: info.jitter_ms,
+        availableMbps: estimate(),
+        mbps: info.mbps,
       },
       performance.now(),
     )
@@ -1554,6 +1559,7 @@ export function useLightraysStreaming({
       loss,
       target,
       targetFps,
+      encoderScale: scales[scaleIndex],
       reduced,
       stalled: performance.now() - lastFrameTime > 1500,
     }
@@ -1618,7 +1624,7 @@ export function useLightraysStreaming({
       healthy = !strained && loss < 0.5 && progressing ? healthy + 1 : 0
       // Rate control gets the first chance. Change pacing only after five
       // consecutive stressed reports and recover one step per six clean reports.
-      const highRate = android && targetFps > 60
+      const highRate = (android || nativeQuality) && targetFps > 60
       const struggling =
         decoding || loss >= 8 || ((strained || loss >= 2) && (highRate || target <= 6))
       pressure = struggling && !document.hidden ? pressure + 1 : 0

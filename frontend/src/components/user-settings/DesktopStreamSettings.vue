@@ -19,13 +19,33 @@
         label('Änderungen gelten ab dem nächsten Spielstart.', 'Changes apply on the next launch.')
       }}
     </p>
+    <q-btn-toggle
+      v-model="network"
+      no-caps
+      flat
+      class="q-mb-sm"
+      :options="[
+        { value: 'default', label: label('Standard', 'Default') },
+        { value: 'ethernet', label: 'LAN' },
+        { value: 'wifi', label: 'Wi-Fi' },
+        { value: 'cellular', label: t('playPage.cellular') },
+      ]"
+    />
+    <div v-if="network !== 'default'" class="text-caption q-mb-sm">
+      {{
+        label(
+          'Bildrate, Bitrate und adaptive Qualität wechseln mit dem Netzwerk. Alle anderen Einstellungen gelten für jedes Profil.',
+          'Frame rate, bitrate and adaptive quality follow the network. All other settings apply to every profile.',
+        )
+      }}
+    </div>
     <div class="row q-col-gutter-md">
       <div v-for="[key, title, choices] in fields" :key="key" class="col-12 col-sm-6 col-lg-4">
         <q-select
           :model-value="
             key === 'decoder' && settings.codec === 'hevc444' ? 'software' : settings[key]
           "
-          @update:model-value="settings[key] = $event"
+          @update:model-value="update(key, $event)"
           :disable="key === 'decoder' && settings.codec === 'hevc444'"
           :options="choices"
           emit-value
@@ -39,17 +59,20 @@
     <div class="q-mt-md row items-center">
       <q-toggle
         :model-value="!settings.bitrate"
-        @update:model-value="settings.bitrate = $event ? 0 : rate"
+        @update:model-value="update('bitrate', $event ? 0 : rate)"
         :label="label('Automatische Bitrate', 'Automatic bitrate')"
       />
       <q-space /><strong>{{ size.width }} × {{ size.height }} · {{ rate }} Mbit/s</strong>
     </div>
-    <q-slider v-if="settings.bitrate" v-model="settings.bitrate" :min="1" :max="150" label />
-    <q-banner
-      v-if="size.width > h264.width"
-      class="bg-orange-2 text-black"
-      rounded
-    >
+    <q-slider
+      v-if="settings.bitrate"
+      :model-value="settings.bitrate"
+      @update:model-value="update('bitrate', $event)"
+      :min="1"
+      :max="150"
+      label
+    />
+    <q-banner v-if="size.width > h264.width" class="bg-orange-2 text-black" rounded>
       {{
         label(
           `Mit H.264 sendet LightRays ${h264.width} × ${h264.height}. Für die volle Breite muss der Host HEVC oder AV1 unterstützen.`,
@@ -69,7 +92,8 @@
       <q-toggle
         v-for="[key, de, en] in toggles"
         :key="key"
-        v-model="settings[key]"
+        :model-value="settings[key]"
+        @update:model-value="update(key, $event)"
         class="col-12 col-sm-6"
         :label="label(de, en)"
       />
@@ -105,6 +129,9 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
   defaults,
+  gameProfile,
+  gameProfilePatch,
+  pacingModes,
   displaySize,
   h264Size,
   readPreferences,
@@ -112,15 +139,32 @@ import {
   videoRate,
   writePreferences,
 } from 'src/utils/gamePreferences'
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const label = (de, en) => (locale.value.startsWith('de') ? de : en)
-const settings = ref(readPreferences())
+const preferences = ref(readPreferences())
+const network = ref('default')
+const settings = computed(() =>
+  network.value === 'default'
+    ? preferences.value
+    : { ...preferences.value, ...gameProfile(preferences.value, network.value) },
+)
+function update(key, value) {
+  if (network.value !== 'default' && ['fps', 'bitrate', 'adaptive'].includes(key)) {
+    Object.assign(
+      preferences.value,
+      gameProfilePatch(preferences.value, network.value, {
+        ...gameProfile(preferences.value, network.value),
+        [key]: value,
+      }),
+    )
+  } else preferences.value[key] = value
+}
 const error = ref(false)
 const reset = () => {
-  settings.value = { ...defaults }
+  preferences.value = { ...defaults }
 }
 watch(
-  settings,
+  preferences,
   (value) => {
     try {
       const { mouseSpeed, deadzone, touchProfiles } = readPreferences()
@@ -137,6 +181,11 @@ const h264 = computed(() => h264Size(size.value))
 const rate = computed(() => videoRate(settings.value, size.value) / 1000)
 const opt = (value, label) => ({ value, label })
 const fields = computed(() => [
+  [
+    'framePacing',
+    t('playPage.framePacing'),
+    pacingModes.map((value) => opt(value, t('playPage.pacingModes.' + value))),
+  ],
   [
     'resolution',
     label('Auflösung', 'Resolution'),
@@ -190,7 +239,7 @@ const fields = computed(() => [
 const toggles = [
   ['fullscreen', 'Vollbild', 'Fullscreen'],
   ['vsync', 'VSync', 'VSync'],
-  ['pacing', 'Gleichmäßige Bildausgabe', 'Frame pacing'],
+  ['adaptive', 'Adaptive Qualität', 'Adaptive quality'],
   ['linear', 'Lineare Skalierung', 'Linear scaling'],
   ['stats', 'Leistungsanzeige', 'Statistics overlay'],
   ['warnings', 'Verbindungswarnungen', 'Connection warnings'],

@@ -45,7 +45,7 @@ export const defaults = {
   decoder: 'auto',
   fullscreen: true,
   vsync: true,
-  pacing: false,
+  adaptive: true,
   latency: 35,
   packetSize: 1200,
   audioChannels: 2,
@@ -363,7 +363,7 @@ export function saveTwitchChatSeconds(userId, seconds) {
 
 export function twitchOptions(userId) {
   const options = readPreferences().twitchOptions?.[userId]
-  const minutes = (value) => Number.isInteger(value) ? Math.min(60, Math.max(1, value)) : 60
+  const minutes = (value) => (Number.isInteger(value) ? Math.min(60, Math.max(1, value)) : 60)
   const gameMinutes = minutes(options?.gameMinutes)
   const startMode = options?.startMode ?? (options?.askStart === true ? 'ask' : 'no')
   return {

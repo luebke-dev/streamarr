@@ -37,7 +37,13 @@ it('routes virtual controls and layout through the existing desktop game session
       sessionId: 'native',
       gameId: 'rdr',
       gameTitle: 'Red Dead Redemption',
-      desktopState: { running: true, phase: 'streaming', width: 5120, height: 1440 },
+      desktopState: {
+        running: true,
+        phase: 'streaming',
+        stats: { embedded: false },
+        width: 5120,
+        height: 1440,
+      },
     },
     global: {
       mocks: { $t: (key) => key },
@@ -46,7 +52,8 @@ it('routes virtual controls and layout through the existing desktop game session
   })
   await flushPromises()
   expect(view.find('.stream-video').exists()).toBe(false)
-  expect(view.find('.desktop-panel').exists()).toBe(true)
+  expect(view.find('.desktop-panel').exists()).toBe(false)
+  expect(view.get('.stream-toolbar .resume-game').exists()).toBe(true)
   await view.get('[aria-label="playPage.gameOptions"]').trigger('click')
   const profiles = view.findAll('.profile-switch button')
   expect(profiles[0].attributes('aria-pressed')).toBe('true')
@@ -154,7 +161,12 @@ it('restores a playing episode on the first desktop frame and keeps PiP through 
       desktopState: { ...state('streaming'), stats: { resolution: [1920, 1080] } },
     })
     await flushPromises()
-    expect(bridge.invoke).toHaveBeenCalledWith('game_quality', { bitrate: 20000, fps: 60 })
+    expect(bridge.invoke).toHaveBeenCalledWith('game_quality', {
+      bitrate: 20000,
+      fps: 60,
+      scale: 100,
+      framePacing: 'balanced',
+    })
   } finally {
     view.unmount()
     delete bridge.auth.user
@@ -178,7 +190,10 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
   try {
     await flushPromises()
     expect(localGameSession.value).toBe('native')
-    expect(view.find('.desktop-panel').exists()).toBe(true)
+    expect(view.find('.desktop-panel').exists()).toBe(false)
+    expect(view.find('.loading-container').exists()).toBe(true)
+    expect(view.find('.resume-game').exists()).toBe(false)
+    expect(view.find('video.stream-video').exists()).toBe(false)
     await view.setProps({
       desktopState: {
         running: true,
@@ -188,6 +203,8 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     })
     await flushPromises()
     expect(view.find('.desktop-panel').exists()).toBe(false)
+    expect(view.find('.resume-game').exists()).toBe(false)
+    expect(view.find('.loading-container').exists()).toBe(false)
     expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
     const surface = view.get('.stream-video')
     surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720 })

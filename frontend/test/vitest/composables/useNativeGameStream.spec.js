@@ -197,6 +197,45 @@ describe('the stream is started in the shell, not in the webview', () => {
     expect(invoke.mock.calls.some(([c]) => c === 'game_pad_input')).toBe(false)
   })
 
+  it('launches with the LAN profile and keeps the global settings intact', async () => {
+    invoke.mockImplementation(async (cmd) => {
+      if (cmd === 'game_network') return 'ethernet'
+      if (cmd === 'game_start')
+        return { kind: 'started', sessionId: 'lan', width: 1920, height: 1080 }
+      return 'streaming'
+    })
+    const { useNativeGameStream } = await freshModule()
+    const { writePreferences, readPreferences } = await import('src/utils/gamePreferences')
+    const before = readPreferences()
+    const { mount } = await import('@vue/test-utils')
+    const { h } = await import('vue')
+    let api
+    const wrapper = mount({
+      setup() {
+        api = useNativeGameStream()
+        return () => h('div')
+      },
+    })
+    try {
+      writePreferences({
+        ...before,
+        fps: 60,
+        networkProfiles: { ethernet: { fps: 120, bitrate: 42, adaptive: false } },
+      })
+      await api.start('game')
+      expect(invoke.mock.calls.find(([cmd]) => cmd === 'game_start')[1].request).toMatchObject({
+        fps: 120,
+        bitrateKbps: 42000,
+        options: { adaptive: false },
+      })
+      expect(readPreferences().fps).toBe(60)
+      await api.stop()
+    } finally {
+      wrapper.unmount()
+      writePreferences(before)
+    }
+  })
+
   it('asks for an even size inside the protocol limits', async () => {
     // The server rejects odd or out-of-range dimensions, so the request is
     // clamped before it goes out — a user who dragged the window small should
