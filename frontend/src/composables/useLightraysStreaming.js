@@ -1253,6 +1253,8 @@ export function useLightraysStreaming({
   function onMousemove(e) {
     if (!videoEl || suspended || !streaming.value) return
     const settings = nativeMouse?.()
+    // Wayland delivers raw deltas directly to the native stream worker.
+    if (settings?.relativeCaptured) return
     if (pointerLocked) {
       const speed = settings?.mouseSpeed || 1
       sendInput({ type: 'mousemove', dx: e.movementX * speed, dy: e.movementY * speed })
@@ -1301,7 +1303,7 @@ export function useLightraysStreaming({
     e.preventDefault()
     // Auto-capture pointer on first click for seamless mouse control
     if (
-      (!nativeMouse || nativeMouse().relative) &&
+      (!nativeMouse || (!nativeMouse().nativePointer && nativeMouse().relative)) &&
       !pointerLocked &&
       videoEl &&
       !document.pointerLockElement
@@ -1894,6 +1896,7 @@ export function useLightraysStreaming({
     navigateMenu,
     suspendGamepad,
     resumeGamepad,
+    releaseInputs,
     setGameVolume,
     touchGamepad,
     key,

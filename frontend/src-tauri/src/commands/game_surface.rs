@@ -33,6 +33,7 @@ pub(super) struct GameSurface {
     sizes: [(i32, i32); 4],
     packed: bool,
     pub pip: bool,
+    pub pointer: Option<super::game_pointer::GamePointer>,
     canvas: VideoSurface,
 }
 
@@ -49,7 +50,11 @@ impl GameSurface {
                 return Err(sdl2::get_error());
             }
         }
-        let canvas = VideoSurface::canvas(&parent, (parent.width, parent.height))?;
+        let bound = crate::render::wl::bind(&parent)?;
+        let pointer = super::game_pointer::GamePointer::new(&bound)
+            .map_err(|e| log::warn!("Mausfang: {e}"))
+            .ok();
+        let canvas = VideoSurface::from_bound(&parent, (parent.width, parent.height), bound)?;
         let gl = canvas.graphics();
         // SAFETY: all GL names below belong to canvas, which stays current
         // until its destructor releases the context and its resources.
@@ -130,6 +135,7 @@ impl GameSurface {
                 sizes: [(0, 0); 4],
                 packed,
                 pip: false,
+                pointer,
                 canvas,
             })
         }

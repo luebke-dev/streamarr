@@ -111,6 +111,7 @@ thiserror = "2"
 # default build stays free of them; `libmpv` turns them on together.
 raw-window-handle = { version = "0.6", optional = true }
 wayland-client = { version = "0.31", optional = true }
+wayland-protocols = { version = "0.32", optional = true, features = ["client", "unstable"] }
 wayland-backend = { version = "0.3", optional = true, features = ["client_system"] }
 # `dynamic`: libEGL is loaded at runtime, so a build does not need the EGL headers.
 khronos-egl = { version = "6", optional = true, features = ["dynamic"] }
@@ -151,6 +152,7 @@ libmpv = [
     "streamarr-desktop-player/libmpv",
     "dep:raw-window-handle",
     "dep:wayland-client",
+    "dep:wayland-protocols",
     "dep:wayland-backend",
     "dep:khronos-egl",
     "dep:wayland-sys",

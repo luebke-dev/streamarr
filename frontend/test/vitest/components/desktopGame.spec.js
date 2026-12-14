@@ -183,7 +183,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
       desktopState: {
         running: true,
         phase: 'streaming',
-        stats: { embedded: true, resolution: [5120, 1440] },
+        stats: { embedded: true, native_pointer: true, resolution: [5120, 1440] },
       },
     })
     await flushPromises()
@@ -227,6 +227,21 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     expect(clicks().slice(-2)).toEqual(
       [true, false].map((pressed) => ({ type: 'mousebutton', button: 0, pressed })),
     )
+    const captured = () =>
+      bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse
+    await flushPromises()
+    expect(captured()).toBe(true)
+    window.dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(captured()).toBe(false)
+    window.dispatchEvent(new Event('focus'))
+    keyEvent('keydown', 'w', 'KeyW')
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { ctrlKey: true, key: 'm', code: 'KeyM', cancelable: true }),
+    )
+    await flushPromises()
+    expect(captured()).toBe(false)
+    expect(keyboard().at(-1)).toMatchObject({ code: 'KeyW', pressed: false })
     const count = clicks().length
     await view.get('.stream-toolbar').trigger('mousedown', { button: 0 })
     expect(clicks()).toHaveLength(count)
@@ -235,6 +250,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
       new KeyboardEvent('keydown', { ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyH' }),
     )
     await flushPromises()
+    expect(captured()).toBe(true)
     expect(view.get('.stream-toolbar').classes()).not.toContain('visible')
   } finally {
     view.unmount()
