@@ -233,7 +233,7 @@
               @change="tuneQuality"
             />
           </label>
-          <details v-if="android">
+          <details v-if="android || desktop">
             <summary>{{ $t('playPage.energySaver') }}</summary>
             <q-toggle
               dense
@@ -241,7 +241,9 @@
               :label="$t('playPage.energySaver')"
               @update:model-value="tuneQuality"
             />
-            <p class="text-caption">{{ $t('playPage.energyHint') }}</p>
+            <p class="text-caption">
+              {{ $t(desktop ? 'playPage.desktopEnergyHint' : 'playPage.energyHint') }}
+            </p>
             <label v-if="quality.energySaver">
               {{ $t('playPage.playTarget') }} ·
               {{ quality.playMinutes ? quality.playMinutes + ' min' : $t('playPage.automatic') }}
@@ -257,7 +259,7 @@
             <p class="text-caption">
               {{
                 device.charging
-                  ? $t('playPage.phoneCharging')
+                  ? $t(desktop ? 'playPage.laptopPower' : 'playPage.phoneCharging')
                   : device.minutes == null
                     ? $t('playPage.batteryLearning')
                     : $t('playPage.batteryTime', { minutes: device.minutes })
@@ -535,7 +537,7 @@
             />
           </template>
           <q-btn
-            v-if="android"
+            v-if="android || desktop"
             class="force-saving"
             flat
             dense
@@ -563,7 +565,7 @@
               :aria-label="$t('playPage.tooHot')"
             />
             <q-icon
-              v-else-if="!android && effective.saving"
+              v-else-if="!android && !desktop && effective.saving"
               name="mdi-leaf"
               color="green-4"
               :aria-label="$t('playPage.energySaver')"
@@ -574,15 +576,40 @@
               :aria-label="$t('playPage.cellular')"
             />
             <q-icon v-if="touchDevice && !shown('fpsPing')" name="mdi-chart-line" size="18px" />
-            <span v-if="android && shown('gameBattery')" class="quality batteries">
+            <span
+              v-if="
+                (android ||
+                  (desktop &&
+                    (stats.phone != null || (controllerConnected && stats.battery != null)))) &&
+                shown('gameBattery')
+              "
+              class="quality batteries"
+            >
               <span
+                v-if="android || stats.phone != null"
                 :aria-label="
-                  $t(stats?.charging ? 'playPage.phoneCharging' : 'playPage.phoneBattery')
+                  $t(
+                    desktop
+                      ? stats.charging
+                        ? 'playPage.laptopPower'
+                        : 'playPage.laptopBattery'
+                      : stats?.charging
+                        ? 'playPage.phoneCharging'
+                        : 'playPage.phoneBattery',
+                  )
                 "
                 :class="{ slow: stats?.phone <= 15 }"
               >
                 <q-icon
-                  :name="stats?.charging ? 'mdi-cellphone-charging' : 'mdi-cellphone'"
+                  :name="
+                    desktop
+                      ? stats.charging
+                        ? 'mdi-power-plug'
+                        : 'mdi-laptop'
+                      : stats?.charging
+                        ? 'mdi-cellphone-charging'
+                        : 'mdi-cellphone'
+                  "
                   :color="stats?.charging ? 'green-4' : undefined"
                 />
                 {{ stats?.phone == null ? '—' : stats.phone + '%' }}
@@ -594,7 +621,9 @@
                 >≈ {{ batteryTime }}</span
               >
               <span
-                v-if="controllerConnected && !stats?.needsAccess"
+                v-if="
+                  controllerConnected && !stats?.needsAccess && (android || stats.battery != null)
+                "
                 :class="{ slow: stats?.battery <= 15 }"
                 :aria-label="$t('playPage.controllerBattery')"
               >
@@ -766,10 +795,10 @@
           FPS: {{ stats.fps }} / {{ stats.targetFps || effective.fps }}
           <span v-if="stats.averageFps != null"> · Ø {{ stats.averageFps }}</span>
         </div>
-        <div v-if="android && stats.gapMs != null">
+        <div v-if="(android || desktop) && stats.gapMs != null">
           {{ $t('playPage.gameFrameGap') }} · {{ stats.gapMs }} ms
         </div>
-        <div v-if="android && stats.rendered != null">
+        <div v-if="(android || desktop) && stats.rendered != null">
           {{ $t('playPage.decodedFps') }} · {{ stats.decodedFps }} FPS ·
           {{ $t('playPage.renderSkipped') }} ≥ {{ stats.renderSkipped }}
           <span v-if="stats.frameP95 != null">
@@ -795,7 +824,7 @@
         <div v-if="stats.bufferMs != null">
           {{ $t('playPage.gameBuffer') }} · {{ stats.bufferMs }} ms
         </div>
-        <div v-if="android && stats.renderMs != null">
+        <div v-if="(android || (desktop && embedded)) && stats.renderMs != null">
           <q-btn
             dense
             flat
@@ -803,18 +832,43 @@
             size="sm"
             icon="mdi-timer-outline"
             :label="$t('playPage.inputTest')"
-            @click.stop="stream.armInputProbe()"
+            @click.stop="desktop ? desktopDiagnostic('game_input_probe') : stream.armInputProbe()"
           />
           <span v-if="stats.inputProbe">{{
             Number(stats.inputProbe) > 0
               ? '≈ ' + stats.inputProbe + ' ms'
-              : $t('playPage.probe.' + stats.inputProbe)
+              : desktop && stats.inputProbe === 'ready'
+                ? $t('playPage.desktopProbeReady')
+                : $t('playPage.probe.' + stats.inputProbe)
           }}</span>
           <div v-if="stats.inputDispatchMs != null">
             {{ $t('playPage.inputDispatch') }} · {{ stats.inputDispatchMs }} ms
           </div>
         </div>
-        <div v-if="stats.renderMs != null">EGL · {{ stats.renderMs.toFixed(1) }} ms</div>
+        <div v-if="stats.renderMs != null">
+          {{ desktop ? $t('playPage.gameRender') : 'EGL' }} · {{ stats.renderMs.toFixed(1) }} ms
+        </div>
+        <q-btn
+          v-if="desktop"
+          dense
+          flat
+          no-caps
+          icon="mdi-connection"
+          :disable="stats.switching || interrupted"
+          :loading="stats.switching"
+          :label="$t('playPage.testHandoff')"
+          @click.stop="desktopDiagnostic('game_handoff')"
+        />
+        <div v-if="desktop && stats.phone != null">
+          {{ $t(stats.charging ? 'playPage.laptopPower' : 'playPage.laptopBattery') }} ·
+          {{ stats.phone }} % <span v-if="batteryTime">· ≈ {{ batteryTime }}</span>
+        </div>
+        <div v-if="desktop && stats.gameGain != null">
+          {{ $t('playPage.desktopGameAudio') }} · {{ Math.round(stats.gameGain * 100) }} %
+        </div>
+        <div v-if="desktop && stats.inputMs != null">
+          {{ $t('playPage.gameLocalInput') }} · {{ stats.inputMs }} ms
+        </div>
         <div v-if="stats.processMs != null">
           {{ $t('playPage.gameProcessing') }} · {{ stats.processMs }} ms
         </div>
@@ -1141,7 +1195,7 @@ const quality = ref({
   rumble: saved.rumble !== false,
   rumbleStrength: saved.rumbleStrength ?? 100,
   energySaver: !!saved.energySaver,
-  ...(android && { playMinutes: saved.playMinutes || 0 }),
+  ...((android || desktop) && { playMinutes: saved.playMinutes || 0 }),
 })
 const device = ref({})
 const estimateBattery = gameBatteryBudget()
@@ -1389,6 +1443,13 @@ const desktopReconnecting = computed(
 const interrupted = computed(
   () => desktopReconnecting.value || ['reconnecting', 'interrupted'].includes(status.value),
 )
+async function desktopDiagnostic(command) {
+  try {
+    await invoke(command)
+  } catch (error) {
+    logger.warn('Desktop game diagnostics', error)
+  }
+}
 const stats = computed(() => {
   const state = props.desktopState
   if (interrupted.value) return { ...stream.stats?.value, fps: 0, rtt: 0, mbps: 0 }
@@ -1398,7 +1459,24 @@ const stats = computed(() => {
   return {
     resolution: width + '×' + height,
     frames: info.frames ?? 0,
-    fps: Math.round(info.fps ?? 0),
+    fps: Math.round(info.render_fps ?? info.fps ?? 0),
+    rendered: info.rendered,
+    decodedFps: Math.round(info.fps ?? 0),
+    renderSkipped: info.render_skipped,
+    renderMs: info.render_ms,
+    frameP95: info.frame_p95,
+    gapMs: info.gap_ms,
+    inputMs: info.input_ms,
+    gameGain: info.game_gain,
+    inputProbe:
+      info.input_result ?? [null, 'still', 'ready', 'waiting', 'expired'][info.input_probe],
+    switching: info.switching,
+    phone: info.battery,
+    charging: info.charging,
+    chargeUah: info.battery_remaining,
+    estimatedMinutes: info.battery_minutes,
+    battery: info.controller_battery,
+    powerSave: info.power_save,
     captureMs: info.capture_ms,
     encodeMs: info.encode_ms,
     decodeTime: info.decode_ms?.toFixed(1) ?? '—',
@@ -1615,7 +1693,7 @@ watch(
     previousDevice = current
   },
 )
-if (android)
+if (android || desktop)
   watch(stats, (value) => {
     if (!value || interrupted.value) return
     const previous = effective.value
@@ -1623,7 +1701,7 @@ if (android)
     device.value = { ...value, ...budget }
     if (value.network)
       linkInfo.value = { frequency: value.frequency, ethernet: value.network === 'ethernet' }
-    syncNetwork()
+    if (android) syncNetwork()
     if (previous.fps !== effective.value.fps || previous.bitrate !== effective.value.bitrate)
       stream.applyQuality(false, true)
   })

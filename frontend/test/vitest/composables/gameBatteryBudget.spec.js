@@ -33,3 +33,17 @@ it('falls back to percentage data and excludes time spent suspended', () => {
     constrained: false,
   })
 })
+
+it('uses laptop runtime while learning and releases the limit when plugged in', () => {
+  const update = gameBatteryBudget()
+  const battery = { phone: 56, estimatedMinutes: 81 }
+  expect(update(battery, 90, 0)).toMatchObject({ minutes: 81, constrained: true })
+  expect(update({ ...battery, charging: true }, 90, 1000)).toMatchObject({
+    minutes: undefined,
+    constrained: false,
+  })
+  expect(gameLimits({ fps: 120, bitrate: 45, forceSaving: true }, {})).toMatchObject({
+    fps: 30,
+    bitrate: 8,
+  })
+})

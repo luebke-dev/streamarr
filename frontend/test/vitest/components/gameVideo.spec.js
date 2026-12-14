@@ -1,5 +1,11 @@
 vi.mock('boot/axios', () => ({
-  api: { get: async (path) => ({ data: path.startsWith('/api/overlays/') ? new Blob(['poster'], { type: 'image/jpeg' }) : { next_episode: { guid: 'second' } } }) },
+  api: {
+    get: async (path) => ({
+      data: path.startsWith('/api/overlays/')
+        ? new Blob(['poster'], { type: 'image/jpeg' })
+        : { next_episode: { guid: 'second' } },
+    }),
+  },
 }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
@@ -212,6 +218,17 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
   await sliders[1].setValue('61')
   expect(view.emitted('game-volume').at(-1)).toEqual([0.34])
   expect(player.setTrackProperty).toHaveBeenCalledWith('volume', 61)
+  view.vm.duck = true
+  await flushPromises()
+  expect(player.setTrackProperty).toHaveBeenCalledWith('duckGame', true)
+  player.state.value = { ...player.state.value, dialogue: true }
+  await flushPromises()
+  expect(view.emitted('game-volume').at(-1)[0]).toBeCloseTo(0.34 * 0.35)
+  player.state.value = { ...player.state.value, dialogue: false }
+  await flushPromises()
+  expect(view.emitted('game-volume').at(-1)).toEqual([0.34])
+  view.vm.duck = false
+  await flushPromises()
   view.vm.mixer = false
   expect(player.setTrackProperty).toHaveBeenCalledWith('volume', expect.any(Number))
   expect(view.emitted('game-volume')).toBeTruthy()

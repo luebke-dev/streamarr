@@ -186,7 +186,7 @@ export function gameBatteryBudget() {
   let previous, goal, minutes
   let elapsed = 0
   let constrained = false
-  return ({ phone, chargeUah, charging }, target, now = performance.now()) => {
+  return ({ phone, chargeUah, charging, estimatedMinutes }, target, now = performance.now()) => {
     const gap = now - previous
     previous = now
     if (goal !== target) {
@@ -218,9 +218,10 @@ export function gameBatteryBudget() {
       minutes = estimate > 0 && estimate < 1440 ? Math.round(estimate) : undefined
     }
     // Leave 5 percentage points in reserve and avoid oscillating near the goal.
-    const usable = minutes * Math.max(0, 1 - 5 / phone)
+    const estimate = minutes ?? (!charging && estimatedMinutes > 0 ? estimatedMinutes : undefined)
+    const usable = estimate * Math.max(0, 1 - 5 / phone)
     constrained = remaining > 0 && usable < remaining * (constrained ? 1.15 : 1)
-    return { minutes, remaining: Math.ceil(remaining), constrained }
+    return { minutes: estimate, remaining: Math.ceil(remaining), constrained }
   }
 }
 

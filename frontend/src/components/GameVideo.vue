@@ -196,7 +196,7 @@
         @click="beginMove"
       />
       <q-toggle v-if="!movie" v-model="autoNext" :label="t('playPage.pipAuto')" />
-      <q-toggle v-if="!desktop && !browser" v-model="duck" :label="t('playPage.duckGame')" />
+      <q-toggle v-if="!browser" v-model="duck" :label="t('playPage.duckGame')" />
       <div v-for="group in trackGroups" :key="group.key">
         <strong>{{ t('playPage.nativePlayback.' + group.label) }}</strong>
         <div class="row">
@@ -815,14 +815,29 @@ async function updateNavigation(guid) {
   if (!movie.value) await navigation.checkEpisodeNavigation()
 }
 watch([duck, episode], ([enabled, itemGuid]) => {
-  if (!props.desktop && !props.browser && itemGuid)
+  if (props.desktop && itemGuid && !music.value) {
+    Promise.resolve(player.setTrackProperty('duckGame', enabled)).catch(() => {
+      trackError.value = true
+    })
+  } else if (!props.desktop && !props.browser && itemGuid)
     getNativePlayer()
       ?.playbackExtras?.({ itemGuid, duckGame: enabled })
       .catch(() => {})
 })
-const ducking = computed(() => !!(duck.value && episode.value && player.state.value.dialogue))
+const ducking = computed(
+  () =>
+    !!(
+      duck.value &&
+      episode.value &&
+      !music.value &&
+      player.state.value.dialogue &&
+      !player.state.value.paused &&
+      !player.state.value.ended &&
+      player.state.value.active !== false
+    ),
+)
 watch(ducking, (lowered) => {
-  if (!props.desktop && episode.value)
+  if (episode.value && !music.value)
     emit('game-volume', (levels.value.pipGameVolume / 100) * (lowered ? 0.35 : 1))
 })
 const position = computed(
