@@ -330,20 +330,67 @@ async def _rollback_launch(session_id: str | None, *, user_id: str) -> None:
         )
 
 
-async def update_session_context(sid: str, values: dict) -> None:
-    """Partial updates keep a second peer without media from erasing playback."""
+def _device_state(state: dict, device: dict, now: float) -> tuple[dict, bool]:
+    """Track responsive players only. LightRays still enforces admission and ownership."""
+    clients = {k: v for k, v in state.get("clients", {}).items() if now - v["seen"] < 12}
+    current = device["id"]
+    action = device["action"]
+    target = device.get("target")
+    owner = state.get("owner")
+    if owner not in clients:
+        owner = None
+    if current not in clients and len(clients) >= 2:
+        # A dropped socket can be replaced before its heartbeat expires.
+        del clients[min(clients, key=lambda k: clients[k]["seen"])]
+    row = clients.setdefault(current, {"kind": device["kind"]})
+    row["seen"] = now
+    if not row.get("disconnect"):
+        if action == "listen" or (action == "join" and not row.get("joined")):
+            owner = current
+        row["joined"] = True
+        if action == "disconnect" and target in clients and target != current:
+            clients[target]["disconnect"] = True
+    writer = owner == current or not owner
+    if action == "leave":
+        clients.pop(current)
+    available = [k for k, v in clients.items() if not v.get("disconnect")]
+    if owner not in available:
+        owner = available[0] if available else None
+    return {"clients": clients, "owner": owner}, writer and not row.get("disconnect")
+
+
+async def update_session_context(sid: str, values: dict, device: dict | None = None) -> dict | None:
+    """Atomically select one audio and PiP publisher across backend workers."""
+    from redis.exceptions import WatchError
+
     from streamarr.services.rate_limiter import _get_redis
 
     redis = await _get_redis()
     key = f"{_session_key(sid)}:context"
-    if "media" in values:
-        values = {**values, "media_updated_at": time.time()}
+    peers = f"{_session_key(sid)}:devices"
     async with redis.pipeline() as pipe:
-        pipe.hset(key, mapping={k: json.dumps(v) for k, v in values.items()})
-        # Keep the original start time while a connected peer is reporting.
-        pipe.expire(_session_key(sid), LIGHTRAYS_SESSION_MAX_SECONDS + 60)
-        pipe.expire(key, 120)
-        await pipe.execute()
+        while True:
+            try:
+                payload = values.copy()
+                state = None
+                if device:
+                    await pipe.watch(peers)
+                    previous = json.loads(await pipe.get(peers) or "{}")
+                    state, writer = _device_state(previous, device, time.time())
+                    if not writer:
+                        payload.pop("media", None)
+                    pipe.multi()
+                    pipe.set(peers, json.dumps(state), ex=12)
+                if "media" in payload:
+                    payload["media_updated_at"] = time.time()
+                if payload:
+                    pipe.hset(key, mapping={k: json.dumps(v) for k, v in payload.items()})
+                pipe.expire(_session_key(sid), LIGHTRAYS_SESSION_MAX_SECONDS + 60)
+                pipe.expire(key, LIGHTRAYS_SESSION_MAX_SECONDS if device else 120)
+                await pipe.execute()
+                return state
+            except WatchError:
+                continue
 
 
 async def owned_sessions(
@@ -585,7 +632,7 @@ async def release_session(session_id: str) -> dict | None:
     pipe = r.pipeline()
     if user_id:
         pipe.zrem(_user_set_key(user_id), session_id)
-    pipe.delete(sess_key)
+    pipe.delete(sess_key, f"{sess_key}:context", f"{sess_key}:devices")
     await pipe.execute()
 
     try:

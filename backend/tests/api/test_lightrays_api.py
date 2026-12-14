@@ -732,6 +732,49 @@ class TestLightraysReconnect:
                 assert result.json()[0]["inactivity_minutes"] == (minutes if enabled else 0)
                 assert result.json()[0]["input_idle_seconds"] == 600
 
+    async def test_audio_falls_back_after_a_lost_device(self):
+        from streamarr.services.lightrays import _device_state
+
+        pc = {"id": "pc", "kind": "desktop", "action": "join"}
+        phone = {"id": "phone", "kind": "android", "action": "join"}
+        state, _ = _device_state({}, pc, 0)
+        state, _ = _device_state(state, phone, 1)
+        state, writer = _device_state(state, pc, 4)
+        assert not writer and state["owner"] == "phone"
+        pc["action"] = "pulse"
+        state, writer = _device_state(state, pc, 13)
+        assert writer and state["owner"] == "pc"
+        assert list(state["clients"]) == ["pc"]
+
+    async def test_device_audio_and_targeted_disconnect(self, client, user_headers, test_user):
+        from streamarr.services.lightrays import _session_key
+        from streamarr.services.rate_limiter import _get_redis
+
+        sid, pc, phone = (str(uuid.uuid4()) for _ in range(3))
+        movie = {"guid": str(uuid.uuid4()), "kind": "movie", "position": 60, "paused": False}
+
+        async def send(device, action, **extra):
+            body = {"session_id": sid, "fps": 60, "ping": 1, "loss": 0, "resolution": "",
+                    "device": {"id": device, "kind": "android" if device == phone else "desktop",
+                               "action": action, "target": extra.pop("target", None)}, **extra}
+            response = await client.post("/api/lightrays/sessions/context", headers=user_headers, json=body)
+            assert response.status_code == 200
+            return response.json()["devices"]
+
+        with patch("streamarr.api.v1.lightrays.get_session_record",
+                   return_value={"user_id": str(test_user.guid)}):
+            assert (await send(pc, "join", media=movie))["owner"] == pc
+            state = await send(phone, "join")
+            assert state["owner"] == phone and set(state["clients"]) == {pc, phone}
+            assert (await send(pc, "pulse", media=None))["owner"] == phone
+            redis = await _get_redis()
+            assert json.loads(await redis.hget(_session_key(sid) + ":context", "media")) == movie
+            assert (await send(pc, "listen"))["owner"] == pc
+            assert (await send(pc, "disconnect", target=phone))["clients"][phone]["disconnect"]
+            assert (await send(phone, "listen"))["owner"] == pc
+            assert list((await send(phone, "leave"))["clients"]) == [pc]
+            assert not (await send(pc, "leave"))["clients"]
+
     async def test_private_context(self, client, user_headers, test_user):
         from streamarr.services.lightrays import _session_key
         from streamarr.services.rate_limiter import _get_redis

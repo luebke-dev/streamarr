@@ -475,7 +475,16 @@ class CompanionMedia(BaseModel):
     subtitles_off: bool | None = None
 
 
+class GameDevice(BaseModel):
+    # A fresh identifier for this player mount, independent of the login device.
+    id: UUID
+    kind: Literal["android", "desktop", "browser"]
+    action: Literal["join", "pulse", "listen", "disconnect", "leave"] = "pulse"
+    target: UUID | None = None
+
+
 class SessionContext(SessionRequest):
+    device: GameDevice | None = None
     resolution: str = Field(pattern=r"^([0-9]{1,5}[x×][0-9]{1,5})?$")
     fps: int = Field(ge=0, le=1000)
     ping: int = Field(ge=0, le=60000)
@@ -488,12 +497,12 @@ async def report_context(body: SessionContext, current_user: CurrentUser):
     record = await get_session_record(body.session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Session not found")
-    await update_session_context(
-        body.session_id, body.model_dump(mode="json", exclude_unset=True, exclude={"session_id"})
-    )
+    values = body.model_dump(mode="json", exclude_unset=True, exclude={"session_id", "device"})
+    device = body.device.model_dump(mode="json") if body.device else None
+    state = await update_session_context(body.session_id, values, device)
     started_at = record.get("started_at")
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
-    return {"ok": True, "elapsed_seconds": elapsed}
+    return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
 
 
 @router.post("/reconnect")
