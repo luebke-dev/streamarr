@@ -1,5 +1,32 @@
 const key = 'streamarr.desktop.game.v1'
+export const gameResolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
+export const pacingModes = ['fast', 'balanced', 'smooth']
+export const touchFields = [
+  { key: 'lockRadius', min: 110, max: 220, step: 5 },
+  { key: 'touchScale', min: 65, max: 100 },
+  { key: 'touchOpacity', min: 20, max: 100 },
+  { key: 'touchInset', min: 0, max: 64 },
+]
+export function gameToolbarKeys(android) {
+  return [
+    'gameIdentity',
+    'gameKeyboard',
+    'gameTrackpad',
+    'gameClock',
+    'fpsPing',
+    'gameBitrate',
+    ...(android ? ['gameBattery'] : []),
+  ]
+}
+
+export function gameProfilePatch(settings, network, profile) {
+  return network
+    ? { networkProfiles: { ...settings.networkProfiles, [network]: profile } }
+    : profile
+}
+
 export const defaults = {
+  framePacing: 'balanced',
   resolution: 'auto',
   touchMode: 'pad',
   touchLayout: {},
@@ -319,4 +346,41 @@ export function gameNotices(now, before) {
   if (now.reduced && now.target > 0)
     notices.push({ key: 'streamReduced', icon: 'mdi-arrow-down-bold', value: now.target })
   return notices
+}
+
+export function twitchChatSeconds(userId) {
+  const value = readPreferences().twitchChatSeconds?.[userId]
+  return Number.isInteger(value) && value >= 3 && value <= 30 ? value : 8
+}
+
+export function saveTwitchChatSeconds(userId, seconds) {
+  const prefs = readPreferences()
+  writePreferences({
+    ...prefs,
+    twitchChatSeconds: { ...prefs.twitchChatSeconds, [userId]: seconds },
+  })
+}
+
+export function twitchOptions(userId) {
+  const options = readPreferences().twitchOptions?.[userId]
+  const minutes = (value) => Number.isInteger(value) ? Math.min(60, Math.max(1, value)) : 60
+  const gameMinutes = minutes(options?.gameMinutes)
+  const startMode = options?.startMode ?? (options?.askStart === true ? 'ask' : 'no')
+  return {
+    gameMinutes,
+    twitchMinutes: Math.min(gameMinutes, minutes(options?.twitchMinutes)),
+    leaveMode: ['keep', 'stop'].includes(options?.leaveMode) ? options.leaveMode : 'ask',
+    autoChat: options?.autoChat === true,
+    facecamCutout: options?.facecamCutout !== false,
+    startMode: ['yes', 'ask'].includes(startMode) ? startMode : 'no',
+  }
+}
+
+export function saveTwitchOptions(userId, options) {
+  if (!userId) return
+  const prefs = readPreferences()
+  writePreferences({
+    ...prefs,
+    twitchOptions: { ...prefs.twitchOptions, [userId]: options },
+  })
 }
