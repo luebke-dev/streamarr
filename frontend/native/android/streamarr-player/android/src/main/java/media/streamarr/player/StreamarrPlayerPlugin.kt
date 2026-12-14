@@ -444,6 +444,14 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun setStreamRoute(call: PluginCall) {
+        withPlayer(call) { player ->
+            player.setStreamRoute(call.data.optString("source"), call.data.optString("target"))
+            call.resolve()
+        }
+    }
+
+    @PluginMethod
     fun playbackExtras(call: PluginCall) {
         withPlayer(call) { player ->
             player.configure(call.data)

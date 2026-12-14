@@ -5,6 +5,10 @@ import com.getcapacitor.PluginHandle;
 import media.streamarr.player.StreamarrPlayerPlugin;
 
 public class MainActivity extends BridgeActivity {
+    private void stopBroadcastDevices() {
+        if (bridge != null) bridge.triggerWindowJSEvent("streamarr-stop-capture");
+    }
+
     private StreamarrPlayerPlugin player() {
         PluginHandle handle = bridge == null ? null : bridge.getPlugin("StreamarrPlayer");
         return handle == null ? null : (StreamarrPlayerPlugin) handle.getInstance();
@@ -25,6 +29,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onUserLeaveHint() {
         super.onUserLeaveHint();
+        stopBroadcastDevices();
         StreamarrPlayerPlugin plugin = player();
         if (plugin != null) plugin.enterPictureInPicture();
     }
@@ -32,6 +37,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPictureInPictureModeChanged(boolean active, android.content.res.Configuration config) {
         super.onPictureInPictureModeChanged(active, config);
+        if (active) stopBroadcastDevices();
         StreamarrPlayerPlugin plugin = player();
         if (plugin != null) plugin.systemPipChanged(active);
     }

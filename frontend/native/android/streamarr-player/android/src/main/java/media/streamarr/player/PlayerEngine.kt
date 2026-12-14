@@ -16,6 +16,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.util.Util
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.audio.TeeAudioProcessor
@@ -53,6 +54,12 @@ class PlayerEngine(
     private val dialogue = DialogueMeter()
     private var player: ExoPlayer? = null
     private var controller: Player? = null
+    private var streamRoute: StreamRoute? = null
+
+    fun setStreamRoute(source: String, target: String) {
+        streamRoute?.select(source, target)
+    }
+
     private var loaded = false
     private var streamOffset = 0.0
     private var mediaDuration = 0.0
@@ -157,8 +164,17 @@ class PlayerEngine(
         // headers above, while file:// and content:// go to the local readers. Without the
         // wrapper every URI is fetched over HTTP — which would make a downloaded film
         // unreachable for exactly the reason it was downloaded.
+        // Resolve every open (including Media3 retries) without replacing the source.
+        // withUri preserves byte ranges, headers and the decoder's buffered samples.
+        val route = StreamRoute(request.url)
+        streamRoute = route
+        val routedHttp = ResolvingDataSource.Factory(httpDataSourceFactory) { spec ->
+            val original = spec.uri.toString()
+            val resolved = route.resolve(original)
+            if (resolved == original) spec else spec.withUri(Uri.parse(resolved))
+        }
         val source = DefaultMediaSourceFactory(
-            DefaultDataSource.Factory(context, httpDataSourceFactory),
+            DefaultDataSource.Factory(context, routedHttp),
         ).createMediaSource(mediaItem)
         streamOffset = request.streamOffset
         mediaDuration = request.mediaDuration
@@ -346,6 +362,7 @@ class PlayerEngine(
         handler.removeCallbacks(ticker)
         val current = player
         player = null
+        streamRoute = null
         controller = null
         loaded = false
         if (current != null) {

@@ -22,6 +22,8 @@
  * `negotiation: 'ui'`.
  */
 
+import { watch } from 'vue'
+import { getConfiguredServerUrl, getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 
 /** Event names the plugin emits. Must match `StreamarrPlayerPlugin.kt`. */
@@ -85,6 +87,8 @@ export function createCapacitorAdapter(runtime = null) {
   const plugin = runtime ?? nativePlugin()
   if (!plugin) return null
 
+  let stopRouting
+
   /** Calls a plugin method and turns a bridge rejection into an `Error`. */
   async function call(method, args) {
     try {
@@ -127,10 +131,33 @@ export function createCapacitorAdapter(runtime = null) {
      * would need a second translation to keep in sync.
      */
     async open(stream) {
-      return call('load', stream)
+      stopRouting?.()
+      stopRouting = undefined
+      const library = getConfiguredServerUrl()
+      const base = () => getServerUrl().replace(/\/+$/, '')
+      const source = base()
+      const pending = call('load', stream)
+      if (source.startsWith('https://') && stream.url?.startsWith(source + '/api/stream/')) {
+        // Keep Media3's buffer and decoder alive. The same route selection serves
+        // game PiP and regular playback, including changes while load is pending.
+        const unwatch = watch(base, (target) => {
+          if (getConfiguredServerUrl() !== library) return
+          call('setStreamRoute', { source, target }).catch(() =>
+            logger.warn('Android-Videoroute konnte nicht gewechselt werden'),
+          )
+        })
+        stopRouting = unwatch
+        return pending.catch((error) => {
+          unwatch()
+          throw error
+        })
+      }
+      return pending
     },
 
     async stop() {
+      stopRouting?.()
+      stopRouting = undefined
       return call('stop')
     },
 
