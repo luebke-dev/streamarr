@@ -255,6 +255,40 @@ pub struct LiveStats {
     #[serde(default)]
     pub gcc_kbps: Option<u32>,
     #[serde(default)]
+    pub rendered: u64,
+    #[serde(default)]
+    pub render_fps: f64,
+    #[serde(default)]
+    pub render_skipped: u64,
+    #[serde(default)]
+    pub render_ms: Option<f64>,
+    #[serde(default)]
+    pub gap_ms: Option<u64>,
+    #[serde(default)]
+    pub frame_p95: Option<f64>,
+    #[serde(default)]
+    pub input_ms: Option<f64>,
+    #[serde(default)]
+    pub battery: Option<u8>,
+    #[serde(default)]
+    pub controller_battery: Option<u8>,
+    #[serde(default)]
+    pub charging: bool,
+    #[serde(default)]
+    pub battery_remaining: Option<u64>,
+    #[serde(default)]
+    pub battery_minutes: Option<u32>,
+    #[serde(default)]
+    pub power_save: bool,
+    #[serde(default)]
+    pub input_probe: u8,
+    #[serde(default)]
+    pub input_result: Option<u32>,
+    #[serde(default)]
+    pub switching: bool,
+    #[serde(default)]
+    pub game_gain: Option<f64>,
+    #[serde(default)]
     pub fast_motion: bool,
     #[serde(default)]
     pub dma_buf: bool,
@@ -379,6 +413,23 @@ impl StatsTracker {
             embedded: false,
             native_pointer: false,
             gcc_kbps: None,
+            rendered: 0,
+            render_fps: 0.,
+            render_skipped: 0,
+            render_ms: None,
+            gap_ms: None,
+            frame_p95: None,
+            input_ms: None,
+            battery: None,
+            controller_battery: None,
+            charging: false,
+            battery_remaining: None,
+            battery_minutes: None,
+            power_save: false,
+            input_probe: 0,
+            input_result: None,
+            switching: false,
+            game_gain: None,
             fast_motion: false,
             dma_buf: false,
             video_codec: None,
