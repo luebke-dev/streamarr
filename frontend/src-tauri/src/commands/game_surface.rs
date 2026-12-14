@@ -33,6 +33,7 @@ pub(super) struct GameSurface {
     sizes: [(i32, i32); 4],
     packed: bool,
     pub pip: bool,
+    pub dma: Option<super::game_dma::Import>,
     pub pointer: Option<super::game_pointer::GamePointer>,
     canvas: VideoSurface,
 }
@@ -128,7 +129,13 @@ impl GameSurface {
                     gl.tex_parameter_i32(glow::TEXTURE_2D, param, glow::CLAMP_TO_EDGE as i32);
                 }
             }
+            let dma = if !packed && std::env::var_os("STREAMARR_DISABLE_DMABUF").is_none() {
+                super::game_dma::Import::new(&canvas, &gl)
+            } else {
+                None
+            };
             Ok(Self {
+                dma,
                 gl,
                 program,
                 textures,
@@ -141,6 +148,11 @@ impl GameSurface {
         }
     }
 
+    pub fn import_frame(&mut self, sample: &gstreamer::Sample) -> Option<(u32, u32)> {
+        let size = self.dma.as_mut()?.load(&self.gl, sample)?;
+        self.sizes[0] = (size.0 as i32, size.1 as i32);
+        Some(size)
+    }
     pub fn upload(
         &mut self,
         slot: usize,
@@ -149,6 +161,11 @@ impl GameSurface {
         pitch: i32,
         bytes: &[u8],
     ) -> Result<(), String> {
+        if slot == 0 {
+            if self.dma.as_mut().is_some_and(|d| d.clear()) {
+                self.sizes[0] = (0, 0);
+            }
+        }
         let rgb = slot == 3 || self.packed;
         let row = w as usize * if rgb { 4 } else { 1 };
         if pitch < 0
@@ -240,7 +257,9 @@ impl GameSurface {
             gl.clear(glow::COLOR_BUFFER_BIT);
             gl.viewport((w - x) / 2, (h - y) / 2, x, y);
             gl.uniform_1_i32(mode.as_ref(), self.packed as i32);
-            gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            if !self.dma.as_ref().is_some_and(|d| d.draw(gl, self.program)) {
+                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+            }
             if self.pip {
                 let r = super::game_window::picture_rect((w as u32, h as u32), layout);
                 gl.viewport(r.x(), h - r.bottom(), r.width() as i32, r.height() as i32);
@@ -310,6 +329,61 @@ fn native_underlay_pixel_test() {
     assert_eq!(sample(&surface.gl, 20, 340), game);
     surface.draw(layout, [800, 450]).unwrap();
     assert_eq!(unsafe { surface.gl.get_error() }, glow::NO_ERROR);
+    if std::env::var_os("STREAMARR_TEST_DMABUF").is_some() {
+        use gstreamer as gst;
+        gst::init().unwrap();
+        assert!(surface.dma.is_some(), "no external texture support");
+        let pipeline=gst::parse::launch("videotestsrc num-buffers=4 pattern=red ! video/x-raw,format=NV12,width=5120,height=1440 ! vah265enc ! h265parse ! vah265dec ! videoconvert ! appsink name=screen sync=false").unwrap().downcast::<gst::Pipeline>().unwrap();
+        let sink = pipeline
+            .by_name("screen")
+            .unwrap()
+            .downcast::<gstreamer_app::AppSink>()
+            .unwrap();
+        super::game_dma::negotiate(&sink);
+        pipeline.set_state(gst::State::Playing).unwrap();
+        let image = sink.try_pull_sample(gst::ClockTime::from_seconds(4));
+        let image = image.expect("VA sample");
+        eprintln!("DMA sample {:?}", image.caps());
+        assert_eq!(surface.import_frame(&image), Some((5120, 1440)));
+        surface.paint(layout);
+        let red = sample(&surface.gl, 320, 180);
+        assert!(red[0] > 210 && red[1] < 50 && red[2] < 50, "{red:?}");
+        pipeline.set_state(gst::State::Null).unwrap();
+        // Drivers can pin DMA memory for a decoder's lifetime. A fresh
+        // receiver negotiates system memory rather than mutating a live pool.
+        let cpu=gst::parse::launch("videotestsrc num-buffers=4 pattern=red ! video/x-raw,format=NV12,width=5120,height=1440 ! vah265enc ! h265parse ! vah265dec ! videoconvert ! video/x-raw,format=I420 ! appsink name=screen sync=false").unwrap().downcast::<gst::Pipeline>().unwrap();
+        let fallback = cpu
+            .by_name("screen")
+            .unwrap()
+            .downcast::<gstreamer_app::AppSink>()
+            .unwrap();
+        cpu.set_state(gst::State::Playing).unwrap();
+        let frame = fallback.try_pull_sample(gst::ClockTime::from_seconds(4));
+        cpu.set_state(gst::State::Null).unwrap();
+        let frame = frame.unwrap();
+        use gstreamer_video::prelude::*;
+        let info = gstreamer_video::VideoInfo::from_caps(frame.caps().unwrap()).unwrap();
+        let cpu_frame = gstreamer_video::VideoFrameRef::from_buffer_ref_readable(
+            frame.buffer().unwrap(),
+            &info,
+        )
+        .unwrap();
+        for i in 0..3 {
+            let scale = if i == 0 { 1 } else { 2 };
+            surface
+                .upload(
+                    i,
+                    5120 / scale,
+                    1440 / scale,
+                    cpu_frame.plane_stride()[i],
+                    cpu_frame.plane_data(i as u32).unwrap(),
+                )
+                .unwrap();
+        }
+        surface.paint(layout);
+        let red = sample(&surface.gl, 320, 180);
+        assert!(red[0] > 210 && red[1] < 50 && red[2] < 50, "{red:?}");
+    }
     drop(surface);
     parent.destroy();
 }

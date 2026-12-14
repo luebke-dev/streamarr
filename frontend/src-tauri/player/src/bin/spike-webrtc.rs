@@ -463,7 +463,7 @@ fn handle_server_message(
         }
         ServerMessage::Detached => println!("<- detached"),
         ServerMessage::PipelineError => println!("<- pipeline error"),
-        ServerMessage::Timing { .. } => {}
+        ServerMessage::Bandwidth(_) | ServerMessage::Timing { .. } => {}
         ServerMessage::Rumble {
             player,
             low,

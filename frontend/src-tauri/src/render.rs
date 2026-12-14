@@ -437,6 +437,15 @@ impl VideoSurface {
     }
 
     #[cfg(feature = "gamestream")]
+    #[cfg(feature = "gamestream")]
+    pub(crate) fn game_egl(
+        &self,
+    ) -> (
+        khronos_egl::Display,
+        &khronos_egl::DynamicInstance<khronos_egl::EGL1_5>,
+    ) {
+        (self.egl.display, &self.egl.loader.egl)
+    }
     pub(crate) fn graphics(&self) -> glow::Context {
         // SAFETY: this worker owns the current GLES context for the entire draw loop.
         unsafe {

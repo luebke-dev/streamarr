@@ -253,6 +253,14 @@ pub struct LiveStats {
     #[serde(default)]
     pub native_pointer: bool,
     #[serde(default)]
+    pub gcc_kbps: Option<u32>,
+    #[serde(default)]
+    pub fast_motion: bool,
+    #[serde(default)]
+    pub dma_buf: bool,
+    #[serde(default)]
+    pub video_codec: Option<crate::game_pipeline::VideoCodec>,
+    #[serde(default)]
     pub controller_connected: bool,
     /// Number of receiver connections that have delivered a decoded frame.
     #[serde(default)]
@@ -370,6 +378,10 @@ impl StatsTracker {
         LiveStats {
             embedded: false,
             native_pointer: false,
+            gcc_kbps: None,
+            fast_motion: false,
+            dma_buf: false,
+            video_codec: None,
             controller_connected: false,
             mbps: self.mbps,
             fps: self.fps,
