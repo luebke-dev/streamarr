@@ -301,6 +301,8 @@ pub fn run() {
             commands::game::game_input,
             commands::game::game_overlay,
             commands::game::game_hud,
+            commands::game::game_input_probe,
+            commands::game::game_handoff,
             commands::game::game_resume_input,
             commands::game::game_volume,
             commands::game::game_quality,

@@ -30,6 +30,7 @@ delegate_noop!(State: ignore ZwpRelativePointerManagerV1);
 
 #[derive(Default)]
 struct Motion {
+    event_ms: Option<u32>,
     available: bool,
     has_keyboard: bool,
     movement: Movement,
@@ -116,6 +117,11 @@ impl Dispatch<WlKeyboard, (WlSurface, Shared)> for State {
         _: &QueueHandle<Self>,
     ) {
         let mut m = data.1.lock().unwrap();
+        if let wl_keyboard::Event::Key { time, .. } = &event {
+            if m.movement.active && m.movement.focused {
+                m.event_ms = Some(*time);
+            }
+        }
         let movement = &mut m.movement;
         match event {
             wl_keyboard::Event::Enter { surface, .. } => movement.focused = surface == data.0,
@@ -174,6 +180,8 @@ impl Dispatch<ZwpRelativePointerV1, Shared> for State {
         _: &QueueHandle<Self>,
     ) {
         if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            utime_hi,
+            utime_lo,
             dx_unaccel,
             dy_unaccel,
             ..
@@ -181,6 +189,8 @@ impl Dispatch<ZwpRelativePointerV1, Shared> for State {
         {
             let mut motion = data.lock().unwrap();
             if motion.locked {
+                motion.event_ms =
+                    Some(((((utime_hi as u64) << 32) | utime_lo as u64) / 1000) as u32);
                 motion.dx += dx_unaccel;
                 motion.dy += dy_unaccel;
             }
@@ -267,6 +277,32 @@ impl GamePointer {
             send(code, pressed);
         }
         enabled && movement.focused
+    }
+    pub fn reset_transport(&mut self) {
+        let mut m = self.motion.lock().unwrap();
+        m.dx = 0.;
+        m.dy = 0.;
+        m.event_ms = None;
+        let keys = &mut m.movement;
+        keys.pending.clear();
+        if keys.focused && keys.active {
+            keys.pending
+                .extend(keys.held.iter().map(|&code| (code, true)));
+        }
+    }
+    // Linux Wayland seat timestamps use CLOCK_MONOTONIC, wrapping at 32 bits.
+    pub fn input_delay(&self) -> Option<f64> {
+        let event = self.motion.lock().unwrap().event_ms.take()?;
+        let mut now = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        if unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) } != 0 {
+            return None;
+        }
+        let elapsed =
+            ((now.tv_sec as u64 * 1000 + now.tv_nsec as u64 / 1000000) as u32).wrapping_sub(event);
+        (elapsed < 2000).then_some(elapsed as f64)
     }
     pub fn update(&mut self, active: bool, relative: bool) -> Option<(f64, f64)> {
         let mut m = self.motion.lock().unwrap();

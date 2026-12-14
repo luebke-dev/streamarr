@@ -673,6 +673,7 @@ impl Backend {
             #[cfg(feature = "libmpv")]
             Self::InProcess { player, _surface } => {
                 if matches!(_surface, Surface::Game(..)) {
+                    let _ = player.send(&serde_json::json!({"command":["af","remove","@speech"]}));
                     let _ =
                         player.send(&serde_json::json!({"command":["set_property","mute",false]}));
                     let _ =
@@ -754,6 +755,64 @@ impl Backend {
         }
     }
 }
+#[cfg(any(feature = "libmpv", test))]
+#[derive(Default)]
+struct DialogueMeter {
+    hits: u8,
+    hold: u8,
+}
+#[cfg(any(feature = "libmpv", test))]
+impl DialogueMeter {
+    // FFmpeg filter metadata follows the locale of its worker thread, even
+    // when mpv itself uses a C numeric locale.
+    fn level(v: &str) -> Option<f64> {
+        v.replace(',', ".")
+            .parse::<f64>()
+            .ok()
+            .filter(|n| n.is_finite())
+    }
+    fn tick(&mut self, audible: bool, subtitle: bool, db: f64, hz: f64) -> bool {
+        if !audible {
+            *self = Self::default();
+            return false;
+        }
+        // 50 ms samples. Reject isolated transients and hold over short pauses.
+        self.hits = if db > -43. && (150.0..=3600.).contains(&hz) {
+            self.hits.saturating_add(1)
+        } else {
+            0
+        };
+        self.hold = if subtitle || self.hits >= 3 {
+            14
+        } else {
+            self.hold.saturating_sub(1)
+        };
+        self.hold > 0
+    }
+}
+#[test]
+fn dialogue_accepts_localized_filter_metadata() {
+    for s in ["-40,907605", "-40.907605"] {
+        assert_eq!(DialogueMeter::level(s), Some(-40.907605));
+    }
+    assert_eq!(DialogueMeter::level("0,009115"), Some(0.009115));
+    assert_eq!(DialogueMeter::level("-inf"), None);
+}
+#[test]
+fn dialogue_rejects_transients_and_restores_on_pause() {
+    let mut m = DialogueMeter::default();
+    for i in 1..=3 {
+        assert_eq!(m.tick(true, false, -20., 500.), i == 3);
+    }
+    for i in 1..=14 {
+        assert_eq!(m.tick(true, false, -60., 500.), i < 14);
+    }
+    assert!(m.tick(true, true, -60., 0.));
+    assert!(!m.tick(false, true, -20., 500.));
+    for _ in 0..5 {
+        assert!(!m.tick(true, false, -15., 60.));
+    }
+}
 
 /// The player thread: registers observers, drains events, answers commands.
 fn monitor(
@@ -771,6 +830,10 @@ fn monitor(
         let _ = mpv.send(&serde_json::json!({ "command": ["set_property", name, value] }));
     }
 
+    #[cfg(feature = "libmpv")]
+    let mut meter = None::<DialogueMeter>;
+    #[cfg(feature = "libmpv")]
+    let mut sampled = std::time::Instant::now();
     let mut last_published = PlayerState::default();
     let mut emitted_started = false;
 
@@ -799,6 +862,37 @@ fn monitor(
                         "command": ["seek", delta, "relative"]
                     }));
                 }
+                PlayerCommand::SetProperty(name, value) if name == "duckGame" =>
+                {
+                    #[cfg(feature = "libmpv")]
+                    if let Backend::InProcess {
+                        player,
+                        _surface: Surface::Game(..),
+                    } = &mpv
+                    {
+                        let enabled = value.as_bool() == Some(true);
+                        if enabled != meter.is_some() {
+                            if enabled {
+                                let filter="@speech:lavfi=[astats=metadata=1:reset=1:measure_perchannel=RMS_level+Zero_crossings_rate:measure_overall=RMS_level]";
+                                if player
+                                    .send(&serde_json::json!({"command":["af","add",filter]}))
+                                    .is_err()
+                                {
+                                    log::warn!("PiP: Audioanalyse nicht verfügbar");
+                                }
+                                meter = Some(DialogueMeter::default());
+                            } else {
+                                let _ = player.send(
+                                    &serde_json::json!({"command":["af","remove","@speech"]}),
+                                );
+                                meter = None;
+                                let mut guard = state.lock().unwrap();
+                                guard.dialogue = false;
+                                let _ = app.emit("player:state", &*guard);
+                            }
+                        }
+                    }
+                }
                 PlayerCommand::SetProperty(name, value) => {
                     let _ =
                         mpv.send(&serde_json::json!({ "command": ["set_property", name, value] }));
@@ -818,6 +912,35 @@ fn monitor(
             }
         }
 
+        #[cfg(feature = "libmpv")]
+        if let (Some(detector), Backend::InProcess { player, .. }) = (&mut meter, &mpv) {
+            if sampled.elapsed().as_millis() >= 50 {
+                sampled = std::time::Instant::now();
+                let number =
+                    |key: &str| player.property(key).and_then(|v| DialogueMeter::level(&v));
+                let audible = player.property("pause").as_deref() == Some("no")
+                    && player.property("mute").as_deref() == Some("no")
+                    && number("volume").unwrap_or_default() > 0.
+                    && player.property("paused-for-cache").as_deref() != Some("yes");
+                let sub = player
+                    .property("sub-text")
+                    .is_some_and(|s| !s.trim().is_empty())
+                    && player.property("sub-visibility").as_deref() == Some("yes");
+                let rms = number("af-metadata/speech/by-key/lavfi.astats.Overall.RMS_level")
+                    .unwrap_or(f64::NEG_INFINITY);
+                let hz = number("af-metadata/speech/by-key/lavfi.astats.1.Zero_crossings_rate")
+                    .unwrap_or_default()
+                    * number("audio-params/samplerate").unwrap_or(48000.)
+                    / 2.;
+                let current = detector.tick(audible, sub, rms, hz);
+                let mut guard = state.lock().unwrap();
+                if guard.dialogue != current {
+                    guard.dialogue = current;
+                    last_published = guard.clone();
+                    let _ = app.emit("player:state", &*guard);
+                }
+            }
+        }
         // The native render API needs an explicit pump, on this same GL-owning
         // thread. Without it video stalls even though loadfile was accepted.
         if let Err(error) = mpv.render_pending() {
@@ -1110,7 +1233,15 @@ pub fn player_set_property(
     // interface, and a page should not be able to set arbitrary properties — the
     // webview is not trusted to that degree, and `options/…` properties would let it
     // change how mpv runs.
-    const ALLOWED: [&str; 6] = ["aid", "sid", "volume", "mute", "speed", "sub-visibility"];
+    const ALLOWED: [&str; 7] = [
+        "duckGame",
+        "aid",
+        "sid",
+        "volume",
+        "mute",
+        "speed",
+        "sub-visibility",
+    ];
     if !ALLOWED.contains(&name.as_str()) {
         return Err(format!(
             "Die Eigenschaft `{name}` darf nicht gesetzt werden."
@@ -1195,7 +1326,15 @@ pub fn play_path(
 /// and the webview is not trusted far enough to set arbitrary properties —
 /// `options/...` would let a page change how mpv runs, and `input-...` could rebind keys.
 pub fn property_is_allowed(name: &str) -> bool {
-    const ALLOWED: [&str; 6] = ["aid", "sid", "volume", "mute", "speed", "sub-visibility"];
+    const ALLOWED: [&str; 7] = [
+        "duckGame",
+        "aid",
+        "sid",
+        "volume",
+        "mute",
+        "speed",
+        "sub-visibility",
+    ];
     ALLOWED.contains(&name)
 }
 

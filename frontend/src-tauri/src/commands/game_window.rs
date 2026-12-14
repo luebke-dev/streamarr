@@ -732,6 +732,11 @@ impl Window {
             .retain(|line| u128::from(line.expires_at) > now);
         count != self.hud.chat.len()
     }
+    pub fn reset_transport(&mut self) {
+        for pad in &mut self.pads {
+            pad.reset_transport();
+        }
+    }
     pub fn set_hud(&mut self, hud: GameHud) {
         if hud.prompt && !self.hud.prompt {
             if let Some(app) = self.app.clone() {
@@ -915,6 +920,13 @@ struct SessionPad {
 }
 
 impl SessionPad {
+    fn reset_transport(&mut self) {
+        self.buttons = [false; 16];
+        self.axes = [0; 4];
+        self.triggers = [None; 2];
+        self.mouse_buttons = [false; 3];
+        self.start_at = None;
+    }
     fn new(sdl: &sdl2::Sdl) -> Self {
         Self {
             api: sdl
@@ -1164,6 +1176,20 @@ mod tests {
         assert!((126..=128).contains(&pressure["value"].as_i64().unwrap()));
         assert!(poll(&mut session).is_empty());
 
+        for _ in 0..10 {
+            let mut lost = Vec::new();
+            session.poll(false, &GameOptions::default(), &mut HashSet::new(), |m| {
+                lost.push(m);
+                true
+            });
+            assert_eq!(lost.len(), 4);
+            assert_eq!(poll(&mut session).len(), 4);
+            session.reset_transport();
+            let resent = poll(&mut session);
+            assert!(resent.contains(&json!({"type":"gamepadaxis","stick":1,"axis":0,"value":1.0})));
+            assert!(resent.contains(pressure));
+            assert!(poll(&mut session).is_empty());
+        }
         // SAFETY: detach the device created above. No further pointer accesses.
         assert_eq!(unsafe { sys::SDL_JoystickDetachVirtual(index) }, 0);
         let released = poll(&mut session);

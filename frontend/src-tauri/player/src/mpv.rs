@@ -547,6 +547,8 @@ fn string_field(value: &serde_json::Value, key: &str) -> Option<String> {
 /// A snapshot of the player, as the UI needs it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PlayerState {
+    #[serde(default)]
+    pub dialogue: bool,
     pub position: f64,
     pub duration: f64,
     pub paused: bool,
@@ -562,6 +564,7 @@ pub struct PlayerState {
 impl Default for PlayerState {
     fn default() -> Self {
         Self {
+            dialogue: false,
             position: 0.0,
             duration: 0.0,
             paused: false,

@@ -33,6 +33,7 @@ pub(super) struct GameSurface {
     sizes: [(i32, i32); 4],
     packed: bool,
     pub pip: bool,
+    pub probe: std::cell::RefCell<super::game_monitor::Probe>,
     pub dma: Option<super::game_dma::Import>,
     pub pointer: Option<super::game_pointer::GamePointer>,
     canvas: VideoSurface,
@@ -135,6 +136,7 @@ impl GameSurface {
                 None
             };
             Ok(Self {
+                probe: Default::default(),
                 dma,
                 gl,
                 program,
@@ -254,12 +256,33 @@ impl GameSurface {
             let gl = &self.gl;
             let mode = gl.get_uniform_location(self.program, "mode");
             gl.clear_color(0., 0., 0., 1.);
+            gl.uniform_1_i32(mode.as_ref(), self.packed as i32);
+            let draw_game = || {
+                if !self.dma.as_ref().is_some_and(|d| d.draw(gl, self.program)) {
+                    gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
+                }
+            };
+            // Downsample the entire game so a stationary crosshair cannot hide motion.
+            // Overwrite the test viewport before presentation. Never sample PiP or HUD.
+            let mut probe = self.probe.borrow_mut();
+            if w >= 16 && h >= 9 && probe.active(std::time::Instant::now()) {
+                gl.viewport(0, 0, 16, 9);
+                draw_game();
+                let mut patch = [0; 16 * 9 * 4];
+                gl.read_pixels(
+                    0,
+                    0,
+                    16,
+                    9,
+                    glow::RGBA,
+                    glow::UNSIGNED_BYTE,
+                    glow::PixelPackData::Slice(Some(&mut patch)),
+                );
+                probe.frame(std::time::Instant::now(), patch);
+            }
             gl.clear(glow::COLOR_BUFFER_BIT);
             gl.viewport((w - x) / 2, (h - y) / 2, x, y);
-            gl.uniform_1_i32(mode.as_ref(), self.packed as i32);
-            if !self.dma.as_ref().is_some_and(|d| d.draw(gl, self.program)) {
-                gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
-            }
+            draw_game();
             if self.pip {
                 let r = super::game_window::picture_rect((w as u32, h as u32), layout);
                 gl.viewport(r.x(), h - r.bottom(), r.width() as i32, r.height() as i32);
@@ -319,6 +342,25 @@ fn native_underlay_pixel_test() {
         y: 0.,
         size: 100.,
     };
+    surface.probe.borrow_mut().arm(std::time::Instant::now());
+    for i in 0..6 {
+        surface.pip = i % 2 == 1;
+        surface.paint(layout);
+    }
+    assert_eq!(
+        surface.probe.borrow().status(std::time::Instant::now()).0,
+        2
+    );
+    surface.probe.borrow_mut().input(std::time::Instant::now());
+    surface.upload(0, w, h, 640, &vec![16; 640 * 360]).unwrap();
+    surface.paint(layout);
+    assert!(surface
+        .probe
+        .borrow()
+        .status(std::time::Instant::now())
+        .1
+        .is_some());
+    surface.upload(0, w, h, 640, &vec![235; 640 * 360]).unwrap();
     surface.paint(layout);
     let game = sample(&surface.gl, 320, 180);
     let pip = sample(&surface.gl, 20, 340);

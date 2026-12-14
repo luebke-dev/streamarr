@@ -156,9 +156,19 @@ pub fn game_keep_active(state: State<'_, AppState>) -> Result<(), String> {
     state.games().send(GameCommand::KeepActive)
 }
 
+#[tauri::command]
+pub fn game_input_probe(state: State<'_, AppState>) -> Result<(), String> {
+    state.games().send(GameCommand::Probe)
+}
+#[tauri::command]
+pub fn game_handoff(state: State<'_, AppState>) -> Result<(), String> {
+    state.games().send(GameCommand::Handoff)
+}
 /// A command for the game thread.
 #[derive(Debug)]
 pub enum GameCommand {
+    Probe,
+    Handoff,
     KeepActive,
     ResumeInput,
     Hud(GameHud),
@@ -833,6 +843,7 @@ pub mod live {
         )
     }
 
+    #[derive(Clone)]
     pub(super) struct ReconnectAccess {
         pub app: tauri::AppHandle,
         pub server: String,
@@ -934,6 +945,22 @@ pub mod live {
 
     // Every return path, including a failed decoder or a new offer, must
     // release the client's own relay allocations before stopping ICE.
+    struct Handoff {
+        next: ReceiverPeer,
+        sinks: std::sync::mpsc::Receiver<gstreamer_app::AppSink>,
+        channels: std::sync::mpsc::Receiver<gst_webrtc::WebRTCDataChannel>,
+        volumes: std::sync::mpsc::Receiver<gst::Element>,
+        video: Option<gstreamer_app::AppSink>,
+        tx: tokio::sync::mpsc::UnboundedSender<String>,
+        events: std::sync::mpsc::Receiver<ServerMessage>,
+        status: Arc<Mutex<SessionState>>,
+        reset: Arc<tokio::sync::Notify>,
+        worker: tokio::task::JoinHandle<()>,
+        count: Arc<std::sync::atomic::AtomicU64>,
+        net: Arc<Mutex<Network>>,
+        warming: Arc<std::sync::atomic::AtomicBool>,
+        since: std::time::Instant,
+    }
     struct ReceiverPeer {
         metrics: Arc<Mutex<ReceiverMetrics>>,
         pipeline: gst::Pipeline,
@@ -1026,6 +1053,25 @@ pub mod live {
             });
             self.webrtc
                 .emit_by_name::<()>("get-stats", &[&None::<gst::Pad>, &promise]);
+        }
+    }
+
+    // STUN and TURN are already configured. libnice's optional UPnP worker can
+    // block forever in gupnp_simple_igd_thread_dispose when peers overlap.
+    fn disable_port_mapping(webrtc: &gst::Element) -> Option<glib::Object> {
+        let ice = webrtc.property::<Option<glib::Object>>("ice-agent")?;
+        ice.find_property("agent")?;
+        let agent = ice.property::<Option<glib::Object>>("agent")?;
+        agent.find_property("upnp")?;
+        agent.set_property("upnp", false);
+        Some(agent)
+    }
+    #[test]
+    fn ice_does_not_create_router_mappings() {
+        gst::init().unwrap();
+        let webrtc = make_webrtcbin_with_ice("no-upnp", &IceConfig::default()).unwrap();
+        if let Some(agent) = disable_port_mapping(&webrtc) {
+            assert!(!agent.property::<bool>("upnp"));
         }
     }
 
@@ -1128,15 +1174,15 @@ pub mod live {
         let mut picture_texture = None;
         let mut hud_cache = Vec::new();
         let mut dimensions = (0, 0);
-        let network = Arc::new(Mutex::new(Network::default()));
+        let mut network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
         let mut rates = LiveStats::default();
         #[cfg(all(feature = "libmpv", target_os = "linux"))]
         let mut fallback_pending = false;
         #[cfg(all(feature = "libmpv", target_os = "linux"))]
         let allow_dma = std::cell::Cell::new(embedded.as_ref().is_some_and(|s| s.dma.is_some()));
-        let restart = Arc::new(tokio::sync::Notify::new());
-        let restart_signal = restart.clone();
+        let mut restart = Arc::new(tokio::sync::Notify::new());
+
         let codec_shared = Arc::new(Mutex::new(None));
         let mut pacing = options
             .frame_pacing
@@ -1153,16 +1199,16 @@ pub mod live {
         let mut last_lost = 0;
         let mut last_focus = None;
         let mut game_gain = 1.0_f64;
-        let mut audio_volume = None;
+        let mut audio_volume = None::<gst::Element>;
         // The outbound queue: GStreamer callbacks are not async, so they hand
         // serialised JSON to the websocket task.
         // `tokio::sync::mpsc`, not `std::sync::mpsc`: the receiver is held across
         // `await` points inside the spawned websocket task, and the `std` one is
         // not `Sync`. The compiler refused the alternative twice, in two shapes —
         // this is the type the job actually needs.
-        let (outbound_tx, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let (mut outbound_tx, outbound_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
         // And the inbound one.
-        let (inbound_tx, inbound_rx) = std::sync::mpsc::channel::<ServerMessage>();
+        let (inbound_tx, mut inbound_rx) = std::sync::mpsc::channel::<ServerMessage>();
 
         // ── The counters the stats command reads ──
         //
@@ -1170,7 +1216,7 @@ pub mod live {
         // core's `attach_decode_branch` counts decoded frames at the sink, and a
         // counter created inside the callback would be dropped immediately — a
         // stats panel that can only ever show zeros.
-        let frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let mut frames = Arc::new(std::sync::atomic::AtomicU64::new(0));
         // The stream's size, from the negotiated caps rather than assumed. `None`
         // until the first frame: a guessed size would claim a resolution the
         // server never agreed to.
@@ -1179,7 +1225,10 @@ pub mod live {
 
         // The host creates a new WebRTC peer on each connection. Keep SDL,
         // the PiP texture and session counters alive across peer replacements.
-        let make_receiver = || -> Result<_, Box<dyn std::error::Error>> {
+        let make_receiver = |outbound_tx: &tokio::sync::mpsc::UnboundedSender<String>,
+                             frames: &Arc<std::sync::atomic::AtomicU64>,
+                             network: &Arc<Mutex<Network>>|
+         -> Result<_, Box<dyn std::error::Error>> {
             let pipeline = gst::Pipeline::new();
             // With the server's ICE configuration, not without it. Until now the client
             // ignored `ice_servers` completely, so the only candidates it knew were its own;
@@ -1193,6 +1242,9 @@ pub mod live {
             );
             let metrics = Arc::new(Mutex::new(ReceiverMetrics::default()));
             let webrtc = make_webrtcbin_with_ice("recvonly", &ice)?;
+            if disable_port_mapping(&webrtc).is_some() {
+                log::debug!("ICE: UPnP deaktiviert");
+            }
             pipeline.add(&webrtc)?;
 
             let (sink_tx, sink_rx) = std::sync::mpsc::channel::<gstreamer_app::AppSink>();
@@ -1284,7 +1336,7 @@ pub mod live {
                 let link = || -> Result<(), Box<dyn std::error::Error>> {
                     if structure.get::<String>("media").ok().as_deref() == Some("audio") {
                         let branch = gst::parse::bin_from_description(
-                            "queue max-size-time=60000000 leaky=downstream ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! volume name=streamarr_audio ! autoaudiosink sync=false", true)?;
+                            "queue max-size-time=60000000 leaky=downstream ! rtpopusdepay ! opusdec ! audioconvert ! audioresample ! volume name=streamarr_audio volume=0 ! autoaudiosink sync=false", true)?;
                         if let Some(volume)=branch.by_name("streamarr_audio"){let _=volume_tx.send(volume);}
                         pipeline.add(&branch)?;
                         pad.link(&branch.static_pad("sink").ok_or("Tonanschluss fehlt")?)?;
@@ -1368,7 +1420,8 @@ pub mod live {
                 volume_rx,
             ))
         };
-        let (mut peer, mut sink_rx, mut channel_rx, mut volume_rx) = make_receiver()?;
+        let (mut peer, mut sink_rx, mut channel_rx, mut volume_rx) =
+            make_receiver(&outbound_tx, &frames, &network)?;
         let mut sink = None;
         let mut channel = None;
         let mut motion_channel = None;
@@ -1383,43 +1436,213 @@ pub mod live {
         // A clone for the reconnect loop: it asks "does anything still hold this
         // session" without going through the command channel, which the main loop
         // below drains.
-        let reconnect_state = state.clone();
+        let published_state = state;
+        let mut state = Arc::new(Mutex::new(SessionState::Connecting));
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
             .build()?;
         let mut endpoint = endpoint;
         let mut url = tauri::Url::parse(&endpoint.url)?;
-        url.query_pairs_mut().append_pair("motion", "true");
+        url.query_pairs_mut()
+            .append_pair("motion", "true")
+            .append_pair("instance", &uuid::Uuid::new_v4().to_string());
         if options.adaptive {
             url.query_pairs_mut().append_pair("gcc", "true");
         }
         endpoint.url = url.to_string();
-        runtime.spawn(async move {
-            if let Err(err) = signaling_loop(
-                endpoint,
-                outbound_rx,
-                inbound_tx,
-                server_override,
-                reconnect_state,
-                options.codec,
-                access,
-                restart_signal,
-            )
-            .await
-            {
-                log::warn!("Signalisierung beendet: {err}");
-            }
-        });
+        let connect = |outbound_rx, inbound_tx, reconnect_state, restart_signal, warming| {
+            let endpoint = endpoint.clone();
+            let codec = options.codec.clone();
+            let access = access.clone();
+            let server_override = server_override.clone();
+            runtime.spawn(async move {
+                if let Err(err) = signaling_loop(
+                    endpoint,
+                    outbound_rx,
+                    inbound_tx,
+                    server_override,
+                    reconnect_state,
+                    codec,
+                    access,
+                    restart_signal,
+                    warming,
+                )
+                .await
+                {
+                    log::warn!("Signalisierung beendet: {err}");
+                }
+            })
+        };
+        let mut task = connect(
+            outbound_rx,
+            inbound_tx,
+            state.clone(),
+            restart.clone(),
+            None,
+        );
+        let mut pending = None;
+        let mut active_route = default_route();
+        let mut retry_route = false;
+        let mut route_poll = started;
+        let mut decoded_offset = 0;
+        let mut display = DisplayMeter::default();
+        let mut input_at = started;
 
         // ── The main loop: commands in, one iteration at a time ──
         //
         // Iterated rather than `run()`, so the command channel is drained: a
         // blocking main loop could never see an input message.
         let mut offer_frames = None;
+        let mut last_quality = None::<String>;
         let mouse_seen = std::cell::Cell::new(false);
         let button_seen = std::cell::Cell::new(false);
         loop {
+            // A second socket/receiver may warm up without touching the displayed
+            // texture, PiP, controls or audio. A failed trial never replaces the peer.
+            let mut first_sample = None;
+            if access.is_some() && route_poll.elapsed().as_millis() >= 500 {
+                route_poll = std::time::Instant::now();
+                let route = default_route();
+                if active_route.is_none() {
+                    active_route = route.clone();
+                }
+                if route.is_some()
+                    && (retry_route || route != active_route)
+                    && pending.is_none()
+                    && matches!(*state.lock().unwrap(), SessionState::Streaming)
+                {
+                    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+                    let (input, events) = std::sync::mpsc::channel();
+                    let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let net = Arc::new(Mutex::new(Network::default()));
+                    active_route = route;
+                    retry_route = false;
+                    if let Ok((next, sinks, channels, volumes)) = make_receiver(&tx, &count, &net) {
+                        let status = Arc::new(Mutex::new(SessionState::Connecting));
+                        let reset = Arc::new(tokio::sync::Notify::new());
+                        let warming = Arc::new(std::sync::atomic::AtomicBool::new(true));
+                        let worker = connect(
+                            rx,
+                            input,
+                            status.clone(),
+                            reset.clone(),
+                            Some(warming.clone()),
+                        );
+                        pending = Some(Handoff {
+                            next,
+                            sinks,
+                            channels,
+                            volumes,
+                            video: None,
+                            tx,
+                            events,
+                            status,
+                            reset,
+                            worker,
+                            count,
+                            net,
+                            warming,
+                            since: route_poll,
+                        });
+                        log::info!("Spielstream: paralleler Netzwechsel gestartet");
+                    }
+                }
+            }
+            if let Some(mut trial) = pending.take() {
+                while let Ok(message) = trial.events.try_recv() {
+                    if let ServerMessage::Offer { sdp } = &message {
+                        answer_offer(&trial.next.webrtc, sdp, &trial.tx);
+                    }
+                    apply_message(
+                        &mut trial.status.lock().unwrap(),
+                        &message,
+                        &trial.next.webrtc,
+                    );
+                }
+                if let Ok(s) = trial.sinks.try_recv() {
+                    pace(&s, &pacing);
+                    trial.video = Some(s);
+                }
+                let failed = trial.worker.is_finished()
+                    || trial.since.elapsed().as_secs() >= 12
+                    || trial.status.lock().unwrap().is_terminal()
+                    || !matches!(*state.lock().unwrap(), SessionState::Streaming);
+                if failed {
+                    trial.worker.abort();
+                    // After admission the server may retire the first socket even
+                    // if the replacement stalls. Resume using a fresh ticket.
+                    if matches!(*trial.status.lock().unwrap(), SessionState::Negotiating)
+                        && matches!(*state.lock().unwrap(), SessionState::Streaming)
+                    {
+                        restart.notify_one();
+                    }
+                    log::warn!("Spielstream: Netzwechsel verworfen");
+                } else if let Some(frame) = trial
+                    .video
+                    .as_ref()
+                    .and_then(|v| v.try_pull_sample(gst::ClockTime::ZERO))
+                {
+                    let Handoff {
+                        next,
+                        sinks,
+                        channels,
+                        volumes,
+                        video,
+                        tx,
+                        events,
+                        status,
+                        reset,
+                        worker,
+                        count,
+                        net,
+                        warming,
+                        since,
+                    } = trial;
+                    first_sample = Some(frame);
+                    warming.store(false, std::sync::atomic::Ordering::Release);
+                    task.abort();
+                    task = worker;
+                    state = status;
+                    restart = reset;
+                    decoded_offset += frames.load(std::sync::atomic::Ordering::Relaxed);
+                    // Warm-up overlaps the old stream. Count only the first
+                    // displayed sample of the new receiver and start a fresh FPS window.
+                    frames = count;
+                    frames.store(1, std::sync::atomic::Ordering::Relaxed);
+                    network = net;
+                    last_frames = 0;
+                    {
+                        let n = network.lock().unwrap();
+                        last_bytes = n.bytes;
+                        last_lost = n.lost;
+                    }
+                    display.reset_window();
+                    sample_time = std::time::Instant::now();
+                    channel = None;
+                    motion_channel = None;
+                    motion.replace(Default::default());
+                    if let Some(volume) = audio_volume.take() {
+                        volume.set_property("mute", true);
+                    }
+                    // Never wait for ICE teardown or TURN deallocation on the frame thread.
+                    let retiring = std::mem::replace(&mut peer, next);
+                    runtime.spawn_blocking(move || drop(retiring));
+                    (
+                        sink_rx,
+                        channel_rx,
+                        volume_rx,
+                        sink,
+                        outbound_tx,
+                        inbound_rx,
+                    ) = (sinks, channels, volumes, video, tx, events);
+                    offer_time = since;
+                    offer_frames = Some(0);
+                    log::info!("Spielstream: Bild auf neuer Verbindung empfangen");
+                } else {
+                    pending = Some(trial);
+                }
+            }
             // Inbound frames first, so a state change is applied before input is
             // sent.
             while let Ok(message) = inbound_rx.try_recv() {
@@ -1457,7 +1680,10 @@ pub mod live {
                     rates.capture_ms = None;
                     rates.encode_ms = None;
                     if offered {
-                        drop(peer);
+                        if let Some(volume) = audio_volume.take() {
+                            volume.set_property("mute", true);
+                        }
+                        runtime.spawn_blocking(move || drop(peer));
                         channel = None;
                         rates.dma_buf = false;
                         #[cfg(all(feature = "libmpv", target_os = "linux"))]
@@ -1474,7 +1700,8 @@ pub mod live {
                         rates.rtt_ms = None;
                         rates.jitter_ms = None;
                         rates.decode_ms = 0.;
-                        (peer, sink_rx, channel_rx, volume_rx) = make_receiver()?;
+                        (peer, sink_rx, channel_rx, volume_rx) =
+                            make_receiver(&outbound_tx, &frames, &network)?;
                     }
                     offered = true;
                     offer_time = std::time::Instant::now();
@@ -1498,6 +1725,12 @@ pub mod live {
                     log::info!("Spielstream: Motion-Kanal verbunden");
                     motion_channel = Some(next)
                 } else {
+                    // A fresh data channel has no knowledge of the previous pad state.
+                    screen.reset_transport();
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    if let Some(pointer) = embedded.as_mut().and_then(|s| s.pointer.as_mut()) {
+                        pointer.reset_transport();
+                    }
                     channel = Some(next);
                 }
             }
@@ -1519,10 +1752,19 @@ pub mod live {
             motion
                 .borrow_mut()
                 .flush(std::time::Instant::now(), reliable);
-            let route = |data| {
-                motion
-                    .borrow_mut()
-                    .route(data, std::time::Instant::now(), fast_send, reliable)
+            let probe_input = std::cell::Cell::new(None::<std::time::Instant>);
+            let route = |data: serde_json::Value| {
+                let trigger = data["type"] == "gamepadaxis"
+                    && data["stick"] == 1
+                    && data["value"].as_f64().is_some_and(|v| v.abs() > 0.25);
+                let accepted =
+                    motion
+                        .borrow_mut()
+                        .route(data, std::time::Instant::now(), fast_send, reliable);
+                if accepted && trigger {
+                    probe_input.set(Some(std::time::Instant::now()));
+                }
+                accepted
             };
             let send = |message: InputMessage| {
                 if matches!(message,InputMessage::GamepadAxis{value,..} if value.is_finite()) {
@@ -1534,17 +1776,24 @@ pub mod live {
                 if let (Some(ch), Some(json)) = (&channel, InputChannel::encode(&message)) {
                     match ch.send_string_full(Some(&json)) {
                         Err(e) => log::debug!("Eingabe: {e}"),
-                        Ok(_) => match message {
-                            InputMessage::MouseMove { .. } | InputMessage::MouseAbs { .. }
-                                if !mouse_seen.replace(true) =>
+                        Ok(_) => {
+                            if matches!(&message,InputMessage::MouseMove{dx,dy} if dx.abs()+dy.abs()>=2.)
+                                || matches!(&message,InputMessage::Key{code,pressed:true} if matches!(code.as_str(),"KeyW"|"KeyA"|"KeyS"|"KeyD"))
                             {
-                                log::info!("Spielstream: erste Mausbewegung gesendet")
+                                probe_input.set(Some(std::time::Instant::now()));
                             }
-                            InputMessage::MouseButton { .. } if !button_seen.replace(true) => {
-                                log::info!("Spielstream: erste Maustaste gesendet")
+                            match message {
+                                InputMessage::MouseMove { .. } | InputMessage::MouseAbs { .. }
+                                    if !mouse_seen.replace(true) =>
+                                {
+                                    log::info!("Spielstream: erste Mausbewegung gesendet")
+                                }
+                                InputMessage::MouseButton { .. } if !button_seen.replace(true) => {
+                                    log::info!("Spielstream: erste Maustaste gesendet")
+                                }
+                                _ => {}
                             }
-                            _ => {}
-                        },
+                        }
                     }
                 }
             };
@@ -1568,6 +1817,10 @@ pub mod live {
                         dy: dy * speed,
                     });
                 }
+                if let Some(ms) = pointer.input_delay().filter(|_| grab && channel.is_some()) {
+                    rates.input_ms = Some(ms);
+                    input_at = std::time::Instant::now();
+                }
                 pointer.movement(grab && channel.is_some(), |code, pressed| {
                     send(InputMessage::Key {
                         code: code.into(),
@@ -1578,10 +1831,18 @@ pub mod live {
                 false
             };
             if !screen.poll(send, send_pad)? {
-                *state.lock().unwrap() = SessionState::Stopped;
-
+                *published_state.lock().unwrap() = SessionState::Stopped;
                 return Ok(());
             }
+            #[cfg(all(feature = "libmpv", target_os = "linux"))]
+            if let Some(surface) = &embedded {
+                let mut probe = surface.probe.borrow_mut();
+                if let Some(t) = probe_input.get() {
+                    probe.input(t);
+                }
+                (rates.input_probe, rates.input_result) = probe.status(std::time::Instant::now());
+            }
+            rates.switching = pending.is_some();
             if let Ok(volume) = volume_rx.try_recv() {
                 volume.set_property("volume", game_gain);
                 audio_volume = Some(volume);
@@ -1602,7 +1863,11 @@ pub mod live {
                     (n.bytes, n.lost, n.received)
                 };
                 rates.fps = (now - last_frames) as f64 / elapsed;
+                display.publish(elapsed, decoded_offset + now, &mut rates);
                 rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
+                if input_at.elapsed().as_secs() >= 3 {
+                    rates.input_ms = None;
+                }
                 if timing_at.elapsed().as_secs() >= 3 {
                     rates.capture_ms = None;
                     rates.encode_ms = None;
@@ -1662,10 +1927,12 @@ pub mod live {
                     Err(TryRecvError::Empty) => {}
                 }
             }
-            if let Some(sample) = sink
-                .as_ref()
-                .and_then(|s| s.try_pull_sample(gst::ClockTime::ZERO))
-            {
+            let mut render_start = None;
+            if let Some(sample) = first_sample.or_else(|| {
+                sink.as_ref()
+                    .and_then(|s| s.try_pull_sample(gst::ClockTime::ZERO))
+            }) {
+                render_start = Some(std::time::Instant::now());
                 use gstreamer_video::prelude::*;
                 let dma = sample
                     .caps()
@@ -1685,6 +1952,7 @@ pub mod live {
                             redraw = true;
                         } else if allow_dma.replace(false) {
                             log::warn!("DMA-BUF-Import fehlgeschlagen, verbinde mit I420 neu");
+                            render_start = None;
                             fallback_pending = true;
                             restart.notify_one();
                         }
@@ -1779,6 +2047,14 @@ pub mod live {
                     screen.canvas.present();
                 }
             }
+            if let Some(begin) = render_start {
+                display.present(
+                    begin,
+                    std::time::Instant::now(),
+                    rates.connections + u32::from(offer_frames.is_some()),
+                    &mut rates,
+                );
+            }
             while let Ok(command) = commands.try_recv() {
                 match command {
                     GameCommand::Layout(layout, app) => {
@@ -1794,6 +2070,18 @@ pub mod live {
                         }
                         picture_texture = None;
                         screen.picture_dirty = true;
+                    }
+                    GameCommand::Handoff => {
+                        if pending.is_none() && access.is_some() {
+                            retry_route = true;
+                        }
+                    }
+                    GameCommand::Probe =>
+                    {
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        if let Some(surface) = &embedded {
+                            surface.probe.borrow_mut().arm(std::time::Instant::now());
+                        }
                     }
                     GameCommand::ResumeInput => screen.resume_game(),
                     GameCommand::Hud(hud) => screen.set_hud(hud),
@@ -1815,7 +2103,9 @@ pub mod live {
                                 pace(video, &pacing);
                             }
                         }
-                        let _ = outbound_tx.send(serde_json::json!({"type":"quality","bitrate":bitrate,"fps":fps,"scale":scale}).to_string());
+                        let request=serde_json::json!({"type":"quality","bitrate":bitrate,"fps":fps,"scale":scale}).to_string();
+                        last_quality = Some(request.clone());
+                        let _ = outbound_tx.send(request);
                     }
                     GameCommand::ToggleFullscreen => screen.toggle_fullscreen()?,
                     // SDL already reads this pad. Do not duplicate the webview poll.
@@ -1842,14 +2132,15 @@ pub mod live {
                                 .gcc_kbps
                                 .filter(|_| gcc_at.is_some_and(|t| t.elapsed().as_secs() < 4)),
                             controller_connected: screen.has_controller(),
-                            frames: decoded,
+                            game_gain: Some(game_gain),
+                            frames: decoded_offset + decoded,
                             resolution,
                             elapsed: started.elapsed(),
                             ..rates
                         });
                     }
                     GameCommand::Stop => {
-                        let mut guard = state.lock().unwrap();
+                        let mut guard = published_state.lock().unwrap();
                         if !guard.is_terminal() {
                             *guard = SessionState::Stopped;
                         }
@@ -1899,10 +2190,15 @@ pub mod live {
             // negotiation and nothing more; the first decoded frame is the first honest
             // signal that media is flowing, and it is already counted here.
             let decoded = frames.load(std::sync::atomic::Ordering::Relaxed);
-            if offer_frames.is_some_and(|baseline| decoded > baseline) {
+            if render_start.is_some() && offer_frames.is_some_and(|baseline| decoded > baseline) {
                 offer_frames = None;
                 rates.connections += 1;
                 let _ = outbound_tx.send(r#"{"type":"ready"}"#.into());
+                if rates.connections > 1 {
+                    if let Some(request) = &last_quality {
+                        let _ = outbound_tx.send(request.clone());
+                    }
+                }
                 let mut guard = state.lock().unwrap();
                 if matches!(*guard, SessionState::Negotiating) {
                     log::info!("Spielstream läuft: erstes Bild dekodiert");
@@ -1911,10 +2207,11 @@ pub mod live {
             }
 
             // A terminal state ends the loop; the caller reports it.
-            if state.lock().unwrap().is_terminal() {
+            let snapshot = state.lock().unwrap().clone();
+            *published_state.lock().unwrap() = snapshot.clone();
+            if snapshot.is_terminal() {
                 return Ok(());
             }
-
             if !redraw {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             }
@@ -2016,7 +2313,117 @@ pub mod live {
             .collect()
     }
 
-    /// Applies one server message to the pipeline and the session state.
+    fn default_route() -> Option<String> {
+        #[cfg(target_os = "linux")]
+        {
+            let routes = std::fs::read_to_string("/proc/net/route").ok()?;
+            let key = route_key(&routes)?;
+            // UDP connect performs a local route lookup, without transmitting data.
+            let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+            socket.connect("192.0.2.1:9").ok()?;
+            return Some(format!("{key}/{}", socket.local_addr().ok()?.ip()));
+        }
+        #[cfg(not(target_os = "linux"))]
+        None
+    }
+    fn route_key(routes: &str) -> Option<String> {
+        routes
+            .lines()
+            .filter_map(|line| {
+                let mut f = line.split_whitespace();
+                let name = f.next()?;
+                if f.next()? != "00000000" {
+                    return None;
+                }
+                let gateway = f.next()?;
+                let flags = u32::from_str_radix(f.next()?, 16).ok()?;
+                if flags & 1 == 0 {
+                    return None;
+                }
+                Some((f.nth(2)?.parse::<u32>().ok()?, name, gateway))
+            })
+            .min()
+            .map(|(_, n, g)| format!("{n}/{g}"))
+    }
+    #[test]
+    fn route_ignores_metric_noise_and_down_links() {
+        let routes =
+            "en0 00000000 01 0000 0 0 1\nwl0 00000000 02 0003 0 0 20\nen1 00000000 03 0003 0 0 10";
+        assert_eq!(route_key(routes).as_deref(), Some("en1/03"));
+        assert_eq!(route_key(routes), route_key(&routes.replace("20", "21")));
+        assert_ne!(route_key(routes), route_key(&routes.replace("20", "2")));
+    }
+    #[test]
+    fn presentation_excludes_pip_and_records_first_gap_after_change() {
+        use std::time::{Duration, Instant};
+        let mut meter = DisplayMeter::default();
+        let mut rates = LiveStats::default();
+        let start = Instant::now();
+        for n in 0..=20 {
+            let time = start + Duration::from_millis(n * 16 + if n == 20 { 84 } else { 0 });
+            meter.present(
+                time,
+                time + Duration::from_millis(2),
+                if n == 20 { 2 } else { 1 },
+                &mut rates,
+            );
+        }
+        meter.publish(1., 25, &mut rates);
+        assert_eq!(rates.rendered, 21);
+        assert_eq!(rates.render_skipped, 3);
+        assert_eq!(rates.render_ms, Some(2.));
+        assert_eq!(rates.frame_p95, Some(16.));
+        assert_eq!(rates.gap_ms, Some(100));
+        meter.publish(1., 25, &mut rates);
+        assert_eq!(rates.render_ms, None);
+        assert_eq!(rates.frame_p95, None);
+    }
+    #[derive(Default)]
+    struct DisplayMeter {
+        last: Option<std::time::Instant>,
+        intervals: Vec<f64>,
+        cost: f64,
+        count: u64,
+        connections: u32,
+    }
+    impl DisplayMeter {
+        fn present(
+            &mut self,
+            begin: std::time::Instant,
+            now: std::time::Instant,
+            connections: u32,
+            rates: &mut LiveStats,
+        ) {
+            if let Some(last) = self.last.replace(now) {
+                let gap = (now - last).as_secs_f64() * 1000.;
+                self.intervals.push(gap);
+                if connections != self.connections {
+                    rates.gap_ms = Some(gap.round() as u64);
+                }
+            }
+            self.connections = connections;
+            self.cost += (now - begin).as_secs_f64() * 1000.;
+            self.count += 1;
+            rates.rendered += 1;
+        }
+        fn publish(&mut self, elapsed: f64, decoded: u64, rates: &mut LiveStats) {
+            rates.render_fps = self.count as f64 / elapsed;
+            rates.render_ms = (self.count > 0).then(|| self.cost / self.count as f64);
+            self.intervals.sort_unstable_by(f64::total_cmp);
+            rates.frame_p95 = self
+                .intervals
+                .get((self.intervals.len() * 95).div_ceil(100).saturating_sub(1))
+                .copied();
+            rates.render_skipped = decoded.saturating_sub(rates.rendered + 1);
+            self.reset_window();
+        }
+        fn reset_window(&mut self) {
+            self.intervals.clear();
+            self.count = 0;
+            self.cost = 0.;
+        }
+    }
+
     fn apply_message(state: &mut SessionState, message: &ServerMessage, webrtc: &gst::Element) {
         if state.is_terminal() {
             return;
@@ -2095,6 +2502,7 @@ pub mod live {
         codec: String,
         access: Option<ReconnectAccess>,
         restart: Arc<tokio::sync::Notify>,
+        warming: Option<Arc<std::sync::atomic::AtomicBool>>,
     ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
         use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
@@ -2127,7 +2535,11 @@ pub mod live {
             if state.lock().unwrap().is_terminal() {
                 return Ok(());
             }
+            let trial = warming
+                .as_ref()
+                .is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire));
             let renewed = match (&access, attempt) {
+                (Some(access), _) if trial => access.renew().await,
                 (Some(access), 2..) => access.renew().await,
                 _ => Ok(ticket.clone()),
             };
@@ -2150,8 +2562,12 @@ pub mod live {
                         // ICE, SDP and input queued for a dead socket are obsolete.
                         while outbound.try_recv().is_ok() {}
                     }
+                    let mut target = tauri::Url::parse(&url)?;
+                    if trial {
+                        target.query_pairs_mut().append_pair("handoff", "true");
+                    }
                     let connection = dial_and_pump(
-                        &url,
+                        target.as_str(),
                         &current,
                         &mut outbound,
                         &inbound,
@@ -2175,12 +2591,18 @@ pub mod live {
                     } else {
                         tokio::select! {
                             result=connection=>result,
-                            _=restart.notified()=>Some("Dekoder mit Systemspeicher neu verbinden".into())
+                            _=restart.notified()=>Some("Spielverbindung erneuern".into())
                         }
                     }
                 }
             };
 
+            if warming
+                .as_ref()
+                .is_some_and(|v| v.load(std::sync::atomic::Ordering::Acquire))
+            {
+                return Ok(());
+            }
             // The stream ended for a reason of its own — the server said so, or
             // the user stopped it. Nothing left to retry.
             if state.lock().map(|s| s.is_terminal()).unwrap_or(true) {
@@ -2618,9 +3040,12 @@ pub fn game_stats(state: State<'_, AppState>) -> Option<LiveStats> {
     state.games().send(GameCommand::Stats(reply_tx)).ok()?;
     // Bounded: the game thread answers within one loop iteration (8 ms). An
     // unbounded wait would block the UI on a stream that just died.
-    reply_rx
+    let mut snapshot = reply_rx
         .recv_timeout(std::time::Duration::from_millis(500))
-        .ok()
+        .ok()?;
+    #[cfg(target_os = "linux")]
+    super::game_monitor::power(&mut snapshot);
+    Some(snapshot)
 }
 
 /// Reads the controllers and forwards their input **to the running game**.
