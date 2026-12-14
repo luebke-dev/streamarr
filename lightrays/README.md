@@ -259,6 +259,28 @@ All configuration is via environment variables:
 | `LIGHTRAYS_DUMP_CONTAINER_LOGS` | `false` | Dump container log tails on early exit (verbose; off by default) |
 | `RUST_LOG` | `info` | Log level |
 
+### Stuck keys in Games on Whales sessions using Sway
+
+When the nested Sway compositor has one virtual keyboard, grouping can leave
+individual keys stuck across reconnects. If movement stops even though the
+input channel receives both press and release events, add this line to the
+host configuration mounted at `/cfg/sway/config` in the game container.
+
+```sway
+seat seat0 keyboard_grouping none
+```
+
+The Games on Whales launcher copies that file into the game user's home at
+startup. To apply the same change to a running session without restarting the
+game, run the following inside the game container as the game user.
+
+```sh
+swaymsg -s /tmp/sockets/sway.socket seat seat0 keyboard_grouping none
+```
+
+Check that each direction works independently and that releasing the key
+stops movement. This setting affects the entire virtual keyboard.
+
 ## Authentication
 
 When `LIGHTRAYS_JWT_SECRET` is set, every API and WebSocket endpoint requires
