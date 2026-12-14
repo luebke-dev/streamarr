@@ -2155,6 +2155,14 @@ export default {
     // the status screen and the two things that are otherwise invisible: that the server
     // is transcoding, and that playback resumed from a stored position.
     nativePlayback: {
+      volume: 'Volume',
+      brightness: 'Video brightness',
+      lock: 'Lock',
+      unlock: 'Unlock',
+      fit: 'Fit',
+      fill: 'Fill screen',
+      direct: 'Direct playback',
+      drops: 'Dropped frames',
       hint: 'Playback runs in its own window (mpv). Press F for fullscreen and Space to pause.',
       hintAndroid:
         'The video plays in the native player. Use the back gesture to return to the app.',
