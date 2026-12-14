@@ -43,9 +43,11 @@
               :platforms="item.platforms"
               :content-rating="item.content_rating"
               :min-age="item.min_age"
+              style="margin-bottom: 0"
               class="genre-media-card"
               @click="$emit('item-click', item)"
             />
+            <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
           </slot>
           <slot name="caption" :item="item" />
         </div>
@@ -56,6 +58,7 @@
 
 <script setup>
 import { computed } from 'vue'
+import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { useMediaSection } from 'src/composables/useMediaSection'
 

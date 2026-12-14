@@ -34,6 +34,7 @@
           <div v-else-if="genre.items?.length" class="media-scrollable-row">
             <div v-for="item in genre.items" :key="item.guid" class="media-item">
               <PosterCard
+                style="margin-bottom: 0"
                 :type="getItemType(item)"
                 :title="item.title"
                 :image-url="getPosterUrl(item)"
@@ -45,6 +46,7 @@
                 class="genre-media-card"
                 @click="$emit('navigate-to-item', item)"
               />
+              <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
             </div>
           </div>
         </div>
@@ -59,6 +61,7 @@ import { useRouter } from 'vue-router'
 import { searchMedia, getGenresWithItems, getGenres } from 'src/services/mediaComponentsService'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import { getItemType } from 'src/composables/useMediaFormatters'
+import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { logger } from 'src/utils/logger'
 

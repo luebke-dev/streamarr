@@ -11,6 +11,7 @@
     <div v-else class="media-scrollable-row">
       <div v-for="item in items" :key="item.guid" class="media-item">
         <PosterCard
+          style="margin-bottom: 0"
           :type="getItemType(item)"
           :title="item.title"
           :image-url="getPosterUrl(item)"
@@ -20,6 +21,7 @@
           @click="goToItem(item)"
           class="similar-card"
         />
+        <PosterCaption :item="item" :subtitle="getItemSubtitle(item)" />
       </div>
     </div>
   </div>
@@ -31,6 +33,7 @@ import { useRouter } from 'vue-router'
 import { logger } from 'src/utils/logger'
 import { getSimilarMedia } from 'src/services/mediaComponentsService'
 import { useMediaSection } from 'src/composables/useMediaSection'
+import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 
 const props = defineProps({

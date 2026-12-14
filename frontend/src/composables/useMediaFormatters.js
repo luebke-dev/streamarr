@@ -401,3 +401,8 @@ export function formatGenres(genres) {
   if (!genres || !genres.length) return ''
   return genres.map((genre) => genre.name || genre).join(', ')
 }
+
+export function formatEndTime(seconds, locale, now=Date.now()){
+  if(!Number.isFinite(seconds)||seconds<0)return '--:--'
+  return new Date(now+seconds*1000).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false})
+}

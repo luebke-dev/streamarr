@@ -214,7 +214,12 @@
       <GlobalBanners />
       <FriendRequestBanner />
 
-      <router-view />
+      <router-view v-if="playerRoute" :route="playerRoute" v-slot="{Component}">
+        <component :is="Component" :playback-route="playerRoute" :mini="mini"
+          @minimize="minimize" @expand="router.push(playerRoute.fullPath)" @dismiss="pinned=null"
+          @advance="pinned=router.resolve($event)" />
+      </router-view>
+      <router-view v-if="route.name!=='play'" />
     </q-page-container>
 
     <AudioPlayer :bottom-offset="isMobile ? mobileNavHeight : 0" />
@@ -300,7 +305,7 @@
 </template>
 
 <script setup>
-import { ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
+import { shallowRef, ref, onMounted, onUnmounted, watch, computed, nextTick } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -337,6 +342,19 @@ const authStore = useAuthStore()
 const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
 const audioPlayerStore = useAudioPlayerStore()
+// Keep the player in one DOM position so the browser retains the decoder and buffer.
+const pinned=shallowRef(null)
+const mini=computed(()=>route.name!=='play' && !!pinned.value)
+const playerRoute=computed(()=>route.name==='play'?router.currentRoute.value:pinned.value)
+async function minimize(){
+  if(document.fullscreenElement) await document.exitFullscreen()
+  pinned.value=router.currentRoute.value
+  const back=router.options.history.state.back
+  if(back && !back.startsWith('/play/'))router.back()
+  else await router.replace('/')
+}
+watch(()=>route.fullPath,()=>{if(route.name==='play')pinned.value=null})
+watch(()=>audioPlayerStore.isPlaying,playing=>{if(playing && mini.value)pinned.value=null})
 
 // Search functionality
 const searchQuery = ref('')

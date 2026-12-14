@@ -1,7 +1,7 @@
 import { ref } from 'vue'
 import { api } from 'boot/axios'
 import { useInterval } from 'src/composables/useInterval'
-import { getAccessToken } from 'src/utils/authStorage'
+import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
 
 /**
  * Manages viewing-history progress for a media item:
@@ -132,7 +132,7 @@ export function useViewingProgress({
   function saveProgressOnUnload() {
     if (process.env.STREAMARR_DEMO) return
     const token = getAccessToken()
-    const baseUrl = api.defaults.baseURL || window.location.origin
+    const baseUrl = getServerUrl(window.location.origin).replace(/\/+$/, '')
 
     // Save viewing progress
     if (videoJsPlayer.value && duration.value > 0) {

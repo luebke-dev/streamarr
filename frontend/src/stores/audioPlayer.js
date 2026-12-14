@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/boot/axios'
+import { getAudioFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 
@@ -206,15 +207,14 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
         this.error = null
         this.statusMessage = null
-        const baseUrl = api.defaults.baseURL || window.location.origin
         const { token, audio_only, session_id } = playback
 
         if (audio_only && token) {
-          return `${baseUrl}/api/stream/audio/file?token=${encodeURIComponent(token)}`
+          return getAudioFileUrl(token)
         }
 
         if (session_id && token) {
-          return `${baseUrl}/api/stream/${session_id}/playlist.m3u8?token=${encodeURIComponent(token)}`
+          return getPlaylistUrl(session_id, token)
         }
       } catch (err) {
         logger.warn('Could not get audio stream:', err.message)

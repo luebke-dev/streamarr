@@ -49,7 +49,7 @@
             size="md"
             text-color="white"
             class="no-background"
-            @click="$router.push(backRoute)"
+            @click="returnToLibrary"
           />
         </template>
 
@@ -163,6 +163,7 @@
             @instant-mix="playInstantMix"
             @refresh-metadata="refreshMetadata"
           />
+          <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
         </template>
       </MediaHeroSection>
 
@@ -309,6 +310,7 @@ import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import MediaErrorState from 'src/components/MediaErrorState.vue'
 import { getViewingHistory } from 'src/services/userMediaService'
 import MediaHeroSection from 'src/components/MediaHeroSection.vue'
+import PlaybackChoices from 'src/components/PlaybackChoices.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
 import MediaAdminPanel from 'src/components/admin/MediaAdminPanel.vue'
@@ -324,6 +326,7 @@ export default {
     MediaLoadingState,
     MediaErrorState,
     MediaHeroSection,
+    PlaybackChoices,
     MediaActionButtons,
     MediaMetaChips,
     MediaAdminPanel,
@@ -384,6 +387,12 @@ export default {
     const parentItem = ref(null) // Season item (for episodes)
     const showItem = ref(null) // Show item (for episodes/seasons)
     const files = ref([])
+    const playbackData=ref({})
+    const playQuery=ref({})
+    function returnToLibrary(){
+      if(router.options.history.state.back?.split('?')[0]==='/search')router.back()
+      else router.push(backRoute.value)
+    }
     const fileDuration = computed(() => files.value[0]?.duration || 0)
     const children = ref([]) // For shows: seasons; for series: episodes
     const releases = ref([])
@@ -745,6 +754,8 @@ export default {
             })
             .catch((e) => logger.debug('Game history unavailable', e))
         }
+        playbackData.value={}
+        playQuery.value={}
         files.value = data.files || []
         releases.value = data.releases || []
         externalLinks.value = data.external_links || []
@@ -891,7 +902,7 @@ export default {
         if (await playSelectedRemoteTarget(mediaItem.value.guid, getPlayType())) {
           return
         }
-        router.push(`/play/${mediaItem.value.guid}?type=${getPlayType()}`)
+        router.push({path:`/play/${mediaItem.value.guid}`,query:{type:getPlayType(),...playQuery.value}})
       } catch (err) {
         logger.error('Error starting playback:', err)
       } finally {
@@ -1017,7 +1028,10 @@ export default {
         return
       }
       try {
-        const data = await mediaService.getMediaUserData(mediaItem.value.guid)
+        const guid=mediaItem.value.guid
+        const data = await mediaService.getMediaUserData(guid)
+        if(mediaItem.value?.guid!==guid)return
+        playbackData.value=data||{}
         isLiked.value = Boolean(data?.is_liked)
         isPlayed.value = Boolean(data?.is_played)
       } catch (err) {
@@ -1117,7 +1131,7 @@ export default {
       error,
       mediaItem,
       files,
-      fileDuration,
+      fileDuration, playbackData, playQuery,returnToLibrary,
       children,
       releases,
       externalLinks,
