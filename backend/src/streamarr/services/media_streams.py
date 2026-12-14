@@ -8,7 +8,7 @@ import re
 from urllib.parse import quote
 
 from streamarr.libraries.base import structure_probe_data
-from streamarr.models.media import MediaItem
+from streamarr.models.media import MediaFile, MediaItem
 from streamarr.services.media_serializer import load_media_extra_data
 
 logger = logging.getLogger(__name__)
@@ -26,8 +26,8 @@ _STANDARD_RESOLUTIONS = [
 class MediaStreamOptionsService:
     """Pure builder for stream-selection API payloads."""
 
-    def build_options(self, media_item: MediaItem) -> dict:
-        primary_file = self._primary_file(media_item)
+    def build_options(self, media_item: MediaItem, selected: MediaFile | None = None) -> dict:
+        primary_file = selected or self._primary_file(media_item)
         audio_streams, subtitle_streams = self._embedded_streams(primary_file)
         subtitle_streams.extend(self._managed_subtitle_streams(media_item))
 

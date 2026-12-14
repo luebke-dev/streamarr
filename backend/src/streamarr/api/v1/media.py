@@ -1892,6 +1892,7 @@ async def get_media_streams(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
+    media_source_id: uuid.UUID | None = None,
 ):
     """
     Get audio, subtitle, and quality options for a media item.
@@ -1913,7 +1914,12 @@ async def get_media_streams(
         hide_age_denials=True,
     )
 
-    return MediaStreamOptionsService().build_options(media_item)
+    selected = None
+    if media_source_id is not None:
+        selected = next((f for f in media_item.files if f.guid == media_source_id), None)
+        if selected is None:
+            raise HTTPException(status_code=404, detail="Media source not found")
+    return MediaStreamOptionsService().build_options(media_item, selected)
 
 
 @router.get("/{item_guid}/media-sources")
