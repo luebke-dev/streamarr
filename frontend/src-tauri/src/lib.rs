@@ -22,6 +22,8 @@ pub mod storage;
 use std::sync::Arc;
 
 use tauri::{Manager, WindowEvent};
+#[cfg(all(feature = "gamestream", target_os = "linux"))]
+mod broadcast;
 
 /// Everything the windows share.
 pub struct AppState {
@@ -221,6 +223,10 @@ pub fn run() {
                 .unwrap_or_else(|_| storage::default_config_root());
             let state = AppState::load(config_root)?;
             app.manage(state);
+            #[cfg(all(feature = "gamestream", target_os = "linux"))]
+            if let Some(window) = app.get_webview_window("main") {
+                broadcast::install(&window)?;
+            }
 
             // Couch mode's own state. Separate from `AppState` because it is
             // per-window session state rather than configuration: it holds the

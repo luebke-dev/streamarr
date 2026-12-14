@@ -144,6 +144,9 @@ pub(super) struct Probe {
     sent: Option<Instant>,
     previous: Option<[u8; 16 * 9 * 4]>,
     stable: u8,
+    onset: Option<Instant>,
+    threshold: Option<Instant>,
+    samples: u32,
     result: Option<u32>,
 }
 impl Probe {
@@ -156,6 +159,7 @@ impl Probe {
     pub fn input(&mut self, now: Instant) {
         if self.stable >= 4 && self.sent.is_none() && self.active(now) {
             self.sent = Some(now);
+            log::info!("Spiel-Latenz: Messung gestartet");
         }
     }
     pub fn active(&self, now: Instant) -> bool {
@@ -178,9 +182,28 @@ impl Probe {
                 .filter(|(a, b)| a[..3].iter().zip(&b[..3]).any(|(x, y)| x.abs_diff(*y) > 14))
                 .count();
             if let Some(sent) = self.sent {
-                if changed >= 15 {
-                    self.result = Some(now.duration_since(sent).as_millis().max(1) as u32);
-                    self.previous = None;
+                // Compare against the last stable game frame. Track the first
+                // visible change, but require a second distinct frame and
+                // significant motion within 100 ms to rule out flicker.
+                self.samples += 1;
+                if changed >= 15 && self.threshold.is_none() {
+                    self.threshold = Some(now);
+                }
+                if changed <= 5 {
+                    self.onset = None;
+                    self.threshold = None;
+                } else if let Some(onset) = self.onset {
+                    if now.duration_since(onset) > Duration::from_millis(100) {
+                        self.onset = Some(now);
+                        self.threshold = (changed >= 15).then_some(now);
+                    } else if let Some(threshold) = self.threshold {
+                        let ms = onset.duration_since(sent).as_millis().max(1) as u32;
+                        self.result = Some(ms);
+                        log::info!("Spiel-Latenz: Beginn {ms} ms, Schwelle {} ms, bestätigt nach {} ms, {} Spielbilder",threshold.duration_since(sent).as_millis(),now.duration_since(sent).as_millis(),self.samples);
+                        self.previous = None;
+                    }
+                } else {
+                    self.onset = Some(now);
                 }
                 return;
             }
@@ -222,7 +245,28 @@ fn measures_only_after_stable_frames_and_input() {
     probe.input(t);
     probe.frame(t, [0; 16 * 9 * 4]);
     probe.frame(t + Duration::from_millis(48), [40; 16 * 9 * 4]);
+    assert_eq!(probe.status(t).1, None);
+    probe.frame(t + Duration::from_millis(65), [60; 16 * 9 * 4]);
     assert_eq!(probe.status(t).1, Some(48));
     probe.arm(t);
     assert_eq!(probe.status(t + Duration::from_secs(11)), (4, None));
+}
+
+#[test]
+fn rejects_one_frame_flash_and_dates_gradual_motion_from_onset() {
+    let t = Instant::now();
+    let mut probe = Probe::default();
+    probe.arm(t);
+    for _ in 0..5 {
+        probe.frame(t, [0; 576]);
+    }
+    probe.input(t);
+    let mut small = [0; 576];
+    small[..8 * 4].fill(42);
+    probe.frame(t + Duration::from_millis(16), [80; 576]);
+    probe.frame(t + Duration::from_millis(32), [0; 576]);
+    assert_eq!(probe.status(t).1, None);
+    probe.frame(t + Duration::from_millis(50), small);
+    probe.frame(t + Duration::from_millis(66), [40; 576]);
+    assert_eq!(probe.status(t).1, Some(50));
 }

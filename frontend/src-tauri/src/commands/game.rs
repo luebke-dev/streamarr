@@ -53,7 +53,9 @@ use streamarr_desktop_player::toolbar::LiveStats;
 pub const PICTURE_SIZE: (u32, u32) = (640, 360);
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(default)]
 pub struct PictureLayout {
+    pub opacity: f64,
     pub x: f64,
     pub y: f64,
     pub size: f64,
@@ -62,6 +64,7 @@ pub struct PictureLayout {
 impl Default for PictureLayout {
     fn default() -> Self {
         Self {
+            opacity: 1.,
             x: 0.98,
             y: 0.06,
             size: 100.0,
@@ -78,14 +81,27 @@ pub fn game_overlay(
     state.games().send(GameCommand::Layout(layout, app))
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameInputProfile {
+    pub relative: bool,
+    pub mouse_speed: f64,
+    pub deadzone: f64,
+    pub swap_face: bool,
+    pub pad_mouse: bool,
+}
+
 /// Only presentation state from the local controls. Never sent to the game host.
 #[derive(Debug, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct GameHud {
+    pub input_profile: Option<GameInputProfile>,
     #[serde(default)]
     pub viewport: [u32; 2],
     #[serde(default)]
     pub focused: bool,
+    #[serde(default)]
+    pub listening: bool,
     #[serde(default)]
     pub capture_mouse: bool,
     pub buttons: [String; 5],
@@ -179,6 +195,7 @@ pub enum GameCommand {
     Picture(std::sync::mpsc::Receiver<Vec<u8>>),
     /// Send one input message.
     Input(InputMessage),
+    PhysicalKey(InputMessage),
     /// Resize: asks the server to rebuild its pipeline.
     Resize {
         width: u32,
@@ -341,6 +358,7 @@ impl GameService {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GameOptions {
+    pub shortcuts: std::collections::HashMap<String, String>,
     pub fullscreen: bool,
     pub vsync: bool,
     pub pacing: bool,
@@ -379,7 +397,8 @@ impl Default for GameOptions {
             stats: false,
             warnings: true,
             linear: true,
-            relative: false,
+            shortcuts: Default::default(),
+            relative: true,
             grab_keyboard: false,
             reverse_scroll: false,
             swap_mouse: false,
@@ -1191,7 +1210,13 @@ pub mod live {
         let mut gcc_at = None::<std::time::Instant>;
         #[cfg(all(feature = "libmpv", target_os = "linux"))]
         if let Some(surface) = &embedded {
-            rates.native_pointer = surface.pointer.is_some();
+            if let Some(p) = &surface.pointer {
+                p.set_shortcuts(&options.shortcuts);
+            }
+            rates.native_pointer = surface
+                .pointer
+                .as_ref()
+                .is_some_and(|p| p.supports_mode(options.relative));
         }
         let mut timing_at = std::time::Instant::now();
         let mut last_frames = 0;
@@ -1686,6 +1711,7 @@ pub mod live {
                         runtime.spawn_blocking(move || drop(peer));
                         channel = None;
                         rates.dma_buf = false;
+                        rates.color_mode = None;
                         #[cfg(all(feature = "libmpv", target_os = "linux"))]
                         {
                             fallback_pending = false;
@@ -1810,8 +1836,10 @@ pub mod live {
                     && screen.hud.focused
                     && !screen.hud.prompt
                     && !screen.hud.reconnecting;
-                if let Some((dx, dy)) = pointer.update(grab, options.relative) {
-                    let speed = options.mouse_speed.clamp(0.1, 3.);
+                if let Some((dx, dy)) =
+                    pointer.update(grab && rates.native_pointer, screen.options.relative)
+                {
+                    let speed = screen.options.mouse_speed.clamp(0.1, 3.);
                     send(InputMessage::MouseMove {
                         dx: dx * speed,
                         dy: dy * speed,
@@ -1948,6 +1976,12 @@ pub mod live {
                                 dimensions = size;
                                 *negotiated_size.lock().unwrap() = Some(size);
                             }
+                            if let Some(dma) = surface.dma.as_ref() {
+                                if rates.color_mode != Some(dma.format) {
+                                    rates.color_mode = Some(dma.format);
+                                    log::info!("Spielvideo Farbe: {:?}", dma.format);
+                                }
+                            }
                             rates.dma_buf = true;
                             redraw = true;
                         } else if allow_dma.replace(false) {
@@ -1959,6 +1993,7 @@ pub mod live {
                     }
                 } else {
                     rates.dma_buf = false;
+                    rates.color_mode = None;
                     let info = gstreamer_video::VideoInfo::from_caps(
                         sample.caps().ok_or("Videoformat fehlt")?,
                     )?;
@@ -2032,12 +2067,16 @@ pub mod live {
                 screen.picture_dirty = false;
                 #[cfg(all(feature = "libmpv", target_os = "linux"))]
                 if let Some(surface) = &mut embedded {
-                    surface.draw(screen.layout, screen.hud.viewport)?;
+                    surface.draw(screen.layout, screen.hud.viewport, render_start.is_some())?;
                 }
                 if let Some(tex) = &texture {
                     screen.canvas.clear();
                     screen.canvas.copy(tex, None, None)?;
-                    if let Some(pip) = &picture_texture {
+                    if let Some(pip) = &mut picture_texture {
+                        pip.set_blend_mode(sdl2::render::BlendMode::Blend);
+                        pip.set_alpha_mod(
+                            (screen.layout.opacity.clamp(0., 1.) * 255.).round() as u8
+                        );
                         let rect = screen.picture_rect();
                         let _ = screen.canvas.copy(pip, None, rect);
                     }
@@ -2084,7 +2123,16 @@ pub mod live {
                         }
                     }
                     GameCommand::ResumeInput => screen.resume_game(),
-                    GameCommand::Hud(hud) => screen.set_hud(hud),
+                    GameCommand::Hud(hud) => {
+                        screen.set_hud(hud);
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        if let Some(p) = embedded
+                            .as_ref()
+                            .and_then(|surface| surface.pointer.as_ref())
+                        {
+                            rates.native_pointer = p.supports_mode(screen.options.relative);
+                        }
+                    }
                     GameCommand::Volume(gain) => {
                         game_gain = gain;
                         if let Some(volume) = &audio_volume {
@@ -2115,10 +2163,10 @@ pub mod live {
                         | InputMessage::GamepadAxis { .. },
                     ) if screen.has_controller() => {}
                     #[cfg(all(feature = "libmpv", target_os = "linux"))]
-                    GameCommand::Input(InputMessage::Key { ref code, .. })
-                        if native_movement
-                            && matches!(code.as_str(), "KeyW" | "KeyA" | "KeyS" | "KeyD") => {}
-                    GameCommand::Input(message) => send(message),
+                    GameCommand::PhysicalKey(_) if native_movement => {}
+                    GameCommand::PhysicalKey(message) | GameCommand::Input(message) => {
+                        send(message)
+                    }
                     GameCommand::Resize { width, height } => {
                         let _ = outbound_tx.send(ClientMessage::Resize { width, height }.to_json());
                     }
@@ -3091,12 +3139,19 @@ pub fn game_pad_input(app: tauri::AppHandle, state: State<'_, AppState>) -> Resu
 /// For keyboard and mouse, which the UI *can* deliver; gamepads go through
 /// [`game_pad_input`] because the shell owns the devices.
 #[tauri::command]
-pub fn game_input(state: State<'_, AppState>, message: GameInput) -> Result<(), String> {
+pub fn game_input(
+    state: State<'_, AppState>,
+    message: GameInput,
+    physical: Option<bool>,
+) -> Result<(), String> {
     let message = message.into_message();
     if !message.is_finite() {
         // Refused rather than sanitised: a caller that produced a NaN has a bug,
         // and replacing it with 0 hides it while still moving the pointer wrong.
         return Err("Eingabe mit nicht-endlichem Wert".to_string());
+    }
+    if physical.unwrap_or(false) && matches!(message, InputMessage::Key { .. }) {
+        return state.games().send(GameCommand::PhysicalKey(message));
     }
     state.games().send(GameCommand::Input(message))
 }

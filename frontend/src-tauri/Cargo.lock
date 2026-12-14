@@ -4644,6 +4644,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-sys",
+ "webkit2gtk",
 ]
 
 [[package]]

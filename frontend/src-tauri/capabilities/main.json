@@ -10,6 +10,7 @@
     "core:app:default",
     "opener:allow-default-urls",
     "core:window:allow-show",
+    "core:window:allow-minimize",
     "core:window:allow-set-focus"
   ]
 }

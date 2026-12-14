@@ -1,7 +1,8 @@
-//! VA-API NV12 surfaces imported directly into the game EGL context.
+//! VA-API NV12 and P010 surfaces imported directly into the game EGL context.
 //! Never map tiled DMA buffers as ordinary CPU-readable pixel rows.
 use crate::render::VideoSurface;
 use glow::HasContext;
+use streamarr_desktop_player::toolbar::GameColor;
 use gst::prelude::*;
 use gstreamer as gst;
 use std::ffi::c_void;
@@ -34,6 +35,9 @@ pub(super) struct Import {
     program: glow::Program,
     // Pin the VA pool entry while it remains available for PiP redraws.
     current: Option<gst::Sample>,
+    transfer: i32,
+    uniform: glow::UniformLocation,
+    pub format: GameColor,
 }
 impl Import {
     pub fn new(canvas: &VideoSurface, gl: &glow::Context) -> Option<Self> {
@@ -70,7 +74,7 @@ impl Import {
             let program = gl.create_program().ok()?;
             for (stage,source) in [
                 (glow::VERTEX_SHADER,"attribute vec2 pos; varying vec2 uv; void main(){ uv=vec2(pos.x,-pos.y)*0.5+0.5;gl_Position=vec4(pos,0.,1.);}"),
-                (glow::FRAGMENT_SHADER,"#extension GL_OES_EGL_image_external : require\nprecision mediump float; varying vec2 uv; uniform samplerExternalOES frame; void main(){gl_FragColor=vec4(texture2D(frame,uv).rgb,1.);}")
+                (glow::FRAGMENT_SHADER,include_str!("game_video.frag"))
             ] {
                 let shader=gl.create_shader(stage).ok()?;
                 gl.shader_source(shader,source);gl.compile_shader(shader);
@@ -99,6 +103,9 @@ impl Import {
                 texture,
                 program,
                 current: None,
+                transfer: 0,
+                uniform: gl.get_uniform_location(program, "transfer")?,
+                format: GameColor::Sdr,
             })
         }
     }
@@ -108,10 +115,14 @@ impl Import {
     pub fn load(&mut self, gl: &glow::Context, sample: &gst::Sample) -> Option<(u32, u32)> {
         let caps = sample.caps()?.structure(0)?;
         let drm = caps.get::<&str>("drm-format").ok()?;
-        let modifier = if drm == "NV12" {
-            0
-        } else {
-            u64::from_str_radix(drm.strip_prefix("NV12:0x")?, 16).ok()?
+        let (fourcc, modifier) = match drm.split_once(":0x") {
+            Some((code, hex)) => (code, u64::from_str_radix(hex, 16).ok()?),
+            None => (drm, 0),
+        };
+        let code = match fourcc {
+            "NV12" => *b"NV12",
+            "P010" => *b"P010",
+            _ => return None,
         };
         let buffer = sample.buffer()?;
         let meta = buffer.meta::<gstreamer_video::VideoMeta>()?;
@@ -129,6 +140,13 @@ impl Import {
             Some(VideoColorMatrix::Bt2020) => 0x3281,
             _ => 0x3280,
         };
+        use gstreamer_video::VideoTransferFunction;
+        let (transfer, format) = match color.as_ref().map(|c| c.transfer()) {
+            Some(VideoTransferFunction::Smpte2084) if matrix == 0x3281 => (1, GameColor::Pq),
+            Some(VideoTransferFunction::AribStdB67) if matrix == 0x3281 => (2, GameColor::Hlg),
+            _ if fourcc == "P010" => (0, GameColor::Sdr10),
+            _ => (0, GameColor::Sdr),
+        };
         let range = if color.is_some_and(|c| c.range() == VideoColorRange::Range0_255) {
             0x3282
         } else {
@@ -141,7 +159,7 @@ impl Import {
             0x3056,
             h as i32,
             0x3271,
-            i32::from_le_bytes(*b"NV12"),
+            i32::from_le_bytes(code),
             0x327B,
             matrix,
             0x327C,
@@ -191,6 +209,8 @@ impl Import {
                 return None;
             }
         }
+        self.transfer = transfer;
+        self.format = format;
         self.current = Some(sample.clone());
         Some((w, h))
     }
@@ -201,6 +221,7 @@ impl Import {
         // SAFETY: same current context, viewport and vertex strip as GameSurface.
         unsafe {
             gl.use_program(Some(self.program));
+            gl.uniform_1_i32(Some(&self.uniform), self.transfer);
             gl.draw_arrays(glow::TRIANGLE_STRIP, 0, 4);
             gl.use_program(Some(original));
         }

@@ -92,7 +92,7 @@ pub struct Window {
     held: HashSet<String>,
     buttons: HashSet<u32>,
     pads: Vec<SessionPad>,
-    options: GameOptions,
+    pub(super) options: GameOptions,
     overlay: Option<(Vec<u8>, u32, u32)>,
     pub hud: GameHud,
     pub embedded: bool,
@@ -130,6 +130,15 @@ impl Window {
     }
 
     pub fn new(options: GameOptions) -> Result<Self, String> {
+        // Distrobox sees hot-plugged event nodes, but the host's udev
+        // notifications do not reliably cross its namespace. Use SDL's
+        // inotify backend in containers before initializing joysticks.
+        #[cfg(target_os = "linux")]
+        if std::path::Path::new("/run/.containerenv").exists()
+            && std::env::var_os("SDL_JOYSTICK_DISABLE_UDEV").is_none()
+        {
+            sdl2::hint::set("SDL_JOYSTICK_DISABLE_UDEV", "1");
+        }
         let sdl = sdl2::init()?;
         sdl2::hint::set(
             "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS",
@@ -388,6 +397,37 @@ impl Window {
                     let chord = keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
                         && keymod.intersects(Mod::LALTMOD | Mod::RALTMOD)
                         && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
+                    let binding = browser_key(sc)
+                        .and_then(|code| self.options.shortcuts.get(&code))
+                        .cloned();
+                    let sc = if chord && !self.options.shortcuts.is_empty() {
+                        match binding.as_deref() {
+                            Some("exit") => S::Q,
+                            Some("fullscreen") => S::X,
+                            Some("stats") => S::S,
+                            Some("minimize") => S::D,
+                            Some("controls") => S::M,
+                            Some("picker") => S::P,
+                            Some("mixer") => S::A,
+                            Some("broadcast") => S::B,
+                            Some("pause") => S::Space,
+                            Some("rewind") => S::Left,
+                            Some("forward") => S::Right,
+                            Some("next") => S::PageDown,
+                            Some("previous") => S::PageUp,
+                            Some("skip") => S::I,
+                            Some("mute") => S::U,
+                            Some("size") => S::V,
+                            Some("close") => S::Backspace,
+                            _ => sc,
+                        }
+                    } else {
+                        sc
+                    };
+                    let chord = chord
+                        && (self.options.shortcuts.is_empty()
+                            || binding.is_some()
+                            || matches!(sc, S::C | S::K | S::L));
                     if chord {
                         if let (Some(app), Some(action)) = (self.app.clone(), picture_action(sc)) {
                             if self.hud.locked && action == "size" {
@@ -401,11 +441,7 @@ impl Window {
                             continue;
                         }
                     }
-                    if chord
-                        && matches!(
-                            sc,
-                            S::Q | S::Z | S::X | S::S | S::M | S::C | S::K | S::D | S::L
-                        )
+                    if chord && matches!(sc, S::Q | S::X | S::S | S::M | S::C | S::K | S::D | S::L)
                     {
                         self.release(&mut send);
                         match sc {
@@ -414,11 +450,7 @@ impl Window {
                                     return Ok(false);
                                 }
                             }
-                            S::Z => self.released = !self.released,
-                            S::M => {
-                                self.capture = !self.capture;
-                                self.released = false;
-                            }
+                            S::M => self.released = !self.released,
                             S::X => self.toggle_fullscreen()?,
                             S::S => {
                                 self.options.stats = !self.options.stats;
@@ -738,6 +770,19 @@ impl Window {
         }
     }
     pub fn set_hud(&mut self, hud: GameHud) {
+        if self.hud.listening != hud.listening {
+            // Neutralize held buttons and sticks before accepting new input.
+            self.wait_release = true;
+        }
+        if self.embedded {
+            if let Some(input) = hud.input_profile.as_ref() {
+                self.options.relative = input.relative;
+                self.options.mouse_speed = input.mouse_speed.clamp(0.1, 3.);
+                self.options.deadzone = input.deadzone.clamp(0., 0.5);
+                self.options.swap_face = input.swap_face;
+                self.options.pad_mouse = input.pad_mouse;
+            }
+        }
         if hud.prompt && !self.hud.prompt {
             if let Some(app) = self.app.clone() {
                 self.show_panel(&app);
@@ -746,7 +791,9 @@ impl Window {
         if hud.locked {
             self.picture_drag = None;
         }
-        if hud.rumble == 0 && self.hud.rumble > 0 {
+        if (hud.rumble == 0 && self.hud.rumble > 0)
+            || (!hud.focused && self.hud.focused && !self.options.background_pad)
+        {
             for slot in &mut self.pads {
                 if let Some(pad) = slot.pad.as_mut() {
                     let _ = pad.set_rumble(0, 0, 0);
@@ -1005,6 +1052,9 @@ impl SessionPad {
                 .map(|a| (i32::from(pad.axis(a).max(0)) * 255 / 32767) as u8);
             axes = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY].map(|a| pad.axis(a));
         }
+        if !options.pad_mouse {
+            self.mouse_mode = false;
+        }
         if options.pad_mouse && focused && self.pad.is_some() {
             if buttons[9] {
                 self.start_at.get_or_insert_with(Instant::now);
@@ -1097,6 +1147,78 @@ mod tests {
     use super::*;
     use sdl2::sys;
 
+    #[test]
+    fn two_pads_keep_independent_slots_on_hotplug() {
+        let sdl = sdl2::init().unwrap();
+        let mut slots = [SessionPad::new(&sdl), SessionPad::new(&sdl)];
+        let api = slots[0].api.take().unwrap();
+        slots[1].api = None;
+        let attach = || {
+            let id = unsafe {
+                sys::SDL_JoystickAttachVirtual(
+                    sys::SDL_JoystickType::SDL_JOYSTICK_TYPE_GAMECONTROLLER,
+                    6,
+                    15,
+                    0,
+                )
+            };
+            assert!(id >= 0);
+            let pad = api.open(id as u32).unwrap();
+            let handle = unsafe { sys::SDL_JoystickFromInstanceID(pad.instance_id() as i32) };
+            assert!(!handle.is_null());
+            (id, pad, handle)
+        };
+        let poll = |p: &mut SessionPad| {
+            api.update();
+            let mut events = vec![];
+            p.poll(
+                true,
+                &GameOptions::default(),
+                &mut HashSet::new(),
+                |event| {
+                    events.push(event);
+                    true
+                },
+            );
+            events
+        };
+        let (first, a, ja) = attach();
+        let (second, b, jb) = attach();
+        slots[0].pad = Some(a);
+        slots[1].pad = Some(b);
+        unsafe {
+            assert_eq!(
+                sys::SDL_JoystickSetVirtualButton(ja, Button::A as i32, 1),
+                0
+            );
+            assert_eq!(
+                sys::SDL_JoystickSetVirtualButton(jb, Button::B as i32, 1),
+                0
+            );
+        }
+        assert!(poll(&mut slots[0])
+            .iter()
+            .any(|e| e["index"] == 0 && e["pressed"] == true));
+        assert!(poll(&mut slots[1])
+            .iter()
+            .any(|e| e["index"] == 1 && e["pressed"] == true));
+        assert_eq!(unsafe { sys::SDL_JoystickDetachVirtual(second) }, 0);
+        assert!(poll(&mut slots[1])
+            .iter()
+            .any(|e| e["index"] == 1 && e["pressed"] == false));
+        assert!(poll(&mut slots[0]).is_empty());
+        let (third, c, jc) = attach();
+        slots[1].pad = Some(c);
+        assert_eq!(
+            unsafe { sys::SDL_JoystickSetVirtualButton(jc, Button::X as i32, 1) },
+            0
+        );
+        assert!(poll(&mut slots[1])
+            .iter()
+            .any(|e| e["index"] == 2 && e["pressed"] == true));
+        assert_eq!(unsafe { sys::SDL_JoystickDetachVirtual(third) }, 0);
+        assert_eq!(unsafe { sys::SDL_JoystickDetachVirtual(first) }, 0);
+    }
     #[test]
     fn virtual_xbox_stick_shoulder_and_trigger_are_independent() {
         let sdl = sdl2::init().unwrap();
@@ -1266,7 +1388,7 @@ fn picture_action(scan: S) -> Option<&'static str> {
         S::P => "picker",
         S::B => "broadcast",
         S::A => "mixer",
-        S::H => "controls",
+        S::M => "controls",
         S::Space => "pause",
         S::Left => "rewind",
         S::Right => "forward",
@@ -1340,7 +1462,7 @@ mod picture_tests {
     fn desktop_shortcuts_and_rumble() {
         assert_eq!(picture_action(S::B), Some("broadcast"));
         assert_eq!(picture_action(S::A), Some("mixer"));
-        assert_eq!(picture_action(S::H), Some("controls"));
+        assert_eq!(picture_action(S::M), Some("controls"));
         assert_eq!(motor(u16::MAX, 0), 0);
         assert_eq!(motor(u16::MAX, 50), 32767);
         assert_eq!(motor(u16::MAX, 100), u16::MAX);
@@ -1354,6 +1476,7 @@ mod picture_tests {
                     x: 2.,
                     y: 1.,
                     size: 200.,
+                    ..Default::default()
                 },
             );
             assert_eq!(rect.right(), w as i32);
