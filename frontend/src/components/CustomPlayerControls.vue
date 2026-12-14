@@ -266,6 +266,7 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
+import { trickplayFrame } from 'src/composables/trickplayFrame'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { usePictureInPicture } from 'src/composables/usePictureInPicture'
 import { useKeyboardShortcuts } from 'src/composables/useKeyboardShortcuts'
@@ -488,39 +489,7 @@ const { hoverTime, hoverPercent, handleProgressClick, handleProgressTouch, start
     onSeek: (position) => emit('seek', position),
   })
 
-/**
- * Background style that crops the hovered frame out of its sprite sheet.
- *
- * The frames sit in a `columns × rows` grid per sheet, one frame every
- * `interval_seconds`, so the hovered time picks a sheet and a cell inside it.
- */
-const hoverThumbnail = computed(() => {
-  const manifest = props.trickplay
-  if (hoverTime.value === null || !manifest?.ready || !manifest.sprites?.length) return null
-
-  const interval = manifest.interval_seconds || 10
-  const columns = manifest.columns || 10
-  const rows = manifest.rows || 10
-  const width = manifest.thumbnail_width || 160
-  const height = manifest.thumbnail_height || 90
-  const perSheet = columns * rows
-
-  const frame = Math.floor(Math.max(0, hoverTime.value) / interval)
-  const sheet = manifest.sprites[Math.floor(frame / perSheet)]
-  if (!sheet?.url) return null
-
-  const cell = frame % perSheet
-  const column = cell % columns
-  const row = Math.floor(cell / columns)
-
-  return {
-    width: `${width}px`,
-    height: `${height}px`,
-    backgroundImage: `url(${sheet.url})`,
-    backgroundPosition: `-${column * width}px -${row * height}px`,
-    backgroundSize: `${columns * width}px ${rows * height}px`,
-  }
-})
+const hoverThumbnail = computed(() => trickplayFrame(props.trickplay, hoverTime.value))
 
 // Volume helper: clamp + apply + emit
 const adjustVolume = (delta) => {

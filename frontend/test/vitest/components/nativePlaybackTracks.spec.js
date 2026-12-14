@@ -172,3 +172,153 @@ describe('native playback controls', () => {
     }
   })
 })
+
+describe('NativePlaybackView progress', () => {
+  it('previews a drag across position updates and sends one absolute seek on release', async () => {
+    const view = await mountView({ position: 75, duration: 3700 })
+    const slider = view.get('[data-test="native-progress"]')
+    expect(slider.element.value).toBe('75')
+    expect(view.text()).toContain('1:15')
+    expect(view.text()).toContain('1:01:40')
+    slider.element.value = '600'
+    await slider.trigger('input')
+    await view.setProps({ position: 76 })
+    expect(view.text()).toContain('10:00')
+    expect(view.emitted('seek-to')).toBeUndefined()
+    await slider.trigger('change')
+    expect(view.emitted('seek-to')).toEqual([[600]])
+    await view.setProps({ position: 601 })
+    expect(slider.element.value).toBe('601')
+    view.unmount()
+  })
+
+  it('shows loading feedback and waits for a known length before enabling seek', async () => {
+    const view = await mountView({ loaded: false })
+    expect(view.get('[role="status"]').text()).toContain('playPage.startingPlayback')
+    await view.setProps({ loaded: true })
+    expect(view.find('[role="status"]').exists()).toBe(false)
+    expect(view.get('input').element.disabled).toBe(true)
+    await view.setProps({ duration: 500 })
+    expect(view.get('input').element.disabled).toBe(false)
+    view.unmount()
+  })
+})
+
+describe('desktop player layout', () => {
+  it('keeps the episode and time in the header and the controls in separate rows', async () => {
+    const view = await mountView({ desktop: true, tracks, subtitle: 'Episode 1', hasNext: true })
+    expect(view.get('header').text()).toContain('Episode 1')
+    expect(view.get('header time').text()).toMatch(/\d+:\d+/)
+    expect(view.get('.transport [data-test="native-toggle-pause"]').exists()).toBe(true)
+    expect(view.get('footer [data-test="native-progress"]').exists()).toBe(true)
+    await view.get('[data-test="native-back"]').trigger('click')
+    expect(view.emitted('close')).toHaveLength(1)
+    await view.get('[aria-label="player.nextEpisode"]').trigger('click')
+    expect(view.emitted('next')).toHaveLength(1)
+    await view.get('[aria-label="watchParty.watchParty"]').trigger('click')
+    expect(view.emitted('party')).toHaveLength(1)
+    view.unmount()
+  })
+
+  it('holds the track menu open, switches panels and passes the selected speed to mpv', async () => {
+    vi.useFakeTimers()
+    const view = await mountView({ desktop: true, tracks })
+    try {
+      const menu = view.get('[data-test="native-track-menu"]')
+      expect(menu.attributes('aria-expanded')).toBe('false')
+      await menu.trigger('click')
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(view.classes()).not.toContain('controls-hidden')
+      expect(menu.attributes('aria-expanded')).toBe('true')
+      await view.get('[data-test="native-settings"]').trigger('click')
+      expect(menu.attributes('aria-expanded')).toBe('false')
+      await view.get('label select').setValue('1.5')
+      expect(view.emitted('speed')).toEqual([[1.5]])
+      await view.get('.native-playback__inner').trigger('keydown', { key: 'Escape' })
+      await vi.advanceTimersByTimeAsync(3100)
+      expect(view.classes()).toContain('controls-hidden')
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  })
+})
+
+describe('desktop player interaction', () => {
+  it('handles wheel, keys, double-click and lock without stealing input from menus', async () => {
+    const view = await mountView({ desktop: true })
+    try {
+      await view.trigger('wheel', { deltaY: 20 })
+      expect(view.emitted('property').at(-1)).toEqual(['volume', 95])
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'm' }))
+      expect(view.emitted('property').at(-1)).toEqual(['mute', true])
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }))
+      expect(view.emitted('seek')).toEqual([[10]])
+      await view.trigger('dblclick')
+      expect(view.emitted('toggle-fullscreen')).toHaveLength(1)
+      await view.get('[aria-label="playPage.nativePlayback.lock"]').trigger('click')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+      expect(view.emitted('toggle-pause')).toBeUndefined()
+      await view.get('.unlock').trigger('click')
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: ' ' }))
+      expect(view.emitted('toggle-pause')).toHaveLength(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('only offers a countdown during the last fifteen seconds and allows cancellation', async () => {
+    const view = await mountView({
+      desktop: true, duration: 100, position: 84, nextUp: { nextTitle: 'S1E2' },
+    })
+    expect(view.find('.up-next').exists()).toBe(false)
+    await view.setProps({ position: 85 })
+    expect(view.get('.up-next').text()).toContain('15 s')
+    await view.get('.up-next [aria-label="common.cancel"]').trigger('click')
+    expect(view.emitted('cancel-next')).toHaveLength(1)
+    await view.setProps({ nextUp: null })
+    expect(view.find('.up-next').exists()).toBe(false)
+    view.unmount()
+  })
+
+  it('uses the available server quality and shared trickplay sheet', async () => {
+    const view = await mountView({
+      desktop: true, quality: 0, qualities: [{ label: '720p', height: 720 }],
+      duration: 100, trickplay: { ready: true, sprites: [{ url: '/frame.webp' }] },
+    })
+    await view.get('[aria-label="player.quality"]').trigger('click')
+    await view.findAll('.panel button').at(-1).trigger('click')
+    expect(view.emitted('change-quality')).toEqual([[1]])
+    const bar = view.get('[data-test="native-progress"]')
+    bar.element.getBoundingClientRect = () => ({ left: 0, width: 100 })
+    const event = new MouseEvent('pointermove', { clientX: 50 })
+    bar.element.dispatchEvent(event)
+    await view.vm.$nextTick()
+    expect(view.get('.thumbnail').text()).toContain('0:50')
+    expect(view.get('.thumbnail div').attributes('style')).toContain('frame.webp')
+    view.unmount()
+  })
+})
+
+describe('episode navigation boundaries', () => {
+  it.each([[false, true], [true, false], [false, false]])(
+    'keeps both buttons and blocks unavailable episodes (previous=%s, next=%s)',
+    async (hasPrevious, hasNext) => {
+      const view = await mountView({ desktop: true, showNavigation: true, hasPrevious, hasNext })
+      for (const [direction, enabled] of [['previous', hasPrevious], ['next', hasNext]]) {
+        const button = view.get('[aria-label="player.' + direction + 'Episode"]')
+        expect(button.attributes('disable')).toBe(String(!enabled))
+        await button.trigger('click')
+        expect(!!view.emitted(direction)).toBe(enabled)
+      }
+      view.unmount()
+    },
+  )
+
+  it('omits episode navigation for standalone movies', async () => {
+    const view = await mountView({ desktop: true })
+    expect(view.find('[aria-label="player.previousEpisode"]').exists()).toBe(false)
+    expect(view.find('[aria-label="player.nextEpisode"]').exists()).toBe(false)
+    view.unmount()
+  })
+})

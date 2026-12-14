@@ -96,9 +96,33 @@
       v-else-if="status === 'native-streaming'"
       :title="contentTitle"
       :hint="nativePlaybackHint"
+      :loaded="nativePlayer.state.value.loaded"
+      :position="nativePlayer.state.value.position"
+      :duration="nativePlayer.state.value.duration || videoDuration || 0"
+      @seek-to="nativePlayer.seek"
       :tracks="nativeTracks"
       :notices="nativePlayer.state.value.notices"
-      :is-resuming="nativePlayer.state.value.isResuming"
+      :subtitle="contentSubtitle"
+      :desktop="isDesktopApp()"
+      :trickplay="desktopSprites"
+      :next-up="desktopNext"
+      :skip="nativeSkip"
+      :qualities="qualityChoices"
+      :quality="selectedQuality"
+      :transcoding="nativePlayer.summary.value?.is_transcode"
+      @change-quality="changeDesktopQuality"
+      @cancel-next="cancelAdvance = true"
+      @skip="seekNativeMarker"
+      @property="nativePlayer.setTrackProperty"
+      :rate="nativePlayer.state.value.rate || 1"
+      :in-party="partyStore.isInParty"
+      :show-navigation="showPlaybackNavigation"
+      :has-previous="hasPreviousPlaybackItem"
+      :has-next="hasNextPlaybackItem"
+      @previous="playPreviousPlaybackItem"
+      @next="playNextPlaybackItem"
+      @party="openNativeParty"
+      @speed="nativePlayer.setTrackProperty('speed', $event)"
       :is-paused="nativePlayer.state.value.paused"
       @close="goBack"
       @toggle-pause="onNativeTogglePause"
@@ -334,7 +358,7 @@ const { activeIntroMarker, showSkipIntro, showSkipOutro, showSkipCredits, skipTo
     streamPosition,
     videoDuration,
     onSkip: (seconds) => {
-      if (nativeSurfaceRequested.value) return seekNativeMarker(seconds)
+      if (usingNativePlayer.value) return seekNativeMarker(seconds)
       videoPlayerStore.seek(seconds)
     },
   })
@@ -588,6 +612,7 @@ const videoSrc = ref('')
  * and is started before the play endpoint is asked at all.
  */
 const nativeSurfaceRequested = ref(false)
+const usingNativePlayer = computed(() => nativeSurfaceRequested.value || status.value === 'native-streaming')
 
 /**
  * The start position this playback was asked for, in seconds.
@@ -889,13 +914,17 @@ const handleStartPlaybackError = (err) => {
 let partyDialogOpen = false
 async function openNativeParty() {
   const player = getNativePlayer()
-  if (!player?.partyDialog || partyDialogOpen || !nativeSurfaceRequested.value) return
+  if (partyDialogOpen) return
+  const desktop = isDesktopApp() && status.value === 'native-streaming'
+  if (!desktop && (!player?.partyDialog || !nativeSurfaceRequested.value)) return
   partyDialogOpen = true
   const mediaId = uuid.value
   try {
     if (partyStore.isInParty) await partyStore.fetchPartyDetails()
-    document.body.classList.add('streamarr-player-party')
-    await player.partyDialog(true)
+    if (!desktop) {
+      document.body.classList.add('streamarr-player-party')
+      await player.partyDialog(true)
+    }
     await new Promise((resolve) => {
       Dialog.create({
         component: PartyDialog,
@@ -906,7 +935,7 @@ async function openNativeParty() {
     logger.warn('Watch party dialog unavailable', error)
   } finally {
     try {
-      await player.partyDialog(false)
+      if (!desktop) await player.partyDialog(false)
     } finally {
       document.body.classList.remove('streamarr-player-party')
       partyDialogOpen = false
@@ -915,6 +944,7 @@ async function openNativeParty() {
 }
 
 const nativePlayer = useNativePlayback({
+  releaseSession: (id, token) => stopStreaming(id, token, false),
   onParty: openNativeParty,
   onAction: handleNativeAction,
   onBack: () => goBack(),
@@ -926,13 +956,23 @@ const nativePlayer = useNativePlayback({
   },
 })
 
-/**
- * The hint under the title while a native playback runs.
- *
- * Empty on the desktop, where `NativePlaybackView`'s default text (mpv's window, F for
- * fullscreen, Space to pause) is exactly right. Android needs its own sentence: there is no
- * separate window, and there is no keyboard.
- */
+const desktopSession = computed(() => isDesktopApp() ? nativePlayer.summary.value : null)
+watch(desktopSession, (session) => {
+  if (session && session.item_guid === uuid.value) markers.value = session.markers ?? null
+})
+async function changeDesktopQuality(index) {
+  const height = qualityChoices.value[index - 1]?.height
+  if (switchingSurface || (index && !height)) return
+  switchingSurface = true
+  try {
+    await nativePlayer.restartAt(nativePlayer.state.value.position, height || null)
+    selectedQuality.value = index
+  } catch (error) {
+    handleStartPlaybackError(error)
+  } finally {
+    switchingSurface = false
+  }
+}
 const qualityChoices = ref([])
 const selectedQuality = ref(0)
 const cancelAdvance = ref(false)
@@ -1023,7 +1063,13 @@ async function restartSurfaceStream(seconds, fallback = false, change = null, pa
 }
 
 watch(() => nativePlayer.state.value.error, (error) => {
-  if (!error || !nativeSurfaceRequested.value) return
+  if (!error || !usingNativePlayer.value) return
+  if (isDesktopApp()) {
+    errorMessage.value = error
+    loading.value = false
+    status.value = 'error'
+    return
+  }
   if (localOnly()) nativePlayer.stop()
   const { errorCode, httpStatus, position } = nativePlayer.state.value
   if (nativeOptions && !switchingSurface && !fallbackTried && errorCode >= 4001 && errorCode <= 4005) {
@@ -1035,29 +1081,38 @@ watch(() => nativePlayer.state.value.error, (error) => {
 })
 
 function seekNativeMarker(seconds) {
-  if (seconds >= videoDuration.value && videoDuration.value > 0) return onVideoEnded()
+  if (seconds >= videoDuration.value && videoDuration.value > 0) {
+    if (isDesktopApp() && (!hasNextPlaybackItem.value || cancelAdvance.value)) return nativePlayer.seek(seconds)
+    return onVideoEnded()
+  }
   return nativePlayer.seek(seconds)
 }
 
 watch(() => nativePlayer.state.value, (state) => {
-  if (!nativeSurfaceRequested.value || !state.loaded || switchingSurface || state.itemGuid !== uuid.value) return
+  if (!usingNativePlayer.value || !state.loaded || switchingSurface || state.itemGuid !== uuid.value) return
+  if (isDesktopApp() && state.duration > 0) videoDuration.value = state.duration
   streamPosition.value = Math.max(0, state.position - transcodeStartPosition.value)
 })
 watch(() => nativePlayer.state.value.ended, (ended) => {
-  if (ended && nativeSurfaceRequested.value && !switchingSurface) {
+  if (ended && usingNativePlayer.value && !switchingSurface && nativePlayer.state.value.itemGuid === uuid.value) {
     if (localOnly()) goBack()
-    else onVideoEnded()
+    else {
+      const advance = !cancelAdvance.value && hasNextPlaybackItem.value
+      void onVideoEnded()
+      if (isDesktopApp() && !advance) goBack()
+    }
   }
 })
 
-watch(() => {
-  if (!nativeSurfaceRequested.value || !nativePlayer.state.value.loaded) return null
+const nativeSkip = computed(() => {
+  if (!usingNativePlayer.value || !nativePlayer.state.value.loaded) return null
   if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
   if (showSkipCredits.value) return [t('player.skipCredits'), videoDuration.value]
   if (showSkipOutro.value) return [t('player.skipOutro'), markers.value.outro_end]
   return ['', 0]
-}, (action) => {
-  if (action) getNativePlayer()?.skipAction?.(...action).catch(e => logger.debug('Skip button unavailable', e))
+})
+watch(nativeSkip, (action) => {
+  if (nativeSurfaceRequested.value && action) getNativePlayer()?.skipAction?.(...action).catch(e => logger.debug('Skip button unavailable', e))
 })
 
 const nativePlaybackHint = computed(() =>
@@ -1127,7 +1182,6 @@ const onNativeTogglePause = async () => {
 }
 
 const onNativeSeek = async (seconds) => {
-  // Relative: without a visible position an absolute seek would be a guess.
   await nativePlayer.seek(seconds, true)
 }
 
@@ -1302,13 +1356,15 @@ const restartNativePlayback = async () => {
     if (nativeOptions) return restartSurfaceStream(0)
     return nativePlayer.seek(0)
   }
-  await nativePlayer.start(uuid.value, 0)
+  await nativePlayer.restartAt(0)
 }
 
 const startNativePlayback = async () => {
   const override = numericRouteQuery('t')
   try {
     nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
+    void loadServerQualities(uuid.value, nativeGeneration)
+    void loadPlaybackPreferences()
     const result = await nativePlayer.start(uuid.value, override ?? null)
     status.value = 'native-streaming'
     loading.value = false
@@ -1362,21 +1418,22 @@ const nativePartyPlayer = {
   pause: () => nativePlayer.setPaused(true),
   playbackRate: (rate) => {
     if (rate == null) return nativePlayer.state.value.rate || 1
+    if (isDesktopApp()) return nativePlayer.setTrackProperty('speed', rate)
     return getNativePlayer()?.partyRate?.(rate)
   },
 }
 const partySync = usePartySync({
   partyStore,
   partyWs,
-  videoJsPlayer: computed(() => nativeSurfaceRequested.value ? nativePartyPlayer : videoJsPlayer.value),
+  videoJsPlayer: computed(() => usingNativePlayer.value ? nativePartyPlayer : videoJsPlayer.value),
   uuid,
   contentType,
-  transcodeStartPosition: computed(() => nativeSurfaceRequested.value ? 0 : transcodeStartPosition.value),
+  transcodeStartPosition: computed(() => usingNativePlayer.value ? 0 : transcodeStartPosition.value),
   onSeek: (position) => videoPlayerStore.seek(position),
 })
 
 watch(
-  [() => partyStore.activeParty?.guid, () => nativePlayer.state.value.loaded, nativeSurfaceRequested],
+  [() => partyStore.activeParty?.guid, () => nativePlayer.state.value.loaded, usingNativePlayer],
   ([partyId, loaded, native]) => {
     if (!native || !loaded || !partyId) return
     partySync.attachToPlayer(nativePartyPlayer)
@@ -1385,7 +1442,7 @@ watch(
   },
 )
 watch(nativePlayer.state, (state, previous) => {
-  if (!nativeSurfaceRequested.value || !state.loaded || switchingSurface || !partyStore.isInParty) return
+  if (!usingNativePlayer.value || !state.loaded || switchingSurface || !partyStore.isInParty) return
   if (!partyStore.isHost && !partyStore.activeParty?.allow_control) return
   if (state.paused !== previous.paused || state.rate !== previous.rate ||
       Math.abs(state.position - previous.position) > 2) {
@@ -1473,8 +1530,8 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     videoJsPlayer,
     playerState,
     videoElement,
-    playToken,
-    sessionId,
+    playToken: computed(() => desktopSession.value?.play_token || playToken.value),
+    sessionId: computed(() => desktopSession.value?.session_id || sessionId.value),
     streamPosition,
     transcodeStartPosition,
     bufferedAmount,
@@ -1501,6 +1558,20 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     shouldAutoAdvanceOnEnded: () => !cancelAdvance.value && (contentType.value === 'episode' || !!playlistId.value),
     playNextEpisode: playNextPlaybackItem,
   })
+
+const desktopSprites = computed(() => {
+  const manifest = trickplayManifest.value
+  const session = desktopSession.value?.session_id
+  if (!session || manifest?.session_id !== session || !manifest.ready) return null
+  const server = getServerUrl(window.location.origin).replace(/\/+$/, '')
+  return { ...manifest, sprites: manifest.sprites.map(({ url }) => ({
+    url: url?.startsWith('/api/stream/' + session + '/trickplay/') ? server + url : '',
+  })) }
+})
+const desktopNext = computed(() => {
+  if (cancelAdvance.value || !hasNextPlaybackItem.value || contentType.value !== 'episode') return null
+  return playbackExtras(uuid.value, null, null, [], 0, nextPlaybackItemData.value)
+})
 
 watch(
   [trickplayManifest, qualityChoices, selectedQuality, nextPlaybackItemData, sessionId,
@@ -1584,13 +1655,13 @@ watch(
           logger.debug('Failed to stop previous stream:', e.message),
         )
       }
-      if (nativePlayer.state.value.active) {
+      if (nativePlayer.state.value.active || desktopSession.value?.session_id) {
         // The native player knows its own position; asking it is the only way to report a
         // stop that is accurate to the second the user actually left.
         nativePlayer.stop().then((report) => {
-          if (!report || !report.position) return
+          if (!report || !(report.position ?? report.position_seconds)) return
           updateProgress(
-            report.position,
+            report.position ?? report.position_seconds,
             nativePlayer.state.value.duration || videoDuration.value || duration.value,
             { eventName: 'stop', uuid: oldId },
           )
@@ -1686,7 +1757,7 @@ const {
 // and skip-markers call videoPlayerStore.seek() instead of a forward-reference
 // closure over handleSeek.
 videoPlayerStore.registerSeekHandler((seconds) =>
-  nativeSurfaceRequested.value ? nativePlayer.seek(seconds) : handleSeek(seconds),
+  usingNativePlayer.value ? nativePlayer.seek(seconds) : handleSeek(seconds),
 )
 
 onUnmounted(() => {
@@ -1716,11 +1787,11 @@ onUnmounted(() => {
   // Release the native decoder. On Android the video lives in its own surface, so unmounting
   // the page without this leaves it drawing over whatever comes next — and its last position
   // is what the server should remember.
-  if (nativePlayer.state.value.active) {
+  if (nativePlayer.state.value.active || desktopSession.value?.session_id) {
     nativePlayer.stop().then((report) => {
-      if (!report || !report.position) return
+      if (!report || !(report.position ?? report.position_seconds)) return
       updateProgress(
-        report.position,
+        report.position ?? report.position_seconds,
         nativePlayer.state.value.duration || videoDuration.value,
         { eventName: 'stop' },
       )

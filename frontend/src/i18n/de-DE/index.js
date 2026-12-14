@@ -1773,6 +1773,14 @@ export default {
     // beschreiben den Statusbildschirm und die zwei Dinge, die sonst unsichtbar wären:
     // ob der Server umrechnet und ob die Wiedergabe fortgesetzt wurde.
     nativePlayback: {
+      volume: 'Lautstärke',
+      brightness: 'Bildhelligkeit',
+      lock: 'Sperren',
+      unlock: 'Entsperren',
+      fit: 'Einpassen',
+      fill: 'Bildschirm füllen',
+      direct: 'Direkte Wiedergabe',
+      drops: 'Verworfene Bilder',
       hint: 'Die Wiedergabe läuft im eigenen Fenster (mpv). Mit F wird es vollbild, mit Leertaste pausiert.',
       hintAndroid:
         'Das Video läuft im nativen Player. Mit der Zurück-Geste kehrst du zur Oberfläche zurück.',

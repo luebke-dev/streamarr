@@ -67,6 +67,10 @@ body.streamarr-native-video .q-header {
   background: transparent !important;
 }
 
+body.streamarr-native-video:has(.native-playback) .q-header {
+  visibility: hidden;
+}
+
 body.streamarr-native-video .game-stream-wrapper .stream-video {
   opacity: 0;
 }
