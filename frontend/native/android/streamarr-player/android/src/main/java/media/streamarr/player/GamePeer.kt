@@ -191,9 +191,11 @@ internal class GamePeer(
             // The default WebRTC track routes to call volume. Games and Media3
             // use the same Android media volume with independent per-track gains.
             val device = JavaAudioDeviceModule.builder(web.context.applicationContext)
+                // Avoid Android deep-buffer playback (hundreds of ms on Pixel speakers).
+                .setUseLowLatency(true)
                 .setAudioAttributes(AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                    .setUsage(AudioAttributes.USAGE_GAME)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_UNKNOWN)
                     .build())
                 .createAudioDeviceModule()
             try {
