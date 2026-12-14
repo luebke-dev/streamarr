@@ -54,6 +54,8 @@ pub struct PlaybackPlan {
     pub stream_host: String,
     /// The address the connection must actually go to, when the profile pins one.
     pub resolve_target: Option<String>,
+    /// Full item length, even when only part of an HLS playlist is available.
+    pub media_duration: Option<f64>,
     /// Where playback starts, in seconds.
     pub start_position: f64,
     /// Whether the position came from a stored resume point, for the UI to mention.
@@ -169,6 +171,7 @@ pub fn plan_playback(
         url,
         stream_host: server.host().unwrap_or_default().to_string(),
         resolve_target: resolve_target_for(server),
+        media_duration: duration,
         start_position: decision.position(),
         is_resuming: decision.is_resuming(),
         is_transcode: !response.is_direct_play(),
@@ -598,6 +601,7 @@ mod tests {
             HdrMode::Auto,
         )
         .unwrap();
+        assert_eq!(plan.media_duration, Some(3600.0));
         assert_eq!(plan.start_position, 0.0);
     }
 

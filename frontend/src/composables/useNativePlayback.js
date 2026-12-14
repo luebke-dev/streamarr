@@ -74,7 +74,7 @@ export function reducePlayerEvent(state, eventName, payload) {
     case 'player:state':
       next.position = payload?.position ?? state.position
       next.duration = payload?.duration ?? state.duration
-      if (payload?.rate) next.rate = payload.rate
+      if (payload?.rate || payload?.speed) next.rate = payload.rate || payload.speed
       next.paused = Boolean(payload?.paused)
       next.dialogue = Boolean(payload?.dialogue)
       next.ended = Boolean(payload?.ended)
@@ -144,7 +144,7 @@ export function usesNativePlayback({ isDesktop = false, isAndroid = false, conte
  * Throttling lives in the player core, so this calls only when the position actually
  * changed enough to matter.
  */
-export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onAction, gameOverlay = false } = {}) {
+export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty, onBack, onAction, gameOverlay = false } = {}) {
   const state = ref(initialPlayerState())
   // Driving the backdrop from the state rather than from the call sites keeps the one rule in
   // one place: the page is see-through exactly while the shell says a picture is playing.
@@ -247,7 +247,13 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
    * On a shell whose `negotiation` is `'ui'` this throws: the caller has to resolve the
    * stream first and call `open()`. See `negotiation` in `src/services/nativePlayer.js`.
    */
-  async function start(itemGuid, startOverride = null) {
+  let qualityHeight = null
+  let restarting = false
+  let stopping = null
+  async function start(itemGuid, startOverride = null, height = null) {
+    // A previous episode may still occupy the last server transcode slot.
+    if (stopping) await stopping
+    qualityHeight = height
     await subscribe()
     state.value = { ...initialPlayerState(), active: true, itemGuid }
     summary.value = null
@@ -255,7 +261,9 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     try {
       const result = gameOverlay
         ? await requirePlayer().start(itemGuid, startOverride, true)
-        : await requirePlayer().start(itemGuid, startOverride)
+        : height
+          ? await requirePlayer().start(itemGuid, startOverride, false, height)
+          : await requirePlayer().start(itemGuid, startOverride)
       summary.value = result
       state.value = reducePlayerEvent(state.value, 'player:started', result)
       return result
@@ -297,15 +305,29 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     }
   }
 
-  async function stop() {
-    try {
-      const report = await requirePlayer().stop()
-      lastReported = 0
-      return report
-    } catch (error) {
-      logger.warn('Wiedergabe konnte nicht beendet werden:', error)
-      return null
-    }
+  function stop() {
+    if (stopping) return stopping
+    const plan = summary.value
+    stopping = (async () => {
+      try {
+        const report = await requirePlayer().stop()
+        lastReported = 0
+        return report
+      } catch (error) {
+        logger.warn('Wiedergabe konnte nicht beendet werden:', error)
+        return null
+      } finally {
+        if (releaseSession && plan?.session_id && plan.play_token) {
+          try {
+            await releaseSession(plan.session_id, plan.play_token)
+          } catch {
+            logger.warn('Transcoding-Sitzung konnte nicht freigegeben werden')
+          }
+          if (summary.value === plan) summary.value = null
+        }
+      }
+    })().finally(() => { stopping = null })
+    return stopping
   }
 
   async function toggleFullscreen() {
@@ -316,7 +338,28 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     await requirePlayer().setPaused(paused)
   }
 
+  async function restartAt(target, height = qualityHeight) {
+    if (restarting || !state.value.itemGuid) return
+    restarting = true
+    const { paused, itemGuid } = state.value
+    try {
+      if (releaseSession && summary.value?.session_id) await stop()
+      await start(itemGuid, target, height)
+      if (paused) await setPaused(true)
+    } finally {
+      restarting = false
+    }
+  }
+
   async function seek(seconds, relative = false) {
+    const plan = summary.value
+    const target = Math.max(0, relative ? state.value.position + seconds : seconds)
+    // A resumed HLS playlist contains no earlier segments. For long jumps
+    // forward, avoid waiting for all intermediate segments to be encoded.
+    if (!gameOverlay && plan?.is_transcode && Number.isFinite(plan.stream_offset) &&
+        (target < plan.stream_offset || target > state.value.position + 60)) {
+      return restartAt(target)
+    }
     await requirePlayer().seek(seconds, relative)
   }
 
@@ -382,6 +425,7 @@ export function useNativePlayback({ onProgress, onSeek, onParty, onBack, onActio
     setPaused,
     toggleFullscreen,
     seek,
+    restartAt,
     setTrackProperty,
     fetchTracks,
     selectAudioTrack,
