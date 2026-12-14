@@ -145,3 +145,23 @@ it('edits the synced default in settings without replacing game-specific layouts
   expect(readPreferences().lockRadius).toBe(185)
   localStorage.clear()
 })
+
+it('keeps desktop input preferences tied to the selected game layout', () => {
+  localStorage.clear()
+  const first = useGameControlProfile('rdr')
+  first.selectProfile(true)
+  first.controls.value.deadzone = 0.25
+  first.controls.value.relative = false
+  first.controls.value.mouseSpeed = 1.6
+  const another = useGameControlProfile('other')
+  expect(another.controls.value).toMatchObject({ relative: true, mouseSpeed: 1, deadzone: 0.15 })
+  const restored = useGameControlProfile('rdr')
+  expect(restored.controls.value).toMatchObject({
+    relative: false,
+    mouseSpeed: 1.6,
+    deadzone: 0.25,
+  })
+  restored.selectProfile(false)
+  expect(restored.controls.value.relative).toBe(true)
+  localStorage.clear()
+})

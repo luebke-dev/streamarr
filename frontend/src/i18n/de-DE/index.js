@@ -1030,6 +1030,9 @@ export default {
     takeOverGame: 'Übernehmen',
     liveGame: 'Stream läuft',
     twoDevices: '2 Geräte verbunden',
+    newGameSession: 'Neue Sitzung',
+    gameSessionCheckFailed: 'Sitzungen konnten nicht geprüft werden. Bitte versuche es erneut.',
+    gameSessionEnded: 'Sitzung beendet. Du kannst das Spiel neu starten.',
     continuePlaying: 'Weiterspielen',
     continueReading: 'Weiterlesen',
     continueListeningPlaceholder: 'Keine Inhalte zum Fortsetzen verfügbar',
@@ -1759,6 +1762,13 @@ export default {
   // Episode Play Page
 
   playPage: {
+    gameInputProfile: 'Maus und Controller',
+    inputrelative: 'Relative Maus',
+    inputswapMouse: 'Maustasten tauschen',
+    inputreverseScroll: 'Scrollrichtung umkehren',
+    inputswapFace: 'A/B und X/Y tauschen',
+    inputpadMouse: 'Controller als Maus',
+    inputDeadzone: 'Stick-Totzone',
     // Native (Desktop-)Wiedergabe. Das Video läuft im eigenen mpv-Fenster; diese Texte
     // beschreiben den Statusbildschirm und die zwei Dinge, die sonst unsichtbar wären:
     // ob der Server umrechnet und ob die Wiedergabe fortgesetzt wurde.
@@ -1943,7 +1953,7 @@ export default {
     mediaOptions: 'Medienoptionen',
     movePip: 'Videofenster verschieben',
     moveHelp: 'Stick zum Verschieben · LB/RB für Größe · A fertig',
-    pipAuto: 'Nächste Folge automatisch starten',
+    pipTransparency: 'PiP-Transparenz',
     duckGame: 'Spielton bei Dialogen absenken (experimentell)',
     padBack: 'Zum Spiel',
     gameVideo: 'Medien',
@@ -1973,6 +1983,7 @@ export default {
     gameToolbar: 'Spielleiste',
     gameTouch: 'Touch-Steuerung',
     gameFullscreen: 'Vollbild',
+    gameMouseShortcut: 'Spielleiste und Mausfang umschalten · Strg + Alt + Umschalt + M',
     gamePointerLock: 'Maus sperren',
     gameMatchResolution: 'Auflösung anpassen',
     exitGame: 'Spiel verlassen?',
@@ -1982,12 +1993,15 @@ export default {
     leaveOffline: 'Stream verlassen',
     leaveOfflineHint: 'Ohne Verbindung kann Streamarr die Sitzung nicht sicher aktiv halten.',
     keepGame: 'Aktiv lassen',
+    gameDevices: 'Verbundene Geräte',
+    localDevice: 'dieses Gerät',
+    listenHere: 'Ton und PiP hierher holen',
     gameDisconnect: 'Trennen',
     gameStreaming: 'Spiel wird gestreamt',
     // Nativer Spielestream (Desktop-App): das Bild zeichnet die Shell.
     nativeGame: {
       buttons: { menu: 'Menü', media: 'Medien', audio: 'Ton', broadcast: 'Broadcast', leave: 'Verlassen' },
-      hud: 'Strg+Alt+Umschalt + H Menü, P Medien, A Ton, B Live',
+      hud: 'Strg+Alt+Umschalt + M Menü, P Medien, A Ton, B Live',
       resume: 'Zurück zum Spiel',
     },
   },

@@ -98,6 +98,7 @@
         :label="label(de, en)"
       />
     </div>
+    <BroadcastInputs />
     <q-expansion-item
       icon="mdi-keyboard"
       :label="label('Tastenkürzel im Spiel', 'In-game shortcuts')"
@@ -106,9 +107,36 @@
         {{ label('Strg + Alt + Umschalt zusammen mit', 'Use Ctrl + Alt + Shift with') }}
       </p>
       <div class="row q-col-gutter-sm q-px-md">
-        <div v-for="[key, de, en] in shortcuts" :key="key" class="col-12 col-sm-6">
-          <kbd>{{ key }}</kbd> · {{ label(de, en) }}
-        </div>
+        <q-select
+          v-for="[action, , de, en] in gameShortcuts"
+          :key="action"
+          class="col-12 col-sm-6"
+          dense
+          outlined
+          emit-value
+          map-options
+          :label="label(de, en)"
+          :options="keys"
+          :model-value="bindings[action]"
+          @update:model-value="
+            update('shortcuts', assignShortcut(settings.shortcuts, action, $event))
+          "
+        />
+        <p>
+          {{
+            label(
+              'Belegte Tasten werden getauscht. F11 bleibt Vollbild.',
+              'Assigned keys swap places. F11 always toggles fullscreen.',
+            )
+          }}
+        </p>
+        <q-btn
+          flat
+          no-caps
+          icon="mdi-restore"
+          :label="label('Kürzel zurücksetzen', 'Reset shortcuts')"
+          @click="update('shortcuts', {})"
+        />
       </div>
       <p class="q-pa-md">
         {{
@@ -125,6 +153,8 @@
   </div>
 </template>
 <script setup>
+import BroadcastInputs from './BroadcastInputs.vue'
+import { gameShortcuts, shortcutCodes, shortcutMap, assignShortcut } from 'src/utils/gameShortcuts'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -254,15 +284,8 @@ const toggles = [
   ['muteUnfocused', 'Ton bei Fokusverlust aus', 'Mute on focus loss'],
   ['keepAwake', 'Bildschirm wach halten', 'Keep display awake'],
 ]
-const shortcuts = [
-  ['Q', 'Beenden', 'Quit'],
-  ['X', 'Vollbild', 'Fullscreen'],
-  ['S', 'Statistik', 'Statistics'],
-  ['Z', 'Eingabe freigeben', 'Release input'],
-  ['M', 'Mausmodus', 'Mouse mode'],
-  ['C', 'Zeiger einblenden', 'Toggle cursor'],
-  ['K', 'Tastatur einfangen', 'Keyboard grab'],
-  ['L', 'Maus im Fenster halten', 'Confine cursor'],
-  ['D', 'Minimieren', 'Minimize'],
-]
+const keys = shortcutCodes.map((value) => ({ value, label: value.replace(/^(Key|Digit)/, '') }))
+const bindings = computed(() =>
+  Object.fromEntries(Object.entries(shortcutMap(settings.value.shortcuts)).map(([k, v]) => [v, k])),
+)
 </script>

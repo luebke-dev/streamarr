@@ -13,7 +13,13 @@
     @pointercancel="release"
     @lostpointercapture="release"
   >
-    <div v-if="browser" v-show="episode" ref="webHost" class="browser-pip"></div>
+    <div
+      v-if="browser"
+      v-show="episode"
+      ref="webHost"
+      class="browser-pip"
+      :style="{ opacity: videoOpacity }"
+    ></div>
     <output v-if="volumeGesture" class="swipe-level"
       ><q-icon name="mdi-volume-high" /> {{ levels.pipVideoVolume }}%</output
     >
@@ -195,7 +201,18 @@
         :label="t('playPage.movePip')"
         @click="beginMove"
       />
-      <q-toggle v-if="!movie" v-model="autoNext" :label="t('playPage.pipAuto')" />
+      <label class="mix-row">
+        <span>{{ t('playPage.pipTransparency') }}</span>
+        <input
+          v-model.number="transparency"
+          type="range"
+          min="0"
+          max="90"
+          step="5"
+          :aria-label="t('playPage.pipTransparency')"
+        />
+        <output>{{ transparency }}%</output>
+      </label>
       <q-toggle v-if="!browser" v-model="duck" :label="t('playPage.duckGame')" />
       <div v-for="group in trackGroups" :key="group.key">
         <strong>{{ t('playPage.nativePlayback.' + group.label) }}</strong>
@@ -220,9 +237,9 @@
   <button v-if="moving" class="pip-message game-control-bar" @click="moving = false">
     {{ t('playPage.moveHelp') }}
   </button>
-  <button v-if="countdown" class="pip-message game-control-bar" @click="cancelNext">
-    {{ t('player.nextEpisode') }} · {{ countdown }} s · {{ t('playPage.cancel') }}
-  </button>
+  <div v-if="countdown" class="pip-message game-control-bar" style="pointer-events: none">
+    {{ t('player.nextEpisode') }} · {{ countdown }} s
+  </div>
   <div v-if="mixer && !editing" class="mixer-layer" @pointerdown.self.prevent="mixer = false">
     <div class="audio-mixer game-control-bar" role="group" :aria-label="t('playPage.audioMixer')">
       <div v-if="systemVolume" class="mix-row">
@@ -343,6 +360,7 @@ import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
 const emit = defineEmits([
   'preview-frame',
+  'video-opacity',
   'companion',
   'frame',
   'game-volume',
@@ -434,15 +452,24 @@ const volumeIcon = computed(() => {
         : 'mdi-volume-high'
 })
 const stored = readPreferences()
-const autoNext = ref(stored.pipAutoNext !== false)
+const transparency = ref(
+  Number.isFinite(stored.pipTransparency) ? Math.max(0, Math.min(90, stored.pipTransparency)) : 0,
+)
+const videoOpacity = computed(() => (100 - transparency.value) / 100)
+watch(transparency, (value) => writePreferences({ ...readPreferences(), pipTransparency: value }))
+watch(
+  videoOpacity,
+  (value) => {
+    if (props.desktop) emit('video-opacity', value)
+  },
+  { immediate: true },
+)
 const duck = ref(Boolean(stored.duckGame))
 const moving = ref(false)
 const optionsOpen = ref(false)
 const tracks = shallowRef(null)
 const trackError = ref(false)
-watch([autoNext, duck], () =>
-  writePreferences({ ...readPreferences(), pipAutoNext: autoNext.value, duckGame: duck.value }),
-)
+watch(duck, () => writePreferences({ ...readPreferences(), duckGame: duck.value }))
 const trackGroups = computed(() => {
   const data = tracks.value
   if (!data) return []
@@ -723,7 +750,11 @@ function placeVideo() {
   }
   if (props.browser) return
   if (!box.width || !box.height) return
+  const video = el.parentElement?.querySelector('.stream-video')
+  // When WebRTC paints the game in front of Media3, blend the cutout instead.
+  const webGame = Boolean(video?.srcObject)
   const bounds = {
+    opacity: webGame ? 1 : videoOpacity.value,
     x: box.left / innerWidth,
     y: box.top / innerHeight,
     width: box.width / innerWidth,
@@ -732,8 +763,15 @@ function placeVideo() {
   getNativePlayer()
     ?.playbackExtras?.({ itemGuid: episode.value, bounds })
     .catch(() => {})
-  const video = el.parentElement?.querySelector('.stream-video')
   if (!video) return
+  video.style.mask = ''
+  if (webGame && transparency.value > 0) {
+    video.style.clipPath = ''
+    const rect = video.getBoundingClientRect()
+    const mask = `linear-gradient(rgba(0,0,0,${videoOpacity.value}) 0 0)`
+    video.style.mask = `${mask} ${box.left - rect.left}px ${box.top - rect.top}px / ${box.width}px ${box.height}px no-repeat exclude, linear-gradient(black 0 0)`
+    return
+  }
   const rect = video.getBoundingClientRect()
   const x = box.left - rect.left + 'px',
     y = box.top - rect.top + 'px'
@@ -747,6 +785,7 @@ function placeVideo() {
 watch(
   [
     framePoint,
+    videoOpacity,
     episode,
     frameSize,
     () => props.embedded,
@@ -767,7 +806,10 @@ watch(
     if (dock?.parentElement) observer?.observe(dock.parentElement)
     cleanup(() => {
       observer?.disconnect()
-      if (video) video.style.clipPath = ''
+      if (video) {
+        video.style.clipPath = ''
+        video.style.mask = ''
+      }
       drag = null
     })
   },
@@ -808,11 +850,12 @@ function changeEpisode(action, completed = false) {
   })
 }
 
-async function updateNavigation(guid) {
+let pendingNavigation
+function updateNavigation(guid) {
   episode.value = guid
   emit('show-toolbar')
   navigation.resetEpisodeNavigation()
-  if (!movie.value) await navigation.checkEpisodeNavigation()
+  pendingNavigation = movie.value ? null : navigation.checkEpisodeNavigation()
 }
 watch([duck, episode], ([enabled, itemGuid]) => {
   if (props.desktop && itemGuid && !music.value) {
@@ -848,25 +891,13 @@ function seekTo(seconds) {
   if (music.value) music.value.seek(seconds)
   else if (!waiting.value) player.seek(seconds)
 }
-const cancelled = ref(false)
 const countdown = computed(() => {
-  if (
-    !autoNext.value ||
-    cancelled.value ||
-    movie.value ||
-    !episode.value ||
-    !navigation.nextEpisodeData.value ||
-    waiting.value
-  )
+  if (movie.value || !episode.value || !navigation.nextEpisodeData.value?.guid || waiting.value)
     return 0
   const left = Math.ceil(total.value - position.value)
   return left > 0 && left <= 10 ? left : 0
 })
-function cancelNext() {
-  cancelled.value = true
-}
 watch(episode, () => {
-  cancelled.value = false
   optionsOpen.value = moving.value = false
 })
 const markers = ref(null)
@@ -894,15 +925,14 @@ const skip = computed(() => {
   return null
 })
 
-function finish() {
-  if (busy.value) return
-  if (
-    autoNext.value &&
-    !cancelled.value &&
-    !movie.value &&
-    navigation.nextEpisodeData.value?.guid
-  ) {
-    return changeEpisode('next', true)
+async function finish() {
+  if (busy.value || !current) return
+  if (!movie.value) {
+    // A resumed episode can end before the next-episode request completes.
+    const id = generation
+    await pendingNavigation
+    if (generation !== id || busy.value || !current) return
+    if (navigation.nextEpisodeData.value?.guid) return changeEpisode('next', true)
   }
   close(duration.value)
 }
@@ -1279,7 +1309,6 @@ defineExpose({
   snapshot,
   restore,
   countdown,
-  cancelNext,
   navigate,
   toggle,
   openPicker,

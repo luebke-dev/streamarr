@@ -10,6 +10,7 @@ const bridge = vi.hoisted(() => ({
   off: vi.fn(),
   auth: { fetchGamingPreferences: async () => ({}), updateGamingPreferences: vi.fn() },
   restore: vi.fn(),
+  picture: vi.fn(),
   get: vi.fn(),
   post: vi.fn(async () => ({ data: {} })),
 }))
@@ -26,7 +27,7 @@ vi.mock('src/components/GameVideo.vue', () => ({
   default: {
     name: 'GameVideo',
     template: '<div />',
-    methods: { action: vi.fn(), restore: bridge.restore },
+    methods: { action: bridge.picture, restore: bridge.restore },
   },
 }))
 
@@ -60,13 +61,17 @@ it('routes virtual controls and layout through the existing desktop game session
   await profiles[1].trigger('click')
   expect(profiles[1].attributes('aria-pressed')).toBe('true')
   expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
-    layout: { x: 0.98, y: 0.06, size: 100 },
+    layout: { x: 0.98, y: 0.06, size: 100, opacity: 1 },
   })
   const [, event] = bridge.listen.mock.calls.find(([name]) => name === 'game:picture')
   event({ payload: { x: 0.3, y: 0.8, size: 135 } })
   await flushPromises()
   expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
-    layout: { x: 0.3, y: 0.8, size: 135 },
+    layout: { x: 0.3, y: 0.8, size: 135, opacity: 1 },
+  })
+  view.getComponent({ name: 'GameVideo' }).vm.$emit('video-opacity', 0.4)
+  expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
+    layout: { x: 0.3, y: 0.8, size: 135, opacity: 0.4 },
   })
   view.getComponent({ name: 'TouchGamepad' }).vm.$emit('input', {
     buttons: Array(16).fill(false),
@@ -174,6 +179,7 @@ it('restores a playing episode on the first desktop frame and keeps PiP through 
 })
 
 it('keeps desktop controls over the native underlay and maps mouse input to the video', async () => {
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ relative: false }))
   const view = mount(GameStreamView, {
     props: {
       sessionId: 'native',
@@ -252,26 +258,162 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
     await flushPromises()
     expect(captured()).toBe(false)
     window.dispatchEvent(new Event('focus'))
-    keyEvent('keydown', 'w', 'KeyW')
+    const toggle = (repeat = false) =>
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', {
+          ctrlKey: true,
+          altKey: true,
+          shiftKey: true,
+          key: 'M',
+          code: 'KeyM',
+          cancelable: true,
+          repeat,
+        }),
+      )
     window.dispatchEvent(
       new KeyboardEvent('keydown', { ctrlKey: true, key: 'm', code: 'KeyM', cancelable: true }),
     )
+    keyEvent('keyup', 'm', 'KeyM')
+    await flushPromises()
+    expect(captured()).toBe(true)
+    keyEvent('keydown', 'w', 'KeyW')
+    expect(toggle()).toBe(false)
+    toggle(true)
     await flushPromises()
     expect(captured()).toBe(false)
     expect(keyboard().at(-1)).toMatchObject({ code: 'KeyW', pressed: false })
+    expect(surface.element.style.cursor).toBe('default')
+    const mouseEvents = () =>
+      bridge.invoke.mock.calls.filter(
+        ([cmd, payload]) =>
+          cmd === 'game_input' && ['mouseabs', 'mousemove', 'wheel'].includes(payload.message.type),
+      )
+    const initialMotion = mouseEvents().length
+    await surface.trigger('mousemove', { clientX: 720, clientY: 400 })
+    await surface.trigger('wheel', { deltaY: 15 })
+    expect(mouseEvents()).toHaveLength(initialMotion)
     const count = clicks().length
     await view.get('.stream-toolbar').trigger('mousedown', { button: 0 })
     expect(clicks()).toHaveLength(count)
     expect(view.get('.stream-toolbar').classes()).toContain('visible')
-    window.dispatchEvent(
-      new KeyboardEvent('keydown', { ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyH' }),
-    )
+    expect(toggle()).toBe(false)
     await flushPromises()
     expect(captured()).toBe(true)
+    expect(surface.element.style.cursor).toBe('none')
     expect(view.get('.stream-toolbar').classes()).not.toContain('visible')
   } finally {
     view.unmount()
   }
   expect(localGameSession.value).toBe('')
   expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+})
+
+it('leaves movement to native relative capture by default even at the window edge', async () => {
+  localStorage.clear()
+  bridge.invoke.mockClear()
+  const view = mount(GameStreamView, {
+    props: {
+      sessionId: 'native',
+      gameId: 'rdr',
+      gameTitle: 'RDR2',
+      desktopState: {
+        running: true,
+        phase: 'streaming',
+        stats: { embedded: true, native_pointer: true, resolution: [5120, 1440] },
+      },
+    },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true } },
+  })
+  try {
+    await flushPromises()
+    expect(
+      bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse,
+    ).toBe(true)
+    for (const [code, action] of Object.entries({
+      Space: 'pause',
+      PageUp: 'previous',
+      PageDown: 'next',
+      ArrowRight: 'forward',
+      ArrowLeft: 'rewind',
+      KeyU: 'mute',
+      KeyV: 'size',
+      KeyI: 'skip',
+      Backspace: 'close',
+    })) {
+      const chord = { code, ctrlKey: true, shiftKey: true, altKey: true, cancelable: true }
+      bridge.picture.mockClear()
+      window.dispatchEvent(new KeyboardEvent('keydown', chord))
+      window.dispatchEvent(new KeyboardEvent('keydown', { ...chord, repeat: true }))
+      expect(bridge.picture).toHaveBeenCalledExactlyOnceWith(action)
+      expect(
+        bridge.invoke.mock.calls.some(
+          ([cmd, p]) => cmd === 'game_input' && p.message.code === code,
+        ),
+      ).toBe(false)
+    }
+    window.dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(
+      bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse,
+    ).toBe(false)
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(
+      bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse,
+    ).toBe(true)
+    const surface = view.get('.stream-video')
+    surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720 })
+    await surface.trigger('mousemove', { clientX: 1279, clientY: 360 })
+    expect(
+      bridge.invoke.mock.calls.some(
+        ([cmd, p]) => cmd === 'game_input' && p.message.type === 'mouseabs',
+      ),
+    ).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+it('moves audio to the other player and parks only the selected peer', async () => {
+  vi.useFakeTimers()
+  bridge.auth.user = { guid: 'owner' }
+  let kick = false
+  let here = false
+  bridge.post.mockImplementation(async (url, body) => {
+    if (!url.endsWith('sessions/context')) return { data: {} }
+    const { id, action } = body.device
+    if (action === 'listen') here = true
+    const clients = { [id]: { kind: 'desktop', disconnect: kick }, phone: { kind: 'android' } }
+    return { data: { devices: { clients, owner: here && !kick ? id : 'phone' } } }
+  })
+  bridge.get.mockResolvedValue({ data: [] })
+  const view = mount(GameStreamView, {
+    props: {
+      sessionId: 'live',
+      gameId: 'game',
+      desktopState: { running: true, phase: 'streaming', width: 1920, height: 1080 },
+    },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true, QBadge: true } },
+  })
+  try {
+    await flushPromises()
+    expect(bridge.invoke).toHaveBeenCalledWith('game_volume', { gain: 0 })
+    await view.get('[aria-label="playPage.gameDevices"]').trigger('click')
+    expect(view.get('.exit-card').text()).toContain('Android')
+    const listen = view.findAll('.exit-card button').find((b) => b.text().includes('listenHere'))
+    await listen.trigger('click')
+    await flushPromises()
+    expect(bridge.invoke).toHaveBeenCalledWith('game_volume', { gain: 1 })
+    await view.get('.cancel-exit').trigger('click')
+    bridge.invoke.mockClear()
+    kick = true
+    await vi.advanceTimersByTimeAsync(2600)
+    await flushPromises()
+    expect(bridge.invoke).toHaveBeenCalledWith('game_keep_active')
+    expect(bridge.invoke).not.toHaveBeenCalledWith('game_stop')
+  } finally {
+    view.unmount()
+    delete bridge.auth.user
+    vi.useRealTimers()
+  }
 })

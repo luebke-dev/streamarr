@@ -785,10 +785,11 @@ export function useLightraysStreaming({
 
   const heldKeys = new Set()
   const heldButtons = new Set()
-  function key(code, pressed) {
+  function key(code, pressed, physical = false) {
     if (!code || !streaming.value || (pressed && suspended)) return
     if (pressed) heldKeys.add(code)
     else if (!heldKeys.delete(code)) return
+    if (physical && nativeInput) return nativeInput({ type: 'key', code, pressed }, true)
     sendInput({ type: 'key', code, pressed })
   }
   function mouseButton(button, pressed) {
@@ -820,7 +821,7 @@ export function useLightraysStreaming({
     if (!streaming.value || e.defaultPrevented || document.hidden) return
     if (e.target?.closest?.('.video-picker, .exit-card, input, textarea, [contenteditable=true]'))
       return
-    if (e.ctrlKey && e.key === 'm') return
+    if (!nativeInput && e.ctrlKey && e.key === 'm') return
     const code = physicalKey(e)
     if (!code) return
     if (nativeInput && suspended && document.hasFocus() && !videoEl?.closest('[inert]'))
@@ -828,7 +829,7 @@ export function useLightraysStreaming({
     if (suspended) return
     e.preventDefault()
     e.stopPropagation()
-    if (!heldKeys.has(code)) key(code, true)
+    if (!heldKeys.has(code)) key(code, true, true)
   }
 
   function onKeyup(e) {
@@ -836,7 +837,7 @@ export function useLightraysStreaming({
     if (!streaming.value || !heldKeys.has(code)) return
     e.preventDefault()
     e.stopPropagation()
-    key(code, false)
+    key(code, false, true)
   }
 
   // Lightrays uses W3C positions. Keep the two triggers separate from
@@ -1194,13 +1195,16 @@ export function useLightraysStreaming({
     }
   }
 
-  function suspendGamepad() {
+  function resetControls() {
     resetMenu()
     cancelView()
     releaseInputs()
-    suspended = true
     if (androidPad) androidPad = neutral
     releaseGamepad()
+  }
+  function suspendGamepad() {
+    resetControls()
+    suspended = true
   }
   function resumeGamepad() {
     suspended = false
@@ -1241,7 +1245,7 @@ export function useLightraysStreaming({
     if (!videoEl || suspended || !streaming.value) return
     const settings = nativeMouse?.()
     // Wayland delivers raw deltas directly to the native stream worker.
-    if (settings?.relativeCaptured) return
+    if (settings?.captured === false || settings?.relativeCaptured) return
     if (pointerLocked) {
       const speed = settings?.mouseSpeed || 1
       sendInput({ type: 'mousemove', dx: e.movementX * speed, dy: e.movementY * speed })
@@ -1309,7 +1313,9 @@ export function useLightraysStreaming({
   }
   function onWheel(e) {
     e.preventDefault()
-    const direction = nativeMouse?.().reverseScroll ? -1 : 1
+    const settings = nativeMouse?.()
+    if (settings?.captured === false) return
+    const direction = settings?.reverseScroll ? -1 : 1
     sendInput({ type: 'wheel', dx: e.deltaX * direction, dy: e.deltaY * direction })
   }
   function onPointerlockchange() {
@@ -1901,6 +1907,7 @@ export function useLightraysStreaming({
     capturePad,
     navigateMenu,
     suspendGamepad,
+    resetControls,
     resumeGamepad,
     releaseInputs,
     setGameVolume,

@@ -1,12 +1,11 @@
-vi.mock('boot/axios', () => ({
-  api: {
-    get: async (path) => ({
-      data: path.startsWith('/api/overlays/')
-        ? new Blob(['poster'], { type: 'image/jpeg' })
-        : { next_episode: { guid: 'second' } },
-    }),
-  },
+const api = vi.hoisted(() => ({
+  get: async (path) => ({
+    data: path.startsWith('/api/overlays/')
+      ? new Blob(['poster'], { type: 'image/jpeg' })
+      : { next_episode: { guid: 'second' } },
+  }),
 }))
+vi.mock('boot/axios', () => ({ api }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
@@ -122,6 +121,7 @@ it('resumes an episode and releases only the video session on close', async () =
   expect(mocks.playbackExtras).toHaveBeenCalledWith({
     itemGuid: 'ep',
     bounds: {
+      opacity: 1,
       x: 20 / innerWidth,
       y: 25 / innerHeight,
       width: 120 / innerWidth,
@@ -130,6 +130,16 @@ it('resumes an episode and releases only the video session on close', async () =
   })
   await target.trigger('pointerup', touch)
   expect(view.emitted('frame')[0][0].x).toBe(0.5)
+  view.vm.optionsOpen = true
+  await flushPromises()
+  const transparency = view.get('input[aria-label="playPage.pipTransparency"]')
+  await transparency.setValue('65')
+  expect(mocks.playbackExtras).toHaveBeenLastCalledWith({
+    itemGuid: 'ep',
+    bounds: expect.objectContaining({ opacity: 0.35 }),
+  })
+  await transparency.setValue('0')
+  view.vm.optionsOpen = false
   await view.setProps({ frame: { x: 0.5, y: 0.1, size: 145 } })
   expect(target.element.style.getPropertyValue('--pip-size')).toBe('1.45')
   expect(target.element.style.left).toBe('50%')
@@ -211,6 +221,12 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
   await view.get('.q-item').trigger('click')
   await flushPromises()
   expect(player.start).toHaveBeenCalledWith('first', 91)
+  view.vm.optionsOpen = true
+  await flushPromises()
+  await view.get('input[aria-label="playPage.pipTransparency"]').setValue('65')
+  expect(view.emitted('video-opacity').at(-1)).toEqual([0.35])
+  expect(JSON.parse(localStorage.getItem('streamarr.desktop.game.v1')).pipTransparency).toBe(65)
+  view.vm.optionsOpen = false
   view.vm.mixer = true
   await flushPromises()
   const sliders = view.findAll('.mix-row input')
@@ -445,8 +461,7 @@ it('shows countdown, changes audio tracks, moves the video and remembers the epi
   expect(view.get('.now-playing img').attributes('src')).toMatch(/^blob:/)
   expect(view.vm.snapshot()).toMatchObject({ kind: 'episode', season: 2, episode: 4, position: 95 })
   expect(view.vm.countdown).toBe(5)
-  await view.get('.pip-message').trigger('click')
-  expect(view.vm.countdown).toBe(0)
+  expect(view.find('button.pip-message').exists()).toBe(false)
   await view.get('[aria-label="playPage.mediaOptions"]').trigger('click')
   await flushPromises()
   await view
@@ -519,3 +534,73 @@ it('restores music at the shared level without replacing the local volume prefer
   view.unmount()
   expect(audio.setVolume).toHaveBeenLastCalledWith(0.5, false)
 })
+
+it('advances PiP exactly once even with autoplay previously disabled', async () => {
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ pipAutoNext: false }))
+  mocks.getContinueWatching.mockResolvedValue([{ episode_guid: 'first', show_title: 'Series' }])
+  player.start = vi.fn(async () => ({}))
+  player.setTrackProperty = vi.fn()
+  player.state.value = { active: true, loaded: true, position: 95, duration: 100 }
+  const view = mount(GameVideo, {
+    props: { desktop: true },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await view.vm.openPicker()
+    await view.get('.q-item').trigger('click')
+    await flushPromises()
+    expect(view.vm.countdown).toBe(5)
+    await view.get('[aria-label="playPage.mediaOptions"]').trigger('click')
+    expect(view.get('.pip-options').text()).not.toContain('playPage.pipAuto')
+    player.state.value = { ...player.state.value, ended: true, position: 100 }
+    await flushPromises()
+    expect(player.start.mock.calls).toEqual([
+      ['first', 0],
+      ['second', 0],
+    ])
+  } finally {
+    view.unmount()
+    localStorage.clear()
+  }
+})
+
+it.each(['available', 'last', 'closed'])(
+  'handles a delayed next episode response at PiP end (%s)',
+  async (scenario) => {
+    let resolve
+    const next = new Promise((done) => {
+      resolve = done
+    })
+    const get = api.get
+    const request = vi
+      .spyOn(api, 'get')
+      .mockImplementation((path) => (path.endsWith('/first/next-episode') ? next : get(path)))
+    mocks.getContinueWatching.mockResolvedValue([{ episode_guid: 'first', show_title: 'Series' }])
+    player.start = vi.fn(async () => ({}))
+    player.stop.mockClear()
+    player.setTrackProperty = vi.fn()
+    player.state.value = { active: true, loaded: true, position: 99, duration: 100 }
+    const view = mount(GameVideo, {
+      props: { desktop: true },
+      global: { mocks: { $t: (key) => key } },
+    })
+    try {
+      await view.vm.openPicker()
+      await view.get('.q-item').trigger('click')
+      await flushPromises()
+      player.state.value = { ...player.state.value, ended: true, position: 100 }
+      await flushPromises()
+      expect(player.stop).not.toHaveBeenCalled()
+      if (scenario === 'closed') view.vm.action('close')
+      resolve({ data: { next_episode: scenario === 'last' ? null : { guid: 'second' } } })
+      await flushPromises()
+      expect(player.start.mock.calls.map(([id]) => id)).toEqual(
+        scenario === 'available' ? ['first', 'second'] : ['first'],
+      )
+      expect(player.stop).toHaveBeenCalledTimes(1)
+    } finally {
+      view.unmount()
+      request.mockRestore()
+    }
+  },
+)

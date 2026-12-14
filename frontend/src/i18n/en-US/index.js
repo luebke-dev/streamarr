@@ -1022,6 +1022,9 @@ export default {
     takeOverGame: 'Take over',
     liveGame: 'Streaming now',
     twoDevices: '2 devices connected',
+    newGameSession: 'New session',
+    gameSessionCheckFailed: 'Could not check game sessions. Please try again.',
+    gameSessionEnded: 'Session ended. You can start the game again.',
     continuePlaying: 'Continue Playing',
     continueReading: 'Continue Reading',
     continueListeningPlaceholder: 'No content to continue',
@@ -2141,6 +2144,13 @@ export default {
   // Episode Play Page
 
   playPage: {
+    gameInputProfile: 'Mouse and controller',
+    inputrelative: 'Relative mouse',
+    inputswapMouse: 'Swap mouse buttons',
+    inputreverseScroll: 'Reverse scrolling',
+    inputswapFace: 'Swap A/B and X/Y',
+    inputpadMouse: 'Controller mouse mode',
+    inputDeadzone: 'Stick deadzone',
     // Native (desktop) playback. The video runs in mpv's own window, so these describe
     // the status screen and the two things that are otherwise invisible: that the server
     // is transcoding, and that playback resumed from a stored position.
@@ -2321,7 +2331,7 @@ export default {
     mediaOptions: 'Media options',
     movePip: 'Move video',
     moveHelp: 'Stick to move · LB/RB to resize · A to finish',
-    pipAuto: 'Play next episode automatically',
+    pipTransparency: 'PiP transparency',
     duckGame: 'Lower game volume during dialogue (experimental)',
     padBack: 'Back to game',
     gameVideo: 'Media',
@@ -2351,6 +2361,7 @@ export default {
     gameToolbar: 'Game toolbar',
     gameTouch: 'Touch controls',
     gameFullscreen: 'Fullscreen',
+    gameMouseShortcut: 'Toggle toolbar and mouse capture · Ctrl + Alt + Shift + M',
     gamePointerLock: 'Lock Mouse',
     gameMatchResolution: 'Match resolution',
     exitGame: 'Leave game?',
@@ -2360,12 +2371,15 @@ export default {
     leaveOffline: 'Leave stream',
     leaveOfflineHint: 'Streamarr cannot guarantee the session will stay active while disconnected.',
     keepGame: 'Keep active',
+    gameDevices: 'Connected devices',
+    localDevice: 'this device',
+    listenHere: 'Move audio and PiP here',
     gameDisconnect: 'Disconnect',
     gameStreaming: 'Game is streaming',
     // Native game stream (desktop app): the picture is drawn by the shell.
     nativeGame: {
       buttons: { menu: 'Menu', media: 'Media', audio: 'Audio', broadcast: 'Broadcast', leave: 'Leave' },
-      hud: 'Ctrl+Alt+Shift + H Menu, P Media, A Audio, B Live',
+      hud: 'Ctrl+Alt+Shift + M Menu, P Media, A Audio, B Live',
       resume: 'Return to game',
     },
   },

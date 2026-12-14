@@ -17,8 +17,8 @@ export function endOwnGame(sessionId) {
   return api.post('/api/lightrays/sessions/stop', { session_id: sessionId })
 }
 
-export async function activeGames() {
-  const { data } = await api.get('/api/lightrays/sessions', { params: { previews: true } })
+export async function activeGames(previews = true) {
+  const { data } = await api.get('/api/lightrays/sessions', { params: { previews } })
   return data
 }
 
@@ -116,18 +116,23 @@ export function watchAndroidGames(router, auth) {
   )
 }
 
-export async function publishGameContext(sessionId, stats, media) {
+export async function publishGameContext(sessionId, stats, media, device) {
   const resolution = stats?.resolution || ''
   const bounded = (value, max) => Math.min(max, Math.max(0, Math.round(Number(value) || 0)))
-  const { data } = await api.post('/api/lightrays/sessions/context', {
-    session_id: sessionId,
-    resolution: /^\d{1,5}[x×]\d{1,5}$/.test(resolution) ? resolution : '',
-    fps: bounded(stats?.fps, 1000),
-    ping: bounded(stats?.rtt, 60000),
-    loss: bounded(stats?.loss, 100),
-    media,
-  })
-  return data?.elapsed_seconds
+  const { data } = await api.post(
+    '/api/lightrays/sessions/context',
+    {
+      session_id: sessionId,
+      resolution: /^\d{1,5}[x×]\d{1,5}$/.test(resolution) ? resolution : '',
+      fps: bounded(stats?.fps, 1000),
+      ping: bounded(stats?.rtt, 60000),
+      loss: bounded(stats?.loss, 100),
+      media,
+      device,
+    },
+    { timeout: 4000 },
+  )
+  return data
 }
 
 export async function companionForSession(id, takeover = false) {

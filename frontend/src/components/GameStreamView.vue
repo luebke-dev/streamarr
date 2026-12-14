@@ -70,6 +70,7 @@
         v-if="embedded"
         ref="videoRef"
         class="stream-video desktop-input"
+        :style="{ cursor: captureMouse ? 'none' : 'default' }"
         tabindex="-1"
         @pointerdown="focusGame"
       />
@@ -305,6 +306,38 @@
             />
           </div>
         </div>
+        <details v-if="desktop && embedded">
+          <summary>{{ $t('playPage.gameInputProfile') }}</summary>
+          <div class="column">
+            <q-toggle
+              v-for="name in ['relative', 'swapMouse', 'reverseScroll', 'swapFace', 'padMouse']"
+              :key="name"
+              v-model="controls[name]"
+              dense
+              :label="$t('playPage.input' + name)"
+            />
+            <label
+              >{{ $t('settings.mouseSpeed') }} · {{ controls.mouseSpeed }}×
+              <input
+                type="range"
+                min="0.1"
+                max="3"
+                step="0.1"
+                v-model.number="controls.mouseSpeed"
+              />
+            </label>
+            <label
+              >{{ $t('playPage.inputDeadzone') }} · {{ Math.round(controls.deadzone * 100) }}%
+              <input
+                type="range"
+                min="0"
+                max="0.45"
+                step="0.01"
+                v-model.number="controls.deadzone"
+              />
+            </label>
+          </div>
+        </details>
         <q-btn
           outline
           no-caps
@@ -351,6 +384,7 @@
         :desktop="desktop"
         :embedded="embedded"
         @preview-frame="sendDesktopLayout"
+        @video-opacity="setVideoOpacity"
         :browser="!android && !desktop"
         :editing="editing"
         :dock="mediaDock"
@@ -374,7 +408,7 @@
         :aria-label="$t('playPage.unlockToolbar')"
         @click="toggleToolbarLock"
       />
-      <!-- Toolbar (Ctrl+M) -->
+      <!-- Toolbar -->
       <div
         data-move="toolbar"
         :style="gamePosition(positions.toolbar)"
@@ -434,6 +468,16 @@
             @click="toggleGameVideo"
           />
           <q-btn
+            v-if="deviceState"
+            flat dense size="15px"
+            :icon="listening ? 'mdi-devices' : 'mdi-volume-off'"
+            :aria-label="$t('playPage.gameDevices')"
+            @click="openGameDialog('devices')"
+          >
+            <q-badge v-if="devices.length > 1" floating color="primary">{{ devices.length }}</q-badge>
+            <q-tooltip>{{ $t('playPage.gameDevices') }}</q-tooltip>
+          </q-btn>
+          <q-btn
             v-if="gameVideo"
             flat
             dense
@@ -481,12 +525,14 @@
             icon="mdi-mouse"
             tabindex="-1"
             :aria-label="$t('playPage.gamePointerLock')"
+            :aria-keyshortcuts="desktop ? 'Control+Alt+Shift+M' : undefined"
             @click="toggleMouseCapture"
           >
             <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
               $t('playPage.gamePointerLock')
             }}</span>
-            <q-tooltip class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
+            <q-tooltip v-if="desktop">{{ $t('playPage.gameMouseShortcut') }}</q-tooltip>
+            <q-tooltip v-else class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
           </q-btn>
           <q-btn
             v-if="!touchDevice"
@@ -816,7 +862,9 @@
         <div>{{ $t('playPage.gameJitter') }}: {{ stats.jitter }}ms</div>
         <div v-if="desktop && (stats.fastMotion || stats.dmaBuf)">
           {{
-            [stats.fastMotion && 'Motion', stats.dmaBuf && 'DMA-BUF'].filter(Boolean).join(' · ')
+            [stats.fastMotion && 'Motion', stats.dmaBuf && 'DMA-BUF', stats.colorMode]
+              .filter(Boolean)
+              .join(' · ')
           }}
         </div>
         <div v-if="desktop && stats.encoderScale < 100">Encoder · {{ stats.encoderScale }} %</div>
@@ -889,8 +937,29 @@
     </div>
 
     <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
+      <section v-if="gameDialog === 'devices'" class="exit-card" role="dialog"
+        aria-modal="true" aria-labelledby="devices-title">
+        <h2 id="devices-title">{{ $t('playPage.gameDevices') }}</h2>
+        <div v-for="client in devices" :key="client.id" class="row items-center q-gutter-sm q-mb-sm">
+          <q-icon :name="deviceIcons[client.kind]" size="22px" />
+          <span class="col">
+            {{ deviceNames[client.kind] }}
+            <small v-if="client.id === localPlayer.id">({{ $t('playPage.localDevice') }})</small>
+          </span>
+          <q-icon v-if="client.id === deviceState.owner" name="mdi-volume-high" size="20px" />
+          <q-btn v-if="client.id !== localPlayer.id" flat no-caps color="red-3"
+            :disable="deviceBusy || client.disconnect" :label="$t('playPage.gameDisconnect')"
+            @click="deviceCommand('disconnect', client.id)" />
+        </div>
+        <p v-if="deviceError" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
+        <div class="row justify-end q-gutter-sm">
+          <q-btn flat no-caps class="cancel-exit" :label="$t('playPage.cancel')" @click="dismissDialog" />
+          <q-btn v-if="!listening" unelevated no-caps color="primary" :disable="deviceBusy"
+            :label="$t('playPage.listenHere')" @click="deviceCommand('listen')" />
+        </div>
+      </section>
       <section
-        v-if="gameDialog === 'twitch'"
+        v-else-if="gameDialog === 'twitch'"
         role="dialog"
         aria-modal="true"
         aria-labelledby="twitch-title"
@@ -1043,6 +1112,8 @@
 </template>
 
 <script setup>
+import { generateDeviceId } from 'src/utils/deviceIdentity'
+import { shortcutMap } from 'src/utils/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/utils/desktopGameHud'
 import { usePosterSource } from 'src/composables/usePosterSource'
@@ -1127,13 +1198,12 @@ const embedded = ref(false)
 const waitingForSurface = computed(
   () => desktop && !embedded.value && props.desktopState.stats?.embedded !== false,
 )
-const nativePointer = ref(false)
+const nativePointer = computed(() => !!props.desktopState?.stats?.native_pointer)
 if (desktop)
   watch(
     () => props.desktopState.stats?.embedded,
     (value) => {
       if (value) {
-        nativePointer.value = !!props.desktopState.stats.native_pointer
         embedded.value = true
       }
     },
@@ -1169,6 +1239,7 @@ const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
 const { controls, personal, selectProfile, flush } = useGameControlProfile(props.gameId, auth)
 const saved = readPreferences()
+const shortcuts = shortcutMap(saved.shortcuts)
 const warningsEnabled = ref(saved.warnings !== false)
 function saveWarnings(warnings) {
   writePreferences({ ...readPreferences(), warnings })
@@ -1307,10 +1378,12 @@ function updateFrame(frame, key = 'pip') {
     controls.value.touchLayout = { ...controls.value.touchLayout, [key]: frame }
 }
 function toggleMixer() {
+  if (!listening.value) return openGameDialog('devices')
   settingsOpen.value = false
   gameVideo.value.mixer = !gameVideo.value.mixer
 }
 function toggleGameVideo() {
+  if (!listening.value) return openGameDialog('devices')
   gameVideo.value?.openPicker()
   if (!padMenu.value) toolbarVisible.value = false
 }
@@ -1368,8 +1441,10 @@ const emit = defineEmits([
 
 // Only the input transport changes. SDL already owns WebRTC and physical controllers.
 const nativeInput = desktop
-  ? (message) =>
-      invoke('game_input', { message }).catch((error) => logger.debug('Game input', error))
+  ? (message, physical) =>
+      invoke('game_input', physical ? { message, physical } : { message }).catch((error) =>
+        logger.debug('Game input', error),
+      )
   : null
 const gameDialog = ref('')
 const exitFailed = ref(false)
@@ -1413,8 +1488,10 @@ const stream = useLightraysStreaming({
   nativeMouse: desktop
     ? () => ({
         ...saved,
+        ...controls.value,
         nativePointer: nativePointer.value,
-        relativeCaptured: nativePointer.value && saved.relative && captureMouse.value,
+        captured: captureMouse.value,
+        relativeCaptured: nativePointer.value && controls.value.relative && captureMouse.value,
         resolution: props.desktopState.stats?.resolution ?? [
           props.desktopState.width,
           props.desktopState.height,
@@ -1423,7 +1500,18 @@ const stream = useLightraysStreaming({
     : null,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
+const localPlayer = { id: generateDeviceId(), kind: desktop ? 'desktop' : android ? 'android' : 'browser' }
+const deviceNames = { desktop: 'Desktop', android: 'Android', browser: 'Browser' }
+const deviceIcons = { desktop: 'mdi-monitor', android: 'mdi-cellphone', browser: 'mdi-web' }
+const deviceState = ref(null)
+const devices = computed(() => Object.entries(deviceState.value?.clients || {}).map(([id, row]) => ({ id, ...row })))
+const listening = computed(() => !deviceState.value || deviceState.value.owner === localPlayer.id)
+const deviceBusy = ref(false)
+const deviceError = ref(false)
+let requestedGain = 1
 function setGameVolume(gain) {
+  requestedGain = gain
+  if (!listening.value) gain = 0
   if (desktop)
     return invoke('game_volume', { gain }).catch((error) => logger.debug('Game volume', error))
   stream.setGameVolume?.(gain)
@@ -1487,6 +1575,7 @@ const stats = computed(() => {
     encoderScale: stream.stats?.value?.encoderScale,
     fastMotion: info.fast_motion,
     dmaBuf: info.dma_buf,
+    colorMode: info.color_mode,
     loss: stream.stats?.value?.loss,
     stalled: stream.stats?.value?.stalled,
     reduced: stream.stats?.value?.reduced,
@@ -1740,32 +1829,72 @@ function queueQuality() {
   clearTimeout(qualityTimer)
   qualityTimer = setTimeout(tuneQuality, 250)
 }
+async function deviceCommand(action, target) {
+  if (deviceBusy.value) return
+  deviceBusy.value = true
+  deviceError.value = false
+  try {
+    if (sending) await sending.catch(() => {})
+    deviceError.value = !(await publish(false, action, target))
+  } finally {
+    deviceBusy.value = false
+  }
+}
 async function flushContext() {
   if (sending) await sending.catch(() => {})
-  await publish(true)
+  await publish(true, 'leave')
 }
-async function publish(parked = false) {
+async function publish(parked = false, action = 'pulse', target) {
   if (disposed || sending || !streaming.value || !props.sessionId || !auth.user?.guid) return
   const media = gameVideo.value?.snapshot?.()
-  if (media === undefined && gameVideo.value?.snapshot) return
+  const wasListening = listening.value
+  const report = wasListening && media !== undefined
+    ? media ? { ...media, parked: parked === true } : shared ? null : undefined
+    : undefined
   try {
     const id = props.sessionId
-    sending = publishGameContext(
-      id,
-      stats.value,
-      media ? { ...media, parked: parked === true } : shared ? null : undefined,
-    )
-    const elapsed = await sending
+    sending = publishGameContext(id, stats.value, report, {
+      ...localPlayer, action: deviceState.value || action !== 'pulse' ? action : 'join', target,
+    })
+    const response = await sending
     if (disposed || props.sessionId !== id) return
+    const elapsed = response?.elapsed_seconds ?? response
     if (Number.isFinite(elapsed)) {
-      sessionOrigin = performance.now() - elapsed * 1000
+      sessionOrigin = Math.min(sessionOrigin ?? Infinity, performance.now() - elapsed * 1000)
       tickSession()
     }
-    shared = Boolean(media)
+    if (parked) return true
+    if (media !== undefined && wasListening) shared = Boolean(media)
+    if (!response?.devices) return true
+    deviceState.value = response.devices
+    const remoteLeave = deviceState.value.clients[localPlayer.id]?.disconnect
+    if (wasListening !== listening.value || remoteLeave) {
+      setGameVolume(requestedGain)
+      touchPad.value?.reset()
+      stream.resetControls?.()
+      if (!listening.value) {
+        shared = false
+        gameVideo.value?.close?.()
+      }
+    }
+    if (remoteLeave && !exiting.value) {
+      // Park this peer only. The requester keeps the game and broadcast.
+      void confirmExit('keep', 'keep', true)
+    } else if (!wasListening && listening.value) {
+      await restoreCompanion(id)
+    }
+    return true
   } catch {
-    /* telemetry must never interrupt a game */
+    return false
   } finally {
     sending = null
+  }
+}
+
+async function restoreCompanion(id) {
+  const media = await companionForSession(id, true).catch(() => null)
+  if (media && !disposed && props.sessionId === id && listening.value) {
+    await gameVideo.value?.restore(media)
   }
 }
 let restored = false
@@ -1779,20 +1908,27 @@ watch(
     if (!active || !id || !auth.user?.guid) return
     contextTimer = setInterval(() => {
       if (!exiting.value) void publish()
-    }, 10000)
+    }, 2500)
     if (!restored && props.attached) {
       restored = true
-      const media = await companionForSession(id, props.takeover).catch(() => null)
-      if (media && !disposed && props.sessionId === id) await gameVideo.value?.restore(media)
+      await publish()
+      await restoreCompanion(id)
     }
     if (!disposed) void publish()
   },
   { immediate: true, flush: 'post' },
 )
 let unlisten
+let desktopOpacity = 1
+let desktopFrame
+function setVideoOpacity(value) {
+  desktopOpacity = value
+  sendDesktopLayout(desktopFrame)
+}
 function sendDesktopLayout(frame) {
+  desktopFrame = frame
   const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
-  invoke('game_overlay', { layout: { x, y, size } }).catch((error) =>
+  invoke('game_overlay', { layout: { x, y, size, opacity: desktopOpacity } }).catch((error) =>
     logger.debug('Game layout', error),
   )
 }
@@ -1823,9 +1959,21 @@ function focusGame() {
   videoRef.value?.focus({ preventScroll: true })
 }
 function toggleMouseCapture() {
-  if (!nativePointer.value) return stream.togglePointerLock()
-  toolbarVisible.value = !toolbarVisible.value
-  if (!toolbarVisible.value) videoRef.value?.focus({ preventScroll: true })
+  if (!desktop) return stream.togglePointerLock()
+  if (interrupted.value || gameDialog.value || editing.value || gameVideo.value?.visible) return
+  if (!toolbarVisible.value) {
+    toolbarVisible.value = true
+    return
+  }
+  resumeDesktop()
+  if (!embedded.value) return
+  const surface = videoRef.value
+  surface?.focus({ preventScroll: true })
+  if (!nativePointer.value && controls.value.relative && !document.pointerLockElement) {
+    surface?.requestPointerLock?.()?.catch(() => {
+      toolbarVisible.value = true
+    })
+  }
 }
 function toggleToolbarLock() {
   toolbarLocked.value = !toolbarLocked.value
@@ -1871,7 +2019,15 @@ if (desktop) {
   const hud = computed(() => ({
     viewport: viewport.value,
     focused: windowFocused.value,
+    listening: listening.value,
     captureMouse: captureMouse.value,
+    inputProfile: {
+      relative: controls.value.relative,
+      mouseSpeed: controls.value.mouseSpeed,
+      deadzone: controls.value.deadzone,
+      swapFace: controls.value.swapFace,
+      padMouse: controls.value.padMouse,
+    },
     ...desktopGameHud({
       title: props.gameTitle,
       clock: localTime.value,
@@ -1995,7 +2151,6 @@ function onPadMenu(action) {
   if (video?.visible) return video.navigate(action)
   if (action === 'back') {
     if (video?.optionsOpen) video.optionsOpen = false
-    else if (video?.countdown) video.cancelNext()
     else if (video?.mixer) video.mixer = false
     else if (settingsOpen.value) settingsOpen.value = false
     else if (twitchOpen.value) twitchOpen.value = false
@@ -2074,7 +2229,8 @@ onMounted(async () => {
     syncWindow()
     const { listen } = await import('@tauri-apps/api/event')
     unlisten = await listen('game:picture', ({ payload }) => {
-      if (typeof payload === 'object') return updateFrame(payload)
+      if (typeof payload === 'object')
+        return updateFrame({ x: payload.x, y: payload.y, size: payload.size })
       if (['picker', 'controls', 'mixer', 'broadcast'].includes(payload)) {
         if (editing.value) finishLayout(false)
         settingsOpen.value = keyboard.value = false
@@ -2187,6 +2343,7 @@ watch(toolbarVisible, (visible) => {
     if (document.pointerLockElement) document.exitPointerLock?.()
   }
   if (!visible) {
+    if (embedded.value) keyboard.value = false
     if (desktop && controllerMenu.value) {
       invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
       toolbarVisible.value = !embedded.value
@@ -2206,31 +2363,38 @@ watch(status, (next) => {
 })
 
 function onKeyDown(e) {
-  if (embedded.value && !gameDialog.value && !editing.value && !gameVideo.value?.visible) {
-    const chord = e.ctrlKey && e.shiftKey && e.altKey
-    if (
-      e.code === 'F11' ||
-      (chord &&
-        ['KeyX', 'KeyH', 'KeyZ', 'KeyA', 'KeyB', 'KeyP', 'KeyQ', 'KeyM', 'KeyS'].includes(e.code))
-    ) {
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      if (e.repeat) return
-      if (e.code === 'F11' || e.code === 'KeyX') return onFullscreen()
-      if (e.code === 'KeyM') return toggleMouseCapture()
+  const chord = e.ctrlKey && e.altKey && e.shiftKey
+  const code =
+    e.code && e.code !== 'Unidentified'
+      ? e.code
+      : /^[a-z]$/i.test(e.key)
+        ? 'Key' + e.key.toUpperCase()
+        : e.key
+  const action = code === 'F11' ? 'fullscreen' : chord && shortcuts[code]
+  if (desktop && action && (embedded.value || action === 'controls')) {
+    if (e.target?.closest?.('input,textarea,[contenteditable=true]')) return
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (e.repeat || gameDialog.value || editing.value || gameVideo.value?.visible) return
+    if (action === 'controls') return toggleMouseCapture()
+    if (action === 'fullscreen') return onFullscreen()
+    if (action === 'exit') return requestExit()
+    if (action === 'minimize') {
+      stream.releaseInputs()
+      return import('@tauri-apps/api/window')
+        .then(({ getCurrentWindow }) => getCurrentWindow().minimize())
+        .catch((error) => logger.warn('Minimize', error))
+    }
+    if (['picker', 'mixer', 'broadcast', 'stats'].includes(action)) {
       if (document.pointerLockElement) document.exitPointerLock?.()
-      if (e.code === 'KeyQ') return requestExit()
-      if (e.code === 'KeyP') return toggleGameVideo()
-      if (e.code === 'KeyH' || e.code === 'KeyZ') {
-        toolbarVisible.value = !toolbarVisible.value
-        return
-      }
       toolbarVisible.value = true
-      if (e.code === 'KeyA') toggleMixer()
-      if (e.code === 'KeyB') twitchOpen.value = !twitchOpen.value
-      if (e.code === 'KeyS') showDebug.value = !showDebug.value
+      if (action === 'picker') return toggleGameVideo()
+      if (action === 'mixer') return toggleMixer()
+      if (action === 'broadcast') twitchOpen.value = !twitchOpen.value
+      if (action === 'stats') showDebug.value = !showDebug.value
       return
     }
+    return gameVideo.value?.action(action)
   }
   if (gameDialog.value) {
     if (e.key === 'Escape') dismissDialog()
@@ -2249,7 +2413,7 @@ function onKeyDown(e) {
     else resumeDesktop()
     return
   }
-  if (e.ctrlKey && e.key === 'm') {
+  if (!desktop && e.ctrlKey && e.key === 'm') {
     if (e.repeat) return
     e.preventDefault()
     e.stopPropagation()
@@ -2321,6 +2485,7 @@ function requestExit() {
 function openGameDialog(kind) {
   if (stopRequested || gameDialog.value) return
   exitFailed.value = false
+  deviceError.value = false
   gameDialog.value = kind
   nextTick(() => wrapper.value?.querySelector('.cancel-exit')?.focus())
   if (document.pointerLockElement) document.exitPointerLock?.()
@@ -2341,8 +2506,8 @@ function exitError() {
   exitFailed.value = true
 }
 
-async function confirmExit(choice, broadcast) {
-  if (exiting.value || gameDialog.value !== (broadcast ? 'leaveTwitch' : 'exit')) return
+async function confirmExit(choice, broadcast, remote = false) {
+  if (exiting.value || (!remote && gameDialog.value !== (broadcast ? 'leaveTwitch' : 'exit'))) return
   const sending = ['starting', 'live'].includes(twitchButton.value?.status)
   if (
     choice === 'keep' &&

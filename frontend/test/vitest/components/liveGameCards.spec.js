@@ -56,7 +56,10 @@ it('promotes one live preview above history and joins the same session via TV pl
   await show()
   const cards = wrapper.findAll('[data-couch-item]')
   expect(cards).toHaveLength(2)
-  expect(cards[0].get('.live-game').text()).toContain('viewingHistory.liveGame')
+  expect(cards[0].classes()).toContain('live-game')
+  expect(cards[1].classes()).not.toContain('live-game')
+  expect(cards[0].attributes('aria-label')).toContain('viewingHistory.liveGame')
+  expect(cards[0].text()).not.toContain('viewingHistory.liveGame')
   expect(cards[0].get('.content-overlay').text()).toBe('RDR')
   expect(cards[0].find('.content-overlay q-icon-stub').exists()).toBe(false)
   expect(cards[0].find('q-linear-progress-stub').exists()).toBe(false)
@@ -68,11 +71,15 @@ it('promotes one live preview above history and joins the same session via TV pl
     path: '/play/game',
     query: { type: 'game', session: 'running', mode: 'join' },
   })
-  await wrapper.get('.takeover').trigger('click')
-  expect(mocks.push).toHaveBeenLastCalledWith({
-    path: '/play/game',
-    query: { type: 'game', session: 'running', mode: 'takeover' },
-  })
+  expect(wrapper.find('.takeover').exists()).toBe(false)
+  expect(wrapper.text()).not.toContain('viewingHistory.takeOverGame')
+  await cards[0].trigger('click')
+  await cards[0].get('.play-icon').trigger('click')
+  await cards[0].trigger('keydown.enter')
+  expect(mocks.push).toHaveBeenCalledTimes(4)
+  for (const [route] of mocks.push.mock.calls) {
+    expect(route.query).toEqual({ type: 'game', session: 'running', mode: 'join' })
+  }
   mocks.get.mockResolvedValueOnce({ data: [] })
   await vi.advanceTimersByTimeAsync(15000)
   expect(wrapper.find('.live-game').exists()).toBe(false)
@@ -87,6 +94,10 @@ it('explains why a full session cannot be joined without adding a play prompt', 
   expect(wrapper.get('.content-overlay').text()).toContain('viewingHistory.twoDevices')
   expect(wrapper.find('.takeover').exists()).toBe(false)
   expect(wrapper.find('.play-icon').exists()).toBe(false)
+  const card = wrapper.get('[data-couch-item]')
+  await card.trigger('click')
+  await card.trigger('tv-play')
+  expect(mocks.push).not.toHaveBeenCalled()
   expect(wrapper.find('q-linear-progress-stub').exists()).toBe(false)
 })
 
@@ -111,4 +122,18 @@ it('discards an old account response arriving after sign-out', async () => {
   finish({ data: [active] })
   await flushPromises()
   expect(wrapper.find('.live-game').exists()).toBe(false)
+})
+
+it('refreshes the live frame after the server cache expires and stops on unmount', async () => {
+  await show()
+  const changed = { ...active, preview: 'bmV3' }
+  mocks.get.mockResolvedValueOnce({ data: [changed] })
+  await vi.advanceTimersByTimeAsync(8499)
+  expect(wrapper.get('.picture').attributes('src')).toBe('data:image/jpeg;base64,YWJj')
+  await vi.advanceTimersByTimeAsync(1)
+  expect(wrapper.get('.picture').attributes('src')).toBe('data:image/jpeg;base64,bmV3')
+  wrapper.unmount()
+  mocks.get.mockClear()
+  await vi.advanceTimersByTimeAsync(30000)
+  expect(mocks.get).not.toHaveBeenCalled()
 })
