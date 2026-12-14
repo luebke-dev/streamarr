@@ -19,10 +19,12 @@ pub mod bridge;
 pub mod couch;
 pub mod deeplink;
 pub mod game;
-#[cfg(feature = "gamestream")]
-mod game_window;
+#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+mod game_pointer;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_surface;
+#[cfg(feature = "gamestream")]
+mod game_window;
 pub mod playback;
 pub mod profiles;
 pub mod report;

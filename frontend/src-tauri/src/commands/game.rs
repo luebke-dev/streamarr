@@ -86,6 +86,8 @@ pub struct GameHud {
     pub viewport: [u32; 2],
     #[serde(default)]
     pub focused: bool,
+    #[serde(default)]
+    pub capture_mouse: bool,
     pub buttons: [String; 5],
     pub devices: String,
     pub reconnecting: bool,
@@ -1111,6 +1113,10 @@ pub mod live {
         let network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
         let mut rates = LiveStats::default();
+        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+        if let Some(surface) = &embedded {
+            rates.native_pointer = surface.pointer.is_some();
+        }
         let mut timing_at = std::time::Instant::now();
         let mut last_frames = 0;
         let mut last_bytes = 0;
@@ -1455,6 +1461,31 @@ pub mod live {
                     .as_ref()
                     .is_some_and(|ch| ch.send_string_full(Some(&data.to_string())).is_ok())
             };
+            #[cfg(all(feature = "libmpv", target_os = "linux"))]
+            let native_movement = if let Some(pointer) = embedded
+                .as_mut()
+                .and_then(|surface| surface.pointer.as_mut())
+            {
+                let grab = screen.hud.capture_mouse
+                    && screen.hud.focused
+                    && !screen.hud.prompt
+                    && !screen.hud.reconnecting;
+                if let Some((dx, dy)) = pointer.update(grab, options.relative) {
+                    let speed = options.mouse_speed.clamp(0.1, 3.);
+                    send(InputMessage::MouseMove {
+                        dx: dx * speed,
+                        dy: dy * speed,
+                    });
+                }
+                pointer.movement(grab && channel.is_some(), |code, pressed| {
+                    send(InputMessage::Key {
+                        code: code.into(),
+                        pressed,
+                    })
+                })
+            } else {
+                false
+            };
             if !screen.poll(send, send_pad)? {
                 *state.lock().unwrap() = SessionState::Stopped;
 
@@ -1674,6 +1705,10 @@ pub mod live {
                         | InputMessage::GamepadTrigger { .. }
                         | InputMessage::GamepadAxis { .. },
                     ) if screen.has_controller() => {}
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    GameCommand::Input(InputMessage::Key { ref code, .. })
+                        if native_movement
+                            && matches!(code.as_str(), "KeyW" | "KeyA" | "KeyS" | "KeyD") => {}
                     GameCommand::Input(message) => send(message),
                     GameCommand::Resize { width, height } => {
                         let _ = outbound_tx.send(ClientMessage::Resize { width, height }.to_json());

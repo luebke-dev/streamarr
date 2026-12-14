@@ -1,0 +1,345 @@
+//! Constrain the pointer on GTK's parent surface. Never grab a hidden SDL
+//! window. The compositor owns activation and releases the pointer on focus loss.
+use crate::render::wl::{Bound, State};
+use std::sync::{Arc, Mutex};
+use wayland_client::{
+    delegate_noop,
+    protocol::{
+        wl_keyboard::{self, WlKeyboard},
+        wl_pointer::WlPointer,
+        wl_seat::{self, WlSeat},
+        wl_surface::WlSurface,
+    },
+    Connection, Dispatch, QueueHandle, WEnum,
+};
+use wayland_protocols::wp::{
+    pointer_constraints::zv1::client::{
+        zwp_confined_pointer_v1::{self, ZwpConfinedPointerV1},
+        zwp_locked_pointer_v1::{self, ZwpLockedPointerV1},
+        zwp_pointer_constraints_v1::{Lifetime, ZwpPointerConstraintsV1},
+    },
+    relative_pointer::zv1::client::{
+        zwp_relative_pointer_manager_v1::ZwpRelativePointerManagerV1,
+        zwp_relative_pointer_v1::{self, ZwpRelativePointerV1},
+    },
+};
+
+delegate_noop!(State: ignore WlPointer);
+delegate_noop!(State: ignore ZwpPointerConstraintsV1);
+delegate_noop!(State: ignore ZwpRelativePointerManagerV1);
+
+#[derive(Default)]
+struct Motion {
+    available: bool,
+    has_keyboard: bool,
+    movement: Movement,
+    locked: bool,
+    dx: f64,
+    dy: f64,
+}
+type Shared = Arc<Mutex<Motion>>;
+
+impl Dispatch<WlSeat, Shared> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlSeat,
+        event: wl_seat::Event,
+        data: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(caps),
+        } = event
+        {
+            let mut m = data.lock().unwrap();
+            m.available = caps.contains(wl_seat::Capability::Pointer);
+            m.has_keyboard = caps.contains(wl_seat::Capability::Keyboard);
+        }
+    }
+}
+
+const KEYS: [(u32, &str); 4] = [(17, "KeyW"), (30, "KeyA"), (31, "KeyS"), (32, "KeyD")];
+#[derive(Default)]
+struct Movement {
+    focused: bool,
+    active: bool,
+    held: [bool; 4],
+    pending: Vec<(&'static str, bool)>,
+}
+impl Movement {
+    fn transition(&mut self, key: u32, down: bool) {
+        if !self.active || !self.focused {
+            return;
+        }
+        if let Some(i) = KEYS.iter().position(|&(k, _)| k == key) {
+            if self.held[i] != down {
+                self.held[i] = down;
+                self.pending.push((KEYS[i].1, down));
+            }
+        }
+    }
+    fn reset(&mut self) {
+        self.pending.clear();
+        for (_, code) in KEYS {
+            self.pending.push((code, false));
+        }
+        self.held = [false; 4];
+    }
+}
+impl Dispatch<WlKeyboard, (WlSurface, Shared)> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlKeyboard,
+        event: wl_keyboard::Event,
+        data: &(WlSurface, Shared),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut m = data.1.lock().unwrap();
+        let movement = &mut m.movement;
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => movement.focused = surface == data.0,
+            wl_keyboard::Event::Leave { .. } => {
+                movement.focused = false;
+                movement.reset();
+            }
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(state),
+                ..
+            } => movement.transition(key, state == wl_keyboard::KeyState::Pressed),
+            _ => {}
+        }
+    }
+}
+impl Dispatch<ZwpConfinedPointerV1, ()> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpConfinedPointerV1,
+        event: zwp_confined_pointer_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if matches!(event, zwp_confined_pointer_v1::Event::Confined) {
+            log::info!("Spielmaus auf das Hauptfenster begrenzt");
+        }
+    }
+}
+impl Dispatch<ZwpLockedPointerV1, Shared> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpLockedPointerV1,
+        event: zwp_locked_pointer_v1::Event,
+        data: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut motion = data.lock().unwrap();
+        motion.locked = matches!(event, zwp_locked_pointer_v1::Event::Locked);
+        if motion.locked {
+            log::info!("Relative Spielmaus im Hauptfenster aktiv");
+        }
+        motion.dx = 0.;
+        motion.dy = 0.;
+    }
+}
+impl Dispatch<ZwpRelativePointerV1, Shared> for State {
+    fn event(
+        _: &mut Self,
+        _: &ZwpRelativePointerV1,
+        event: zwp_relative_pointer_v1::Event,
+        data: &Shared,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let zwp_relative_pointer_v1::Event::RelativeMotion {
+            dx_unaccel,
+            dy_unaccel,
+            ..
+        } = event
+        {
+            let mut motion = data.lock().unwrap();
+            if motion.locked {
+                motion.dx += dx_unaccel;
+                motion.dy += dy_unaccel;
+            }
+        }
+    }
+}
+enum Grab {
+    Confined(ZwpConfinedPointerV1),
+    Relative(ZwpLockedPointerV1, ZwpRelativePointerV1),
+}
+impl Drop for Grab {
+    fn drop(&mut self) {
+        match self {
+            Self::Confined(c) => c.destroy(),
+            Self::Relative(lock, relative) => {
+                relative.destroy();
+                lock.destroy();
+            }
+        }
+    }
+}
+pub(super) struct GamePointer {
+    queue: QueueHandle<State>,
+    parent: WlSurface,
+    connection: Connection,
+    manager: ZwpPointerConstraintsV1,
+    relative: Option<ZwpRelativePointerManagerV1>,
+    seat: WlSeat,
+    pointer: Option<WlPointer>,
+    keyboard: Option<WlKeyboard>,
+    grab: Option<Grab>,
+    motion: Shared,
+}
+impl GamePointer {
+    pub fn new(bound: &Bound) -> Result<Self, String> {
+        let queue = bound.queue.handle();
+        let motion = Shared::default();
+        let manager = bound
+            .globals
+            .bind(&queue, 1..=1, ())
+            .map_err(|e| format!("pointer_constraints: {e}"))?;
+        let relative = bound.globals.bind(&queue, 1..=1, ()).ok();
+        let seat = bound
+            .globals
+            .bind(&queue, 5..=7, motion.clone())
+            .map_err(|e| format!("wl_seat: {e}"))?;
+        Ok(Self {
+            queue,
+            parent: bound.parent.clone(),
+            connection: bound.connection.clone(),
+            manager,
+            relative,
+            seat,
+            pointer: None,
+            keyboard: None,
+            grab: None,
+            motion,
+        })
+    }
+
+    // Use physical seat events for movement on the focused game surface only.
+    // Send neutral state on entry too, so reconnects recover stale host keys.
+    pub fn movement(&mut self, active: bool, mut send: impl FnMut(&str, bool)) -> bool {
+        let mut m = self.motion.lock().unwrap();
+        if self.keyboard.is_none() && m.has_keyboard {
+            self.keyboard = Some(
+                self.seat
+                    .get_keyboard(&self.queue, (self.parent.clone(), self.motion.clone())),
+            );
+            let _ = self.connection.flush();
+        }
+        let enabled = active && m.has_keyboard;
+        let movement = &mut m.movement;
+        if enabled != movement.active {
+            movement.active = enabled;
+            movement.reset();
+        }
+        for (code, pressed) in movement.pending.drain(..) {
+            send(code, pressed);
+        }
+        enabled && movement.focused
+    }
+    pub fn update(&mut self, active: bool, relative: bool) -> Option<(f64, f64)> {
+        let mut m = self.motion.lock().unwrap();
+        if !active || !m.available {
+            if self.grab.take().is_some() {
+                log::info!("Spielmaus freigegeben");
+                m.locked = false;
+                m.dx = 0.;
+                m.dy = 0.;
+                let _ = self.connection.flush();
+            }
+            if !m.available {
+                if let Some(p) = self.pointer.take() {
+                    p.release()
+                }
+            }
+            return None;
+        }
+        if self.grab.is_none() {
+            let pointer = self
+                .pointer
+                .get_or_insert_with(|| self.seat.get_pointer(&self.queue, ()));
+            self.grab = Some(
+                if let Some(manager) = self.relative.as_ref().filter(|_| relative) {
+                    let rel =
+                        manager.get_relative_pointer(pointer, &self.queue, self.motion.clone());
+                    let lock = self.manager.lock_pointer(
+                        &self.parent,
+                        pointer,
+                        None,
+                        Lifetime::Persistent,
+                        &self.queue,
+                        self.motion.clone(),
+                    );
+                    Grab::Relative(lock, rel)
+                } else {
+                    Grab::Confined(self.manager.confine_pointer(
+                        &self.parent,
+                        pointer,
+                        None,
+                        Lifetime::Persistent,
+                        &self.queue,
+                        (),
+                    ))
+                },
+            );
+            let _ = self.connection.flush();
+        }
+        if !m.locked || (m.dx == 0. && m.dy == 0.) {
+            return None;
+        }
+        let delta = (m.dx, m.dy);
+        m.dx = 0.;
+        m.dy = 0.;
+        Some(delta)
+    }
+}
+impl Drop for GamePointer {
+    fn drop(&mut self) {
+        self.grab.take();
+        if let Some(p) = self.pointer.take() {
+            p.release()
+        }
+        if let Some(k) = self.keyboard.take() {
+            k.release()
+        }
+        self.seat.release();
+        if let Some(r) = &self.relative {
+            r.destroy()
+        }
+        self.manager.destroy();
+        let _ = self.connection.flush();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn movement_uses_physical_edges_and_releases_on_reset() {
+        let mut m = Movement {
+            active: true,
+            focused: true,
+            ..Default::default()
+        };
+        for (key, code) in KEYS {
+            m.transition(key, true);
+            m.transition(key, true);
+            m.transition(key, false);
+            assert_eq!(m.pending, [(code, true), (code, false)]);
+            m.pending.clear();
+        }
+        m.transition(17, true);
+        m.reset();
+        assert_eq!(m.pending, KEYS.map(|(_, code)| (code, false)));
+        m.focused = false;
+        m.transition(17, true);
+        assert!(!m.held[0]);
+    }
+}

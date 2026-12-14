@@ -86,7 +86,13 @@
           @click="resumeDesktop"
         />
       </div>
-      <div v-else-if="embedded" ref="videoRef" class="stream-video desktop-input" tabindex="-1" />
+      <div
+        v-else-if="embedded"
+        ref="videoRef"
+        class="stream-video desktop-input"
+        tabindex="-1"
+        @pointerdown="focusGame"
+      />
       <video v-else ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         ref="touchPad"
@@ -473,7 +479,8 @@
             v-if="!touchDevice || embedded"
             icon="mdi-mouse"
             tabindex="-1"
-            @click="stream.togglePointerLock()"
+            :aria-label="$t('playPage.gamePointerLock')"
+            @click="toggleMouseCapture"
           >
             <span v-if="!touchDevice" class="gt-md q-ml-xs">{{
               $t('playPage.gamePointerLock')
@@ -1056,19 +1063,24 @@ const desktop = Boolean(props.desktopState)
 // The native renderer is selected once. A missed stats sample must not
 // tear down input or paint the control panel over a running game.
 const embedded = ref(false)
+const nativePointer = ref(false)
 if (desktop)
   watch(
     () => props.desktopState.stats?.embedded,
     (value) => {
-      if (value) embedded.value = true
+      if (value) {
+        nativePointer.value = !!props.desktopState.stats.native_pointer
+        embedded.value = true
+      }
     },
     { immediate: true },
   )
 const viewport = ref([window.innerWidth, window.innerHeight])
 const windowFocused = ref(document.hasFocus())
 const desktopTouch = ref(navigator.maxTouchPoints > 0)
-function syncWindow() {
-  windowFocused.value = document.hasFocus() && !document.hidden
+function syncWindow(event) {
+  windowFocused.value =
+    event?.type !== 'blur' && (event?.type === 'focus' || document.hasFocus()) && !document.hidden
   viewport.value = [window.innerWidth, window.innerHeight]
 }
 const { t } = useI18n()
@@ -1326,6 +1338,8 @@ const stream = useLightraysStreaming({
   nativeMouse: desktop
     ? () => ({
         ...saved,
+        nativePointer: nativePointer.value,
+        relativeCaptured: nativePointer.value && saved.relative && captureMouse.value,
         resolution: props.desktopState.stats?.resolution ?? [
           props.desktopState.width,
           props.desktopState.height,
@@ -1686,6 +1700,29 @@ const videoRef = ref(null)
 const streamContainerRef = ref(null)
 const toolbarVisible = ref(!android || !touchDevice)
 const toolbarLocked = ref(false)
+const captureMouse = computed(
+  () =>
+    embedded.value &&
+    windowFocused.value &&
+    !toolbarVisible.value &&
+    !interrupted.value &&
+    !gameDialog.value &&
+    !editing.value &&
+    !gameVideo.value?.visible &&
+    !gameVideo.value?.mixer &&
+    !settingsOpen.value &&
+    !keyboard.value,
+)
+function focusGame() {
+  if (!nativePointer.value || gameDialog.value || gameVideo.value?.visible || editing.value) return
+  toolbarVisible.value = false
+  videoRef.value?.focus({ preventScroll: true })
+}
+function toggleMouseCapture() {
+  if (!nativePointer.value) return stream.togglePointerLock()
+  toolbarVisible.value = !toolbarVisible.value
+  if (!toolbarVisible.value) videoRef.value?.focus({ preventScroll: true })
+}
 function toggleToolbarLock() {
   toolbarLocked.value = !toolbarLocked.value
   toolbarVisible.value = desktop || !toolbarLocked.value
@@ -1730,6 +1767,7 @@ if (desktop) {
   const hud = computed(() => ({
     viewport: viewport.value,
     focused: windowFocused.value,
+    captureMouse: captureMouse.value,
     ...desktopGameHud({
       title: props.gameTitle,
       clock: localTime.value,
@@ -2004,6 +2042,8 @@ watch(
   [embedded, videoRef],
   ([active, surface], _, cleanup) => {
     if (!active || !surface) return
+    if (nativePointer.value && !gameDialog.value && !gameVideo.value?.visible)
+      toolbarVisible.value = false
     document.body.classList.add('streamarr-native-video')
     stream.bindInput(surface, streamContainerRef.value)
     if (!gameDialog.value && !gameVideo.value?.visible) surface.focus({ preventScroll: true })
@@ -2038,7 +2078,10 @@ onBeforeUnmount(() => {
 })
 
 watch(toolbarVisible, (visible) => {
-  if (visible && embedded.value && document.pointerLockElement) document.exitPointerLock?.()
+  if (visible && embedded.value) {
+    stream.releaseInputs()
+    if (document.pointerLockElement) document.exitPointerLock?.()
+  }
   if (!visible) {
     if (desktop && controllerMenu.value) {
       invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
@@ -2070,7 +2113,7 @@ function onKeyDown(e) {
       e.stopImmediatePropagation()
       if (e.repeat) return
       if (e.code === 'F11' || e.code === 'KeyX') return onFullscreen()
-      if (e.code === 'KeyM') return stream.togglePointerLock()
+      if (e.code === 'KeyM') return toggleMouseCapture()
       if (document.pointerLockElement) document.exitPointerLock?.()
       if (e.code === 'KeyQ') return requestExit()
       if (e.code === 'KeyP') return toggleGameVideo()
@@ -2103,6 +2146,7 @@ function onKeyDown(e) {
     return
   }
   if (e.ctrlKey && e.key === 'm') {
+    if (e.repeat) return
     e.preventDefault()
     e.stopPropagation()
     toolbarVisible.value = !toolbarVisible.value

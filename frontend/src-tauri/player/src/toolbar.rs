@@ -251,6 +251,8 @@ pub struct LiveStats {
     #[serde(default)]
     pub embedded: bool,
     #[serde(default)]
+    pub native_pointer: bool,
+    #[serde(default)]
     pub controller_connected: bool,
     /// Number of receiver connections that have delivered a decoded frame.
     #[serde(default)]
@@ -367,6 +369,7 @@ impl StatsTracker {
         };
         LiveStats {
             embedded: false,
+            native_pointer: false,
             controller_connected: false,
             mbps: self.mbps,
             fps: self.fps,

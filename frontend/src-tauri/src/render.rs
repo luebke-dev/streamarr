@@ -115,6 +115,7 @@ pub(crate) mod wl {
     );
 
     pub struct Bound {
+        pub globals: wayland_client::globals::GlobalList,
         pub connection: Connection,
         pub queue: EventQueue<State>,
         pub compositor: WlCompositor,
@@ -156,6 +157,7 @@ pub(crate) mod wl {
             .map_err(|e| format!("wl_subcompositor: {e}"))?;
 
         Ok(Bound {
+            globals,
             connection,
             queue,
             compositor,
@@ -246,9 +248,15 @@ impl VideoSurface {
     }
 
     pub(crate) fn canvas(window: &WindowHandles, size: (u32, u32)) -> Result<Self, String> {
-        let (width, height) = checked_size(size)?;
+        Self::from_bound(window, size, wl::bind(window)?)
+    }
 
-        let bound = wl::bind(window)?;
+    pub(crate) fn from_bound(
+        window: &WindowHandles,
+        size: (u32, u32),
+        bound: wl::Bound,
+    ) -> Result<Self, String> {
+        let (width, height) = checked_size(size)?;
         let qh = bound.queue.handle();
 
         let child = bound.compositor.create_surface(&qh, ());
