@@ -27,7 +27,7 @@ vi.mock('src/services/mediaComponentsService', () => ({
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 const platform = vi.hoisted(() => ({ android: true }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => platform.android }))
+vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => platform.android }))
 vi.mock('src/utils/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,
@@ -42,6 +42,9 @@ vi.mock('src/services/nativePlayerCapacitor', () => ({
   createCapacitorAdapter: () => ({ platform: 'android' }),
 }))
 vi.mock('src/services/lightraysService', () => ({
+  twitchAccount: vi.fn(async () => ({ configured: false })),
+  twitchChannel: vi.fn(),
+  twitchCommand: vi.fn(),
   stopGameSession: stop,
   gameGpuPercent: vi.fn(async () => 98),
   renewGameTicket: vi.fn(),
@@ -50,6 +53,7 @@ const endOwnGame = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 const keepGameActive = vi.hoisted(() => vi.fn(() => true))
 vi.mock('src/services/gameSessions', () => ({
   localGameSession: { value: '' },
+  companionForSession: async () => null,
   endOwnGame,
   publishGameContext: async () => 3599,
 }))
@@ -94,7 +98,7 @@ it('shows warnings only in the open Android toolbar and yields to reconnection',
   const video = view.getComponent({ name: 'GameVideo' })
   video.vm.$emit('toggle-toolbar')
   await flushPromises()
-  expect(view.get('.stream-toolbar.visible .media-dock + .stream-warning').text()).toContain(
+  expect(view.get('.stream-toolbar.visible .media-dock + .twitch-dock + .stream-warning').text()).toContain(
     'playPage.streamLoss',
   )
   video.vm.$emit('toggle-toolbar')
@@ -623,5 +627,131 @@ it('shows estimated play time by the phone and forces saving independently of th
     view.unmount()
     clock.mockRestore()
     localStorage.removeItem(key)
+  }
+})
+
+it('shows Twitch viewers including zero only in the main status area while live', async () => {
+  const { twitchAccount, twitchChannel, twitchCommand } = await import('src/services/lightraysService')
+  twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
+  twitchCommand.mockResolvedValueOnce('live').mockResolvedValueOnce('off')
+  twitchChannel.mockResolvedValueOnce({ viewers: 0 }).mockResolvedValueOnce({ viewers: 12 })
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    const video = view.getComponent({ name: 'GameVideo' })
+    video.vm.$emit('toggle-toolbar')
+    await flushPromises()
+    const count = '.stream-toolbar.visible .stream-status .twitch-viewers'
+    expect(view.get(count).text()).toBe('0')
+    expect(view.get('.toolbar-row + .media-dock + .twitch-dock').isVisible()).toBe(true)
+    expect(view.find('.twitch-dock .mdi-eye-outline').exists()).toBe(false)
+    video.vm.$emit('toggle-toolbar')
+    await flushPromises()
+    video.vm.$emit('toggle-toolbar')
+    await flushPromises()
+    expect(view.get(count).text()).toBe('12')
+    await view.get('.twitch-dock [aria-label="twitch.stop"]').trigger('click')
+    await flushPromises()
+    expect(view.find('.twitch-viewers').exists()).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})
+
+it.each(['accept', 'skip', 'back', 'attached', 'live', 'yes', 'no', 'takeover'])('handles Twitch launch prompt %s', async (choice) => {
+  const { twitchAccount, twitchCommand } = await import('src/services/lightraysService')
+  const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
+  account.user = { guid: 'tester' }
+  const auto = ['yes', 'attached', 'live', 'takeover'].includes(choice)
+  saveTwitchOptions('tester', auto ? { startMode: 'yes' } : choice === 'no' ? { startMode: 'no' } : { askStart: true })
+  expect(twitchOptions('other').startMode).toBe('no')
+  twitchAccount.mockResolvedValueOnce({ configured: true })
+  twitchCommand.mockClear().mockResolvedValueOnce(choice === 'live' ? 'live' : 'off').mockResolvedValue('live')
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session', attached: choice === 'attached', takeover: choice === 'takeover' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    expect(twitchCommand.mock.calls.length).toBe(choice === 'yes' ? 2 : 1)
+    if (choice === 'back') {
+      expect(view.find('.go-live').exists()).toBe(true)
+      leave.mock.calls.at(-1)[0]()
+    }
+    if (choice === 'skip') await view.get('.cancel-exit').trigger('click')
+    if (choice === 'accept') await view.get('.go-live').trigger('click')
+    await flushPromises()
+    expect(view.find('.go-live').exists()).toBe(false)
+    const starts = ['yes', 'accept'].includes(choice) ? [['session', 'start']] : []
+    expect(twitchCommand.mock.calls.slice(1)).toEqual(starts)
+    live.value = false
+    await flushPromises()
+    live.value = true
+    await flushPromises()
+    expect(view.find('.go-live').exists()).toBe(false)
+    expect(twitchCommand.mock.calls.slice(1)).toEqual(starts)
+  } finally {
+    view.unmount()
+    account.user = null
+    localStorage.clear()
+  }
+})
+
+it('saves Twitch chat and launch mode independently for the current player', async () => {
+  const { twitchAccount } = await import('src/services/lightraysService')
+  const { twitchOptions } = await import('src/utils/gamePreferences')
+  const { default: TwitchSettings } = await import('src/components/user-settings/TwitchSettings.vue')
+  account.user = { guid: 'tester' }
+  twitchAccount.mockResolvedValueOnce({ configured: true, linked: true, login: 'example' })
+  const view = mount(TwitchSettings, {
+    global: { stubs: { QExpansionItem: { template: '<div><slot /></div>' } } },
+  })
+  try {
+    await flushPromises()
+    await view.get('.q-btn-toggle button').trigger('click')
+    expect(twitchOptions('tester')).toMatchObject({ startMode: 'yes', autoChat: false })
+    await view.findAll('.q-toggle').at(-1).trigger('click')
+    await view.findAll('.q-btn-toggle button').at(-1).trigger('click')
+    expect(twitchOptions('tester')).toMatchObject({ startMode: 'ask', autoChat: true })
+    expect(twitchOptions('other')).toMatchObject({ startMode: 'no', autoChat: false })
+  } finally {
+    view.unmount()
+    account.user = null
+    localStorage.clear()
+  }
+})
+
+it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])('handles active Twitch on parking: %s', async mode => {
+  const { twitchAccount, twitchCommand } = await import('src/services/lightraysService')
+  const { saveTwitchOptions, twitchOptions } = await import('src/utils/gamePreferences')
+  account.user = { guid: 'tester' }
+  saveTwitchOptions('tester', { leaveMode: mode, gameMinutes: 12, twitchMinutes: 45 })
+  expect(twitchOptions('tester').twitchMinutes).toBe(12)
+  twitchAccount.mockResolvedValueOnce({ configured: true })
+  twitchCommand.mockClear().mockResolvedValueOnce('live').mockResolvedValue(mode === 'failed' ? 'failed' : 'off')
+  keepGameActive.mockClear()
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'session' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    await view.get('.disconnect').trigger('click')
+    await view.get('.keep-game').trigger('click')
+    if (!['stop', 'keep'].includes(mode)) {
+      expect(keepGameActive).not.toHaveBeenCalled()
+      await view.get(mode === 'cancel' ? '.cancel-exit' : mode === 'ask' ? '.keep-twitch' : '.stop-twitch').trigger('click')
+    }
+    await flushPromises()
+    expect(twitchCommand.mock.calls.slice(1)).toEqual(['stop', 'failed'].includes(mode) ? [['session', 'stop']] : [])
+    expect(keepGameActive).toHaveBeenCalledTimes(['cancel', 'failed'].includes(mode) ? 0 : 1)
+    if (mode === 'failed') expect(view.get('[role="alert"]').text()).toBe('twitch.stopError')
+  } finally {
+    view.unmount()
+    account.user = null
+    localStorage.clear()
   }
 })

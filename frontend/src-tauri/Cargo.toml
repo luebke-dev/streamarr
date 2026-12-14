@@ -146,6 +146,7 @@ custom-protocol = ["tauri/custom-protocol"]
 # feature needs is named here, so `check_bundle_deps.sh` sees the real dependency set and a
 # build without it links neither libmpv nor libEGL.
 libmpv = [
+    "dep:glow",
     "dep:gtk",
     "streamarr-desktop-player/libmpv",
     "dep:raw-window-handle",
@@ -189,6 +190,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 [target.'cfg(target_os = "linux")'.dependencies]
 # Query actual GTK mapping before borrowing a Wayland surface.
 gtk = { version = "0.18", optional = true }
+glow = { version = "0.16", optional = true }
 
 [[bin]]
 name = "embedded-check"

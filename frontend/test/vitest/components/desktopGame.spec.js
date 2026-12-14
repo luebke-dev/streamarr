@@ -1,3 +1,4 @@
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import GameStreamView from 'src/components/GameStreamView.vue'
@@ -14,7 +15,10 @@ const bridge = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: bridge.listen }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
-vi.mock('src/services/lightraysService', () => ({ renewGameTicket: vi.fn() }))
+vi.mock('src/services/lightraysService', () => ({
+  renewGameTicket: vi.fn(),
+  twitchAccount: async () => ({ configured: false }),
+}))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => bridge.auth }))
 vi.mock('boot/axios', () => ({ api: { get: bridge.get, post: bridge.post } }))
 vi.mock('src/components/GameVideo.vue', () => ({
@@ -80,7 +84,10 @@ it('routes virtual controls and layout through the existing desktop game session
   await flushPromises()
   expect(view.get('.exit-card').exists()).toBe(true)
   await view.get('.cancel-exit').trigger('click')
-  expect(bridge.invoke).toHaveBeenLastCalledWith('game_resume_input')
+  expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_resume_input')).toHaveLength(2)
+  expect(bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.prompt).toBe(
+    false,
+  )
   await view.get('.disconnect').trigger('click')
   expect(view.emitted('disconnected')).toBeUndefined()
   await view.get('.keep-game').trigger('click')
@@ -135,6 +142,9 @@ it('restores a playing episode on the first desktop frame and keeps PiP through 
     for (const phase of ['connecting', 'negotiating', 'streaming']) {
       await view.setProps({ desktopState: state(phase) })
       await flushPromises()
+      expect(
+        bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)?.[1].hud.reconnecting,
+      ).toBe(phase !== 'streaming')
       expect(view.getComponent({ name: 'GameVideo' }).vm.$.uid).toBe(instance)
     }
     expect(bridge.restore).toHaveBeenCalledTimes(1)
@@ -148,4 +158,61 @@ it('restores a playing episode on the first desktop frame and keeps PiP through 
     view.unmount()
     delete bridge.auth.user
   }
+})
+
+it('keeps desktop controls over the native underlay and maps mouse input to the video', async () => {
+  const view = mount(GameStreamView, {
+    props: {
+      sessionId: 'native',
+      gameId: 'rdr',
+      gameTitle: 'RDR2',
+      desktopState: {
+        running: true,
+        phase: 'streaming',
+        stats: null,
+      },
+    },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true } },
+  })
+  try {
+    await flushPromises()
+    expect(view.find('.desktop-panel').exists()).toBe(true)
+    await view.setProps({
+      desktopState: {
+        running: true,
+        phase: 'streaming',
+        stats: { embedded: true, resolution: [5120, 1440] },
+      },
+    })
+    await flushPromises()
+    expect(view.find('.desktop-panel').exists()).toBe(false)
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+    const surface = view.get('.stream-video')
+    surface.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 1280, height: 720 })
+    await surface.trigger('mousemove', { clientX: 640, clientY: 360 })
+    expect(bridge.invoke).toHaveBeenCalledWith('game_input', {
+      message: { type: 'mouseabs', x: 2560, y: 720, w: 5120, h: 1440 },
+    })
+    await surface.trigger('mousedown', { button: 0, clientX: 640, clientY: 360 })
+    window.dispatchEvent(new MouseEvent('mouseup', { button: 0 }))
+    const clicks = () =>
+      bridge.invoke.mock.calls
+        .filter(([cmd, payload]) => cmd === 'game_input' && payload.message.type === 'mousebutton')
+        .map(([, payload]) => payload.message)
+    expect(clicks().slice(-2)).toEqual(
+      [true, false].map((pressed) => ({ type: 'mousebutton', button: 0, pressed })),
+    )
+    const count = clicks().length
+    await view.get('.stream-toolbar').trigger('mousedown', { button: 0 })
+    expect(clicks()).toHaveLength(count)
+    expect(view.get('.stream-toolbar').classes()).toContain('visible')
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { ctrlKey: true, altKey: true, shiftKey: true, code: 'KeyH' }),
+    )
+    await flushPromises()
+    expect(view.get('.stream-toolbar').classes()).not.toContain('visible')
+  } finally {
+    view.unmount()
+  }
+  expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
 })

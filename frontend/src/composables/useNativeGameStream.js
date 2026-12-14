@@ -189,8 +189,9 @@ export function useNativeGameStream({ onEnded } = {}) {
           // The controllers go back to the couch interface.
           couch.setSuppressed(false)
           state.value = { ...state.value, running: false }
-          if (phase === 'detached') state.value = { ...state.value, sessionId: null }
-          else void releaseServer()
+          // Only an explicit end may stop the remote session. A lost decoder,
+          // transport or window must honor the server's idle and broadcast policy.
+          state.value = { ...state.value, sessionId: null }
           onEnded?.(phase)
         }
       } catch (error) {
@@ -311,7 +312,7 @@ export function useNativeGameStream({ onEnded } = {}) {
   }
 
   onUnmounted(() => {
-    if (state.value.running) void stop()
+    if (state.value.running) void stop({ release: false })
     stopWatching()
     detachInput()
   })

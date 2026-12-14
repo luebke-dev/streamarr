@@ -21,6 +21,8 @@ pub mod deeplink;
 pub mod game;
 #[cfg(feature = "gamestream")]
 mod game_window;
+#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+mod game_surface;
 pub mod playback;
 pub mod profiles;
 pub mod report;

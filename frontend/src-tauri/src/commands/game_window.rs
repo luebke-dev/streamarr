@@ -1,5 +1,5 @@
 //! Native fullscreen playback and focused input on the game thread.
-use super::game::{GameOptions, PictureLayout};
+use super::game::{GameHud, GameOptions, PictureLayout};
 use sdl2::{
     event::{Event, WindowEvent},
     keyboard::{Mod, Scancode as S},
@@ -94,6 +94,8 @@ pub struct Window {
     pads: Vec<SessionPad>,
     options: GameOptions,
     overlay: Option<(Vec<u8>, u32, u32)>,
+    pub hud: GameHud,
+    pub embedded: bool,
     released: bool,
     menu_pad: Option<u32>,
     exit_pending: bool,
@@ -114,13 +116,16 @@ impl Window {
 
     pub fn rumble(&mut self, player: usize, low: u16, high: u16, duration: u32) {
         if duration > 0
-            && (!self.options.rumble
-                || !(self.options.background_pad || self.canvas.window().has_input_focus()))
+            && (self.hud.rumble == 0 || !(self.options.background_pad || self.focused()))
         {
             return;
         }
         if let Some(pad) = self.pads.get_mut(player).and_then(|slot| slot.pad.as_mut()) {
-            let _ = pad.set_rumble(low, high, duration);
+            let _ = pad.set_rumble(
+                motor(low, self.hud.rumble),
+                motor(high, self.hud.rumble),
+                duration,
+            );
         }
     }
 
@@ -159,6 +164,7 @@ impl Window {
         let canvas = builder.build().map_err(|e| e.to_string())?;
         Ok(Self {
             app: None,
+            embedded: false,
             layout: PictureLayout::default(),
             picture_dirty: false,
             picture_visible: false,
@@ -174,6 +180,10 @@ impl Window {
                 .collect(),
             capture: options.relative,
             fullscreen: options.fullscreen && std::env::var_os("STREAMARR_GAME_WINDOWED").is_none(),
+            hud: GameHud {
+                rumble: if options.rumble { 100 } else { 0 },
+                ..Default::default()
+            },
             released: false,
             menu_pad: None,
             exit_pending: false,
@@ -188,11 +198,36 @@ impl Window {
         })
     }
 
+    pub fn focused(&self) -> bool {
+        if self.embedded {
+            self.hud.focused
+        } else {
+            self.canvas.window().has_input_focus()
+        }
+    }
+
+    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+    pub fn embed(&mut self, app: tauri::AppHandle) {
+        self.embedded = true;
+        self.app = Some(app);
+        sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+    }
+
     pub fn has_controller(&self) -> bool {
         self.pads.iter().any(|p| p.pad.is_some())
     }
 
     pub fn toggle_fullscreen(&mut self) -> Result<(), String> {
+        if self.embedded {
+            if let Some(main) = self
+                .app
+                .as_ref()
+                .and_then(|app| app.get_webview_window("main"))
+            {
+                let _ = main.set_fullscreen(!main.is_fullscreen().unwrap_or(false));
+            }
+            return Ok(());
+        }
         let mode = if self.canvas.window().fullscreen_state() == FullscreenType::Off {
             FullscreenType::Desktop
         } else {
@@ -203,6 +238,10 @@ impl Window {
 
     pub fn show(&mut self) -> Result<(), String> {
         if !self.visible {
+            if self.embedded {
+                self.visible = true;
+                return Ok(());
+            }
             self.canvas.window_mut().show();
             if self.fullscreen {
                 self.canvas
@@ -217,6 +256,9 @@ impl Window {
 
     fn show_panel(&mut self, app: &tauri::AppHandle) {
         self.released = true;
+        if self.embedded {
+            return;
+        }
         self.apply_capture();
         self.canvas.window_mut().minimize();
         if let Some(main) = app.get_webview_window("main") {
@@ -237,7 +279,7 @@ impl Window {
     }
 
     pub fn resume_game(&mut self) {
-        if self.menu_pad.take().is_none() && !self.exit_pending {
+        if self.menu_pad.take().is_none() && !self.exit_pending && !self.released {
             return;
         }
         sdl2::hint::set(
@@ -250,6 +292,11 @@ impl Window {
         );
         self.exit_pending = false;
         self.wait_release = true;
+        if self.embedded {
+            self.released = false;
+            sdl2::hint::set("SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS", "1");
+            return;
+        }
         self.canvas.window_mut().restore();
         self.canvas.window_mut().raise();
         self.released = false;
@@ -318,7 +365,7 @@ impl Window {
                     button: Button::Guide,
                     ..
                 } if self.menu_pad == Some(which)
-                    || (self.menu_pad.is_none() && self.canvas.window().has_input_focus()) =>
+                    || (self.menu_pad.is_none() && self.focused()) =>
                 {
                     if let Some(app) = self.app.clone() {
                         if self.menu_pad.is_none() {
@@ -343,7 +390,10 @@ impl Window {
                         && keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD);
                     if chord {
                         if let (Some(app), Some(action)) = (self.app.clone(), picture_action(sc)) {
-                            if action == "picker" {
+                            if self.hud.locked && action == "size" {
+                                continue;
+                            }
+                            if matches!(action, "picker" | "mixer" | "broadcast" | "controls") {
                                 self.show_panel(&app);
                             }
                             let _ = app.emit("game:picture", action);
@@ -450,6 +500,24 @@ impl Window {
                             self.save_picture();
                             continue;
                         }
+                        if pressed && !self.hud.buttons[0].is_empty() {
+                            if let Some(index) = self
+                                .hud_buttons()
+                                .iter()
+                                .position(|rect| rect.contains_point((x, y)))
+                            {
+                                if index == 4 {
+                                    self.request_exit();
+                                } else if let Some(app) = self.app.clone() {
+                                    self.show_panel(&app);
+                                    let _ = app.emit(
+                                        "game:picture",
+                                        ["controls", "picker", "mixer", "broadcast"][index],
+                                    );
+                                }
+                                continue;
+                            }
+                        }
                         if pressed && self.picture_visible {
                             let rect = self.picture_rect();
                             let bar = self.picture_bar();
@@ -462,6 +530,9 @@ impl Window {
                                 continue;
                             }
                             if rect.contains_point((x, y)) {
+                                if self.hud.locked {
+                                    continue;
+                                }
                                 self.picture_drag = Some((x - rect.x(), y - rect.y()));
                                 continue;
                             }
@@ -500,6 +571,9 @@ impl Window {
                     send(Input::MouseButton { button, pressed });
                 }
                 Event::MouseWheel { y, .. } if self.released && self.picture_visible => {
+                    if self.hud.locked {
+                        continue;
+                    }
                     self.layout.size = (self.layout.size + f64::from(y) * 5.).clamp(50., 200.);
                     self.picture_dirty = true;
                     self.save_picture();
@@ -559,7 +633,7 @@ impl Window {
             && !self.wait_release
             && self.menu_pad.is_none()
             && !self.released
-            && (self.options.background_pad || self.canvas.window().has_input_focus());
+            && (self.options.background_pad || self.focused());
         let mut assigned: HashSet<_> = self
             .pads
             .iter()
@@ -573,12 +647,21 @@ impl Window {
         Ok(true)
     }
     pub fn update_stats(&mut self, (w, h): (u32, u32), fps: f64, mbps: f64, lost: u64, loss: bool) {
+        if self.embedded {
+            return;
+        }
         if loss && self.options.warnings {
             self.status_until = Some(Instant::now() + Duration::from_secs(3));
         }
         let warning = self.status_until.is_some_and(|t| t > Instant::now());
         self.overlay = None;
         if !self.options.stats && !warning {
+            return;
+        }
+        if !self.hud.lines.is_empty() {
+            if self.options.stats {
+                self.overlay = Self::render_text(&format!("{w} × {h}   RTP −{lost}"), warning);
+            }
             return;
         }
         let text = format!(
@@ -591,30 +674,161 @@ impl Window {
                 ""
             }
         );
+        self.overlay = Self::render_text(&text, warning);
+    }
+
+    fn render_text(text: &str, warning: bool) -> Option<(Vec<u8>, u32, u32)> {
         #[cfg(windows)]
         {
-            self.overlay = streamarr_desktop_player::windows_overlay::render(&text, warning);
+            return streamarr_desktop_player::windows_overlay::render(text, warning);
         }
         #[cfg(target_os = "linux")]
         {
             use gtk::cairo::{Context, Format, ImageSurface};
             let Ok(mut surface) = ImageSurface::create(Format::ARgb32, 630, 42) else {
-                return;
+                return None;
             };
             let Ok(ctx) = Context::new(&surface) else {
-                return;
+                return None;
             };
             ctx.set_source_rgb(if warning { 0.51 } else { 0.04 }, 0.09, 0.12);
             let _ = ctx.paint();
             ctx.set_source_rgb(0.96, 0.99, 1.);
             ctx.set_font_size(20.);
             ctx.move_to(12., 28.);
-            let _ = ctx.show_text(&text);
+            let _ = ctx.show_text(text);
             drop(ctx);
             if let Ok(data) = surface.data() {
-                self.overlay = Some((data.to_vec(), 630, 42));
+                return Some((data.to_vec(), 630, 42));
             };
         }
+        #[cfg(not(windows))]
+        None
+    }
+
+    fn hud_buttons(&self) -> [sdl2::rect::Rect; 5] {
+        let width = self.canvas.logical_size().0.saturating_sub(28).min(630);
+        let y = if self.overlay.is_some() { 60 } else { 14 };
+        std::array::from_fn(|i| {
+            sdl2::rect::Rect::new(
+                14 + (i as u32 * (width / 5)) as i32,
+                y,
+                (width / 5).saturating_sub(2),
+                (width / 15).max(1),
+            )
+        })
+    }
+    pub fn expire_chat(&mut self) -> bool {
+        let count = self.hud.chat.len();
+        if count == 0 {
+            return false;
+        }
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        self.hud
+            .chat
+            .retain(|line| u128::from(line.expires_at) > now);
+        count != self.hud.chat.len()
+    }
+    pub fn set_hud(&mut self, hud: GameHud) {
+        if hud.prompt && !self.hud.prompt {
+            if let Some(app) = self.app.clone() {
+                self.show_panel(&app);
+            }
+        }
+        if hud.locked {
+            self.picture_drag = None;
+        }
+        if hud.rumble == 0 && self.hud.rumble > 0 {
+            for slot in &mut self.pads {
+                if let Some(pad) = slot.pad.as_mut() {
+                    let _ = pad.set_rumble(0, 0, 0);
+                }
+            }
+        }
+        self.hud = hud;
+        self.picture_dirty = true;
+    }
+
+    // The local HUD is composited after the game and PiP. Cache textures across
+    // frames so chat and status updates do not cause per-frame font rendering.
+    pub fn draw_hud<'a>(
+        &mut self,
+        creator: &'a sdl2::render::TextureCreator<sdl2::video::WindowContext>,
+        cache: &mut Vec<(String, sdl2::render::Texture<'a>)>,
+    ) {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as u64;
+        let (w, h) = self.canvas.logical_size();
+        let width = 630.min(w.saturating_sub(28));
+        let height = (width / 15).max(1);
+        let mut y = if self.overlay.is_some() { 60 } else { 14 };
+        let mut index = 0;
+        let buttons = self.hud_buttons();
+        let mut rows = |s: &str, top: u32, button: Option<sdl2::rect::Rect>| {
+            if s.is_empty() || top + height > h {
+                return;
+            }
+            if cache.get(index).is_none_or(|(t, _)| t != s) {
+                let Some((bytes, tw, th)) = Self::render_text(s, false) else {
+                    return;
+                };
+                let Ok(mut tex) = creator.create_texture_streaming(
+                    sdl2::pixels::PixelFormatEnum::ARGB8888,
+                    tw,
+                    th,
+                ) else {
+                    return;
+                };
+                tex.set_blend_mode(sdl2::render::BlendMode::Blend);
+                tex.set_alpha_mod(222);
+                if tex.update(None, &bytes, 4 * tw as usize).is_err() {
+                    return;
+                }
+                let item = (s.to_owned(), tex);
+                if index == cache.len() {
+                    cache.push(item);
+                } else {
+                    cache[index] = item;
+                }
+            }
+            let _ = self.canvas.copy(
+                &cache[index].1,
+                button.map(|_| sdl2::rect::Rect::new(0, 0, 126, 42)),
+                button.unwrap_or_else(|| sdl2::rect::Rect::new(14, top as i32, width, height)),
+            );
+            index += 1;
+        };
+        if self.released && !self.hud.buttons[0].is_empty() {
+            for (label, rect) in self.hud.buttons.iter().zip(buttons) {
+                rows(label, y, Some(rect));
+            }
+            y += height + 2;
+        }
+        if !self.hud.devices.is_empty() {
+            rows(&self.hud.devices, y, None);
+            y += height + 2;
+        }
+        if self.released || self.options.stats || self.hud.reconnecting {
+            for line in &self.hud.lines {
+                rows(line, y, None);
+                y += height + 2;
+            }
+        }
+        let mut bottom = h.saturating_sub(height + 14);
+        for line in self.hud.chat.iter().rev().filter(|l| l.expires_at > now) {
+            if bottom < y {
+                break;
+            }
+            rows(&line.text, bottom, None);
+            bottom = bottom.saturating_sub(height + 2);
+        }
+        cache.truncate(index);
     }
     fn save_picture(&self) {
         if let Some(app) = &self.app {
@@ -1017,9 +1231,16 @@ fn render_buttons() -> Option<(Vec<u8>, u32, u32)> {
     None
 }
 
+fn motor(value: u16, percent: u8) -> u16 {
+    (u32::from(value) * u32::from(percent.min(100)) / 100) as u16
+}
+
 fn picture_action(scan: S) -> Option<&'static str> {
     Some(match scan {
         S::P => "picker",
+        S::B => "broadcast",
+        S::A => "mixer",
+        S::H => "controls",
         S::Space => "pause",
         S::Left => "rewind",
         S::Right => "forward",
@@ -1033,7 +1254,7 @@ fn picture_action(scan: S) -> Option<&'static str> {
     })
 }
 
-fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
+pub(super) fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
     let width = (w as f64 * 0.25 * layout.size.clamp(50., 200.) / 100.).min(h as f64 * 16. / 9.);
     let height = width * 9. / 16.;
     sdl2::rect::Rect::new(
@@ -1047,6 +1268,57 @@ fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
 #[cfg(test)]
 mod picture_tests {
     use super::*;
+    #[test]
+    #[ignore = "requires an SDL display with an accelerated renderer (Xvfb with Mesa works)"]
+    fn native_hud_renders_and_hides_on_capture() {
+        let mut window = Window::new(GameOptions::default()).unwrap();
+        window.canvas.set_logical_size(1280, 720).unwrap();
+        window.canvas.set_draw_color(sdl2::pixels::Color::BLUE);
+        let creator = window.canvas.texture_creator();
+        let mut cache = Vec::new();
+        window.set_hud(GameHud {
+            lines: vec!["Game".to_owned()],
+            buttons: ["Menü", "Medien", "Ton", "Broadcast", "Verlassen"].map(String::from),
+            chat: vec![super::super::game::ChatLine {
+                text: "Test".into(),
+                expires_at: u64::MAX,
+            }],
+            ..Default::default()
+        });
+        window.released = true;
+        window.canvas.clear();
+        window.draw_hud(&creator, &mut cache);
+        assert_eq!(cache.len(), 7);
+        let pixels = window
+            .canvas
+            .read_pixels(None, sdl2::pixels::PixelFormatEnum::RGB24)
+            .unwrap();
+        for button in window.hud_buttons() {
+            let at = (button.center().y * 1280 + button.center().x) as usize * 3;
+            assert_ne!(&pixels[at..at + 3], &[0, 0, 255]);
+        }
+        window.released = false;
+        window.canvas.clear();
+        window.draw_hud(&creator, &mut cache);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache[0].0, "Test");
+        window.hud.chat[0].expires_at = 0;
+        assert!(window.expire_chat());
+        window.draw_hud(&creator, &mut cache);
+        assert!(cache.is_empty());
+        window.hud.reconnecting = true;
+        window.draw_hud(&creator, &mut cache);
+        assert_eq!(cache[0].0, "Game");
+    }
+    #[test]
+    fn desktop_shortcuts_and_rumble() {
+        assert_eq!(picture_action(S::B), Some("broadcast"));
+        assert_eq!(picture_action(S::A), Some("mixer"));
+        assert_eq!(picture_action(S::H), Some("controls"));
+        assert_eq!(motor(u16::MAX, 0), 0);
+        assert_eq!(motor(u16::MAX, 50), 32767);
+        assert_eq!(motor(u16::MAX, 100), u16::MAX);
+    }
     #[test]
     fn picture_fits_ultrawide_and_portrait() {
         for (w, h) in [(5120, 1440), (900, 1600), (320, 180)] {

@@ -5,7 +5,7 @@
     ref="target"
     data-move="pip"
     class="pip-target"
-    :class="{ preview: !episode || desktop, desktop }"
+    :class="{ preview: !episode || (desktop && !embedded), desktop, embedded }"
     :style="{ ...gamePosition(framePoint), '--pip-size': frameSize / 100 }"
     @pointerdown.prevent="grab"
     @pointermove="move"
@@ -17,7 +17,11 @@
     <output v-if="volumeGesture" class="swipe-level"
       ><q-icon name="mdi-volume-high" /> {{ levels.pipVideoVolume }}%</output
     >
-    <q-icon v-if="!episode || desktop" name="mdi-picture-in-picture-bottom-right" size="36px" />
+    <q-icon
+      v-if="!episode || (desktop && !embedded)"
+      name="mdi-picture-in-picture-bottom-right"
+      size="36px"
+    />
   </div>
 
   <GameMediaPicker
@@ -337,9 +341,17 @@ import { useI18n } from 'vue-i18n'
 
 import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
-const emit = defineEmits(['companion', 'frame', 'game-volume', 'toggle-toolbar', 'show-toolbar'])
+const emit = defineEmits([
+  'preview-frame',
+  'companion',
+  'frame',
+  'game-volume',
+  'toggle-toolbar',
+  'show-toolbar',
+])
 const props = defineProps({
   desktop: Boolean,
+  embedded: Boolean,
   browser: Boolean,
   frame: Object,
   editing: Boolean,
@@ -684,7 +696,7 @@ function release(e) {
 // Keep the decoder aligned with the transparent touch target. Only the
 // WebRTC fallback paints the game inside the WebView and needs a cutout.
 function placeVideo() {
-  if (props.desktop) return
+  if (props.desktop && !props.embedded) return
   const el = target.value
   if (!el || !episode.value) return
   el.style.translate = ''
@@ -698,6 +710,16 @@ function placeVideo() {
       el.style.translate = '0 ' + Math.max(0, shift) + 'px'
       box = el.getBoundingClientRect()
     }
+  }
+  if (props.embedded) {
+    const host = el.parentElement.getBoundingClientRect()
+    if (host.width && host.height)
+      emit('preview-frame', {
+        x: Math.min(1, Math.max(0, (box.left - host.left) / Math.max(1, host.width - box.width))),
+        y: Math.min(1, Math.max(0, (box.top - host.top) / Math.max(1, host.height - box.height))),
+        size: frameSize.value,
+      })
+    return
   }
   if (props.browser) return
   if (!box.width || !box.height) return
@@ -723,7 +745,15 @@ function placeVideo() {
     ')'
 }
 watch(
-  [framePoint, episode, frameSize, () => props.avoidToolbar, () => props.editing, () => props.dock],
+  [
+    framePoint,
+    episode,
+    frameSize,
+    () => props.embedded,
+    () => props.avoidToolbar,
+    () => props.editing,
+    () => props.dock,
+  ],
   placeVideo,
   { flush: 'post' },
 )
@@ -1114,7 +1144,8 @@ function action(name) {
     case 'mute':
       return configure('muted')
     case 'size':
-      return configure('large')
+      if (!props.locked) return configure('large')
+      break
     case 'skip':
       if (skip.value) return skipToPosition(skip.value[1])
   }
@@ -1226,6 +1257,7 @@ function navigate(action) {
   picker.value?.navigate(action)
 }
 defineExpose({
+  nowPlaying,
   optionsOpen,
   moving,
   moveFrame,
@@ -1282,6 +1314,10 @@ defineExpose({
   border: 1px dashed #ffffff70;
   border-radius: 12px;
   cursor: grab;
+}
+.pip-target.embedded:not(.preview) {
+  border-color: transparent;
+  background: transparent;
 }
 .pip-target.preview {
   display: grid;

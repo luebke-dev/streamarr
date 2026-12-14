@@ -60,7 +60,7 @@ where
 }
 
 /// The Wayland objects the surface needs, behind one `Dispatch` state.
-mod wl {
+pub(crate) mod wl {
     use wayland_client::globals::{registry_queue_init, GlobalListContents};
     use wayland_client::protocol::{
         wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor,
@@ -104,6 +104,7 @@ mod wl {
     }
     ignore!(
         WlCompositor,
+        wayland_client::protocol::wl_region::WlRegion,
         WlSubcompositor,
         WlShm,
         WlShmPool,
@@ -233,12 +234,29 @@ impl VideoSurface {
     /// `mpv` must have been created before GTK (see the module documentation); this takes it
     /// by reference precisely so the ordering cannot be hidden here.
     pub fn create(window: &WindowHandles, mpv: &Libmpv, size: (u32, u32)) -> Result<Self, String> {
+        let mut surface = Self::canvas(window, size)?;
+        let mut init = OpenGlInitParams {
+            get_proc_address: Some(get_proc_address),
+            get_proc_address_ctx: &*surface.egl.loader as *const Loader as *mut c_void,
+        };
+        let render = MpvRenderContext::create(mpv, &mut init).map_err(|e| e.to_string())?;
+
+        surface.render = Some(render);
+        Ok(surface)
+    }
+
+    pub(crate) fn canvas(window: &WindowHandles, size: (u32, u32)) -> Result<Self, String> {
         let (width, height) = checked_size(size)?;
 
         let bound = wl::bind(window)?;
         let qh = bound.queue.handle();
 
         let child = bound.compositor.create_surface(&qh, ());
+        // Only the parent WebView handles pointer events. An empty input
+        // region also protects transparent areas from a child taking focus.
+        let empty = bound.compositor.create_region(&qh, ());
+        child.set_input_region(Some(&empty));
+        empty.destroy();
         let subsurface = bound
             .subcompositor
             .get_subsurface(&child, &bound.parent, &qh, ());
@@ -260,12 +278,6 @@ impl VideoSurface {
 
         let egl = Self::create_gl(window, egl_window)?;
 
-        let mut init = OpenGlInitParams {
-            get_proc_address: Some(get_proc_address),
-            get_proc_address_ctx: &*egl.loader as *const Loader as *mut c_void,
-        };
-        let render = MpvRenderContext::create(mpv, &mut init).map_err(|e| e.to_string())?;
-
         Ok(Self {
             connection: bound.connection,
             queue: bound.queue,
@@ -274,7 +286,7 @@ impl VideoSurface {
             egl,
             egl_window,
             wayland_egl,
-            render: Some(render),
+            render: None,
             width,
             height,
             dirty: true,
@@ -413,6 +425,23 @@ impl VideoSurface {
                 );
             }
         }
+        self.present()
+    }
+
+    #[cfg(feature = "gamestream")]
+    pub(crate) fn graphics(&self) -> glow::Context {
+        // SAFETY: this worker owns the current GLES context for the entire draw loop.
+        unsafe {
+            glow::Context::from_loader_function(|name| {
+                self.egl
+                    .loader
+                    .egl
+                    .get_proc_address(name)
+                    .map_or(std::ptr::null(), |f| f as *const c_void)
+            })
+        }
+    }
+    pub(crate) fn present(&mut self) -> Result<(), String> {
         self.egl
             .loader
             .egl
