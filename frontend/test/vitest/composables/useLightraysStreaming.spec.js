@@ -459,6 +459,7 @@ describe('Android Lightrays integration', () => {
     phoneRumble = ref(false)
     settings = ref({ fps: 60, bitrate: 20, adaptive: true })
     ;({ stream, wrapper } = mountStreaming({
+      idleLimits: { gameMinutes: 55, twitchMinutes: 12 },
       android: true,
       phoneRumble,
       onInputReset,
@@ -471,6 +472,10 @@ describe('Android Lightrays integration', () => {
   afterEach(() => {
     wrapper.unmount()
     vi.unstubAllGlobals()
+  })
+  it("sends both limits on connection before a possible network loss", () => {
+    socket.onopen()
+    expect(socket.send).toHaveBeenCalledWith(JSON.stringify({ type: "idle_limits", game_minutes: 55, twitch_minutes: 12 }))
   })
   it('keeps the transport open until the host acknowledges keep_active', async () => {
     expect(stream.keepGameActive()).toBe(true)

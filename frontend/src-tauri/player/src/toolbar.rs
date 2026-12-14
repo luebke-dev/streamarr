@@ -248,6 +248,10 @@ pub struct StatsSample {
 /// contract.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 pub struct LiveStats {
+    #[serde(default)]
+    pub embedded: bool,
+    #[serde(default)]
+    pub controller_connected: bool,
     /// Number of receiver connections that have delivered a decoded frame.
     #[serde(default)]
     pub connections: u32,
@@ -362,6 +366,8 @@ impl StatsTracker {
             None => (0, 0, 0.0),
         };
         LiveStats {
+            embedded: false,
+            controller_connected: false,
             mbps: self.mbps,
             fps: self.fps,
             frames,

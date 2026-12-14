@@ -17,7 +17,7 @@
     <!-- Stream View -->
     <div
       v-show="(streaming || interrupted) && status !== 'error'"
-      :inert="exitOpen"
+      :inert="!!gameDialog"
       ref="streamContainerRef"
       class="stream-container"
       :class="{ editing }"
@@ -66,7 +66,7 @@
         <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
       </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
-      <div v-if="desktop" class="desktop-panel">
+      <div v-if="desktop && !embedded" class="desktop-panel">
         <h2>{{ gameTitle || $t('playPage.gameStreaming') }}</h2>
         <p>
           {{
@@ -77,7 +77,16 @@
         </p>
         <p>{{ $t('playPage.nativeGame.shortcuts') }}</p>
         <p>{{ $t('playPage.nativeGame.picture') }}</p>
+        <p>{{ $t('playPage.nativeGame.hud') }}</p>
+        <q-btn
+          class="resume-game"
+          color="primary"
+          icon="mdi-controller"
+          :label="$t('playPage.nativeGame.resume')"
+          @click="resumeDesktop"
+        />
       </div>
+      <div v-else-if="embedded" ref="videoRef" class="stream-video desktop-input" tabindex="-1" />
       <video v-else ref="videoRef" autoplay playsinline muted class="stream-video" />
       <TouchGamepad
         ref="touchPad"
@@ -87,7 +96,10 @@
           touchDevice &&
           (editing
             ? !keyboard && controls.touchMode !== 'mouse'
-            : controls.touchMode === 'pad' && !keyboard && !controllerConnected)
+            : (!embedded || desktopTouch) &&
+              controls.touchMode === 'pad' &&
+              !keyboard &&
+              !controllerConnected)
         "
         :key="String(editing) + personal"
         :class="{ 'edge-controls': android }"
@@ -103,7 +115,13 @@
         @input="stream.touchGamepad"
       />
       <TouchTrackpad
-        v-if="touchDevice && streaming && controls.touchMode === 'mouse' && !keyboard"
+        v-if="
+          touchDevice &&
+          (!embedded || desktopTouch) &&
+          streaming &&
+          controls.touchMode === 'mouse' &&
+          !keyboard
+        "
         :key="'mouse' + editing + personal"
         :positions="positions"
         :speed="controls.mouseSpeed"
@@ -176,7 +194,7 @@
             <strong>{{ $t('playPage.framePacing') }}</strong>
             <div class="row">
               <q-btn
-                v-for="mode in ['fast', 'balanced', 'smooth']"
+                v-for="mode in pacingModes"
                 :key="mode"
                 dense
                 flat
@@ -202,13 +220,15 @@
             @update:model-value="changeAdaptation"
           />
           <q-toggle
-            v-if="controllerConnected || phoneRumble"
+            v-if="desktop || controllerConnected || phoneRumble"
             v-model="quality.rumble"
             dense
-            :label="$t(controllerConnected ? 'settings.padRumble' : 'playPage.phoneRumble')"
+            :label="
+              $t(desktop || controllerConnected ? 'settings.padRumble' : 'playPage.phoneRumble')
+            "
             @update:model-value="tuneQuality"
           />
-          <label v-if="(controllerConnected || phoneRumble) && quality.rumble && !desktop">
+          <label v-if="(desktop || controllerConnected || phoneRumble) && quality.rumble">
             {{ $t('playPage.rumbleStrength') }} · {{ quality.rumbleStrength }}%
             <input
               type="range"
@@ -257,15 +277,7 @@
             <summary>{{ $t('playPage.gameToolbar') }}</summary>
             <div class="bar-options">
               <q-toggle
-                v-for="key in [
-                  'gameIdentity',
-                  'gameKeyboard',
-                  'gameTrackpad',
-                  'gameClock',
-                  'fpsPing',
-                  'gameBitrate',
-                  ...(android ? ['gameBattery'] : []),
-                ]"
+                v-for="key in gameToolbarKeys(android)"
                 :key="key"
                 dense
                 :model-value="shown(key)"
@@ -325,10 +337,24 @@
           />
         </label>
       </div>
+      <div
+        v-if="editing"
+        class="camera-placeholder"
+        data-move="facecam"
+        :style="{
+          ...gamePosition({ x: positions.facecam?.x, y: positions.facecam?.y }),
+          '--camera-size': (positions.facecam?.size ?? 100) / 100,
+        }"
+        :aria-label="$t('twitch.preview')"
+      >
+        <q-icon name="mdi-video" size="24px" />
+      </div>
       <GameVideo
         v-if="status !== 'error'"
         ref="gameVideo"
         :desktop="desktop"
+        :embedded="embedded"
+        @preview-frame="sendDesktopLayout"
         :browser="!android && !desktop"
         :editing="editing"
         :dock="mediaDock"
@@ -377,6 +403,21 @@
             </div>
             <span class="tool-divider" aria-hidden="true" />
           </template>
+          <TwitchButton
+            ref="twitchButton"
+            v-if="!editing"
+            :key="sessionId"
+            v-model:open="twitchOpen"
+            :frame="positions.facecam"
+            :locked="toolbarLocked"
+            @frame="updateFrame($event, 'facecam')"
+            :session-id="sessionId"
+            :touch="touchDevice"
+            :dock="twitchDock"
+            :toolbar-visible="toolbarVisible || interrupted"
+            :screen="streamContainerRef"
+            :user-id="auth.user?.guid"
+          />
           <q-btn
             flat
             dense
@@ -429,7 +470,7 @@
             flat
             dense
             :size="touchDevice ? '15px' : 'sm'"
-            v-if="!touchDevice"
+            v-if="!touchDevice || embedded"
             icon="mdi-mouse"
             tabindex="-1"
             @click="stream.togglePointerLock()"
@@ -455,7 +496,12 @@
             dense
             :disable="controllerConnected && !android"
             :aria-label="$t(controllerConnected ? 'playPage.padBack' : 'playPage.gameTouch')"
-            :aria-pressed="controls.touchMode === 'pad' && !keyboard && !controllerConnected"
+            :aria-pressed="
+              (!embedded || desktopTouch) &&
+              controls.touchMode === 'pad' &&
+              !keyboard &&
+              !controllerConnected
+            "
             :icon="controllerConnected ? controllerIcon : 'mdi-gamepad-variant-outline'"
             @click="controllerConnected ? (toolbarVisible = false) : chooseMode('pad')"
           />
@@ -584,10 +630,25 @@
             <span v-else-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
               {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
             </span>
+            <span
+              v-if="
+                twitchButton?.viewers != null ||
+                (twitchButton?.relay && twitchButton.status === 'live')
+              "
+              class="quality twitch-viewers"
+              :title="twitchButton.viewerLabel"
+              :aria-label="twitchButton.viewerLabel"
+            >
+              <q-icon name="mdi-eye-outline" size="16px" aria-hidden="true" />
+              <strong
+                >{{ twitchButton.viewers ?? '–'
+                }}{{ twitchButton.partial && twitchButton.viewers != null ? '+' : '' }}</strong
+              >
+            </span>
           </button>
           <q-space v-if="!touchDevice" />
           <q-btn
-            v-if="android"
+            v-if="android || desktop"
             flat
             dense
             class="toolbar-lock"
@@ -614,8 +675,9 @@
           </q-btn>
         </div>
         <div ref="mediaDock" class="media-dock toolbar-dock game-control-bar" />
+        <div ref="twitchDock" class="twitch-dock toolbar-dock game-control-bar" />
         <div
-          v-if="toolbarVisible && warning && !interrupted && !editing && !exitOpen && !showDebug"
+          v-if="toolbarVisible && warning && !interrupted && !editing && !gameDialog && !showDebug"
           class="stream-warning toolbar-dock game-control-bar"
           role="status"
           aria-live="polite"
@@ -626,7 +688,7 @@
         <div v-if="interrupted" class="connection-notice" role="status" aria-live="polite">
           <q-icon name="mdi-wifi-off" size="20px" />
           <span>{{ $t('playPage.gameConnectionLost') }}</span>
-          <template v-if="status === 'reconnecting'">
+          <template v-if="status === 'reconnecting' || desktopReconnecting">
             <q-spinner-dots size="20px" />
             <span>{{ $t('playPage.gameReconnecting') }}</span>
           </template>
@@ -760,8 +822,108 @@
       </div>
     </div>
 
-    <div v-if="exitOpen" class="exit-layer" @click.self="cancelExit">
-      <section role="dialog" aria-modal="true" aria-labelledby="exit-title" class="exit-card">
+    <div v-if="gameDialog" class="exit-layer" @click.self="dismissDialog">
+      <section
+        v-if="gameDialog === 'twitch'"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="twitch-title"
+        class="exit-card"
+      >
+        <h2 id="twitch-title">
+          {{ $t(twitchButton?.relay ? 'twitch.relayPrompt' : 'twitch.prompt') }}
+        </h2>
+        <p>{{ $t(twitchButton?.relay ? 'twitch.relayInfo' : 'twitch.publicHint') }}</p>
+        <div class="row justify-end q-gutter-sm">
+          <q-btn
+            flat
+            no-caps
+            class="cancel-exit"
+            :label="$t('twitch.skip')"
+            @click="dismissDialog"
+          />
+          <q-btn
+            unelevated
+            no-caps
+            color="deep-purple-7"
+            icon="mdi-broadcast"
+            class="go-live"
+            :label="$t(twitchButton?.relay ? 'twitch.relayStart' : 'twitch.broadcast')"
+            @click="confirmBroadcast"
+          />
+        </div>
+      </section>
+      <section
+        v-else-if="gameDialog === 'leaveTwitch'"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="leave-title"
+        class="exit-card"
+      >
+        <h2 id="leave-title">
+          {{
+            $t('twitch.leavePrompt').replaceAll(
+              'Twitch',
+              twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
+            )
+          }}
+        </h2>
+        <p>
+          {{
+            $t(twitchButton?.relay ? 'twitch.relayLeave' : 'twitch.leaveHint', {
+              game: idleLimits.gameMinutes,
+              twitch: idleLimits.twitchMinutes,
+            })
+          }}
+        </p>
+        <p v-if="exitFailed" class="text-red-3" role="alert">
+          {{
+            $t('twitch.stopError').replaceAll(
+              'Twitch',
+              twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
+            )
+          }}
+        </p>
+        <div class="row justify-end q-gutter-sm">
+          <q-btn
+            flat
+            no-caps
+            class="cancel-exit"
+            :label="$t('playPage.cancel')"
+            :disable="!!exiting"
+            @click="dismissDialog"
+          />
+          <q-btn
+            flat
+            no-caps
+            class="stop-twitch"
+            :label="
+              $t('twitch.stopOnly').replaceAll(
+                'Twitch',
+                twitchButton?.relay ? 'ContentCreatorr' : 'Twitch',
+              )
+            "
+            :disable="!!exiting"
+            @click="confirmExit('keep', 'stop')"
+          />
+          <q-btn
+            unelevated
+            no-caps
+            color="deep-purple-7"
+            class="keep-twitch"
+            :label="$t('twitch.keep')"
+            :disable="!!exiting"
+            @click="confirmExit('keep', 'keep')"
+          />
+        </div>
+      </section>
+      <section
+        v-else
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="exit-title"
+        class="exit-card"
+      >
         <h2 id="exit-title">{{ $t('playPage.exitGame') }}</h2>
         <p>{{ $t(interrupted ? 'playPage.leaveOfflineHint' : 'playPage.exitGameHint') }}</p>
         <p v-if="exitFailed" class="text-red-3" role="alert">{{ $t('playPage.exitGameFailed') }}</p>
@@ -772,7 +934,7 @@
             class="cancel-exit"
             :label="$t('playPage.cancel')"
             :disable="!!exiting"
-            @click="cancelExit"
+            @click="dismissDialog"
           />
           <q-btn
             flat
@@ -815,6 +977,8 @@
 </template>
 
 <script setup>
+import { useI18n } from 'vue-i18n'
+import { desktopGameHud } from 'src/utils/desktopGameHud'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
@@ -832,6 +996,7 @@ import {
 } from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
 import { useInterval } from 'src/composables/useInterval'
+import TwitchButton from './TwitchButton.vue'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { useAuthStore } from 'src/stores/auth'
 import {
@@ -841,6 +1006,7 @@ import {
   publishGameContext,
 } from 'src/services/gameSessions'
 import {
+  twitchCommand,
   attachGameSession,
   stopGameSession,
   renewGameTicket,
@@ -855,11 +1021,17 @@ import {
   gameLimits,
   gameBatteryBudget,
   gameProfile,
+  gameProfilePatch,
+  gameResolutions as resolutions,
+  gameToolbarKeys,
+  pacingModes,
+  touchFields,
   gameSourceFps,
   gameHealth,
   createGameWarning,
   gameNotices,
   hasTouchGameControls,
+  twitchOptions,
   readPreferences,
   writePreferences,
 } from 'src/utils/gamePreferences'
@@ -881,12 +1053,40 @@ const props = defineProps({
 })
 
 const desktop = Boolean(props.desktopState)
+// The native renderer is selected once. A missed stats sample must not
+// tear down input or paint the control panel over a running game.
+const embedded = ref(false)
+if (desktop)
+  watch(
+    () => props.desktopState.stats?.embedded,
+    (value) => {
+      if (value) embedded.value = true
+    },
+    { immediate: true },
+  )
+const viewport = ref([window.innerWidth, window.innerHeight])
+const windowFocused = ref(document.hasFocus())
+const desktopTouch = ref(navigator.maxTouchPoints > 0)
+function syncWindow() {
+  windowFocused.value = document.hasFocus() && !document.hidden
+  viewport.value = [window.innerWidth, window.innerHeight]
+}
+const { t } = useI18n()
 const gamePoster = usePosterSource(() =>
   getMediaImageUrl(props.gameMedia, { preferBackdrop: false, fallback: null }),
 )
 const gameVideo = ref(null)
 const touchPad = ref(null)
 const mediaDock = ref(null)
+const twitchButton = ref(null)
+const twitchDock = ref(null)
+const twitchOpen = ref(false)
+watch(
+  () => props.sessionId,
+  () => {
+    twitchOpen.value = false
+  },
+)
 const android = isAndroidApp()
 const immersive = ref(false)
 const touchDevice = desktop || hasTouchGameControls()
@@ -951,7 +1151,6 @@ function toggleTool(key) {
     : hiddenTools.value.filter((k) => k !== key)
   writePreferences({ ...readPreferences(), hiddenTools: hiddenTools.value })
 }
-const resolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
 function tuneQuality() {
   if (autoRate.value) quality.value.bitrate = suggestedRate(quality.value.fps)
   clearTimeout(qualityTimer)
@@ -959,10 +1158,11 @@ function tuneQuality() {
   const prefs = readPreferences()
   const { fps, bitrate, adaptive, ...shared } = quality.value
   const profile = { fps, bitrate: autoRate.value ? 0 : bitrate, adaptive }
-  if (android) {
-    prefs.networkProfiles = { ...prefs.networkProfiles, [network.value]: profile }
-  } else Object.assign(prefs, profile)
-  writePreferences({ ...prefs, ...shared })
+  writePreferences({
+    ...prefs,
+    ...gameProfilePatch(prefs, android ? network.value : null, profile),
+    ...shared,
+  })
   stream.applyQuality()
 }
 function changeAdaptation() {
@@ -1015,9 +1215,9 @@ const keyboard = ref(false)
 const settingsOpen = ref(false)
 const { editing, positions, selected, size, editLayout, finishLayout, resetLayout, intercept } =
   useGameLayout(controls)
-function updateFrame(frame) {
+function updateFrame(frame, key = 'pip') {
   if (!editing.value && !toolbarLocked.value)
-    controls.value.touchLayout = { ...controls.value.touchLayout, pip: frame }
+    controls.value.touchLayout = { ...controls.value.touchLayout, [key]: frame }
 }
 function toggleMixer() {
   settingsOpen.value = false
@@ -1032,14 +1232,14 @@ function beginEdit() {
   if (gameVideo.value?.visible) gameVideo.value.dismiss()
   editLayout()
 }
-const fields = [
-  { key: 'lockRadius', min: 110, max: 220, step: 5 },
-  { key: 'touchScale', min: 65, max: 100 },
-  { key: 'touchOpacity', min: 20, max: 100 },
-  { key: 'touchInset', min: 0, max: 64 },
-  { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 },
-]
+const fields = [...touchFields, { key: 'mouseSpeed', min: 0.5, max: 3, step: 0.1 }]
 function chooseMode(mode) {
+  if (embedded.value && !desktopTouch.value) {
+    desktopTouch.value = true
+    controls.value.touchMode = mode
+    keyboard.value = false
+    return
+  }
   controls.value.touchMode = !keyboard.value && controls.value.touchMode === mode ? 'off' : mode
   keyboard.value = settingsOpen.value = false
 }
@@ -1084,7 +1284,7 @@ const nativeInput = desktop
   ? (message) =>
       invoke('game_input', { message }).catch((error) => logger.debug('Game input', error))
   : null
-const exitOpen = ref(false)
+const gameDialog = ref('')
 const exitFailed = ref(false)
 const exiting = ref('')
 let exitTimer
@@ -1092,7 +1292,7 @@ function detached() {
   if (stopRequested || disposed) return
   clearTimeout(exitTimer)
   stopRequested = true
-  exitOpen.value = false
+  gameDialog.value = ''
   emit('disconnected')
 }
 const phoneRumble = computed(
@@ -1102,9 +1302,11 @@ const phoneRumble = computed(
     controls.value.touchMode === 'pad' &&
     !editing.value &&
     !keyboard.value &&
-    !exitOpen.value,
+    !gameDialog.value,
 )
+const idleLimits = twitchOptions(auth.user?.guid)
 const stream = useLightraysStreaming({
+  idleLimits,
   phoneRumble,
   android,
   onDetached: detached,
@@ -1121,6 +1323,15 @@ const stream = useLightraysStreaming({
     ? (sid) => attachGameSession(props.gameId, { session_id: sid, mode: 'join', resume: true })
     : renewGameTicket,
   nativeInput,
+  nativeMouse: desktop
+    ? () => ({
+        ...saved,
+        resolution: props.desktopState.stats?.resolution ?? [
+          props.desktopState.width,
+          props.desktopState.height,
+        ],
+      })
+    : null,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
 function setGameVolume(gain) {
@@ -1133,7 +1344,16 @@ if (desktop)
     () => props.desktopState.stats,
     (info) => stream.sampleNativeStats(info),
   )
-const interrupted = computed(() => ['reconnecting', 'interrupted'].includes(status.value))
+const hadDesktopFrame = ref(false)
+const desktopReconnecting = computed(
+  () =>
+    desktop &&
+    hadDesktopFrame.value &&
+    ['connecting', 'negotiating'].includes(props.desktopState.phase),
+)
+const interrupted = computed(
+  () => desktopReconnecting.value || ['reconnecting', 'interrupted'].includes(status.value),
+)
 const stats = computed(() => {
   const state = props.desktopState
   if (interrupted.value) return { ...stream.stats?.value, fps: 0, rtt: 0, mbps: 0 }
@@ -1178,7 +1398,7 @@ let firstFrame,
   frames = 0,
   seconds = 0
 watch(stats, (sample) => {
-  if (!streaming.value || interrupted.value || !sample || document.hidden) {
+  if (!streaming.value || interrupted.value || !sample || (!desktop && document.hidden)) {
     previousReport = null
     return
   }
@@ -1268,7 +1488,10 @@ if (desktop)
   watch(
     () => props.desktopState.phase,
     (phase) => {
-      if (phase === 'streaming') stream.applyQuality()
+      if (phase === 'streaming') {
+        hadDesktopFrame.value = true
+        stream.applyQuality()
+      }
     },
     { immediate: true },
   )
@@ -1330,7 +1553,7 @@ function advanceNotice() {
 watch(
   [stats, streaming, interrupted, () => stats.value?.stalled, warningsEnabled, controllerConnected],
   ([sample, live, lost, , enabled, pad], [lastSample]) => {
-    if (!live || lost || !enabled || document.hidden) {
+    if (!live || lost || !enabled || (!desktop && document.hidden)) {
       problem.value = sampleWarning(null)
       if (!enabled) previousDevice = undefined
       clearTimeout(noticeTimer)
@@ -1449,17 +1672,14 @@ watch(
   { immediate: true, flush: 'post' },
 )
 let unlisten
-if (desktop) {
-  watch(
-    () => positions.value.pip,
-    (frame) => {
-      const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
-      invoke('game_overlay', { layout: { x, y, size } }).catch((error) =>
-        logger.debug('Game layout', error),
-      )
-    },
-    { immediate: true },
+function sendDesktopLayout(frame) {
+  const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
+  invoke('game_overlay', { layout: { x, y, size } }).catch((error) =>
+    logger.debug('Game layout', error),
   )
+}
+if (desktop) {
+  watch(() => positions.value.pip, sendDesktopLayout, { immediate: true })
 }
 
 const videoRef = ref(null)
@@ -1468,14 +1688,14 @@ const toolbarVisible = ref(!android || !touchDevice)
 const toolbarLocked = ref(false)
 function toggleToolbarLock() {
   toolbarLocked.value = !toolbarLocked.value
-  toolbarVisible.value = !toolbarLocked.value
+  toolbarVisible.value = desktop || !toolbarLocked.value
 }
 function toggleByTap() {
   if (!toolbarLocked.value && !interrupted.value) toolbarVisible.value = !toolbarVisible.value
 }
 watch(interrupted, (lost) => {
   if (!lost) {
-    if (toolbarLocked.value) toolbarVisible.value = false
+    if (!desktop && toolbarLocked.value) toolbarVisible.value = false
     return
   }
   toolbarVisible.value = true
@@ -1490,6 +1710,55 @@ watch(
   },
   { immediate: true },
 )
+function resumeDesktop() {
+  if (!desktop || gameDialog.value) return
+  controllerMenu.value = false
+  settingsOpen.value = keyboard.value = twitchOpen.value = false
+  if (gameVideo.value) gameVideo.value.mixer = false
+  toolbarVisible.value = !embedded.value
+  invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
+}
+
+if (desktop) {
+  watch(
+    () => props.desktopState.stats?.controller_connected,
+    (value) => {
+      if (typeof value === 'boolean') controllerConnected.value = value
+    },
+    { immediate: true },
+  )
+  const hud = computed(() => ({
+    viewport: viewport.value,
+    focused: windowFocused.value,
+    ...desktopGameHud({
+      title: props.gameTitle,
+      clock: localTime.value,
+      elapsed: sessionTime.value,
+      stats: stats.value,
+      shown,
+      broadcast: twitchButton.value,
+      media: gameVideo.value?.nowPlaying,
+      quality: quality.value,
+      locked: toolbarLocked.value,
+      reconnecting: desktopReconnecting.value,
+      prompt: !!gameDialog.value,
+      warning: desktopReconnecting.value
+        ? t('playPage.gameReconnecting')
+        : warning.value && t('playPage.' + warning.value.key, { value: warning.value.value }),
+      buttons: ['menu', 'media', 'audio', 'broadcast', 'leave'].map((key) =>
+        t('playPage.nativeGame.buttons.' + key),
+      ),
+      hint: t('playPage.nativeGame.hud'),
+    }),
+  }))
+  watch(
+    () => JSON.stringify(hud.value),
+    () => {
+      invoke('game_hud', { hud: hud.value }).catch((error) => logger.debug('Game HUD', error))
+    },
+    { immediate: true, flush: 'post' },
+  )
+}
 const wrapper = ref(null)
 const focusLabel = ref('')
 const controllerMenu = ref(false)
@@ -1498,11 +1767,11 @@ const padMenu = computed(
     (desktop
       ? controllerMenu.value
       : controllerConnected.value && (android || controllerMenu.value)) &&
-    (toolbarVisible.value || exitOpen.value || !!gameVideo.value?.visible),
+    (toolbarVisible.value || !!gameDialog.value || !!gameVideo.value?.visible),
 )
 const menuScope = computed(() => {
   if (!padMenu.value || gameVideo.value?.visible) return ''
-  if (exitOpen.value) return '.exit-card'
+  if (gameDialog.value) return '.exit-card'
   if (gameVideo.value?.optionsOpen) return '.pip-options'
   if (gameVideo.value?.mixer) return '.audio-mixer'
   if (settingsOpen.value) return '.pad-options'
@@ -1564,8 +1833,8 @@ watch(menuScope, () => navigateControls(), { flush: 'post' })
 function onPadMenu(action) {
   if (editing.value) return
   const video = gameVideo.value
-  if (exitOpen.value) {
-    if (action === 'back' || action === 'guide') return cancelExit()
+  if (gameDialog.value) {
+    if (action === 'back' || action === 'guide') return dismissDialog()
     return navigateControls(action)
   }
   if (video?.moving) return video.moveFrame(action)
@@ -1587,6 +1856,7 @@ function onPadMenu(action) {
     else if (video?.countdown) video.cancelNext()
     else if (video?.mixer) video.mixer = false
     else if (settingsOpen.value) settingsOpen.value = false
+    else if (twitchOpen.value) twitchOpen.value = false
     else if (keyboard.value) keyboard.value = false
     else toolbarVisible.value = false
     return
@@ -1602,7 +1872,7 @@ function handleSurface(event) {
     tap = null
     return intercept(event)
   }
-  if (!touchDevice || (!desktop && event.pointerType === 'mouse')) return
+  if (!touchDevice || ((!desktop || embedded.value) && event.pointerType === 'mouse')) return
   const surface = event.target === videoRef.value || event.target === event.currentTarget
   if (event.type === 'pointerdown') {
     if (!surface || event.button !== 0 || !event.isPrimary) return
@@ -1623,8 +1893,8 @@ function handleSurface(event) {
 // first, then use the same confirmation as the toolbar disconnect button.
 onBeforeRouteLeave(() => {
   if (stopRequested) return
-  if (exitOpen.value) {
-    cancelExit()
+  if (gameDialog.value) {
+    dismissDialog()
     return false
   }
   if (gameVideo.value?.optionsOpen || gameVideo.value?.moving) {
@@ -1656,14 +1926,26 @@ onBeforeRouteLeave(() => {
 onMounted(async () => {
   window.addEventListener('keydown', onKeyDown, true)
   if (desktop) {
+    for (const name of ['focus', 'blur', 'resize']) window.addEventListener(name, syncWindow)
+    document.addEventListener('visibilitychange', syncWindow)
+    syncWindow()
     const { listen } = await import('@tauri-apps/api/event')
     unlisten = await listen('game:picture', ({ payload }) => {
       if (typeof payload === 'object') return updateFrame(payload)
-      if (payload === 'picker') {
+      if (['picker', 'controls', 'mixer', 'broadcast'].includes(payload)) {
         if (editing.value) finishLayout(false)
         settingsOpen.value = keyboard.value = false
         toolbarVisible.value = true
       }
+      if (payload === 'broadcast') {
+        twitchOpen.value = true
+        return
+      }
+      if (payload === 'mixer' && gameVideo.value) {
+        gameVideo.value.mixer = true
+        return
+      }
+      if (payload === 'controls') return
       gameVideo.value?.action(payload)
     })
     const removePicture = unlisten
@@ -1718,7 +2000,23 @@ onMounted(async () => {
   )
 })
 
+watch(
+  [embedded, videoRef],
+  ([active, surface], _, cleanup) => {
+    if (!active || !surface) return
+    document.body.classList.add('streamarr-native-video')
+    stream.bindInput(surface, streamContainerRef.value)
+    cleanup(() => {
+      document.body.classList.remove('streamarr-native-video')
+      if (document.pointerLockElement === surface) document.exitPointerLock?.()
+      stream.unbindInput()
+    })
+  },
+  { flush: 'post', immediate: true },
+)
 onBeforeUnmount(() => {
+  for (const name of ['focus', 'blur', 'resize']) window.removeEventListener(name, syncWindow)
+  document.removeEventListener('visibilitychange', syncWindow)
   navigator.connection?.removeEventListener('change', syncNetwork)
   navigator.connection?.removeEventListener('typechange', syncNetwork)
   if (qualityTimer) tuneQuality()
@@ -1739,10 +2037,11 @@ onBeforeUnmount(() => {
 })
 
 watch(toolbarVisible, (visible) => {
+  if (visible && embedded.value && document.pointerLockElement) document.exitPointerLock?.()
   if (!visible) {
     if (desktop && controllerMenu.value) {
       invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
-      toolbarVisible.value = true
+      toolbarVisible.value = !embedded.value
     }
     controllerMenu.value = false
     settingsOpen.value = false
@@ -1759,8 +2058,47 @@ watch(status, (next) => {
 })
 
 function onKeyDown(e) {
-  if (exitOpen.value) {
-    if (e.key === 'Escape') cancelExit()
+  if (embedded.value && !gameDialog.value && !editing.value && !gameVideo.value?.visible) {
+    const chord = e.ctrlKey && e.shiftKey && e.altKey
+    if (
+      e.code === 'F11' ||
+      (chord &&
+        ['KeyX', 'KeyH', 'KeyZ', 'KeyA', 'KeyB', 'KeyP', 'KeyQ', 'KeyM', 'KeyS'].includes(e.code))
+    ) {
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (e.repeat) return
+      if (e.code === 'F11' || e.code === 'KeyX') return onFullscreen()
+      if (e.code === 'KeyM') return stream.togglePointerLock()
+      if (document.pointerLockElement) document.exitPointerLock?.()
+      if (e.code === 'KeyQ') return requestExit()
+      if (e.code === 'KeyP') return toggleGameVideo()
+      if (e.code === 'KeyH' || e.code === 'KeyZ') {
+        toolbarVisible.value = !toolbarVisible.value
+        return
+      }
+      toolbarVisible.value = true
+      if (e.code === 'KeyA') toggleMixer()
+      if (e.code === 'KeyB') twitchOpen.value = !twitchOpen.value
+      if (e.code === 'KeyS') showDebug.value = !showDebug.value
+      return
+    }
+  }
+  if (gameDialog.value) {
+    if (e.key === 'Escape') dismissDialog()
+    return
+  }
+  if (
+    desktop &&
+    (!embedded.value || toolbarVisible.value) &&
+    e.key === 'Escape' &&
+    !editing.value &&
+    !gameVideo.value?.visible
+  ) {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+    if (controllerMenu.value) onPadMenu('back')
+    else resumeDesktop()
     return
   }
   if (e.ctrlKey && e.key === 'm') {
@@ -1798,18 +2136,51 @@ async function stopRemoteSession() {
   }
 }
 
+let checkedSession
+watch(
+  () => [
+    props.sessionId,
+    streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
+    twitchButton.value?.status,
+    interrupted.value,
+  ],
+  ([id, playing, state, offline]) => {
+    if (gameDialog.value === 'twitch' && (!playing || offline || state !== 'off')) dismissDialog()
+    if (!playing || offline || !state || state === 'unknown' || checkedSession === id) return
+    checkedSession = id
+    if (props.attached || props.takeover || state !== 'off' || !id || !auth.user?.guid) return
+    if (
+      gameDialog.value ||
+      gameVideo.value?.visible ||
+      (!desktop && document.hidden) ||
+      stopRequested
+    )
+      return
+    const { startMode } = twitchOptions(auth.user.guid)
+    if (startMode === 'ask') openGameDialog('twitch')
+    if (startMode === 'yes') void twitchButton.value?.startBroadcast()
+  },
+)
+function confirmBroadcast() {
+  if (gameDialog.value !== 'twitch') return
+  dismissDialog()
+  if (streaming.value && !interrupted.value) void twitchButton.value?.startBroadcast()
+}
 function requestExit() {
-  if (stopRequested || exitOpen.value) return
+  openGameDialog('exit')
+}
+function openGameDialog(kind) {
+  if (stopRequested || gameDialog.value) return
   exitFailed.value = false
-  exitOpen.value = true
+  gameDialog.value = kind
   nextTick(() => wrapper.value?.querySelector('.cancel-exit')?.focus())
   if (document.pointerLockElement) document.exitPointerLock?.()
   if (!padMenu.value) stream.suspendGamepad()
 }
 
-function cancelExit() {
+function dismissDialog() {
   if (exiting.value) return
-  exitOpen.value = false
+  gameDialog.value = ''
   stream.resumeGamepad()
   if (desktop && !controllerMenu.value)
     invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
@@ -1821,14 +2192,37 @@ function exitError() {
   exitFailed.value = true
 }
 
-async function confirmExit(choice) {
-  if (!exitOpen.value || exiting.value) return
+async function confirmExit(choice, broadcast) {
+  if (exiting.value || gameDialog.value !== (broadcast ? 'leaveTwitch' : 'exit')) return
+  const sending = ['starting', 'live'].includes(twitchButton.value?.status)
+  if (
+    choice === 'keep' &&
+    !interrupted.value &&
+    sending &&
+    !broadcast &&
+    idleLimits.leaveMode === 'ask'
+  ) {
+    gameDialog.value = 'leaveTwitch'
+    await nextTick()
+    wrapper.value?.querySelector('.cancel-exit')?.focus()
+    navigateControls()
+    return
+  }
   exitFailed.value = false
   exiting.value = choice
   try {
     if (choice === 'keep') {
       // No live socket can acknowledge keep_active during a network outage.
       if (interrupted.value) return detached()
+      if ((broadcast || (sending && idleLimits.leaveMode)) === 'stop') {
+        try {
+          if ((await twitchCommand(props.sessionId, 'stop')) !== 'off') throw new Error()
+        } catch {
+          gameDialog.value = 'leaveTwitch'
+          return exitError()
+        }
+      }
+      gameDialog.value = 'exit'
       // Flush the latest position without holding up a disconnect on a weak link.
       await Promise.race([flushContext(), new Promise((resolve) => setTimeout(resolve, 500))])
       if (disposed || stopRequested) return
@@ -1846,7 +2240,7 @@ async function confirmExit(choice) {
 }
 
 async function onBack() {
-  if (android && status.value !== 'error') return requestExit()
+  if ((android || desktop) && status.value !== 'error') return requestExit()
   await stopRemoteSession()
   emit('back')
 }
@@ -1959,6 +2353,9 @@ async function onBack() {
 
 .desktop-panel {
   pointer-events: none;
+  .resume-game {
+    pointer-events: auto;
+  }
   margin: auto;
   width: min(52%, 640px);
   text-align: center;
@@ -1979,6 +2376,13 @@ async function onBack() {
   cursor: none;
 }
 
+.stream-video.desktop-input {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  user-select: none;
+  outline: none;
+}
 .stream-charts {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -2248,6 +2652,7 @@ async function onBack() {
   &.visible {
     opacity: 1;
     .toolbar-row,
+    .twitch-dock,
     .media-dock {
       pointer-events: auto;
     }
@@ -2277,6 +2682,7 @@ async function onBack() {
   padding: 3px 10px;
   font-size: 12px;
 }
+.twitch-dock:empty,
 .media-dock:empty {
   display: none;
 }
@@ -2303,6 +2709,7 @@ async function onBack() {
   pointer-events: none;
 }
 @container (max-width: 680px) {
+  .twitch-dock,
   .media-dock {
     max-width: 100%;
     overflow-x: auto;
@@ -2339,6 +2746,19 @@ async function onBack() {
 }
 .stats-text {
   font-size: 11px;
+}
+.camera-placeholder {
+  position: absolute;
+  right: max(14px, env(safe-area-inset-right));
+  top: max(12px, env(safe-area-inset-top));
+  width: calc(min(20%, 32vh, 240px) * var(--camera-size, 1));
+  aspect-ratio: 16/9;
+  display: grid;
+  place-items: center;
+  border-radius: 9px;
+  background: #161924b3;
+  color: white;
+  z-index: 2;
 }
 .layout-tools {
   position: absolute;

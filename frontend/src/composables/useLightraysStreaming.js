@@ -20,6 +20,7 @@ let retryInWebView = false
 /** Shared signalling, statistics and input for Lightrays sessions. */
 export function useLightraysStreaming({
   android = false,
+  idleLimits,
   onDetached,
   onInputReset,
   onPadMenu,
@@ -29,6 +30,7 @@ export function useLightraysStreaming({
   renewTicket,
   attached = false,
   nativeInput,
+  nativeMouse,
   nativeQuality,
 } = {}) {
   // ── Reactive state ──
@@ -349,6 +351,15 @@ export function useLightraysStreaming({
       }, 8000)
 
     ws.onopen = () => {
+      if (socket === ws && idleLimits) {
+        socket.send(
+          JSON.stringify({
+            type: 'idle_limits',
+            game_minutes: idleLimits.gameMinutes,
+            twitch_minutes: idleLimits.twitchMinutes,
+          }),
+        )
+      }
       if (socket === ws && !reconnectAttempts)
         setStatus('connected', 'Connected — waiting for stream…')
     }
@@ -797,7 +808,8 @@ export function useLightraysStreaming({
     if (!streaming.value || (pressed && suspended)) return
     if (pressed) heldButtons.add(button)
     else if (!heldButtons.delete(button)) return
-    sendInput({ type: 'mousebutton', button, pressed })
+    const mapped = nativeMouse?.().swapMouse && (button === 0 || button === 2) ? 2 - button : button
+    sendInput({ type: 'mousebutton', button: mapped, pressed })
   }
   function moveMouse(dx, dy) {
     if (streaming.value && !suspended) sendInput({ type: 'mousemove', dx, dy })
@@ -1176,6 +1188,7 @@ export function useLightraysStreaming({
   }
 
   function startGamepadPolling() {
+    if (nativeInput) return
     if (gamepadRafId === null && typeof requestAnimationFrame === 'function') {
       gamepadRafId = requestAnimationFrame(pollGamepad)
     }
@@ -1226,14 +1239,16 @@ export function useLightraysStreaming({
 
   function onMousemove(e) {
     if (!videoEl || suspended || !streaming.value) return
+    const settings = nativeMouse?.()
     if (pointerLocked) {
-      sendInput({ type: 'mousemove', dx: e.movementX, dy: e.movementY })
+      const speed = settings?.mouseSpeed || 1
+      sendInput({ type: 'mousemove', dx: e.movementX * speed, dy: e.movementY * speed })
     } else {
       // Compute the actual rendered video area within the element
       // (object-fit: contain means black bars may exist)
       const rect = videoEl.getBoundingClientRect()
-      const vw = frameWidth || videoEl.videoWidth || 1920
-      const vh = frameHeight || videoEl.videoHeight || 1080
+      const vw = settings?.resolution?.[0] || frameWidth || videoEl.videoWidth || 1920
+      const vh = settings?.resolution?.[1] || frameHeight || videoEl.videoHeight || 1080
       const videoAspect = vw / vh
       const elemAspect = rect.width / rect.height
 
@@ -1264,9 +1279,20 @@ export function useLightraysStreaming({
   }
 
   function onMousedown(e) {
+    if (nativeMouse) {
+      if (document.hidden || videoEl?.closest('[inert]')) return
+      videoEl?.focus({ preventScroll: true })
+      if (document.hasFocus()) resumeGamepad()
+      if (!pointerLocked) onMousemove(e)
+    }
     e.preventDefault()
     // Auto-capture pointer on first click for seamless mouse control
-    if (!pointerLocked && videoEl && !document.pointerLockElement) {
+    if (
+      (!nativeMouse || nativeMouse().relative) &&
+      !pointerLocked &&
+      videoEl &&
+      !document.pointerLockElement
+    ) {
       videoEl.requestPointerLock?.()
     }
     mouseButton(e.button, true)
@@ -1281,7 +1307,8 @@ export function useLightraysStreaming({
   }
   function onWheel(e) {
     e.preventDefault()
-    sendInput({ type: 'wheel', dx: e.deltaX, dy: e.deltaY })
+    const direction = nativeMouse?.().reverseScroll ? -1 : 1
+    sendInput({ type: 'wheel', dx: e.deltaX * direction, dy: e.deltaY * direction })
   }
   function onPointerlockchange() {
     pointerLocked = document.pointerLockElement === videoEl
@@ -1321,8 +1348,8 @@ export function useLightraysStreaming({
     document.addEventListener('keydown', onKeydown, true)
     document.addEventListener('keyup', onKeyup, true)
     document.addEventListener('pointerlockchange', onPointerlockchange)
-    videoEl?.addEventListener('mousemove', onMousemove)
-    videoEl?.addEventListener('mousedown', onMousedown)
+    videoEl?.addEventListener('mousemove', onMousemove, true)
+    videoEl?.addEventListener('mousedown', onMousedown, true)
     window.addEventListener('mouseup', onMouseup)
     videoEl?.addEventListener('contextmenu', onContextmenu)
     videoEl?.addEventListener('wheel', onWheel, { passive: false })
@@ -1331,6 +1358,7 @@ export function useLightraysStreaming({
     window.addEventListener('blur', suspendGamepad)
     window.addEventListener('focus', resumeGamepad)
     document.addEventListener('visibilitychange', visibilityChanged)
+    if (nativeInput) return // Physical controllers stay with SDL.
     window.addEventListener('gamepadconnected', onGamepadConnected)
     window.addEventListener('gamepaddisconnected', onGamepadDisconnected)
     // A pad connected before the stream started fires no event, so pick it
@@ -1350,8 +1378,8 @@ export function useLightraysStreaming({
     document.removeEventListener('keydown', onKeydown, true)
     document.removeEventListener('keyup', onKeyup, true)
     document.removeEventListener('pointerlockchange', onPointerlockchange)
-    videoEl?.removeEventListener('mousemove', onMousemove)
-    videoEl?.removeEventListener('mousedown', onMousedown)
+    videoEl?.removeEventListener('mousemove', onMousemove, true)
+    videoEl?.removeEventListener('mousedown', onMousedown, true)
     window.removeEventListener('mouseup', onMouseup)
     videoEl?.removeEventListener('contextmenu', onContextmenu)
     videoEl?.removeEventListener('wheel', onWheel)

@@ -78,6 +78,46 @@ pub fn game_overlay(
     state.games().send(GameCommand::Layout(layout, app))
 }
 
+/// Only presentation state from the local controls. Never sent to the game host.
+#[derive(Debug, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct GameHud {
+    #[serde(default)]
+    pub viewport: [u32; 2],
+    #[serde(default)]
+    pub focused: bool,
+    pub buttons: [String; 5],
+    pub devices: String,
+    pub reconnecting: bool,
+    pub prompt: bool,
+    pub lines: Vec<String>,
+    pub chat: Vec<ChatLine>,
+    pub locked: bool,
+    pub rumble: u8,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLine {
+    pub text: String,
+    pub expires_at: u64,
+}
+
+#[tauri::command]
+pub fn game_hud(state: State<'_, AppState>, hud: GameHud) -> Result<(), String> {
+    if hud.buttons.iter().any(|label| label.len() > 128)
+        || hud.devices.len() > 64
+        || hud.lines.len() > 5
+        || hud.chat.len() > 5
+        || hud.lines.iter().any(|s| s.len() > 1024)
+        || hud.chat.iter().any(|line| line.text.len() > 1024)
+        || hud.rumble > 100
+    {
+        return Err("Invalid game HUD".into());
+    }
+    state.games().send(GameCommand::Hud(hud))
+}
+
 #[tauri::command]
 pub fn game_resume_input(state: State<'_, AppState>) -> Result<(), String> {
     state.games().send(GameCommand::ResumeInput)
@@ -111,6 +151,7 @@ pub fn game_keep_active(state: State<'_, AppState>) -> Result<(), String> {
 pub enum GameCommand {
     KeepActive,
     ResumeInput,
+    Hud(GameHud),
     Volume(f64),
     Quality(u32, u32),
     ToggleFullscreen,
@@ -1043,10 +1084,29 @@ pub mod live {
         }
 
         let mut screen = crate::commands::game_window::Window::new(options.clone())?;
+        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+        let mut embedded = access.as_ref().and_then(|a| {
+            use super::super::game_surface::{parent, GameSurface};
+            if std::env::var_os("STREAMARR_GAME_WINDOWED").is_some() {
+                return None;
+            }
+            match parent(&a.app).and_then(|p| GameSurface::new(p, full_chroma, options.linear)) {
+                Ok(surface) => {
+                    screen.embed(a.app.clone());
+                    log::info!("Spielvideo im Hauptfenster");
+                    Some(surface)
+                }
+                Err(e) => {
+                    log::warn!("Einbettung nicht verfügbar: {e}");
+                    None
+                }
+            }
+        });
         let creator = screen.canvas.texture_creator();
         let mut texture = None;
         let mut picture: Option<std::sync::mpsc::Receiver<Vec<u8>>> = None;
         let mut picture_texture = None;
+        let mut hud_cache = Vec::new();
         let mut dimensions = (0, 0);
         let network = Arc::new(Mutex::new(Network::default()));
         let mut sample_time = std::time::Instant::now();
@@ -1306,6 +1366,8 @@ pub mod live {
         // Iterated rather than `run()`, so the command channel is drained: a
         // blocking main loop could never see an input message.
         let mut offer_frames = None;
+        let mouse_seen = std::cell::Cell::new(false);
+        let button_seen = std::cell::Cell::new(false);
         loop {
             // Inbound frames first, so a state change is applied before input is
             // sent.
@@ -1371,8 +1433,19 @@ pub mod live {
             }
             let send = |message: InputMessage| {
                 if let (Some(ch), Some(json)) = (&channel, InputChannel::encode(&message)) {
-                    if let Err(e) = ch.send_string_full(Some(&json)) {
-                        log::debug!("Eingabe: {e}");
+                    match ch.send_string_full(Some(&json)) {
+                        Err(e) => log::debug!("Eingabe: {e}"),
+                        Ok(_) => match message {
+                            InputMessage::MouseMove { .. } | InputMessage::MouseAbs { .. }
+                                if !mouse_seen.replace(true) =>
+                            {
+                                log::info!("Spielstream: erste Mausbewegung gesendet")
+                            }
+                            InputMessage::MouseButton { .. } if !button_seen.replace(true) => {
+                                log::info!("Spielstream: erste Maustaste gesendet")
+                            }
+                            _ => {}
+                        },
                     }
                 }
             };
@@ -1393,7 +1466,7 @@ pub mod live {
                 last_focus = None;
             }
             if let Some(volume) = &audio_volume {
-                let focus = screen.canvas.window().has_input_focus();
+                let focus = screen.focused();
                 if options.mute_unfocused && last_focus != Some(focus) {
                     volume.set_property("mute", !focus);
                     last_focus = Some(focus);
@@ -1433,23 +1506,34 @@ pub mod live {
                 match frames.try_recv() {
                     Ok(bytes) => {
                         let (w, h) = super::PICTURE_SIZE;
-                        if picture_texture.is_none() {
-                            screen.canvas.window_mut().restore();
-                            screen.canvas.window_mut().raise();
-                            picture_texture = creator
-                                .create_texture_streaming(
-                                    sdl2::pixels::PixelFormatEnum::RGB888,
-                                    w,
-                                    h,
-                                )
-                                .ok();
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        if let Some(surface) = &mut embedded {
+                            surface.picture(&bytes)?;
+                            redraw = true;
                         }
-                        if let Some(tex) = &mut picture_texture {
-                            redraw = tex.update(None, &bytes, w as usize * 4).is_ok();
+                        if !screen.embedded {
+                            if picture_texture.is_none() {
+                                screen.canvas.window_mut().restore();
+                                screen.canvas.window_mut().raise();
+                                picture_texture = creator
+                                    .create_texture_streaming(
+                                        sdl2::pixels::PixelFormatEnum::RGB888,
+                                        w,
+                                        h,
+                                    )
+                                    .ok();
+                            }
+                            if let Some(tex) = &mut picture_texture {
+                                redraw = tex.update(None, &bytes, w as usize * 4).is_ok();
+                            }
                         }
                     }
                     Err(TryRecvError::Disconnected) => {
                         picture = None;
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        if let Some(surface) = &mut embedded {
+                            surface.pip = false;
+                        }
                         picture_texture = None;
                         redraw = true;
                     }
@@ -1472,24 +1556,44 @@ pub mod live {
                 if (w, h) != dimensions {
                     log::info!("Spielausgabe: {}x{} {:?}", w, h, info.format());
                     screen.show()?;
-                    screen.canvas.set_logical_size(w, h)?;
-                    texture = Some(creator.create_texture_streaming(
-                        if full_chroma {
-                            sdl2::pixels::PixelFormatEnum::RGB888
-                        } else {
-                            sdl2::pixels::PixelFormatEnum::IYUV
-                        },
-                        w,
-                        h,
-                    )?);
-                    if options.linear {
-                        texture
-                            .as_mut()
-                            .unwrap()
-                            .set_scale_mode(sdl2::render::ScaleMode::Linear);
+                    if !screen.embedded {
+                        screen.canvas.set_logical_size(w, h)?;
+                        texture = Some(creator.create_texture_streaming(
+                            if full_chroma {
+                                sdl2::pixels::PixelFormatEnum::RGB888
+                            } else {
+                                sdl2::pixels::PixelFormatEnum::IYUV
+                            },
+                            w,
+                            h,
+                        )?);
+                        if options.linear {
+                            texture
+                                .as_mut()
+                                .unwrap()
+                                .set_scale_mode(sdl2::render::ScaleMode::Linear);
+                        }
                     }
                     dimensions = (w, h);
                     *negotiated_size.lock().unwrap() = Some(dimensions);
+                }
+                #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                if let Some(surface) = &mut embedded {
+                    for i in 0..if full_chroma { 1 } else { 3 } {
+                        let (pw, ph) = if i == 0 {
+                            (w, h)
+                        } else {
+                            (w.div_ceil(2), h.div_ceil(2))
+                        };
+                        surface.upload(
+                            i,
+                            pw,
+                            ph,
+                            frame.plane_stride()[i],
+                            frame.plane_data(i as u32)?,
+                        )?;
+                    }
+                    redraw = true;
                 }
                 if let Some(tex) = texture.as_mut() {
                     let pitch = frame.plane_stride();
@@ -1509,8 +1613,12 @@ pub mod live {
                     redraw = true;
                 }
             }
-            if redraw || screen.picture_dirty {
+            if redraw || screen.picture_dirty || screen.expire_chat() {
                 screen.picture_dirty = false;
+                #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                if let Some(surface) = &mut embedded {
+                    surface.draw(screen.layout, screen.hud.viewport)?;
+                }
                 if let Some(tex) = &texture {
                     screen.canvas.clear();
                     screen.canvas.copy(tex, None, None)?;
@@ -1520,6 +1628,7 @@ pub mod live {
                     }
                     screen.picture_visible = picture_texture.is_some();
                     screen.draw_overlay();
+                    screen.draw_hud(&creator, &mut hud_cache);
                     screen.canvas.present();
                 }
             }
@@ -1532,10 +1641,15 @@ pub mod live {
                     }
                     GameCommand::Picture(rx) => {
                         picture = Some(rx);
+                        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                        if let Some(surface) = &mut embedded {
+                            surface.pip = false;
+                        }
                         picture_texture = None;
                         screen.picture_dirty = true;
                     }
                     GameCommand::ResumeInput => screen.resume_game(),
+                    GameCommand::Hud(hud) => screen.set_hud(hud),
                     GameCommand::Volume(gain) => {
                         game_gain = gain;
                         if let Some(volume) = &audio_volume {
@@ -1568,6 +1682,8 @@ pub mod live {
                         let decoded = frames.load(std::sync::atomic::Ordering::Relaxed);
                         let resolution = negotiated_size.lock().ok().and_then(|s| *s);
                         let _ = reply.send(LiveStats {
+                            embedded: screen.embedded,
+                            controller_connected: screen.has_controller(),
                             frames: decoded,
                             resolution,
                             elapsed: started.elapsed(),
@@ -1899,6 +2015,11 @@ pub mod live {
                         "Verbindung verloren ({:?}) — neuer Versuch in {after:?}",
                         dropped
                     );
+                    if let Ok(mut guard) = state.lock() {
+                        if !guard.is_terminal() {
+                            *guard = SessionState::Connecting;
+                        }
+                    }
                     tokio::time::sleep(after).await;
                     attempt = next;
                 }

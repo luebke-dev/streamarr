@@ -452,36 +452,39 @@ describe('the stream is started in the shell, not in the webview', () => {
   })
 })
 
-it('leaves the host running on desktop after an acknowledged detach or takeover', async () => {
-  desktop = true
-  vi.useFakeTimers()
-  const { useNativeGameStream } = await freshModule()
-  const { defineComponent, h } = await import('vue')
-  const { mount } = await import('@vue/test-utils')
-  const onEnded = vi.fn()
-  let api
-  const view = mount(
-    defineComponent({
-      setup() {
-        api = useNativeGameStream({ onEnded })
-        return () => h('div')
-      },
-    }),
-  )
-  try {
-    stopGameSession.mockClear()
-    invoke.mockImplementation(async (command) => {
-      if (command === 'game_start')
-        return { kind: 'started', sessionId: 'live', width: 1920, height: 1080 }
-      if (command === 'game_state') return 'detached'
-    })
-    await api.start('guid')
-    await vi.advanceTimersByTimeAsync(510)
-    expect(api.state.value).toMatchObject({ running: false, sessionId: null, phase: 'detached' })
-    expect(onEnded).toHaveBeenCalledWith('detached')
-    view.unmount()
-    expect(stopGameSession).not.toHaveBeenCalled()
-  } finally {
-    vi.useRealTimers()
-  }
-})
+it.each(['detached', 'failed', null, 'ended', 'stopped'])(
+  'keeps the host safe on desktop after %s',
+  async (phase) => {
+    desktop = true
+    vi.useFakeTimers()
+    const { useNativeGameStream } = await freshModule()
+    const { defineComponent, h } = await import('vue')
+    const { mount } = await import('@vue/test-utils')
+    const onEnded = vi.fn()
+    let api
+    const view = mount(
+      defineComponent({
+        setup() {
+          api = useNativeGameStream({ onEnded })
+          return () => h('div')
+        },
+      }),
+    )
+    try {
+      stopGameSession.mockClear()
+      invoke.mockImplementation(async (command) => {
+        if (command === 'game_start')
+          return { kind: 'started', sessionId: 'live', width: 1920, height: 1080 }
+        if (command === 'game_state') return phase
+      })
+      await api.start('guid')
+      await vi.advanceTimersByTimeAsync(510)
+      expect(api.state.value).toMatchObject({ running: false, sessionId: null, phase })
+      expect(onEnded).toHaveBeenCalledWith(phase)
+      view.unmount()
+      expect(stopGameSession).not.toHaveBeenCalled()
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)
