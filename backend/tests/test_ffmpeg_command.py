@@ -1,0 +1,92 @@
+"""HLS integration with a short local, synthetic source."""
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from streamarr.services.ffmpeg_command import build_ffmpeg_command
+
+
+def command(**overrides):
+    options = dict(
+        input_path="clip.mkv",
+        rel_output="out.m3u8",
+        segment_pattern="part_%03d.ts",
+        hls_time=2,
+        video_codec="h264",
+        audio_codec="aac",
+        video_bitrate=None,
+        audio_bitrate="96k",
+        start_position=None,
+        resolution="320x180",
+        audio_stream_index=0,
+        subtitle_stream_index=None,
+        burn_subtitles=False,
+        thread_count=1,
+    )
+    return build_ffmpeg_command(**(options | overrides))
+
+
+def test_audio_only_does_not_apply_video_filters():
+    args = command(
+        audio_only=True, hdr_source=True, burn_subtitles=True, subtitle_stream_index=0
+    )
+    assert "-vn" in args
+    assert "-vf" not in args and "-c:v" not in args
+
+
+def test_qsv_subtitles_before_upload():
+    args = command(
+        hw_accel={"type": "qsv", "encoder_suffix": "_qsv"},
+        hdr_source=True,
+        burn_subtitles=True,
+        subtitle_stream_index=0,
+        video_codec="copy",
+    )
+    filters = args[args.index("-vf") + 1]
+    assert (
+        filters.index("tonemap=")
+        < filters.index("subtitles=")
+        < filters.index("hwupload=")
+    )
+    assert filters.count("scale=320:180") == 1
+    assert "h264_qsv" in args
+
+
+@pytest.mark.skipif(
+    not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs FFmpeg"
+)
+def test_local_hls_round_trip(tmp_path):
+    def run(*args):
+        return subprocess.check_output(args, cwd=tmp_path, timeout=30)
+
+    run(
+        "ffmpeg",
+        "-v",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc2=size=480x270:rate=12",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440",
+        "-t",
+        "2",
+        "-threads",
+        "1",
+        "-c:v",
+        "ffv1",
+        "-c:a",
+        "pcm_s16le",
+        "clip.mkv",
+    )
+    run("ffmpeg", "-v", "error", *command(start_position=0.25))
+    result = run("ffprobe", "-v", "error", "-show_streams", "-of", "json", "out.m3u8")
+    video, audio = json.loads(result)["streams"]
+    assert (video["codec_name"], video["width"], video["height"]) == ("h264", 320, 180)
+    assert audio["codec_name"] == "aac" and audio["channels"] == 2
+    run("ffmpeg", "-v", "error", "-xerror", "-i", "out.m3u8", "-f", "null", "-")
