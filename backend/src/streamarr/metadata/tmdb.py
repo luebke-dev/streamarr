@@ -157,7 +157,7 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint="trending/movie/day")
         return result
 
-    async def get_movie_details(self, id: str, include_external_ids: bool = True):
+    async def get_movie_details(self, id: str | int, include_external_ids: bool = True):
         logger.info(f"Fetching details for movie {id}")
         params = {}
         append_parts = []
@@ -204,7 +204,7 @@ class TMDB(MetadataBase):
             endpoint=f"tv/{id}/recommendations", params={"page": page}
         )
 
-    async def get_show_details(self, id: str, include_external_ids: bool = True):
+    async def get_show_details(self, id: str | int, include_external_ids: bool = True):
         params = {}
         append_parts = []
         if include_external_ids:
@@ -341,8 +341,8 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint="movie/upcoming")
         return result
 
-    async def search_movies(self, query: str, year: int = None):
-        params = {"query": query}
+    async def search_movies(self, query: str, year: int | None = None):
+        params: dict[str, str | int] = {"query": query}
         if year:
             params["year"] = year
         result = await self._request(endpoint="search/movie", params=params)
@@ -350,7 +350,7 @@ class TMDB(MetadataBase):
 
     async def search_shows(self, query: str, year: int | None = None):
         """Search TV series by title, optionally pinned to a first-air year."""
-        params = {"query": query}
+        params: dict[str, str | int] = {"query": query}
         if year:
             params["first_air_date_year"] = year
         return await self._request(endpoint="search/tv", params=params)

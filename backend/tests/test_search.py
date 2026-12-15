@@ -593,7 +593,7 @@ class TestSearchTmdbShows:
         db = MagicMock()
         svc = SearchService(db)
         tmdb = AsyncMock()
-        tmdb._request = AsyncMock(return_value={
+        tmdb.search_shows = AsyncMock(return_value={
             "results": [
                 {"id": 10, "name": "Show 1", "popularity": 100.0},
             ],
@@ -609,19 +609,17 @@ class TestSearchTmdbShows:
         db = MagicMock()
         svc = SearchService(db)
         tmdb = AsyncMock()
-        tmdb._request = AsyncMock(return_value={"results": [], "total_results": 0})
+        tmdb.search_shows = AsyncMock(return_value={"results": [], "total_results": 0})
         req = _search_request("test", SearchType.SHOWS, year_from=2022, year_to=2022)
         await svc._search_tmdb_shows(tmdb, req)
-        call_args = tmdb._request.call_args
-        params = call_args.kwargs.get("params", call_args[1].get("params", {}))
-        assert params.get("first_air_date_year") == 2022
+        tmdb.search_shows.assert_awaited_once_with("test", year=2022)
 
     @pytest.mark.asyncio
     async def test_no_results_key(self):
         db = MagicMock()
         svc = SearchService(db)
         tmdb = AsyncMock()
-        tmdb._request = AsyncMock(return_value={})
+        tmdb.search_shows = AsyncMock(return_value={})
         req = _search_request("test", SearchType.SHOWS)
         result = await svc._search_tmdb_shows(tmdb, req)
         assert result["hits"] == []
@@ -631,7 +629,7 @@ class TestSearchTmdbShows:
         db = MagicMock()
         svc = SearchService(db)
         tmdb = AsyncMock()
-        tmdb._request = AsyncMock(side_effect=ConnectionError("TMDB Error"))
+        tmdb.search_shows = AsyncMock(side_effect=ConnectionError("TMDB Error"))
         req = _search_request("test", SearchType.SHOWS)
         result = await svc._search_tmdb_shows(tmdb, req)
         assert result["hits"] == []
@@ -1133,3 +1131,24 @@ async def test_installed_games_match_alternative_titles_without_duplicates(db_se
         hits = await svc._installed_games(query)
         assert [h["title"] for h in hits] == ["World of Warcraft Forever"]
     assert await svc._installed_games("WoW%") == []
+
+
+@pytest.mark.asyncio
+async def test_cancelled_provider_preserves_cancellation():
+    import asyncio
+
+    async def cancelled():
+        raise asyncio.CancelledError
+
+    with pytest.raises(asyncio.CancelledError):
+        await SearchService(MagicMock())._collect_provider_results({"tmdb": cancelled()})
+
+
+@pytest.mark.asyncio
+async def test_filter_only_query_skips_external_providers():
+    service = SearchService(MagicMock())
+    request = _search_request(None, SearchType.SHOWS, year_from=2022)
+    with patch.object(service, "_provider_clients", new_callable=AsyncMock) as clients:
+        result = await service._search_provider(request)
+        clients.assert_not_awaited()
+    assert result is None

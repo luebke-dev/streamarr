@@ -97,7 +97,7 @@ class ProviderSearchMixin:
                 year = request.year_from
 
             logger.debug("Calling TMDB search_movies: query='%s', year=%s", request.query, year)
-            results = await tmdb.search_movies(request.query, year=year)
+            results = await tmdb.search_movies(request.query or "", year=year)
             logger.debug(
                 "TMDB search_movies raw result: %s - keys: %s",
                 type(results), results.keys() if isinstance(results, dict) else 'N/A',
@@ -126,13 +126,8 @@ class ProviderSearchMixin:
     ) -> dict[str, Any]:
         """Search TMDB for TV shows."""
         try:
-            # TMDB uses different endpoint for TV search
-            params = {"query": request.query}
-            if request.year_from and request.year_from == request.year_to:
-                params["first_air_date_year"] = request.year_from
-
-            logger.debug("Calling TMDB search/tv: params=%s", params)
-            results = await tmdb._request("search/tv", params=params)
+            year = request.year_from if request.year_from == request.year_to else None
+            results = await tmdb.search_shows(request.query or "", year=year)
             logger.debug(
                 "TMDB search/tv raw result: %s - keys: %s",
                 type(results), results.keys() if isinstance(results, dict) else 'N/A',
@@ -202,7 +197,7 @@ class ProviderSearchMixin:
         """Search IGDB for games."""
         try:
             logger.debug("Calling IGDB search_games: query='%s'", request.query)
-            results = await igdb.search_games(request.query, limit=20)
+            results = await igdb.search_games(request.query or "", limit=20)
 
             if not results:
                 return {"hits": [], "total": 0}
@@ -269,7 +264,7 @@ class ProviderSearchMixin:
 
             client = OpenLibrary()
             try:
-                results = await client.search(request.query, limit=20)
+                results = await client.search(request.query or "", limit=20)
             finally:
                 await client.close()
 
@@ -308,7 +303,7 @@ class ProviderSearchMixin:
         """Search Spotify for music albums."""
         try:
             logger.debug("Calling Spotify search_albums: query='%s'", request.query)
-            results = await spotify.search_albums(request.query, limit=20)
+            results = await spotify.search_albums(request.query or "", limit=20)
 
             if not results:
                 return {"hits": [], "total": 0}
@@ -335,7 +330,7 @@ class ProviderSearchMixin:
     @staticmethod
     def _artist_names_str(artists: list[dict]) -> str | None:
         """Join artist names into a comma-separated string."""
-        names = [a.get("name") for a in artists if a.get("name")]
+        names = [name for a in artists if isinstance(name := a.get("name"), str) and name]
         return ", ".join(names) if names else None
 
     def _transform_spotify_album(self, album: dict, index: int) -> dict[str, Any]:
@@ -360,7 +355,7 @@ class ProviderSearchMixin:
         """Search Spotify for artists."""
         try:
             logger.debug("Calling Spotify search_artists: query='%s'", request.query)
-            results = await spotify.search_artists(request.query, limit=10)
+            results = await spotify.search_artists(request.query or "", limit=10)
 
             if not results:
                 return {"hits": [], "total": 0}
@@ -399,7 +394,7 @@ class ProviderSearchMixin:
         """Search Spotify for tracks."""
         try:
             logger.debug("Calling Spotify search_tracks: query='%s'", request.query)
-            results = await spotify.search_tracks(request.query, limit=10)
+            results = await spotify.search_tracks(request.query or "", limit=10)
 
             if not results:
                 return {"hits": [], "total": 0}

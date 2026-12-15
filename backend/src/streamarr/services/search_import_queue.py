@@ -14,7 +14,7 @@ helpers that stay on the facade (``_get_redis``, ``_get_*_client``,
 """
 
 import logging
-from typing import Any
+from typing import Any, TypedDict
 
 from sqlalchemy import select
 
@@ -26,6 +26,11 @@ logger = logging.getLogger(__name__)
 # truth) and re-exported by streamarr.services.search for the public API.
 IMPORT_LOCK_PREFIX = "streamarr:import_lock:"
 IMPORT_LOCK_TTL_SECONDS = 300  # 5 minutes
+
+
+class ImportedItem(TypedDict):
+    guid: str
+    library_guid: str | None
 
 
 class SearchImportQueueMixin:
@@ -287,7 +292,7 @@ class SearchImportQueueMixin:
 
         return media_item
 
-    async def _import_spotify_song(self, external_id) -> dict[str, str] | None:
+    async def _import_spotify_song(self, external_id) -> ImportedItem | None:
         """Import a song by importing its parent album, then look up the track."""
         from streamarr.models.media import MediaExternalId, MediaItem, MediaType
 
