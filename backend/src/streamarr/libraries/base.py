@@ -990,11 +990,11 @@ class LibraryBase(ABC):
         """
         if db is None:
             return None
-        from sqlalchemy import select
+        from sqlmodel import col, select
 
         from streamarr.models.setting import Setting
 
-        result = await db.execute(select(Setting).where(Setting.key == key))
+        result = await db.execute(select(Setting).where(col(Setting.key) == key))
         setting = result.scalars().first()
         if setting is None:
             return None

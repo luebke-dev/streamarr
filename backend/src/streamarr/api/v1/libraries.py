@@ -32,6 +32,8 @@ from streamarr.api.dependencies import DatabaseSession, get_db_session
 from streamarr.api.utils import get_user_locale
 from streamarr.auth.dependencies import get_current_superuser, get_current_user
 from streamarr.libraries import get_plugin_instance
+from streamarr.libraries.base import LibraryBase
+from streamarr.libraries.shows import ShowLibraryPlugin
 from streamarr.models.user import User
 from streamarr.plugins import get_registered_plugins, get_registry
 from streamarr.schemas.activity_log import ActivityLogCreate
@@ -241,7 +243,7 @@ class LibraryScanRequest(BaseModel):
     """Request body for library scan/refresh operations."""
 
     include_files: bool = False
-    max_files: int = Field(50, ge=1, le=500)
+    max_files: int = Field(default=50, ge=1, le=500)
 
 
 class LibraryScanResponse(BaseModel):
@@ -595,16 +597,8 @@ async def list_library_plugins(
                 if plugin_info
                 else True
             )
-            name = (
-                translations.get("name")
-                if translations and translations.get("name")
-                else plugin_instance.get_name()
-            )
-            description = (
-                translations.get("description")
-                if translations and translations.get("description")
-                else description
-            )
+            name = (translations or {}).get("name") or plugin_instance.get_name()
+            description = (translations or {}).get("description") or description
 
             plugins.append(
                 PluginInfo(
@@ -626,8 +620,8 @@ async def list_library_plugins(
 @router.get("/metadata-providers")
 async def list_metadata_providers(
     request: Request,
+    db: DatabaseSession,
     library_type: str | None = None,
-    db: DatabaseSession = None,
     current_user=Depends(get_current_superuser),
 ):
     """
@@ -682,7 +676,7 @@ async def get_library_plugin_ui_config(
         # Get plugin instance
         plugin_instance = get_plugin_instance(plugin_id)
 
-        if not hasattr(plugin_instance, "get_library_icon"):
+        if plugin_instance is None or not hasattr(plugin_instance, "get_library_icon"):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Plugin '{plugin_id}' is not a library plugin",
@@ -1528,6 +1522,24 @@ async def update_movie_library_config(
     return await get_movie_library_config(session, current_user)
 
 
+def _require_plugin(library_type: str) -> LibraryBase:
+    try:
+        plugin = get_plugin_instance(library_type.upper())
+    except (KeyError, ValueError):
+        plugin = None
+    if plugin is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"No library plugin found for type '{library_type}'",
+        )
+    return plugin
+
+
+def _template(options: dict[str, str | bool], key: str) -> str | None:
+    value = options.get(key)
+    return value if isinstance(value, str) else None
+
+
 @router.post("/movies/preview-naming", response_model=NamingPreviewResponse)
 async def preview_movie_naming(
     naming_templates: dict[str, str | bool],
@@ -1535,7 +1547,7 @@ async def preview_movie_naming(
     current_user=Depends(get_current_superuser),
 ):
     """Preview movie naming."""
-    movie_plugin = get_plugin_instance("MOVIES")
+    movie_plugin = _require_plugin("MOVIES")
 
     sample_media_info = {
         "title": "The Matrix",
@@ -1552,14 +1564,14 @@ async def preview_movie_naming(
         "hdr_format": None,
     }
 
-    folder_template = naming_templates.get("folder")
-    file_template = naming_templates.get("file")
+    folder_template = _template(naming_templates, "folder")
+    file_template = _template(naming_templates, "file")
 
-    folder = movie_plugin.suggest_folder_name(
+    folder = await movie_plugin.suggest_folder_name(
         sample_media_info, template=folder_template, tmdb_id=603
     )
 
-    file_name = movie_plugin.suggest_file_name(
+    file_name = await movie_plugin.suggest_file_name(
         sample_media_info,
         template=file_template,
         probe_data=sample_probe_data,
@@ -1647,9 +1659,12 @@ async def preview_show_naming(
     current_user=Depends(get_current_superuser),
 ):
     """Preview show naming."""
-    show_plugin = get_plugin_instance("SHOWS")
+    show_plugin = _require_plugin("SHOWS")
+    if not isinstance(show_plugin, ShowLibraryPlugin):
+        raise HTTPException(status_code=500, detail="Invalid shows plugin")
 
     sample_media_info = {
+        "title": "Breaking Bad",
         "show_title": "Breaking Bad",
         "year": 2008,
         "tvdb_id": 81189,
@@ -1666,23 +1681,19 @@ async def preview_show_naming(
         "hdr_format": None,
     }
 
-    folder_template = naming_templates.get("folder") or naming_templates.get(
-        "series_folder"
-    )
-    season_folder_template = naming_templates.get("season_folder")
-    file_template = naming_templates.get("file")
+    folder_template = _template(naming_templates, "folder") or _template(naming_templates, "series_folder")
+    season_folder_template = _template(naming_templates, "season_folder")
+    file_template = _template(naming_templates, "file") or _template(naming_templates, "episode_file")
 
-    folder = show_plugin.suggest_folder_name(
-        sample_media_info, template=folder_template, tvdb_id=81189
+    folder = await show_plugin.suggest_folder_name(
+        sample_media_info, template=folder_template
     )
 
-    season_folder = (
-        season_folder_template.format(season=1, season_2="01")
-        if season_folder_template
-        else "Season 01"
+    season_folder = await show_plugin.suggest_season_folder_name(
+        1, template=season_folder_template
     )
 
-    file_name = show_plugin.suggest_file_name(
+    file_name = await show_plugin.suggest_file_name(
         sample_media_info,
         template=file_template,
         probe_data=sample_probe_data,
@@ -1706,17 +1717,6 @@ async def preview_show_naming(
 
 # Set of library types that have dedicated endpoints above
 _DEDICATED_CONFIG_TYPES = {"movies", "shows"}
-
-
-def _require_plugin(library_type: str):
-    """Return the plugin instance for ``library_type`` or raise 404."""
-    try:
-        return get_plugin_instance(library_type.upper())
-    except Exception:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No library plugin found for type '{library_type}'",
-        )
 
 
 @router.get("/{library_type}/config", response_model=SimpleLibraryConfig)
@@ -1825,14 +1825,14 @@ async def preview_generic_naming(
         "year": 2024,
     }
 
-    folder_template = naming_templates.get("folder")
-    file_template = naming_templates.get("file")
+    folder_template = _template(naming_templates, "folder")
+    file_template = _template(naming_templates, "file")
 
-    folder = plugin_instance.suggest_folder_name(
+    folder = await plugin_instance.suggest_folder_name(
         sample_media_info, template=folder_template
     )
 
-    file_name = plugin_instance.suggest_file_name(
+    file_name = await plugin_instance.suggest_file_name(
         sample_media_info, template=file_template
     )
 

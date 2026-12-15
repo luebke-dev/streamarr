@@ -65,7 +65,7 @@ class MovieLibraryPlugin(LibraryBase):
         Returns:
             list[dict]: List of discovered movie files with metadata
         """
-        discovered = []
+        discovered: list[dict[str, Any]] = []
 
         try:
             path_obj = Path(path)
@@ -272,7 +272,7 @@ class MovieLibraryPlugin(LibraryBase):
         Returns:
             dict: Extracted metadata
         """
-        metadata = {
+        metadata: dict[str, Any] = {
             "original_title": release_title,
         }
 

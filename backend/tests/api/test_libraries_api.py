@@ -1345,12 +1345,9 @@ class TestGenericLibraryConfig:
         assert "enable_library" in data
         assert "naming" in data
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_get_generic_config_plugin_not_found(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_get_plugin.side_effect = RuntimeError("Plugin not found")
-
         resp = await client.get(
             "/api/libraries/nonexistent/config", headers=admin_headers
         )
@@ -1379,12 +1376,9 @@ class TestGenericLibraryConfig:
         assert data["library_path"] == "/media/games"
         assert data["enable_library"] is True
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_update_generic_config_plugin_not_found(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_get_plugin.side_effect = RuntimeError("Plugin not found")
-
         resp = await client.put(
             "/api/libraries/nonexistent/config",
             headers=admin_headers,
@@ -1439,15 +1433,9 @@ class TestPhotoLibraryPlugin:
 
 
 class TestPreviewNaming:
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_preview_movie_naming(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_instance = MagicMock()
-        mock_instance.suggest_folder_name.return_value = "The Matrix (1999)"
-        mock_instance.suggest_file_name.return_value = "The Matrix (1999) - 1080p"
-        mock_get_plugin.return_value = mock_instance
-
         resp = await client.post(
             "/api/libraries/movies/preview-naming",
             headers=admin_headers,
@@ -1459,15 +1447,9 @@ class TestPreviewNaming:
         assert data["file"] == "The Matrix (1999) - 1080p"
         assert data["full_path"] is not None
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_preview_show_naming(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_instance = MagicMock()
-        mock_instance.suggest_folder_name.return_value = "Breaking Bad"
-        mock_instance.suggest_file_name.return_value = "Breaking Bad - S01E01 - Pilot"
-        mock_get_plugin.return_value = mock_instance
-
         resp = await client.post(
             "/api/libraries/shows/preview-naming",
             headers=admin_headers,
@@ -1480,16 +1462,11 @@ class TestPreviewNaming:
         assert resp.status_code == 200
         data = resp.json()
         assert data["folder"] == "Breaking Bad"
+        assert data["full_path"] == "Breaking Bad/Season 01/Breaking Bad - S01E01 - Pilot.mkv"
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_preview_generic_naming_success(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_instance = MagicMock()
-        mock_instance.suggest_folder_name.return_value = "Sample Title (2024)"
-        mock_instance.suggest_file_name.return_value = "Sample Title"
-        mock_get_plugin.return_value = mock_instance
-
         resp = await client.post(
             "/api/libraries/games/preview-naming",
             headers=admin_headers,
@@ -1499,25 +1476,22 @@ class TestPreviewNaming:
         data = resp.json()
         assert data["folder"] == "Sample Title (2024)"
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
-    async def test_preview_generic_naming_dedicated_type_rejected(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
-    ):
-        # Trying "movies" through the generic endpoint should return 400
-        # But /movies/preview-naming matches the dedicated route first.
-        # Test "shows" through generic:
-        # Actually the routes are defined with /movies/preview-naming and /shows/preview-naming
-        # before /{library_type}/preview-naming, so the dedicated routes match first.
-        # We can't directly test the 400 branch for "movies" through the generic endpoint.
-        # Instead test that the generic endpoint rejects the dedicated type string:
-        pass
+    async def test_show_preview_uses_config_keys(self, client: AsyncClient, admin_headers):
+        resp = await client.post(
+            "/api/libraries/shows/preview-naming",
+            headers=admin_headers,
+            json={
+                "series_folder": "{series_title}",
+                "season_folder": "Staffel {season_number_2}",
+                "episode_file": "{episode_number_2} - {episode_title}",
+            },
+        )
+        assert resp.status_code == 200
+        assert resp.json()["full_path"] == "Breaking Bad/Staffel 01/01 - Pilot.mkv"
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_preview_generic_naming_plugin_not_found(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
-        mock_get_plugin.side_effect = RuntimeError("Plugin not found")
-
         resp = await client.post(
             "/api/libraries/nonexistent/preview-naming",
             headers=admin_headers,
@@ -2840,16 +2814,10 @@ class TestCreateLibraryValueError:
 class TestShowNamingPreviewBranches:
     """Cover show naming with alternative templates."""
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_show_preview_with_folder_key(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
         """Cover line 973-974: naming_templates.get('folder') used instead of series_folder."""
-        mock_instance = MagicMock()
-        mock_instance.suggest_folder_name.return_value = "Breaking Bad"
-        mock_instance.suggest_file_name.return_value = "Breaking Bad - S01E01"
-        mock_get_plugin.return_value = mock_instance
-
         resp = await client.post(
             "/api/libraries/shows/preview-naming",
             headers=admin_headers,
@@ -2860,16 +2828,10 @@ class TestShowNamingPreviewBranches:
         )
         assert resp.status_code == 200
 
-    @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_show_preview_no_season_folder(
-        self, mock_get_plugin, client: AsyncClient, test_superuser: User, admin_headers
+        self,  client: AsyncClient, test_superuser: User, admin_headers
     ):
         """Cover line 984-987: no season_folder_template -> default."""
-        mock_instance = MagicMock()
-        mock_instance.suggest_folder_name.return_value = "BB"
-        mock_instance.suggest_file_name.return_value = "BB - S01E01"
-        mock_get_plugin.return_value = mock_instance
-
         resp = await client.post(
             "/api/libraries/shows/preview-naming",
             headers=admin_headers,
