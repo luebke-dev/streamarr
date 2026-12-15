@@ -797,12 +797,11 @@ def _collect_artwork_urls(payload: dict[str, Any]) -> list[str]:
                 if isinstance(item, dict):
                     _collect_artwork_urls_from_item(item, urls)
 
-    seen: set[str] = set()
-    return [url for url in urls if not (url in seen or seen.add(url))]
+    return list(dict.fromkeys(urls))
 
 
 async def _warm_rendered_artwork(urls: list[str]) -> None:
-    from streamarr.api.v1.media import warm_artwork_cache_urls
+    from streamarr.services.image_cache import warm_artwork_cache_urls
 
     await warm_artwork_cache_urls(urls, limit=50)
 

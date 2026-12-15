@@ -18,15 +18,18 @@ import json
 import logging
 import mimetypes
 import uuid
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Final
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
 
 import httpx
+from fastapi import HTTPException
 
 from streamarr.services.cache_control import artwork_cache_enabled, artwork_cache_root
-from streamarr.utils.http import make_async_client
+from streamarr.services.observability import record_artwork_cache_event
+from streamarr.utils.http import get_pinned_async_client, make_async_client
 from streamarr.utils.net import UnsafeUrlError, safe_get
 from streamarr.utils.retry import http_with_retries
 
@@ -294,3 +297,68 @@ class ImageCacheService:
             return removed
 
         return await asyncio.to_thread(_prune)
+
+
+_MAX_REMOTE_IMAGE_BYTES = 15 * 1024 * 1024
+
+
+async def fetch_remote_image(source_url: str) -> tuple[bytes, str]:
+    # One pooled client per remote host: a page of 60 posters otherwise pays a
+    # fresh TCP+TLS handshake for every single image.
+    host = urlsplit(source_url).hostname
+    client = await get_pinned_async_client(host) if host else None
+    try:
+        response = await safe_get(
+            source_url, client=client, timeout=10.0, block_private=True
+        )
+    except UnsafeUrlError:
+        raise HTTPException(status_code=422, detail="Only HTTP(S) images can be proxied")
+    if response.status_code >= 400:
+        raise HTTPException(
+            status_code=502,
+            detail=f"Remote image returned status {response.status_code}",
+        )
+
+    content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
+    if not content_type.startswith("image/"):
+        raise HTTPException(status_code=415, detail="Remote URL did not return an image")
+    if len(response.content) > _MAX_REMOTE_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Remote image is too large")
+    return response.content, content_type
+
+
+async def warm_artwork_cache_urls(urls: Sequence[str], limit: int = 40) -> int:
+    """Best-effort background warmup for exact remote artwork variants.
+
+    Returns how many variants were actually fetched (already-cached URLs and
+    failures are skipped), so callers can log a useful number.
+    """
+    if not artwork_cache_enabled():
+        return 0
+
+    warmed = 0
+    seen: set[str] = set()
+    for url in urls:
+        if warmed >= limit:
+            return warmed
+        if not url or url in seen:
+            continue
+        seen.add(url)
+
+        try:
+            if not is_provider_artwork(url):
+                continue
+            cache_key = artwork_cache_key(url, {})
+            async with artwork_lock(cache_key):
+                if cached_artwork(cache_key) is not None:
+                    continue
+
+                content, media_type = await fetch_remote_image(url)
+                cache_path = artwork_cache_path(cache_key, media_type)
+                await asyncio.to_thread(write_artwork_cache_file, cache_path, content)
+                record_artwork_cache_event("warmup", urlsplit(url).hostname)
+                warmed += 1
+        except Exception as exc:
+            record_artwork_cache_event("warmup_failed", urlsplit(url).hostname)
+            logger.debug("Failed to warm artwork cache for %s: %s", url, exc)
+    return warmed

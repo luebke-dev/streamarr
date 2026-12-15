@@ -113,7 +113,7 @@ class TestWarmRecentArtwork:
             captured["limit"] = limit
             return len(urls)
 
-        monkeypatch.setattr("streamarr.api.v1.media.warm_artwork_cache_urls", _fake_warm)
+        monkeypatch.setattr("streamarr.services.image_cache.warm_artwork_cache_urls", _fake_warm)
 
         result = await warm_recent_artwork(db_session, limit_items=1)
 
@@ -129,7 +129,7 @@ class TestWarmRecentArtwork:
             called = True
             return 0
 
-        monkeypatch.setattr("streamarr.api.v1.media.warm_artwork_cache_urls", _fake_warm)
+        monkeypatch.setattr("streamarr.services.image_cache.warm_artwork_cache_urls", _fake_warm)
 
         assert await warm_recent_artwork(db_session, limit_items=0) == {
             "items": 0,
@@ -155,7 +155,7 @@ class TestWarmScannedArtwork:
             captured["limit"] = limit
             return len(urls)
 
-        monkeypatch.setattr("streamarr.api.v1.media.warm_artwork_cache_urls", _fake_warm)
+        monkeypatch.setattr("streamarr.services.image_cache.warm_artwork_cache_urls", _fake_warm)
 
         result = await warm_scanned_artwork(
             db_session, [str(scanned.guid), "not-a-uuid"], limit_items=5

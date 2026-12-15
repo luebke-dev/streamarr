@@ -3217,14 +3217,14 @@ class TestMediaImages:
     async def test_proxy_remote_image(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers, monkeypatch
     ):
-        from streamarr.api.v1 import media as media_api
+        from streamarr.services import image_cache
 
         item = await _create_media_item(
             db_session,
             poster_path="https://image.test/poster.jpg",
         )
         fetch_remote_image = AsyncMock(return_value=(b"remote-image", "image/jpeg"))
-        monkeypatch.setattr(media_api, "_fetch_remote_image", fetch_remote_image)
+        monkeypatch.setattr(image_cache, "fetch_remote_image", fetch_remote_image)
 
         resp = await client.get(
             f"/api/media/{item.guid}/images/poster/proxy",
@@ -3241,7 +3241,7 @@ class TestMediaImages:
     ):
         pytest.importorskip("PIL")
         from PIL import Image
-        from streamarr.api.v1 import media as media_api
+        from streamarr.services import image_cache
 
         image_buffer = BytesIO()
         Image.new("RGB", (4, 4), (0, 0, 255)).save(image_buffer, format="PNG")
@@ -3250,8 +3250,8 @@ class TestMediaImages:
             poster_path="https://image.test/poster.png",
         )
         monkeypatch.setattr(
-            media_api,
-            "_fetch_remote_image",
+            image_cache,
+            "fetch_remote_image",
             AsyncMock(return_value=(image_buffer.getvalue(), "image/png")),
         )
 

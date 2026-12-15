@@ -95,3 +95,24 @@ it('refreshes old credits in the background but always requests live resume stat
   await getShowResume('s')
   expect(mocks.get).toHaveBeenCalledTimes(4)
 })
+
+it('suppresses late UI refreshes only for invalidated resources', async () => {
+  const onRefresh = vi.fn()
+  const keep = vi.fn()
+  let finish
+  const wait = new Promise((resolve) => {
+    finish = resolve
+  })
+  mocks.get.mockReturnValue(wait)
+  const pending = [
+    cachedApiGet('/api/media/1', {}, { onRefresh }),
+    cachedApiGet('/api/favorites', {}, { onRefresh }),
+    cachedApiGet('/api/persons/a', {}, { onRefresh: keep }),
+  ]
+  await flushPromises()
+  await invalidateApiCache(['/api/media/1', '/api/favorites'])
+  finish({ data: { title: 'Old' } })
+  await Promise.all(pending)
+  expect(onRefresh).not.toHaveBeenCalled()
+  expect(keep).toHaveBeenCalledTimes(1)
+})
