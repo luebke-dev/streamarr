@@ -1,31 +1,28 @@
 import { api } from 'boot/axios'
 import { useQuasar } from 'quasar'
-import { ref } from 'vue'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export function useAcquisition() {
-  const { locale } = useI18n()
+  const { t } = useI18n()
   const $q = useQuasar()
-  const busy = ref(false)
-  const tr = (de, en) => (locale.value.startsWith('de') ? de : en)
+  const pending = ref(0)
+  const busy = computed(() => pending.value > 0)
   async function call(path, data, method = data ? 'post' : 'get') {
-    busy.value = true
+    pending.value++
     try {
       const result = await api.request({ method, url: '/api/acquisition/' + path, data })
-      if (method !== 'get') $q.notify({ type: 'positive', message: tr('Gespeichert', 'Saved') })
+      if (method !== 'get') $q.notify({ type: 'positive', message: t('acquisition.saved') })
       return result.data
     } catch (e) {
       const error = e.response?.data?.detail
       $q.notify({
         type: 'negative',
-        message:
-          typeof error === 'string'
-            ? error
-            : tr('Eingaben und Berechtigungen prüfen', 'Check values and permissions'),
+        message: typeof error === 'string' ? error : t('acquisition.checkPermissions'),
       })
     } finally {
-      busy.value = false
+      pending.value--
     }
   }
-  return { busy, call, tr }
+  return { busy, call, t }
 }

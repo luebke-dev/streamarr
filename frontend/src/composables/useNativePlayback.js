@@ -29,7 +29,7 @@
  * excludes. The error is shown instead, and the message says what to do.
  */
 
-import { ref, shallowRef, watch, onUnmounted } from 'vue'
+import { ref, shallowRef, watch, onScopeDispose } from 'vue'
 import { getNativePlayer, NATIVE_PLAYER_CONTRACT_VERSION } from 'src/services/nativePlayer'
 import { logger } from 'src/utils/logger'
 
@@ -412,7 +412,7 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
     await setTrackProperty('sid', trackId === null ? 'no' : trackId)
   }
 
-  onUnmounted(() => {
+  onScopeDispose(() => {
     unsubscribeEvents()
   })
 

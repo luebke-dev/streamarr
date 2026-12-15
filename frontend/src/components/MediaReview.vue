@@ -5,7 +5,7 @@
       color="primary"
       rounded
       icon="mdi-inbox-arrow-down"
-      :label="tr('Medium wünschen', 'Request media')"
+      :label="t('acquisition.requestMedia')"
       @click="view = 'request'"
     />
     <q-btn
@@ -13,7 +13,7 @@
       to="/acquisition"
       flat
       icon="mdi-check"
-      :label="tr('Wunsch anzeigen', 'View request')"
+      :label="t('acquisition.viewRequest')"
     />
     <q-btn
       v-if="reportable"
@@ -28,7 +28,7 @@
       flat
       dense
       icon="mdi-tune"
-      :label="tr('Beschaffung', 'Acquisition')"
+      :label="t('acquisition.acquisition')"
       @click="inspect"
     />
     <ReportProblemDialog v-model="report" :media-uuid="target" />
@@ -43,33 +43,33 @@
             v-if="video"
             v-model="quality"
             :options="['auto', 'hd', '4k']"
-            :label="tr('Qualität', 'Quality')"
+            :label="t('acquisition.quality')"
           />
-          <q-input v-model="text" maxlength="1500" autogrow :label="tr('Kommentar', 'Comment')" />
+          <q-input v-model="text" maxlength="1500" autogrow :label="t('acquisition.comment')" />
           <q-btn
             color="primary"
             :loading="busy"
-            :label="tr('Anfrage senden', 'Send request')"
+            :label="t('acquisition.sendRequest')"
             @click="send"
           />
           <q-btn flat to="/acquisition" :label="$t('mediaReview')" />
         </q-card-section>
         <q-card-section v-else-if="data">
           <q-chip v-for="tag in data.tags" :key="tag">{{ tag }}</q-chip>
-          <q-expansion-item v-if="root" icon="mdi-radar" :label="tr('Überwachung', 'Monitoring')">
+          <q-expansion-item v-if="root" icon="mdi-radar" :label="t('acquisition.monitoring')">
             <q-select
               v-model="monitor.mode"
               emit-value
               map-options
               :options="modes"
-              :label="tr('Automatische Beschaffung', 'Automatic acquisition')"
+              :label="t('acquisition.automaticAcquisition')"
             />
             <template v-if="item.media_type === 'SHOWS'">
               <q-toggle v-model="monitor.specials" label="Specials" />
               <q-select
                 v-model="monitor.series_type"
                 :options="['standard', 'daily', 'anime']"
-                :label="tr('Serientyp', 'Series type')"
+                :label="t('acquisition.seriesType')"
               />
               <q-input
                 v-if="monitor.series_type === 'anime'"
@@ -80,7 +80,7 @@
               <q-input
                 v-model="mapping"
                 autogrow
-                :label="tr('Zuordnung von Szenennummern', 'Scene mapping')"
+                :label="t('acquisition.sceneMapping')"
                 hint='{"1x3":[1,2]}'
               />
             </template>
@@ -95,26 +95,19 @@
           <q-expansion-item
             v-if="leaf"
             icon="mdi-file-import-outline"
-            :label="tr('Datei zuordnen', 'Assign file')"
+            :label="t('acquisition.assignFile')"
           >
-            <q-input
-              v-model.trim="path"
-              :label="tr('Dateipfad auf dem Server', 'Server file path')"
-            />
+            <q-input v-model.trim="path" :label="t('acquisition.serverFilePath')" />
             <q-btn
               class="q-my-md"
               :disable="!path"
               :loading="busy"
               color="primary"
-              :label="tr('Am Speicherort registrieren', 'Register in place')"
+              :label="t('acquisition.registerInPlace')"
               @click="attach"
             />
           </q-expansion-item>
-          <q-expansion-item
-            default-opened
-            icon="mdi-sort"
-            :label="tr('Release-Auswahl', 'Release ranking')"
-          >
+          <q-expansion-item default-opened icon="mdi-sort" :label="t('acquisition.releaseRanking')">
             <q-item v-for="(r, id) in data.decisions" :key="id">
               <q-item-section style="overflow-wrap: anywhere">
                 <q-item-label>{{ r.title }}</q-item-label>
@@ -123,9 +116,9 @@
                     r.quality,
                     reason(r.reason),
                     r.detail,
-                    r.position != null ? tr('Rang ', 'Rank ') + r.position : null,
-                    r.base != null ? tr('Basis ', 'Base ') + r.base : null,
-                    r.score != null ? tr('Gesamt ', 'Total ') + r.score : null,
+                    r.position != null ? t('acquisition.rank') + r.position : null,
+                    r.base != null ? t('acquisition.base') + r.base : null,
+                    r.score != null ? t('acquisition.total') + r.score : null,
                   ]
                     .filter((x) => x != null)
                     .join(' · ')
@@ -139,10 +132,10 @@
               </q-item-section>
             </q-item>
             <div v-if="!Object.keys(data.decisions).length" class="text-grey q-pa-md">
-              {{ tr('Keine Releases', 'No releases') }}
+              {{ t('acquisition.noReleases') }}
             </div>
           </q-expansion-item>
-          <q-expansion-item icon="mdi-history" :label="tr('Verlauf', 'History')">
+          <q-expansion-item icon="mdi-history" :label="t('acquisition.history')">
             <q-item v-for="(e, i) in data.history" :key="i"
               ><q-item-section style="overflow-wrap: anywhere"
                 >{{ e.message
@@ -168,7 +161,7 @@ const props = defineProps({
   admin: Boolean,
   requestable: Boolean,
 })
-const { busy, call, tr } = useAcquisition()
+const { busy, call, t } = useAcquisition()
 const $q = useQuasar()
 const leaf = computed(() => ['MOVIES', 'EPISODES'].includes(props.item.media_type))
 const root = computed(
@@ -181,13 +174,13 @@ const reportable = computed(() => leaf.value && !props.requestable)
 function reason(value) {
   return (
     {
-      selected: tr('Beste Wahl', 'Selected'),
-      blocked: tr('Gesperrt', 'Blocked'),
-      no_link: tr('Kein nutzbarer Link', 'No usable link'),
-      lower_rank: tr('Niedriger bewertet', 'Lower rank'),
-      quality: tr('Qualität ausgeschlossen', 'Excluded quality'),
-      plugin_rejected: tr('Durch Bewertung ausgeschlossen', 'Rejected by scoring'),
-      format_minimum: tr('Zu wenige Formatpunkte', 'Below minimum format score'),
+      selected: t('acquisition.selected'),
+      blocked: t('acquisition.blocked'),
+      no_link: t('acquisition.noUsableLink'),
+      lower_rank: t('acquisition.lowerRank'),
+      quality: t('acquisition.excludedQuality'),
+      plugin_rejected: t('acquisition.rejectedByScoring'),
+      format_minimum: t('acquisition.belowMinimumFormatScore'),
     }[value] || value
   )
 }
@@ -202,16 +195,16 @@ const view = ref(''),
   report = ref(false)
 const modes = computed(() =>
   Object.entries({
-    none: tr('Aus', 'Off'),
-    all: tr('Alle', 'All'),
+    none: t('acquisition.off'),
+    all: t('acquisition.all'),
     ...(props.item.media_type === 'SHOWS'
       ? {
-          first: tr('Erste Staffel', 'First season'),
-          last: tr('Letzte Staffel', 'Latest season'),
+          first: t('acquisition.firstSeason'),
+          last: t('acquisition.latestSeason'),
           pilot: 'Pilot',
-          existing: tr('Vorhandene', 'Existing'),
-          future: tr('Künftige', 'Future'),
-          missing: tr('Fehlende', 'Missing'),
+          existing: t('acquisition.existing'),
+          future: t('acquisition.future'),
+          missing: t('acquisition.missingAction'),
         }
       : {}),
   }).map(([value, label]) => ({ value, label })),
@@ -241,7 +234,7 @@ async function save() {
   try {
     monitor.value.mapping = JSON.parse(mapping.value)
   } catch {
-    $q.notify({ type: 'negative', message: tr('Ungültiges JSON', 'Invalid JSON') })
+    $q.notify({ type: 'negative', message: t('acquisition.invalidJson') })
     return
   }
   if (await call(base + '/monitor', monitor.value, 'put')) view.value = ''
