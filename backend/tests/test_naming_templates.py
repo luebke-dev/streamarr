@@ -70,6 +70,16 @@ class TestShowNamingTemplates:
         )
         assert await show_plugin.suggest_season_folder_name(3, db=db_session) == "Staffel 3"
 
+    async def test_specials_keep_season_zero(self, show_plugin: ShowLibraryPlugin):
+        assert await show_plugin.suggest_season_folder_name(None) == "Season 01"
+        assert await show_plugin.suggest_season_folder_name(0) == "Season 00"
+        for season, episode in (("season", "episode"), ("season_number", "episode_number")):
+            name = await show_plugin.suggest_file_name(
+                {"show_title": "Specials", "season": 0, "episode": 3},
+                template=f"S{{{season}_2}}E{{{episode}_2}}",
+            )
+            assert name == "S00E03"
+
     async def test_episode_file_template_uses_probe_metadata(
         self, db_session: AsyncSession, show_plugin: ShowLibraryPlugin
     ):

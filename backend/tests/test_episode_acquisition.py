@@ -177,6 +177,39 @@ class TestRssCategoryFilter:
 
 
 class TestPromotionRecordsProvenance:
+    async def test_promote_special_matches_naming_preview(self, db_session: AsyncSession, tmp_path):
+        from streamarr.libraries.shows import ShowLibraryPlugin
+        from streamarr.models.library import Library
+        from streamarr.models.media import MediaFile
+        from streamarr.services.settings import SettingsService
+
+        root = tmp_path / "shows"
+        root.mkdir()
+        db_session.add(Library(
+            guid=uuid.uuid4(), name="Shows", type="SHOWS", plugin_id="shows",
+            path=str(root), enabled=True, created_at=datetime.now(UTC), updated_at=datetime.now(UTC),
+        ))
+        _, season, episode = await _show_tree(db_session)
+        season.sequence_number = 0
+        source = tmp_path / "special.mkv"
+        source.write_bytes(b"special")
+        media_file = MediaFile(
+            guid=uuid.uuid4(), media_item_guid=episode.guid,
+            file_path=str(source), file_name=source.name, file_size=7,
+        )
+        db_session.add(media_file)
+        await db_session.commit()
+        settings = SettingsService(db_session)
+        await settings.set("plugin.shows.naming.series_folder", "{series_title}")
+        await settings.set("plugin.shows.naming.season_folder", "Season {season_number_2}")
+        await settings.set("plugin.shows.naming.episode_file", "S{season_2}E{episode_2}")
+
+        result = await ShowLibraryPlugin().promote_to_library(media_file, db_session)
+        assert result["success"], result
+        target = root / "Silo" / "Season 00" / "S00E03.mkv"
+        assert media_file.file_path == str(target)
+        assert target.read_bytes() == b"special"
+
     async def test_promote_sets_imported_at_and_library(
         self, db_session: AsyncSession, tmp_path
     ):
