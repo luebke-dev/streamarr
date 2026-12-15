@@ -150,14 +150,6 @@ async def scan_changed_library(library_guid: str) -> dict:
         await redis_client.aclose()
 
 
-def _get_external_id(media_item: MediaItem, provider: str) -> str | None:
-    """Return the first external ID for a provider from a loaded media item."""
-    for ext_id in media_item.external_ids:
-        if ext_id.provider == provider:
-            return ext_id.external_id
-    return None
-
-
 @broker.task(schedule=[{"cron": "* * * * *"}])
 async def refresh_downloads() -> None:
     """Refresh downloads from all configured downloaders every 10 seconds.
@@ -1032,122 +1024,37 @@ async def auto_download_media_item(
         raise
 
 
+async def _refresh_provider(db, media_type):
+    if media_type == MediaType.MOVIES or is_show_tree(media_type):
+        key = await get_tmdb_api_key(db)
+        return (TMDB(api_key=key) if key else None), "tmdb"
+    if media_type == MediaType.GAMES:
+        return getattr(get_plugin_instance("GAMES"), "metadata_plugin", None), "igdb"
+    if media_type == MediaType.BOOKS:
+        from streamarr.metadata.openlibrary import OpenLibrary
+
+        return OpenLibrary(), "openlibrary"
+    return None, None
+
+
 @broker.task
 async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
-    """
-    Refresh metadata for a media item from external providers.
+    """Own the worker session and provider lifecycle for one metadata refresh."""
+    from streamarr.services.metadata_refresh import load_refresh_item, refresh_from_provider
 
-    Delegates all logic to MetadataRefreshService — the worker only
-    resolves the correct provider plugin and external ID.
-    """
     metadata_plugin = None
     try:
-        media_item_guid = uuid.UUID(media_item_guid_str)
-        logger.info("Refreshing metadata for media item %s", media_item_guid)
-
+        guid = uuid.UUID(media_item_guid_str)
         async with sessionmanager.session() as db:
-            from streamarr.services.metadata_refresh import MetadataService
-
-            # Load media item to determine provider
-            result = await db.execute(
-                select(MediaItem)
-                .options(selectinload(MediaItem.external_ids))
-                .where(MediaItem.guid == media_item_guid)
-            )
-            media_item = result.scalars().first()
-            if not media_item:
-                logger.warning("Media item %s not found", media_item_guid)
+            item = await load_refresh_item(db, guid)
+            if not item:
+                logger.warning("Media item %s not found", guid)
                 return
-
-            # Resolve provider plugin and external ID
-            external_id = None
-
-            if media_item.media_type == MediaType.MOVIES or is_show_tree(
-                media_item.media_type
-            ):
-                tmdb_api_key = await get_tmdb_api_key(db)
-                if tmdb_api_key:
-                    metadata_plugin = TMDB(api_key=tmdb_api_key)
-                    external_id = _get_external_id(media_item, "tmdb")
-
-            elif media_item.media_type == MediaType.GAMES:
-                games_plugin = get_plugin_instance("GAMES")
-                if games_plugin and hasattr(games_plugin, "metadata_plugin"):
-                    metadata_plugin = games_plugin.metadata_plugin
-                    external_id = _get_external_id(media_item, "igdb")
-
-            elif media_item.media_type == MediaType.BOOKS:
-                from streamarr.metadata.openlibrary import OpenLibrary
-                metadata_plugin = OpenLibrary()
-                external_id = _get_external_id(media_item, "openlibrary")
-
+            metadata_plugin, provider = await _refresh_provider(db, item.media_type)
             if not metadata_plugin:
-                logger.warning(
-                    "No metadata plugin for media item %s",
-                    media_item_guid,
-                )
+                logger.warning("No metadata plugin for media item %s", guid)
                 return
-
-            # Delegate to service
-            service = MetadataService(db)
-            if is_show_tree(media_item.media_type) and media_item.parent_guid:
-                parent_result = await db.execute(
-                    select(MediaItem)
-                    .options(selectinload(MediaItem.external_ids))
-                    .where(MediaItem.guid == media_item.parent_guid)
-                )
-                parent = parent_result.scalars().first()
-                if not parent:
-                    logger.warning(
-                        "Parent media item %s for %s not found",
-                        media_item.parent_guid,
-                        media_item_guid,
-                    )
-                    return
-
-                season_item = media_item
-                show_item = parent
-                if parent.parent_guid:
-                    show_result = await db.execute(
-                        select(MediaItem)
-                        .options(selectinload(MediaItem.external_ids))
-                        .where(MediaItem.guid == parent.parent_guid)
-                    )
-                    show_item = show_result.scalars().first()
-                    season_item = parent
-                    if not show_item:
-                        logger.warning(
-                            "Show parent %s for %s not found",
-                            parent.parent_guid,
-                            media_item_guid,
-                        )
-                        return
-
-                show_external_id = _get_external_id(show_item, "tmdb")
-                if not show_external_id or season_item.sequence_number is None:
-                    logger.warning(
-                        "No parent show TMDB ID or season number for media item %s",
-                        media_item_guid,
-                    )
-                    return
-
-                await service.refresh_season(
-                    season_item.guid,
-                    metadata_plugin,
-                    show_external_id,
-                    season_item.sequence_number,
-                )
-                return
-
-            if not external_id:
-                logger.warning(
-                    "No external ID for media item %s",
-                    media_item_guid,
-                )
-                return
-
-            await service.refresh(media_item_guid, metadata_plugin, external_id)
-
+            await refresh_from_provider(db, item, metadata_plugin, provider)
     except Exception as e:
         logger.error(
             "Failed to refresh metadata for media item %s: %s",

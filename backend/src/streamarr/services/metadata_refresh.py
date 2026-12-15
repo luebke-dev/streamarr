@@ -21,6 +21,52 @@ from streamarr.services.media_hierarchy import episode_type, season_type
 logger = logging.getLogger(__name__)
 
 
+def _get_external_id(media_item: MediaItem, provider: str) -> str | None:
+    """Return the first external ID for a provider from a loaded media item."""
+    for ext_id in media_item.external_ids:
+        if ext_id.provider == provider:
+            return ext_id.external_id
+    return None
+
+
+async def load_refresh_item(db: AsyncSession, guid: uuid.UUID) -> MediaItem | None:
+    result = await db.execute(
+        select(MediaItem).options(selectinload(MediaItem.external_ids)).where(MediaItem.guid == guid)
+    )
+    return result.scalars().first()
+
+
+async def refresh_from_provider(db: AsyncSession, item: MediaItem, plugin: MetadataBase, provider: str):
+    """Season and episode refreshes need the show's TMDB ID, even in legacy trees."""
+    from streamarr.services.media_hierarchy import is_show_tree
+
+    service = MetadataService(db)
+    if not (is_show_tree(item.media_type) and item.parent_guid):
+        external_id = _get_external_id(item, provider)
+        if not external_id:
+            logger.warning("No external ID for media item %s", item.guid)
+            return
+        await service.refresh(item.guid, plugin, external_id)
+        return
+
+    parent = await load_refresh_item(db, item.parent_guid)
+    if not parent:
+        logger.warning("Parent %s for %s not found", item.parent_guid, item.guid)
+        return
+    season, show = item, parent
+    if parent.parent_guid:
+        season, show = parent, await load_refresh_item(db, parent.parent_guid)
+        if not show:
+            logger.warning("Show parent %s for %s not found", parent.parent_guid, item.guid)
+            return
+
+    show_id = _get_external_id(show, "tmdb")
+    if not show_id or season.sequence_number is None:
+        logger.warning("Missing show ID or season number for %s", item.guid)
+        return
+    await service.refresh_season(season.guid, plugin, show_id, season.sequence_number)
+
+
 class MetadataService:
     """Imports and refreshes metadata for media items from external providers.
 
@@ -146,12 +192,7 @@ class MetadataService:
         Updates: title, description, poster, backdrop, tagline, release_date,
         extra_data, cast/crew, seasons/episodes (for shows), and translations.
         """
-        result = await self.db.execute(
-            select(MediaItem)
-            .options(selectinload(MediaItem.external_ids))
-            .where(MediaItem.guid == media_item_guid)
-        )
-        media_item = result.scalars().first()
+        media_item = await load_refresh_item(self.db, media_item_guid)
         if not media_item:
             logger.warning("Media item %s not found", media_item_guid)
             return None
