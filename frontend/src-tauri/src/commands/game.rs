@@ -1448,6 +1448,8 @@ pub mod live {
         let (mut peer, mut sink_rx, mut channel_rx, mut volume_rx) =
             make_receiver(&outbound_tx, &frames, &network)?;
         let mut sink = None;
+        #[cfg(all(feature = "libmpv", target_os = "linux"))]
+        let mut clipboard = crate::commands::game_clipboard::Bridge::default();
         let mut channel = None;
         let mut motion_channel = None;
         let motion = std::cell::RefCell::new(crate::commands::game_motion::Motion::default());
@@ -1757,6 +1759,8 @@ pub mod live {
                     if let Some(pointer) = embedded.as_mut().and_then(|s| s.pointer.as_mut()) {
                         pointer.reset_transport();
                     }
+                    #[cfg(all(feature = "libmpv", target_os = "linux"))]
+                    clipboard.bind(&next);
                     channel = Some(next);
                 }
             }
@@ -1849,7 +1853,17 @@ pub mod live {
                     rates.input_ms = Some(ms);
                     input_at = std::time::Instant::now();
                 }
+                if !grab || channel.is_none() {
+                    clipboard.reset();
+                }
                 pointer.movement(grab && channel.is_some(), |code, pressed| {
+                    if grab
+                        && channel
+                            .as_ref()
+                            .is_some_and(|ch| clipboard.physical(ch, code, pressed))
+                    {
+                        return;
+                    }
                     send(InputMessage::Key {
                         code: code.into(),
                         pressed,

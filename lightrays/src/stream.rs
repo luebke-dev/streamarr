@@ -285,6 +285,7 @@ pub struct StreamSession {
     pub(crate) frames: crate::pipeline::bridge::Frames,
     routes: Arc<Mutex<crate::peer_inputs::Inputs>>,
     input_id: u64,
+    clipboard: Option<Arc<crate::clipboard::Clipboard>>,
     inputs: Option<Arc<Mutex<SessionInner>>>,
     lifecycle: Arc<Mutex<()>>,
     inner: Arc<Mutex<SessionInner>>,
@@ -315,6 +316,7 @@ impl StreamSession {
             frames: Default::default(),
             routes: Default::default(),
             input_id: 0,
+            clipboard: None,
             inputs: None,
             lifecycle: Default::default(),
             inner: Arc::new(Mutex::new(SessionInner {
@@ -750,7 +752,12 @@ impl StreamSession {
         }
 
         // Create data channel for input events
-        crate::webrtc::setup_data_channel(&webrtcbin, self.receiver(), inner.motion);
+        crate::webrtc::setup_data_channel(
+            &webrtcbin,
+            self.receiver(),
+            inner.motion,
+            self.clipboard.clone(),
+        );
         let subscription = self.frames.attach(src);
 
         // Actively poll the WebRTC pipeline bus for fatal errors (R-M3).
@@ -858,7 +865,25 @@ impl StreamSession {
         }
     }
 
-    pub fn register_inputs(&mut self, id: u64, pending: bool) {
+    pub fn register_inputs(&mut self, id: u64, pending: bool, session_id: &str) {
+        let routes = self.routes.clone();
+        let root = self.inputs.as_ref().unwrap_or(&self.inner).clone();
+        let dir = std::path::Path::new(&root.lock().xdg_runtime_dir)
+            .join("sessions")
+            .join(session_id);
+        self.clipboard = Some(Arc::new(crate::clipboard::Clipboard::new(
+            dir,
+            move |code| {
+                let routes = routes.lock();
+                if !routes.active(id) || !root.lock().note_and_allow_input() {
+                    return false;
+                }
+                if let Some(code) = code {
+                    routes.chord(code, |event| dispatch(&root, event));
+                }
+                true
+            },
+        )));
         self.input_id = id;
         self.routes.lock().enter(id, pending)
     }

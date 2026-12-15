@@ -23,7 +23,7 @@ tower-http = { version = "0.5", features = ["cors"] }
 gstreamer = "0.23"
 gstreamer-app = "0.23"
 gstreamer-sdp = "0.23"
-gstreamer-webrtc = "0.23"
+gstreamer-webrtc = { version = "0.23", features = ["v1_18"] }
 gstreamer-video = "0.23"
 glib = "0.20"
 

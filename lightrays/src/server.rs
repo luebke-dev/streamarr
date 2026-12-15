@@ -1180,7 +1180,7 @@ async fn handle_websocket(
     let handoff = query.handoff == Some(true) && instance.is_some();
     let admission = peers.enter_instance(shared, instance, handoff);
     if let Some((id, _)) = &admission {
-        peer.register_inputs(*id, takeover);
+        peer.register_inputs(*id, takeover, &session_id);
     }
     drop(peers);
     let Some((id, mut disconnected)) = admission else {

@@ -11,6 +11,20 @@ WebRTC desktop streaming server written in Rust. Streams a virtual Wayland compo
 - **PulseAudio** per-session audio sinks
 - **Ultra-wide support** — automatic H.265 fallback for resolutions wider than 4096px
 
+## Desktop clipboard
+
+With the Linux desktop client capturing input, focus a text field in the
+game and use **Ctrl+V** to paste or **Ctrl+C** to copy selected text back.
+The reliable WebRTC input channel carries up to 48 KiB of UTF-8 per request.
+The desktop only accepts a matching copy response for two seconds. If the
+game clipboard stays unchanged, the desktop keeps its current contents.
+Devices sharing one game also share its clipboard. Pasted text may remain
+available to applications in that game session.
+
+This requires `wl-clipboard` in the Lightrays image and a nested Sway
+display on the session's own `wayland-1` socket. Clients keep normal
+key forwarding when the server does not advertise support.
+
 ## Adaptive Android streaming
 
 Android selects a hardware decoder and sends an initial bitrate and supported
