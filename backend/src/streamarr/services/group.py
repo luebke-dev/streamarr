@@ -2,7 +2,7 @@ import logging
 import uuid
 
 from sqlalchemy import delete, func, select
-from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.group import Group, UserGroupLink
 from streamarr.models.user import User

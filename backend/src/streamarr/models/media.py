@@ -62,42 +62,22 @@ media_platform_table = Table(
 )
 
 
-def _get_media_type_enum():
-    """
-    Dynamically generate MediaType enum from registered library plugins.
+class MediaType(str, Enum):  # noqa: UP042
+    """Database enum. Keep str(Enum) semantics and the order of the static library registry."""
 
-    This collects all media item types from all plugins, including
-    hierarchical sub-types (e.g. SEASONS, EPISODES from the shows plugin).
-    """
-    from streamarr.libraries import get_all_media_item_types
-
-    # Get all media item types from registered plugins
-    media_types = get_all_media_item_types()
-
-    # If no plugins registered yet (during import), use defaults
-    if not media_types:
-        media_types = [
-            "MOVIES",
-            "SHOWS",
-            "SEASONS",
-            "EPISODES",
-            "GAMES",
-            "MUSIC",
-            "ARTISTS",
-            "ALBUMS",
-            "SONGS",
-            "BOOKS",
-            "AUDIOBOOKS",
-            "AUDIOBOOK_CHAPTERS",
-        ]
-
-    # Create enum dynamically - both key and value should be uppercase
-    enum_dict = {mt.upper(): mt.upper() for mt in media_types}
-    return Enum("MediaType", enum_dict, type=str)
-
-
-# Generate MediaType enum from plugins
-MediaType = _get_media_type_enum()
+    MOVIES = "MOVIES"
+    SHOWS = "SHOWS"
+    SEASONS = "SEASONS"
+    EPISODES = "EPISODES"
+    ARTISTS = "ARTISTS"
+    ALBUMS = "ALBUMS"
+    SONGS = "SONGS"
+    GAMES = "GAMES"
+    AUTHORS = "AUTHORS"
+    BOOKS = "BOOKS"
+    AUDIOBOOK_CHAPTERS = "AUDIOBOOK_CHAPTERS"
+    PHOTOS = "PHOTOS"
+    HOME_VIDEOS = "HOME_VIDEOS"
 
 
 class AvailabilityStatus(StrEnum):
