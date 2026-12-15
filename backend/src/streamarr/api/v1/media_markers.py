@@ -28,11 +28,17 @@ async def get_markers_for_player(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
+    analyze: bool = False,
 ):
     """Get effective markers for the player (best per type)."""
-    await get_visible_media_item(db, media_id, current_user, permissions)
-    service = MediaMarkerService(db)
-    return await service.get_effective_markers(media_id)
+    item = await get_visible_media_item(db, media_id, current_user, permissions)
+    markers = await MediaMarkerService(db).get_effective_markers(media_id)
+    if analyze:
+        # A local download bypasses the normal play request.
+        from streamarr.services.playback_session import schedule_episode_analysis
+
+        schedule_episode_analysis(item, markers.model_dump())
+    return markers
 
 
 @router.get("/{media_id}/markers/all", response_model=list[MediaMarkerRead])

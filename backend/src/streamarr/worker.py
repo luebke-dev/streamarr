@@ -1552,7 +1552,9 @@ async def cleanup_storage() -> dict:
 
 
 @broker.task
-async def detect_intro_outro_season(season_guid: str) -> dict:
+async def detect_intro_outro_season(
+    season_guid: str, episode_guid: str | None = None
+) -> dict:
     """Detect intros and outros for all episodes in a season using chromaprint."""
     logger.info("Starting intro/outro detection for season %s", season_guid)
     try:
@@ -1560,7 +1562,10 @@ async def detect_intro_outro_season(season_guid: str) -> dict:
             from streamarr.services.chromaprint import ChromaprintService
 
             service = ChromaprintService(db)
-            result = await service.detect_intros_for_season(uuid.UUID(season_guid))
+            result = await service.detect_intros_for_season(
+                uuid.UUID(season_guid),
+                target=uuid.UUID(episode_guid) if episode_guid else None,
+            )
             logger.info("Intro/outro detection complete for season %s: %s", season_guid, result)
             return result
     except Exception as e:

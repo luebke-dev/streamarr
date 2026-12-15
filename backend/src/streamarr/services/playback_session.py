@@ -186,6 +186,7 @@ def content_type_for_media_type(media_type: MediaType) -> str:
     return {
         MediaType.MOVIES: "movie",
         MediaType.SHOWS: "episode",
+        MediaType.EPISODES: "episode",
         MediaType.SONGS: "music",
         MediaType.GAMES: "game",
     }.get(media_type, "media")
@@ -323,6 +324,31 @@ def _is_hdr_video(probe: dict | None) -> bool:
     return video.get("color_transfer") in ("smpte2084", "arib-std-b67")
 
 
+async def _enqueue_episode_analysis(season_id: UUID, episode_id: UUID) -> None:
+    from streamarr.worker import detect_intro_outro_season
+
+    redis = await _get_redis()
+    key = f"markers:on-demand:{episode_id}"
+    if not await redis.set(key, "1", nx=True, ex=3600):
+        return
+    try:
+        await detect_intro_outro_season.kiq(str(season_id), str(episode_id))
+    except Exception:
+        await redis.delete(key)
+        raise
+
+
+def schedule_episode_analysis(item, markers: dict) -> None:
+    if item.media_type != MediaType.EPISODES or not item.parent_guid:
+        return
+    if markers.get("intro_start") is not None and markers.get("outro_start") is not None:
+        return
+    _supervise_background_task(
+        _enqueue_episode_analysis(item.parent_guid, item.guid),
+        name="episode_marker_analysis",
+    )
+
+
 async def _load_media_markers(db, media_id: UUID) -> dict:
     markers = await MediaMarkerService(db).get_effective_markers(media_id)
     return markers.model_dump()
@@ -430,7 +456,7 @@ class PlaybackSessionService:
         if media_item.media_type == MediaType.SONGS:
             return await self._direct_audio_response(current_user, content_type, media_id, file)
 
-        return await self._stream_playback_response(
+        result = await self._stream_playback_response(
             media_item=media_item,
             media_id=media_id,
             current_user=current_user,
@@ -439,6 +465,10 @@ class PlaybackSessionService:
             file=file,
             request=request,
         )
+
+        if result.get("status") == "ready":
+            schedule_episode_analysis(media_item, result.get("markers") or {})
+        return result
 
     async def _stream_playback_response(
         self,
@@ -795,6 +825,11 @@ class PlaybackSessionService:
             content_type=content_type,
             media_id=media_id,
             file=decision.file,
+        )
+        _supervise_background_task(
+            start_trickplay_container(decision.file.file_path, f"direct-{decision.file.guid}"),
+            name="start_trickplay_container",
+            user_guid=str(current_user.guid),
         )
         return {
             "status": "ready",

@@ -54,3 +54,30 @@ async def test_extract_full_prefix_and_cleanup():
         path,
     ]
     provider.delete_task.assert_awaited_once_with("task")
+
+
+def test_outro_uses_end_card_cluster_not_last_second():
+    events = [(150, 151, 1), (261, 269, 8), (271, 273, 2), (275, 278, 3), (299, 300, 1)]
+    assert ChromaprintService._outro_transition(events, 2350, 2650) == 2611
+    assert ChromaprintService._outro_transition(events[-1:], 2350, 2650) is None
+
+
+@pytest.mark.asyncio
+async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monkeypatch):
+    from uuid import uuid4
+
+    from streamarr import worker
+    from streamarr.services import playback_session as playback
+
+    redis = AsyncMock()
+    redis.set.side_effect = [True, False, True]
+    job = AsyncMock(side_effect=[None, RuntimeError("offline")])
+    monkeypatch.setattr(playback, "_get_redis", AsyncMock(return_value=redis))
+    monkeypatch.setattr(worker.detect_intro_outro_season, "kiq", job)
+    season, episode = uuid4(), uuid4()
+    await playback._enqueue_episode_analysis(season, episode)
+    await playback._enqueue_episode_analysis(season, episode)
+    job.assert_awaited_once_with(str(season), str(episode))
+    with pytest.raises(RuntimeError):
+        await playback._enqueue_episode_analysis(season, episode)
+    redis.delete.assert_awaited_once_with(f"markers:on-demand:{episode}")

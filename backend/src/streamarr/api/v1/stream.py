@@ -95,7 +95,7 @@ def _resolve_media_file(raw_path: str) -> Path:
     raise HTTPException(status_code=404, detail="File not found")
 
 
-async def _verify_play_token(request: Request, session_id: str, token: str | None = None):
+async def _verify_play_token(request: Request, session_id: str | None, token: str | None = None):
     """Extract and verify play token from query parameter or Authorization header.
 
     Returns the validated play token or raises HTTPException.
@@ -416,6 +416,21 @@ async def stream_book_file(request: Request, token: str | None = None):
 # ==================== Trickplay Sprites ====================
 
 
+async def _preview_source(request: Request, session_id: str, token: str | None):
+    """Direct play has no HLS session. Only the verified token selects the source."""
+    _validate_session_id(session_id)
+    direct = session_id == "direct"
+    play_token, raw_token, _ = await _verify_play_token(
+        request, None if direct else session_id, token
+    )
+    if not direct:
+        return await _trickplay_dir(session_id), raw_token
+    if not play_token.file_path:
+        raise HTTPException(status_code=403, detail="No direct file for this token")
+    _resolve_media_file(play_token.file_path)
+    return trickplay.cache_dir(play_token.file_path), raw_token
+
+
 @router.get("/{session_id}/trickplay")
 async def get_trickplay_manifest(
     session_id: str,
@@ -429,12 +444,7 @@ async def get_trickplay_manifest(
     ),
 ):
     """List generated trickplay sprite sheets and their timeline ranges."""
-    _validate_session_id(session_id)
-    _play_token, raw_token, _token_service = await _verify_play_token(
-        request, session_id, token
-    )
-
-    trickplay_dir = await _trickplay_dir(session_id)
+    trickplay_dir, raw_token = await _preview_source(request, session_id, token)
     sprite_paths = []
     if trickplay_dir and trickplay_dir.is_dir():
         sprite_paths = sorted(
@@ -472,6 +482,7 @@ async def get_trickplay_manifest(
     return {
         "session_id": session_id,
         "ready": bool(sprites),
+        "complete": bool(trickplay_dir and (trickplay_dir / trickplay.COMPLETE_MARKER).is_file()),
         "interval_seconds": interval_seconds,
         "columns": columns,
         "rows": rows,
@@ -493,16 +504,11 @@ async def get_trickplay_sprite(
     Each sheet contains a 10x10 grid of thumbnails (one every 10 seconds).
     Returns 404 if the sprite is not yet generated.
     """
-    _validate_session_id(session_id)
-    play_token, raw_token, token_service = await _verify_play_token(
-        request, session_id, token
-    )
-
+    trickplay_dir, _ = await _preview_source(request, session_id, token)
     # Security: validate sprite filename
     if not _SPRITE_RE.match(filename):
         raise HTTPException(status_code=400, detail="Invalid sprite filename")
 
-    trickplay_dir = await _trickplay_dir(session_id)
     sprite_path = trickplay_dir / filename if trickplay_dir else None
 
     if not sprite_path or not sprite_path.exists():
