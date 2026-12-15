@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from streamarr.models.party import SESSION_CODE_LENGTH
+
 
 # Request schemas
 class WatchPartyCreate(BaseModel):
@@ -20,7 +22,7 @@ class WatchPartyCreate(BaseModel):
 class WatchPartyJoin(BaseModel):
     """Schema for joining a watch party via code."""
 
-    party_code: str = Field(min_length=6, max_length=6)
+    party_code: str = Field(pattern=rf"^(?:[A-Za-z0-9]{{6}}|[A-Za-z0-9]{{{SESSION_CODE_LENGTH}}})$")
 
 
 class WatchPartyUpdate(BaseModel):

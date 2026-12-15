@@ -3474,8 +3474,8 @@ export default {
     allowControlHint:
       'Wenn aktiviert, können alle Teilnehmer die Wiedergabe steuern. Sonst nur der Host.',
     enterCode: 'Code eingeben',
-    codeHint: 'Gib den 6-stelligen Code ein, den der Host mit dir geteilt hat',
-    codeRequired: 'Bitte 6-stelligen Code eingeben',
+    codeHint: 'Gib den Code ein, den der Gastgeber mit dir geteilt hat.',
+    codeRequired: 'Gib einen 8-stelligen oder älteren 6-stelligen Code ein.',
     cancel: 'Abbrechen',
 
     // Controls
