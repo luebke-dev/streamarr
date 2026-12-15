@@ -932,13 +932,14 @@ mod command_tests {
 /// Taken from `PlayerState::apply_event` rather than invented: if this list and that match
 /// ever disagree, the state machine silently stops updating and nothing fails loudly. A test
 /// below keeps them tied together.
-pub const OBSERVED_PROPERTIES: [&str; 6] = [
+pub const OBSERVED_PROPERTIES: [&str; 7] = [
     "time-pos",
     "duration",
     "pause",
     "speed",
     "eof-reached",
     "core-idle",
+    "demuxer-cache-duration",
 ];
 
 /// Converts legacy text fixtures to JSON. Production observers use DOUBLE and FLAG
@@ -1162,11 +1163,12 @@ mod event_tests {
                 matches!(
                     name,
                     "time-pos" | "duration" | "pause" | "speed" | "eof-reached" | "core-idle"
+                        | "demuxer-cache-duration"
                 ),
                 "{name} is observed but not handled by PlayerState::apply_event"
             );
         }
-        assert_eq!(OBSERVED_PROPERTIES.len(), 6);
+        assert_eq!(OBSERVED_PROPERTIES.len(), 7);
     }
 }
 
@@ -1490,6 +1492,35 @@ mod session_tests {
 
         assert!(position.is_some(), "kein Fortschritt über die Fassade");
         assert!(player.property("duration").is_some());
+        assert_eq!(player.property("osd-bar").as_deref(), Some("no"));
+        assert_eq!(player.property("osd-level").as_deref(), Some("0"));
+    }
+
+    #[test]
+    fn buffered_duration_reaches_the_player_through_libmpv() {
+        let mpv = std::sync::Arc::new(Libmpv::create().unwrap());
+        let options = PlayerOptions {
+            extra_args: vec!["--vo=null".to_string(), "--cache=yes".to_string()],
+            ..PlayerOptions::default()
+        };
+        let player = InProcessPlayer::start(
+            mpv,
+            "av://lavfi:testsrc2=size=160x90:rate=10:duration=20",
+            &options,
+        )
+        .unwrap();
+        player.mpv.set_option("vo", "null").unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Some(event) = player.next_event(Duration::from_millis(100)) {
+                if event["name"] == "demuxer-cache-duration"
+                    && event["data"].as_f64().unwrap_or_default() > 0.0
+                {
+                    return;
+                }
+            }
+        }
+        panic!("no positive buffer duration received");
     }
 
     #[test]

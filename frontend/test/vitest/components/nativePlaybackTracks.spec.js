@@ -284,6 +284,36 @@ describe('desktop player interaction', () => {
     view.unmount()
   })
 
+  it('loads direct previews through the shell once per hovered sheet', async () => {
+    const url = '/api/stream/direct/trickplay/sprite_001.webp?token=test'
+    const fetchSheet = vi.fn(async () => ({
+      ok: true, blob: async () => new Blob(['frame'], { type: 'image/webp' }),
+    }))
+    vi.stubGlobal('fetch', fetchSheet)
+    const view = await mountView({
+      desktop: true, duration: 100,
+      trickplay: { ready: true, viaShell: true, sprites: [{ url }] },
+    })
+    try {
+      const bar = view.get('[data-test="native-progress"]')
+      bar.element.getBoundingClientRect = () => ({ left: 0, width: 100 })
+      const hover = x => bar.element.dispatchEvent(new MouseEvent('pointermove', { clientX: x }))
+      expect(fetchSheet).not.toHaveBeenCalled()
+      hover(50)
+      await vi.waitFor(() => expect(view.get('.thumbnail div').attributes('style')).toContain('data:image/webp'))
+      expect(fetchSheet).toHaveBeenCalledWith(url, expect.anything())
+      hover(70)
+      await view.vm.$nextTick()
+      expect(view.get('.thumbnail div').attributes('style')).toContain('-1120px')
+      expect(fetchSheet).toHaveBeenCalledTimes(1)
+      await bar.trigger('pointerleave')
+      expect(view.find('.thumbnail').exists()).toBe(false)
+    } finally {
+      view.unmount()
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('uses the available server quality and shared trickplay sheet', async () => {
     const view = await mountView({
       desktop: true,

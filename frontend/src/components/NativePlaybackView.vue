@@ -307,30 +307,35 @@
           </div>
           <div v-if="hint">{{ hint }}</div>
         </div>
-        <input
-          type="range"
-          :style="{
-            '--played':
-              (duration > 0 ? Math.min(100, (displayPosition / duration) * 100) : 0) + '%',
-          }"
-          data-test="native-progress"
-          @pointermove="hoverTimeline"
-          @pointerleave="hoverTime = null"
-          :aria-label="$t('common.progress')"
-          :aria-valuetext="formatTime(displayPosition)"
-          min="0"
-          :max="duration || 0"
-          step="any"
-          :value="displayPosition"
-          :disabled="!loaded || !(duration > 0)"
-          @input="preview = $event.target.valueAsNumber"
-          @change="commitPosition"
-          @pointercancel="preview = null"
-          @blur="preview = null"
-          @keydown.stop="showControls"
-        />
+        <div class="seek-track">
+          <input
+            type="range"
+            :style="{
+              '--buffered': bufferedEnd,
+              '--played':
+                (duration > 0 ? Math.min(100, (displayPosition / duration) * 100) : 0) + '%',
+            }"
+            data-test="native-progress"
+            @pointermove="hoverTimeline"
+            @pointerleave="hoverTime = null"
+            :aria-label="$t('common.progress')"
+            :aria-valuetext="[formatTime(displayPosition), describe(displayPosition, $t)].filter(Boolean).join(' · ')"
+            min="0"
+            :max="duration || 0"
+            step="any"
+            :value="displayPosition"
+            :disabled="!loaded || !(duration > 0)"
+            @input="preview = $event.target.valueAsNumber"
+            @change="commitPosition"
+            @pointercancel="preview = null"
+            @blur="preview = null"
+            @keydown.stop="showControls"
+          />
+          <SeekMarkers :duration="duration" :ticks="ticks" :regions="regions" />
+        </div>
         <div v-if="hoverTime !== null" class="thumbnail" :style="{ left: hoverLeft }">
           <div v-if="thumbnail" :style="thumbnail" />
+          <span>{{ describe(hoverTime, $t) }}</span>
           {{ formatTime(hoverTime) }}
         </div>
         <div class="tools">
@@ -442,10 +447,12 @@
 </template>
 
 <script setup>
+import SeekMarkers from 'src/components/SeekMarkers.vue'
+import { useSeekTimeline } from 'src/composables/useSeekTimeline'
 import { usePlayerPad } from 'src/composables/usePlayerPad'
 import SkipOverlay from './SkipOverlay.vue'
 import { getNativePlayer } from 'src/services/nativePlayer'
-import { trickplayFrame } from 'src/composables/trickplayFrame'
+import { trickplayCell } from 'src/composables/trickplayFrame'
 import {
   defineAsyncComponent,
   reactive,
@@ -471,6 +478,8 @@ import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
  */
 const DesktopHandoff = defineAsyncComponent(() => import('./DesktopHandoff.vue'))
 const props = defineProps({
+  markers: Object,
+  bufferedSeconds: { type: Number, default: 0 },
   desktop: Boolean,
   itemGuid: String,
   offline: Boolean,
@@ -557,10 +566,11 @@ const details = computed(() => {
 })
 async function refreshMetrics(initial = false) {
   if (!props.desktop || !props.loaded) return
+  const id = props.itemGuid
   const data = await getNativePlayer()
     ?.metrics?.()
     .catch(() => null)
-  if (!data) return
+  if (!data || id !== props.itemGuid) return
   metrics.value = data
   if (initial) {
     if (data.volume != null) volume.value = Math.round(Number(data.volume))
@@ -570,8 +580,11 @@ async function refreshMetrics(initial = false) {
   }
 }
 watch(
-  () => props.loaded,
-  () => refreshMetrics(true),
+  [() => props.loaded, () => props.itemGuid],
+  ([, id], [, previous]) => {
+    if (id !== previous) metrics.value = {}
+    void refreshMetrics(true)
+  },
   { immediate: true },
 )
 useInterval(
@@ -618,7 +631,38 @@ function lock() {
 }
 const hoverTime = ref(null)
 const hoverLeft = ref('50%')
-const thumbnail = computed(() => trickplayFrame(props.trickplay, hoverTime.value))
+// CSS background requests bypass the desktop network bridge. Use the same
+// pinned transport as playback and retain only the last few hovered sheets.
+const cell = computed(() => trickplayCell(props.trickplay, hoverTime.value))
+const sheetUrl = computed(() => cell.value?.url)
+const sheets = reactive(new Map())
+watch(() => props.itemGuid, () => sheets.clear())
+watch(sheetUrl, async (url, _, cleanup) => {
+  if (!props.trickplay?.viaShell || !url || sheets.has(url)) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  try {
+    const response = await fetch(url, { signal: controller.signal })
+    if (!response.ok || controller.signal.aborted) return
+    const blob = await response.blob()
+    if (blob.type !== 'image/webp' || controller.signal.aborted) return
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (controller.signal.aborted) return
+      if (sheets.size >= 4) sheets.delete(sheets.keys().next().value)
+      sheets.set(url, reader.result)
+    }
+    reader.readAsDataURL(blob)
+  } catch {
+    // The time and chapter label stay usable while the sheet is unavailable.
+  }
+})
+const thumbnail = computed(() => {
+  if (!cell.value) return null
+  const { url, ...style } = cell.value
+  const image = props.trickplay?.viaShell ? sheets.get(url) : url
+  return image ? { ...style, backgroundImage: `url(${image})` } : null
+})
 function hoverTimeline(event) {
   if (!props.duration || !props.loaded) return
   const rect = event.currentTarget.getBoundingClientRect()
@@ -629,6 +673,11 @@ function hoverTimeline(event) {
 }
 const preview = ref(null)
 const displayPosition = computed(() => Math.max(0, preview.value ?? props.position))
+const bufferedEnd = computed(() => {
+  const end = props.position + props.bufferedSeconds
+  if (!(props.duration > 0) || !(props.bufferedSeconds > 0) || !Number.isFinite(end)) return '0%'
+  return Math.min(100, (100 * end) / props.duration) + '%'
+})
 function commitPosition(event) {
   const target = event.target.valueAsNumber
   preview.value = null
@@ -821,9 +870,8 @@ watch(
   },
   { immediate: true },
 )
-const serverChapters = ref([])
-const chapters = computed(() =>
-  serverChapters.value.length ? serverChapters.value : metrics.value.chapters || [],
+const { chapters, regions, ticks, describe } = useSeekTimeline(
+  props, () => props.duration, () => metrics.value.chapters || [],
 )
 const timeline = computed(() => {
   if (chapters.value.length) return chapters.value
@@ -831,18 +879,6 @@ const timeline = computed(() => {
   return Array.from({ length: Math.ceil(props.duration / interval) }, (_, i) => ({
     start_seconds: i * interval,
   }))
-})
-watch([() => props.itemGuid, panel], async ([id, name], [oldId]) => {
-  if (id !== oldId) serverChapters.value = []
-  if (name !== 'chapters' || !id || props.offline || serverChapters.value.length) return
-  try {
-    const { api } = await import('src/boot/axios')
-    const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/chapters')
-    if (id === props.itemGuid && Array.isArray(data))
-      serverChapters.value = data.filter((c) => Number.isFinite(c.start_seconds))
-  } catch {
-    /* mpv chapters or intervals remain available */
-  }
 })
 usePlayerPad({ props, emit, panel, toggle, dismiss, showControls, locked })
 
@@ -1016,6 +1052,21 @@ footer {
 .active,
 [aria-expanded='true'] {
   color: #64b6ff;
+}
+.seek-track { position: relative; }
+.seek-track input[type='range'] {
+  background-image: linear-gradient(to right,
+    #2997ff var(--played), #ffffffa6 var(--played),
+    #ffffffa6 var(--buffered), #ffffff42 var(--buffered));
+}
+.seek-track .seek-markers { inset-inline: 7.5px; }
+.seek-track input::-webkit-slider-thumb { position: relative; z-index: 1; }
+.thumbnail span {
+  display: block;
+  max-width: 168px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 input[type='range'] {
   display: block;

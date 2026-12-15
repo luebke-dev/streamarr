@@ -1,0 +1,129 @@
+import { mount, flushPromises } from '@vue/test-utils'
+import { expect, it, vi } from 'vitest'
+import { seekRegions } from 'src/composables/useSeekTimeline'
+import NativePlaybackView from 'src/components/NativePlaybackView.vue'
+
+const get = vi.hoisted(() => vi.fn())
+vi.mock('src/boot/axios', () => ({ api: { get } }))
+
+it('renders all intros only once, clips ends and ignores invalid ranges', () => {
+  const markers = {
+    intro_start: 0,
+    intro_end: 10,
+    markers: [
+      { marker_type: 'intro', start: 0, end: 10 },
+      { marker_type: 'intro', start: 15, end: 18 },
+      { marker_type: 'intro', start: 45, end: 30 },
+      { marker_type: 'intro', start: null, end: 35 },
+    ],
+    outro_start: 80,
+    outro_end: 110,
+  }
+  expect(seekRegions(markers, 0)).toEqual([])
+  expect(seekRegions(markers, 100)).toEqual([
+    { type: 'intro', start: 0, end: 10 },
+    { type: 'intro', start: 15, end: 18 },
+    { type: 'outro', start: 80, end: 100 },
+  ])
+})
+
+it('displays chapters before opening any panel and drops old results across episodes', async () => {
+  let resolveFirst
+  get
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveFirst = resolve
+      }),
+    )
+    .mockResolvedValueOnce({
+      data: [
+        { start_seconds: 0 },
+        { start_seconds: 50, title: 'Paris' },
+        { start_seconds: 50, title: 'Paris' },
+        { start_seconds: 100 },
+      ],
+    })
+  const view = mount(NativePlaybackView, {
+    props: {
+      itemGuid: 'first',
+      title: 'Episode',
+      duration: 100,
+      position: 56,
+      loaded: true,
+      markers: { intro_start: 0, intro_end: 5, outro_start: 55, outro_end: 75, credits_start: 90 },
+    },
+    global: { stubs: { 'q-btn': true }, mocks: { $t: (key) => key } },
+  })
+  await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+  await view.setProps({ itemGuid: 'second' })
+  await vi.waitFor(() => expect(view.findAll('.seek-markers .chapter')).toHaveLength(1))
+  resolveFirst({ data: [{ start_seconds: 12 }] })
+  await flushPromises()
+  expect(view.get('.chapter').element.style.left).toBe('50%')
+  expect(view.get('.intro').element.style.width).toBe('5%')
+  expect(view.get('.outro').element.style.width).toBe('20%')
+  expect(view.get('.credits').element.style.width).toBe('10%')
+  expect(view.get('[data-test="native-progress"]').attributes('aria-valuetext')).toContain(
+    'markers.types.credits · Paris',
+  )
+  await view.setProps({ offline: true, markers: null, itemGuid: 'third' })
+  expect(view.find('.seek-markers').exists()).toBe(false)
+  expect(get).toHaveBeenCalledTimes(2)
+  view.unmount()
+})
+
+it('uses the entire movie timeline for web seeks even after a transcode offset', async () => {
+  const { createPinia } = await import('pinia')
+  const { createI18n } = await import('vue-i18n')
+  const { default: Controls } = await import('src/components/CustomPlayerControls.vue')
+  get.mockResolvedValueOnce({ data: [{ start_seconds: 25, title: 'Paris' }] })
+  const view = mount(Controls, {
+    props: {
+      itemGuid: 'movie',
+      playerState: { totalDuration: 200, transcodeStartPosition: 60 },
+      markers: { intro_start: 10, intro_end: 20 },
+    },
+    global: {
+      plugins: [createPinia(), createI18n({ legacy: false, missingWarn: false })],
+      stubs: {
+        StreamInfoDialog: true,
+        EpisodeNavTooltip: true,
+        PlayerPickerMenu: true,
+        PlayerSecondaryActions: true,
+        'q-btn': true,
+        'q-icon': true,
+        'q-slider': true,
+        'q-tooltip': true,
+        'q-menu': true,
+      },
+    },
+  })
+  await vi.waitFor(() => expect(view.get('.chapter').element.style.left).toBe('12.5%'))
+  expect(view.get('.intro').element.style.left).toBe('5%')
+  const track = view.get('.progress-container')
+  track.element.getBoundingClientRect = () => ({ left: 0, width: 400 })
+  await track.trigger('click', { clientX: 240 })
+  expect(view.emitted('seek')[0]).toEqual([120])
+  view.unmount()
+})
+
+it('shows only the real forward buffer on the full timeline, including after a seek', async () => {
+  const view = mount(NativePlaybackView, {
+    props: {
+      title: 'Episode',
+      duration: 200,
+      position: 100,
+      loaded: true,
+      desktop: true,
+      bufferedSeconds: 30,
+    },
+    global: { stubs: { 'q-btn': true }, mocks: { $t: (key) => key } },
+  })
+  const slider = view.get('[data-test="native-progress"]').element
+  expect(slider.style.getPropertyValue('--buffered')).toBe('65%')
+  await view.setProps({ position: 198 })
+  expect(slider.style.getPropertyValue('--buffered')).toBe('100%')
+  await view.setProps({ bufferedSeconds: 0 })
+  expect(slider.style.getPropertyValue('--buffered')).toBe('0%')
+  view.unmount()
+})

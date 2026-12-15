@@ -88,9 +88,10 @@ pub async fn api_request(
     // A full URL here is a defect in the adapter, not a request to route. Failing loudly names it:
     // handed to the transport, `tauri://localhost` becomes a host name and the error reads as a DNS
     // problem — which is where this cost an hour of looking in the wrong place.
+    let log_path = path.split('?').next().unwrap_or_default();
     if path.contains("://") {
         return Err(format!(
-            "Die Shell erwartet einen Pfad, keine URL: {path} — der Adapter muss den Ursprung abziehen"
+            "Die Shell erwartet einen Pfad, keine URL: {log_path} — der Adapter muss den Ursprung abziehen"
         ));
     }
 
@@ -98,7 +99,7 @@ pub async fn api_request(
     // trace at all, and the difference between "the page never asked" and "the page asked
     // and the answer failed" decides where to look. No values are logged — paths only.
     log::info!(
-        "Anfrage der Oberfläche: {method} {path} (Body: {})",
+        "Anfrage der Oberfläche: {method} {log_path} (Body: {})",
         body.as_ref().map(|b| b.len()).unwrap_or(0)
     );
     let client = match state.api() {
@@ -115,7 +116,7 @@ pub async fn api_request(
             // way to tell a missing profile from an unreachable server. The method
             // and path are included because "which request failed" is the first
             // question, and the token is not — it never appears in a log line.
-            log::warn!("API nicht erreichbar für {method} {path}: {kind:?}");
+            log::warn!("API nicht erreichbar für {method} {log_path}: {kind:?}");
             return Ok(BridgeResponse::unreachable(
                 &diagnosis.problem,
                 diagnosis.advice.as_deref(),

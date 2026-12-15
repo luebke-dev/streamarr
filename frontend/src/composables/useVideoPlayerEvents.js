@@ -66,6 +66,7 @@ export function useVideoPlayerEvents({
   // a few minutes' worth of polling before its last sheet lands.
   const TRICKPLAY_MAX_ATTEMPTS = 120 // ~10 minutes, then stop asking
   let trickplayTimer = null
+  let disposed = false
 
   function cancelTrickplayPolling() {
     if (trickplayTimer) {
@@ -88,6 +89,8 @@ export function useVideoPlayerEvents({
     if (!sessionId.value || !playToken.value) return
 
     const forSession = sessionId.value
+    const token = playToken.value
+    const current = () => sessionId.value === forSession && playToken.value === token && !disposed
     const pollAgain = (nextAttempt) => {
       if (nextAttempt <= TRICKPLAY_MAX_ATTEMPTS) {
         trickplayTimer = setTimeout(
@@ -100,9 +103,9 @@ export function useVideoPlayerEvents({
     }
 
     try {
-      const manifest = await getTrickplayManifest(forSession, playToken.value)
+      const manifest = await getTrickplayManifest(forSession, token)
       // The session may have been swapped while the request was in flight.
-      if (sessionId.value !== forSession) return
+      if (!current()) return
 
       if (!manifest.ready || !manifest.sprites?.length) {
         // The sprites are rendered by a sibling container that starts together
@@ -119,11 +122,12 @@ export function useVideoPlayerEvents({
       trickplayManifest.value = manifest
 
       const runtime = videoDuration.value || duration.value || 0
-      if (runtime && coveredSeconds(manifest) < runtime) {
+      if (manifest.complete === false || (manifest.complete == null && (!runtime || coveredSeconds(manifest) < runtime))) {
         pollAgain(attempt + 1)
       }
     } catch (error) {
-      logger.debug('Failed to load the trickplay manifest:', error)
+      if (current() && (!error.response || error.response.status >= 500)) pollAgain(attempt + 1)
+      logger.debug('Failed to load the trickplay manifest:', error.message)
     }
   }
 
@@ -338,7 +342,10 @@ export function useVideoPlayerEvents({
     },
   )
 
-  onUnmounted(cancelTrickplayPolling)
+  onUnmounted(() => {
+    disposed = true
+    cancelTrickplayPolling()
+  })
 
   return {
     onPlayerMounted,

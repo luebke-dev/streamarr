@@ -74,6 +74,7 @@ export function reducePlayerEvent(state, eventName, payload) {
     case 'player:state':
       next.position = payload?.position ?? state.position
       next.duration = payload?.duration ?? state.duration
+      next.bufferedSeconds = payload?.buffered_seconds ?? 0
       if (payload?.rate || payload?.speed) next.rate = payload.rate || payload.speed
       next.paused = Boolean(payload?.paused)
       next.dialogue = Boolean(payload?.dialogue)
@@ -115,6 +116,7 @@ export function initialPlayerState() {
     paused: false,
     position: 0,
     duration: 0,
+    bufferedSeconds: 0,
     itemGuid: null,
     notices: [],
     isTranscode: false,

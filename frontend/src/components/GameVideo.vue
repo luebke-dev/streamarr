@@ -903,7 +903,7 @@ watch(episode, () => {
 const markers = ref(null)
 const prefs = ref({})
 const duration = computed(() => player.state.value.duration || 0)
-const { showSkipIntro, activeIntroMarker, showSkipCredits, showSkipOutro, skipToPosition } =
+const { showSkipIntro, activeIntroMarker, creditsTarget, skipToPosition } =
   useSkipMarkers({
     markers,
     playbackPrefs: prefs,
@@ -920,8 +920,7 @@ const { showSkipIntro, activeIntroMarker, showSkipCredits, showSkipOutro, skipTo
 const skip = computed(() => {
   if (waiting.value) return null
   if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
-  if (showSkipCredits.value) return [t('player.skipCredits'), duration.value]
-  if (showSkipOutro.value) return [t('player.skipOutro'), markers.value.outro_end]
+  if (creditsTarget.value != null) return [t('player.skipCredits'), creditsTarget.value]
   return null
 })
 
