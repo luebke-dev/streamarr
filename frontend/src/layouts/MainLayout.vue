@@ -265,7 +265,7 @@
           />
         </q-card-section>
         <q-list dense>
-          <q-item v-if="isAndroidApp() && authStore.isLoggedIn" v-close-popup clickable to="/offline">
+          <q-item v-if="(isAndroidApp() || isDesktopApp()) && authStore.isLoggedIn" v-close-popup clickable to="/offline">
             <q-item-section avatar><q-icon name="mdi-download-circle-outline" /></q-item-section>
             <q-item-section>{{ $t('mediaDetail.downloadsTitle') }}</q-item-section>
           </q-item>
@@ -323,7 +323,7 @@ import AudioPlayer from 'components/AudioPlayer.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 

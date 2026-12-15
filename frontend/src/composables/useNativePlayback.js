@@ -250,7 +250,7 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
   let qualityHeight = null
   let restarting = false
   let stopping = null
-  async function start(itemGuid, startOverride = null, height = null) {
+  async function start(itemGuid, startOverride = null, height = null, offlineKey = null) {
     // A previous episode may still occupy the last server transcode slot.
     if (stopping) await stopping
     qualityHeight = height
@@ -259,7 +259,7 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
     summary.value = null
     lastReported = 0
     try {
-      const result = gameOverlay
+      const result = offlineKey ? await requirePlayer().offline(itemGuid,offlineKey,startOverride) : gameOverlay
         ? await requirePlayer().start(itemGuid, startOverride, true)
         : height
           ? await requirePlayer().start(itemGuid, startOverride, false, height)

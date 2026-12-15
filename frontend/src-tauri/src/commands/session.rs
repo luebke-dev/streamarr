@@ -34,7 +34,7 @@ pub struct SessionState {
 /// Non-secret connection metadata shared by native HTTP and WebSocket clients.
 #[tauri::command]
 pub fn desktop_connection(state: State<'_, AppState>) -> serde_json::Value {
-    serde_json::json!({"server_url": state.device_server().url, "device_id": state.device.device_id})
+    serde_json::json!({"offline":super::offline::identity(&state), "server_url": state.device_server().url, "device_id": state.device.device_id})
 }
 
 #[tauri::command]

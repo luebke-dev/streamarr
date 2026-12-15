@@ -16,9 +16,7 @@ import { logger } from 'src/utils/logger'
 /**
  * The events the shell emits — see `frontend/src-tauri/src/commands/player.rs`.
  *
- * Deliberately a subset of `PLAYER_EVENTS`: `player:error` is not part of the desktop
- * contract yet (a rejected command is how mpv failures arrive there), and subscribing to
- * an event nobody emits would be harmless but misleading.
+ * Errors after load are distinct from an intentional stop.
  */
 const SHELL_EVENTS = [
   'player:started',
@@ -26,6 +24,7 @@ const SHELL_EVENTS = [
   'player:state',
   'player:ended',
   'player:stopped',
+  'player:error',
 ]
 
 /** Loads the Tauri core API, or `null` when this is not a Tauri window. */
@@ -91,6 +90,9 @@ export function createTauriAdapter(runtime = null) {
       return invoke('capabilities')
     },
 
+    preload: (itemGuid) => invoke('play_media',{itemGuid,preload:true,startOverride:0}),
+    cancelPreload: (itemGuid) => invoke('cancel_preload',{itemGuid}),
+    offline: (itemGuid,offlineKey,startOverride) => invoke('play_media',{itemGuid,offlineKey,startOverride}),
     /** Starts one library item. The shell resolves the stream itself. */
     async start(itemGuid, startOverride = null, gameOverlay = false, qualityHeight = null) {
       return invoke('play_media', {

@@ -178,6 +178,7 @@ async function setActive(value, expand = true) {
 }
 async function dispatch(action, steps = 1) {
   if (blocked() || !count) return
+  if (!active.value && document.querySelector('.native-playback') && emit(action)) return
   if (!active.value && action === 'back') return emit(action)
   if (!active.value) {
     if (['toggle', 'pause', 'play', 'stop', 'rewind', 'forward'].includes(action))

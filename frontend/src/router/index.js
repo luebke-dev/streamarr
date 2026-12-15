@@ -6,6 +6,7 @@ import {
   createWebHashHistory,
 } from 'vue-router'
 import routes from './routes'
+import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'
 import { useAuthStore } from 'src/stores/auth'
 import { getInstallStatus } from 'src/services/authService'
@@ -58,6 +59,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
 
       // Offline cold start only opens the local library and its account-bound files.
       // Do not initialize a server session or grant access to any other route.
+      if(navigator.onLine===false && !authStore.initialized) await synchronizeDesktopConnection().catch(()=>{})
       if (navigator.onLine === false && offlineItems().length) {
         if (to.path === '/offline' ||
             (to.path === '/offline/play/' + to.params.id && offlineItem(to.params.id))) return next()

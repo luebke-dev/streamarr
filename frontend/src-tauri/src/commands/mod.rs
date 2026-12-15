@@ -31,6 +31,7 @@ mod game_surface;
 #[cfg(feature = "gamestream")]
 mod game_window;
 pub mod playback;
+pub mod offline;
 pub mod profiles;
 pub mod report;
 pub mod session;
