@@ -544,7 +544,7 @@ class ShowLibraryPlugin(LibraryBase):
         self, season_number: int | None, db: Any = None, *, template: str | None = None
     ) -> str:
         """Season folder, honouring ``plugin.shows.naming.season_folder``."""
-        number = season_number or 1
+        number = season_number if season_number is not None else 1
         template = template or await self._configured_template(
             db, "plugin.shows.naming.season_folder"
         )
@@ -910,7 +910,8 @@ class ShowLibraryPlugin(LibraryBase):
             },
             tmdb_id=tmdb_id, imdb_id=imdb_id, db=db,
         )
-        season_number = season.sequence_number or 1
+        season_number = season.sequence_number if season.sequence_number is not None else 1
+        episode_number = episode.sequence_number if episode.sequence_number is not None else 1
         season_folder = safe_library_child_path(
             library_path,
             show_folder,
@@ -931,8 +932,8 @@ class ShowLibraryPlugin(LibraryBase):
                 "show_title": show.title,
                 "year": show.release_date.year if show.release_date else "",
                 "season": season_number,
-                "episode": episode.sequence_number or 1,
-                "episode_title": episode.title or f"Episode {episode.sequence_number or 1}",
+                "episode": episode_number,
+                "episode_title": episode.title or f"Episode {episode_number}",
             },
             probe_data=probe_data,
             release_group=None,
