@@ -306,8 +306,19 @@ class TestCastCommands:
 
         assert resp.status_code == 404
 
-    async def test_chromecast_target_rejects_unknown_commands(
+    async def test_regular_user_cannot_control_or_inspect_shared_target(
         self, client: AsyncClient, admin_headers, user_headers
+    ):
+        await _register_targets(client, admin_headers, [{
+            "id": "shared", "name": "TV", "protocol": "chromecast", "host": "192.0.2.20", "port": 8009,
+        }])
+        base = "/api/cast/targets/shared"
+        status = await client.get(f"{base}/status", headers=user_headers)
+        command = await client.post(f"{base}/commands", headers=user_headers, json={"command": "play"})
+        assert status.status_code == command.status_code == 403
+
+    async def test_chromecast_target_rejects_unknown_commands(
+        self, client: AsyncClient, admin_headers
     ):
         await _register_targets(
             client,
@@ -325,7 +336,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/office-tv/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "brightness", "payload": {"level": 0.5}},
         )
 
@@ -380,7 +391,7 @@ class TestCastCommands:
         assert "browse" in log_entry.extra_data
 
     async def test_dlna_target_sends_renderer_command(
-        self, client: AsyncClient, db_session, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, db_session, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -403,7 +414,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/dlna-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "play", "payload": {"media_url": "https://media.test/movie.mkv"}},
         )
 
@@ -421,7 +432,7 @@ class TestCastCommands:
         assert "dlna" in log_entry.extra_data
 
     async def test_dlna_seek_command_formats_position_seconds(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -452,7 +463,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/dlna-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "seek", "payload": {"position_seconds": 3671}},
         )
 
@@ -460,7 +471,7 @@ class TestCastCommands:
         assert sent_actions == [("seek", "01:01:11")]
 
     async def test_dlna_resume_command_is_accepted(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -482,7 +493,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/dlna-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "resume", "payload": {}},
         )
 
@@ -531,7 +542,7 @@ class TestCastCommands:
         assert metadata == "<DIDL-Lite>custom</DIDL-Lite>"
 
     async def test_airplay_target_sends_receiver_command(
-        self, client: AsyncClient, db_session, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, db_session, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -553,7 +564,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/airplay-den/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "play", "payload": {"media_url": "https://media.test/movie.mkv"}},
         )
 
@@ -592,7 +603,7 @@ class TestCastCommands:
         assert payload["Artwork-URL"] == "https://media.test/poster.jpg"
 
     async def test_chromecast_target_sends_dial_command(
-        self, client: AsyncClient, db_session, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, db_session, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -614,7 +625,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/chromecast-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "launch", "payload": {"app_id": "CC1AD845"}},
         )
 
@@ -632,7 +643,7 @@ class TestCastCommands:
         assert "chromecast" in log_entry.extra_data
 
     async def test_chromecast_target_sends_media_namespace_play_command(
-        self, client: AsyncClient, db_session, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, db_session, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -654,7 +665,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/chromecast-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={
                 "command": "play",
                 "payload": {
@@ -679,7 +690,7 @@ class TestCastCommands:
         assert "chromecast" in log_entry.extra_data
 
     async def test_chromecast_target_sends_receiver_volume_command(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -701,7 +712,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/chromecast-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={"command": "volume", "payload": {"level": 50}},
         )
 
@@ -795,7 +806,7 @@ class TestCastCommands:
         assert payload["items"][1]["media"]["metadata"]["title"] == "Second"
 
     async def test_chromecast_target_sends_media_namespace_queue_command(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -817,7 +828,7 @@ class TestCastCommands:
 
         resp = await client.post(
             "/api/cast/targets/chromecast-living-room/commands",
-            headers=user_headers,
+            headers=admin_headers,
             json={
                 "command": "play_queue",
                 "payload": {
@@ -1027,7 +1038,7 @@ class TestCastCommands:
 
 class TestCastStatus:
     async def test_dlna_target_status(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -1060,7 +1071,7 @@ class TestCastStatus:
 
         resp = await client.get(
             "/api/cast/targets/dlna-living-room/status",
-            headers=user_headers,
+            headers=admin_headers,
         )
 
         assert resp.status_code == 200
@@ -1071,7 +1082,7 @@ class TestCastStatus:
         get_status.assert_awaited_once()
 
     async def test_airplay_target_status(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -1103,7 +1114,7 @@ class TestCastStatus:
 
         resp = await client.get(
             "/api/cast/targets/airplay-den/status",
-            headers=user_headers,
+            headers=admin_headers,
         )
 
         assert resp.status_code == 200
@@ -1114,7 +1125,7 @@ class TestCastStatus:
         get_status.assert_awaited_once()
 
     async def test_chromecast_target_status(
-        self, client: AsyncClient, admin_headers, user_headers, monkeypatch
+        self, client: AsyncClient, admin_headers, monkeypatch
     ):
         from streamarr.api.v1 import cast as cast_api
 
@@ -1144,7 +1155,7 @@ class TestCastStatus:
 
         resp = await client.get(
             "/api/cast/targets/chromecast-living-room/status",
-            headers=user_headers,
+            headers=admin_headers,
         )
 
         assert resp.status_code == 200
@@ -1294,7 +1305,7 @@ class TestCastStatus:
         assert status.raw["receiver.status.volume.muted"] == "True"
 
     async def test_status_rejects_discovery_only_protocol(
-        self, client: AsyncClient, admin_headers, user_headers
+        self, client: AsyncClient, admin_headers
     ):
         await _register_targets(
             client,
@@ -1311,7 +1322,7 @@ class TestCastStatus:
 
         resp = await client.get(
             "/api/cast/targets/office-tv/status",
-            headers=user_headers,
+            headers=admin_headers,
         )
 
         assert resp.status_code == 422

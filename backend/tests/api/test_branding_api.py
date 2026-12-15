@@ -12,7 +12,7 @@ class TestBrandingConfiguration:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["server_name"] == "streamarr.media"
+        assert data["server_name"] == "Streamarr"
         assert data["login_disclaimer"] == ""
         assert data["custom_css"] == ""
         assert data["logo_url"] is None

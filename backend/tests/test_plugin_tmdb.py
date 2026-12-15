@@ -377,7 +377,7 @@ class TestValidateConfig:
 
 
 # ---------------------------------------------------------------------------
-# close and async_setup
+# close
 # ---------------------------------------------------------------------------
 
 class TestCloseAndSetup:
@@ -397,17 +397,3 @@ class TestCloseAndSetup:
         mock_client.aclose = AsyncMock()
         await tmdb.close()
         mock_client.aclose.assert_not_called()
-
-    @pytest.mark.asyncio
-    async def test_async_setup_success(self):
-        from streamarr.metadata.tmdb import async_setup
-
-        result = await async_setup({"api_key": "key"})
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_async_setup_missing_key(self):
-        from streamarr.metadata.tmdb import async_setup
-
-        result = await async_setup({})
-        assert result is False
