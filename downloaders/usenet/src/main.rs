@@ -48,7 +48,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let jobs: JobStore = Arc::new(RwLock::new(HashMap::new()));
     let queue = Arc::new(PriorityQueue::new());
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.clone()));
+    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox()));
     let control = Arc::new(DownloadControl::new(config.download.speed_limit_kbps));
 
     // Webhook outbox redelivery: attempt undelivered terminal events on startup

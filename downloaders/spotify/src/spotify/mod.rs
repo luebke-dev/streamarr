@@ -417,6 +417,7 @@ impl DownloadWorker {
                     destination: destination.clone(),
                     path,
                     error,
+                    retriable: false,
                     timestamp: Utc::now(),
                     files,
                 },

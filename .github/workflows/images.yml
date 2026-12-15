@@ -180,15 +180,15 @@ jobs:
             file: lightrays/docker/Containerfile
           - image: downloaders/torrent
             name: streamarr-torrent
-            context: downloaders/torrent
+            context: downloaders
             file: downloaders/torrent/Containerfile
           - image: downloaders/usenet
             name: streamarr-usenet
-            context: downloaders/usenet
+            context: downloaders
             file: downloaders/usenet/Containerfile
           - image: downloaders/spotify
             name: streamarr-spotify
-            context: downloaders/spotify
+            context: downloaders
             file: downloaders/spotify/Containerfile
           - image: retro
             name: streamarr-retro
