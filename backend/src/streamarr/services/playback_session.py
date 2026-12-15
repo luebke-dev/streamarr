@@ -15,7 +15,8 @@ from sqlalchemy import select
 
 from streamarr.database import sessionmanager
 from streamarr.models.device import Device
-from streamarr.models.media import MediaFile, MediaType
+from streamarr.models.media import MediaFile, MediaItem, MediaType
+from streamarr.models.user import User
 from streamarr.schemas.play_token import PlayTokenCreate, PlayTokenRead
 from streamarr.services.media import MediaService
 from streamarr.services.media_access import require_media_play_access
@@ -117,9 +118,9 @@ class StreamSelection:
 
 @dataclass(frozen=True)
 class StreamSessionRequest:
-    current_user: object
+    current_user: User
     permissions: object
-    media_item: object
+    media_item: MediaItem
     media_id: UUID
     content_type: str
     file: MediaFile
@@ -256,6 +257,12 @@ def _normalize_transcode_start_position(
         return max_start
 
     return start_position
+
+
+def _require_codecs(decision: PlaybackSourceDecision) -> CodecNegotiationResult:
+    if decision.codec_result is None:
+        raise HTTPException(status_code=422, detail="No supported playback method")
+    return decision.codec_result
 
 
 def _enforce_hls_ts_compatibility(decision: PlaybackSourceDecision) -> None:
@@ -452,6 +459,8 @@ class PlaybackSessionService:
             return _play_action_payload(action)
 
         file = action.file
+        if file is None:
+            raise HTTPException(status_code=404, detail="Playback file unavailable")
         if media_item.media_type == MediaType.BOOKS:
             return await self._direct_book_response(current_user, content_type, media_id, file)
         if media_item.media_type == MediaType.SONGS:
@@ -530,7 +539,7 @@ class PlaybackSessionService:
                 file=file,
                 decision=decision,
                 video_codec=request.video_codec,
-                audio_codec=decision.effective_audio_codec,
+                audio_codec=decision.effective_audio_codec or request.audio_codec,
                 video_bitrate=context.video_bitrate,
                 audio_bitrate=decision.effective_audio_bitrate or context.audio_bitrate,
                 needs_transcode=needs_transcode,
@@ -755,8 +764,7 @@ class PlaybackSessionService:
             )
         except PlaybackDecisionError as exc:
             raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
-        if decision.codec_result is None:
-            raise HTTPException(status_code=422, detail="No supported playback method")
+        _require_codecs(decision)
         return decision
 
     async def _effective_transcode_requirement(
@@ -780,11 +788,12 @@ class PlaybackSessionService:
             context.client_context.supported_video_codecs,
             context.client_context.supported_audio_codecs,
         ):
-            decision.codec_result.video_codec = (
+            codecs = _require_codecs(decision)
+            codecs.video_codec = (
                 "copy" if decision.source_info.get("video_codec") else None
             )
-            decision.codec_result.audio_codec = "copy"
-            decision.codec_result.resolution = None
+            codecs.audio_codec = "copy"
+            codecs.resolution = None
             return False
         raise HTTPException(
             status_code=503,
@@ -879,10 +888,11 @@ class PlaybackSessionService:
                     status_code=422,
                     detail="This device does not support direct stream or transcoding.",
                 )
-            decision.codec_result.video_codec = (
+            codecs = _require_codecs(decision)
+            codecs.video_codec = (
                 request.video_codec if decision.source_info.get("video_codec") else None
             )
-            decision.codec_result.audio_codec = decision.effective_audio_codec
+            codecs.audio_codec = decision.effective_audio_codec or request.audio_codec
             needs_transcode = True
         if needs_transcode and not client_context.supports_transcoding:
             raise HTTPException(status_code=422, detail="This device does not support transcoding.")
@@ -985,7 +995,7 @@ class PlaybackSessionService:
             media_id=request.media_id,
             title=request.media_item.title,
             position=request.start_position or 0,
-            codecs=request.decision.codec_result,
+            codecs=_require_codecs(request.decision),
             video_bitrate=request.video_bitrate,
             audio_bitrate=request.audio_bitrate,
             audio_only=request.decision.audio_only,
@@ -1079,12 +1089,13 @@ class PlaybackSessionService:
 
     @staticmethod
     def _stream_info(request: StreamSessionRequest) -> dict:
+        codecs = _require_codecs(request.decision)
         return build_stream_info(
             file=request.file,
             probe_data=request.decision.probe_data,
-            effective_video_codec=request.decision.codec_result.video_codec,
-            effective_audio_codec=request.decision.codec_result.audio_codec,
-            effective_resolution=request.decision.codec_result.resolution,
+            effective_video_codec=codecs.video_codec,
+            effective_audio_codec=codecs.audio_codec,
+            effective_resolution=codecs.resolution,
             video_codec=request.video_codec,
             audio_codec=request.audio_codec,
             supported_video_codecs=request.client_context.supported_video_codecs,
@@ -1098,7 +1109,7 @@ class PlaybackSessionService:
         current_user,
         permissions,
         request: SeekMediaRequest,
-    ) -> tuple[object, MediaFile]:
+    ) -> tuple[MediaItem, MediaFile]:
         media_item = await self._load_media_item(media_id, current_user, permissions)
         file_query = select(MediaFile).where(MediaFile.media_item_guid == media_id)
         if request.media_source_id is not None:
@@ -1170,7 +1181,7 @@ class PlaybackSessionService:
         if not audio_quality_result.audio_permitted:
             raise HTTPException(status_code=403, detail=audio_quality_result.denial_reason)
         resolution = quality_result.client_max_resolution if request.resolution else None
-        return resolution, audio_quality_result.audio_codec, audio_quality_result.audio_bitrate
+        return resolution, audio_quality_result.audio_codec or request.audio_codec, audio_quality_result.audio_bitrate
 
     async def _enforce_seek_policy(
         self,

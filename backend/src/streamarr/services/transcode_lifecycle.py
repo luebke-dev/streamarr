@@ -15,6 +15,7 @@ import uuid
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.database import sessionmanager
 from streamarr.services.computing import ComputingService
 
 logger = logging.getLogger(__name__)
@@ -89,6 +90,9 @@ async def get_active_transcode_container(
     Check if there's an active FFmpeg compute task transcoding for this content.
     Returns the Docker container ID when available, otherwise the provider task ID.
     """
+    if db is None:
+        async with sessionmanager.session() as session:
+            return await get_active_transcode_container(content_id, session)
     try:
         async with ComputingService(db) as computing_service:
             tasks = await computing_service.list_tasks(
@@ -113,7 +117,7 @@ async def probe_video_metadata(file_path: str, db: AsyncSession | None = None) -
         file_path: Path to the video file to probe
         db: Optional database session. If provided, uses ComputingService.
     """
-    metadata = {
+    metadata: dict[str, int | float | str | None] = {
         "duration": None,
         "file_size": None,
         "width": None,
@@ -123,8 +127,11 @@ async def probe_video_metadata(file_path: str, db: AsyncSession | None = None) -
     }
 
     try:
-        # Use probe_video_full which uses ComputingService if db is provided
-        probe_data = await probe_video_full(file_path, db=db)
+        if db is None:
+            async with sessionmanager.session() as session:
+                probe_data = await probe_video_full(file_path, db=session)
+        else:
+            probe_data = await probe_video_full(file_path, db=db)
 
         if not probe_data:
             return metadata
@@ -204,7 +211,7 @@ async def start_transcode_container(
     video_codec: str | None = "h264",
     audio_codec: str = "aac",
     video_bitrate: str | None = None,
-    audio_bitrate: str = "128k",
+    audio_bitrate: str | None = "128k",
     start_position: float | None = None,
     resolution: str | None = None,
     # Stream selection parameters

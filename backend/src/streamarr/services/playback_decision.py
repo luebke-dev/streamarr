@@ -63,7 +63,7 @@ LOSSY_FALLBACK_CODEC = "aac"
 @dataclass
 class CodecNegotiationResult:
     """Result of codec negotiation between client capabilities and source file."""
-    video_codec: str
+    video_codec: str | None
     audio_codec: str
     resolution: str | None
     transcode_reasons: list[str] = field(default_factory=list)
@@ -308,7 +308,7 @@ def negotiate_codecs(
                 f"server. Allowed: {', '.join(allowed_a)}"
             )
 
-    effective_video_codec = requested_video_codec
+    effective_video_codec: str | None = requested_video_codec
     effective_audio_codec = requested_audio_codec
     effective_resolution = requested_resolution
 
@@ -337,7 +337,7 @@ def negotiate_codecs(
                 "aac": "aac", "mp3": "mp3", "opus": "opus", "flac": "flac",
                 "vorbis": "aac", "ogg": "aac",
             }
-            mapped_audio = audio_codec_map.get(source_audio_codec)
+            mapped_audio = audio_codec_map.get(source_audio_codec or "")
             if mapped_audio and mapped_audio in client_audio_codecs:
                 effective_audio_codec = mapped_audio
             elif "aac" in client_audio_codecs:
@@ -428,7 +428,7 @@ def negotiate_codecs(
                 "ac3": "aac", "eac3": "aac", "dts": "aac", "truehd": "aac",
             }
 
-            mapped_audio = audio_codec_map.get(source_audio_codec)
+            mapped_audio = audio_codec_map.get(source_audio_codec or "")
             if mapped_audio and mapped_audio in client_audio_codecs:
                 effective_audio_codec = mapped_audio
                 logger.info(
@@ -443,10 +443,10 @@ def negotiate_codecs(
 
     # --- Resolution limit from client capabilities ---
     if client_max_resolution and not effective_resolution and effective_video_codec != "copy":
-        resolution_map = {
+        client_limits: dict[str, str | None] = {
             "4k": None, "1080p": "1920x1080", "720p": "1280x720", "480p": "854x480",
         }
-        effective_resolution = resolution_map.get(client_max_resolution, requested_resolution)
+        effective_resolution = client_limits.get(client_max_resolution, requested_resolution)
 
     logger.info(
         "Final codec selection: video=%s, audio=%s, resolution=%s",
@@ -546,7 +546,7 @@ def extract_source_info(probe_data: dict | None, file=None) -> dict:
 def build_stream_info(
     file,
     probe_data: dict | None,
-    effective_video_codec: str,
+    effective_video_codec: str | None,
     effective_audio_codec: str,
     effective_resolution: str | None,
     video_codec: str,
@@ -831,7 +831,7 @@ def int_or_capability(
     if explicit is not None:
         return explicit
     raw = capabilities.get(key)
-    if raw in (None, ""):
+    if raw is None or raw == "":
         return None
     try:
         return int(raw)
@@ -845,7 +845,7 @@ def capability_values(raw: str | list | tuple | None) -> list[str]:
     if isinstance(raw, str):
         values = raw.split(",")
     else:
-        values = raw
+        values = list(raw)
     return [str(value).strip() for value in values if str(value).strip()]
 
 
@@ -892,7 +892,7 @@ def direct_file_play_container(media_file: MediaFile, capabilities: dict) -> boo
     return browser_direct_play_container(media_file)
 
 
-def play_url(media_id: UUID, media_source_id: UUID, **params: str) -> str:
+def play_url(media_id: UUID, media_source_id: UUID, **params: str | None) -> str:
     query_params = {
         "media_source_id": str(media_source_id),
         **{key: value for key, value in params.items() if value is not None},
@@ -981,7 +981,7 @@ class PlaybackDecisionService:
             transcoding_max_resolution=transcoding_settings.get("max_resolution"),
         )
         if not quality_result.video_permitted and source_info.get("video_codec"):
-            raise PlaybackDecisionError(403, quality_result.denial_reason)
+            raise PlaybackDecisionError(403, quality_result.denial_reason or "Video playback restricted")
 
         audio_quality_result = apply_audio_quality_restrictions(
             max_audio_quality=permissions.max_audio_quality,
@@ -990,9 +990,9 @@ class PlaybackDecisionService:
             requested_audio_bitrate=requested_audio_bitrate,
         )
         if not audio_quality_result.audio_permitted:
-            raise PlaybackDecisionError(403, audio_quality_result.denial_reason)
+            raise PlaybackDecisionError(403, audio_quality_result.denial_reason or "Audio playback restricted")
 
-        effective_audio_codec = audio_quality_result.audio_codec
+        effective_audio_codec = audio_quality_result.audio_codec or requested_audio_codec
         effective_audio_bitrate = audio_quality_result.audio_bitrate
         effective_client_max_resolution = quality_result.client_max_resolution
 
@@ -1119,6 +1119,7 @@ class PlaybackDecisionService:
         if (
             raise_on_transcoding_disallowed
             and should_transcode
+            and codec_result is not None
             and not transcoding_settings.get("enabled", False)
         ):
             if is_direct_playable(

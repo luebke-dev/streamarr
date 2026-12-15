@@ -3,6 +3,7 @@
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -59,6 +60,13 @@ def test_qsv_subtitles_before_upload():
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="needs FFmpeg"
 )
 def test_local_hls_round_trip(tmp_path):
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(_round_trip, [tmp_path / str(i) for i in range(4)]))
+
+
+def _round_trip(tmp_path):
+    tmp_path.mkdir()
+
     def run(*args):
         return subprocess.check_output(args, cwd=tmp_path, timeout=30)
 
