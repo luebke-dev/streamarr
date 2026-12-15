@@ -117,7 +117,7 @@ class TestArtworkProxyRateLimit:
         async def _fake_fetch(_url: str):
             return b"fetched-bytes", "image/jpeg"
 
-        monkeypatch.setattr("streamarr.api.v1.media._fetch_remote_image", _fake_fetch)
+        monkeypatch.setattr("streamarr.services.image_cache.fetch_remote_image", _fake_fetch)
 
         resp = await client.get(
             "/api/media/images/proxy",
@@ -272,8 +272,8 @@ async def test_warmup_and_image_requests_share_one_download(
         await release.wait()
         return b"complete", "image/jpeg"
 
-    monkeypatch.setattr(media, "_fetch_remote_image", fetch)
-    warming = asyncio.create_task(media.warm_artwork_cache_urls([_TMDB_URL]))
+    monkeypatch.setattr(media.image_cache, "fetch_remote_image", fetch)
+    warming = asyncio.create_task(media.image_cache.warm_artwork_cache_urls([_TMDB_URL]))
     await asyncio.wait_for(started.wait(), 3)
     path = "/api/media/images/proxy"
     request = asyncio.create_task(client.get(path, params={"url": _TMDB_URL}))

@@ -78,6 +78,7 @@ from streamarr.schemas.media import (
     ShowWithHierarchy,
 )
 from streamarr.services import availability as availability_service
+from streamarr.services import image_cache
 from streamarr.services.activity_log import ActivityLogService
 from streamarr.services.artwork import (
     apply_image_transform as _apply_image_transform,
@@ -141,8 +142,6 @@ from streamarr.services.rate_limiter import check_and_record
 from streamarr.services.recommendation import RecommendationService
 from streamarr.services.show_resume import ShowResumeError, ShowResumeService
 from streamarr.services.translation import TranslationService
-from streamarr.utils.http import get_pinned_async_client
-from streamarr.utils.net import UnsafeUrlError, safe_get
 
 add_download = worker_tasks.add_download
 add_music_download = worker_tasks.add_music_download
@@ -343,7 +342,6 @@ _IMAGE_UPLOAD_TYPES = {
     "image/avif": ("avif", lambda data: data[4:8] == b"ftyp" and b"avif" in data[8:32]),
 }
 _MAX_UPLOADED_IMAGE_BYTES = 10 * 1024 * 1024
-_MAX_REMOTE_IMAGE_BYTES = 15 * 1024 * 1024
 # The artwork proxy stays public because browsers load it via <img> tags that
 # cannot send the bearer token. Guard it instead with a per-client request rate
 # limit and an output-resolution cap so anonymous callers cannot use it for
@@ -392,31 +390,6 @@ def _stored_image_media_type(storage_path: Path) -> str:
         "avif": "image/avif",
         "gif": "image/gif",
     }.get(extension, "application/octet-stream")
-
-
-async def _fetch_remote_image(source_url: str) -> tuple[bytes, str]:
-    # One pooled client per remote host: a page of 60 posters otherwise pays a
-    # fresh TCP+TLS handshake for every single image.
-    host = urlsplit(source_url).hostname
-    client = await get_pinned_async_client(host) if host else None
-    try:
-        response = await safe_get(
-            source_url, client=client, timeout=10.0, block_private=True
-        )
-    except UnsafeUrlError:
-        raise HTTPException(status_code=422, detail="Only HTTP(S) images can be proxied")
-    if response.status_code >= 400:
-        raise HTTPException(
-            status_code=502,
-            detail=f"Remote image returned status {response.status_code}",
-        )
-
-    content_type = response.headers.get("content-type", "").split(";", 1)[0].lower()
-    if not content_type.startswith("image/"):
-        raise HTTPException(status_code=415, detail="Remote URL did not return an image")
-    if len(response.content) > _MAX_REMOTE_IMAGE_BYTES:
-        raise HTTPException(status_code=413, detail="Remote image is too large")
-    return response.content, content_type
 
 
 def _transformed_image_bytes_response(
@@ -597,7 +570,7 @@ async def proxy_artwork_image(
                 detail="Artwork proxy rate limit reached. Please wait.",
             )
 
-        content, media_type = await _fetch_remote_image(url)
+        content, media_type = await image_cache.fetch_remote_image(url)
         if transform_params:
             content, media_type = await asyncio.to_thread(
                 _transform_image_bytes,
@@ -624,42 +597,6 @@ async def proxy_artwork_image(
         if if_none_match == headers["ETag"] and cache_enabled:
             return Response(status_code=304, headers=headers)
         return Response(content=content, media_type=media_type, headers=headers)
-
-
-async def warm_artwork_cache_urls(urls: list[str], limit: int = 40) -> int:
-    """Best-effort background warmup for exact remote artwork variants.
-
-    Returns how many variants were actually fetched (already-cached URLs and
-    failures are skipped), so callers can log a useful number.
-    """
-    if not _artwork_cache_enabled():
-        return 0
-
-    warmed = 0
-    seen: set[str] = set()
-    for url in urls:
-        if warmed >= limit:
-            return warmed
-        if not url or url in seen:
-            continue
-        seen.add(url)
-
-        try:
-            _validate_artwork_proxy_url(url)
-            cache_key = _artwork_cache_key(url, {})
-            async with _artwork_lock(cache_key):
-                if _cached_artwork(cache_key) is not None:
-                    continue
-
-                content, media_type = await _fetch_remote_image(url)
-                cache_path = _artwork_cache_path(cache_key, media_type)
-                await asyncio.to_thread(_write_artwork_cache_file, cache_path, content)
-                record_artwork_cache_event("warmup", urlsplit(url).hostname)
-                warmed += 1
-        except Exception as exc:
-            record_artwork_cache_event("warmup_failed", urlsplit(url).hostname)
-            logger.debug("Failed to warm artwork cache for %s: %s", url, exc)
-    return warmed
 
 
 def _normalize_identify_result(raw: dict) -> dict | None:
@@ -2405,7 +2342,7 @@ async def proxy_media_image(
         response.headers["Vary"] = "Authorization"
         return response
 
-    content, media_type = await _fetch_remote_image(source_url)
+    content, media_type = await image_cache.fetch_remote_image(source_url)
     should_transform = any(
         value is not None
         for value in (

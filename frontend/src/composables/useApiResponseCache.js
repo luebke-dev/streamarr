@@ -97,12 +97,13 @@ async function cachedApiRequest(
     if (!current()) throw new Error('API cache scope changed')
     if (generation === invalidation && item) options.onPreview(options.preview(item))
   }
-  let request = pendingRequests.get(key)
-  if (!request) {
-    request = send()
+  let pending = pendingRequests.get(key)
+  if (!pending) {
+    pending = { invalidated: false }
+    pending.request = send()
       .then((response) => {
         // A late response after logout or a metadata edit must not recreate the old record.
-        if (pendingRequests.get(key) === request && current()) {
+        if (pendingRequests.get(key) === pending && current()) {
           const time = Date.now()
           const data = options.preview ? options.preview(response.data) : response.data
           const entry = { data, expiresAt: time + ttlMs, staleAt: time + staleTtlMs }
@@ -112,22 +113,22 @@ async function cachedApiRequest(
         return response
       })
       .finally(() => {
-        if (pendingRequests.get(key) === request) pendingRequests.delete(key)
+        if (pendingRequests.get(key) === pending) pendingRequests.delete(key)
       })
-    pendingRequests.set(key, request)
+    pendingRequests.set(key, pending)
+  }
+  const { request } = pending
+  const refresh = (response) => {
+    if (!pending.invalidated && current()) options.onRefresh?.(response.data)
   }
   // For detailed playback requests only a safe display preview is stored.
   // Never use it to answer file, release or availability queries.
   if (stale && !options.preview) {
-    request
-      .then((response) => {
-        if (current()) options.onRefresh?.(response.data)
-      })
-      .catch((error) => logger.debug('API cache background refresh failed', error))
+    request.then(refresh).catch((error) => logger.debug('API cache background refresh failed', error))
     return { data: cached.data, cached: true, stale: true }
   }
   const response = await request
-  if (current()) options.onRefresh?.(response.data)
+  refresh(response)
   return response
 }
 
@@ -149,13 +150,15 @@ let invalidation = 0
 
 export function invalidateApiCache(match) {
   invalidation++
-  const predicate = !match
-    ? () => true
-    : typeof match === 'function'
-      ? match
-      : (key) => keyMatchesResource(key, match)
-  for (const map of [memoryCache, pendingRequests]) {
-    for (const key of map.keys()) if (predicate(key)) map.delete(key)
+  const matches = Array.isArray(match) ? match : [match]
+  const predicate = (key) =>
+    !match ||
+    matches.some((rule) => (typeof rule === 'function' ? rule(key) : keyMatchesResource(key, rule)))
+  for (const key of memoryCache.keys()) if (predicate(key)) memoryCache.delete(key)
+  for (const [key, pending] of pendingRequests) {
+    if (!predicate(key)) continue
+    pending.invalidated = true
+    pendingRequests.delete(key)
   }
   return invalidatePersistentEntries(match ? predicate : null)
 }

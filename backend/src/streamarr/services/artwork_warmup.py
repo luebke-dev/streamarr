@@ -90,8 +90,7 @@ def artwork_urls_for_item(item: MediaItem) -> list[str]:
             urls.extend(_provider_urls(poster, size))
     urls.extend(_provider_urls(item.backdrop_path, _BACKDROP_SIZE))
 
-    seen: set[str] = set()
-    return [url for url in urls if not (url in seen or seen.add(url))]
+    return list(dict.fromkeys(urls))
 
 
 def artwork_urls_for_items(items: Iterable[MediaItem]) -> list[str]:
@@ -106,10 +105,7 @@ def artwork_urls_for_items(items: Iterable[MediaItem]) -> list[str]:
 
 
 async def _warm(urls: Sequence[str], *, item_count: int) -> dict[str, int]:
-    # Imported lazily: the fetch/cache primitive lives next to the proxy
-    # endpoint, and this service is also called from worker tasks (the same
-    # worker -> api.v1.media edge page_layouts already uses).
-    from streamarr.api.v1.media import warm_artwork_cache_urls
+    from streamarr.services.image_cache import warm_artwork_cache_urls
 
     warmed = await warm_artwork_cache_urls(urls, limit=item_count * _URLS_PER_ITEM)
     return {"items": item_count, "urls": len(urls), "warmed": warmed}

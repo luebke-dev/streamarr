@@ -32,9 +32,11 @@ function mediaPreview(item) {
 }
 
 export function invalidateMediaCache(guid) {
-  invalidateApiCache(`/api/media/${guid}`)
-  invalidateApiCache((key) => /\/(children|hierarchy|tracks|similar)$/.test(key.split('|')[3]))
-  invalidateApiCache('/api/page-layouts/')
+  return invalidateApiCache([
+    `/api/media/${guid}`,
+    (key) => /\/(children|hierarchy|tracks|similar)$/.test(key.split('|')[3]),
+    '/api/page-layouts/',
+  ])
 }
 
 /**
