@@ -463,3 +463,18 @@ class TestDeviceStatusHandling:
             assert error_found
 
             await mgr.disconnect(conn)
+
+
+def test_remote_command_options_are_scoped_to_playlist():
+    from streamarr.services.websocket import RemoteControlError
+
+    manager = WebSocketManager()
+    data = {"item_ids": ["one"], "start_position_seconds": -1, "audio_stream_index": 2,
+            "subtitle_stream_index": -1, "title": "not a playlist option"}
+    assert manager._sanitize_remote_control_payload("play_command", data) == {
+        "item_ids": ["one"], "play_command": "play_now", "start_position_seconds": 0,
+        "audio_stream_index": 2,
+    }
+    assert manager._sanitize_remote_control_payload("pause", data) == {}
+    with pytest.raises(RemoteControlError):
+        manager._sanitize_remote_control_payload("play_command", {**data, "start_index": 1})

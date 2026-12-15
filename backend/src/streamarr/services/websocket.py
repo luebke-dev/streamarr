@@ -813,110 +813,122 @@ class WebSocketManager:
     ) -> dict[str, Any]:
         """Validate and normalize a remote-control command payload."""
         payload = payload or {}
-        sanitized_payload: dict[str, Any] = {}
 
         if command in {"play", "play_media"}:
-            media_type = payload.get("media_type")
-            if media_type and media_type not in self._VALID_MEDIA_TYPES:
-                raise RemoteControlError(f"Invalid media_type: {media_type}")
-            sanitized_payload["media_type"] = media_type
-            sanitized_payload["media_guid"] = payload.get("media_guid")
-            sanitized_payload["media_title"] = str(payload.get("media_title", ""))[:200]
-            if payload.get("file_guid"):
-                sanitized_payload["file_guid"] = payload["file_guid"]
-
-            if command == "play_media" and not sanitized_payload["media_guid"]:
-                raise RemoteControlError(
-                    "play_media command requires 'media_guid' in payload"
-                )
-        elif command == "play_command":
-            item_ids = payload.get("item_ids")
-            if not isinstance(item_ids, list) or not item_ids:
-                raise RemoteControlError(
-                    "play_command requires non-empty 'item_ids' in payload"
-                )
-            sanitized_payload["item_ids"] = [
-                str(item_id) for item_id in item_ids[:500] if item_id
-            ]
-            if not sanitized_payload["item_ids"]:
-                raise RemoteControlError(
-                    "play_command requires non-empty 'item_ids' in payload"
-                )
-            play_command = payload.get("play_command") or "play_now"
-            if play_command not in self._VALID_PLAY_COMMANDS:
-                raise RemoteControlError(f"Invalid play_command: {play_command}")
-            sanitized_payload["play_command"] = play_command
-            start_index = payload.get("start_index")
-            if isinstance(start_index, int):
-                if start_index < 0 or start_index >= len(sanitized_payload["item_ids"]):
-                    raise RemoteControlError("start_index is outside the item list")
-                sanitized_payload["start_index"] = start_index
-            start_position_seconds = payload.get("start_position_seconds")
-            if isinstance(start_position_seconds, (int, float)):
-                sanitized_payload["start_position_seconds"] = max(
-                    0, int(start_position_seconds)
-                )
-            start_position_ticks = payload.get("start_position_ticks")
-            if isinstance(start_position_ticks, int) and start_position_ticks >= 0:
-                sanitized_payload["start_position_ticks"] = start_position_ticks
-            media_source_id = payload.get("media_source_id")
-            if media_source_id:
-                sanitized_payload["media_source_id"] = str(media_source_id)[:255]
-            for key in ("audio_stream_index", "subtitle_stream_index"):
-                value = payload.get(key)
-                if isinstance(value, int) and value >= 0:
-                    sanitized_payload[key] = value
-        elif command == "seek":
-            position = payload.get("position")
-            if position is None or not isinstance(position, (int, float)):
-                raise RemoteControlError(
-                    "Seek command requires numeric 'position' in payload"
-                )
-            sanitized_payload["position"] = max(position, 0)
-        elif command == "volume":
-            level = payload.get("level")
-            if level is None or not isinstance(level, (int, float)):
-                raise RemoteControlError(
-                    "Volume command requires numeric 'level' in payload"
-                )
-            sanitized_payload["level"] = max(0.0, min(float(level), 1.0))
-        elif command in {"skip_forward", "skip_backward"}:
+            return self._play_payload(command, payload)
+        if command == "play_command":
+            return self._playlist_payload(payload)
+        if command == "message":
+            return self._message_payload(payload)
+        if command == "browse":
+            return self._browse_payload(payload)
+        if command in {"seek", "volume"}:
+            key = "position" if command == "seek" else "level"
+            value = payload.get(key)
+            if not isinstance(value, (int, float)):
+                raise RemoteControlError(f"{command.capitalize()} command requires numeric '{key}' in payload")
+            return {key: max(value, 0) if command == "seek" else max(0.0, min(float(value), 1.0))}
+        if command in {"skip_forward", "skip_backward"}:
             seconds = payload.get("seconds", 10)
-            if not isinstance(seconds, (int, float)) or seconds <= 0:
-                seconds = 10
-            sanitized_payload["seconds"] = seconds
-        elif command == "message":
-            text = payload.get("text") or payload.get("message")
-            if not isinstance(text, str) or not text.strip():
-                raise RemoteControlError(
-                    "Message command requires non-empty 'text' in payload"
-                )
-            sanitized_payload["text"] = text.strip()[:500]
-            title = payload.get("title")
-            if isinstance(title, str) and title.strip():
-                sanitized_payload["title"] = title.strip()[:100]
-            timeout_seconds = payload.get("timeout_seconds")
-            if isinstance(timeout_seconds, (int, float)) and timeout_seconds > 0:
-                sanitized_payload["timeout_seconds"] = min(float(timeout_seconds), 300.0)
-        elif command == "browse":
-            route = payload.get("route") or payload.get("target")
-            if route not in self._VALID_BROWSE_ROUTES:
-                raise RemoteControlError(
-                    "Browse command requires valid 'route' in payload"
-                )
-            sanitized_payload["route"] = route
-            media_type = payload.get("media_type")
-            if media_type:
-                sanitized_payload["media_type"] = str(media_type)[:50]
-            for key in ("item_guid", "view_guid"):
-                value = payload.get(key)
-                if value:
-                    sanitized_payload[key] = str(value)
-            query = payload.get("query")
-            if isinstance(query, str) and query.strip():
-                sanitized_payload["query"] = query.strip()[:200]
+            return {"seconds": seconds if isinstance(seconds, (int, float)) and seconds > 0 else 10}
+        return {}
 
+    def _play_payload(self, command: str, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized_payload: dict[str, Any] = {}
+        media_type = payload.get("media_type")
+        if media_type and media_type not in self._VALID_MEDIA_TYPES:
+            raise RemoteControlError(f"Invalid media_type: {media_type}")
+        sanitized_payload["media_type"] = media_type
+        sanitized_payload["media_guid"] = payload.get("media_guid")
+        sanitized_payload["media_title"] = str(payload.get("media_title", ""))[:200]
+        if payload.get("file_guid"):
+            sanitized_payload["file_guid"] = payload["file_guid"]
+
+        if command == "play_media" and not sanitized_payload["media_guid"]:
+            raise RemoteControlError(
+                "play_media command requires 'media_guid' in payload"
+            )
         return sanitized_payload
+
+    def _playlist_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized_payload: dict[str, Any] = {}
+        item_ids = payload.get("item_ids")
+        if not isinstance(item_ids, list) or not item_ids:
+            raise RemoteControlError(
+                "play_command requires non-empty 'item_ids' in payload"
+            )
+        sanitized_payload["item_ids"] = [
+            str(item_id) for item_id in item_ids[:500] if item_id
+        ]
+        if not sanitized_payload["item_ids"]:
+            raise RemoteControlError(
+                "play_command requires non-empty 'item_ids' in payload"
+            )
+        play_command = payload.get("play_command") or "play_now"
+        if play_command not in self._VALID_PLAY_COMMANDS:
+            raise RemoteControlError(f"Invalid play_command: {play_command}")
+        sanitized_payload["play_command"] = play_command
+        start_index = payload.get("start_index")
+        if isinstance(start_index, int):
+            if start_index < 0 or start_index >= len(sanitized_payload["item_ids"]):
+                raise RemoteControlError("start_index is outside the item list")
+            sanitized_payload["start_index"] = start_index
+        self._add_playback_options(payload, sanitized_payload)
+        return sanitized_payload
+
+    def _message_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized_payload: dict[str, Any] = {}
+        text = payload.get("text") or payload.get("message")
+        if not isinstance(text, str) or not text.strip():
+            raise RemoteControlError(
+                "Message command requires non-empty 'text' in payload"
+            )
+        sanitized_payload["text"] = text.strip()[:500]
+        title = payload.get("title")
+        if isinstance(title, str) and title.strip():
+            sanitized_payload["title"] = title.strip()[:100]
+        timeout_seconds = payload.get("timeout_seconds")
+        if isinstance(timeout_seconds, (int, float)) and timeout_seconds > 0:
+            sanitized_payload["timeout_seconds"] = min(float(timeout_seconds), 300.0)
+        return sanitized_payload
+
+    def _browse_payload(self, payload: dict[str, Any]) -> dict[str, Any]:
+        sanitized_payload: dict[str, Any] = {}
+        route = payload.get("route") or payload.get("target")
+        if route not in self._VALID_BROWSE_ROUTES:
+            raise RemoteControlError(
+                "Browse command requires valid 'route' in payload"
+            )
+        sanitized_payload["route"] = route
+        media_type = payload.get("media_type")
+        if media_type:
+            sanitized_payload["media_type"] = str(media_type)[:50]
+        for key in ("item_guid", "view_guid"):
+            value = payload.get(key)
+            if value:
+                sanitized_payload[key] = str(value)
+        query = payload.get("query")
+        if isinstance(query, str) and query.strip():
+            sanitized_payload["query"] = query.strip()[:200]
+        return sanitized_payload
+
+    @staticmethod
+    def _add_playback_options(payload: dict[str, Any], sanitized_payload: dict[str, Any]) -> None:
+        start_position_seconds = payload.get("start_position_seconds")
+        if isinstance(start_position_seconds, (int, float)):
+            sanitized_payload["start_position_seconds"] = max(
+                0, int(start_position_seconds)
+            )
+        start_position_ticks = payload.get("start_position_ticks")
+        if isinstance(start_position_ticks, int) and start_position_ticks >= 0:
+            sanitized_payload["start_position_ticks"] = start_position_ticks
+        media_source_id = payload.get("media_source_id")
+        if media_source_id:
+            sanitized_payload["media_source_id"] = str(media_source_id)[:255]
+        for key in ("audio_stream_index", "subtitle_stream_index"):
+            value = payload.get(key)
+            if isinstance(value, int) and value >= 0:
+                sanitized_payload[key] = value
 
     async def send_remote_control_command(
         self,
