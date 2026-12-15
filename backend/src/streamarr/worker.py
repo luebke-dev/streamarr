@@ -959,26 +959,26 @@ async def download_missing_subtitles(
 
 @broker.task(retry_on_error=True, delay=30)
 async def reindex_all() -> dict:
-    from streamarr.api.v1.reindex import reindex_all_task
+    from streamarr.services.reindex import reindex_all_task
 
     async with sessionmanager.session() as db:
-        return await reindex_all_task(db)
+        return (await reindex_all_task(db)).model_dump()
 
 
 @broker.task(retry_on_error=True, delay=30)
 async def reindex_movies() -> dict:
-    from streamarr.api.v1.reindex import reindex_movies_task
+    from streamarr.services.reindex import reindex_movies_task
 
     async with sessionmanager.session() as db:
-        return await reindex_movies_task(db)
+        return (await reindex_movies_task(db)).model_dump()
 
 
 @broker.task(retry_on_error=True, delay=30)
 async def reindex_shows() -> dict:
-    from streamarr.api.v1.reindex import reindex_shows_task
+    from streamarr.services.reindex import reindex_shows_task
 
     async with sessionmanager.session() as db:
-        return await reindex_shows_task(db)
+        return (await reindex_shows_task(db)).model_dump()
 
 
 @broker.task()
@@ -1213,6 +1213,7 @@ async def retry_stuck_downloads() -> dict:
     from sqlalchemy import select
 
     from streamarr.models.downloads import DownloadStatus
+    from streamarr.services.auto_download import dispatch_download
 
     now = datetime.now(UTC)
     result = {"stuck": 0, "retried": 0, "failed": 0}
@@ -1232,6 +1233,8 @@ async def retry_stuck_downloads() -> dict:
 
         for download in stuck:
             created = download.created_at
+            if created is None:  # excluded by the age predicate
+                continue
             # SQLite drops offsets when loading timestamps. Stored values are UTC.
             age = now - (created if created.tzinfo else created.replace(tzinfo=UTC))
             link_guid = download.media_release_link_guid
@@ -1248,18 +1251,16 @@ async def retry_stuck_downloads() -> dict:
                 )
                 continue
 
-            media_type = str(download.type or "").upper()
-            if media_type in ("SONGS", "ALBUMS", "MUSIC"):
-                task = add_music_download
-            elif media_type == "SHOWS":
-                task = add_show_download
-            else:
-                task = add_download
-
-            await task.kiq(
-                str(link_guid),
-                str(download.user_guid) if download.user_guid else None,
-            )
+            try:
+                await dispatch_download(
+                    download.type or "", link_guid,
+                    str(download.user_guid) if download.user_guid else None,
+                )
+            except Exception:
+                # The row remains pending for the next sweep. Do not lose other retries.
+                logger.exception("Could not enqueue pending download %s", download.guid)
+                result["enqueue_errors"] = result.get("enqueue_errors", 0) + 1
+                continue
             result["retried"] += 1
             logger.info(
                 "Retrying stuck download %s (%s)", download.guid, download.title
@@ -1901,6 +1902,11 @@ async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
             case.dispatch_id = None
             await db.flush()
         item = await db.get(MediaItem, case.media_item_guid)
+        if item is None:
+            case.status = "cancelled"
+            note(case, None, "Media item no longer exists")
+            await db.commit()
+            return
         try:
             result = await AutoDownloadService(db).auto_download(
                 str(item.guid),

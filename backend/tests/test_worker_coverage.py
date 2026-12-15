@@ -1,30 +1,14 @@
-"""
-Tests for streamarr/worker.py to increase coverage.
+"""Worker integration tests with isolated provider and queue boundaries."""
 
-Covers the main worker task functions by mocking external services
-and database sessions. Each test targets the happy path to maximize
-line coverage.
-"""
-
-import asyncio
-import json
 import uuid
 from contextlib import asynccontextmanager
-from datetime import UTC, datetime, date
+from datetime import date
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-pytestmark = pytest.mark.skip(
-    reason=(
-        "legacy worker.py coverage targets pre-MetadataRefreshService internals; "
-        "current worker behavior is covered by focused service/task tests"
-    )
-)
-
 from streamarr.models.media import (
-    AvailabilityStatus,
     MediaExternalId,
     MediaFile,
     MediaItem,
@@ -32,7 +16,6 @@ from streamarr.models.media import (
     MediaReleaseLink,
     MediaType,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -118,23 +101,23 @@ async def _fake_session_ctx(session):
 
 class TestParseSpotifyDate:
     def test_yyyy(self):
-        from streamarr.worker import _parse_spotify_date
+        from streamarr.utils.dates import parse_spotify_date as _parse_spotify_date
         assert _parse_spotify_date("2024") == date(2024, 1, 1)
 
     def test_yyyy_mm(self):
-        from streamarr.worker import _parse_spotify_date
+        from streamarr.utils.dates import parse_spotify_date as _parse_spotify_date
         assert _parse_spotify_date("2024-06") == date(2024, 6, 1)
 
     def test_yyyy_mm_dd(self):
-        from streamarr.worker import _parse_spotify_date
+        from streamarr.utils.dates import parse_spotify_date as _parse_spotify_date
         assert _parse_spotify_date("2024-06-15") == date(2024, 6, 15)
 
     def test_none(self):
-        from streamarr.worker import _parse_spotify_date
+        from streamarr.utils.dates import parse_spotify_date as _parse_spotify_date
         assert _parse_spotify_date(None) is None
 
     def test_invalid(self):
-        from streamarr.worker import _parse_spotify_date
+        from streamarr.utils.dates import parse_spotify_date as _parse_spotify_date
         assert _parse_spotify_date("not-a-date") is None
 
 
@@ -193,951 +176,111 @@ class TestRefreshDownloads:
 # ---------------------------------------------------------------------------
 
 
-class TestImportMovie:
-    @pytest.mark.asyncio
-    async def test_happy_path(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        # First execute: check existing - return None
-        # Subsequent executes don't matter for the happy path
-        result_no_existing = MagicMock()
-        result_no_existing.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_no_existing)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        mock_media_item = _make_media_item(title="Test Movie")
-        mock_media_service.create_media_item = AsyncMock(return_value=mock_media_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_person_service = AsyncMock()
-        mock_person_service.import_cast_from_tmdb = AsyncMock(return_value=["cast1", "cast2"])
-
-        movie_details = {
-            "title": "Test Movie",
-            "original_title": "Test Movie Original",
-            "overview": "A test movie",
-            "release_date": "2024-06-15",
-            "poster_path": "/poster.jpg",
-            "backdrop_path": "/backdrop.jpg",
-            "original_language": "en",
-            "external_ids": {"imdb_id": "tt1234567"},
-            "genres": [{"name": "Action"}, {"name": "Comedy"}],
-            "credits": {"cast": [], "crew": []},
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_movie_details = AsyncMock(return_value=movie_details)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_svc_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.services.person.PersonService", new=lambda db: mock_person_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_svc_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-
-            await import_movie(12345)
-
-            mock_tmdb.get_movie_details.assert_awaited_once_with("12345")
-            mock_media_service.create_media_item.assert_awaited_once()
-            # TMDB + IMDB external IDs
-            assert mock_media_service.add_external_id.await_count == 2
-            mock_media_service.set_genres.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_already_exists(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        existing_item = _make_media_item(title="Existing Movie")
-        result_existing = MagicMock()
-        result_existing.scalar_one_or_none.return_value = existing_item
-        session.execute = AsyncMock(return_value=result_existing)
-
-        with patch("streamarr.worker.sessionmanager") as sm:
-            sm.session.return_value = _fake_session_ctx(session)
-            await import_movie(12345)  # Should return early
-
-    @pytest.mark.asyncio
-    async def test_no_library(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=None)
-            await import_movie(12345)  # Should return early
-
-    @pytest.mark.asyncio
-    async def test_no_api_key(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value=None),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_movie(12345)
-
-    @pytest.mark.asyncio
-    async def test_no_movie_details(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_movie_details = AsyncMock(return_value=None)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_movie(12345)
-
-    @pytest.mark.asyncio
-    async def test_bad_release_date(self):
-        """Test import_movie with invalid release_date string."""
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        mock_media_item = _make_media_item(title="Bad Date Movie")
-        mock_media_service.create_media_item = AsyncMock(return_value=mock_media_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        movie_details = {
-            "title": "Bad Date Movie",
-            "release_date": "not-a-date",
-            "poster_path": None,
-            "backdrop_path": None,
-            "original_language": "en",
-            "external_ids": {},
-            "genres": [],
-            "credits": {},
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_movie_details = AsyncMock(return_value=movie_details)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_movie(99999)
-
-
-# ---------------------------------------------------------------------------
-# import_show
-# ---------------------------------------------------------------------------
-
-
-class TestImportShow:
-    @pytest.mark.asyncio
-    async def test_happy_path_with_seasons_and_episodes(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        # All db.execute calls return nothing existing
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        show_item = _make_media_item(title="Test Show", media_type=MediaType.SHOWS)
-        season_item = _make_media_item(title="Season 1", media_type=MediaType.SHOWS)
-        episode_item = _make_media_item(title="Episode 1", media_type=MediaType.SHOWS)
-
-        mock_media_service.create_media_item = AsyncMock(
-            side_effect=[show_item, season_item, episode_item]
-        )
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-        mock_media_service.get_child_by_sequence = AsyncMock(return_value=None)
-
-        mock_person_service = AsyncMock()
-        mock_person_service.import_cast_from_tmdb = AsyncMock(return_value=["cast1"])
-
-        show_details = {
-            "name": "Test Show",
-            "original_name": "Test Show Original",
-            "overview": "A test show",
-            "first_air_date": "2024-01-01",
-            "poster_path": "/poster.jpg",
-            "backdrop_path": "/backdrop.jpg",
-            "original_language": "en",
-            "external_ids": {"tvdb_id": 12345, "imdb_id": "tt9999999"},
-            "genres": [{"name": "Drama"}],
-            "aggregate_credits": {"cast": [], "crew": []},
-            "seasons": [
-                {"season_number": 0, "name": "Specials"},  # skipped
-                {"season_number": 1, "name": "Season 1"},
-            ],
-        }
-
-        season_details = {
-            "id": 5001,
-            "name": "Season 1",
-            "overview": "First season",
-            "air_date": "2024-01-15",
-            "poster_path": "/season1.jpg",
-            "episodes": [
-                {
-                    "episode_number": 1,
-                    "name": "Pilot",
-                    "overview": "First episode",
-                    "air_date": "2024-01-15",
-                    "still_path": "/ep1.jpg",
-                    "id": 6001,
-                },
-            ],
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(return_value=show_details)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.services.person.PersonService", new=lambda db: mock_person_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-
-            await import_show(67890)
-
-            mock_tmdb.get_show_details.assert_awaited_once()
-            # show + season + episode = 3 create calls
-            assert mock_media_service.create_media_item.await_count == 3
-            # TMDB show + TVDB + IMDB + TMDB season + TMDB episode = 5
-            assert mock_media_service.add_external_id.await_count == 5
-
-    @pytest.mark.asyncio
-    async def test_already_exists(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        existing_show = _make_media_item(title="Existing Show")
-        result_existing = MagicMock()
-        result_existing.scalar_one_or_none.return_value = existing_show
-        session.execute = AsyncMock(return_value=result_existing)
-
-        with patch("streamarr.worker.sessionmanager") as sm:
-            sm.session.return_value = _fake_session_ctx(session)
-            await import_show(67890)
-
-    @pytest.mark.asyncio
-    async def test_no_library(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=None)
-            await import_show(67890)
-
-    @pytest.mark.asyncio
-    async def test_no_tmdb_key(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value=None),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_show(67890)
-
-    @pytest.mark.asyncio
-    async def test_season_details_none(self):
-        """Season details fetching returns None."""
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        show_item = _make_media_item(title="Show No Season", media_type=MediaType.SHOWS)
-        mock_media_service.create_media_item = AsyncMock(return_value=show_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-        mock_media_service.get_child_by_sequence = AsyncMock(return_value=None)
-
-        show_details = {
-            "name": "Show No Season",
-            "first_air_date": "2024-01-01",
-            "poster_path": None,
-            "backdrop_path": None,
-            "original_language": "en",
-            "external_ids": {},
-            "genres": [],
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(return_value=show_details)
-        mock_tmdb.get_show_season = AsyncMock(return_value=None)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_show(67890)
-
-    @pytest.mark.asyncio
-    async def test_existing_season_and_episode(self):
-        """Test code path where season and episode already exist."""
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        existing_season = _make_media_item(title="Season 1", media_type=MediaType.SHOWS)
-        existing_episode = _make_media_item(title="Episode 1", media_type=MediaType.SHOWS)
-
-        mock_media_service = AsyncMock()
-        show_item = _make_media_item(title="Test Show", media_type=MediaType.SHOWS)
-        mock_media_service.create_media_item = AsyncMock(return_value=show_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-        # Return existing items when checking for children
-        mock_media_service.get_child_by_sequence = AsyncMock(
-            side_effect=[existing_season, existing_episode]
-        )
-
-        show_details = {
-            "name": "Test Show",
-            "first_air_date": "2024-01-01",
-            "poster_path": None,
-            "backdrop_path": None,
-            "original_language": "en",
-            "external_ids": {},
-            "genres": [],
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-
-        season_details = {
-            "id": 5001,
-            "name": "Season 1",
-            "air_date": "2024-01-15",
-            "poster_path": None,
-            "episodes": [
-                {"episode_number": 1, "name": "Pilot", "air_date": "2024-01-15", "id": 6001},
-            ],
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(return_value=show_details)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_show(67890)
-
-
-# ---------------------------------------------------------------------------
-# import_game
-# ---------------------------------------------------------------------------
-
-
-class TestImportGame:
-    @pytest.mark.asyncio
-    async def test_happy_path(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        game_item = _make_media_item(title="Test Game", media_type=MediaType.GAMES)
-        mock_media_service.create_media_item = AsyncMock(return_value=game_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_igdb_credentials = AsyncMock(return_value=("client_id", "client_secret"))
-
-        game_details = {
-            "name": "Test Game",
-            "summary": "A great game",
-            "first_release_date": 1704067200,  # 2024-01-01
-            "cover": {"image_id": "abc123"},
-            "screenshots": [{"image_id": "screen1"}],
-            "genres": [{"name": "RPG"}, {"name": "Action"}],
-        }
-
-        mock_igdb = AsyncMock()
-        mock_igdb.get_game_details = AsyncMock(return_value=game_details)
-        mock_igdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.igdb.IGDB", return_value=mock_igdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-
-            await import_game(11111)
-
-            mock_media_service.create_media_item.assert_awaited_once()
-            mock_media_service.add_external_id.assert_awaited_once()
-            mock_media_service.set_genres.assert_awaited_once()
-            mock_igdb.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_already_exists(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        existing = _make_media_item(title="Existing Game")
-        result_existing = MagicMock()
-        result_existing.scalar_one_or_none.return_value = existing
-        session.execute = AsyncMock(return_value=result_existing)
-
-        with patch("streamarr.worker.sessionmanager") as sm:
-            sm.session.return_value = _fake_session_ctx(session)
-            await import_game(11111)
-
-    @pytest.mark.asyncio
-    async def test_no_library(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=None)
-            await import_game(11111)
-
-    @pytest.mark.asyncio
-    async def test_no_credentials(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_igdb_credentials = AsyncMock(return_value=(None, None))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_game(11111)
-
-    @pytest.mark.asyncio
-    async def test_no_game_details(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_igdb_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        mock_igdb = AsyncMock()
-        mock_igdb.get_game_details = AsyncMock(return_value=None)
-        mock_igdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.igdb.IGDB", return_value=mock_igdb),
-            patch("streamarr.worker.MediaService") as ms_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_game(11111)
-
-    @pytest.mark.asyncio
-    async def test_bad_release_date(self):
-        """Game with invalid timestamp for first_release_date."""
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_igdb_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        mock_media_service = AsyncMock()
-        game_item = _make_media_item(title="Game Bad Date", media_type=MediaType.GAMES)
-        mock_media_service.create_media_item = AsyncMock(return_value=game_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        game_details = {
-            "name": "Game Bad Date",
-            "summary": "bad date",
-            "first_release_date": -99999999999999,  # invalid
-            "cover": None,
-            "screenshots": [],
-            "genres": [],
-        }
-
-        mock_igdb = AsyncMock()
-        mock_igdb.get_game_details = AsyncMock(return_value=game_details)
-        mock_igdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.igdb.IGDB", return_value=mock_igdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_game(11111)
-
-
-# ---------------------------------------------------------------------------
-# import_artist
-# ---------------------------------------------------------------------------
-
-
-class TestImportArtist:
-    @pytest.mark.asyncio
-    async def test_happy_path(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-        artist_item = _make_media_item(title="Test Artist", media_type=MediaType.ARTISTS)
-        mock_media_service.create_media_item = AsyncMock(return_value=artist_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        artist_details = {
-            "name": "Test Artist",
-            "images": [{"url": "http://img.com/artist.jpg"}],
-            "genres": ["rock", "pop"],
-        }
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_artist_details = AsyncMock(return_value=artist_details)
-        mock_spotify.get_artist_albums = AsyncMock(return_value=[
-            {"id": "album1"}, {"id": "album2"},
-        ])
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-            patch("streamarr.worker.import_album") as mock_import_album,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            mock_import_album.kiq = AsyncMock()
-
-            await import_artist("spotify123")
-
-            mock_media_service.create_media_item.assert_awaited_once()
-            mock_media_service.set_genres.assert_awaited_once()
-            assert mock_import_album.kiq.await_count == 2
-            mock_spotify.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_already_exists(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-
-        mock_media_service = AsyncMock()
-        existing = _make_media_item(title="Existing Artist")
-        mock_media_service.get_by_external_id = AsyncMock(return_value=existing)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await import_artist("spotify123")
-
-    @pytest.mark.asyncio
-    async def test_no_library(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=None)
-            await import_artist("spotify123")
-
-    @pytest.mark.asyncio
-    async def test_no_spotify_credentials(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=(None, None))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_artist("spotify123")
-
-
-# ---------------------------------------------------------------------------
-# import_album
-# ---------------------------------------------------------------------------
-
-
-class TestImportAlbum:
-    @pytest.mark.asyncio
-    async def test_happy_path(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        # Mock media service with multiple create calls
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)  # no existing
-
-        artist_item = _make_media_item(title="Artist", media_type=MediaType.ARTISTS)
-        album_item = _make_media_item(title="Album", media_type=MediaType.ALBUMS)
-        song_item = _make_media_item(title="Song 1", media_type=MediaType.SONGS)
-
-        mock_media_service.create_media_item = AsyncMock(
-            side_effect=[artist_item, album_item, song_item]
-        )
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        artist_full = {
-            "name": "Artist",
-            "images": [{"url": "http://img.com/artist.jpg"}],
-            "genres": ["indie"],
-        }
-
-        album_details = {
-            "name": "Test Album",
-            "release_date": "2024-06-15",
-            "images": [{"url": "http://img.com/album.jpg"}],
-            "artists": [{"id": "artist1", "name": "Artist"}],
-            "genres": [],  # empty, should fall back to artist genres
-        }
-
-        tracks = [
-            {
-                "id": "track1",
-                "name": "Song 1",
-                "track_number": 1,
-                "artists": [{"name": "Artist"}],
-                "duration_ms": 210000,
-            },
-        ]
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_album_details = AsyncMock(return_value=album_details)
-        mock_spotify.get_artist_details = AsyncMock(return_value=artist_full)
-        mock_spotify.get_album_tracks = AsyncMock(return_value=tracks)
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-
-            await import_album("album_spotify_id")
-
-            # artist + album + song = 3
-            assert mock_media_service.create_media_item.await_count == 3
-            # artist ext id + album ext id + song ext id = 3
-            assert mock_media_service.add_external_id.await_count == 3
-            mock_spotify.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_already_exists(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        existing = _make_media_item(title="Existing Album")
-        mock_media_service.get_by_external_id = AsyncMock(return_value=existing)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await import_album("album_spotify_id")
-
-    @pytest.mark.asyncio
-    async def test_no_library(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=None)
-            await import_album("album_spotify_id")
-
-    @pytest.mark.asyncio
-    async def test_no_credentials(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=(None, None))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_album("album_spotify_id")
-
-    @pytest.mark.asyncio
-    async def test_existing_artist_reuse(self):
-        """When the artist already exists, it should be reused (not re-created)."""
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        existing_artist = _make_media_item(title="Existing Artist", media_type=MediaType.ARTISTS)
-        album_item = _make_media_item(title="Album", media_type=MediaType.ALBUMS)
-        song_item = _make_media_item(title="Song", media_type=MediaType.SONGS)
-
-        mock_media_service = AsyncMock()
-        # First call: check album exists -> None
-        # Second call (in artist loop): check artist exists -> existing_artist
-        # Third call (in track loop): check track exists -> None (new track)
-        mock_media_service.get_by_external_id = AsyncMock(
-            side_effect=[None, existing_artist, None]
-        )
-        mock_media_service.create_media_item = AsyncMock(
-            side_effect=[album_item, song_item]
-        )
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        album_details = {
-            "name": "Album",
-            "release_date": "2024",
-            "images": [],
-            "artists": [{"id": "artist1", "name": "Artist"}],
-            "genres": ["pop"],  # album has genres, no fallback needed
-        }
-
-        tracks = [
-            {"id": "t1", "name": "Song", "track_number": 1, "artists": [{"name": "Artist"}], "duration_ms": None},
-        ]
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_album_details = AsyncMock(return_value=album_details)
-        mock_spotify.get_album_tracks = AsyncMock(return_value=tracks)
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-
-            await import_album("album_spotify_id")
-
-            # album + song = 2 (artist already exists)
-            assert mock_media_service.create_media_item.await_count == 2
-
-
-# ---------------------------------------------------------------------------
-# search_media_item_releases - MOVIES
-# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,task,provider", [
+    (MediaType.MOVIES, "import_movie", "movie"),
+    (MediaType.SHOWS, "import_show", "tv"),
+    (MediaType.GAMES, "import_game", "game"),
+])
+@pytest.mark.parametrize("scenario", ["ok", "missing", "no_key", "duplicate", "bad_date", "error"])
+async def test_import_provider(kind, task, provider, scenario, monkeypatch):
+    from streamarr import worker
+    from streamarr.metadata.base import NormalizedMetadata
+    from streamarr.services.metadata_refresh import MetadataService
+
+    db = _mock_session()
+    plugin = AsyncMock()
+    service = AsyncMock()
+    item = _make_media_item(media_type=kind)
+    service.create_media_item.return_value = item
+    if scenario == "duplicate":
+        db.execute.return_value.scalar_one_or_none.return_value = item
+    plugin.get_normalized_details.return_value = NormalizedMetadata(
+        title=None if scenario == "missing" else "Sample",
+        release_date="bad" if scenario == "bad_date" else "2025-01-03",
+    )
+    if scenario == "error":
+        plugin.get_normalized_details.side_effect = RuntimeError("provider unavailable")
+    key = None if scenario == "no_key" else "key"
+    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
+    monkeypatch.setattr(worker, "get_tmdb_api_key", AsyncMock(return_value=key))
+    monkeypatch.setattr(worker.SettingsService, "get_igdb_credentials", AsyncMock(return_value=(key, key)))
+    monkeypatch.setattr(worker, "TMDB", lambda **kwargs: plugin)
+    monkeypatch.setattr("streamarr.metadata.igdb.IGDB", lambda **kwargs: plugin)
+    monkeypatch.setattr("streamarr.services.media.MediaService", lambda db: service)
+    monkeypatch.setattr(MetadataService, "_refresh_translations", AsyncMock())
+    notify = AsyncMock()
+    overlay = AsyncMock()
+    monkeypatch.setattr(worker, "_notify_import", notify)
+    monkeypatch.setattr(worker, "_queue_overlay_render", overlay)
+    if scenario == "error":
+        with pytest.raises(RuntimeError, match="provider unavailable"):
+            await getattr(worker, task)(42)
+    else:
+        await getattr(worker, task)(42)
+    if scenario in ("no_key", "duplicate"):
+        plugin.get_normalized_details.assert_not_awaited()
+    if scenario == "no_key":
+        plugin.close.assert_not_awaited()
+    else:
+        plugin.close.assert_awaited_once()
+    if scenario in ("ok", "bad_date"):
+        plugin.get_normalized_details.assert_awaited_once_with(42, provider)
+        kwargs = service.create_media_item.await_args.kwargs
+        assert kwargs["media_type"] == kind
+        assert kwargs["release_date"] == (None if scenario == "bad_date" else date(2025,1,3))
+        assert service.add_external_id.await_args.kwargs["external_id"] == "42"
+        db.commit.assert_awaited_once()
+        notify.assert_awaited_once()
+        assert overlay.await_count == int(kind != MediaType.GAMES)
+    else:
+        notify.assert_not_awaited()
+        service.create_media_item.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["artist", "album"])
+@pytest.mark.parametrize("scenario", ["duplicate", "disabled", "no_client", "missing", "error", "ok"])
+async def test_music_import(kind, scenario, monkeypatch):
+    from streamarr import worker
+    from streamarr.services.spotify_import import SpotifyMusicImportService
+
+    db = _mock_session()
+    service = SpotifyMusicImportService(db)
+    service.media_service = AsyncMock()
+    service.media_service.get_by_external_id.return_value = _make_media_item() if scenario == "duplicate" else None
+    service.media_service.create_media_item.return_value = _make_media_item()
+    service._ensure_music_library = AsyncMock(return_value=scenario != "disabled")
+    client = AsyncMock()
+    details = getattr(client, f"get_{kind}_details")
+    details.return_value = None if scenario == "missing" else {"name": "Sample", "artists": [], "tracks": {"items": []}}
+    if scenario == "error":
+        details.side_effect = RuntimeError("offline")
+    client.get_album_tracks.return_value = []
+    client.get_artist_albums.return_value = [{"id":"a"}, {}, {"id":"b"}]
+    service._get_spotify_client = AsyncMock(return_value=None if scenario == "no_client" else client)
+    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
+    monkeypatch.setattr("streamarr.services.spotify_import.SpotifyMusicImportService", lambda db: service)
+    queue = AsyncMock()
+    monkeypatch.setattr(worker.import_album, "kiq", queue)
+    if scenario == "error":
+        with pytest.raises(RuntimeError, match="offline"):
+            await getattr(worker, f"import_{kind}")("track")
+    else:
+        await getattr(worker, f"import_{kind}")("track")
+    if scenario in {"duplicate","disabled","no_client"}:
+        details.assert_not_awaited()
+    else:
+        client.close.assert_awaited_once()
+    if scenario == "ok":
+        service.media_service.create_media_item.assert_awaited_once()
+        if kind == "artist":
+            db.commit.assert_awaited_once()
+        else:
+            client.get_album_tracks.assert_awaited_once_with("track")
+    else:
+        service.media_service.create_media_item.assert_not_awaited()
+    assert [call.args[0] for call in queue.await_args_list] == (["a","b"] if kind == "artist" and scenario == "ok" else [])
 
 
 class TestSearchMediaItemReleases:
@@ -1183,7 +326,7 @@ class TestSearchMediaItemReleases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -1303,7 +446,7 @@ class TestSearchMediaItemReleases:
         episode = _make_media_item(
             guid=episode_guid,
             title="Pilot",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.EPISODES,
             parent_guid=season_guid,
             sequence_number=1,
         )
@@ -1314,7 +457,7 @@ class TestSearchMediaItemReleases:
         season = _make_media_item(
             guid=season_guid,
             title="Season 1",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.SEASONS,
             parent_guid=show_guid,
             sequence_number=1,
         )
@@ -1380,7 +523,7 @@ class TestSearchMediaItemReleases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -1416,6 +559,7 @@ class TestSearchMediaItemReleases:
         session.execute = AsyncMock(return_value=result_mock)
 
         mock_indexer_service = AsyncMock()
+        mock_indexer_service.search_music_releases.return_value = []
         releases_data = [
             {
                 "title": "Test Artist - Test Song",
@@ -1432,7 +576,7 @@ class TestSearchMediaItemReleases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch("streamarr.worker.get_plugin_instance", return_value=None),
             patch("streamarr.worker.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
@@ -1503,7 +647,7 @@ class TestSearchMediaItemReleases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -1564,7 +708,7 @@ class TestSearchMediaItemReleases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -1587,91 +731,35 @@ class TestSearchMediaItemReleases:
 
 class TestAutoDownloadMediaItem:
     @pytest.mark.asyncio
-    async def test_happy_path_movie(self):
-        from streamarr.worker import auto_download_media_item
+    @pytest.mark.parametrize("kind,task", [
+        (MediaType.MOVIES, "add_download"),
+        (MediaType.SONGS, "add_music_download"),
+        (MediaType.SHOWS, "add_show_download"),
+        (MediaType.EPISODES, "add_show_download"),
+    ])
+    async def test_dispatch_selected_release(self, kind, task, monkeypatch):
+        from streamarr import worker
+        from streamarr.services.auto_download import AutoDownloadService
 
         session = _mock_session()
-
-        release_link = _make_release_link()
-        release = _make_release(title="Best.Movie.1080p", links=[release_link])
-
-        media_item = _make_media_item(
-            title="Test Movie",
-            media_type=MediaType.MOVIES,
-        )
-        media_item.releases = [release]
-
-        # First execute: get media_item
-        # Second execute: check existing file -> None
-        # Third execute: check existing download -> None
-        # Fourth execute: user lookup
-        # Fifth+: release links, downloaders
-        call_count = 0
-        user_obj = MagicMock()
-        user_obj.audio_language = "en"
-        user_obj.quality_preferences = {
-            "supported_video_codecs": ["h264"],
-            "supported_audio_codecs": ["aac"],
-            "codec_match_bonus": 10,
-            "codec_mismatch_penalty": 5,
-        }
-
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                # Get media item
-                r.scalar_one_or_none.return_value = media_item
-            elif call_count == 2:
-                # Check existing file
-                r.scalar_one_or_none.return_value = None
-            elif call_count == 3:
-                # Check existing download
-                r.scalar_one_or_none.return_value = None
-            elif call_count == 4:
-                # User lookup
-                r.scalar_one_or_none.return_value = user_obj
-            elif call_count == 5:
-                # Release links
-                r.scalars.return_value.all.return_value = [release_link]
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_downloader = MagicMock()
-        mock_downloader.guid = uuid.uuid4()
-        mock_downloader.type = "sabnzbd"
-
-        mock_media_service = AsyncMock()
-        mock_media_service.select_best_release = AsyncMock(return_value=release)
-
-        mock_settings = AsyncMock()
-        mock_settings.get = AsyncMock(side_effect=lambda key, default=None: {
-            "plugin.movies.allowed_languages": ["en", "de"],
-            "transcoding.prefer_compatible_codecs": True,
-        }.get(key, default))
-
-        user_guid = str(uuid.uuid4())
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
-            patch("streamarr.worker.add_download") as mock_add_dl,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            dl_svc_cls.return_value.get_all = AsyncMock(return_value=[mock_downloader])
-            mock_add_dl.kiq = AsyncMock()
-
-            await auto_download_media_item(str(media_item.guid), None, user_guid)
-
-            mock_media_service.select_best_release.assert_awaited_once()
-            mock_add_dl.kiq.assert_awaited_once()
+        link = _make_release_link()
+        release = _make_release(links=[link])
+        item = _make_media_item(media_type=kind, releases=[release])
+        service = AutoDownloadService(session)
+        service._load_media_item = AsyncMock(return_value=item)
+        service._is_eligible = AsyncMock(return_value=True)
+        service._resolve_scoring_params = AsyncMock(return_value={})
+        service._get_best_link = AsyncMock(return_value=link)
+        service._get_downloader = AsyncMock(return_value=SimpleNamespace(guid=uuid.uuid4()))
+        scorer = AsyncMock(return_value=release)
+        monkeypatch.setattr("streamarr.services.auto_download.MediaService.select_best_release", scorer)
+        queue = AsyncMock()
+        monkeypatch.setattr(getattr(worker,task), "kiq", queue)
+        user = str(uuid.uuid4())
+        await service.auto_download(str(item.guid), None, user)
+        scorer.assert_awaited_once()
+        session.commit.assert_awaited_once()
+        queue.assert_awaited_once_with(str(link.guid), user)
 
     @pytest.mark.asyncio
     async def test_not_found(self):
@@ -1828,8 +916,8 @@ class TestAutoDownloadMediaItem:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
         ):
             sm.session.return_value = _fake_session_ctx(session)
             await auto_download_media_item(str(media_item.guid))
@@ -1874,8 +962,8 @@ class TestAutoDownloadMediaItem:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
         ):
             sm.session.return_value = _fake_session_ctx(session)
             await auto_download_media_item(str(media_item.guid))
@@ -1918,129 +1006,13 @@ class TestAutoDownloadMediaItem:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.DownloaderService") as dl_svc_cls,
         ):
             sm.session.return_value = _fake_session_ctx(session)
             dl_svc_cls.return_value.get_all = AsyncMock(return_value=[])
             await auto_download_media_item(str(media_item.guid))
-
-    @pytest.mark.asyncio
-    async def test_song_download(self):
-        """Test auto-download for a song (should use spotdl downloader)."""
-        from streamarr.worker import auto_download_media_item
-
-        session = _mock_session()
-
-        release_link = _make_release_link(link_type="spotify")
-        release = _make_release(title="Artist - Song", links=[release_link])
-
-        media_item = _make_media_item(
-            title="Test Song",
-            media_type=MediaType.SONGS,
-        )
-        media_item.releases = [release]
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = media_item
-            elif call_count <= 3:
-                r.scalar_one_or_none.return_value = None
-            elif call_count == 4:
-                r.scalars.return_value.all.return_value = [release_link]
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        spotdl_downloader = MagicMock()
-        spotdl_downloader.guid = uuid.uuid4()
-        spotdl_downloader.type = "spotdl"
-
-        mock_media_service = AsyncMock()
-        mock_media_service.select_best_release = AsyncMock(return_value=release)
-
-        mock_settings = AsyncMock()
-        mock_settings.get = AsyncMock(return_value=[])
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
-            patch("streamarr.worker.add_music_download") as mock_add_music,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            dl_svc_cls.return_value.get_all = AsyncMock(return_value=[spotdl_downloader])
-            mock_add_music.kiq = AsyncMock()
-
-            await auto_download_media_item(str(media_item.guid))
-            mock_add_music.kiq.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_show_download(self):
-        """Test auto-download for a show episode."""
-        from streamarr.worker import auto_download_media_item
-
-        session = _mock_session()
-
-        release_link = _make_release_link()
-        release = _make_release(title="Show.S01E01.720p", links=[release_link])
-
-        media_item = _make_media_item(
-            title="Episode 1",
-            media_type=MediaType.SHOWS,
-        )
-        media_item.releases = [release]
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = media_item
-            elif call_count <= 3:
-                r.scalar_one_or_none.return_value = None
-            elif call_count == 4:
-                r.scalars.return_value.all.return_value = [release_link]
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        downloader = MagicMock()
-        downloader.guid = uuid.uuid4()
-        downloader.type = "sabnzbd"
-
-        mock_media_service = AsyncMock()
-        mock_media_service.select_best_release = AsyncMock(return_value=release)
-
-        mock_settings = AsyncMock()
-        mock_settings.get = AsyncMock(return_value=[])
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
-            patch("streamarr.worker.add_show_download") as mock_add_show,
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            dl_svc_cls.return_value.get_all = AsyncMock(return_value=[downloader])
-            mock_add_show.kiq = AsyncMock()
-
-            await auto_download_media_item(str(media_item.guid))
-            mock_add_show.kiq.assert_awaited_once()
 
     @pytest.mark.asyncio
     async def test_song_no_spotdl_downloader(self):
@@ -2085,9 +1057,9 @@ class TestAutoDownloadMediaItem:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.DownloaderService") as dl_svc_cls,
         ):
             sm.session.return_value = _fake_session_ctx(session)
             dl_svc_cls.return_value.get_all = AsyncMock(return_value=[downloader])
@@ -2099,376 +1071,30 @@ class TestAutoDownloadMediaItem:
 # ---------------------------------------------------------------------------
 
 
-class TestRefreshMediaItemMetadata:
-    @pytest.mark.asyncio
-    async def test_movie_happy_path(self):
-        from streamarr.worker import refresh_media_item_metadata
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind,provider", [
+    (MediaType.MOVIES, "tmdb"), (MediaType.SHOWS, "tmdb"),
+    (MediaType.GAMES, "igdb"), (MediaType.ARTISTS, None)
+])
+async def test_refresh_provider_selection(kind, provider, monkeypatch):
+    from streamarr import worker
 
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Old Title",
-            media_type=MediaType.MOVIES,
-            parent_guid=None,
-            extra_data=None,
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "12345")]
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        result_mock.scalar_one_or_none.return_value = None
-
-        # For cast removal query
-        cast_result = MagicMock()
-        cast_result.scalars.return_value.all.return_value = []
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            if call_count == 1:
-                return result_mock  # Get media item
-            return cast_result  # Cast queries
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "New Title",
-            "original_title": "Original New Title",
-            "description": "Updated description",
-            "tagline": "A new tagline",
-            "release_date": date(2024, 6, 15),
-            "poster_path": "/new_poster.jpg",
-            "backdrop_path": "/new_backdrop.jpg",
-            "credits": {"cast": [{"name": "Actor 1"}], "crew": []},
-            "vote_average": 8.5,
-        }
-        mock_tmdb.get_movie_details = AsyncMock(return_value=metadata)
-        mock_tmdb.close = AsyncMock()
-
-        mock_person_service = AsyncMock()
-        mock_person_service.import_cast_from_tmdb = AsyncMock(return_value=["c1", "c2"])
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.services.person.PersonService", new=lambda db: mock_person_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-
-            await refresh_media_item_metadata(str(media_item_guid))
-
-            mock_tmdb.get_movie_details.assert_awaited_once()
-            mock_tmdb.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_not_found(self):
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = None
-        session.execute = AsyncMock(return_value=result_mock)
-
-        with patch("streamarr.worker.sessionmanager") as sm:
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(uuid.uuid4()))
-
-    @pytest.mark.asyncio
-    async def test_no_metadata_plugin(self):
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-        media_item = _make_media_item(media_type=MediaType.MOVIES)
-        media_item.external_ids = []  # No external IDs
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        session.execute = AsyncMock(return_value=result_mock)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value=None),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item.guid))
-
-    @pytest.mark.asyncio
-    async def test_show_with_seasons(self):
-        """Test refreshing a show with season/episode updates."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Show",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data='{"some": "data"}',
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "67890")]
-
-        existing_season = _make_media_item(
-            title="Season 1",
-            media_type=MediaType.SHOWS,
-            sequence_number=1,
-        )
-        existing_episode = _make_media_item(
-            title="Episode 1",
-            media_type=MediaType.SHOWS,
-            sequence_number=1,
-        )
-
-        mock_media_service = AsyncMock()
-        mock_media_service.create_media_item = AsyncMock(
-            return_value=_make_media_item(title="New Episode")
-        )
-        mock_media_service.add_external_id = AsyncMock()
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                # Get media item
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                # Cast removal query
-                r.scalars.return_value.all.return_value = []
-            elif call_count == 3:
-                # Season lookup: existing
-                r.scalars.return_value.first.return_value = existing_season
-            elif call_count == 4:
-                # Episode lookup: existing
-                r.scalars.return_value.first.return_value = existing_episode
-            elif call_count == 5:
-                # External ID check for episode
-                r.scalars.return_value.first.return_value = None  # No existing ext ID
-            elif call_count == 6:
-                # External ID check for season
-                r.scalars.return_value.first.return_value = None
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Test Show Updated",
-            "name": "Test Show Updated",
-            "description": "Updated show",
-            "aggregate_credits": {"cast": []},
-            "seasons": [
-                {"season_number": 0},  # specials, skipped
-                {"season_number": 1},
-            ],
-        }
-        season_details = {
-            "id": 5001,
-            "name": "Season 1",
-            "overview": "First season",
-            "poster_path": "/s1.jpg",
-            "episodes": [
-                {
-                    "episode_number": 1,
-                    "name": "Pilot Updated",
-                    "overview": "Updated pilot",
-                    "still_path": "/ep1.jpg",
-                    "air_date": "2024-01-15",
-                    "id": 6001,
-                },
-            ],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-        mock_tmdb.close = AsyncMock()
-
-        mock_person_service = AsyncMock()
-        mock_person_service.import_cast_from_tmdb = AsyncMock(return_value=[])
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.services.person.PersonService", new=lambda db: mock_person_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-
-            await refresh_media_item_metadata(str(media_item_guid))
-
-            mock_tmdb.get_show_details.assert_awaited_once()
-            mock_tmdb.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_game_metadata(self):
-        """Test refreshing a game's metadata (IGDB path)."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item = _make_media_item(
-            title="Test Game",
-            media_type=MediaType.GAMES,
-            extra_data=None,
-        )
-        media_item.external_ids = [_make_ext_id("igdb", "11111")]
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        session.execute = AsyncMock(return_value=result_mock)
-
-        mock_metadata_plugin = AsyncMock()
-        mock_metadata_plugin.get_game_details = AsyncMock(return_value={
-            "title": "Updated Game",
-            "description": "Updated game desc",
-            "platforms": ["PC", "PS5"],
-        })
-        mock_metadata_plugin.close = AsyncMock()
-
-        mock_games_plugin = MagicMock()
-        mock_games_plugin.metadata_plugin = mock_metadata_plugin
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value=None),
-            patch("streamarr.worker.get_plugin_instance", return_value=mock_games_plugin),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-
-            await refresh_media_item_metadata(str(media_item.guid))
-
-            mock_metadata_plugin.get_game_details.assert_awaited_once()
-            mock_metadata_plugin.close.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_no_metadata_returned(self):
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item = _make_media_item(media_type=MediaType.MOVIES)
-        media_item.external_ids = [_make_ext_id("tmdb", "12345")]
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        session.execute = AsyncMock(return_value=result_mock)
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_movie_details = AsyncMock(return_value=None)
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item.guid))
-
-    @pytest.mark.asyncio
-    async def test_show_new_season_and_episode(self):
-        """Test creating new seasons and episodes during refresh."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Show New Season",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data=None,
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "55555")]
-
-        new_season_item = _make_media_item(title="Season 2")
-        new_episode_item = _make_media_item(title="Ep 1")
-
-        mock_media_service = AsyncMock()
-        mock_media_service.create_media_item = AsyncMock(
-            side_effect=[new_season_item, new_episode_item]
-        )
-        mock_media_service.add_external_id = AsyncMock()
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                r.scalars.return_value.all.return_value = []  # No existing cast
-            elif call_count == 3:
-                r.scalars.return_value.first.return_value = None  # No existing season
-            elif call_count == 4:
-                r.scalars.return_value.first.return_value = None  # No existing episode
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Show New Season",
-            "description": "Updated",
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 2}],
-        }
-        season_details = {
-            "id": 7001,
-            "name": "Season 2",
-            "overview": "Second season",
-            "poster_path": "/s2.jpg",
-            "episodes": [
-                {
-                    "episode_number": 1,
-                    "name": "New Pilot",
-                    "overview": "New start",
-                    "still_path": "/ep1.jpg",
-                    "air_date": "2025-01-15",
-                    "id": 8001,
-                },
-            ],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="fake-key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-
-            await refresh_media_item_metadata(str(media_item_guid))
-
-            assert mock_media_service.create_media_item.await_count == 2
-
-
-# ---------------------------------------------------------------------------
-# Other small tasks: add_download, add_show_download, add_music_download,
-# handle_completed_download, send_notification_email, probe_media_file
-# ---------------------------------------------------------------------------
+    db = _mock_session()
+    item = _make_media_item(media_type=kind)
+    plugin = AsyncMock()
+    refresh = AsyncMock()
+    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
+    monkeypatch.setattr(worker, "get_tmdb_api_key", AsyncMock(return_value="key"))
+    monkeypatch.setattr(worker, "TMDB", lambda **kwargs: plugin)
+    monkeypatch.setattr(worker, "get_plugin_instance", lambda name: SimpleNamespace(metadata_plugin=plugin))
+    monkeypatch.setattr("streamarr.services.metadata_refresh.load_refresh_item", AsyncMock(return_value=item))
+    monkeypatch.setattr("streamarr.services.metadata_refresh.refresh_from_provider", refresh)
+    await worker.refresh_media_item_metadata(str(item.guid))
+    if provider:
+        refresh.assert_awaited_once_with(db, item, plugin, provider)
+        plugin.close.assert_awaited_once()
+    else:
+        refresh.assert_not_awaited()
 
 
 class TestAddDownload:
@@ -3003,7 +1629,7 @@ class TestCleanupTasks:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.media.MediaService", return_value=mock_service),
+            patch("streamarr.worker.MediaService", return_value=mock_service),
         ):
             sm.session.return_value = _fake_session_ctx(session)
             result = await cleanup_orphaned_temp_files()
@@ -3053,16 +1679,14 @@ class TestCleanupTasks:
         )
 
         with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.settings.SettingsService", return_value=mock_settings),
-            patch("streamarr.services.storage_cleanup.StorageCleanupService", return_value=mock_cleanup),
+            patch("streamarr.workers.cleanup.sessionmanager") as sm,
+            patch("streamarr.workers.cleanup.SettingsService", return_value=mock_settings),
+            patch("streamarr.workers.cleanup.StorageCleanupService", return_value=mock_cleanup),
         ):
             sm.session.return_value = _fake_session_ctx(session)
-            # Note: cleanup_storage has a logging format bug ("%s%," in the
-            # logger.info call) that causes a ValueError when the log line is
-            # actually formatted. This raises through the outer try/except.
-            with pytest.raises(ValueError, match="unsupported format character"):
-                await cleanup_storage()
+            result = await cleanup_storage()
+            assert result["temp_cleanup"]["files_deleted"] == mock_cleanup.cleanup_transcode_temp.return_value["files_deleted"]
+            mock_cleanup.cleanup_old_downloads.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
@@ -3196,6 +1820,7 @@ class TestRefreshDownloaderNoPath:
         mock_dl_service.blacklist_download = AsyncMock()
         mock_dl_service.get_media_item_guid_for_download = AsyncMock(return_value=None)
 
+        mock_dl_service.handle_failed_download.return_value = None
         with (
             patch("streamarr.worker.sessionmanager") as sm,
             patch("streamarr.worker.DownloaderService", return_value=mock_dlr_service),
@@ -3273,359 +1898,6 @@ class TestImportMovieMetadataErrors:
             with patch("streamarr.worker.get_tmdb_api_key", side_effect=Exception("key fail")):
                 with pytest.raises(Exception, match="key fail"):
                     await import_movie_metadata("Test", 2024)
-
-
-class TestImportMovieException:
-    """Cover lines 432-434: import_movie exception handler."""
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        from streamarr.worker import import_movie
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_movie_details = AsyncMock(side_effect=Exception("tmdb fail"))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            with pytest.raises(Exception, match="tmdb fail"):
-                await import_movie(12345)
-
-
-class TestImportShowNoDetails:
-    """Cover lines 517-518: show details None."""
-
-    @pytest.mark.asyncio
-    async def test_no_show_details(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(return_value=None)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_show(12345)
-
-
-class TestImportShowBadDates:
-    """Cover lines 529-530, 634-635, 690-691: bad air_date parsing."""
-
-    @pytest.mark.asyncio
-    async def test_bad_first_air_date(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_media_service = AsyncMock()
-        show_item = _make_media_item(title="Bad Date Show", media_type=MediaType.SHOWS)
-        season_item = _make_media_item(title="Season 1", media_type=MediaType.SHOWS)
-        episode_item = _make_media_item(title="Episode 1", media_type=MediaType.SHOWS)
-        mock_media_service.create_media_item = AsyncMock(
-            side_effect=[show_item, season_item, episode_item]
-        )
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-        mock_media_service.get_child_by_sequence = AsyncMock(return_value=None)
-
-        show_details = {
-            "name": "Bad Date Show",
-            "first_air_date": "not-a-date",  # bad date (line 529-530)
-            "poster_path": None,
-            "backdrop_path": None,
-            "original_language": "en",
-            "external_ids": {},
-            "genres": [],
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-
-        season_details = {
-            "id": 5001,
-            "name": "Season 1",
-            "air_date": "invalid-date",  # bad date (line 634-635)
-            "poster_path": None,
-            "episodes": [
-                {
-                    "episode_number": 1,
-                    "name": "Pilot",
-                    "air_date": "also-bad",  # bad date (line 690-691)
-                    "id": 6001,
-                },
-            ],
-        }
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(return_value=show_details)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_show(12345)
-
-
-class TestImportShowException:
-    """Cover lines 741-743: import_show exception handler."""
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        from streamarr.worker import import_show
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_tmdb = AsyncMock()
-        mock_tmdb.get_show_details = AsyncMock(side_effect=Exception("show fail"))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            with pytest.raises(Exception, match="show fail"):
-                await import_show(12345)
-
-
-class TestImportGameException:
-    """Cover lines 848-850: import_game exception handler."""
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        from streamarr.worker import import_game
-
-        session = _mock_session()
-        result_none = MagicMock()
-        result_none.scalar_one_or_none.return_value = None
-        session.execute = AsyncMock(return_value=result_none)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_igdb_credentials = AsyncMock(side_effect=Exception("igdb fail"))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            with pytest.raises(Exception, match="igdb fail"):
-                await import_game(11111)
-
-
-class TestImportArtistNoDetails:
-    """Cover lines 897-898: artist details None."""
-
-    @pytest.mark.asyncio
-    async def test_no_details(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_artist_details = AsyncMock(return_value=None)
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_artist("spotify123")
-            mock_spotify.close.assert_awaited_once()
-
-
-class TestImportArtistException:
-    """Cover lines 939-941: import_artist exception handler."""
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        from streamarr.worker import import_artist
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(side_effect=Exception("artist fail"))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            with pytest.raises(Exception, match="artist fail"):
-                await import_artist("spotify123")
-
-
-class TestImportAlbumNoDetails:
-    """Cover lines 989-990: album details None."""
-
-    @pytest.mark.asyncio
-    async def test_no_album_details(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(return_value=None)
-
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_album_details = AsyncMock(return_value=None)
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_album("album_id")
-            mock_spotify.close.assert_awaited_once()
-
-
-class TestImportAlbumSkipTrack:
-    """Cover lines 1010, 1099, 1108: skip artist/track with no id, existing track."""
-
-    @pytest.mark.asyncio
-    async def test_skip_artist_no_id_and_existing_track(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_library = MagicMock()
-        mock_library.guid = uuid.uuid4()
-
-        album_item = _make_media_item(title="Album", media_type=MediaType.ALBUMS)
-        existing_track = _make_media_item(title="Existing Song", media_type=MediaType.SONGS)
-
-        mock_media_service = AsyncMock()
-        # call 1: check album exists -> None
-        # call 2: check track exists -> existing_track (skip)
-        # call 3: check track2 exists -> None but no id (skip at 1099)
-        mock_media_service.get_by_external_id = AsyncMock(
-            side_effect=[None, existing_track, None]
-        )
-        mock_media_service.create_media_item = AsyncMock(return_value=album_item)
-        mock_media_service.add_external_id = AsyncMock()
-        mock_media_service.set_genres = AsyncMock()
-
-        mock_settings = AsyncMock()
-        mock_settings.get_spotify_credentials = AsyncMock(return_value=("cid", "csec"))
-
-        album_details = {
-            "name": "Album",
-            "release_date": "2024",
-            "images": [],
-            "artists": [{"id": None, "name": "No ID Artist"}],  # line 1010: skip
-            "genres": ["pop"],
-        }
-
-        tracks = [
-            {"id": "existing_track", "name": "Existing Song", "track_number": 1, "artists": []},  # line 1108
-            {"id": None, "name": "No ID Track", "track_number": 2, "artists": []},  # line 1099
-        ]
-
-        mock_spotify = AsyncMock()
-        mock_spotify.get_album_details = AsyncMock(return_value=album_details)
-        mock_spotify.get_album_tracks = AsyncMock(return_value=tracks)
-        mock_spotify.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.LibraryService") as lib_cls,
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.metadata.spotify.Spotify", return_value=mock_spotify),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            lib_cls.return_value.get_library_by_type = AsyncMock(return_value=mock_library)
-            await import_album("album_id")
-
-
-class TestImportAlbumException:
-    """Cover lines 1146-1148: import_album exception handler."""
-
-    @pytest.mark.asyncio
-    async def test_exception(self):
-        from streamarr.worker import import_album
-
-        session = _mock_session()
-        mock_media_service = AsyncMock()
-        mock_media_service.get_by_external_id = AsyncMock(side_effect=Exception("album fail"))
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            with pytest.raises(Exception, match="album fail"):
-                await import_album("album_id")
 
 
 class TestSendNotificationEmailException:
@@ -3847,7 +2119,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
@@ -3886,7 +2158,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
@@ -3909,7 +2181,7 @@ class TestSearchReleasesEdgeCases:
 
         episode = _make_media_item(
             title="Episode",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.EPISODES,
             parent_guid=season_guid,
             sequence_number=None,  # No episode number
         )
@@ -3920,7 +2192,7 @@ class TestSearchReleasesEdgeCases:
         season = _make_media_item(
             guid=season_guid,
             title="Some Season",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.SEASONS,
             parent_guid=show_guid,
             sequence_number=None,
         )
@@ -3970,7 +2242,7 @@ class TestSearchReleasesEdgeCases:
 
         episode = _make_media_item(
             title="Pilot",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.EPISODES,
             parent_guid=season_guid,
             sequence_number=1,
         )
@@ -3980,7 +2252,7 @@ class TestSearchReleasesEdgeCases:
         season = _make_media_item(
             guid=season_guid,
             title="Season 2",  # extractable season number
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.SEASONS,
             parent_guid=show_guid,
             sequence_number=None,  # No explicit sequence_number
         )
@@ -4023,7 +2295,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
@@ -4047,7 +2319,7 @@ class TestSearchReleasesEdgeCases:
 
         episode = _make_media_item(
             title="Episode Title",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.EPISODES,
             parent_guid=season_guid,
             sequence_number=1,
         )
@@ -4057,7 +2329,7 @@ class TestSearchReleasesEdgeCases:
         season = _make_media_item(
             guid=season_guid,
             title="Season 1",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.SEASONS,
             parent_guid=show_guid,
             sequence_number=1,
         )
@@ -4094,7 +2366,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
@@ -4106,8 +2378,8 @@ class TestSearchReleasesEdgeCases:
             await search_media_item_releases(str(episode.guid))
 
     @pytest.mark.asyncio
-    async def test_song_search_fallback_to_title(self):
-        """Cover lines 1528-1532: song search falls back to title."""
+    async def test_song_combines_artist_title_and_spotify_id(self):
+        """Search the indexers by title and Spotify by ID."""
         from streamarr.worker import search_media_item_releases
 
         session = _mock_session()
@@ -4125,16 +2397,14 @@ class TestSearchReleasesEdgeCases:
         session.execute = AsyncMock(return_value=result_mock)
 
         mock_indexer_service = AsyncMock()
-        # First call returns empty (spotify search), second returns results (title search)
-        mock_indexer_service.search_music = AsyncMock(
-            side_effect=[[], [{"title": "Test Artist - Test Song", "link": "http://x.com/song", "source": "spotify", "size": 10, "indexer_guid": None, "publish_date": None}]]
-        )
+        mock_indexer_service.search_music = AsyncMock(return_value=[])
+        mock_indexer_service.search_music_releases = AsyncMock(return_value=[])
 
         mock_redis_service = AsyncMock()
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch("streamarr.worker.get_plugin_instance", return_value=None),
             patch("streamarr.worker.auto_download_media_item") as mock_auto_dl,
             patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
@@ -4142,7 +2412,10 @@ class TestSearchReleasesEdgeCases:
             sm.session.return_value = _fake_session_ctx(session)
             mock_auto_dl.kiq = AsyncMock()
             await search_media_item_releases(str(song.guid))
-            assert mock_indexer_service.search_music.await_count == 2
+            mock_indexer_service.search_music.assert_awaited_once_with(spotify_id="spotify123", query=None)
+            mock_indexer_service.search_music_releases.assert_awaited_once_with(
+                query="Test Artist Test Song", artist="Test Artist", album=None
+            )
 
     @pytest.mark.asyncio
     async def test_release_string_link(self):
@@ -4183,7 +2456,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -4235,7 +2508,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -4288,7 +2561,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -4311,7 +2584,7 @@ class TestSearchReleasesEdgeCases:
 
         episode = _make_media_item(
             title="Episode 1",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.EPISODES,
             parent_guid=season_guid,
             sequence_number=1,
             release_date=None,  # No release_date
@@ -4322,7 +2595,7 @@ class TestSearchReleasesEdgeCases:
         season = _make_media_item(
             guid=season_guid,
             title="Season 1",
-            media_type=MediaType.SHOWS,
+            media_type=MediaType.SEASONS,
             parent_guid=show_guid,
             sequence_number=1,
         )
@@ -4365,7 +2638,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[],
@@ -4419,7 +2692,7 @@ class TestSearchReleasesEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.IndexerService", return_value=mock_indexer_service),
+            patch("streamarr.services.release_search.IndexerService", return_value=mock_indexer_service),
             patch(
                 "streamarr.services.release_matcher.ReleaseMatcher.filter_matching_releases",
                 return_value=[(releases_data[0], mock_matcher_result)],
@@ -4503,9 +2776,9 @@ class TestAutoDownloadEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.DownloaderService") as dl_svc_cls,
             patch("streamarr.worker.add_download") as mock_add_dl,
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -4562,9 +2835,9 @@ class TestAutoDownloadEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
-            patch("streamarr.worker.DownloaderService") as dl_svc_cls,
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.DownloaderService") as dl_svc_cls,
             patch("streamarr.worker.add_download") as mock_add_dl,
         ):
             sm.session.return_value = _fake_session_ctx(session)
@@ -4610,8 +2883,8 @@ class TestAutoDownloadEdgeCases:
 
         with (
             patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-            patch("streamarr.worker.SettingsService", return_value=mock_settings),
+            patch("streamarr.services.auto_download.MediaService", return_value=mock_media_service),
+            patch("streamarr.services.auto_download.SettingsService", return_value=mock_settings),
         ):
             sm.session.return_value = _fake_session_ctx(session)
             await auto_download_media_item(str(media_item.guid))
@@ -4629,354 +2902,6 @@ class TestAutoDownloadEdgeCases:
                 await auto_download_media_item(str(uuid.uuid4()))
 
 
-class TestRefreshMetadataEdgeCases:
-    """Cover refresh_media_item_metadata edge cases."""
-
-    @pytest.mark.asyncio
-    async def test_unsupported_media_type(self):
-        """Cover lines 2062-2066: unsupported media type for metadata fetch."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item = _make_media_item(
-            title="Some Artist",
-            media_type=MediaType.ARTISTS,
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "123")]
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        session.execute = AsyncMock(return_value=result_mock)
-
-        # For ARTISTS, TMDB plugin gets set but type is not handled
-        mock_tmdb = AsyncMock()
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item.guid))
-
-    @pytest.mark.asyncio
-    async def test_show_credits_else_branch(self):
-        """Cover line 2136: credits_data else branch (not movies or shows)."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Movie",
-            media_type=MediaType.MOVIES,
-            parent_guid=None,
-            extra_data=None,
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "12345")]
-
-        cast_result = MagicMock()
-        cast_result.scalars.return_value.all.return_value = [MagicMock()]  # Existing cast
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                r.scalars.return_value.all.return_value = [MagicMock()]  # existing cast to delete
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        # Return metadata with credits for cast deletion path (line 2127)
-        metadata = {
-            "title": "Updated Movie",
-            "description": "desc",
-            "credits": {"cast": [{"name": "Actor"}]},
-        }
-        mock_tmdb.get_movie_details = AsyncMock(return_value=metadata)
-        mock_tmdb.close = AsyncMock()
-
-        mock_person_service = AsyncMock()
-        mock_person_service.import_cast_from_tmdb = AsyncMock(return_value=["c1"])
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.services.person.PersonService", new=lambda db: mock_person_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item_guid))
-
-    @pytest.mark.asyncio
-    async def test_season_number_none(self):
-        """Cover line 2165: season_number is None, skip."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Show",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data=None,
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "67890")]
-
-        result_mock = MagicMock()
-        result_mock.scalars.return_value.first.return_value = media_item
-        result_mock.scalars.return_value.all.return_value = []
-
-        session.execute = AsyncMock(return_value=result_mock)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Test Show",
-            "description": "Updated",
-            "aggregate_credits": {},
-            "seasons": [
-                {"season_number": None},  # line 2165: skip
-            ],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item_guid))
-
-    @pytest.mark.asyncio
-    async def test_season_details_none(self):
-        """Cover lines 2187-2188: season details is None."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Show",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data=None,
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "67890")]
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                r.scalars.return_value.all.return_value = []
-            elif call_count == 3:
-                r.scalars.return_value.first.return_value = None  # No existing season
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Test Show",
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.get_show_season = AsyncMock(return_value=None)  # line 2187
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item_guid))
-
-    @pytest.mark.asyncio
-    async def test_existing_episode_update_with_bad_date(self):
-        """Cover lines 2253, 2273-2274, 2281-2294: existing episode update + bad date."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Show",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data=None,
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "67890")]
-
-        existing_season = _make_media_item(title="Season 1", sequence_number=1)
-        existing_episode = _make_media_item(title="Episode 1", sequence_number=1)
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                # Get media item
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                # Cast removal query
-                r.scalars.return_value.all.return_value = []
-            elif call_count == 3:
-                # Season lookup -> existing_season
-                r.scalars.return_value.first.return_value = existing_season
-            elif call_count == 4:
-                # Season ext ID check (line 2228)
-                r.scalars.return_value.first.return_value = None
-            elif call_count == 5:
-                # Episode lookup (line 2256) -> existing_episode
-                r.scalars.return_value.first.return_value = existing_episode
-            elif call_count == 6:
-                # Episode ext ID check (line 2332)
-                r.scalars.return_value.first.return_value = None
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Test Show",
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-        season_details = {
-            "id": 5001,
-            "name": "Season 1",
-            "overview": "First",
-            "poster_path": "/s1.jpg",
-            "episodes": [
-                {
-                    "episode_number": None,  # line 2253: skip
-                    "name": "Should Skip",
-                },
-                {
-                    "episode_number": 1,
-                    "name": "Updated Ep",
-                    "overview": "Updated overview",
-                    "still_path": "/ep1.jpg",
-                    "air_date": "not-a-date",  # line 2273-2274: bad date
-                    "id": 6001,
-                },
-            ],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.get_show_season = AsyncMock(return_value=season_details)
-        mock_tmdb.close = AsyncMock()
-
-        mock_media_service = AsyncMock()
-        mock_media_service.add_external_id = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-            patch("streamarr.worker.MediaService", return_value=mock_media_service),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item_guid))
-
-    @pytest.mark.asyncio
-    async def test_season_refresh_exception(self):
-        """Cover lines 2350-2355: exception during season refresh continues."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        session = _mock_session()
-
-        media_item_guid = uuid.uuid4()
-        media_item = _make_media_item(
-            guid=media_item_guid,
-            title="Test Show",
-            media_type=MediaType.SHOWS,
-            parent_guid=None,
-            extra_data=None,
-            library_guid=uuid.uuid4(),
-        )
-        media_item.external_ids = [_make_ext_id("tmdb", "67890")]
-
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalars.return_value.first.return_value = media_item
-            elif call_count == 2:
-                r.scalars.return_value.all.return_value = []  # No cast
-            elif call_count == 3:
-                # Season lookup raises
-                raise Exception("season lookup fail")
-            else:
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
-
-        mock_tmdb = AsyncMock()
-        metadata = {
-            "title": "Test Show",
-            "aggregate_credits": {},
-            "seasons": [{"season_number": 1}],
-        }
-        mock_tmdb.get_show_details = AsyncMock(return_value=metadata)
-        mock_tmdb.close = AsyncMock()
-
-        with (
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.worker.get_tmdb_api_key", return_value="key"),
-            patch("streamarr.worker.TMDB", return_value=mock_tmdb),
-        ):
-            sm.session.return_value = _fake_session_ctx(session)
-            await refresh_media_item_metadata(str(media_item_guid))
-
-    @pytest.mark.asyncio
-    async def test_exception_handler(self):
-        """Cover lines 2374-2378: overall exception handler."""
-        from streamarr.worker import refresh_media_item_metadata
-
-        with patch("streamarr.worker.sessionmanager") as sm:
-            session = _mock_session()
-            sm.session.return_value = _fake_session_ctx(session)
-            session.execute = AsyncMock(side_effect=Exception("refresh fail"))
-            with pytest.raises(Exception, match="refresh fail"):
-                await refresh_media_item_metadata(str(uuid.uuid4()))
-
-
 class TestCleanupExceptions:
     """Cover exception handlers for cleanup tasks."""
 
@@ -4988,7 +2913,7 @@ class TestCleanupExceptions:
         with patch("streamarr.worker.sessionmanager") as sm:
             session = _mock_session()
             sm.session.return_value = _fake_session_ctx(session)
-            with patch("streamarr.services.media.MediaService", side_effect=Exception("cleanup fail")):
+            with patch("streamarr.worker.MediaService", side_effect=Exception("cleanup fail")):
                 with pytest.raises(Exception, match="cleanup fail"):
                     await cleanup_orphaned_temp_files()
 
@@ -5005,6 +2930,14 @@ class TestCleanupExceptions:
                 await cleanup_stale_transcoding_sessions()
 
 
+def _session_service():
+    from streamarr.services.transcoding_session import TranscodingSessionService
+
+    service = AsyncMock()
+    service.recover_crashed_session = TranscodingSessionService.recover_crashed_session.__get__(service)
+    return service
+
+
 class TestMonitorActiveTranscodes:
     """Cover lines 2458-2608: monitor_active_transcodes function."""
 
@@ -5013,11 +2946,11 @@ class TestMonitorActiveTranscodes:
         """Empty sessions should return zeros."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[])
 
         with patch(
-            "streamarr.services.transcoding_session.get_transcoding_session_service",
+            "streamarr.workers.playback.get_transcoding_session_service",
             return_value=mock_session_service,
         ):
             result = await monitor_active_transcodes()
@@ -5028,13 +2961,13 @@ class TestMonitorActiveTranscodes:
         """A session whose container is still running should be skipped."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 0
         mock_session.user_guid = None
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
 
         mock_computing_service = AsyncMock()
@@ -5050,11 +2983,11 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5066,11 +2999,11 @@ class TestMonitorActiveTranscodes:
         """A session already marked as failed should be skipped."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "failed"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
 
         mock_computing_service = AsyncMock()
@@ -5083,11 +3016,11 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5098,7 +3031,7 @@ class TestMonitorActiveTranscodes:
         """Cover session with retries exhausted: mark failed + notify user."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 2  # >= MAX_TRANSCODE_RETRIES
@@ -5106,8 +3039,9 @@ class TestMonitorActiveTranscodes:
         mock_session.content_id = "content-1"
         mock_session.content_title = "Test Movie"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
+        mock_session_service.increment_retry = AsyncMock(return_value=2)
         mock_session_service.mark_failed = AsyncMock()
 
         mock_computing_service = AsyncMock()
@@ -5125,12 +3059,12 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
-            patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5142,7 +3076,7 @@ class TestMonitorActiveTranscodes:
         """Cover successful restart of crashed transcode."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 0
@@ -5159,9 +3093,9 @@ class TestMonitorActiveTranscodes:
         mock_session.content_id = "content-1"
         mock_session.content_title = "Test Movie"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
-        mock_session_service.increment_retry = AsyncMock()
+        mock_session_service.increment_retry = AsyncMock(return_value=1)
         mock_session_service.mark_active = AsyncMock()
 
         mock_computing_service = AsyncMock()
@@ -5178,13 +3112,13 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
-            patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
-            patch("streamarr.services.play.start_transcode_container", new_callable=AsyncMock) as mock_start,
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.get_redis_event_service", return_value=mock_redis_service),
+            patch("streamarr.workers.playback.start_transcode_container", new_callable=AsyncMock) as mock_start,
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5197,7 +3131,7 @@ class TestMonitorActiveTranscodes:
         """Cover restart failure when retry_count >= MAX."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 1  # Will become 2 (>= MAX_TRANSCODE_RETRIES)
@@ -5214,8 +3148,9 @@ class TestMonitorActiveTranscodes:
         mock_session.content_id = "content-1"
         mock_session.content_title = "Test Movie"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
+        mock_session_service.increment_retry = AsyncMock(return_value=2)
         mock_session_service.mark_failed = AsyncMock()
 
         mock_computing_service = AsyncMock()
@@ -5231,12 +3166,12 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
-            patch("streamarr.services.play.start_transcode_container", new_callable=AsyncMock, side_effect=Exception("restart fail")),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.start_transcode_container", new_callable=AsyncMock, side_effect=Exception("restart fail")),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5248,12 +3183,12 @@ class TestMonitorActiveTranscodes:
         """Cover container status check exception - continues to next session."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 0
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
 
         mock_computing_service = AsyncMock()
@@ -5269,11 +3204,11 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5285,7 +3220,7 @@ class TestMonitorActiveTranscodes:
         from streamarr.worker import monitor_active_transcodes
 
         with patch(
-            "streamarr.services.transcoding_session.get_transcoding_session_service",
+            "streamarr.workers.playback.get_transcoding_session_service",
             side_effect=Exception("monitor fail"),
         ):
             with pytest.raises(Exception, match="monitor fail"):
@@ -5296,7 +3231,7 @@ class TestMonitorActiveTranscodes:
         """Cover exception when publishing transcode_failed event."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 2
@@ -5304,8 +3239,9 @@ class TestMonitorActiveTranscodes:
         mock_session.content_id = "content-1"
         mock_session.content_title = "Movie"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
+        mock_session_service.increment_retry = AsyncMock(return_value=2)
         mock_session_service.mark_failed = AsyncMock()
 
         mock_computing_service = AsyncMock()
@@ -5324,12 +3260,12 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
-            patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.get_redis_event_service", return_value=mock_redis_service),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
@@ -5340,7 +3276,7 @@ class TestMonitorActiveTranscodes:
         """Cover exception when publishing transcode_restarting event."""
         from streamarr.worker import monitor_active_transcodes
 
-        mock_session = MagicMock()
+        mock_session = MagicMock(last_retry_at=None)
         mock_session.session_id = "sess-1"
         mock_session.status = "active"
         mock_session.retry_count = 0
@@ -5357,9 +3293,9 @@ class TestMonitorActiveTranscodes:
         mock_session.content_id = "content-1"
         mock_session.content_title = "Movie"
 
-        mock_session_service = AsyncMock()
+        mock_session_service = _session_service()
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
-        mock_session_service.increment_retry = AsyncMock()
+        mock_session_service.increment_retry = AsyncMock(return_value=1)
         mock_session_service.mark_active = AsyncMock()
 
         mock_computing_service = AsyncMock()
@@ -5378,14 +3314,40 @@ class TestMonitorActiveTranscodes:
 
         with (
             patch(
-                "streamarr.services.transcoding_session.get_transcoding_session_service",
+                "streamarr.workers.playback.get_transcoding_session_service",
                 return_value=mock_session_service,
             ),
-            patch("streamarr.worker.sessionmanager") as sm,
-            patch("streamarr.services.computing.ComputingService", side_effect=mock_computing_ctx),
-            patch("streamarr.services.redis_event.get_redis_event_service", return_value=mock_redis_service),
-            patch("streamarr.services.play.start_transcode_container", new_callable=AsyncMock),
+            patch("streamarr.workers.playback.sessionmanager") as sm,
+            patch("streamarr.workers.playback.ComputingService", side_effect=mock_computing_ctx),
+            patch("streamarr.workers.playback.get_redis_event_service", return_value=mock_redis_service),
+            patch("streamarr.workers.playback.start_transcode_container", new_callable=AsyncMock),
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
             assert result["restarted"] == 1
+
+
+@pytest.mark.asyncio
+async def test_retry_queue_failure_keeps_pending_and_continues(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from streamarr import worker
+    from streamarr.models.downloads import DownloadStatus
+
+    db = _mock_session()
+    pending = [
+        SimpleNamespace(guid=uuid.uuid4(), type=kind, created_at=datetime.now(UTC) - timedelta(minutes=20),
+                        media_release_link_guid=uuid.uuid4(), title="Demo", user_guid=None,
+                        status=DownloadStatus.PENDING)
+        for kind in ("MOVIES", "EPISODES", "MUSIC")
+    ]
+    db.execute.return_value.scalars.return_value.all.return_value = pending
+    monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
+    monkeypatch.setattr(worker.add_download, "kiq", AsyncMock(side_effect=ConnectionError("offline")))
+    monkeypatch.setattr(worker.add_show_download, "kiq", AsyncMock())
+    monkeypatch.setattr(worker.add_music_download, "kiq", AsyncMock())
+    result = await worker.retry_stuck_downloads()
+    assert result == {"stuck": 3, "retried": 2, "failed": 0, "enqueue_errors": 1}
+    assert pending[0].status == DownloadStatus.PENDING
+    worker.add_show_download.kiq.assert_awaited_once_with(str(pending[1].media_release_link_guid), None)
+    worker.add_music_download.kiq.assert_awaited_once_with(str(pending[2].media_release_link_guid), None)

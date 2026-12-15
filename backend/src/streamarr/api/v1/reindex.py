@@ -5,9 +5,12 @@ from pydantic import BaseModel
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.database import sessionmanager
-from streamarr.models.media import MediaType
 from streamarr.services.elasticsearch import elasticsearch_service
-from streamarr.services.media import MediaService
+from streamarr.services.reindex import (
+    reindex_all_task,
+    reindex_movies_task,
+    reindex_shows_task,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -20,164 +23,6 @@ class ReindexResponse(BaseModel):
     message: str
     task_id: str | None = None
     status: str
-
-
-class ReindexStats(BaseModel):
-    """Statistics for reindex operations."""
-
-    movies_indexed: int
-    shows_indexed: int
-    movies_failed: int
-    shows_failed: int
-    total_time_seconds: float
-
-
-async def reindex_movies_task(db: DatabaseSession) -> ReindexStats:
-    """Background task to reindex all movies."""
-    import time
-
-    start_time = time.time()
-
-    try:
-        batch_size = 5000
-        total_indexed = 0
-        total_failed = 0
-        offset = 0
-        media_service = MediaService(db)
-
-        while True:
-            movies = await media_service.list_by_type(
-                MediaType.MOVIES, limit=batch_size, offset=offset
-            )
-            if not movies:
-                break
-
-            result = await elasticsearch_service.bulk_index_movies(movies)
-            total_indexed += result.get("success", 0)
-            total_failed += result.get("failed", 0)
-            offset += batch_size
-            if len(movies) < batch_size:
-                break
-
-        end_time = time.time()
-        return ReindexStats(
-            movies_indexed=total_indexed,
-            shows_indexed=0,
-            movies_failed=total_failed,
-            shows_failed=0,
-            total_time_seconds=end_time - start_time,
-        )
-
-    except Exception as e:
-        end_time = time.time()  # noqa: F841
-        logger.error("Failed to reindex movies: %s", e)
-        raise HTTPException(
-            status_code=500, detail="Failed to reindex movies"
-        )
-
-
-async def reindex_shows_task(db: DatabaseSession) -> ReindexStats:
-    """Background task to reindex all shows."""
-    import time
-
-    start_time = time.time()
-
-    try:
-        batch_size = 5000
-        total_indexed = 0
-        total_failed = 0
-        offset = 0
-        media_service = MediaService(db)
-
-        while True:
-            shows = await media_service.list_by_type(
-                MediaType.SHOWS, limit=batch_size, offset=offset
-            )
-            if not shows:
-                break
-
-            result = await elasticsearch_service.bulk_index_shows(shows)
-            total_indexed += result.get("success", 0)
-            total_failed += result.get("failed", 0)
-            offset += batch_size
-            if len(shows) < batch_size:
-                break
-
-        end_time = time.time()
-        return ReindexStats(
-            movies_indexed=0,
-            shows_indexed=total_indexed,
-            movies_failed=0,
-            shows_failed=total_failed,
-            total_time_seconds=end_time - start_time,
-        )
-
-    except Exception as e:
-        end_time = time.time()  # noqa: F841
-        logger.error("Failed to reindex shows: %s", e)
-        raise HTTPException(
-            status_code=500, detail="Failed to reindex shows"
-        )
-
-
-async def reindex_all_task(db: DatabaseSession) -> ReindexStats:
-    """Background task to reindex all movies and shows."""
-    import time
-
-    start_time = time.time()
-    batch_size = 5000
-    media_service = MediaService(db)
-
-    try:
-        movies_indexed = 0
-        movies_failed = 0
-        offset = 0
-
-        while True:
-            movies = await media_service.list_by_type(
-                MediaType.MOVIES, limit=batch_size, offset=offset
-            )
-            if not movies:
-                break
-            result = await elasticsearch_service.bulk_index_movies(movies)
-            movies_indexed += result.get("success", 0)
-            movies_failed += result.get("failed", 0)
-            offset += batch_size
-            if len(movies) < batch_size:
-                break
-
-        shows_indexed = 0
-        shows_failed = 0
-        offset = 0
-
-        while True:
-            shows = await media_service.list_by_type(
-                MediaType.SHOWS, limit=batch_size, offset=offset
-            )
-            if not shows:
-                break
-            result = await elasticsearch_service.bulk_index_shows(shows)
-            shows_indexed += result.get("success", 0)
-            shows_failed += result.get("failed", 0)
-            offset += batch_size
-            if len(shows) < batch_size:
-                break
-
-        end_time = time.time()
-        return ReindexStats(
-            movies_indexed=movies_indexed,
-            shows_indexed=shows_indexed,
-            movies_failed=movies_failed,
-            shows_failed=shows_failed,
-            total_time_seconds=end_time - start_time,
-        )
-
-    except Exception as e:
-        end_time = time.time()  # noqa: F841
-        logger.error("Failed to reindex all media: %s", e)
-        raise HTTPException(
-            status_code=500, detail="Failed to reindex media"
-        )
 
 
 # ---------------------------------------------------------------------------

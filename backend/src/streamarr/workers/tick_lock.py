@@ -1,0 +1,42 @@
+"""Non-blocking leases shared by scheduled jobs across worker processes."""
+
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+import redis.asyncio as redis_async
+
+from streamarr.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+@asynccontextmanager
+async def tick_lock(key: str, ttl: int = 50) -> AsyncIterator[bool]:
+    """Skip on contention or Redis outage. Never release a successor's lease."""
+    client = None
+    try:
+        try:
+            client = redis_async.from_url(settings.redis_url)
+            lock = client.lock(key, timeout=ttl, blocking=False)
+            acquired = await lock.acquire()
+        except Exception:
+            logger.warning("Unable to acquire %s", key, exc_info=True)
+            acquired = False
+        if not acquired:
+            yield False
+            return
+        try:
+            yield True
+        finally:
+            try:
+                # redis-py compares the owner token atomically on release.
+                await lock.release()
+            except Exception:
+                logger.warning("Unable to release %s", key, exc_info=True)
+    finally:
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:
+                logger.warning("Unable to close Redis client for %s", key, exc_info=True)

@@ -1,12 +1,11 @@
-"""Tests for the Reindex API module (streamarr.api.v1.reindex)."""
+"""Tests for the Reindex API module (streamarr.services.reindex)."""
 
-import uuid
 
 import pytest
 from fastapi import HTTPException
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from streamarr.api.v1.reindex import (
+from streamarr.services.reindex import (
     reindex_movies_task,
     reindex_shows_task,
     reindex_all_task,
@@ -26,8 +25,8 @@ class TestReindexMoviesTask:
         movies = [MagicMock() for _ in range(10)]
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service") as mock_es,
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service") as mock_es,
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=[movies, []])
@@ -49,8 +48,8 @@ class TestReindexMoviesTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(return_value=[])
@@ -68,8 +67,8 @@ class TestReindexMoviesTask:
         partial = [MagicMock() for _ in range(100)]
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service") as mock_es,
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service") as mock_es,
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=[full_batch, partial])
@@ -88,8 +87,8 @@ class TestReindexMoviesTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=RuntimeError("db error"))
@@ -113,8 +112,8 @@ class TestReindexShowsTask:
         shows = [MagicMock() for _ in range(5)]
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service") as mock_es,
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service") as mock_es,
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=[shows, []])
@@ -134,8 +133,8 @@ class TestReindexShowsTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(return_value=[])
@@ -150,8 +149,8 @@ class TestReindexShowsTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=RuntimeError("fail"))
@@ -176,8 +175,8 @@ class TestReindexAllTask:
         shows = [MagicMock() for _ in range(2)]
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service") as mock_es,
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service") as mock_es,
         ):
             svc = AsyncMock()
             # First call for movies, second empty (end movies loop),
@@ -202,8 +201,8 @@ class TestReindexAllTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(return_value=[])
@@ -219,8 +218,8 @@ class TestReindexAllTask:
         mock_db = AsyncMock()
 
         with (
-            patch("streamarr.api.v1.reindex.MediaService") as MockMediaService,
-            patch("streamarr.api.v1.reindex.elasticsearch_service"),
+            patch("streamarr.services.reindex.MediaService") as MockMediaService,
+            patch("streamarr.services.reindex.elasticsearch_service"),
         ):
             svc = AsyncMock()
             svc.list_by_type = AsyncMock(side_effect=RuntimeError("boom"))

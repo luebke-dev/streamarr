@@ -22,10 +22,8 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-import redis.asyncio as redis_async
 from sqlalchemy import select
 
-from streamarr.config import settings
 from streamarr.database import sessionmanager
 from streamarr.models.smart_collection import (
     SmartCollectionRule,
@@ -34,16 +32,12 @@ from streamarr.models.smart_collection import (
 from streamarr.services.settings import SettingsService
 from streamarr.services.task_events import record_worker_task_event
 from streamarr.smart_collections import SmartCollectionService
+from streamarr.workers.tick_lock import tick_lock
 
 logger = logging.getLogger(__name__)
 
 
 _TICK_LOCK_KEY = "smart_collections:tick:lock"
-_TICK_LOCK_TTL = 50  # seconds — slightly less than the 1-minute cadence
-_TICK_LOCK_RELEASE = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] "
-    "then return redis.call('del', KEYS[1]) else return 0 end"
-)
 
 
 async def _api_keys(db) -> dict[str, Any]:
@@ -53,34 +47,16 @@ async def _api_keys(db) -> dict[str, Any]:
     return dict(keys) if isinstance(keys, dict) else {}
 
 
-async def _acquire_tick_lock() -> tuple[redis_async.Redis, str] | tuple[None, None]:
-    """Hold a short Redis lock so overlapping ticks no-op cleanly."""
-    try:
-        rds = redis_async.from_url(
-            settings.redis_url, encoding="utf-8", decode_responses=True
-        )
-        token = uuid.uuid4().hex
-        acquired = await rds.set(_TICK_LOCK_KEY, token, ex=_TICK_LOCK_TTL, nx=True)
-        if not acquired:
-            await rds.close()
-            return None, None
-        return rds, token
-    except Exception as exc:
-        logger.warning("smart-collection tick lock unavailable: %s", exc)
-        return None, None
-
-
 async def tick_smart_collections_impl() -> int:
     """Find due rules and enqueue runs. Returns the number enqueued."""
     # Avoid registering the task here; we expose the impl so it can be
     # called both from the @broker.task wrapper and from tests.
-    rds, token = await _acquire_tick_lock()
-    if rds is None:
-        logger.debug("smart-collection tick skipped (lock held)")
-        return 0
+    async with tick_lock(_TICK_LOCK_KEY) as acquired:
+        if not acquired:
+            logger.debug("smart-collection tick skipped (lock held)")
+            return 0
 
-    enqueued = 0
-    try:
+        enqueued = 0
         now = datetime.now(UTC)
         async with sessionmanager.session() as db:
             enabled_check = await SettingsService(db).get(
@@ -110,12 +86,6 @@ async def tick_smart_collections_impl() -> int:
             enqueued += 1
         if enqueued:
             logger.info("smart-collection tick enqueued %d run(s)", enqueued)
-    finally:
-        try:
-            await rds.eval(_TICK_LOCK_RELEASE, 1, _TICK_LOCK_KEY, token)
-            await rds.close()
-        except Exception:
-            pass
 
     return enqueued
 

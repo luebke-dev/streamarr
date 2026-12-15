@@ -19,6 +19,7 @@ from streamarr.models.media import (
 from streamarr.models.user import User
 from streamarr.services.downloader import DownloaderService
 from streamarr.services.media import MediaService
+from streamarr.services.media_hierarchy import is_show_tree
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -237,7 +238,7 @@ class AutoDownloadService:
 
     async def rank_loaded(self, item: MediaItem):
         """Explain a candidate with releases and links already loaded."""
-        decisions = {}
+        decisions: dict[str, dict] = {}
         if not item.releases:
             return None, decisions
         params = await self._resolve_scoring_params(item, None)
@@ -526,23 +527,20 @@ class AutoDownloadService:
         )
 
         # Dispatch to appropriate download task
-        await self._dispatch_download(media_item, best_link, user_guid)
+        await dispatch_download(media_item.media_type, best_link.guid, user_guid)
 
         return download
 
-    @staticmethod
-    async def _dispatch_download(
-        media_item: MediaItem,
-        best_link: MediaReleaseLink,
-        user_guid: str | None,
-    ) -> None:
-        """Start the download by dispatching to the appropriate task."""
-        # Import here to avoid circular imports (worker imports this service)
-        from streamarr.worker import add_download, add_music_download, add_show_download
 
-        if media_item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
-            await add_music_download.kiq(str(best_link.guid), user_guid)
-        elif media_item.media_type == MediaType.SHOWS:
-            await add_show_download.kiq(str(best_link.guid), user_guid)
-        else:
-            await add_download.kiq(str(best_link.guid), user_guid)
+async def dispatch_download(media_type: str, link_guid: uuid.UUID, user_guid: str | None) -> None:
+    """Route both initial and retried grabs, including legacy MUSIC and SHOWS rows."""
+    from streamarr.worker import add_download, add_music_download, add_show_download
+
+    kind = media_type.upper()
+    if kind in (MediaType.SONGS, MediaType.ALBUMS, "MUSIC"):
+        task = add_music_download
+    elif is_show_tree(kind):
+        task = add_show_download
+    else:
+        task = add_download
+    await task.kiq(str(link_guid), user_guid)

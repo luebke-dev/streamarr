@@ -15,8 +15,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.downloaders.deluge import Deluge
-from streamarr.downloaders.sabnzbd import Sabnzbd
 from streamarr.libraries import (
     get_library_type_for_media_item_type,
     get_plugin_instance,
@@ -31,6 +29,7 @@ from streamarr.models.media import (
     MediaType,
 )
 from streamarr.services.download_status import download_phase
+from streamarr.services.downloader import DownloaderClient, DownloaderService
 from streamarr.services.observability import (
     record_download_retry_event,
     record_download_transition,
@@ -319,18 +318,8 @@ class DownloadService:
     async def resume(self, download_id: uuid.UUID) -> Download | None:
         return await self._set_paused(download_id, False)
 
-    def get_downloader_client(self, downloader: Downloader) -> Sabnzbd | Deluge:
-        """Factory method to create the appropriate downloader client.
-
-        Args:
-            downloader: Downloader model instance
-
-        Returns:
-            Instance of the appropriate downloader client (Sabnzbd or Deluge)
-        """
-        # Delegate to DownloaderService
-        from streamarr.services.downloader import DownloaderService
-
+    def get_downloader_client(self, downloader: Downloader) -> DownloaderClient:
+        """Build the client configured for this downloader."""
         return DownloaderService.get_client(downloader)
 
     async def extract_external_id_from_response(
@@ -433,14 +422,13 @@ class DownloadService:
             )
             return already_active
 
-        existing_download = await self.db.execute(
+        pending_result = await self.db.execute(
             select(Download)
             .where(Download.media_release_link_guid == release_link_guid)
             .where(Download.status == DownloadStatus.PENDING)
         )
-        existing_download = existing_download.scalars().first()
+        existing_download = pending_result.scalars().first()
 
-        from streamarr.services.downloader import DownloaderService
 
         compatible = DownloaderService.compatible_clients(downloaders, release_link.link_type)
         if existing_download:
@@ -724,7 +712,7 @@ class DownloadService:
             await self.db.get(MediaItem, season.parent_guid)
             if season and season.parent_guid else None
         )
-        if show is None:
+        if season is None or show is None:
             return episode.title or ""
         season_number = season.sequence_number or 0
         episode_number = episode.sequence_number or 0
@@ -732,10 +720,16 @@ class DownloadService:
 
     async def _show_title_for(self, item: MediaItem) -> str | None:
         node = item
+        visited = set()
         while node.parent_guid:
-            node = await self.db.get(MediaItem, node.parent_guid)
-            if node is None:
+            if node.parent_guid in visited:
+                logger.warning("Cycle in media ancestry for %s", item.guid)
                 return None
+            visited.add(node.parent_guid)
+            parent = await self.db.get(MediaItem, node.parent_guid)
+            if parent is None:
+                return None
+            node = parent
         return node.title
 
     def _detect_content_mismatch(
@@ -810,7 +804,7 @@ class DownloadService:
         await self.db.commit()
         record_download_transition(old_status, download.status, "import")
 
-    async def mark_as_failed(self, download: Download, reason: str = None) -> None:
+    async def mark_as_failed(self, download: Download, reason: str | None = None) -> None:
         """Mark a download as failed.
 
         Args:

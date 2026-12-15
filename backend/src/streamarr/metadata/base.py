@@ -70,6 +70,10 @@ class MetadataBase(ABC):
         """Get translations keyed by language code. Override in subclasses."""
         return {}
 
+    async def get_show_season(self, id: int | str, season_number: str) -> dict | None:
+        """Providers without episodic metadata have no season to import."""
+        return None
+
     async def get_trending(self, media_type: str, **kwargs) -> list[dict[str, Any]]:
         raise NotImplementedError
 

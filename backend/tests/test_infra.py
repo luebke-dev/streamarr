@@ -1,19 +1,13 @@
 """Tests for infrastructure: database, websocket, plugin loader, download service, config."""
 
-import json
 import uuid
-from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.config import (
     AppSettings,
-    ConnectionSettings,
     EmailConfig,
     InvitesConfig,
     LibraryConfig,
@@ -23,7 +17,6 @@ from streamarr.config import (
     TranscodingConfig,
 )
 from streamarr.database import DatabaseSessionManager
-from streamarr.models.user import User
 
 # ===================================================================
 
