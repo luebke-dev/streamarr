@@ -5,6 +5,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.models.media import MediaFile
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
 
@@ -59,7 +60,7 @@ class PlayAction:
     status: str  # "ready", "downloading", "searching", "no-release"
     message: str
     # Only when status == "ready"
-    file: object | None = None
+    file: MediaFile | None = None
     file_path: str | None = None
     probe_data: dict | None = None
     # Only when status == "downloading"
