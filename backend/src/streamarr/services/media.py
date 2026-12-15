@@ -1000,7 +1000,7 @@ class MediaService:
             profile, profile_explicit = None, False
         use_profile = profile_explicit and user_preferences is None
 
-        if library_plugin is None and not use_profile:
+        if library_plugin is None and not use_profile and not require_links:
             logger.warning(
                 "No library plugin found for media type %s", media_item.media_type
             )
@@ -1024,137 +1024,27 @@ class MediaService:
             except Exception as e:
                 logger.warning("Could not load scoring config: %s", e)
 
-        # Inject language context into scoring preferences
-        if user_languages or allowed_languages is not None:
-            if scoring_preferences is None:
-                scoring_preferences = {}
-            if user_languages:
-                scoring_preferences["user_languages"] = user_languages
-            if allowed_languages is not None:
-                scoring_preferences["allowed_languages"] = allowed_languages
+        from streamarr.services.release_rules import scoring_context, select_release
 
-        # Inject codec compatibility preferences into scoring preferences
-        if supported_video_codecs or supported_audio_codecs or codec_match_bonus or codec_mismatch_penalty:
-            if scoring_preferences is None:
-                scoring_preferences = {}
-            if supported_video_codecs:
-                scoring_preferences.setdefault("supported_video_codecs", supported_video_codecs)
-            if supported_audio_codecs:
-                scoring_preferences.setdefault("supported_audio_codecs", supported_audio_codecs)
-            if codec_match_bonus:
-                scoring_preferences.setdefault("codec_match_bonus", codec_match_bonus)
-            if codec_mismatch_penalty:
-                scoring_preferences.setdefault("codec_mismatch_penalty", codec_mismatch_penalty)
-
-        from streamarr.services.release_rules import evaluate, ready_at
-
-        trace = decisions if decisions is not None else {}
-        scored_releases = []
-        for release in releases:
-            entry = {"title": release.title, "reason": "lower_rank"}
-            trace[str(release.guid)] = entry
-            if require_links:
-                if release.blacklisted_reason:
-                    entry["reason"] = "blocked"
-                    entry["detail"] = release.blacklisted_reason
-                    continue
-                if not any(not x.blacklisted_reason for x in release.links):
-                    entry["reason"] = "no_link"
-                    entry["detail"] = ", ".join(
-                        sorted(
-                            {
-                                x.blacklisted_reason
-                                for x in release.links
-                                if x.blacklisted_reason
-                            }
-                        )
-                    )
-                    continue
-            try:
-                if release.release_metadata:
-                    metadata = release.release_metadata
-                elif library_plugin is not None:
-                    metadata = await library_plugin.extract_release_metadata(release.title)
-                else:
-                    metadata = {}
-                # Inject publish_date for age-based scoring
-                if hasattr(release, "publish_date") and release.publish_date:
-                    metadata["publish_date"] = release.publish_date.isoformat()
-                if library_plugin is not None:
-                    score = await library_plugin.score_release(metadata, scoring_preferences)
-                else:
-                    score = 50.0
-                logger.debug("Release '%s' scored %.1f/100", release.title, score)
-                scored_releases.append({"release": release, "score": score, "metadata": metadata})
-            except Exception as e:
-                logger.warning("Failed to score release %s: %s", release.title, e)
-                scored_releases.append({"release": release, "score": 25.0, "metadata": {}})
-
-        for row in scored_releases:
-            entry = trace[str(row["release"].guid)]
-            entry["base"] = row["score"]
-            if row["score"] <= 0:
-                entry["reason"] = "plugin_rejected"
-        # Filter out releases with score 0 (hard-rejected, e.g. wrong
-        # language / blocked group / over-retention-age).
-        scored_releases = [r for r in scored_releases if r["score"] > 0]
-        if not scored_releases:
-            return None
-
-        if use_profile and profile is not None:
-            # Profile-gated: keep only releases whose parsed quality is an
-            # allowed rung, then order by profile rung (Sonarr-style),
-            # then revision (proper/repack), then additive score.
-            from streamarr.libraries.quality import parse_quality
-
-            gated = []
-            for r in scored_releases:
-                q = parse_quality(
-                    r["metadata"] or {},
-                    media_type=media_item.media_type,
-                    title=r["release"].title,
-                )
-                pos = qp_service.profile_position(profile, q.id)
-                entry = trace[str(r["release"].guid)]
-                entry.update(quality=q.id, position=pos, revision=q.revision)
-                if pos is None:
-                    entry["reason"] = "quality"
-                    continue
-                matches, points, rejected = evaluate(r["release"].title, profile)
-                r["score"] += points
-                entry.update(matches=matches, score=r["score"])
-                if rejected:
-                    entry["reason"] = rejected
-                    continue
-                if require_links:
-                    entry["automatic_after"] = ready_at(r["release"], profile)
-                r["qpos"] = pos
-                r["qrev"] = q.revision
-                gated.append(r)
-            if not gated:
-                logger.info(
-                    "No release within quality profile '%s' for %s",
-                    profile.name, media_item.guid,
-                )
-                return None
-            gated.sort(
-                key=lambda x: (x["qpos"], x["qrev"], x["score"]), reverse=True
-            )
-            best = gated[0]
-            trace[str(best["release"].guid)]["reason"] = "selected"
-            logger.info(
-                "Selected best release (profile '%s'): '%s' qpos=%d score=%.1f",
-                profile.name, best["release"].title, best["qpos"], best["score"],
-            )
-            return best["release"]
-
-        scored_releases.sort(key=lambda x: x["score"], reverse=True)
-        best = scored_releases[0]
-        trace[str(best["release"].guid)]["reason"] = "selected"
-        logger.info(
-            "Selected best release: '%s' with score %.1f/100", best['release'].title, best['score']
+        preferences = scoring_context(
+            scoring_preferences,
+            user_languages=user_languages,
+            allowed_languages=allowed_languages,
+            supported_video_codecs=supported_video_codecs,
+            supported_audio_codecs=supported_audio_codecs,
+            codec_match_bonus=codec_match_bonus,
+            codec_mismatch_penalty=codec_mismatch_penalty,
         )
-        return best["release"]
+        return await select_release(
+            releases,
+            media_type=media_item.media_type,
+            plugin=library_plugin,
+            preferences=preferences,
+            profile=profile if use_profile else None,
+            profile_service=qp_service,
+            decisions=decisions,
+            require_links=require_links,
+        )
 
     # ==================== CLEANUP ====================
 
