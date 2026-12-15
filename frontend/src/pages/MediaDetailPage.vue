@@ -178,10 +178,6 @@
         </template>
       </MediaHeroSection>
 
-      <!--
-        Offline copy, Android only. The web build downloads through the offline view; a phone
-        keeps the file itself, so the control belongs next to the media it belongs to.
-      -->
       <div
         v-if="canDownload && allowed && (mediaItem.media_type === 'MOVIES' || isEpisode)"
         class="media-content offline-actions row items-center"
@@ -199,8 +195,6 @@
           @click="startDownload()"
         />
         <template v-else>
-          <q-btn no-caps icon="mdi-play" color="primary" :label="$t('mediaDetail.playOffline')"
-            :to="{path: '/offline/play/' + mediaItem.guid, query: {type: isEpisode ? 'episode' : 'movie', offline: '1'}}" />
           <q-btn
             outline
             no-caps

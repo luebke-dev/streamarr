@@ -4,7 +4,7 @@ import { logger } from 'src/utils/logger'
 import { watch } from 'vue'
 import { useAuthStore } from 'src/stores/auth'
 import { api } from 'src/boot/axios'
-import { registerDesktopControls } from 'src/utils/desktopConnection'
+import { registerDesktopControls, synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 
 function isExternalNavigation(url) {
   if (!['http:', 'https:', 'mailto:', 'tel:'].includes(url.protocol)) {
@@ -22,6 +22,7 @@ export default defineBoot(() => {
   if (!isDesktopApp()) return
   const auth = useAuthStore()
   watch(() => auth.isAuthenticated, (authenticated) => {
+    synchronizeDesktopConnection().catch(()=>{})
     if (authenticated) registerDesktopControls(api).catch((error) => {
       logger.warn('[Desktop] Capability registration failed:', error)
     })

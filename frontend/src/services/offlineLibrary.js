@@ -1,10 +1,15 @@
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
 import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { desktopOfflineOwner } from 'src/utils/desktopConnection'
+import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 
 // Namespace local file handles only. Permissions and media access are granted by the server.
 export function offlineScope() {
+  if (isDesktopApp()) {
+    const owner=desktopOfflineOwner()
+    return owner ? 'streamarr:offline:'+getConfiguredServerUrl()+':desktop:'+owner : null
+  }
   if (!isAndroidApp()) return null
   try {
     const payload = getRefreshToken().split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
@@ -96,6 +101,7 @@ export function rememberDownload(guid, item) {
   items[guid] = {
     key,
     guid,
+    fileGuid: item.file_guid,
     title: item.media_title,
     duration: item.duration,
     expires: item.expires_at,

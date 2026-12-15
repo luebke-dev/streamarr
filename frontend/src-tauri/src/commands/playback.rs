@@ -113,6 +113,7 @@ struct Running {
 #[derive(Default)]
 pub struct PlaybackService {
     current: Mutex<Option<Running>>,
+    prepared: Mutex<Option<Prepared>>,
     start_gate: Mutex<()>,
     // A PiP request may still be negotiating when the user closes it or opens another item.
     generation: std::sync::atomic::AtomicU64,
@@ -208,6 +209,41 @@ impl PlaybackService {
     }
 }
 
+struct Prepared {
+    item: String,
+    owner: serde_json::Value,
+    server: String,
+    body: serde_json::Value,
+    created: std::time::Instant,
+}
+
+#[tauri::command]
+pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
+    let mut slot = state.playback().prepared.lock().unwrap();
+    if slot.as_ref().is_some_and(|p| p.item == item_guid) {
+        slot.take();
+        true
+    } else {
+        false
+    }
+}
+
+fn direct_source(info: &serde_json::Value) -> bool {
+    info["status"] == "ready"
+        && info["selected_media_source_id"].is_string()
+        && info["media_sources"].as_array().is_some_and(|list| {
+            list.iter().any(|entry| {
+                entry["id"] == info["selected_media_source_id"]
+                    && entry["playback_method"] == "direct_play"
+                    // Codec compatibility alone does not exclude server-side scaling.
+                    && entry["stream_info"]["transcoding"]["video_codec"]=="copy"
+                    && entry["stream_info"]["transcoding"]["audio_codec"]=="copy"
+                    && entry["stream_info"]["transcoding"]["resolution"].is_null()
+                    && entry["transcode_reasons"].as_array().is_some_and(Vec::is_empty)
+            })
+        })
+}
+
 /// Starts native playback for a media item.
 ///
 /// `start_override` lets the UI ignore the stored position — the "start over" button next
@@ -220,12 +256,19 @@ pub async fn play_media(
     start_override: Option<f64>,
     game_overlay: Option<bool>,
     quality_height: Option<u32>,
+    offline_key: Option<String>,
+    preload: Option<bool>,
 ) -> Result<serde_json::Value, String> {
-    let request = state
-        .playback()
-        .generation
-        .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-        + 1;
+    let preparing = preload.unwrap_or(false);
+    let request = if preparing {
+        0
+    } else {
+        state
+            .playback()
+            .generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+            + 1
+    };
     let client = state.api().map_err(|e| e.to_string())?;
     let device = state.device.clone();
 
@@ -237,6 +280,36 @@ pub async fn play_media(
             .ok_or_else(|| "Es ist kein Profil eingerichtet.".to_string())?;
         (profile, state.config_root.clone())
     };
+
+    if let Some(key) = offline_key {
+        let file = super::offline::file(
+            &state,
+            uuid::Uuid::parse_str(&key).map_err(|_| "Ungültige ID")?,
+        )?;
+        if !file.is_file() || preparing || game_overlay.unwrap_or(false) {
+            return Err("Offline-Datei nicht verfügbar".into());
+        }
+        let play = streamarr_desktop_player::playback::PlayResponse::parse(
+            &serde_json::json!({"token":"offline","playback_method":"direct_play"}),
+        )
+        .map_err(|e| e.to_string())?;
+        let mut plan = plan_playback(
+            &play,
+            &profile.server,
+            &profile,
+            &config_root.join("profiles").join(&profile.id),
+            0.,
+            None,
+            false,
+            chosen_hdr_mode(),
+        )
+        .map_err(|e| e.to_string())?;
+        plan.url = file.to_str().ok_or("Dateipfad")?.to_owned();
+        plan.resolve_target = None;
+        plan.start_position = start_override.unwrap_or_default().max(0.);
+        return serde_json::to_value(start_player(&app, &state, item_guid, plan, 0., None, None)?)
+            .map_err(|e| e.to_string());
+    }
 
     // Capabilities are reported so the server does not transcode needlessly — the
     // defect spike 0.3 found. HDR is *not* claimed: the backend's transcode path is
@@ -254,7 +327,11 @@ pub async fn play_media(
     // stop playback: not knowing where the user stopped is worse than starting over, but
     // far better than not playing at all.
     let (stored_position, stored_duration, already_played) =
-        fetch_user_data(&client, &state, &item_guid).await;
+        if start_override.is_some() || preparing {
+            (0., None, false)
+        } else {
+            fetch_user_data(&client, &state, &item_guid).await
+        };
 
     let mut path = play_path(&item_guid, &capabilities);
     if let Some(height) = quality_height {
@@ -280,48 +357,134 @@ pub async fn play_media(
             .decide(stored_position, stored_duration, already_played)
             .position()
     });
-    if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0.0 {
-        path.push_str(&format!("&start_position={requested:.3}"));
-    }
     let mut headers = vec![("Accept".to_string(), "application/json".to_string())];
     if let Some(token) = stored_token(&state) {
         headers.push(("Authorization".to_string(), format!("Bearer {token}")));
     }
 
-    let response = client
-        .raw_request(&RawRequest {
-            method: "POST".to_string(),
-            path,
-            base_url: None,
-            headers,
-            body: Some("{}".to_string()),
-            timeout_ms: Some(30_000),
-        })
-        .await
-        .map_err(|e| {
-            let (kind, detail) = e.failure();
-            match crate::api::diagnose(&state.device_server(), kind, &detail).advice {
-                Some(advice) => format!("{e} — {advice}"),
-                None => e.to_string(),
-            }
-        })?;
-
-    let text = match response.body {
-        RawBody::Text(text) => text,
-        _ => return Err("Der Server hat keine lesbare Antwort geliefert.".to_string()),
+    let owner = super::offline::identity(&state);
+    let server = profile.server.base_url();
+    let cached = if !preparing
+        && !game_overlay.unwrap_or(false)
+        && quality_height.is_none()
+        && requested == 0.
+    {
+        let mut slot = state.playback().prepared.lock().unwrap();
+        if slot.as_ref().is_some_and(|p| {
+            p.item == item_guid
+                && Some(&p.owner) == owner.as_ref()
+                && p.server == server
+                && p.created.elapsed().as_secs() < 90
+        }) {
+            slot.take().map(|p| p.body)
+        } else {
+            None
+        }
+    } else {
+        None
     };
-    if response.status != 200 {
-        return Err(format!(
-            "Der Server hat die Wiedergabe abgelehnt (HTTP {}): {}",
-            response.status,
-            shorten(&text, 300)
-        ));
-    }
-    let body: serde_json::Value = serde_json::from_str(&text)
-        .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))?;
+    let body = if let Some(cached) = cached {
+        cached
+    } else {
+        if preparing || (!game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0.)
+        {
+            // Probe without creating a session. A positive server offset forces HLS
+            // even for seekable originals. Let mpv range-seek those locally.
+            let info = client
+                .raw_request(&RawRequest {
+                    method: "GET".into(),
+                    path: path.replacen("?", "/playback-info?", 1),
+                    base_url: None,
+                    headers: headers.clone(),
+                    body: None,
+                    timeout_ms: Some(2500),
+                })
+                .await
+                .ok()
+                .filter(|r| r.status == 200)
+                .and_then(|r| match r.body {
+                    RawBody::Text(t) => serde_json::from_str::<serde_json::Value>(&t).ok(),
+                    _ => None,
+                });
+            if preparing {
+                if owner.is_none() || info.as_ref().map_or(true, |v| v["status"] != "ready") {
+                    return Err("Nicht verfügbar".into());
+                }
+            } else if quality_height.is_some() || !info.as_ref().is_some_and(direct_source) {
+                path.push_str(&format!("&start_position={requested:.3}"));
+            }
+        }
+        let response = client
+            .raw_request(&RawRequest {
+                method: "POST".to_string(),
+                path,
+                base_url: None,
+                headers,
+                body: Some("{}".to_string()),
+                timeout_ms: Some(30_000),
+            })
+            .await
+            .map_err(|e| {
+                let (kind, detail) = e.failure();
+                match crate::api::diagnose(&state.device_server(), kind, &detail).advice {
+                    Some(advice) => format!("{e} — {advice}"),
+                    None => e.to_string(),
+                }
+            })?;
+
+        let text = match response.body {
+            RawBody::Text(text) => text,
+            _ => return Err("Der Server hat keine lesbare Antwort geliefert.".to_string()),
+        };
+        if response.status != 200 {
+            return Err(format!(
+                "Der Server hat die Wiedergabe abgelehnt (HTTP {}): {}",
+                response.status,
+                shorten(&text, 300)
+            ));
+        }
+        let body: serde_json::Value = serde_json::from_str(&text)
+            .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))?;
+        body
+    };
     let play = streamarr_desktop_player::playback::PlayResponse::parse(&body)
         .map_err(|e| e.to_string())?;
 
+    if preparing {
+        let result = serde_json::json!({"session_id":play.session_id,"play_token":play.token});
+        if play.is_direct_play() {
+            if let Ok(http) = crate::api::pinned_client(&profile.server) {
+                let url = play.stream_url(&server);
+                tauri::async_runtime::spawn(async move {
+                    if let Ok(mut r) = http
+                        .get(url)
+                        .header("Range", "bytes=0-524287")
+                        .timeout(std::time::Duration::from_secs(5))
+                        .send()
+                        .await
+                    {
+                        if r.status() == 206 {
+                            let mut left = 524288usize;
+                            while left > 0 {
+                                match r.chunk().await {
+                                    Ok(Some(chunk)) => left = left.saturating_sub(chunk.len()),
+                                    _ => break,
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+        *state.playback().prepared.lock().unwrap() = Some(Prepared {
+            item: item_guid,
+            server,
+            owner: owner.ok_or("Profil fehlt")?,
+            body,
+            created: std::time::Instant::now(),
+        });
+        return Ok(result);
+    }
     let mut plan: PlaybackPlan = plan_playback(
         &play,
         &profile.server,
@@ -605,7 +768,7 @@ fn start_player(
                         // The caller has already returned success by now, so the UI must be
                         // told rather than left waiting for a picture that will not come.
                         log::error!("Wiedergabe im App-Prozess nicht gestartet: {err}");
-                        let _ = thread_app.emit("player:stopped", thread_summary);
+                        let _ = thread_app.emit("player:error", serde_json::json!({"message":"Player konnte nicht starten","position":thread_summary.start_position}));
                     }
                 }
             })
@@ -719,6 +882,10 @@ impl Backend {
             Self::Process(mpv) => mpv.stop(),
             #[cfg(feature = "libmpv")]
             Self::InProcess { player, _surface } => {
+                let _ = player.send(&serde_json::json!({"command":["af","remove","@dialog"]}));
+                for name in ["audio-delay", "sub-delay"] {
+                    let _ = player.send(&serde_json::json!({"command":["set_property",name,0]}));
+                }
                 if matches!(_surface, Surface::Game(..)) {
                     let _ = player.send(&serde_json::json!({"command":["af","remove","@speech"]}));
                     let _ =
@@ -942,6 +1109,12 @@ fn monitor(
                         }
                     }
                 }
+                PlayerCommand::SetProperty(name, value) if name == "dialogBoost" => {
+                    let _ = mpv.send(&serde_json::json!({"command":["af","remove","@dialog"]}));
+                    if value.as_bool() == Some(true) {
+                        let _=mpv.send(&serde_json::json!({"command":["af","add","@dialog:lavfi=[equalizer=f=2000:t=q:w=0.8:g=5,alimiter=limit=0.95:latency=1]"]}));
+                    }
+                }
                 PlayerCommand::SetProperty(name, value) => {
                     let _ =
                         mpv.send(&serde_json::json!({ "command": ["set_property", name, value] }));
@@ -958,11 +1131,33 @@ fn monitor(
                     #[cfg(feature = "libmpv")]
                     {
                         let Backend::InProcess { player, .. } = &mpv;
+                        let count = player
+                            .property("chapter-list/count")
+                            .and_then(|s| s.parse::<usize>().ok())
+                            .unwrap_or_default()
+                            .min(300);
+                        if count > 0 {
+                            let chapters:Vec<_>=(0..count).filter_map(|n|{
+                                let time=player.property(&format!("chapter-list/{n}/time"))?.parse::<f64>().ok()?;
+                                Some(serde_json::json!({"start_seconds":time,"title":player.property(&format!("chapter-list/{n}/title"))}))
+                            }).collect();
+                            data.insert("chapters".into(), chapters.into());
+                        }
                         for key in [
-                            "width", "height", "video-format", "audio-codec-name",
-                            "container-fps", "video-bitrate", "audio-bitrate", "hwdec-current",
-                            "audio-params/channel-count", "frame-drop-count", "volume", "mute",
-                            "panscan", "brightness",
+                            "width",
+                            "height",
+                            "video-format",
+                            "audio-codec-name",
+                            "container-fps",
+                            "video-bitrate",
+                            "audio-bitrate",
+                            "hwdec-current",
+                            "audio-params/channel-count",
+                            "frame-drop-count",
+                            "volume",
+                            "mute",
+                            "panscan",
+                            "brightness",
                         ] {
                             if let Some(value) = player.property(key) {
                                 data.insert(key.to_string(), value.into());
@@ -1012,7 +1207,7 @@ fn monitor(
         // thread. Without it video stalls even though loadfile was accepted.
         if let Err(error) = mpv.render_pending() {
             log::error!("Videoframe konnte nicht angezeigt werden: {error}");
-            let _ = app.emit("player:stopped", &state.lock().unwrap().clone());
+            let _ = app.emit("player:error", serde_json::json!({"message":"Wiedergabe unterbrochen","position":state.lock().unwrap().position}));
             mpv.stop();
             return;
         }
@@ -1070,7 +1265,7 @@ fn monitor(
                         "mpv konnte die Mediendatei nicht laden (Fehler {:?})",
                         event.get("error")
                     );
-                    let _ = app.emit("player:stopped", &state.lock().unwrap().clone());
+                    let _ = app.emit("player:error", serde_json::json!({"message":"Wiedergabe unterbrochen","position":state.lock().unwrap().position}));
                     mpv.stop();
                     return;
                 }
@@ -1089,7 +1284,7 @@ fn monitor(
         }
 
         if mpv.has_exited() {
-            let _ = app.emit("player:stopped", &state.lock().unwrap().clone());
+            let _ = app.emit("player:error", serde_json::json!({"message":"Wiedergabe unterbrochen","position":state.lock().unwrap().position}));
             return;
         }
     }
@@ -1131,7 +1326,10 @@ async fn fetch_user_data(
         }
     };
     if response.status != 200 {
-        log::warn!("Wiedergabeposition nicht verfügbar (HTTP {})", response.status);
+        log::warn!(
+            "Wiedergabeposition nicht verfügbar (HTTP {})",
+            response.status
+        );
         return (0.0, None, false);
     }
     let RawBody::Text(text) = response.body else {
@@ -1406,7 +1604,13 @@ pub fn play_path(
 /// and the webview is not trusted far enough to set arbitrary properties —
 /// `options/...` would let a page change how mpv runs, and `input-...` could rebind keys.
 pub fn property_is_allowed(name: &str) -> bool {
-    const ALLOWED: [&str; 9] = [
+    const ALLOWED: [&str; 15] = [
+        "sub-scale",
+        "sub-color",
+        "sub-back-color",
+        "sub-delay",
+        "audio-delay",
+        "dialogBoost",
         "panscan",
         "brightness",
         "duckGame",
@@ -1450,6 +1654,34 @@ fn shorten(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_probe_selected_direct_file_for_local_resume() {
+        let mut info = serde_json::json!({"status":"ready","selected_media_source_id":"b","media_sources":[{"id":"a","playback_method":"direct_play"},{"id":"b","playback_method":"transcode"}]});
+        assert!(!direct_source(&info));
+        info["selected_media_source_id"] = "a".into();
+        assert!(!direct_source(&info));
+        info["media_sources"][0]["stream_info"] = serde_json::json!({"transcoding":{"video_codec":"copy","audio_codec":"copy","resolution":null}});
+        info["media_sources"][0]["transcode_reasons"] = serde_json::json!([]);
+        assert!(direct_source(&info));
+        info["media_sources"][0]["stream_info"]["transcoding"]["resolution"] = "1920x1080".into();
+        assert!(!direct_source(&info));
+        info["media_sources"][0]["stream_info"]["transcoding"]["resolution"] =
+            serde_json::Value::Null;
+        info["status"] = "unsupported".into();
+        assert!(!direct_source(&info));
+        for key in [
+            "sub-delay",
+            "sub-color",
+            "sub-scale",
+            "sub-back-color",
+            "audio-delay",
+            "dialogBoost",
+        ] {
+            assert!(property_is_allowed(key));
+        }
+        assert!(!property_is_allowed("af"));
+    }
 
     #[test]
     fn query_values_are_percent_encoded() {

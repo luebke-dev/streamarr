@@ -49,7 +49,7 @@ const tracks = {
 }
 
 describe('NativePlaybackView track selection', () => {
-  it('lists mpv\'s own tracks, not a browser list', async () => {
+  it("lists mpv's own tracks, not a browser list", async () => {
     const wrapper = await mountView({ tracks })
     const audio = wrapper.find('[data-test="native-audio-select"]')
     expect(audio.exists()).toBe(true)
@@ -269,7 +269,10 @@ describe('desktop player interaction', () => {
 
   it('only offers a countdown during the last fifteen seconds and allows cancellation', async () => {
     const view = await mountView({
-      desktop: true, duration: 100, position: 84, nextUp: { nextTitle: 'S1E2' },
+      desktop: true,
+      duration: 100,
+      position: 84,
+      nextUp: { nextTitle: 'S1E2' },
     })
     expect(view.find('.up-next').exists()).toBe(false)
     await view.setProps({ position: 85 })
@@ -283,8 +286,11 @@ describe('desktop player interaction', () => {
 
   it('uses the available server quality and shared trickplay sheet', async () => {
     const view = await mountView({
-      desktop: true, quality: 0, qualities: [{ label: '720p', height: 720 }],
-      duration: 100, trickplay: { ready: true, sprites: [{ url: '/frame.webp' }] },
+      desktop: true,
+      quality: 0,
+      qualities: [{ label: '720p', height: 720 }],
+      duration: 100,
+      trickplay: { ready: true, sprites: [{ url: '/frame.webp' }] },
     })
     await view.get('[aria-label="player.quality"]').trigger('click')
     await view.findAll('.panel button').at(-1).trigger('click')
@@ -301,11 +307,18 @@ describe('desktop player interaction', () => {
 })
 
 describe('episode navigation boundaries', () => {
-  it.each([[false, true], [true, false], [false, false]])(
+  it.each([
+    [false, true],
+    [true, false],
+    [false, false],
+  ])(
     'keeps both buttons and blocks unavailable episodes (previous=%s, next=%s)',
     async (hasPrevious, hasNext) => {
       const view = await mountView({ desktop: true, showNavigation: true, hasPrevious, hasNext })
-      for (const [direction, enabled] of [['previous', hasPrevious], ['next', hasNext]]) {
+      for (const [direction, enabled] of [
+        ['previous', hasPrevious],
+        ['next', hasNext],
+      ]) {
         const button = view.get('[aria-label="player.' + direction + 'Episode"]')
         expect(button.attributes('disable')).toBe(String(!enabled))
         await button.trigger('click')
@@ -320,5 +333,59 @@ describe('episode navigation boundaries', () => {
     expect(view.find('[aria-label="player.previousEpisode"]').exists()).toBe(false)
     expect(view.find('[aria-label="player.nextEpisode"]').exists()).toBe(false)
     view.unmount()
+  })
+})
+
+describe('desktop player extensions', () => {
+  it('handles controller shortcuts and seeks using the chapter list', async () => {
+    const view = await mountView({ desktop: true, duration: 1200 })
+    const send = (detail) =>
+      document.dispatchEvent(new CustomEvent('streamarr-tv', { detail, cancelable: true }))
+    try {
+      expect(send('play')).toBe(false)
+      expect(view.emitted('toggle-pause')).toHaveLength(1)
+      send('forward')
+      expect(view.emitted('seek')).toEqual([[10]])
+      send('search')
+      await view.vm.$nextTick()
+      await view.findAll('.chapter-list button')[1].trigger('click')
+      expect(view.emitted('seek-to')).toEqual([[60]])
+      send('menu')
+      await view.vm.$nextTick()
+      expect(view.find('.panel select').exists()).toBe(true)
+      send('back')
+      expect(view.emitted('close')).toBeUndefined()
+      send('back')
+      expect(view.emitted('close')).toHaveLength(1)
+    } finally {
+      view.unmount()
+    }
+  })
+
+  it('passes delays in seconds, sizes in factors and explicit colors to mpv', async () => {
+    const view = await mountView({ desktop: true })
+    try {
+      await view.get('[data-test="native-settings"]').trigger('click')
+      const sliders = view.findAll('.panel input')
+      await sliders[1].setValue('150')
+      await sliders[2].setValue('-200')
+      await sliders[3].setValue('50')
+      await view.findAll('.panel select')[1].setValue('#FFDD55')
+      await view.findAll('.panel select')[2].setValue('#A6000000')
+      await view.get('button[aria-pressed]').trigger('click')
+      expect(view.emitted('property')).toEqual(
+        expect.arrayContaining([
+          ['sub-scale', 1.5],
+          ['sub-delay', -0.2],
+          ['audio-delay', 0.05],
+          ['sub-color', '#FFDD55'],
+          ['sub-back-color', '#A6000000'],
+          ['dialogBoost', true],
+        ]),
+      )
+    } finally {
+      view.unmount()
+      localStorage.removeItem('streamarr:mpv:style')
+    }
   })
 })

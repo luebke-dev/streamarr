@@ -65,6 +65,11 @@
 
         <q-separator v-if="selectedRemoteDevice" />
 
+        <q-item v-if="sessionNowPlaying?.media_guid && !selectedRemoteDevice?.is_cast_target" clickable v-close-popup
+          @click="receivePlayback(selectedRemoteDevice,$router).catch(()=>false)">
+          <q-item-section avatar><q-icon name="mdi-play-circle-outline"/></q-item-section>
+          <q-item-section>{{ $t('playPage.nativePlayback.receive') }}</q-item-section>
+        </q-item>
         <!-- Selected Device Info -->
         <q-item v-if="selectedRemoteDevice" class="bg-grey-9">
           <q-item-section avatar>
@@ -323,6 +328,7 @@
 </template>
 
 <script setup>
+import { receivePlayback } from 'src/services/mediaHandoff'
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'

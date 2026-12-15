@@ -104,6 +104,9 @@
       :notices="nativePlayer.state.value.notices"
       :subtitle="contentSubtitle"
       :desktop="isDesktopApp()"
+      :item-guid="uuid"
+      :offline="localOnly()"
+      :retry="desktopRetry"
       :trickplay="desktopSprites"
       :next-up="desktopNext"
       :skip="nativeSkip"
@@ -111,7 +114,7 @@
       :quality="selectedQuality"
       :transcoding="nativePlayer.summary.value?.is_transcode"
       @change-quality="changeDesktopQuality"
-      @cancel-next="cancelAdvance = true"
+      @cancel-next="cancelDesktopNext"
       @skip="seekNativeMarker"
       @property="nativePlayer.setTrackProperty"
       :rate="nativePlayer.state.value.rate || 1"
@@ -233,6 +236,8 @@ import { useDownloadPolling } from 'src/composables/useDownloadPolling'
 import { useViewingProgress } from 'src/composables/useViewingProgress'
 import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
+import { confirmPlayback } from 'src/services/mediaHandoff'
+import { useDesktopContinuity } from 'src/composables/useDesktopContinuity'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
 import { localPlaybackUrl } from 'src/services/nativeOffline'
@@ -370,11 +375,38 @@ const showReportDialog = ref(false)
 // Download status
 const streamInfo = ref(null) // Stream info for admin debug panel
 const offlineObjectMediaGuid = ref('')
+const playingDownload = ref(false)
+let bypassDownload = false
+let localOpening = false
+async function openDownload(response) {
+  const id=uuid.value
+  localOpening=true
+  playingDownload.value=true
+  try {
+    if(isDesktopApp()){
+      await nativePlayer.start(id,requestedStartPosition.value,null,response.offlineKey)
+      status.value='native-streaming'
+      loading.value=false
+      if (!localOnly()) {
+        void loadPlaybackPreferences()
+        startProgressUpdates()
+      }
+    }else{
+      await setupStreamablePlayback(response)
+    }
+    if(nativePlayer.state.value.error || status.value==='error') throw Error('Local playback failed')
+    return true
+  }catch{
+    playingDownload.value=false
+    await nativePlayer.stop()
+    return false
+  }finally{localOpening=false}
+}
 
 const uuid = computed(() => {
   return route.params.id || route.params.guid || ''
 })
-const contentType = computed(() => route.query.type || 'movie') // 'movie' or 'episode'
+const contentType = computed(() => route.query.type || (route.query.play_command && (contentInfo.value?.episode_number != null || contentInfo.value?.media_type === 'EPISODES') ? 'episode' : 'movie')) // 'movie' or 'episode'
 const playlistId = computed(() => route.query.playlist || route.query.playlist_id || '')
 const playlistIndex = computed(() => {
   const parsed = Number.parseInt(route.query.playlist_index || '0', 10)
@@ -805,37 +837,27 @@ const prefersOfflinePlayback = () => {
   return ['1', 'true', 'yes'].includes(requested) || navigator.onLine === false
 }
 
-const tryOfflinePlayback = async () => {
-  if (!prefersOfflinePlayback() && !localOnly()) return null
+const tryOfflinePlayback = async (sourceId) => {
+  const id = uuid.value
+  const native = nativeSurfaceRequested.value || isDesktopApp()
+  if (!native && !prefersOfflinePlayback()) return null
 
-  // On Android an offline copy is a file, not an object URL: the native decoder cannot open
-  // `blob:` (it would be a URL inside this JavaScript context), while `file://` is exactly what
-  // the player's DefaultDataSource reads from disk. Same decision as the web branch below, one
-  // layer lower — and it is why a downloaded film plays in airplane mode.
-  if (nativeSurfaceRequested.value) {
-    if (navigator.onLine) {
-      try {
-        await offlineStore.fetchManifest({force: true})
-        if (!offlineStore.findManifestItem(uuid.value, {forDownload: true})) return null
-      } catch (error) {
-        if (error.response && error.response.status < 500) throw error
-      }
+  if (native) {
+    const item = offlineItem(id)
+    if (!item || !(await checkDownloads())) return null
+    if (sourceId && item.fileGuid && item.fileGuid !== sourceId) return null
+    if (navigator.onLine && !localOnly() && !authStore.serverUnavailable) {
+      await offlineStore.fetchManifest({force:true})
+      const entry = offlineStore.findManifestItem(id, { forDownload: true })
+      if (!entry || (sourceId && entry.file_guid !== sourceId)) return null
     }
-    const key = offlineItem(uuid.value)?.key
-    const localUrl = key && await localPlaybackUrl(key).catch(() => null)
-    if (localUrl) {
-      offlineObjectMediaGuid.value = uuid.value
-      return {
-        status: 'ready',
-        direct_play: true,
-        direct_file_url: localUrl,
-        duration: contentInfo.value?.duration || 0,
-        media_source_id: null,
-        message: 'Ready to play from the local copy',
-        stream_info: { source: 'offline_file' },
-      }
+    const localUrl = await localPlaybackUrl(item.key)
+    if (!localUrl || uuid.value !== id || offlineItem(id)?.key !== item.key) return null
+    return {
+      status:'ready', direct_play:true, direct_file_url:localUrl, offlineKey:item.key,
+      duration:contentInfo.value?.duration || item.duration || 0,
+      stream_info:{source:'offline_file'},
     }
-    return null
   }
 
   try {
@@ -956,6 +978,9 @@ const nativePlayer = useNativePlayback({
   },
 })
 
+watch(()=>nativePlayer.state.value.loaded,loaded=>{
+  if(loaded && nativePlayer.state.value.itemGuid===uuid.value)void confirmPlayback(uuid.value).catch(()=>{})
+})
 const desktopSession = computed(() => isDesktopApp() ? nativePlayer.summary.value : null)
 watch(desktopSession, (session) => {
   if (session && session.item_guid === uuid.value) markers.value = session.markers ?? null
@@ -976,6 +1001,20 @@ async function changeDesktopQuality(index) {
 const qualityChoices = ref([])
 const selectedQuality = ref(0)
 const cancelAdvance = ref(false)
+function cancelDesktopNext(){cancelAdvance.value=true;discardNext()}
+const { retry:desktopRetry, recover:recoverDesktop, discard:discardNext, prepare:prepareNext, ready:nextReady } = useDesktopContinuity({
+  player:nativePlayer, guid:uuid, markers,
+  next: () => !cancelAdvance.value && !partyStore.isInParty && contentType.value === 'episode' && nextPlaybackItemData.value?.guid,
+  downloaded: id => !!offlineItem(id),
+  enabled:()=>isDesktopApp() && status.value==='native-streaming' && !localOnly() && !switchingSurface,
+  release:(id,token)=>stopStreaming(id,token,false),
+  fail:message=>{
+    errorMessage.value=message || t('playPage.nativePlayback.interrupted')
+    loading.value=false
+    status.value='error'
+    void nativePlayer.stop()
+  },
+})
 
 async function loadServerQualities(item, generation) {
   try {
@@ -1005,6 +1044,7 @@ let switchingSurface = false
 
 function invalidateSurface() {
   nativeGeneration++
+  playingDownload.value=bypassDownload=false
   cancelAdvance.value = false
   selectedQuality.value = 0
   qualityChoices.value = []
@@ -1063,8 +1103,21 @@ async function restartSurfaceStream(seconds, fallback = false, change = null, pa
 }
 
 watch(() => nativePlayer.state.value.error, (error) => {
-  if (!error || !usingNativePlayer.value) return
+  if (!error || localOpening || !usingNativePlayer.value) return
+  if (playingDownload.value && !localOnly() && !authStore.serverUnavailable && !bypassDownload) {
+    const id=uuid.value
+    const position=nativePlayer.state.value.position || requestedStartPosition.value
+    bypassDownload=true
+    playingDownload.value=false
+    void nativePlayer.stop().then(()=>{
+      if(id!==uuid.value)return
+      isStartingPlayback.value=false
+      void startPlayback(position)
+    })
+    return
+  }
   if (isDesktopApp()) {
+    if (recoverDesktop()) return
     errorMessage.value = error
     loading.value = false
     status.value = 'error'
@@ -1081,6 +1134,7 @@ watch(() => nativePlayer.state.value.error, (error) => {
 })
 
 function seekNativeMarker(seconds) {
+  if (isDesktopApp() && videoDuration.value>0 && seconds>=videoDuration.value-25) prepareNext(true)
   if (seconds >= videoDuration.value && videoDuration.value > 0) {
     if (isDesktopApp() && (!hasNextPlaybackItem.value || cancelAdvance.value)) return nativePlayer.seek(seconds)
     return onVideoEnded()
@@ -1217,7 +1271,7 @@ const onSelectSubtitleTrack = async (trackId) => {
   nativeTracks.value = await nativePlayer.fetchTracks().catch(() => nativeTracks.value)
 }
 
-const startPlayback = async () => {
+const startPlayback = async (recoveryPosition = null) => {
   if (isStartingPlayback.value) return
   isStartingPlayback.value = true
 
@@ -1232,7 +1286,7 @@ const startPlayback = async () => {
     const routeProfileId = stringRouteQuery('profile_id')
     const routeDeviceGuid = stringRouteQuery('device_guid')
     const routeMediaSourceId = stringRouteQuery('media_source_id')
-    const routeStartPosition = numericRouteQuery('t')
+    const routeStartPosition = Number.isFinite(recoveryPosition) ? recoveryPosition : numericRouteQuery('t')
     const routeAudioTrack = numericRouteQuery('audio_stream_index')
     const routeSubtitleStreamIndex = numericRouteQuery('subtitle_stream_index')
 
@@ -1284,14 +1338,21 @@ const startPlayback = async () => {
     })
     nativeSurfaceRequested.value = wantsNative && native?.negotiation === 'ui'
 
-    const offlineResponse = await tryOfflinePlayback()
-    if (offlineResponse) {
+    const id = uuid.value
+    const offlineResponse = !bypassDownload && (wantsNative || prefersOfflinePlayback()) &&
+      await tryOfflinePlayback(routeMediaSourceId).catch(() => null)
+    if (id!==uuid.value) return
+    if (offlineResponse?.offlineKey) {
+      if(await openDownload(offlineResponse))return
+      if (id!==uuid.value || localOnly())return
+      bypassDownload=true
+    } else if (offlineResponse) {
       await setupStreamablePlayback(offlineResponse)
       return
     }
 
     if (wantsNative && native?.negotiation === 'shell') {
-      await startNativePlayback()
+      await startNativePlayback(recoveryPosition)
       return
     }
 
@@ -1352,6 +1413,7 @@ const startPlayback = async () => {
 const restartNativePlayback = async () => {
   // The stored position is ignored on purpose: the user asked to start over, and
   // passing `0` is how the shell is told so.
+  if (playingDownload.value) return nativePlayer.seek(0)
   if (nativeSurfaceRequested.value) {
     if (nativeOptions) return restartSurfaceStream(0)
     return nativePlayer.seek(0)
@@ -1359,13 +1421,16 @@ const restartNativePlayback = async () => {
   await nativePlayer.restartAt(0)
 }
 
-const startNativePlayback = async () => {
-  const override = numericRouteQuery('t')
+const startNativePlayback = async (recoveryPosition) => {
+  const override = Number.isFinite(recoveryPosition) ? recoveryPosition : numericRouteQuery('t')
   try {
     nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
     void loadServerQualities(uuid.value, nativeGeneration)
     void loadPlaybackPreferences()
-    const result = await nativePlayer.start(uuid.value, override ?? null)
+    const requestedId=uuid.value
+    await nextReady(requestedId)
+    if(requestedId!==uuid.value)return null
+    const result = await nativePlayer.start(requestedId, override ?? null)
     status.value = 'native-streaming'
     loading.value = false
     lastPosition.value = 0
@@ -1649,6 +1714,7 @@ watch(
   () => route.params.id,
   (newId, oldId) => {
     if (newId && newId !== oldId) {
+      cancelAdvance.value=false
       // Stop current streaming session before loading new content
       if (sessionId.value && playToken.value) {
         stopStreaming(sessionId.value, playToken.value).catch((e) =>
@@ -1685,17 +1751,21 @@ watch(
 
 // Save progress and stop stream on page unload (handled by useViewingProgress composable above)
 
-const localOnly = () => isAndroidApp() && (route.path.startsWith('/offline/') || prefersOfflinePlayback())
+const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.path.startsWith('/offline/') || prefersOfflinePlayback())
 
 async function checkContent() {
-  if (!localOnly()) return checkServerContent()
-  nativeSurfaceRequested.value = true
-  const allowed = await checkDownloads().catch(() => false)
-  const item = allowed && offlineItem(uuid.value)
+  if (!localOnly()) {
+    await checkServerContent()
+    // A cached title can still play when Wi-Fi is up but the server is down.
+    if (!authStore.serverUnavailable || status.value !== 'error' || !offlineItem(uuid.value)) return
+  }
+  nativeSurfaceRequested.value = isAndroidApp()
+  const item = offlineItem(uuid.value)
   if (item) {
     contentInfo.value = await describeDownload(item)
+    requestedStartPosition.value = numericRouteQuery('t') || 0
     const response = await tryOfflinePlayback().catch(() => null)
-    if (response) return setupStreamablePlayback(response)
+    if (response && await openDownload(response))return
   }
   loading.value = false
   status.value = 'error'

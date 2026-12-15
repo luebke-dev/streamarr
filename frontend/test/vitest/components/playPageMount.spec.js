@@ -47,3 +47,51 @@ it.each([false, true])('handles native episode completion with cancellation %s',
   expect(router.currentRoute.value.path).toBe(cancel ? '/play/test' : '/play/next')
   view.unmount()
 })
+
+it('advances at an automatic outro marker before the final 25 seconds', async () => {
+  const { view, router } = await mountEpisode()
+  const page = view.vm
+  page.status = 'native-streaming'
+  page.loading = false
+  page.hasNextEpisode = true
+  page.nextEpisodeData = { guid: 'next', title: 'Second episode' }
+  page.nativePlayer.fetchTracks = vi.fn().mockResolvedValue([])
+  page.markers = { outro_start: 1300, outro_end: 1500 }
+  page.playbackPrefs = { skip_outro_mode: 'auto' }
+  page.videoDuration = 1500
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/play/test')
+  page.nativePlayer.state.value = { itemGuid: 'test', loaded: true, position: 1301, duration: 1500 }
+  await flushPromises()
+  expect(router.currentRoute.value.path).toBe('/play/next')
+  view.unmount()
+})
+
+vi.mock('src/services/offlineLibrary', () => ({
+  offlineItem: () => ({ key: 'local-key' }),
+  checkDownloads: async () => true,
+}))
+vi.mock('src/services/nativeOffline', () => ({
+  localPlaybackUrl: vi.fn(),
+}))
+
+it('prefers a permitted local copy on a normal online play route', async () => {
+  const { localPlaybackUrl } = await import('src/services/nativeOffline')
+  const { view } = await mountEpisode()
+  const page = view.vm
+  page.nativeSurfaceRequested = true
+  page.offlineStore.fetchManifest = vi.fn()
+  page.offlineStore.findManifestItem = vi.fn().mockReturnValue({ status: 'ready', file_guid: 'file' })
+  localPlaybackUrl.mockResolvedValueOnce('file:///movie.mp4')
+  expect(await page.tryOfflinePlayback('alternate')).toBeNull()
+  expect(await page.tryOfflinePlayback('file')).toMatchObject({
+    direct_file_url: 'file:///movie.mp4',
+    offlineKey: 'local-key',
+  })
+  localPlaybackUrl.mockResolvedValueOnce(null)
+  expect(await page.tryOfflinePlayback()).toBeNull()
+  page.offlineStore.findManifestItem.mockReturnValue(null)
+  expect(await page.tryOfflinePlayback()).toBeNull()
+  expect(localPlaybackUrl).toHaveBeenCalledTimes(2)
+  view.unmount()
+})

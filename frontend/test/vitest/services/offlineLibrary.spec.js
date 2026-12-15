@@ -2,7 +2,7 @@ import { beforeEach, it, expect, vi } from 'vitest'
 
 const get = vi.fn()
 vi.mock('src/boot/axios', () => ({ api: { get } }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
+vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => true }))
 vi.mock('src/utils/authStorage', () => ({
   getRefreshToken: () => localStorage.getItem('token'),
   getConfiguredServerUrl: () => localStorage.getItem('server'),

@@ -1,5 +1,5 @@
 <template>
-  <q-layout view="lHh Lpr lFf">
+  <q-layout view="lHh Lpr lFf" :data-tv-shell="offline ? true : undefined">
     <q-page-container>
       <router-view />
     </q-page-container>
@@ -7,6 +7,8 @@
 </template>
 
 <script setup>
-// EmptyLayout - minimal layout with no navigation or UI elements
-// Used for pages that need a clean, empty layout (e.g., login, error pages)
+import { useRoute } from 'vue-router'
+import { useCouchMode } from 'src/composables/useCouchMode'
+const offline = useRoute().path.startsWith('/offline')
+if (offline) useCouchMode()
 </script>

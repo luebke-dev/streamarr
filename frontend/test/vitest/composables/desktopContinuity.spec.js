@@ -1,0 +1,129 @@
+import { afterEach, beforeEach, describe, it, expect, vi } from 'vitest'
+import { effectScope, ref, nextTick } from 'vue'
+import { preloadWindow, useDesktopContinuity } from 'src/composables/useDesktopContinuity'
+import { receivePlayback, confirmPlayback, sendPlayback } from 'src/services/mediaHandoff'
+const mocks = vi.hoisted(() => ({
+  preload: vi.fn(),
+  cancelPreload: vi.fn(),
+  get: vi.fn(),
+  post: vi.fn(),
+}))
+vi.mock('src/services/nativePlayer', () => ({ getNativePlayer: () => mocks }))
+vi.mock('src/boot/axios', () => ({ api: mocks }))
+let scope
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.clearAllMocks()
+  scope = effectScope()
+})
+afterEach(() => {
+  scope.stop()
+  vi.useRealTimers()
+})
+function playback() {
+  const state = ref({ itemGuid: 'a', active: false, duration: 1500, position: 0, loaded: true })
+  const player = { state, summary: ref(null), restartAt: vi.fn() }
+  const release = vi.fn(),
+    fail = vi.fn()
+  const result = scope.run(() =>
+    useDesktopContinuity({
+      guid: ref('a'),
+      markers: ref({ credits_start: 1350 }),
+      next: () => 'b',
+      enabled: () => true,
+      player,
+      release,
+      fail,
+    }),
+  )
+  mocks.preload.mockResolvedValue({ session_id: 12, play_token: 'session' })
+  mocks.cancelPreload.mockResolvedValue(true)
+  state.value.active = true
+  return { ...result, player, state: state.value, release, fail }
+}
+describe('desktop episode continuity', () => {
+  it('starts before each potentially skippable marker and falls back to the end', () => {
+    const m = { outro_start: 1000, credits_start: 1200 }
+    expect(preloadWindow(1500, 974, m)).toBe(false)
+    expect(preloadWindow(1500, 975, m)).toBe(true)
+    expect(preloadWindow(1500, 1175, m)).toBe(true)
+    expect(preloadWindow(1500, 1150, m, 2)).toBe(true)
+    expect(preloadWindow(1500, 1475, null)).toBe(true)
+    expect(preloadWindow(1500, 1500, m)).toBe(false)
+  })
+  it('prepares synchronously on a seek to credits, once only', async () => {
+    const p = playback()
+    p.state.position = 1350
+    p.prepare(true)
+    expect(mocks.preload).toHaveBeenCalledTimes(1)
+    await p.ready('b')
+    p.discard()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(p.release).toHaveBeenCalledWith(12, 'session')
+  })
+  it('never releases a consumed session', async () => {
+    const p = playback()
+    p.state.position = 1325
+    mocks.cancelPreload.mockResolvedValue(false)
+    p.player.summary.value = { item_guid: 'b' }
+    await vi.advanceTimersByTimeAsync(1)
+    expect(p.release).not.toHaveBeenCalled()
+  })
+  it('does not reconnect a paused film or a normal end', async () => {
+    const p = playback()
+    p.state.paused = true
+    await nextTick()
+    await vi.advanceTimersByTimeAsync(42000)
+    p.state.paused = false
+    p.state.ended = true
+    await vi.advanceTimersByTimeAsync(42000)
+    expect(p.player.restartAt).not.toHaveBeenCalled()
+  })
+  it('recovers a stall from the current position and caps failed attempts', async () => {
+    const p = playback()
+    p.state.position = 456
+    await nextTick()
+    p.player.restartAt.mockImplementation(async () => {
+      p.state.error = 'network'
+      throw Error('network')
+    })
+    await vi.advanceTimersByTimeAsync(27000)
+    expect(p.player.restartAt).toHaveBeenCalledWith(456)
+    expect(p.player.restartAt).toHaveBeenCalledTimes(3)
+    expect(p.fail).toHaveBeenCalledTimes(1)
+  })
+})
+describe('handoff', () => {
+  const device = { device_id: 'my-phone' }
+  const playing = (guid) => ({
+    data: {
+      now_playing: {
+        media_guid: guid,
+        media_type: 'episode',
+        position_seconds: 65,
+        is_playing: true,
+      },
+    },
+  })
+  it('pauses only after a confirmed start and checks the source again', async () => {
+    mocks.get.mockResolvedValue(playing('a'))
+    const push = vi.fn()
+    await receivePlayback(device, { push })
+    expect(push).toHaveBeenCalledWith({ path: '/play/a', query: { type: 'episode', t: '65' } })
+    expect(mocks.post).not.toHaveBeenCalled()
+    await confirmPlayback('a')
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+    await receivePlayback(device, { push })
+    mocks.get.mockResolvedValue(playing('b'))
+    await confirmPlayback('a')
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+  })
+  it('does not accept an unrelated stream as confirmation', async () => {
+    const remote = { setTargetDevice: vi.fn(), sendPlayCommand: vi.fn().mockResolvedValue(true) }
+    mocks.get.mockResolvedValue(playing('b'))
+    const result = sendPlayback(remote, device, 'a', 65.5, new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(await result).toBe(false)
+    expect(remote.sendPlayCommand).toHaveBeenCalledWith(['a'], { startPositionSeconds: 65 })
+  })
+})

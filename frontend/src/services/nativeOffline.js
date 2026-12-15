@@ -1,3 +1,6 @@
+import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { invoke } from '@tauri-apps/api/core'
+import { listen } from '@tauri-apps/api/event'
 import { getServerUrl, getAccessToken } from 'src/utils/authStorage'
 
 /**
@@ -14,8 +17,28 @@ import { getServerUrl, getAccessToken } from 'src/utils/authStorage'
  */
 
 /** The plugin proxy, or `null` outside a Capacitor shell. Same access path as the player. */
+const desktop = {
+  async download({ mediaGuid: key, url }) {
+    const path = new URL(url).pathname
+    const match = /^\/api\/media\/([a-f0-9-]+)\/files\/([a-f0-9-]+)\/download$/i.exec(path)
+    if (!match) throw new Error('Ungültiger Download')
+    await invoke('offline_download', { key, media: match[1], source: match[2] })
+  },
+  downloads: () => invoke('offline_files'),
+  deleteDownload: async ({ mediaGuid: key }) => ({
+    deleted: await invoke('offline_delete', { key }),
+  }),
+  async localFile({ mediaGuid }) {
+    const found = (await this.downloads()).items.some((item) => item.mediaGuid === mediaGuid)
+    return found ? { path: 'streamarr-offline:' + mediaGuid } : null
+  },
+  async addListener(name, callback) {
+    return { remove: await listen(name, (event) => callback(event.payload)) }
+  },
+}
 function nativePlugin() {
   if (typeof window === 'undefined') return null
+  if (isDesktopApp()) return desktop
   return window.Capacitor?.Plugins?.StreamarrPlayer ?? null
 }
 
@@ -79,6 +102,7 @@ export async function localPlaybackUrl(mediaGuid) {
   const result = await plugin.localFile({ mediaGuid })
   const path = result?.path
   if (!path) return null
+  if (plugin === desktop) return path
   return path.startsWith('file://') ? path : `file://${path}`
 }
 

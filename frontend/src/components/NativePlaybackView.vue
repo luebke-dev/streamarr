@@ -23,6 +23,9 @@
       :aria-label="label('unlock')"
       @click="locked = false"
     />
+    <div v-if="retry && !loaded" role="status" class="reconnecting">
+      {{ label('retry') }} · {{ retry }}/3
+    </div>
     <template v-if="desktop && !locked && loaded">
       <SkipOverlay
         v-if="skip?.[0]"
@@ -191,7 +194,46 @@
             @click="chooseQuality(i)"
           />
         </div>
+        <div v-if="panel === 'handoff'" class="panel">
+          <DesktopHandoff :guid="itemGuid" :position="position" @sent="runAction('close')" />
+        </div>
+        <div v-if="panel === 'chapters'" class="panel chapter-list">
+          <strong>{{ label(chapters.length ? 'chapters' : 'intervals') }}</strong>
+          <button
+            v-for="(chapter, i) in timeline"
+            :key="i"
+            type="button"
+            :aria-current="
+              position >= chapter.start_seconds &&
+              (!timeline[i + 1] || position < timeline[i + 1].start_seconds)
+            "
+            @click="chooseChapter(chapter.start_seconds)"
+          >
+            <span v-if="trickplay" :style="trickplayFrame(trickplay, chapter.start_seconds)" />
+            <span
+              ><b>{{ chapter.title || (chapters.length ? '#' + (i + 1) : '') }}</b>
+              {{ formatTime(chapter.start_seconds) }}</span
+            >
+          </button>
+        </div>
         <div v-if="panel === 'settings'" class="panel">
+          <q-btn
+            v-if="desktop && !offline && itemGuid && !inParty"
+            flat
+            no-caps
+            icon="mdi-devices"
+            :label="label('transfer')"
+            @click="toggle('handoff')"
+          />
+          <q-btn
+            v-if="desktop"
+            flat
+            no-caps
+            icon="mdi-book-open-page-variant-outline"
+            :label="label('chapters')"
+            @click="toggle('chapters')"
+          />
+
           <label
             >{{ label('brightness') }} · {{ brightness }}
             <input
@@ -214,6 +256,40 @@
               </option>
             </select>
           </label>
+          <template v-if="desktop">
+            <label v-for="(values, key) in colors" :key="key"
+              >{{ label(key) }}
+              <select v-model="settings[key]">
+                <option v-for="(color, name) in values" :key="name" :value="color">
+                  {{ label(name) }}
+                </option>
+              </select>
+            </label>
+            <label v-for="(range, key) in ranges" :key="key"
+              >{{ label(key) }} · {{ settings[key] }}{{ key === 'size' ? '%' : ' ms' }}
+              <input
+                type="range"
+                :min="range[0]"
+                :max="range[1]"
+                :step="range[2]"
+                v-model.number="settings[key]"
+              />
+            </label>
+            <q-btn
+              flat
+              no-caps
+              :icon="settings.dialogue ? 'mdi-checkbox-marked' : 'mdi-checkbox-blank-outline'"
+              :aria-pressed="settings.dialogue"
+              :label="label('dialogue')"
+              @click="settings.dialogue = !settings.dialogue"
+            />
+            <q-btn
+              flat
+              no-caps
+              :label="label('reset')"
+              @click="Object.assign(settings, defaults)"
+            />
+          </template>
           <q-btn
             flat
             no-caps
@@ -366,10 +442,20 @@
 </template>
 
 <script setup>
+import { usePlayerPad } from 'src/composables/usePlayerPad'
 import SkipOverlay from './SkipOverlay.vue'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { trickplayFrame } from 'src/composables/trickplayFrame'
-import { computed, onMounted, onBeforeUnmount, watch, ref, getCurrentInstance } from 'vue'
+import {
+  defineAsyncComponent,
+  reactive,
+  computed,
+  onMounted,
+  onBeforeUnmount,
+  watch,
+  ref,
+  getCurrentInstance,
+} from 'vue'
 import { useInterval } from 'src/composables/useInterval'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
@@ -383,8 +469,12 @@ import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
  * variant carries a `kind`, which is its translation key, plus whatever data the message
  * needs.
  */
+const DesktopHandoff = defineAsyncComponent(() => import('./DesktopHandoff.vue'))
 const props = defineProps({
   desktop: Boolean,
+  itemGuid: String,
+  offline: Boolean,
+  retry: Number,
   quality: Number,
   qualities: { type: Array, default: () => [] },
   transcoding: Boolean,
@@ -415,6 +505,24 @@ const props = defineProps({
   tracks: { type: Object, default: null },
 })
 
+const emit = defineEmits([
+  'skip',
+  'cancel-next',
+  'property',
+  'change-quality',
+  'previous',
+  'next',
+  'party',
+  'speed',
+  'seek-to',
+  'close',
+  'restart',
+  'select-audio',
+  'select-subtitle',
+  'toggle-pause',
+  'seek',
+  'toggle-fullscreen',
+])
 const instance = getCurrentInstance()
 const label = (key) => instance.proxy.$t('playPage.nativePlayback.' + key)
 const remaining = computed(() => Math.ceil(props.duration - props.position))
@@ -473,6 +581,10 @@ useInterval(
   1000,
   { immediate: true },
 )
+function chooseChapter(seconds) {
+  dismiss()
+  emit('seek-to', seconds)
+}
 function chooseQuality(i) {
   dismiss()
   if (props.quality !== i) emit('change-quality', i)
@@ -536,7 +648,7 @@ useInterval(
 )
 function toggle(name) {
   panel.value = panel.value === name ? '' : name
-  if (panel.value === 'info') void refreshMetrics()
+  if (panel.value === 'info' || panel.value === 'chapters') void refreshMetrics()
   showControls()
 }
 function runAction(action) {
@@ -656,24 +768,83 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', keyboard, true)
 })
 
-const emit = defineEmits([
-  'skip',
-  'cancel-next',
-  'property',
-  'change-quality',
-  'previous',
-  'next',
-  'party',
-  'speed',
-  'seek-to',
-  'close',
-  'restart',
-  'select-audio',
-  'select-subtitle',
-  'toggle-pause',
-  'seek',
-  'toggle-fullscreen',
-])
+const ranges = {
+  size: [50, 250, 10],
+  subDelay: [-10000, 10000, 100],
+  audioDelay: [-2000, 2000, 50],
+}
+const colors = {
+  color: { white: '#FFFFFF', yellow: '#FFDD55', blue: '#86DAFF' },
+  background: { transparent: '#00000000', dark: '#A6000000', black: '#FF000000' },
+}
+const defaults = {
+  size: 100,
+  subDelay: 0,
+  audioDelay: 0,
+  dialogue: false,
+  color: colors.color.white,
+  background: colors.background.transparent,
+}
+const settings = reactive({ ...defaults })
+const styleKey = 'streamarr:mpv:style'
+if (props.desktop) {
+  try {
+    const saved = JSON.parse(localStorage.getItem(styleKey) || '{}')
+    for (const [key, values] of Object.entries(colors))
+      if (Object.values(values).includes(saved[key])) settings[key] = saved[key]
+    if (saved.size >= 50 && saved.size <= 250) settings.size = Number(saved.size)
+    settings.dialogue = saved.dialogue === true
+  } catch {
+    /* settings are optional */
+  }
+}
+const properties = computed(() => ({
+  'sub-scale': settings.size / 100,
+  'sub-color': settings.color,
+  'sub-back-color': settings.background,
+  'sub-delay': settings.subDelay / 1000,
+  'audio-delay': settings.audioDelay / 1000,
+  dialogBoost: settings.dialogue,
+}))
+watch(
+  [() => props.loaded, properties],
+  ([loaded, values], [wasLoaded, old = {}]) => {
+    if (!props.desktop || !loaded) return
+    for (const [key, value] of Object.entries(values))
+      if (!wasLoaded || old[key] !== value) emit('property', key, value)
+    const { size, color, background, dialogue } = settings
+    try {
+      localStorage.setItem(styleKey, JSON.stringify({ size, color, background, dialogue }))
+    } catch {
+      /* optional */
+    }
+  },
+  { immediate: true },
+)
+const serverChapters = ref([])
+const chapters = computed(() =>
+  serverChapters.value.length ? serverChapters.value : metrics.value.chapters || [],
+)
+const timeline = computed(() => {
+  if (chapters.value.length) return chapters.value
+  const interval = Math.max(60, Math.ceil(props.duration / 1200) * 60)
+  return Array.from({ length: Math.ceil(props.duration / interval) }, (_, i) => ({
+    start_seconds: i * interval,
+  }))
+})
+watch([() => props.itemGuid, panel], async ([id, name], [oldId]) => {
+  if (id !== oldId) serverChapters.value = []
+  if (name !== 'chapters' || !id || props.offline || serverChapters.value.length) return
+  try {
+    const { api } = await import('src/boot/axios')
+    const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/chapters')
+    if (id === props.itemGuid && Array.isArray(data))
+      serverChapters.value = data.filter((c) => Number.isFinite(c.start_seconds))
+  } catch {
+    /* mpv chapters or intervals remain available */
+  }
+})
+usePlayerPad({ props, emit, panel, toggle, dismiss, showControls, locked })
 
 /** The interpolation values for one notice, formatted for the current locale. */
 function noticeParams(notice) {
@@ -683,6 +854,43 @@ function noticeParams(notice) {
 </script>
 
 <style scoped>
+.reconnecting {
+  position: absolute;
+  top: 15%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #09121dee;
+  border-radius: 20px;
+  padding: 8px 18px;
+  z-index: 2;
+}
+.chapter-list button {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  background: #ffffff0b;
+  color: inherit;
+  gap: 12px;
+  border: 0;
+  border-radius: 8px;
+  overflow: hidden;
+  padding: 8px;
+  cursor: pointer;
+}
+.chapter-list button[aria-current='true'] {
+  background: #256eaa66;
+}
+.chapter-list button span:first-child {
+  flex-shrink: 0;
+  border-radius: 5px;
+}
+.chapter-list b {
+  display: block;
+}
+.native-playback :focus-visible {
+  outline: 2px solid #88ceff;
+  outline-offset: 2px;
+}
 .native-playback {
   position: fixed;
   touch-action: none;

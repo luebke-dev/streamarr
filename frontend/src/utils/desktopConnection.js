@@ -4,6 +4,10 @@ import { setServerUrl } from 'src/utils/authStorage'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 import { DEVICE_ID_KEY } from 'src/utils/deviceIdentity'
 
+let offlineIdentity
+export function desktopOfflineOwner() {
+  return offlineIdentity?.exp * 1000 > Date.now() ? offlineIdentity.owner : null
+}
 export async function synchronizeDesktopConnection() {
   if (!isDesktopApp()) return null
   const connection = await invoke('desktop_connection')
@@ -12,6 +16,7 @@ export async function synchronizeDesktopConnection() {
       typeof connection.device_id !== 'string' || !connection.device_id || connection.device_id.length > 128) {
     throw new Error('Invalid desktop connection metadata')
   }
+  offlineIdentity = connection.offline
   setServerUrl(connection.server_url.replace(/\/+$/, ''))
   setLocalStorageItem(DEVICE_ID_KEY, connection.device_id)
   return connection
