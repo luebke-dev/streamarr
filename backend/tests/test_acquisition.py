@@ -387,3 +387,27 @@ def test_unrelated_season_pack_rejected():
         season=1,
         episode=5,
     ).is_match
+
+
+async def test_dispatch_recovers_after_outage(db_session, test_user):
+    from streamarr.models.media_watch import MediaCase
+
+    db = db_session
+    a = item()
+    case = MediaCase(
+        media_item_guid=a.guid,
+        user_guid=test_user.guid,
+        kind="request",
+        status="approved",
+        quality="auto",
+    )
+    db.add_all([a, case])
+    with patch("streamarr.worker.acquire_request.kiq", side_effect=ConnectionError):
+        await ac.enqueue(db, case)
+    await db.refresh(case)
+    assert case.status == "approved" and case.dispatch_id is None
+    with patch("streamarr.worker.acquire_request.kiq", new_callable=AsyncMock) as send:
+        assert await ac.retry_approved(db) == 1
+        assert await ac.retry_approved(db) == 0
+        send.assert_awaited_once_with(str(case.guid), str(case.dispatch_id))
+    assert case.status == "queued" and case.dispatch_id is not None

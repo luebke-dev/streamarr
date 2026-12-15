@@ -1,5 +1,7 @@
 """Policy shared by Smart Play, availability, requests and the existing download worker."""
 
+import logging
+
 from datetime import datetime, UTC, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
@@ -14,6 +16,7 @@ from streamarr.models.user import User
 from streamarr.services.settings import SettingsService
 from streamarr.services.quality_profile import plugin_key_for
 
+logger = logging.getLogger(__name__)
 KEY = "automation.media_policy"
 ACTIVE = ("pending", "approved", "queued", "waiting")
 
@@ -181,8 +184,7 @@ async def submit(db, user, item, kind, text, quality="auto"):
                     MediaCase.kind == "request",
                     MediaCase.user_guid == user.guid,
                     MediaCase.created_at
-                    >= datetime.now(UTC)
-                    - timedelta(days=cfg.days),
+                    >= datetime.now(UTC) - timedelta(days=cfg.days),
                     MediaCase.status.notin_(("declined", "cancelled")),
                     MediaItem.media_type == item.media_type,
                 )
@@ -221,26 +223,63 @@ async def submit(db, user, item, kind, text, quality="auto"):
                 message=f"{kind} · {status} · {quality}",
             )
         )
-    await db.commit()
     if status == "approved":
-        await enqueue(db, case, item)
+        await enqueue(db, case)
+    else:
+        await db.commit()
     return case
 
 
-async def enqueue(db, case, item):
+async def enqueue(db, case):
+    # The approved case is the durable outbox entry. A crash before dispatch
+    # or a broker outage leaves it eligible for the scheduled dispatcher.
+    await db.commit()
+    await dispatch_approved(db, case.guid)
+
+
+async def dispatch_approved(db, guid):
     from streamarr.worker import acquire_request
 
+    case = await db.scalar(
+        select(MediaCase)
+        .filter_by(guid=guid, kind="request", status="approved")
+        .with_for_update(skip_locked=True)
+        .execution_options(populate_existing=True)
+    )
+    if case is None:
+        return False
+    item = await db.get(MediaItem, case.media_item_guid)
+    # Keep the row locked through publish. The worker takes the same lock,
+    # so it cannot consume a message before the queued transition commits.
+    dispatch_id = str(uuid4())
+    try:
+        await acquire_request.kiq(str(case.guid), dispatch_id)
+    except Exception:
+        logger.exception("Broker unavailable for request %s; retrying later", guid)
+        case.updated_at = datetime.now(UTC)
+        await db.commit()
+        return False
     case.status = "queued"
     note(case, None, "")
+    case.dispatch_id = UUID(dispatch_id)
     notify(db, case, item.title)
     await db.commit()
-    try:
-        await acquire_request.kiq(str(case.guid))
-    except Exception:
-        case.status = "waiting"
-        note(case, None, "Queue unavailable")
-        notify(db, case, item.title)
-        await db.commit()
+    return True
+
+
+async def retry_approved(db):
+    ids = list(
+        await db.scalars(
+            select(MediaCase.guid)
+            .filter_by(status="approved", kind="request")
+            .order_by(MediaCase.updated_at, MediaCase.guid)
+            .limit(25)
+        )
+    )
+    count = 0
+    for guid in ids:
+        count += await dispatch_approved(db, guid)
+    return count
 
 
 async def complete(db, item_id):
