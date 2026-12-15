@@ -213,7 +213,7 @@ def build_ffmpeg_command(
 ) -> list[str]:
     """Build FFmpeg command for transcoding."""
 
-    cmd = []
+    cmd: list[str] = []
     hw = hw_accel or {}
     _input(
         cmd,

@@ -7,7 +7,7 @@ import shutil
 from functools import lru_cache
 from typing import Any
 
-from sqlmodel.ext.asyncio.session import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.computing.base import ComputingBase
 from streamarr.computing.docker import DockerComputingProvider

@@ -30,7 +30,7 @@ class TranslationService:
         return result.scalar_one_or_none()
 
     async def get_translated_fields(
-        self, media_item, user_language: str
+        self, media_item, user_language: str | None
     ) -> dict:
         """
         Get title/description/tagline in the user's preferred language.
@@ -161,7 +161,7 @@ class TranslationService:
         return len(rows)
 
     async def apply_translations(
-        self, items: list, user_language: str
+        self, items: list, user_language: str | None
     ) -> list:
         """
         Apply translations to a list of Pydantic models (MediaItemSummary etc).

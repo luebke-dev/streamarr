@@ -109,7 +109,7 @@ def setup_logging(level: str = "INFO", fmt: str = "text") -> None:
 
     # Choose formatter
     if fmt.lower() == "json":
-        formatter = JSONFormatter()
+        formatter: logging.Formatter = JSONFormatter()
     else:
         formatter = TextFormatter()
 

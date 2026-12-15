@@ -411,3 +411,19 @@ class TestSettingsConvenienceMethods:
         # Should include both defaults and custom settings
         assert "plugin.movies.enabled" in settings
         assert "plugin.movies.custom_setting" in settings
+
+
+@pytest.mark.asyncio
+async def test_cache_missing_key_once_and_use_each_callers_default(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    service = SettingsService(db_session)
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    key = "test.missing.distinct_defaults"
+    assert await service.get(key, 1) == 1
+    assert await service.get(key, False) is False
+    assert await service.get_many([key]) == {key: None}
+    execute.assert_awaited_once()
+    await service.set(key, 2)
+    assert await service.get(key, 1) == 2

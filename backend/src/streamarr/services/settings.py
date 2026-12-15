@@ -3,18 +3,18 @@
 import asyncio
 import logging
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import Any
 
 import redis.asyncio as redis
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import col
 
 from streamarr.config import settings as app_settings
 from streamarr.models.setting import DEFAULT_SETTINGS, Setting
 
 logger = logging.getLogger(__name__)
 
-T = TypeVar("T")
 
 # The single canonical fallback locale, used when ``system.locale`` is unset.
 # Every module that needs a default locale/country reads it from here (or the
@@ -130,7 +130,7 @@ class SettingsService:
     def __init__(self, session: AsyncSession):
         self.session = session
 
-    async def get(self, key: str, default: T | None = None) -> T | None:
+    async def get(self, key: str, default: Any = None) -> Any:
         """Return a setting value, falling back to ``default`` or ``DEFAULT_SETTINGS``.
 
         Process-global cache hits stay out of Postgres entirely; misses fetch
@@ -142,8 +142,10 @@ class SettingsService:
         cached = _cache.get(key, _MISSING)
         if cached is not _MISSING:
             return cached
+        if key in _cache:
+            return default if default is not None else DEFAULT_SETTINGS.get(key)
 
-        statement = select(Setting).where(Setting.key == key)
+        statement = select(Setting).where(col(Setting.key) == key)
         result = await self.session.execute(statement)
         setting = result.scalars().first()
 
@@ -160,7 +162,7 @@ class SettingsService:
 
     async def set(self, key: str, value: Any) -> Setting:
         """Set a setting value. Creates or updates the setting."""
-        statement = select(Setting).where(Setting.key == key)
+        statement = select(Setting).where(col(Setting.key) == key)
         result = await self.session.execute(statement)
         setting = result.scalars().first()
 
@@ -186,7 +188,7 @@ class SettingsService:
 
     async def delete(self, key: str) -> bool:
         """Delete a setting. Returns True if setting existed."""
-        statement = delete(Setting).where(Setting.key == key)
+        statement = delete(Setting).where(col(Setting.key) == key)
         result = await self.session.execute(statement)
         await self.session.commit()
 
@@ -206,7 +208,7 @@ class SettingsService:
         Returns a dict with all settings merged with defaults.
         """
         if prefix:
-            statement = select(Setting).where(Setting.key.startswith(prefix))
+            statement = select(Setting).where(col(Setting.key).startswith(prefix))
         else:
             statement = select(Setting)
 
@@ -257,7 +259,7 @@ class SettingsService:
 
         if missing:
             result = await self.session.execute(
-                select(Setting).where(Setting.key.in_(missing))
+                select(Setting).where(col(Setting.key).in_(missing))
             )
             found_keys: set[str] = set()
             for setting in result.scalars().all():
@@ -402,9 +404,9 @@ async def get_country(session: AsyncSession) -> str:
     return await SettingsService(session).get_country()
 
 
-async def get_setting[T](
-    session: AsyncSession, key: str, default: T | None = None
-) -> T | None:
+async def get_setting(
+    session: AsyncSession, key: str, default: Any = None
+) -> Any:
     """Standalone helper to get any setting."""
     service = SettingsService(session)
     return await service.get(key, default)
