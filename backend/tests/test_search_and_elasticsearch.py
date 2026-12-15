@@ -1157,7 +1157,7 @@ class TestSearchServiceSearchMethods:
     async def test_search_tmdb_shows(self):
         svc = _make_search_service()
         mock_tmdb = AsyncMock()
-        mock_tmdb._request = AsyncMock(
+        mock_tmdb.search_shows = AsyncMock(
             return_value={
                 "results": [{"id": 1, "name": "Show 1", "popularity": 80}],
                 "total_results": 1,
@@ -1171,7 +1171,7 @@ class TestSearchServiceSearchMethods:
     async def test_search_tmdb_shows_no_results(self):
         svc = _make_search_service()
         mock_tmdb = AsyncMock()
-        mock_tmdb._request = AsyncMock(return_value=None)
+        mock_tmdb.search_shows = AsyncMock(return_value=None)
         req = SearchRequest(query="Show", search_type=SearchType.SHOWS)
         result = await svc._search_tmdb_shows(mock_tmdb, req)
         assert result["hits"] == []
@@ -1180,7 +1180,7 @@ class TestSearchServiceSearchMethods:
     async def test_search_tmdb_shows_exception(self):
         svc = _make_search_service()
         mock_tmdb = AsyncMock()
-        mock_tmdb._request = AsyncMock(side_effect=ConnectionError("API error"))
+        mock_tmdb.search_shows = AsyncMock(side_effect=ConnectionError("API error"))
         req = SearchRequest(query="Show", search_type=SearchType.SHOWS)
         result = await svc._search_tmdb_shows(mock_tmdb, req)
         assert result["hits"] == []

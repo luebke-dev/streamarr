@@ -56,6 +56,7 @@ from streamarr.services.provider_search import (
 from streamarr.services.search_import_queue import (
     IMPORT_LOCK_PREFIX,
     IMPORT_LOCK_TTL_SECONDS,
+    ImportedItem,
     SearchImportQueueMixin,
 )
 from streamarr.services.settings import SettingsService
@@ -464,6 +465,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         allowed_libraries: list[str] | None = None,
     ) -> dict[str, Any] | None:
         """Search metadata providers (TMDB, IGDB, Spotify). Only searches types with active libraries."""
+        if not request.query or not request.query.strip():
+            return None
+
         search_flags = await self._provider_search_flags(
             request.search_type,
             allowed_libraries,
@@ -599,7 +603,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 logger.warning("Provider search %s unavailable: %s", label, result)
                 errors.append(label)
                 continue
-            if isinstance(result, Exception):
+            if isinstance(result, asyncio.CancelledError):
+                raise result
+            if isinstance(result, BaseException):
                 logger.error(
                     "Provider search %s failed unexpectedly",
                     label,
@@ -896,7 +902,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         igdb_id: int | None = None,
         spotify_id: str | None = None,
         media_type_str: str = "",
-    ) -> dict[str, str] | None:
+    ) -> ImportedItem | None:
         """
         Get a media item from the local DB or import it synchronously from a provider.
 
@@ -1012,7 +1018,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         media_type: MediaType,
         provider: str,
         external_id: int | str,
-    ) -> dict[str, str] | None:
+    ) -> ImportedItem | None:
         result = await self.db.execute(
             select(MediaItem.guid)
             .join(MediaExternalId)
@@ -1041,7 +1047,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         media_type: MediaType,
         provider: str,
         external_id: int | str,
-    ) -> dict[str, str] | None:
+    ) -> ImportedItem | None:
         if media_type == MediaType.SONGS:
             return await self._import_spotify_song(external_id)
 
