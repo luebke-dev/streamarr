@@ -48,6 +48,18 @@ def video_score(
         metadata.get("video_codec", "").lower(),
         {"h265": 15, "av1": 15, "h264": 13 if shows else 12, "xvid": 5, "divx": 5},
     )
+    score += _audio_score(metadata, prefs, shows)
+    for name, default in BONUSES.items():
+        if metadata.get("is_" + name):
+            score += prefs.get(name + "_bonus", default)
+    if not shows and metadata.get("is_remux"):
+        score += prefs.get("remux_bonus", 3)
+    if group and group in {g.upper() for g in trusted}:
+        score += prefs.get("trusted_group_bonus", 5)
+    return score
+
+
+def _audio_score(metadata, prefs, shows):
     audio = {
         "truehd": 10,
         "dts-hd": 10,
@@ -59,13 +71,6 @@ def video_score(
     }
     for key in audio:
         if key in metadata.get("audio_codecs", []):
-            score += weight("audio", key, audio)
-            break
-    for name, default in BONUSES.items():
-        if metadata.get("is_" + name):
-            score += prefs.get(name + "_bonus", default)
-    if not shows and metadata.get("is_remux"):
-        score += prefs.get("remux_bonus", 3)
-    if group and group in {g.upper() for g in trusted}:
-        score += prefs.get("trusted_group_bonus", 5)
-    return score
+            return prefs.get("audio", {}).get(key, audio[key])
+
+    return 0
