@@ -10,13 +10,13 @@
       outside-arrows
       mobile-arrows
     >
-      <q-tab name="cases" icon="mdi-inbox-outline" :label="tr('Posteingang', 'Inbox')" />
-      <q-tab name="calendar" icon="mdi-calendar" :label="tr('Kalender', 'Calendar')" />
+      <q-tab name="cases" icon="mdi-inbox-outline" :label="t('acquisition.inbox')" />
+      <q-tab name="calendar" icon="mdi-calendar" :label="t('acquisition.calendar')" />
       <template v-if="auth.isSuperuser">
-        <q-tab name="missing" icon="mdi-magnify" :label="tr('Fehlend', 'Missing')" />
+        <q-tab name="missing" icon="mdi-magnify" :label="t('acquisition.missing')" />
         <q-tab name="upgrades" icon="mdi-arrow-up-bold" label="Upgrades" />
-        <q-tab name="trash" icon="mdi-delete-restore" :label="tr('Papierkorb', 'Trash')" />
-        <q-tab name="policy" icon="mdi-cog" :label="tr('Regeln', 'Rules')" />
+        <q-tab name="trash" icon="mdi-delete-restore" :label="t('acquisition.trash')" />
+        <q-tab name="policy" icon="mdi-cog" :label="t('acquisition.rules')" />
       </template>
     </q-tabs>
     <q-separator />
@@ -26,7 +26,7 @@
         v-model="start"
         type="date"
         dense
-        :label="tr('31 Tage ab', '31 days from')"
+        :label="t('acquisition.calendarStart')"
       />
       <q-space />
       <template v-if="!['policy', 'trash'].includes(tab)">
@@ -43,9 +43,7 @@
       @submit.prevent="call('policy', cfg, 'put')"
     >
       <div class="text-subtitle1">
-        {{
-          tr('Wünsche bei deaktiviertem Sofortdownload', 'Requests when instant downloads are off')
-        }}
+        {{ t('acquisition.requestsWhenInstantDownloadsAr') }}
       </div>
       <div class="row q-gutter-md">
         <q-input
@@ -53,28 +51,23 @@
           type="number"
           min="1"
           max="365"
-          :label="tr('Zeitraum in Tagen', 'Rolling days')"
+          :label="t('acquisition.rollingDays')"
         />
         <q-input
           v-model.number="cfg.movie_limit"
           type="number"
           min="0"
-          :label="tr('Filme', 'Movies')"
+          :label="t('acquisition.movies')"
         />
         <q-input
           v-model.number="cfg.show_limit"
           type="number"
           min="0"
-          :label="tr('Folgen', 'Episodes')"
+          :label="t('acquisition.episodes')"
         />
       </div>
       <div class="text-caption">
-        {{
-          tr(
-            '0 bedeutet unbegrenzt. Persönliche Limits haben Vorrang, sonst gilt das höchste Gruppenlimit.',
-            'Zero means unlimited. Personal limits take precedence over the highest group limit.',
-          )
-        }}
+        {{ t('acquisition.quotaHint') }}
       </div>
       <div v-for="(q, i) in cfg.quotas" :key="i" class="row items-center q-gutter-sm">
         <q-select
@@ -85,28 +78,28 @@
           option-label="name"
           emit-value
           map-options
-          :label="tr('Gruppe oder Benutzer', 'Group or user')"
+          :label="t('acquisition.groupOrUser')"
         />
         <q-input
           v-model.number="q.movies"
           class="col-2"
           min="0"
           type="number"
-          :label="tr('Filme', 'Movies')"
+          :label="t('acquisition.movies')"
         />
         <q-input
           v-model.number="q.episodes"
           class="col-2"
           min="0"
           type="number"
-          :label="tr('Folgen', 'Episodes')"
+          :label="t('acquisition.episodes')"
         />
         <q-btn flat round icon="mdi-delete" @click="cfg.quotas.splice(i, 1)" />
       </div>
       <q-btn
         flat
         icon="mdi-plus"
-        :label="tr('Kontingent', 'Quota')"
+        :label="t('acquisition.quota')"
         @click="cfg.quotas.push({ subject: null, movies: 0, episodes: 0 })"
       />
       <q-select
@@ -121,7 +114,7 @@
         emit-value
         map-options
         :label="
-          tr('Automatische Freigabe für Gruppen', 'Automatic approval for groups') +
+          t('acquisition.automaticApprovalForGroups') +
           ' · ' +
           (key === 'approve_groups' ? 'Auto / HD' : '4K')
         "
@@ -129,25 +122,16 @@
       <q-separator />
       <q-select
         v-model="cfg.import_mode"
-        :label="tr('Dateiablage', 'Import mode')"
+        :label="t('acquisition.importMode')"
         :options="['register', 'library', 'hardlink']"
-        :hint="
-          tr(
-            'Hardlink behält das Original und kopiert bei getrennten Dateisystemen.',
-            'Hardlink keeps the source and copies across file systems.',
-          )
-        "
+        :hint="t('acquisition.hardlinkHint')"
       />
       <div class="text-subtitle1">
-        {{ tr('Tags und Qualitätsprofile', 'Tags and quality profiles') }}
+        {{ t('acquisition.tagsAndQualityProfiles') }}
       </div>
       <div v-for="(r, i) in cfg.assignments" :key="i" class="row items-center q-gutter-sm">
         <q-select v-model="r.category" :options="['*', 'MOVIES', 'SHOWS']" />
-        <q-input
-          class="col"
-          v-model="r.contains"
-          :label="tr('Metadaten enthalten', 'Metadata contains')"
-        />
+        <q-input class="col" v-model="r.contains" :label="t('acquisition.metadataContains')" />
         <q-input class="col" v-model="r.tag" label="Tag" />
         <q-select v-model="r.profile" :options="['inherit', 'standard', 'favorites']" />
         <q-btn round flat icon="mdi-delete" @click="cfg.assignments.splice(i, 1)" />
@@ -155,7 +139,7 @@
       <q-btn
         flat
         icon="mdi-plus"
-        :label="tr('Regel', 'Rule')"
+        :label="t('acquisition.rule')"
         @click="cfg.assignments.push({ contains: '', category: '*', tag: '', profile: 'inherit' })"
       />
       <q-btn color="primary" type="submit" :loading="busy" :label="$t('common.save')" />
@@ -192,7 +176,7 @@
                 outlined
                 v-model="comments[r.case.guid]"
                 maxlength="1500"
-                :label="tr('Kommentar', 'Comment')"
+                :label="t('acquisition.comment')"
               />
               <div class="row q-gutter-sm q-mt-sm">
                 <q-btn
@@ -224,7 +208,7 @@
             ><q-btn
               icon="mdi-restore"
               flat
-              :label="tr('Wiederherstellen', 'Restore')"
+              :label="t('acquisition.restore')"
               :disable="busy"
               @click="restore(r.guid)"
           /></q-item-section>
@@ -232,16 +216,16 @@
       </template>
     </q-list>
     <p v-else-if="!busy && tab !== 'policy'" class="text-grey text-center q-pa-lg">
-      {{ tr('Keine Einträge auf dieser Seite', 'No entries on this page') }}
+      {{ t('acquisition.noEntriesOnThisPage') }}
     </p>
   </q-page>
 </template>
 <script setup>
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useAuthStore } from 'stores/auth'
 import { useAcquisition } from 'src/composables/useAcquisition'
 const auth = useAuthStore()
-const { tr, busy, call } = useAcquisition()
+const { t, busy, call } = useAcquisition()
 const tab = ref('cases'),
   start = ref(new Date().toISOString().slice(0, 10)),
   offset = ref(0),
@@ -251,34 +235,34 @@ const comments = ref({}),
   cfg = ref(null),
   groups = ref([]),
   users = ref([])
-const words = {
-  request: ['Medienwunsch', 'Request'],
-  approved: ['Freigegeben', 'Approved'],
-  pending: ['Offen', 'Pending'],
-  queued: ['In Warteschlange', 'Queued'],
-  waiting: ['Wartet auf Freigabe zur Wiederholung', 'Waiting for retry'],
-  available: ['Verfügbar', 'Available'],
-  declined: ['Abgelehnt', 'Declined'],
-  cancelled: ['Zurückgezogen', 'Withdrawn'],
-  resolved: ['Erledigt', 'Resolved'],
-  wrong_content: ['Falscher Inhalt', 'Wrong content'],
-  wrong_language: ['Falsche Sprache', 'Wrong language'],
-  bad_quality: ['Bildqualität', 'Video quality'],
-  bad_audio: ['Ton', 'Audio'],
-  broken_file: ['Defekte Datei', 'Broken file'],
-  subtitles: ['Untertitel', 'Subtitles'],
-  other: ['Sonstiges', 'Other'],
-}
+const words = computed(() => ({
+  request: t('acquisition.request'),
+  approved: t('acquisition.approved'),
+  pending: t('acquisition.pending'),
+  queued: t('acquisition.queued'),
+  waiting: t('acquisition.waitingForRetry'),
+  available: t('acquisition.available'),
+  declined: t('acquisition.declined'),
+  cancelled: t('acquisition.withdrawn'),
+  resolved: t('acquisition.resolved'),
+  wrong_content: t('acquisition.wrongContent'),
+  wrong_language: t('acquisition.wrongLanguage'),
+  bad_quality: t('acquisition.videoQuality'),
+  bad_audio: t('acquisition.audio'),
+  broken_file: t('acquisition.brokenFile'),
+  subtitles: t('acquisition.subtitles'),
+  other: t('acquisition.other'),
+}))
 function label(value) {
-  return words[value] ? tr(...words[value]) : value
+  return words.value[value] ?? value
 }
-const labels = {
-  approve: tr('Freigeben', 'Approve'),
-  decline: tr('Ablehnen', 'Decline'),
-  comment: tr('Antworten', 'Reply'),
-  resolve: tr('Erledigt', 'Resolve'),
-  cancel: tr('Zurückziehen', 'Withdraw'),
-}
+const labels = computed(() => ({
+  approve: t('acquisition.approve'),
+  decline: t('acquisition.decline'),
+  comment: t('acquisition.reply'),
+  resolve: t('acquisition.resolve'),
+  cancel: t('acquisition.withdraw'),
+}))
 function actions(c) {
   if (!auth.isSuperuser) return ['comment', 'cancel']
   return c.kind === 'request' ? ['approve', 'decline', 'comment'] : ['resolve', 'comment']

@@ -8,7 +8,12 @@ vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: vi.fn() }),
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'de-DE' } }) }))
+vi.mock('vue-i18n', async (original) => {
+  const { createI18n } = await original()
+  const de = (await import('src/i18n/de-DE')).default
+  const i18n = createI18n({ legacy: false, locale: 'de', messages: { de } })
+  return { useI18n: () => i18n.global }
+})
 vi.mock('src/components/ReportProblemDialog.vue', () => ({ default: { template: '<span />' } }))
 
 function review(requestable) {
