@@ -2,12 +2,13 @@ import asyncio
 import logging
 from typing import Any
 
-from streamarr.indexers.base import IndexerBase, IndexerError
+from streamarr.indexers.base import IndexerError
+from streamarr.indexers.nab import NabIndexer
 
 logger = logging.getLogger(__name__)
 
 
-class Torznab(IndexerBase):
+class Torznab(NabIndexer):
     def __init__(self, *args, **kwargs):
         self._init_common(**kwargs)
         self.id = kwargs.get("id", "torznab")
@@ -64,31 +65,6 @@ class Torznab(IndexerBase):
         logger.debug("Torznab search function=%s returned %d results", function, len(items))
         return items
 
-    async def search_movie(
-        self,
-        q: str | None = None,
-        imdb_id: str | None = None,
-        categories: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        """
-        Searches for a movie based on query, IMDb ID, and/or categories.
-
-        Args:
-            q (str, optional): The search query string.
-            imdb_id (str, optional): The IMDb ID of the movie.
-            categories (str, optional): The categories to filter the search.
-
-        Returns:
-            list[dict]: A list of movies matching the search criteria, each enriched with an "indexer_id".
-        """
-        params = {
-            "imdbid": imdb_id,
-            "q": q,
-            "cat": categories,
-        }
-        return await self._search("movie", params)
-
     async def fetch_recent(self, *, limit: int = 100) -> list[dict[str, Any]]:
         """Single-page latest feed (``t=search`` with no query) for RSS
         sync. One request per indexer per tick; [] on any error."""
@@ -119,31 +95,6 @@ class Torznab(IndexerBase):
     async def get_feed(self):
         """Back-compat alias for the old (broken) stub name."""
         return await self.fetch_recent()
-
-    async def search_show(
-        self,
-        q: str | None = None,
-        tvdb_id: str | None = None,
-        imdb_id: str | None = None,
-        categories: str | None = None,
-        season: str | None = None,
-        ep: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        """
-        Searches for a TV show based on query, TVDB/IMDB ID, and/or categories.
-
-        Uses tiered ID priority (like Sonarr): tvdbid > imdbid > query text.
-        """
-        params = {
-            "tvdbid": tvdb_id,
-            "imdbid": imdb_id,
-            "q": q,
-            "cat": categories,
-            "season": season,
-            "ep": ep,
-        }
-        return await self._search("tvsearch", params)
 
     async def search_music(
         self,
