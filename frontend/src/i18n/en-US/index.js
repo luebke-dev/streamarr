@@ -3470,8 +3470,8 @@ export default {
     allowControl: 'Allow others to control',
     allowControlHint: 'When enabled, all members can control playback. Otherwise only the host.',
     enterCode: 'Enter Code',
-    codeHint: 'Enter the 6-digit code that the host shared with you',
-    codeRequired: 'Please enter 6-digit code',
+    codeHint: 'Enter the code shared by the host.',
+    codeRequired: 'Enter an 8-character code or a legacy 6-character code.',
     cancel: 'Cancel',
 
     // Controls

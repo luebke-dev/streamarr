@@ -73,7 +73,7 @@ class TestWatchPartyModel:
         assert party.allow_control is True
         assert party.is_active is True
         assert party.party_code is not None
-        assert len(party.party_code) == 6
+        assert len(party.party_code) == 8
 
     @pytest.mark.asyncio
     async def test_party_default_values(
@@ -523,7 +523,7 @@ class TestWatchPartyServiceCreate:
 
         assert result.name == "Movie Night"
         assert result.owner_id == test_user.guid
-        assert len(result.party_code) == 6
+        assert len(result.party_code) == 8
         assert result.is_active is True
         assert len(result.members) == 1
         assert result.members[0].is_host is True

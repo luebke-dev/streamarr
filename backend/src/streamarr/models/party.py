@@ -18,13 +18,13 @@ if TYPE_CHECKING:
 # ``secrets.choice`` so every character contributes full entropy. Uppercasing a
 # base64 token instead would case-fold letters and collapse the keyspace.
 _SESSION_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
-_SESSION_CODE_LENGTH = 8
+SESSION_CODE_LENGTH = 8
 
 
 def generate_session_code() -> str:
     """Generate a random uppercase session code with adequate entropy."""
     return "".join(
-        secrets.choice(_SESSION_CODE_ALPHABET) for _ in range(_SESSION_CODE_LENGTH)
+        secrets.choice(_SESSION_CODE_ALPHABET) for _ in range(SESSION_CODE_LENGTH)
     )
 
 

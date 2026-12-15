@@ -62,9 +62,9 @@
                 :label="$t('watchParty.partyCode')"
                 outlined
                 dense
-                mask="XXXXXX"
+                mask="XXXXXXXX"
                 :placeholder="$t('watchParty.enterCode')"
-                :rules="[(val) => (val && val.length === 6) || $t('watchParty.codeRequired')]"
+                :rules="[(val) => validCode(val) || $t('watchParty.codeRequired')]"
               >
                 <template v-slot:prepend>
                   <q-icon name="mdi-tag" />
@@ -137,6 +137,7 @@ const allowControl = ref(false)
 
 // Join party fields
 const joinCode = ref('')
+const validCode = (code) => /^[a-z0-9]{6}(?:[a-z0-9]{2})?$/i.test(code || '')
 
 async function submit() {
   loading.value = true
@@ -175,7 +176,7 @@ async function createParty() {
 }
 
 async function joinParty() {
-  if (!joinCode.value || joinCode.value.length !== 6) {
+  if (!validCode(joinCode.value)) {
     return
   }
 
