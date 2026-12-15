@@ -95,11 +95,33 @@ class ChromaprintService:
             )
             return {"detected": 0, "skipped": "too_few_episodes"}
 
+        result = {}
+        if need_intro and len(episodes) >= 2:
+            intro = await self._intro_markers(episodes, target, marker_service)
+            if intro:
+                result["intro"] = intro
+        if not include_outros:
+            result["detected"] = result.get("intro", {}).get("detected", 0)
+            return result
+        outro_stored = await self._outro_markers(episodes, target, marker_service)
+        if outro_stored:
+            result["outro"] = {"detected": outro_stored}
+
+        if not result:
+            logger.info("No intro or outro found for season %s", season_guid)
+            return {"detected": 0, "skipped": "no_common_segment"}
+
+        total = sum(r.get("detected", 0) for r in result.values())
+        result["detected"] = total
+        return result
+
+
+    async def _fingerprints(self, episodes):
         # Load cached fingerprints and extract missing ones
         fingerprints = {}
         need_extraction = []
 
-        for ep in episodes if need_intro and len(episodes) >= 2 else ():
+        for ep in episodes:
             if not ep.files:
                 continue
             file = ep.files[0]
@@ -124,46 +146,44 @@ class ChromaprintService:
                             "Failed to extract fingerprint for %s: %s", ep.guid, e
                         )
 
-            if need_extraction:
-                await self.db.commit()
+            await self.db.commit()
+        return fingerprints
 
-        result = {}
-
-        # --- Intro detection via chromaprint ---
-        if len(fingerprints) >= 2:
-            by_episode = await asyncio.to_thread(
-                self._find_common_segments, fingerprints
-            )
-            if target is not None:
-                by_episode = {k: v for k, v in by_episode.items() if k == str(target)}
-            for guid, segments in by_episode.items():
-                markers = [
-                    MediaMarkerCreate(
-                        marker_type=MarkerType.INTRO,
-                        start_seconds=start,
-                        end_seconds=end,
-                        source=MarkerSource.CHROMAPRINT,
-                        confidence=confidence,
-                        label=f"Intro {i + 1}" if len(segments) > 1 else None,
-                    )
-                    for i, (start, end, confidence) in enumerate(segments)
-                ]
-                await marker_service.replace_markers(
-                    uuid.UUID(guid),
-                    MarkerType.INTRO,
-                    MarkerSource.CHROMAPRINT,
-                    markers,
+    async def _intro_markers(self, episodes, target, marker_service):
+        fingerprints = await self._fingerprints(episodes)
+        if len(fingerprints) < 2:
+            return None
+        by_episode = await asyncio.to_thread(
+            self._find_common_segments, fingerprints
+        )
+        if target is not None:
+            by_episode = {k: v for k, v in by_episode.items() if k == str(target)}
+        for guid, segments in by_episode.items():
+            markers = [
+                MediaMarkerCreate(
+                    marker_type=MarkerType.INTRO,
+                    start_seconds=start,
+                    end_seconds=end,
+                    source=MarkerSource.CHROMAPRINT,
+                    confidence=confidence,
+                    label=f"Intro {i + 1}" if len(segments) > 1 else None,
                 )
-            if by_episode:
-                result["intro"] = {
-                    "detected": len(by_episode),
-                    "segments": sum(map(len, by_episode.values())),
-                }
+                for i, (start, end, confidence) in enumerate(segments)
+            ]
+            await marker_service.replace_markers(
+                uuid.UUID(guid),
+                MarkerType.INTRO,
+                MarkerSource.CHROMAPRINT,
+                markers,
+            )
+        if by_episode:
+            return {
+                "detected": len(by_episode),
+                "segments": sum(map(len, by_episode.values())),
+            }
+        return None
 
-        if not include_outros:
-            result["detected"] = result.get("intro", {}).get("detected", 0)
-            return result
-
+    async def _outro_markers(self, episodes, target, marker_service) -> int:
         # --- Outro detection via black frames + silence ---
         outro_stored = 0
         async with ComputingService(self.db) as computing:
@@ -199,16 +219,7 @@ class ChromaprintService:
                 except Exception as e:
                     logger.warning("Outro detection failed for %s: %s", ep.guid, e)
 
-        if outro_stored:
-            result["outro"] = {"detected": outro_stored}
-
-        if not result:
-            logger.info("No intro or outro found for season %s", season_guid)
-            return {"detected": 0, "skipped": "no_common_segment"}
-
-        total = sum(r.get("detected", 0) for r in result.values())
-        result["detected"] = total
-        return result
+        return outro_stored
 
     async def detect_credits_for_movie(self, media_item_guid: uuid.UUID) -> dict | None:
         """
