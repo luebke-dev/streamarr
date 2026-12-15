@@ -2,10 +2,10 @@
 //! Never map tiled DMA buffers as ordinary CPU-readable pixel rows.
 use crate::render::VideoSurface;
 use glow::HasContext;
-use streamarr_desktop_player::toolbar::GameColor;
 use gst::prelude::*;
 use gstreamer as gst;
 use std::ffi::c_void;
+use streamarr_desktop_player::toolbar::GameColor;
 type Handle = *mut c_void;
 type Create = unsafe extern "system" fn(Handle, Handle, u32, Handle, *const i32) -> Handle;
 type Destroy = unsafe extern "system" fn(Handle, Handle) -> u32;

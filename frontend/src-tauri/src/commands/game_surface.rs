@@ -163,10 +163,8 @@ impl GameSurface {
         pitch: i32,
         bytes: &[u8],
     ) -> Result<(), String> {
-        if slot == 0 {
-            if self.dma.as_mut().is_some_and(|d| d.clear()) {
-                self.sizes[0] = (0, 0);
-            }
+        if slot == 0 && self.dma.as_mut().is_some_and(|d| d.clear()) {
+            self.sizes[0] = (0, 0);
         }
         let rgb = slot == 3 || self.packed;
         let row = w as usize * if rgb { 4 } else { 1 };

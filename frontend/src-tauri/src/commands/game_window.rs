@@ -826,7 +826,7 @@ impl Window {
             if s.is_empty() || top + height > h {
                 return;
             }
-            if cache.get(index).is_none_or(|(t, _)| t != s) {
+            if cache.get(index).map_or(true, |(t, _)| t != s) {
                 let Some((bytes, tw, th)) = Self::render_text(s, false) else {
                     return;
                 };

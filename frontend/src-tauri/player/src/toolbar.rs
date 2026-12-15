@@ -878,12 +878,12 @@ mod tests {
 /// Color conversion actually used on the game surface.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub enum GameColor {
-    #[serde(rename="SDR")]
+    #[serde(rename = "SDR")]
     Sdr,
-    #[serde(rename="10-bit SDR")]
+    #[serde(rename = "10-bit SDR")]
     Sdr10,
-    #[serde(rename="HDR10 PQ → SDR")]
+    #[serde(rename = "HDR10 PQ → SDR")]
     Pq,
-    #[serde(rename="HLG → SDR")]
+    #[serde(rename = "HLG → SDR")]
     Hlg,
 }

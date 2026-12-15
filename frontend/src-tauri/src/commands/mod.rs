@@ -20,6 +20,8 @@ pub mod couch;
 pub mod deeplink;
 pub mod game;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+mod game_clipboard;
+#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_dma;
 mod game_monitor;
 #[cfg(feature = "gamestream")]
@@ -27,13 +29,11 @@ mod game_motion;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_pointer;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
-mod game_clipboard;
-#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_surface;
 #[cfg(feature = "gamestream")]
 mod game_window;
-pub mod playback;
 pub mod offline;
+pub mod playback;
 pub mod profiles;
 pub mod report;
 pub mod session;

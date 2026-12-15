@@ -249,6 +249,7 @@ fn direct_source(info: &serde_json::Value) -> bool {
 /// `start_override` lets the UI ignore the stored position — the "start over" button next
 /// to a resume prompt. `None` means "use the stored position and the rules".
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // Parameter names form the JavaScript IPC contract.
 pub async fn play_media(
     app: tauri::AppHandle,
     state: State<'_, AppState>,
@@ -1078,8 +1079,9 @@ fn monitor(
                         "command": ["seek", delta, "relative"]
                     }));
                 }
-                PlayerCommand::SetProperty(name, value) if name == "duckGame" =>
-                {
+                PlayerCommand::SetProperty(name, value) if name == "duckGame" => {
+                    #[cfg(not(feature = "libmpv"))]
+                    let _ = value;
                     #[cfg(feature = "libmpv")]
                     if let Backend::InProcess {
                         player,
@@ -1127,9 +1129,11 @@ fn monitor(
                     }
                 }
                 PlayerCommand::Metrics(reply) => {
-                    let mut data = serde_json::Map::new();
+                    #[cfg(not(feature = "libmpv"))]
+                    let data = serde_json::Map::new();
                     #[cfg(feature = "libmpv")]
-                    {
+                    let data = {
+                        let mut data = serde_json::Map::new();
                         let Backend::InProcess { player, .. } = &mpv;
                         let count = player
                             .property("chapter-list/count")
@@ -1163,7 +1167,8 @@ fn monitor(
                                 data.insert(key.to_string(), value.into());
                             }
                         }
-                    }
+                        data
+                    };
                     let _ = reply.send(data.into());
                 }
                 PlayerCommand::TrackList(reply) => {
