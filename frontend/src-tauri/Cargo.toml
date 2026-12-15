@@ -98,7 +98,6 @@ gstreamer-webrtc = { version = "0.23", optional = true, features = ["v1_18", "v1
 sdl2 = { version = "0.38", optional = true }
 gstreamer-app = { version = "0.23", optional = true }
 gstreamer-video = { version = "0.23", optional = true, features = ["v1_18"] }
-gstreamer-allocators = { version = "0.23", optional = true }
 glib = { version = "0.20", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -193,6 +192,7 @@ required-features = ["gamestream"]
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gstreamer-allocators = { version = "0.23", optional = true }
 # Query actual GTK mapping before borrowing a Wayland surface.
 gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2", features = ["v2_40"], optional = true }

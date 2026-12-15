@@ -12,10 +12,12 @@ use streamarr_desktop_player::game_pipeline::{
     VideoCodec,
 };
 
+mod handoff;
 mod metrics;
 mod receiver;
 mod signaling;
 
+use handoff::Handoff;
 use metrics::{DisplayMeter, Network, ReceiverMetrics};
 #[cfg(test)]
 pub(crate) use signaling::offer_candidates;
@@ -176,22 +178,6 @@ pub(super) fn run_with_access(
 
 // Every return path, including a failed decoder or a new offer, must
 // release the client's own relay allocations before stopping ICE.
-struct Handoff {
-    next: ReceiverPeer,
-    sinks: std::sync::mpsc::Receiver<gstreamer_app::AppSink>,
-    channels: std::sync::mpsc::Receiver<gst_webrtc::WebRTCDataChannel>,
-    volumes: std::sync::mpsc::Receiver<gst::Element>,
-    video: Option<gstreamer_app::AppSink>,
-    tx: tokio::sync::mpsc::UnboundedSender<String>,
-    events: std::sync::mpsc::Receiver<ServerMessage>,
-    status: Arc<Mutex<SessionState>>,
-    reset: Arc<tokio::sync::Notify>,
-    worker: tokio::task::JoinHandle<()>,
-    count: Arc<std::sync::atomic::AtomicU64>,
-    net: Arc<Mutex<Network>>,
-    warming: Arc<std::sync::atomic::AtomicBool>,
-    since: std::time::Instant,
-}
 struct ReceiverPeer {
     metrics: Arc<Mutex<ReceiverMetrics>>,
     pipeline: gst::Pipeline,
@@ -457,13 +443,15 @@ fn run_inner(
         let server_override = server_override.clone();
         runtime.spawn(async move {
             if let Err(err) = signaling_loop(
-                endpoint,
+                signaling::SignalingSession {
+                    endpoint,
+                    server_override,
+                    codec,
+                    access,
+                },
                 outbound_rx,
                 inbound_tx,
-                server_override,
                 reconnect_state,
-                codec,
-                access,
                 restart_signal,
                 warming,
             )
@@ -486,6 +474,7 @@ fn run_inner(
     let mut route_poll = started;
     let mut decoded_offset = 0;
     let mut display = DisplayMeter::default();
+    #[cfg(all(feature = "libmpv", target_os = "linux"))]
     let mut input_at = started;
 
     // ── The main loop: commands in, one iteration at a time ──
@@ -511,31 +500,34 @@ fn run_inner(
                 && pending.is_none()
                 && matches!(*state.lock().unwrap(), SessionState::Streaming)
             {
-                let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-                let (input, events) = std::sync::mpsc::channel();
-                let count = Arc::new(std::sync::atomic::AtomicU64::new(0));
-                let net = Arc::new(Mutex::new(Network::default()));
                 active_route = route;
                 retry_route = false;
-                if let Ok((next, sinks, channels, volumes)) =
-                    receiver::connect(&receiver_config, &tx, &count, &net)
-                {
-                    let status = Arc::new(Mutex::new(SessionState::Connecting));
-                    let reset = Arc::new(tokio::sync::Notify::new());
-                    let warming = Arc::new(std::sync::atomic::AtomicBool::new(true));
-                    let worker = connect(
-                        rx,
-                        input,
-                        status.clone(),
-                        reset.clone(),
-                        Some(warming.clone()),
-                    );
-                    pending = Some(Handoff {
+                if let Ok(candidate) = Handoff::start(&receiver_config, route_poll, connect) {
+                    pending = Some(candidate);
+                    log::info!("Spielstream: paralleler Netzwechsel gestartet");
+                }
+            }
+        }
+        if let Some(mut trial) = pending.take() {
+            let streaming = matches!(*state.lock().unwrap(), SessionState::Streaming);
+            match trial.poll(&pacing, streaming) {
+                Err(()) => {
+                    // After admission the server may retire the first socket even
+                    // if the replacement stalls. Resume using a fresh ticket.
+                    if matches!(*trial.status.lock().unwrap(), SessionState::Negotiating)
+                        && matches!(*state.lock().unwrap(), SessionState::Streaming)
+                    {
+                        restart.notify_one();
+                    }
+                    log::warn!("Spielstream: Netzwechsel verworfen");
+                }
+                Ok(Some(frame)) => {
+                    let Handoff {
                         next,
                         sinks,
                         channels,
                         volumes,
-                        video: None,
+                        video,
                         tx,
                         events,
                         status,
@@ -544,104 +536,50 @@ fn run_inner(
                         count,
                         net,
                         warming,
-                        since: route_poll,
-                    });
-                    log::info!("Spielstream: paralleler Netzwechsel gestartet");
+                        since,
+                    } = trial;
+                    first_sample = Some(frame);
+                    warming.store(false, std::sync::atomic::Ordering::Release);
+                    task.abort();
+                    task = worker;
+                    state = status;
+                    restart = reset;
+                    decoded_offset += frames.load(std::sync::atomic::Ordering::Relaxed);
+                    // Warm-up overlaps the old stream. Count only the first
+                    // displayed sample of the new receiver and start a fresh FPS window.
+                    frames = count;
+                    frames.store(1, std::sync::atomic::Ordering::Relaxed);
+                    network = net;
+                    last_frames = 0;
+                    {
+                        let n = network.lock().unwrap();
+                        last_bytes = n.bytes;
+                        last_lost = n.lost;
+                    }
+                    display.reset_window();
+                    sample_time = std::time::Instant::now();
+                    channel = None;
+                    motion_channel = None;
+                    motion.replace(Default::default());
+                    if let Some(volume) = audio_volume.take() {
+                        volume.set_property("mute", true);
+                    }
+                    // Never wait for ICE teardown or TURN deallocation on the frame thread.
+                    let retiring = std::mem::replace(&mut peer, next);
+                    runtime.spawn_blocking(move || drop(retiring));
+                    (
+                        sink_rx,
+                        channel_rx,
+                        volume_rx,
+                        sink,
+                        outbound_tx,
+                        inbound_rx,
+                    ) = (sinks, channels, volumes, video, tx, events);
+                    offer_time = since;
+                    offer_frames = Some(0);
+                    log::info!("Spielstream: Bild auf neuer Verbindung empfangen");
                 }
-            }
-        }
-        if let Some(mut trial) = pending.take() {
-            while let Ok(message) = trial.events.try_recv() {
-                if let ServerMessage::Offer { sdp } = &message {
-                    answer_offer(&trial.next.webrtc, sdp, &trial.tx);
-                }
-                apply_message(
-                    &mut trial.status.lock().unwrap(),
-                    &message,
-                    &trial.next.webrtc,
-                );
-            }
-            if let Ok(s) = trial.sinks.try_recv() {
-                pace(&s, &pacing);
-                trial.video = Some(s);
-            }
-            let failed = trial.worker.is_finished()
-                || trial.since.elapsed().as_secs() >= 12
-                || trial.status.lock().unwrap().is_terminal()
-                || !matches!(*state.lock().unwrap(), SessionState::Streaming);
-            if failed {
-                trial.worker.abort();
-                // After admission the server may retire the first socket even
-                // if the replacement stalls. Resume using a fresh ticket.
-                if matches!(*trial.status.lock().unwrap(), SessionState::Negotiating)
-                    && matches!(*state.lock().unwrap(), SessionState::Streaming)
-                {
-                    restart.notify_one();
-                }
-                log::warn!("Spielstream: Netzwechsel verworfen");
-            } else if let Some(frame) = trial
-                .video
-                .as_ref()
-                .and_then(|v| v.try_pull_sample(gst::ClockTime::ZERO))
-            {
-                let Handoff {
-                    next,
-                    sinks,
-                    channels,
-                    volumes,
-                    video,
-                    tx,
-                    events,
-                    status,
-                    reset,
-                    worker,
-                    count,
-                    net,
-                    warming,
-                    since,
-                } = trial;
-                first_sample = Some(frame);
-                warming.store(false, std::sync::atomic::Ordering::Release);
-                task.abort();
-                task = worker;
-                state = status;
-                restart = reset;
-                decoded_offset += frames.load(std::sync::atomic::Ordering::Relaxed);
-                // Warm-up overlaps the old stream. Count only the first
-                // displayed sample of the new receiver and start a fresh FPS window.
-                frames = count;
-                frames.store(1, std::sync::atomic::Ordering::Relaxed);
-                network = net;
-                last_frames = 0;
-                {
-                    let n = network.lock().unwrap();
-                    last_bytes = n.bytes;
-                    last_lost = n.lost;
-                }
-                display.reset_window();
-                sample_time = std::time::Instant::now();
-                channel = None;
-                motion_channel = None;
-                motion.replace(Default::default());
-                if let Some(volume) = audio_volume.take() {
-                    volume.set_property("mute", true);
-                }
-                // Never wait for ICE teardown or TURN deallocation on the frame thread.
-                let retiring = std::mem::replace(&mut peer, next);
-                runtime.spawn_blocking(move || drop(retiring));
-                (
-                    sink_rx,
-                    channel_rx,
-                    volume_rx,
-                    sink,
-                    outbound_tx,
-                    inbound_rx,
-                ) = (sinks, channels, volumes, video, tx, events);
-                offer_time = since;
-                offer_frames = Some(0);
-                log::info!("Spielstream: Bild auf neuer Verbindung empfangen");
-            } else {
-                pending = Some(trial);
+                Ok(None) => pending = Some(trial),
             }
         }
         // Inbound frames first, so a state change is applied before input is
@@ -880,6 +818,7 @@ fn run_inner(
             rates.fps = (now - last_frames) as f64 / elapsed;
             display.publish(elapsed, decoded_offset + now, &mut rates);
             rates.mbps = (bytes - last_bytes) as f64 * 8. / elapsed / 1e6;
+            #[cfg(all(feature = "libmpv", target_os = "linux"))]
             if input_at.elapsed().as_secs() >= 3 {
                 rates.input_ms = None;
             }

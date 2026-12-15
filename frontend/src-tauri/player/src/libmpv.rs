@@ -1162,7 +1162,12 @@ mod event_tests {
             assert!(
                 matches!(
                     name,
-                    "time-pos" | "duration" | "pause" | "speed" | "eof-reached" | "core-idle"
+                    "time-pos"
+                        | "duration"
+                        | "pause"
+                        | "speed"
+                        | "eof-reached"
+                        | "core-idle"
                         | "demuxer-cache-duration"
                 ),
                 "{name} is observed but not handled by PlayerState::apply_event"

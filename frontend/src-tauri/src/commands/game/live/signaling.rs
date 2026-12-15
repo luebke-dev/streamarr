@@ -79,11 +79,12 @@ pub(super) fn default_route() -> Option<String> {
         // UDP connect performs a local route lookup, without transmitting data.
         let socket = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
         socket.connect("192.0.2.1:9").ok()?;
-        return Some(format!("{key}/{}", socket.local_addr().ok()?.ip()));
+        Some(format!("{key}/{}", socket.local_addr().ok()?.ip()))
     }
     #[cfg(not(target_os = "linux"))]
     None
 }
+#[cfg(any(test, target_os = "linux"))]
 fn route_key(routes: &str) -> Option<String> {
     routes
         .lines()
@@ -166,6 +167,13 @@ pub(super) fn apply_message(
 }
 
 /// The websocket, and everything that crosses it.
+pub(super) struct SignalingSession {
+    pub(super) endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
+    pub(super) server_override: Option<String>,
+    pub(super) codec: String,
+    pub(super) access: Option<ReconnectAccess>,
+}
+
 /// Connects, and reconnects while that is the right thing to do.
 ///
 /// # Why the receiver is owned here
@@ -186,19 +194,22 @@ pub(super) fn apply_message(
 /// re-implementing the backoff here would be a second policy that could
 /// disagree with the tested one.
 pub(super) async fn signaling_loop(
-    endpoint: streamarr_desktop_player::game_session::ResolvedEndpoint,
+    session: SignalingSession,
     mut outbound: tokio::sync::mpsc::UnboundedReceiver<String>,
     inbound: std::sync::mpsc::Sender<ServerMessage>,
-    server_override: Option<String>,
     state: Arc<Mutex<SessionState>>,
-    codec: String,
-    access: Option<ReconnectAccess>,
     restart: Arc<tokio::sync::Notify>,
     warming: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
     use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
 
+    let SignalingSession {
+        endpoint,
+        server_override,
+        codec,
+        access,
+    } = session;
     let url = endpoint.url;
     let ticket = endpoint.ticket.unwrap_or_default();
     // The policy needs a session, because "is anything left to reconnect to"
