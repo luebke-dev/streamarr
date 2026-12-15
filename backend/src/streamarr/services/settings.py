@@ -239,7 +239,7 @@ class SettingsService:
             results.append(setting)
         return results
 
-    async def get_many(self, keys: list[str]) -> dict[str, Any]:
+    async def get_many(self, keys: list[str], *, default: Any = None) -> dict[str, Any]:
         """Get multiple settings by keys in a single query."""
         await _ensure_invalidator_running()
 
@@ -251,7 +251,7 @@ class SettingsService:
                 # Either truly absent or known-missing — distinguish via
                 # explicit membership check.
                 if k in _cache:  # cached miss
-                    out[k] = DEFAULT_SETTINGS.get(k)
+                    out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
                 else:
                     missing.append(k)
             else:
@@ -269,7 +269,7 @@ class SettingsService:
             for k in missing:
                 if k not in found_keys:
                     _cache[k] = _MISSING
-                    out[k] = DEFAULT_SETTINGS.get(k)
+                    out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
 
         return out
 

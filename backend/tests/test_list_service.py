@@ -948,3 +948,42 @@ class TestUserSpecificQueries:
         )
         assert len(lists_page2) == 2
         assert total == 5
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("size", [1, 200, 1000])
+async def test_reorder_bounded_round_trips(db_session, test_user, size):
+    from sqlalchemy import event, select
+
+    from streamarr.models.list import ListItem
+
+    service = ListService(db_session)
+    saved = await service.create(
+        ListCreate(name="Ordered", list_type=ListType.USER, visibility=ListVisibility.PRIVATE),
+        owner_guid=str(test_user.guid),
+    )
+    items = [
+        ListItem(list_guid=saved.guid, item_guid=uuid.uuid4(), item_type=ListItemType.MOVIE, order_index=i)
+        for i in range(size)
+    ]
+    db_session.add_all(items)
+    await db_session.commit()
+    identifiers = [row.guid for row in items]
+    statements = []
+    engine = db_session.get_bind()
+
+    def count(_conn, _cursor, sql, *_args):
+        statements.append(sql)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        await service.reorder_items(saved.guid, [identifiers[-1], uuid.uuid4(), identifiers[-1]])
+    finally:
+        event.remove(engine, "before_cursor_execute", count)
+    assert len(statements) <= 1 + (size + 249) // 250
+    result = await db_session.execute(
+        select(ListItem.guid, ListItem.order_index)
+        .where(ListItem.list_guid == saved.guid).order_by(ListItem.order_index)
+    )
+    expected = [identifiers[-1], *identifiers[:-1]]
+    assert result.all() == [(identifier, i) for i, identifier in enumerate(expected)]

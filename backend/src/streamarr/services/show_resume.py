@@ -73,7 +73,7 @@ class ShowResumeService:
             )
         )
         target, action, progress = await find_next_episode(self.db, episodes, user_guid)
-        if target is None:
+        if target is None or action is None:
             raise ShowResumeError("No episodes found for this show")
         if load_details:
             # Load files, releases and external IDs for the returned episode only.

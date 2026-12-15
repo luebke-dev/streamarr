@@ -335,7 +335,7 @@ class LibraryScanner:
         ).scalar_one_or_none() is not None
 
     async def _mark_available(self, item: MediaItem) -> None:
-        current = item
+        current: MediaItem | None = item
         while current:
             current.availability_status = AvailabilityStatus.AVAILABLE
             current = (
@@ -641,7 +641,7 @@ class LibraryScanner:
         except KeyError:
             media_type = MediaType[kind]
         title = clean_provider_ids(str(info.get("title") or path.stem))
-        kwargs = {}
+        kwargs: dict[str, Any] = {}
         if info.get("year"):
             kwargs["release_date"] = datetime(int(info["year"]), 1, 1, tzinfo=UTC)
         if kind == "GAMES":
