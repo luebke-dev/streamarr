@@ -17,7 +17,7 @@ from typing import Any
 
 from sqlalchemy import exists, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, selectinload
 
 from streamarr.models.downloads import Download, DownloadStatus
 from streamarr.models.media import MediaFile, MediaItem, MediaRelease, MediaReleaseLink
@@ -140,9 +140,21 @@ class MonitoringService:
         if missing:
             query = self._missing_query()
         else:
-            query = select(MediaItem).where(
-                MediaItem.monitored.is_(True), self._is_leaf_clause()
-            ).order_by(MediaItem.guid)
+            # Load upgrade inputs in batches for this page only.
+            query = (
+                select(MediaItem)
+                .where(
+                    MediaItem.monitored.is_(True),
+                    self._is_leaf_clause(),
+                    exists().where(MediaFile.media_item_guid == MediaItem.guid),
+                    exists().where(MediaRelease.media_item_guid == MediaItem.guid),
+                )
+                .options(
+                    selectinload(MediaItem.files),
+                    selectinload(MediaItem.releases).selectinload(MediaRelease.links),
+                )
+                .order_by(MediaItem.guid)
+            )
         return list(await self.db.scalars(query.offset(offset).limit(100)))
 
     def _missing_query(self):

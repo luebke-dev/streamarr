@@ -289,16 +289,17 @@ class QualityProfileService:
                 MediaFile.media_item_guid == media_item_guid
             )
         )
-        files = list(res.scalars().all())
-        if not files:
-            return None
+        return self.best_loaded_file(res.scalars().all())
 
+    @staticmethod
+    def best_loaded_file(files) -> MediaFile | None:
+        """Rank a preloaded collection using the same rules as single-item upgrades."""
         def _key(mf: MediaFile) -> tuple:
             rank = mf.quality_rank if mf.quality_rank is not None else -1
             imported = mf.imported_at or mf.created_at
             return (rank, imported)
 
-        return max(files, key=_key)
+        return max(files, key=_key, default=None)
 
     # ----- decision primitives (the cross-subsystem contract) ----------- #
 

@@ -152,13 +152,14 @@ async def overview(db, mode, user, permissions, start, offset):
         items = await service.monitored_page(offset, missing=mode == "missing")
     titles = await episode_titles(db, items, user, permissions)
     quality = QualityProfileService(db)
+    selector = AutoDownloadService(db)
     for i in items:
         candidate = None
         if mode == "upgrades":
-            current = await quality.best_existing_file(i.guid)
+            current = quality.best_loaded_file(i.files)
             if current is None:
                 continue
-            _, best, _ = await AutoDownloadService(db).explain_selection(i.guid)
+            best, _ = await selector.rank_loaded(i)
             if not best or not await quality.is_upgrade_wanted(
                 i, best, current_file=current
             ):
