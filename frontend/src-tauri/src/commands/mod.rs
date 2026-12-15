@@ -27,6 +27,8 @@ mod game_motion;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_pointer;
 #[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
+mod game_clipboard;
+#[cfg(all(feature = "gamestream", feature = "libmpv", target_os = "linux"))]
 mod game_surface;
 #[cfg(feature = "gamestream")]
 mod game_window;

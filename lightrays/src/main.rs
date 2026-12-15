@@ -1,6 +1,7 @@
 //! Lightrays — WebRTC desktop streaming server.
 
 mod auth;
+mod clipboard;
 mod config;
 mod docker;
 mod encoder;

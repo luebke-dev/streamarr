@@ -408,6 +408,7 @@ pub fn setup_data_channel(
     webrtcbin: &gst::Element,
     receive: impl Fn(&str) + Send + Sync + 'static,
     motion: bool,
+    clipboard: Option<Arc<crate::clipboard::Clipboard>>,
 ) {
     let receive = Arc::new(receive);
     for label in ["input", "motion"] {
@@ -436,10 +437,19 @@ pub fn setup_data_channel(
                     None
                 });
 
+                let clipboard = clipboard.clone().filter(|_| label == "input");
                 channel.connect("on-message-string", false, move |values| {
                     if let Ok(message) = values[1].get::<String>() {
                         // The WebSocket fallback uses the same peer input routing.
-                        receive(&message);
+                        if let Some(body) = message.strip_prefix("clip1:") {
+                            if let (Some(clip), Ok(peer)) =
+                                (&clipboard, values[0].get::<gst_webrtc::WebRTCDataChannel>())
+                            {
+                                clip.handle(&peer, body);
+                            }
+                        } else {
+                            receive(&message);
+                        }
                     }
                     None
                 });

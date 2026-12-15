@@ -67,6 +67,37 @@ fn control(v: &Value) -> Option<(Control, bool)> {
 }
 
 impl Inputs {
+    pub fn active(&self, id: u64) -> bool {
+        self.0.get(&id).is_some_and(|device| !device.pending)
+    }
+
+    // The physical Ctrl release may already have arrived during clipboard I/O.
+    pub fn chord(&self, code: &str, mut send: impl FnMut(&Value)) {
+        let held = |key: &str| {
+            let key = Control::Key(input::js_code_to_linux(key).unwrap());
+            self.0
+                .values()
+                .any(|d| !d.pending && d.held.contains_key(&key))
+        };
+        if held(code) {
+            return;
+        }
+        let ctrl = held("ControlLeft") || held("ControlRight");
+        let mut key = |code: &str, pressed: bool| {
+            send(&serde_json::json!({
+                "type":"key", "code":code, "pressed":pressed
+            }))
+        };
+        if !ctrl {
+            key("ControlLeft", true);
+        }
+        key(code, true);
+        key(code, false);
+        if !ctrl {
+            key("ControlLeft", false);
+        }
+    }
+
     pub fn enter(&mut self, id: u64, pending: bool) {
         self.0.insert(
             id,
@@ -167,6 +198,40 @@ impl Inputs {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn clipboard_chord_respects_peer_lifetime_and_physical_ctrl() {
+        let mut inputs = Inputs::default();
+        inputs.enter(1, false);
+        inputs.enter(2, true);
+        assert!(inputs.active(1));
+        assert!(!inputs.active(2));
+        let mut out = vec![];
+        inputs.chord("KeyV", |v| {
+            out.push((v["code"].clone(), v["pressed"].clone()))
+        });
+        assert_eq!(
+            json!(out),
+            json!([
+                ["ControlLeft", true],
+                ["KeyV", true],
+                ["KeyV", false],
+                ["ControlLeft", false]
+            ])
+        );
+        inputs.route(
+            1,
+            &json!({"type":"key","code":"ControlRight","pressed":true}),
+            |_| {},
+        );
+        out.clear();
+        inputs.chord("KeyC", |v| {
+            out.push((v["code"].clone(), v["pressed"].clone()))
+        });
+        assert_eq!(json!(out), json!([["KeyC", true], ["KeyC", false]]));
+        inputs.leave(1, |_| {});
+        assert!(!inputs.active(1));
+    }
+
     #[test]
     fn buffered_takeover_releases_old_controls_and_rejects_late_packets() {
         let mut i = Inputs::default();
