@@ -63,6 +63,9 @@ jobs:
               libnice-dev
               gstreamer1.0-nice
               gstreamer1.0-plugins-bad
+          - name: downloader-common
+            path: downloaders/common
+            apt: ""
           - name: torrent-downloader
             path: downloaders/torrent
             apt: pkg-config libssl-dev

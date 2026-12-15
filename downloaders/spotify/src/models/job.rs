@@ -1,6 +1,6 @@
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
+
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -58,34 +58,7 @@ pub struct Job {
     pub file_size: Option<i64>,
 }
 
-/// For BinaryHeap ordering: higher priority first, then older jobs first
-impl Eq for QueueEntry {}
-impl PartialEq for QueueEntry {
-    fn eq(&self, other: &Self) -> bool {
-        self.priority == other.priority && self.created_at == other.created_at
-    }
-}
-
-impl Ord for QueueEntry {
-    fn cmp(&self, other: &Self) -> Ordering {
-        self.priority
-            .cmp(&other.priority)
-            .then_with(|| other.created_at.cmp(&self.created_at)) // older first
-    }
-}
-
-impl PartialOrd for QueueEntry {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct QueueEntry {
-    pub job_id: Uuid,
-    pub priority: u8,
-    pub created_at: DateTime<Utc>,
-}
+pub use streamarr_downloader_common::queue::QueueEntry;
 
 #[derive(Debug, Deserialize)]
 pub struct CreateJobRequest {

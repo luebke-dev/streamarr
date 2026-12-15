@@ -2,13 +2,14 @@ FROM docker.io/library/rust:1.94-bookworm AS builder
 
 WORKDIR /build
 
-COPY Cargo.toml Cargo.lock ./
-COPY vendor/ vendor/
-COPY src/ src/
+COPY common/ /common/
+COPY spotify/Cargo.toml spotify/Cargo.lock ./
+COPY spotify/vendor/ vendor/
+COPY spotify/src/ src/
 
 RUN --mount=type=cache,target=/build/target \
     --mount=type=cache,target=/usr/local/cargo/registry \
-    cargo build --release && \
+    cargo build --release --locked && \
     cp target/release/spotify-downloader /usr/local/bin/spotify-downloader
 
 FROM docker.io/library/debian:bookworm-slim

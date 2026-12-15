@@ -5,6 +5,7 @@ edition = "2024"
 license = "MIT"
 
 [dependencies]
+streamarr-downloader-common = { path = "../common" }
 librespot-core = { path = "vendor/librespot-core" }
 librespot-oauth = "0.8"
 librespot-playback = { version = "0.8", default-features = false, features = ["passthrough-decoder"] }
@@ -15,7 +16,7 @@ serde_json = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 uuid = { version = "1.22.0", features = ["v4", "serde"] }
-rusqlite = { version = "0.38.0", features = ["bundled"] }
+rusqlite = { version = "0.38", features = ["bundled"] }
 chrono = { version = "0.4.44", features = ["serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 tower-http = { version = "0.5", features = ["trace"] }

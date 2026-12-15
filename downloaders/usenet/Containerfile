@@ -3,10 +3,11 @@ FROM docker.io/library/rust:1.87-alpine AS builder
 RUN apk add --no-cache musl-dev
 
 WORKDIR /build
-COPY Cargo.toml Cargo.lock ./
-COPY src/ src/
+COPY common/ /common/
+COPY usenet/Cargo.toml usenet/Cargo.lock ./
+COPY usenet/src/ src/
 
-RUN cargo build --release
+RUN cargo build --release --locked
 
 FROM docker.io/library/debian:bookworm-slim
 

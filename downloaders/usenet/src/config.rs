@@ -37,15 +37,7 @@ pub struct UsenetConfig {
     pub optional: bool,
 }
 
-#[derive(Debug, Clone)]
-pub struct WebhookConfig {
-    pub url: String,
-    /// Shared secret sent as the `X-Webhook-Secret` header so the backend can
-    /// reject forged callbacks. Empty string disables the header (dev parity).
-    pub secret: String,
-    pub timeout_secs: u64,
-    pub max_retries: u32,
-}
+pub use streamarr_downloader_common::webhooks::WebhookConfig;
 
 #[derive(Debug, Clone)]
 pub struct DownloadConfig {
