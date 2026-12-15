@@ -1147,8 +1147,12 @@ mod tests {
     use super::*;
     use sdl2::sys;
 
+    // SDL allows only one initializing thread at a time.
+    static SDL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     #[test]
     fn two_pads_keep_independent_slots_on_hotplug() {
+        let _guard = SDL_TEST_LOCK.lock().unwrap();
         let sdl = sdl2::init().unwrap();
         let mut slots = [SessionPad::new(&sdl), SessionPad::new(&sdl)];
         let api = slots[0].api.take().unwrap();
@@ -1221,6 +1225,7 @@ mod tests {
     }
     #[test]
     fn virtual_xbox_stick_shoulder_and_trigger_are_independent() {
+        let _guard = SDL_TEST_LOCK.lock().unwrap();
         let sdl = sdl2::init().unwrap();
         let mut session = SessionPad::new(&sdl);
         // Keep real controllers out of this test, including after hot unplug.
