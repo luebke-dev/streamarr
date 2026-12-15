@@ -11,7 +11,6 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.services.media_files import local_source
 from streamarr.models.media import (
     MediaFile,
     MediaItem,
@@ -20,6 +19,13 @@ from streamarr.models.media import (
 )
 from streamarr.models.media_watch import MediaWatch
 from streamarr.services.download_status import download_phase
+from streamarr.services.media_files import local_source
+from streamarr.services.show_resume import (
+    ShowResumeError,
+    ShowResumeService,
+    find_next_episode,
+    is_episode_candidate,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -180,44 +186,16 @@ async def _check_show_availability(
     user_guid: uuid.UUID,
 ) -> AvailabilityResult:
     """Check availability for a show — finds next unplayed episode across all seasons."""
-    from streamarr.services.library import LibraryService
-
-    service = LibraryService(db)
-    seasons = await service.get_children(show.guid, order_by_sequence=True)
-    if not seasons:
+    try:
+        resume = await ShowResumeService(db).get_resume_episode(
+            show.guid, user_guid=user_guid, load_details=False
+        )
+    except ShowResumeError:
         return AvailabilityResult(
             status="unavailable",
             is_watched=await _is_watched(db, show.guid, user_guid),
         )
-
-    # Load every episode across all seasons in ONE query (was N+1: one
-    # get_children per season), then group by season for ordering.
-    season_seq = {s.guid: (s.sequence_number or 0) for s in seasons}
-    episode_rows = await db.execute(
-        select(MediaItem)
-        .where(MediaItem.parent_guid.in_(season_seq.keys()))
-        .order_by(MediaItem.sequence_number)
-    )
-    all_episodes: list[tuple[int, int, MediaItem]] = [
-        (season_seq.get(ep.parent_guid, 0), ep.sequence_number or 0, ep)
-        for ep in episode_rows.scalars().all()
-    ]
-
-    if not all_episodes:
-        return AvailabilityResult(
-            status="unavailable",
-            is_watched=await _is_watched(db, show.guid, user_guid),
-        )
-
-    all_episodes.sort(key=lambda x: (x[0], x[1]))
-    episodes_only = [ep for _, _, ep in all_episodes]
-
-    target, action, progress = await _find_next_episode(db, episodes_only, user_guid)
-    if not target:
-        return AvailabilityResult(
-            status="unavailable",
-            is_watched=await _is_watched(db, show.guid, user_guid),
-        )
+    target, action, progress = resume.episode, resume.action, resume.progress_seconds
 
     # Check the target episode's availability
     leaf_result = await _check_leaf_availability(db, target, user_guid)
@@ -236,7 +214,7 @@ async def _check_season_availability(
     # Sort by sequence number
     episodes.sort(key=lambda ep: ep.sequence_number or 0)
 
-    target, action, progress = await _find_next_episode(db, episodes, user_guid)
+    target, action, progress = await find_next_episode(db, episodes, user_guid)
     if not target:
         return AvailabilityResult(
             status="unavailable",
@@ -310,58 +288,6 @@ async def _check_collection_availability(
     return AvailabilityResult(status="unavailable")
 
 
-async def _find_next_episode(
-    db: AsyncSession,
-    episodes: list[MediaItem],
-    user_guid: uuid.UUID,
-) -> tuple[MediaItem | None, str | None, int]:
-    """Find the next episode to play based on viewing history.
-
-    Returns (target_episode, action, progress_seconds).
-    Actions: "resume", "next", "start", "replay"
-    """
-    from streamarr.models.viewing_history import ViewingHistory
-
-    if not episodes:
-        return None, None, 0
-
-    episode_guids = [ep.guid for ep in episodes]
-    ep_index = {ep.guid: i for i, ep in enumerate(episodes)}
-
-    # Get viewing history ordered by most recently watched
-    history_result = await db.execute(
-        select(ViewingHistory)
-        .where(
-            ViewingHistory.user_guid == user_guid,
-            ViewingHistory.media_item_guid.in_(episode_guids),
-        )
-        .order_by(ViewingHistory.last_watched_at.desc())
-    )
-    history_items = history_result.scalars().all()
-
-    # 1. In-progress episode (>5% watched, not completed)
-    for h in history_items:
-        if not h.is_completed and h.progress_percentage > 5:
-            idx = ep_index.get(h.media_item_guid)
-            if idx is not None:
-                return episodes[idx], "resume", h.progress_seconds
-
-    # 2. Last completed episode → next in sequence
-    for h in history_items:
-        if h.is_completed:
-            idx = ep_index.get(h.media_item_guid)
-            if idx is not None:
-                next_idx = idx + 1
-                if next_idx < len(episodes):
-                    return episodes[next_idx], "next", 0
-                else:
-                    # All watched — replay from first
-                    return episodes[0], "replay", 0
-
-    # 3. No history — start from first
-    return episodes[0], "start", 0
-
-
 async def _get_children(db: AsyncSession, parent_guid: uuid.UUID) -> list[MediaItem]:
     """Get child media items ordered by sequence number."""
     result = await db.execute(
@@ -383,22 +309,21 @@ async def _maybe_trigger_search(
     media_type = media_item.media_type.value
 
     # Only search for leaf content types
-    is_searchable = media_type in ("MOVIES", "SONGS") or (
-        media_type == "SHOWS" and media_item.parent_guid is not None
-    )
+    is_searchable = media_type in ("MOVIES", "SONGS") or is_episode_candidate(media_item)
     if not is_searchable:
         logger.debug("Skipping search for %s: type=%s parent=%s", media_item.title, media_type, media_item.parent_guid)
         return False
 
     if media_item.last_searched_at is not None:
-        time_since = datetime.now(UTC) - media_item.last_searched_at
+        last = media_item.last_searched_at
+        time_since = datetime.now(UTC) - (last if last.tzinfo else last.replace(tzinfo=UTC))
         if time_since <= timedelta(hours=24):
             logger.debug("Skipping search for %s: searched %s ago", media_item.title, time_since)
             return False
 
+    await search_media_item_releases.kiq(str(media_item.guid), str(user_guid))
     media_item.last_searched_at = datetime.now(UTC)
     await db.commit()
-    await search_media_item_releases.kiq(str(media_item.guid), str(user_guid))
     logger.info("Triggered release search for %s (%s)", media_item.title, media_item.guid)
     return True
 

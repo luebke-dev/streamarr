@@ -1009,7 +1009,9 @@ class PlaybackSessionService:
                 name="start_trickplay_container",
                 user_guid=str(request.current_user.guid),
             )
-        if request.media_item.media_type == MediaType.SHOWS:
+        from streamarr.services.show_resume import is_episode_candidate
+
+        if is_episode_candidate(request.media_item):
             _supervise_background_task(
                 _prefetch_next_episode(
                     request.media_id,
