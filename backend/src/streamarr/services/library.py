@@ -390,20 +390,12 @@ class LibraryService:
         if include_disabled and is_admin:
             return libraries
 
-        settings_service = SettingsService(self.db)
-        type_enabled_cache: dict[str, bool] = {}
-        filtered: list[Library] = []
-        for lib in libraries:
-            lib_type = (
-                lib.type.value if hasattr(lib.type, "value") else str(lib.type)
-            ).lower()
-            if lib_type not in type_enabled_cache:
-                type_enabled_cache[lib_type] = await settings_service.get(
-                    f"plugin.{lib_type}.enable_library", True
-                )
-            if type_enabled_cache[lib_type]:
-                filtered.append(lib)
-        return filtered
+        keys = [
+            f"plugin.{getattr(lib.type, 'value', lib.type).lower()}.enable_library"
+            for lib in libraries
+        ]
+        enabled = await SettingsService(self.db).get_many(list(dict.fromkeys(keys)), default=True)
+        return [lib for lib, key in zip(libraries, keys, strict=True) if enabled[key]]
 
     async def replace_settings(self, library: Library, settings: dict) -> Library:
         """Persist a rebuilt ``settings`` blob for a library (mutate + commit).
@@ -775,7 +767,8 @@ class LibraryService:
         result = await self.db.execute(query)
         grouped: dict[uuid.UUID, list[MediaItem]] = {pg: [] for pg in parent_guids}
         for item in result.scalars().all():
-            grouped.setdefault(item.parent_guid, []).append(item)
+            if item.parent_guid is not None:
+                grouped[item.parent_guid].append(item)
         return grouped
 
     async def get_by_external_id(

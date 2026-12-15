@@ -880,3 +880,56 @@ async def test_media_page_and_count_share_filters_and_stable_order(db_session: A
     filters["allowed_media_types"] = []
     assert await service.list_media_items(**filters) == []
     assert await service.count_media_items(**filters) == 0
+
+
+@pytest.mark.asyncio
+async def test_library_flags_use_one_query_for_all_types(db_session, monkeypatch):
+    from types import SimpleNamespace
+
+    from streamarr.services.settings import SettingsService, clear_settings_cache
+
+    service = LibraryService(db_session)
+    await SettingsService(db_session).set("plugin.shows.enable_library", False)
+    await clear_settings_cache()
+    rows = [SimpleNamespace(type=kind) for kind in ("MOVIES", "SHOWS", "GAMES") * 100]
+    monkeypatch.setattr(service, "list_libraries", AsyncMock(return_value=rows))
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    assert await service.list_visible_libraries() == [row for row in rows if row.type != "SHOWS"]
+    execute.assert_awaited_once()
+    assert await service.list_visible_libraries(is_admin=True, include_disabled=True) == rows
+    execute.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_large_library_page_has_constant_query_count(db_session):
+    from sqlalchemy import event, insert
+
+    await db_session.execute(insert(MediaItem), [
+        {"media_type": MediaType.MOVIES, "title": f"Movie {i:05d}"} for i in range(10_000)
+    ])
+    await db_session.commit()
+    service = LibraryService(db_session)
+    options = dict(media_type=MediaType.MOVIES, include_disabled_libraries=True)
+    assert await service.count_media_items(**options) == 10_000
+    engine = db_session.get_bind()
+    statements = []
+
+    def count(_conn, _cursor, sql, *_args):
+        statements.append(sql)
+
+    event.listen(engine, "before_cursor_execute", count)
+    try:
+        for size in (1, 200):
+            statements.clear()
+            items = await service.list_media_items(
+                limit=size, offset=9_800, slim=True, order_by="title", order_desc=False, **options
+            )
+            assert len(items) == size
+            assert items[0].title == "Movie 09800"
+            if size == 1:
+                single = len(statements)
+            else:
+                assert len(statements) <= single
+    finally:
+        event.remove(engine, "before_cursor_execute", count)

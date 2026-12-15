@@ -10,6 +10,7 @@ import re
 import shutil
 import time
 from pathlib import Path
+from typing import NotRequired, TypedDict
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,6 +26,29 @@ logger = logging.getLogger(__name__)
 # anything that could escape the temp directory via path-traversal characters.
 # Capped length so a pathological session_id can't fuel an expensive glob.
 _SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
+
+
+class _TempFile(TypedDict):
+    path: Path
+    size: int
+    age: float
+    mtime: float
+    deleted: NotRequired[bool]
+
+
+class _Cleanup(TypedDict):
+    errors: NotRequired[list[str]]
+    error: NotRequired[str]
+    records_cleaned: NotRequired[int]
+    files_scanned: NotRequired[int]
+    files_deleted: NotRequired[int]
+    bytes_freed: NotRequired[int]
+    records_deleted: NotRequired[int]
+    files_checked: NotRequired[int]
+    orphaned_records: NotRequired[int]
+    reacquire_enqueued: NotRequired[int]
+    items_checked: NotRequired[int]
+    duplicates_removed: NotRequired[int]
 
 
 def cleanup_session_temp_files(
@@ -179,7 +203,7 @@ class StorageCleanupService:
         temp_path: str = "/temp",
         max_age_hours: float = 2.0,
         max_size_gb: float | None = None,
-    ) -> dict:
+    ) -> _Cleanup:
         """Clean up old transcoding temp files.
 
         Deletes .ts segments and .m3u8 playlists that are older than max_age_hours.
@@ -193,7 +217,7 @@ class StorageCleanupService:
         Returns:
             Cleanup result dict
         """
-        result = {
+        result: _Cleanup = {
             "files_scanned": 0,
             "files_deleted": 0,
             "bytes_freed": 0,
@@ -208,7 +232,7 @@ class StorageCleanupService:
         current_time = time.time()
 
         # Collect all temp files with their info
-        temp_files = []
+        temp_files: list[_TempFile] = []
         for pattern in ["*.ts", "*.m3u8"]:
             for f in temp_dir.glob(pattern):
                 if f.is_symlink():
@@ -280,7 +304,7 @@ class StorageCleanupService:
         self,
         max_age_days: int = 30,
         statuses: list[str] | None = None,
-    ) -> dict:
+    ) -> _Cleanup:
         """Clean up old download records from the database.
 
         Removes download records that have been imported or failed and are
@@ -304,7 +328,7 @@ class StorageCleanupService:
         if statuses is None:
             statuses = ["Imported", "Failed"]
 
-        result = {
+        result: _Cleanup = {
             "records_deleted": 0,
             "errors": [],
         }
@@ -343,7 +367,7 @@ class StorageCleanupService:
 
         return result
 
-    async def cleanup_orphaned_media_files(self) -> dict:
+    async def cleanup_orphaned_media_files(self) -> _Cleanup:
         """Find and clean up MediaFile records whose files no longer exist on disk.
 
         Returns:
@@ -352,7 +376,7 @@ class StorageCleanupService:
         if self.db is None:
             return {"error": "No database session available", "records_cleaned": 0}
 
-        result = {
+        result: _Cleanup = {
             "files_checked": 0,
             "orphaned_records": 0,
             "errors": [],
@@ -419,7 +443,7 @@ class StorageCleanupService:
         self,
         library_path: str,
         keep_newest: bool = True,
-    ) -> dict:
+    ) -> _Cleanup:
         """Find and remove duplicate media files per media item in a library.
 
         When multiple files exist for the same media item, keeps only the
@@ -435,7 +459,7 @@ class StorageCleanupService:
         if self.db is None:
             return {"error": "No database session available", "duplicates_removed": 0}
 
-        result = {
+        result: _Cleanup = {
             "items_checked": 0,
             "duplicates_removed": 0,
             "bytes_freed": 0,
@@ -650,6 +674,9 @@ class StorageCleanupService:
         if not top_level:
             return result
 
+        if self.db is None:
+            raise RuntimeError("Cannot check file references without a database session")
+
         # Pull all media_file paths under this mount in one query, build a
         # set of "referenced top-level dir names" so we can decide locally
         # without N+1 lookups.
@@ -699,6 +726,9 @@ class StorageCleanupService:
         if not media_item_guids:
             return set()
 
+        if self.db is None:
+            raise RuntimeError("Cannot check protected items without a database session")
+
         from sqlalchemy import literal_column
 
         # Recursive CTE: each input guid + up to 3 ancestors
@@ -745,6 +775,9 @@ class StorageCleanupService:
         """
         if not media_item_guids:
             return set()
+
+        if self.db is None:
+            raise RuntimeError("Cannot check protected items without a database session")
 
         from sqlalchemy import literal_column
 
@@ -824,6 +857,7 @@ class StorageCleanupService:
                 "/library/shows",
             ]
 
+        duplicates: dict[str, _Cleanup] = {}
         results = {
             "temp_cleanup": await self.cleanup_transcode_temp(
                 temp_path=temp_path,
@@ -834,12 +868,12 @@ class StorageCleanupService:
                 max_age_days=download_max_age_days,
             ),
             "orphaned_files": await self.cleanup_orphaned_media_files(),
-            "duplicates": {},
+            "duplicates": duplicates,
         }
 
         for lib_path in library_paths:
             name = Path(lib_path).name
-            results["duplicates"][name] = await self.cleanup_library_duplicates(
+            duplicates[name] = await self.cleanup_library_duplicates(
                 library_path=lib_path,
             )
 

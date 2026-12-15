@@ -3,7 +3,7 @@
 import logging
 import uuid
 
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, or_, select, true
 from sqlalchemy import update as sa_update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -172,7 +172,7 @@ class ListService:
         # Count query
         count_query = select(func.count(List.guid)).where(and_(*filters))
         count_result = await self.db.execute(count_query)
-        total = count_result.scalar()
+        total = count_result.scalar() or 0
 
         # Data query
         query = (
@@ -315,15 +315,20 @@ class ListService:
                 ListItem.created_at.asc(),
             )
         )
-        leading = set(ordered_first_ids)
-        ordered_ids = list(ordered_first_ids) + [
-            guid for (guid,) in result.all() if guid not in leading
-        ]
-        for order_index, item_id in enumerate(ordered_ids):
+        previous = list(result.scalars())
+        available = set(previous)
+        leading = dict.fromkeys(guid for guid in ordered_first_ids if guid in available)
+        ordered_ids = [*leading, *(guid for guid in previous if guid not in leading)]
+        # Keep each CASE below SQLite's parameter limit, including the IN clause.
+        for start in range(0, len(ordered_ids), 250):
+            positions = {guid: index for index, guid in enumerate(
+                ordered_ids[start:start + 250], start
+            )}
             await self.db.execute(
                 sa_update(ListItem)
-                .where(ListItem.list_guid == list_guid, ListItem.guid == item_id)
-                .values(order_index=order_index)
+                .where(ListItem.list_guid == list_guid, ListItem.guid.in_(positions.keys()))
+                .values(order_index=case(positions, value=ListItem.guid))
+                .execution_options(synchronize_session="fetch")
             )
         await self.db.commit()
 
@@ -361,12 +366,12 @@ class ListService:
         if search:
             filters.append(List.name.ilike(f"%{search}%"))
 
-        where_clause = and_(*filters) if filters else True
+        where_clause = and_(*filters) if filters else true()
 
         # Count query
         count_query = select(func.count(List.guid)).where(where_clause)
         count_result = await self.db.execute(count_query)
-        total = count_result.scalar()
+        total = count_result.scalar() or 0
 
         # Data query
         query = (
@@ -783,7 +788,7 @@ class ListService:
                 "genres": genre_map.get(item.guid, []),
                 "extra_data": item.extra_data,
             }
-            response.append(MediaItemRead(**item_dict))
+            response.append(MediaItemRead.model_validate(item_dict))
 
         # Apply translations if language is set
         if language:
@@ -813,7 +818,7 @@ class ListService:
             ListItem.list_guid == _convert_to_uuid(list_id)
         )
         count_result = await self.db.execute(count_query)
-        total = count_result.scalar()
+        total = count_result.scalar() or 0
 
         # Data query
         query = (
@@ -935,8 +940,8 @@ class ListService:
     # User List Interaction operations
     async def get_user_interaction(
         self,
-        user_guid: str,
-        list_guid: str,
+        user_guid: str | uuid.UUID,
+        list_guid: str | uuid.UUID,
         interaction_type: UserListInteractionType,
     ) -> UserListInteraction | None:
         """Get a specific user interaction with a list.
@@ -1236,7 +1241,7 @@ class ListService:
                 )
                 .limit(1)
             )
-            return result.scalars().first()
+            return result.scalars().one()
         await self.db.refresh(favorites_list)
 
         # Re-query with eager loading
@@ -1373,6 +1378,7 @@ class ListService:
         from streamarr.services.favorite import MEDIA_TYPE_TO_ITEM_TYPE
 
         existing = await self.get_like_item(user_guid, media_item.guid)
+        likes_list: List | None
         if liked and existing is None:
             likes_list = await self.get_or_create_likes_list(user_guid)
             media_type = media_item.media_type.value
@@ -1423,7 +1429,7 @@ class ListService:
             )
         )
         count_result = await self.db.execute(count_query)
-        total = count_result.scalar()
+        total = count_result.scalar() or 0
 
         # Data query
         query = (
