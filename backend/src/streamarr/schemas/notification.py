@@ -3,9 +3,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from streamarr.schemas.base import BaseSchema
-
 from streamarr.models.notification import NotificationStatus, NotificationType
+from streamarr.schemas.base import BaseSchema
 
 
 class NotificationBase(BaseModel):

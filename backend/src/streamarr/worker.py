@@ -1040,7 +1040,10 @@ async def _refresh_provider(db, media_type):
 @broker.task
 async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
     """Own the worker session and provider lifecycle for one metadata refresh."""
-    from streamarr.services.metadata_refresh import load_refresh_item, refresh_from_provider
+    from streamarr.services.metadata_refresh import (
+        load_refresh_item,
+        refresh_from_provider,
+    )
 
     metadata_plugin = None
     try:
@@ -1880,9 +1883,10 @@ async def dispatch_media_requests():
 @broker.task()
 async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
     from uuid import UUID
-    from streamarr.models.media_watch import MediaCase
+
     from streamarr.models.media import MediaItem
-    from streamarr.services.acquisition import note, notify, complete
+    from streamarr.models.media_watch import MediaCase
+    from streamarr.services.acquisition import complete, note, notify
     from streamarr.services.auto_download import AutoDownloadService
 
     async with sessionmanager.session() as db:
@@ -1931,8 +1935,9 @@ async def reconcile_manual_media():
 
 @broker.task(schedule=[{"cron": "*/5 * * * *"}])
 async def deferred_media():
-    from sqlalchemy import select, func
-    from streamarr.models.media import MediaItem, MediaFile
+    from sqlalchemy import func, select
+
+    from streamarr.models.media import MediaFile, MediaItem
 
     async with sessionmanager.session() as db:
         items = (

@@ -74,7 +74,8 @@ class MetadataBase(ABC):
         raise NotImplementedError
 
     async def close(self) -> None:
-        pass
+        """Providers with resources override this optional cleanup hook."""
+        return None
 
     async def validate_config(self, config: dict[str, Any]) -> dict[str, Any]:
         return {"valid": True, "errors": []}

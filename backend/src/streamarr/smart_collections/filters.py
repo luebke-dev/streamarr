@@ -37,8 +37,8 @@ from typing import Any
 from sqlalchemy import Select, exists, extract, func, select
 
 from streamarr.metadata.list_sources import ExternalRef
-from streamarr.models.media import MediaItem, media_genre_table
 from streamarr.models.genre import Genre
+from streamarr.models.media import MediaItem, media_genre_table
 
 
 def filter_resolved(

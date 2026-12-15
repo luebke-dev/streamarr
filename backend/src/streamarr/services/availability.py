@@ -18,8 +18,8 @@ from streamarr.models.media import (
 from streamarr.models.media_watch import MediaWatch
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
-from streamarr.services.playback_queries import current_download, release_flags
 from streamarr.services.media_hierarchy import SEASON, is_episode_candidate, show_level
+from streamarr.services.playback_queries import current_download, release_flags
 from streamarr.services.show_resume import (
     ShowResumeError,
     ShowResumeService,

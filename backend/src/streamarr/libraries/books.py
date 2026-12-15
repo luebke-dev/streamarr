@@ -8,7 +8,6 @@ Audiobook chapters are tracked as AUDIOBOOK_CHAPTERS children.
 import json
 import logging
 import os
-import shutil
 from pathlib import Path
 from typing import Any
 
@@ -192,9 +191,9 @@ class BookLibraryPlugin(LibraryBase):
 
         # Language matching
         languages = metadata.get("languages", [])
-        if "de" in languages or "german" in [l.lower() for l in languages]:
+        if "de" in languages or "german" in [language.lower() for language in languages]:
             score += 10.0
-        if "en" in languages or "english" in [l.lower() for l in languages]:
+        if "en" in languages or "english" in [language.lower() for language in languages]:
             score += 5.0
 
         return max(0.0, min(100.0, score))
@@ -280,7 +279,7 @@ class BookLibraryPlugin(LibraryBase):
                 )
                 try:
                     stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-                except (TimeoutError, asyncio.TimeoutError):
+                except TimeoutError:
                     proc.kill()
                     await proc.communicate()
                     raise

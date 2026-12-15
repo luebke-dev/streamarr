@@ -4,12 +4,12 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
-
-logger = logging.getLogger(__name__)
 from streamarr.database import sessionmanager
 from streamarr.models.media import MediaType
 from streamarr.services.elasticsearch import elasticsearch_service
 from streamarr.services.media import MediaService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter()
 

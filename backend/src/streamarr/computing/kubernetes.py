@@ -2,6 +2,7 @@
 
 import logging
 import uuid
+from datetime import UTC
 from typing import Any
 
 from kubernetes_asyncio import client, config
@@ -475,9 +476,9 @@ class KubernetesComputingProvider(ComputingBase):
         if not self.batch_v1:
             raise RuntimeError("Kubernetes client not initialized")
 
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(UTC) - timedelta(hours=max_age_hours)
         cleaned = 0
 
         try:

@@ -16,7 +16,6 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
-from streamarr.utils.extra_data import load_extra_data
 from streamarr.models.media import MediaItem
 from streamarr.schemas.activity_log import ActivityLogCreate
 from streamarr.services.activity_log import ActivityLogService
@@ -24,6 +23,7 @@ from streamarr.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
 from streamarr.services.settings import SettingsService
+from streamarr.utils.extra_data import load_extra_data
 from streamarr.utils.net import safe_get
 
 router = APIRouter()

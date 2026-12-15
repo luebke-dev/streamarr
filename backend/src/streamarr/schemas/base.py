@@ -7,10 +7,8 @@ identically in three modules). Centralising both here lets us evolve
 shared config and pagination behaviour in one place.
 """
 
-from typing import Generic, TypeVar
 
 from pydantic import BaseModel, ConfigDict
-
 
 __all__ = ["BaseSchema", "PaginatedResponse"]
 
@@ -26,10 +24,7 @@ class BaseSchema(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
 
-T = TypeVar("T")
-
-
-class PaginatedResponse(BaseSchema, Generic[T]):
+class PaginatedResponse[T](BaseSchema):
     """Standard pagination envelope used by every list endpoint."""
 
     items: list[T]

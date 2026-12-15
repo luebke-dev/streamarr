@@ -3,8 +3,6 @@ import uuid
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
-
-logger = logging.getLogger(__name__)
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -18,6 +16,8 @@ from streamarr.schemas.favorite import (
     FavoriteStatusResponse,
 )
 from streamarr.services.list import ListService
+
+logger = logging.getLogger(__name__)
 
 # Mapping from URL prefix to MediaType values
 TYPE_PREFIX_MAP = {
@@ -88,7 +88,7 @@ class FavoriteService:
         if media_item.parent_guid is None:
             return media_item
 
-        from sqlalchemy import literal_column, union_all
+        from sqlalchemy import literal_column
 
         # Recursive CTE: start from the immediate parent, walk up to 3 levels
         anchor = (

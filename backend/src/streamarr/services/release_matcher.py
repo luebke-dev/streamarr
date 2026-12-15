@@ -8,6 +8,7 @@ similar to how Sonarr and Radarr match releases.
 import logging
 import re
 from dataclasses import dataclass
+from datetime import UTC
 from difflib import SequenceMatcher
 from typing import Any
 
@@ -121,13 +122,13 @@ class ReleaseMatcher:
             publish_date_str = release.get("publish_date") or release.get("pubDate")
             if publish_date_str:
                 try:
-                    from datetime import datetime, timedelta, timezone
+                    from datetime import datetime, timedelta
 
                     # Parse media release date
                     if isinstance(media_release_date, str):
                         media_date = datetime.fromisoformat(
                             media_release_date.replace("Z", "+00:00")
-                        ).replace(tzinfo=timezone.utc)
+                        ).replace(tzinfo=UTC)
                     else:
                         media_date = media_release_date
 
@@ -147,9 +148,9 @@ class ReleaseMatcher:
 
                     if pub_date and media_date:
                         if pub_date.tzinfo is None:
-                            pub_date = pub_date.replace(tzinfo=timezone.utc)
+                            pub_date = pub_date.replace(tzinfo=UTC)
                         if media_date.tzinfo is None:
-                            media_date = media_date.replace(tzinfo=timezone.utc)
+                            media_date = media_date.replace(tzinfo=UTC)
 
                         earliest_allowed = media_date - timedelta(days=14)
                         if pub_date < earliest_allowed:

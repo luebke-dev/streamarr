@@ -9,12 +9,12 @@ from streamarr.libraries.base import LibraryBase
 
 def _import_libraries() -> dict[str, type[LibraryBase]]:
     """Import all library classes. Done in a function to avoid circular imports."""
-    from streamarr.libraries.movies import MovieLibraryPlugin
-    from streamarr.libraries.shows import ShowLibraryPlugin
-    from streamarr.libraries.music import MusicLibraryPlugin
-    from streamarr.libraries.games import GameLibraryPlugin
     from streamarr.libraries.books import BookLibraryPlugin
+    from streamarr.libraries.games import GameLibraryPlugin
+    from streamarr.libraries.movies import MovieLibraryPlugin
+    from streamarr.libraries.music import MusicLibraryPlugin
     from streamarr.libraries.photos import PhotoLibraryPlugin
+    from streamarr.libraries.shows import ShowLibraryPlugin
 
     return {
         "MOVIES": MovieLibraryPlugin,

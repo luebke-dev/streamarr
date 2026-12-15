@@ -36,9 +36,10 @@ import hashlib
 import io
 import logging
 import re
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Iterable, Sequence
+from typing import Any
 
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 

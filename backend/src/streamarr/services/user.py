@@ -10,13 +10,13 @@ import uuid
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
-
 from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.user import User
 from streamarr.models.viewing_history import ViewingHistory
 from streamarr.schemas.user import UserCreate, UserUpdate
+
+logger = logging.getLogger(__name__)
 
 
 class UserService:

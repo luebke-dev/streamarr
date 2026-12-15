@@ -18,7 +18,6 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
-from streamarr.utils.extra_data import load_extra_data
 from streamarr.models.media import MediaItem
 from streamarr.schemas.activity_log import ActivityLogCreate
 from streamarr.services.activity_log import ActivityLogService
@@ -30,6 +29,7 @@ from streamarr.services.subtitle_provider import (
     SubtitleProviderError,
     SubtitleProviderService,
 )
+from streamarr.utils.extra_data import load_extra_data
 from streamarr.utils.net import UnsafeUrlError, safe_get
 
 router = APIRouter()

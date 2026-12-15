@@ -68,7 +68,7 @@ async def tick_mass_operations_impl() -> int:
         if not due_guids:
             return 0
 
-        from streamarr.worker import run_mass_operation_rule  # noqa: WPS433
+        from streamarr.worker import run_mass_operation_rule
 
         for rule_guid in due_guids:
             await run_mass_operation_rule.kiq(str(rule_guid), False)

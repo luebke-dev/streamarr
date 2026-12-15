@@ -8,7 +8,8 @@ configured ``ListSource`` instance. The smart-collection engine calls
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from streamarr.metadata.list_sources.anilist import AnilistListSource
 from streamarr.metadata.list_sources.base import (
@@ -21,7 +22,6 @@ from streamarr.metadata.list_sources.mal import MalListSource
 from streamarr.metadata.list_sources.mdblist import MdblistListSource
 from streamarr.metadata.list_sources.tmdb_list import TmdbListSource
 from streamarr.metadata.list_sources.trakt import TraktListSource
-
 
 _Factory = Callable[[dict[str, Any]], ListSource]
 

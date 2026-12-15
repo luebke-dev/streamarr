@@ -4,14 +4,11 @@ Creates Author → Book hierarchy with deduplication.
 """
 
 import logging
-import uuid
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.media import (
     AvailabilityStatus,
-    MediaExternalId,
     MediaItem,
     MediaType,
 )

@@ -8,7 +8,8 @@ streamarr.models.list) — this table is only read by the builder.
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import ForeignKey, Enum as SAEnum, PrimaryKeyConstraint, types
+from sqlalchemy import Enum as SAEnum
+from sqlalchemy import ForeignKey, PrimaryKeyConstraint, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 

@@ -6,9 +6,8 @@ from datetime import datetime
 from pydantic import BaseModel, Field
 
 from streamarr.models.media import AvailabilityStatus, MediaType
-from streamarr.schemas.base import PaginatedResponse, BaseSchema
+from streamarr.schemas.base import BaseSchema, PaginatedResponse
 from streamarr.schemas.person import MediaCastRead
-
 
 # ==================== Genre Schema ====================
 

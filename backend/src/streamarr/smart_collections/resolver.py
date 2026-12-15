@@ -22,7 +22,6 @@ from sqlalchemy.orm import selectinload
 from streamarr.metadata.list_sources import ExternalRef, ListSourceMediaType
 from streamarr.models.media import MediaExternalId, MediaItem
 
-
 _MEDIA_TYPE_TOKENS = {
     ListSourceMediaType.MOVIE: "MOVIES",
     ListSourceMediaType.SHOW: "SHOWS",

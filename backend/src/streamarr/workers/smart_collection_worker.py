@@ -103,7 +103,7 @@ async def tick_smart_collections_impl() -> int:
 
         # Importing the broker-decorated task here keeps the impl easy
         # to test without booting taskiq.
-        from streamarr.worker import run_smart_collection_rule  # noqa: WPS433
+        from streamarr.worker import run_smart_collection_rule
 
         for rule_guid in due_guids:
             await run_smart_collection_rule.kiq(str(rule_guid))
@@ -175,7 +175,7 @@ async def bulk_run_smart_collections() -> int:
     lists without waiting for the natural cron tick. Returns the number
     of rules enqueued.
     """
-    from streamarr.worker import run_smart_collection_rule  # noqa: WPS433
+    from streamarr.worker import run_smart_collection_rule
 
     async with sessionmanager.session() as db:
         rows = await db.execute(

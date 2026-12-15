@@ -1,7 +1,7 @@
 """API key model for non-interactive clients."""
 
-from datetime import UTC, datetime
 import uuid
+from datetime import UTC, datetime
 
 from sqlalchemy import ForeignKey, String, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship

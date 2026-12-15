@@ -39,12 +39,20 @@ from streamarr.metadata.igdb import IGDB
 from streamarr.metadata.spotify import Spotify
 from streamarr.metadata.tmdb import TMDB
 from streamarr.models.library import Library
-from streamarr.models.media import AvailabilityStatus, MediaExternalId, MediaItem, MediaType
+from streamarr.models.media import (
+    AvailabilityStatus,
+    MediaExternalId,
+    MediaItem,
+    MediaType,
+)
 from streamarr.schemas.search import SearchRequest, SearchType
 from streamarr.services.elasticsearch import elasticsearch_service
 from streamarr.services.external_ids import extract_external_ids
 from streamarr.services.media import MediaService
-from streamarr.services.provider_search import TRANSIENT_SEARCH_ERRORS, ProviderSearchMixin
+from streamarr.services.provider_search import (
+    TRANSIENT_SEARCH_ERRORS,
+    ProviderSearchMixin,
+)
 from streamarr.services.search_import_queue import (
     IMPORT_LOCK_PREFIX,
     IMPORT_LOCK_TTL_SECONDS,

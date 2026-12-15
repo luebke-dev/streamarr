@@ -3,12 +3,15 @@
 import asyncio
 import logging
 import uuid
+from datetime import UTC
 from typing import Any
 
 import aiodocker
 
 from streamarr.computing.base import ComputingBase, TaskResult, TaskStatus
-from streamarr.utils.host_path import sanitize_bind_host_path as _sanitize_bind_host_path
+from streamarr.utils.host_path import (
+    sanitize_bind_host_path as _sanitize_bind_host_path,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -594,9 +597,9 @@ class DockerComputingProvider(ComputingBase):
         if not self.client:
             raise RuntimeError("Docker client not initialized")
 
-        from datetime import datetime, timedelta, timezone
+        from datetime import datetime, timedelta
 
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
+        cutoff = datetime.now(UTC) - timedelta(hours=max_age_hours)
         cleaned = 0
 
         try:

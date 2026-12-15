@@ -2,7 +2,6 @@
 
 import logging
 import secrets
-import string
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -90,7 +89,7 @@ class VoucherService:
         final_code = _normalise_code(code) if code else _generate_code()
 
         # Retry a couple of times on collision when auto-generating.
-        for attempt in range(5):
+        for _attempt in range(5):
             voucher = Voucher(
                 code=final_code,
                 package_id=package_id,

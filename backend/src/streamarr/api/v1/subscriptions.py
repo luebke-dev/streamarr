@@ -4,8 +4,6 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
-
 from ...auth.dependencies import get_current_superuser, get_current_user
 from ...config import settings
 from ...database import get_db_session
@@ -29,6 +27,8 @@ from ...schemas.subscription import (
 )
 from ...services.subscription import SubscriptionService
 from ..dependencies import PaymentServiceDep
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/subscriptions", tags=["subscriptions"])
 

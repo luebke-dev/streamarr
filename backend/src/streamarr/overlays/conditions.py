@@ -34,7 +34,7 @@ _NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*{][^()]*\)[+*{]")
 
 # Bounded LRU of compiled patterns keyed by the raw pattern string. A value of
 # ``None`` memoises "rejected/invalid" so bad patterns aren't re-screened.
-_RegexCache: "OrderedDict[str, re.Pattern | None]" = OrderedDict()
+_RegexCache: OrderedDict[str, re.Pattern | None] = OrderedDict()
 
 
 def _compiled_pattern(expected: str) -> re.Pattern | None:

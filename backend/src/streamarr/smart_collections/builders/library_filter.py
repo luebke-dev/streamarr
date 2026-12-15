@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from sqlalchemy import asc, desc, extract, func, select
+from sqlalchemy import asc, desc, extract, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.metadata.list_sources import ExternalRef, ListSourceMediaType
@@ -20,7 +20,6 @@ from streamarr.smart_collections.builders.base import (
     BuildResult,
     SmartCollectionBuilder,
 )
-
 
 LIBRARY_FILTER_TYPE = "library_filter"
 

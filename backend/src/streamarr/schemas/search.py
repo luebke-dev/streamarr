@@ -1,13 +1,10 @@
 import uuid
 from datetime import datetime
 from enum import StrEnum
-from typing import Generic, TypeVar
 
 from pydantic import BaseModel, Field, model_validator
 
 from streamarr.schemas.base import BaseSchema
-
-T = TypeVar("T")
 
 
 class SearchType(StrEnum):
@@ -275,7 +272,7 @@ class SearchFacets(BaseSchema):
     types: list[SearchFacet] = Field(default_factory=list, description="Type facets")
 
 
-class SearchResponse(BaseSchema, Generic[T]):
+class SearchResponse[T](BaseSchema):
     """Generic search-results response."""
 
     hits: list[T] = Field(..., description="Search results")

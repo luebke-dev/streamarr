@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import random
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass
@@ -26,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import redis.asyncio as redis
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -38,12 +37,10 @@ from streamarr.models.list import (
     ListItem,
     ListItemType,
     ListType,
-    ListVisibility,
 )
 from streamarr.models.media import (
     MediaExternalId,
     MediaItem,
-    MediaType,
     media_genre_table,
 )
 from streamarr.models.person import MediaCast
@@ -174,7 +171,6 @@ class RecommendationService:
         from streamarr.models.list import ListType as LT
 
         genre_counts: dict[int, float] = defaultdict(float)
-        cast_counts: dict[str, float] = defaultdict(float)
         language_counts: dict[str, float] = defaultdict(float)
         now = datetime.now(UTC)
 

@@ -380,10 +380,10 @@ async def _default_profile_name(db: AsyncSession, media_item: Any) -> str:
     """
     import os as _os
 
-    from streamarr.services.game_platforms import ROM_EXTENSIONS
     from streamarr.models.media import MediaItem, MediaRelease
     from streamarr.models.platform import Platform
     from streamarr.services.game_platforms import (
+        ROM_EXTENSIONS,
         is_retro_platform,
         normalize_platforms,
         platform_from_release_title,

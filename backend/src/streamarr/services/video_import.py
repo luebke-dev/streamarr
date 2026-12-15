@@ -5,11 +5,12 @@ import os
 import re
 import shutil
 import uuid
-from pathlib import Path
 from collections import defaultdict
+from pathlib import Path
 
 from sqlalchemy import select
-from streamarr.models.media import MediaFile, MediaItem, AvailabilityStatus
+
+from streamarr.models.media import AvailabilityStatus, MediaFile, MediaItem
 from streamarr.models.media_watch import ArchivedFile
 from streamarr.parsers.release_parser import ReleaseParser
 

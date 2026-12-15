@@ -10,8 +10,8 @@ from streamarr.smart_collections.builders.base import (
     SmartCollectionBuilder,
 )
 from streamarr.smart_collections.builders.library_filter import (
-    LibraryFilterBuilder,
     LIBRARY_FILTER_TYPE,
+    LibraryFilterBuilder,
 )
 from streamarr.smart_collections.builders.list_source import (
     ListSourceBuilder,

@@ -11,8 +11,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.models.media_marker import MarkerSource, MarkerType, MediaMarker
 from streamarr.schemas.media_marker import (
     MediaMarkerCreate,
-    MediaMarkerUpdate,
     MediaMarkersForPlayer,
+    MediaMarkerUpdate,
     PlayerMarker,
 )
 

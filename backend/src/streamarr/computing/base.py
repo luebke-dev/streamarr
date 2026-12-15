@@ -79,4 +79,5 @@ class ComputingBase(ABC):
         pass
 
     async def close(self) -> None:
-        pass
+        """Providers with resources override this optional cleanup hook."""
+        return None

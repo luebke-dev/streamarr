@@ -4,13 +4,13 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-logger = logging.getLogger(__name__)
-
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.banner import Banner, UserBannerDismissed
 from streamarr.schemas.banner import BannerCreate, BannerUpdate
+
+logger = logging.getLogger(__name__)
 
 
 class BannerService:

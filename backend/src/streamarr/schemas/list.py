@@ -10,7 +10,7 @@ from streamarr.models.list import (
     ListVisibility,
     UserListInteractionType,
 )
-from streamarr.schemas.base import PaginatedResponse, BaseSchema
+from streamarr.schemas.base import BaseSchema, PaginatedResponse
 
 if TYPE_CHECKING:
     from .user import UserRead

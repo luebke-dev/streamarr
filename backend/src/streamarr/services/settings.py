@@ -402,7 +402,7 @@ async def get_country(session: AsyncSession) -> str:
     return await SettingsService(session).get_country()
 
 
-async def get_setting(
+async def get_setting[T](
     session: AsyncSession, key: str, default: T | None = None
 ) -> T | None:
     """Standalone helper to get any setting."""

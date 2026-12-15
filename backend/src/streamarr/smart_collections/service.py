@@ -127,9 +127,10 @@ class SmartCollectionService:
                 and rule.media_type == SmartCollectionMediaType.MOVIE
                 and resolve.unresolved
             ):
-                from streamarr.services.library_imports import LibraryImportService
+                from sqlalchemy import func, select
+
                 from streamarr.models.library import Library
-                from sqlalchemy import select, func
+                from streamarr.services.library_imports import LibraryImportService
 
                 library = await self.db.scalar(
                     select(Library).where(

@@ -282,6 +282,7 @@ async def configure_monitor(db, root, options):
 
 async def refresh_manual(db):
     from datetime import UTC
+
     from streamarr.workers.favorites_monitor_worker import _fan_out
 
     roots = (

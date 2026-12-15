@@ -8,8 +8,6 @@ import logging
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
-logger = logging.getLogger(__name__)
-
 from sqlalchemy import and_, delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -18,6 +16,8 @@ from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.config import settings
 from streamarr.models.invite import Invite
 from streamarr.schemas.invite import InviteCreate, InviteUpdate
+
+logger = logging.getLogger(__name__)
 
 
 class InviteService:

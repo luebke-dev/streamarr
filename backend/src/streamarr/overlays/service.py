@@ -5,9 +5,10 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Any, Sequence
+from typing import Any
 
 from sqlalchemy import delete as sa_delete
 from sqlalchemy import select
@@ -24,8 +25,8 @@ from streamarr.models.overlay import (
 from streamarr.overlays.conditions import evaluate_condition
 from streamarr.overlays.context import build_render_context
 from streamarr.overlays.renderer import (
-    OverlayRenderError,
     OverlayRenderer,
+    OverlayRenderError,
     iter_template_entries,
 )
 from streamarr.services.image_cache import ImageCacheError, ImageCacheService
@@ -73,7 +74,7 @@ class OverlayService:
         self.renderer = renderer or OverlayRenderer()
 
     @classmethod
-    async def from_settings(cls, db: AsyncSession) -> "OverlayService":
+    async def from_settings(cls, db: AsyncSession) -> OverlayService:
         """Construct with cache_dir resolved from the settings table.
 
         Centralises the lookup so worker tasks and API routes don't each

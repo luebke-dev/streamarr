@@ -3,7 +3,6 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict
 
 from streamarr.schemas.base import BaseSchema
-
 from streamarr.schemas.media import MediaItemSummary
 
 

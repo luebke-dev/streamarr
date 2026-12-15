@@ -7,14 +7,14 @@ Verwaltet Freundschaftsanfragen und -verbindungen zwischen Benutzern.
 import logging
 import uuid
 
-logger = logging.getLogger(__name__)
-
 from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.models.friendship import Friendship, FriendshipStatus
 from streamarr.models.user import User
+
+logger = logging.getLogger(__name__)
 
 
 class FriendshipService:

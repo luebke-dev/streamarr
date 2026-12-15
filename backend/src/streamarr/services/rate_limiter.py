@@ -7,9 +7,9 @@ import uuid
 
 import redis.asyncio as redis
 
-logger = logging.getLogger(__name__)
-
 from streamarr.config import settings
+
+logger = logging.getLogger(__name__)
 
 # Singleton Redis connection for rate limiting
 _redis_client: redis.Redis | None = None

@@ -16,7 +16,7 @@ Public API:
 
 from streamarr.overlays.conditions import evaluate_condition
 from streamarr.overlays.context import build_render_context, resolution_label
-from streamarr.overlays.renderer import OverlayRenderError, OverlayRenderer
+from streamarr.overlays.renderer import OverlayRenderer, OverlayRenderError
 from streamarr.overlays.service import OverlayApplyResult, OverlayService
 
 __all__ = [

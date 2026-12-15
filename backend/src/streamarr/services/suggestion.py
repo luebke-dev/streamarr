@@ -15,7 +15,12 @@ from sqlalchemy.orm import selectinload
 
 from streamarr.models.genre import Genre
 from streamarr.models.list import List, ListItem, ListType
-from streamarr.models.media import AvailabilityStatus, MediaItem, MediaType, media_genre_table
+from streamarr.models.media import (
+    AvailabilityStatus,
+    MediaItem,
+    MediaType,
+    media_genre_table,
+)
 from streamarr.models.person import MediaCast, Person
 from streamarr.models.viewing_history import ViewingHistory
 
