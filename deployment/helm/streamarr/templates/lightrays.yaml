@@ -74,11 +74,6 @@ spec:
             {{- if .Values.lightrays.securityContext.readOnlyRootFilesystem }}
             readOnlyRootFilesystem: true
             {{- end }}
-          {{- with .Values.contentcreatorr.ingestSecret }}
-          envFrom:
-            - secretRef:
-                name: {{ . | quote }}
-          {{- end }}
           env:
             - name: LIGHTRAYS_HOSTNAME
               value: {{ include "streamarr.lightraysHost" . | quote }}
@@ -133,6 +128,9 @@ spec:
             {{- end }}
             - name: RUST_LOG
               value: info
+            {{- with .Values.lightrays.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           ports:
             - name: api
               containerPort: 8080

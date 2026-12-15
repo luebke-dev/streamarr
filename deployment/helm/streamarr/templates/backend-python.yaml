@@ -79,11 +79,6 @@ spec:
             - 0.0.0.0
             - --port
             - "8000"
-          {{- with .Values.contentcreatorr.backendSecret }}
-          envFrom:
-            - secretRef:
-                name: {{ . | quote }}
-          {{- end }}
           env:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL
