@@ -35,6 +35,7 @@ from streamarr.services.play import (
 )
 from streamarr.services.play_token import get_play_token_service
 from streamarr.services.playback_decision import (
+    CodecNegotiationResult,
     PlaybackClientContext,
     PlaybackDecisionError,
     PlaybackDecisionService,
@@ -974,28 +975,52 @@ class PlaybackSessionService:
         session_id: str,
         selection: StreamSelection,
     ) -> None:
+        await self._launch_transcode(
+            session_id=session_id,
+            file=request.file,
+            probe=request.decision.probe_data,
+            selection=selection,
+            current_user=request.current_user,
+            content_type=request.content_type,
+            media_id=request.media_id,
+            title=request.media_item.title,
+            position=request.start_position or 0,
+            codecs=request.decision.codec_result,
+            video_bitrate=request.video_bitrate,
+            audio_bitrate=request.audio_bitrate,
+            audio_only=request.decision.audio_only,
+        )
+
+    async def _launch_transcode(
+        self, *, session_id: str, file: MediaFile, probe: dict | None,
+        selection: StreamSelection, current_user, content_type: str, media_id: UUID,
+        title: str, position: float, codecs: CodecNegotiationResult | SeekMediaRequest,
+        video_bitrate: str | None, audio_bitrate: str | None,
+        audio_only: bool,
+    ) -> None:
+        """Map both initial playback and seek decisions to the same HLS job."""
         await start_transcode_container(
             db=self.db,
-            input_path=request.file.file_path,
-            hdr_source=_is_hdr_video(request.decision.probe_data),
+            input_path=file.file_path,
+            hdr_source=_is_hdr_video(probe),
             rel_output=f"/temp/{session_id}.m3u8",
             segment_pattern=f"/temp/{session_id}_%03d.ts",
             session_id=session_id,
-            start_position=request.start_position or 0,
-            video_codec=request.decision.codec_result.video_codec,
-            audio_codec=request.decision.codec_result.audio_codec,
-            video_bitrate=request.video_bitrate,
-            audio_bitrate=request.audio_bitrate,
-            resolution=request.decision.codec_result.resolution,
+            start_position=position,
+            video_codec=codecs.video_codec,
+            audio_codec=codecs.audio_codec,
+            video_bitrate=video_bitrate,
+            audio_bitrate=audio_bitrate,
+            resolution=codecs.resolution,
             audio_stream_index=selection.audio_stream_index,
-            burn_subtitles=selection.burn_subtitles,
             subtitle_stream_index=selection.subtitle_stream_index,
-            user_guid=str(request.current_user.guid),
-            user_name=request.current_user.preferred_username or request.current_user.email,
-            content_type=request.content_type,
-            content_id=str(request.media_id),
-            content_title=request.media_item.title,
-            audio_only=request.decision.audio_only,
+            burn_subtitles=selection.burn_subtitles,
+            user_guid=str(current_user.guid) if current_user else None,
+            user_name=self._user_display_name(current_user),
+            content_type=content_type,
+            content_id=str(media_id),
+            content_title=title,
+            audio_only=audio_only,
         )
 
     @staticmethod
@@ -1247,27 +1272,19 @@ class PlaybackSessionService:
         )
         session_id = str(uuid_module.uuid4())
         await self._ensure_transcode_capacity()
-        await start_transcode_container(
-            db=self.db,
-            input_path=file.file_path,
-            hdr_source=_is_hdr_video(parse_probe_data(file.probe_data)),
-            rel_output=f"/temp/{session_id}.m3u8",
-            segment_pattern=f"/temp/{session_id}_%03d.ts",
+        await self._launch_transcode(
             session_id=session_id,
-            video_codec=request.video_codec,
-            audio_codec=request.audio_codec,
+            file=file,
+            probe=parse_probe_data(file.probe_data),
+            selection=selection,
+            current_user=current_user,
+            content_type=content_type,
+            media_id=media_id,
+            title=media_item.title,
+            position=request.position,
+            codecs=request,
             video_bitrate=video_bitrate,
             audio_bitrate=audio_bitrate,
-            start_position=request.position,
-            resolution=request.resolution,
-            audio_stream_index=selection.audio_stream_index,
-            subtitle_stream_index=selection.subtitle_stream_index,
-            burn_subtitles=selection.burn_subtitles,
-            user_guid=str(current_user.guid) if current_user else None,
-            user_name=self._user_display_name(current_user),
-            content_type=content_type,
-            content_id=str(media_id),
-            content_title=media_item.title,
             audio_only=not file.width,
         )
         await get_play_token_service().update_session_id(play_token.token, session_id)
