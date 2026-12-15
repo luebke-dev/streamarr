@@ -62,8 +62,13 @@ def article(payload, name):
 @contextmanager
 def native_downloader(src, dest, transfers, base):
     binary = (
-        Path(__file__).resolve().parents[2]
-        / "downloaders/usenet/target/debug/usenet-downloader"
+        Path(
+            os.getenv(
+                "CARGO_TARGET_DIR",
+                Path(__file__).resolve().parents[2] / "downloaders/usenet/target",
+            )
+        )
+        / "debug/usenet-downloader"
     )
     if not binary.is_file():
         pytest.skip(

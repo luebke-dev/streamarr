@@ -374,16 +374,15 @@ class TestShowPluginValidateMediaFile:
 
 class TestShowPluginMatchMedia:
     @pytest.mark.asyncio
-    async def test_match_media_success(self):
+    async def test_show_hook_without_provider_returns_no_match(self):
         plugin = _make_show_plugin()
         result = await plugin.match_media({
             "show_name": "Breaking Bad",
             "season": 1,
             "episode": 1,
         })
-        assert result is not None
-        assert result["show_name"] == "Breaking Bad"
-        assert result["matched"] is False
+        # This hook has no provider. Enrichment runs through MetadataService.
+        assert result is None
 
     @pytest.mark.asyncio
     async def test_match_media_missing_info(self):
@@ -791,7 +790,7 @@ class TestWebApp:
     def test_app_exists(self):
         from streamarr.web import app
         assert app is not None
-        assert app.title == "streamarr.media"
+        assert app.title == "Streamarr"
 
     def test_app_has_docs_url(self):
         from streamarr.web import app

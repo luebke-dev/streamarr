@@ -16,12 +16,8 @@ name: Backend CI
 #                            and fail on a clean HEAD checkout too, so they are
 #                            a real backlog rather than a CI artefact.
 #
-# Because none of those three is green today, they run as reporting steps
-# (continue-on-error) so this workflow can be merged without wedging every pull
-# request red. Drop `continue-on-error` per step as each backlog is cleared --
-# that is the point at which the step becomes a real gate. Until then the only
-# blocking check here is `uv sync --locked`, which fails if uv.lock has drifted
-# out of sync with pyproject.toml.
+# The full legacy checks report findings. The focused media regression suite
+# and lint checks below are blocking.
 #
 # `ruff format --check` is deliberately absent: the tree is not ruff-formatted
 # (394 of 573 files would be reformatted), so the step would only ever be noise.
@@ -31,10 +27,14 @@ on:
     branches: [main]
     paths:
       - "backend/**"
+      - "downloaders/common/**"
+      - "downloaders/usenet/**"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
       - "backend/**"
+      - "downloaders/common/**"
+      - "downloaders/usenet/**"
       - ".github/workflows/backend.yml"
   workflow_dispatch:
 
@@ -64,6 +64,13 @@ jobs:
         run: uv python install
       - name: Sync dependencies
         run: uv sync --locked --all-groups
+      - name: Media architecture checks
+        run: >-
+          uv run ruff check --isolated --select C901,F,B006,B023,ASYNC,S110
+          src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy}.py
+          src/streamarr/libraries/video_scoring.py
+          src/streamarr/indexers/nab.py
+          src/streamarr/api/v1/acquisition.py
       - name: Ruff lint
         continue-on-error: true # 970 findings on the current tree -- see header
         run: uv run ruff check --output-format=github .
@@ -102,6 +109,20 @@ jobs:
         run: uv python install
       - name: Sync dependencies
         run: uv sync --locked --all-groups
+      - name: Prepare local media integration fixtures
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          cargo build --locked --manifest-path ../downloaders/usenet/Cargo.toml
+      - name: Media regression suite
+        env:
+          SECRET_KEY: github-actions-throwaway-secret-not-used-for-anything
+          PYTEST_REDIS_URL: redis://localhost:6379/15
+        run: >-
+          uv run pytest -q tests/api/test_media_invariants.py
+          tests/test_acquisition.py tests/test_acquisition_flow.py
+          tests/test_media_hierarchy.py tests/test_metadata_refresh_service.py
+          tests/test_video_scoring.py tests/test_newznab.py
       - name: pytest
         continue-on-error: true # see header -- flip to a gate once the suite is green
         env:
