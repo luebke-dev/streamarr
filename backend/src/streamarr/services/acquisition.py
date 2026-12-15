@@ -1,20 +1,21 @@
 """Policy shared by Smart Play, availability, requests and the existing download worker."""
 
 import logging
-
-from datetime import datetime, UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Literal
 from uuid import UUID, uuid4
+
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import select, func
+from sqlalchemy import func, select
+
 from streamarr.models.group import UserGroupLink
 from streamarr.models.media import MediaFile, MediaItem
 from streamarr.models.media_watch import MediaCase, MediaWatch
 from streamarr.models.notification import Notification
 from streamarr.models.user import User
-from streamarr.services.settings import SettingsService
 from streamarr.services.quality_profile import plugin_key_for
+from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)
 KEY = "automation.media_policy"
@@ -126,8 +127,8 @@ async def submit(db, user, item, kind, text, quality="auto"):
     if quality != "auto" and item.media_type.value not in ("MOVIES", "EPISODES"):
         raise HTTPException(422, "Video only")
     if request:
-        from pathlib import Path
         import asyncio
+        from pathlib import Path
 
         for file in (
             await db.scalars(select(MediaFile).filter_by(media_item_guid=item.guid))
@@ -358,3 +359,31 @@ async def failed(db, guid):
         case.status = "waiting"
         note(case, None, "Download failed")
         notify(db, case, item.title)
+
+
+async def transition(
+    db, case: MediaCase, item: MediaItem, actor_guid: UUID, action: str, text: str
+):
+    """Apply a validated action on a locked thread after the API authorizes the actor."""
+    if action not in {"approve", "decline", "cancel", "resolve", "comment"}:
+        raise HTTPException(422)
+    if case.status not in ("pending", "waiting"):
+        raise HTTPException(409)
+    if action in ("approve", "decline") and case.kind != "request":
+        raise HTTPException(422)
+    if action == "resolve" and case.kind == "request":
+        raise HTTPException(422)
+    if action == "comment" and not text.strip():
+        raise HTTPException(422)
+    case.status = {
+        "approve": "approved",
+        "decline": "declined",
+        "cancel": "cancelled",
+        "resolve": "resolved",
+    }.get(action, case.status)
+    note(case, actor_guid, text)
+    notify(db, case, item.title)
+    if action == "approve":
+        await enqueue(db, case)
+    else:
+        await db.commit()
