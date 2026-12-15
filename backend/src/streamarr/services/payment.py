@@ -404,8 +404,9 @@ class PaymentService:
         elif provider_status == "unpaid":
             user_subscription.status = SubscriptionStatus.FAILED
         elif provider_status == "canceled":
+            if user_subscription.status != SubscriptionStatus.CANCELLED or user_subscription.cancelled_at is None:
+                user_subscription.cancelled_at = datetime.now(UTC)
             user_subscription.status = SubscriptionStatus.CANCELLED
-            user_subscription.cancelled_at = datetime.now(UTC)
             # Revoke the package's linked group from the user
             if user_subscription.package is not None:
                 await self.db.execute(
