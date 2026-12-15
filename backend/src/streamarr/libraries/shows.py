@@ -77,7 +77,7 @@ class ShowLibraryPlugin(LibraryBase):
         Returns:
             list[dict]: List of discovered episode files with metadata
         """
-        discovered = []
+        discovered: list[dict[str, Any]] = []
 
         try:
             path_obj = Path(path)
@@ -269,7 +269,7 @@ class ShowLibraryPlugin(LibraryBase):
         Returns:
             dict: Extracted metadata
         """
-        metadata = {
+        metadata: dict[str, Any] = {
             "original_title": release_title,
         }
 
@@ -477,6 +477,7 @@ class ShowLibraryPlugin(LibraryBase):
     async def suggest_folder_name(
         self,
         media_info: dict[str, Any],
+        template: str | None = None,
         tmdb_id: int | None = None,
         imdb_id: str | None = None,
         db: Any = None,
@@ -503,7 +504,7 @@ class ShowLibraryPlugin(LibraryBase):
             tmdb_id = media_info.get("tmdb_id")
 
         # An operator-configured template wins over the built-in convention.
-        template = await self._configured_template(
+        template = template or await self._configured_template(
             db, "plugin.shows.naming.series_folder"
         )
         if template:
@@ -540,11 +541,11 @@ class ShowLibraryPlugin(LibraryBase):
         return folder
 
     async def suggest_season_folder_name(
-        self, season_number: int | None, db: Any = None
+        self, season_number: int | None, db: Any = None, *, template: str | None = None
     ) -> str:
         """Season folder, honouring ``plugin.shows.naming.season_folder``."""
         number = season_number or 1
-        template = await self._configured_template(
+        template = template or await self._configured_template(
             db, "plugin.shows.naming.season_folder"
         )
         if template:
@@ -562,6 +563,7 @@ class ShowLibraryPlugin(LibraryBase):
     async def suggest_file_name(
         self,
         media_info: dict[str, Any],
+        template: str | None = None,
         release_metadata: dict[str, Any] | None = None,
         probe_data: dict[str, Any] | None = None,
         edition_tags: str | None = None,
@@ -597,7 +599,7 @@ class ShowLibraryPlugin(LibraryBase):
         episode = media_info.get("episode", 1)
         episode_title = media_info.get("episode_title", "")
 
-        template = await self._configured_template(
+        template = template or await self._configured_template(
             db, "plugin.shows.naming.episode_file"
         )
         if template:
@@ -614,6 +616,10 @@ class ShowLibraryPlugin(LibraryBase):
                     "show_title": show_title,
                     "series_year": media_info.get("year", ""),
                     "year": media_info.get("year", ""),
+                    "season": season,
+                    "season_2": f"{season:02d}",
+                    "episode": episode,
+                    "episode_2": f"{episode:02d}",
                     "season_number": season,
                     "season_number_2": f"{season:02d}",
                     "episode_number": episode,

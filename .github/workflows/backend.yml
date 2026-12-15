@@ -61,6 +61,7 @@ jobs:
       - name: Type-check media services and worker boundaries
         run: >-
           uv run mypy src/streamarr/worker.py
+          src/streamarr/api/v1/libraries.py src/streamarr/libraries/{base,movies,shows}.py
           src/streamarr/workers/{tick_lock,rss_sync_worker,mass_operation_worker,smart_collection_worker,upgrade_scan_worker}.py
           src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,library_filters,playback_queries,release_rules,storage_cleanup,settings,translation,media_detail,artwork_warmup,image_cache,library,library_scanner,metadata_refresh,auto_download,ffmpeg_command,reindex,play,playback_session,playback_decision,transcode_lifecycle,list,download}.py
       - name: mypy
