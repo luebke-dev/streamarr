@@ -710,14 +710,11 @@ class TestGetDownloaderClient:
         svc = _download_service(db_session)
         mock_downloader = MagicMock(spec=Downloader)
 
-        with patch(
-            "streamarr.services.downloader.DownloaderService"
-        ) as MockDlSvc:
-            MockDlSvc.get_client.return_value = MagicMock()
+        with patch("streamarr.services.download.DownloaderService.get_client") as get_client:
             client = svc.get_downloader_client(mock_downloader)
 
-        MockDlSvc.get_client.assert_called_once_with(mock_downloader)
-        assert client is not None
+        get_client.assert_called_once_with(mock_downloader)
+        assert client is get_client.return_value
 
 
 # ===========================================================================
