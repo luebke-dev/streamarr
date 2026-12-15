@@ -136,6 +136,14 @@ class RssSyncService:
         if not feed:
             return res
 
+        roots = await self._monitored_titles()
+        matched = await self._match_feed(feed, roots, seen_ttl, res)
+        res.matched_roots = len(matched)
+        if matched and grab_enabled:
+            await self._enqueue_matches(matched, max_grabs, res)
+        return res
+
+    async def _monitored_titles(self) -> dict[str, str]:
         # Normalized-title index of monitored favorite roots.
         mon = MonitoringService(self.db)
         root_index: dict[str, str] = {}
@@ -143,79 +151,76 @@ class RssSyncService:
             norm = ReleaseParser.normalize_title(root.title or "")
             if len(norm) >= 2:
                 root_index.setdefault(norm, str(root.guid))
+        return root_index
 
+    async def _claim(self, rds, item, seen_ttl):
+        guid = str(item.get("guid") or item.get("title") or "").strip()
+        if not guid:
+            return False
+        if rds is None:
+            return True
+        key = self._seen_key(str(item.get("indexer_id") or ""), guid)
+        try:
+            return await rds.set(key, "1", ex=seen_ttl, nx=True)
+        except Exception as exc:
+            logger.warning("RSS deduplication unavailable: %s", exc)
+            return True
+
+    @staticmethod
+    def _match_title(title: str, roots: dict[str, str]) -> str | None:
+        # Prefer the most specific monitored title on a whole-word boundary.
+        normalized = ReleaseParser.normalize_title(title)
+        while normalized:
+            if normalized in roots:
+                return roots[normalized]
+            normalized = normalized.rpartition(" ")[0]
+        return None
+
+    async def _match_feed(self, feed, roots, seen_ttl, res):
         rds = await self._redis()
         matched: dict[str, list[str]] = {}
         try:
             for item in feed:
-                guid = str(item.get("guid") or item.get("title") or "").strip()
-                indexer_id = str(item.get("indexer_id") or "")
-                if not guid:
+                if not await self._claim(rds, item, seen_ttl):
                     continue
-                # Claim unseen (skip if already evaluated).
-                if rds is not None:
-                    try:
-                        claimed = await rds.set(
-                            self._seen_key(indexer_id, guid),
-                            "1",
-                            ex=seen_ttl,
-                            nx=True,
-                        )
-                        if not claimed:
-                            continue
-                    except Exception:
-                        pass
                 res.unseen += 1
-
                 title = str(item.get("title") or "")
-                if not title:
-                    continue
-                feed_norm = ReleaseParser.normalize_title(title)
-                if not feed_norm:
-                    continue
-                # High-precision match: release titles begin with the
-                # content title. Equality or a word-boundary prefix only.
-                for root_norm, root_guid in root_index.items():
-                    if feed_norm == root_norm or feed_norm.startswith(
-                        root_norm + " "
-                    ):
-                        matched.setdefault(root_guid, []).append(title)
-                        break
+                if title and (guid := self._match_title(title, roots)):
+                    matched.setdefault(guid, []).append(title)
         finally:
             if rds is not None:
                 try:
-                    await rds.close()
-                except Exception:
-                    pass
+                    await rds.aclose()
+                except Exception as exc:
+                    logger.debug("RSS Redis close failed: %s", exc)
+        return matched
 
-        res.matched_roots = len(matched)
-        if matched and grab_enabled:
-            leaves = await self._resolve_announced_leaves(matched)
-            if len(leaves) > max_grabs:
-                logger.info(
-                    "RSS: %d announced episodes, grabbing the first %d this tick",
-                    len(leaves), max_grabs,
-                )
-                leaves = leaves[:max_grabs]
-            if leaves:
-                from streamarr.worker import (
-                    auto_download_media_item,
-                    search_media_item_releases,
-                )
+    async def _enqueue_matches(self, matched, max_grabs, res):
+        leaves = await self._resolve_announced_leaves(matched)
+        if len(leaves) > max_grabs:
+            logger.info(
+                "RSS: %d announced episodes, grabbing the first %d this tick",
+                len(leaves), max_grabs,
+            )
+            leaves = leaves[:max_grabs]
+        if leaves:
+            from streamarr.worker import (
+                auto_download_media_item,
+                search_media_item_releases,
+            )
 
-                for leaf_guid in leaves:
-                    try:
-                        await search_media_item_releases.kiq(
-                            str(leaf_guid), None, force=True
-                        )
-                        await auto_download_media_item.kiq(
-                            str(leaf_guid), None, None, backfill=True
-                        )
-                        res.triggered += 1
-                    except Exception as exc:
-                        res.errors.append(f"enqueue {leaf_guid}: {exc}")
+            for leaf_guid in leaves:
+                try:
+                    await search_media_item_releases.kiq(
+                        str(leaf_guid), None, force=True
+                    )
+                    await auto_download_media_item.kiq(
+                        str(leaf_guid), None, None, backfill=True
+                    )
+                    res.triggered += 1
+                except Exception as exc:
+                    res.errors.append(f"enqueue {leaf_guid}: {exc}")
 
-        return res
 
     async def _resolve_announced_leaves(
         self, matched: dict[str, list[str]]

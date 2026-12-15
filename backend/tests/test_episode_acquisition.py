@@ -242,3 +242,9 @@ class TestRssCategoryGroups:
             categories = []
 
         assert IndexerService._rss_category_groups(_Indexer()) == [None]
+
+
+def test_feed_matches_longest_whole_title():
+    roots = {"star": "short", "star trek": "series"}
+    assert RssSyncService._match_title("Star.Trek.S02E04.1080p", roots) == "series"
+    assert RssSyncService._match_title("Starlight.S02E04", roots) is None
