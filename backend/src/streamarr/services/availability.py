@@ -20,11 +20,11 @@ from streamarr.models.media import (
 from streamarr.models.media_watch import MediaWatch
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
+from streamarr.services.media_hierarchy import SEASON, is_episode_candidate, show_level
 from streamarr.services.show_resume import (
     ShowResumeError,
     ShowResumeService,
     find_next_episode,
-    is_episode_candidate,
 )
 
 logger = logging.getLogger(__name__)
@@ -87,8 +87,9 @@ async def check_availability(
     # Explicit seasons never own a video file, even while metadata is syncing.
     # Legacy SHOWS children can be either seasons or individual episodes.
     if media_type in ("SEASONS", "SHOWS"):
-        children = await _get_children(db, media_item.guid)
-        if media_type == "SEASONS" or children:
+        parent = await db.get(MediaItem, media_item.parent_guid) if media_type == "SHOWS" else None
+        if media_type == "SEASONS" or show_level(media_item, parent) == SEASON:
+            children = await _get_children(db, media_item.guid)
             return await _check_season_availability(db, media_item, children, user_guid)
 
     # Artists/Albums — check if any child track has files

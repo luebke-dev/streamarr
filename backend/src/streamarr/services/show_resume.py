@@ -93,13 +93,6 @@ class ShowResumeService:
         )
 
 
-def is_episode_candidate(item: MediaItem) -> bool:
-    """Legacy SHOWS children still need a season parent check before prefetch."""
-    return item.media_type == MediaType.EPISODES or (
-        item.media_type == MediaType.SHOWS and item.parent_guid is not None
-    )
-
-
 async def find_next_episode(
     db: AsyncSession,
     episodes: list[MediaItem],

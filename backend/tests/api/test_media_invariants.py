@@ -93,3 +93,42 @@ async def test_failed_search(db_session, test_user):
             await _maybe_trigger_search(db_session, item, test_user.guid)
     await db_session.refresh(item)
     assert item.last_searched_at is None
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_prefetch_across_seasons_respects_the_current_user(
+    db_session, test_superuser, legacy
+):
+    show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
+    episodes = []
+    for number in [1, 2]:
+        season = await _create_media_item(
+            db_session,
+            media_type=MediaType.SHOWS if legacy else MediaType.SEASONS,
+            parent_guid=show.guid,
+            sequence_number=number,
+        )
+        episodes.append(
+            await _create_media_item(
+                db_session,
+                media_type=MediaType.SHOWS if legacy else MediaType.EPISODES,
+                parent_guid=season.guid,
+                sequence_number=1,
+            )
+        )
+    with (
+        patch(
+            "streamarr.services.system_settings.SystemSettingsService.get_library_settings",
+            AsyncMock(return_value={"enable_prefetch_downloads": True}),
+        ),
+        patch("streamarr.services.acquisition.instant", AsyncMock(return_value=True)),
+        patch(
+            "streamarr.worker.auto_download_media_item.kiq", new_callable=AsyncMock
+        ) as send,
+    ):
+        await prefetch_next_episode(
+            db_session, episodes[0].guid, user_guid=test_superuser.guid
+        )
+        send.assert_awaited_once_with(
+            str(episodes[1].guid), None, str(test_superuser.guid)
+        )

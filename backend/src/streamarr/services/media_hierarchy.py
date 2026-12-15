@@ -49,6 +49,13 @@ def is_show_tree(media_type: Any) -> bool:
     return media_type in show_tree_types()
 
 
+def is_episode_candidate(item: MediaItem) -> bool:
+    """Quick filter before loading the parent to resolve a legacy SHOWS row."""
+    return item.media_type == episode_type() or (
+        item.media_type == MediaType.SHOWS and item.parent_guid is not None
+    )
+
+
 def show_level(media_item: MediaItem, parent: MediaItem | None) -> str:
     """Level of ``media_item`` in the show tree: show, season or episode.
 

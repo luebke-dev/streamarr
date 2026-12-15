@@ -353,8 +353,8 @@ async def prefetch_next_episode(
     from streamarr.models.user import User
     from streamarr.services.media import MediaService
     from streamarr.services.media_access import can_read_media
+    from streamarr.services.media_hierarchy import is_episode_candidate, season_type
     from streamarr.services.permission import PermissionService
-    from streamarr.services.show_resume import is_episode_candidate
     from streamarr.services.system_settings import SystemSettingsService
     from streamarr.worker import auto_download_media_item
 
@@ -369,7 +369,11 @@ async def prefetch_next_episode(
             return
 
         season = await unified_service.get_by_id(current_episode.parent_guid)
-        if not season or not season.parent_guid or season.media_type not in (MediaType.SHOWS, MediaType.SEASONS):
+        if (
+            not season
+            or not season.parent_guid
+            or season.media_type not in (MediaType.SHOWS, season_type())
+        ):
             return
 
         # Check if prefetch downloads are enabled
