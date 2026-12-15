@@ -1539,7 +1539,7 @@ class TestEmailService:
 
 
 # ===========================================================================
-# PaymentService -- sync_subscription (not covered by test_payment_service.py)
+# Payment provider status and subscription update events
 # ===========================================================================
 
 
@@ -1564,126 +1564,42 @@ class TestPaymentServiceSyncSubscription:
         return sub
 
     @pytest.mark.asyncio
-    async def test_sync_active(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
+    @pytest.mark.parametrize("status,expected", [
+        ("active", "ACTIVE"),
+        ("past_due", "ACTIVE"),
+        ("unpaid", "FAILED"),
+        ("canceled", "CANCELLED"),
+    ])
+    async def test_provider_event(self, db_session, sub_for_sync, status, expected):
         from streamarr.models.subscription import SubscriptionStatus
         from streamarr.services.payment import PaymentService
 
-        provider = AsyncMock()
-        now_ts = int(datetime.now(UTC).timestamp())
-        future_ts = int((datetime.now(UTC) + timedelta(days=30)).timestamp())
-        provider.get_subscription_status = AsyncMock(
-            return_value={
-                "status": "active",
-                "current_period_start": now_ts,
-                "current_period_end": future_ts,
-            }
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-        result = await svc.sync_subscription(sub_for_sync)
-
-        assert result.status == SubscriptionStatus.ACTIVE
-
-    @pytest.mark.asyncio
-    async def test_sync_canceled(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
-        from streamarr.models.subscription import SubscriptionStatus
-        from streamarr.services.payment import PaymentService
-
-        provider = AsyncMock()
-        provider.get_subscription_status = AsyncMock(
-            return_value={"status": "canceled"}
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-        result = await svc.sync_subscription(sub_for_sync)
-
-        assert result.status == SubscriptionStatus.CANCELLED
-        assert result.cancelled_at is not None
-
-    @pytest.mark.asyncio
-    async def test_sync_past_due(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
-        from streamarr.models.subscription import SubscriptionStatus
-        from streamarr.services.payment import PaymentService
-
-        provider = AsyncMock()
-        provider.get_subscription_status = AsyncMock(
-            return_value={"status": "past_due"}
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-        result = await svc.sync_subscription(sub_for_sync)
-
-        assert result.status == SubscriptionStatus.FAILED
-
-    @pytest.mark.asyncio
-    async def test_sync_unpaid(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
-        from streamarr.models.subscription import SubscriptionStatus
-        from streamarr.services.payment import PaymentService
-
-        provider = AsyncMock()
-        provider.get_subscription_status = AsyncMock(
-            return_value={"status": "unpaid"}
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-        result = await svc.sync_subscription(sub_for_sync)
-
-        assert result.status == SubscriptionStatus.FAILED
-
-    @pytest.mark.asyncio
-    async def test_sync_provider_error_raises(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
-        from streamarr.services.payment import PaymentService
-
-        provider = AsyncMock()
-        provider.get_subscription_status = AsyncMock(
-            side_effect=RuntimeError("provider down")
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-
-        with pytest.raises(RuntimeError, match="provider down"):
-            await svc.sync_subscription(sub_for_sync)
-
-    @pytest.mark.asyncio
-    async def test_sync_cancelled_preserves_existing_cancelled_at(
-        self,
-        db_session: AsyncSession,
-        sub_for_sync,
-    ):
-        """If cancelled_at is already set, sync does not overwrite it."""
-        from streamarr.models.subscription import SubscriptionStatus
-        from streamarr.services.payment import PaymentService
-
-        # Use a naive datetime since SQLite stores naive datetimes
-        original_time = datetime(2025, 1, 1, 0, 0)
-        sub_for_sync.cancelled_at = original_time
-        db_session.add(sub_for_sync)
+        subscription = sub_for_sync
+        subscription.status = SubscriptionStatus.ACTIVE
         await db_session.commit()
+        service = PaymentService(db=db_session, payment_provider=AsyncMock())
+        future = int((datetime.now(UTC) + timedelta(days=31)).timestamp())
+        event = {"id": subscription.stripe_subscription_id, "status": status, "current_period_end": future}
+        await service.handle_subscription_updated(event)
+        await db_session.refresh(subscription)
+        assert subscription.status == SubscriptionStatus[expected]
+        assert int(subscription.expires_at.replace(tzinfo=UTC).timestamp()) == future
+        if status == "canceled":
+            original = subscription.cancelled_at
+            assert original is not None
+            await service.handle_subscription_updated(event)
+            await db_session.refresh(subscription)
+            assert subscription.cancelled_at == original
+
+    @pytest.mark.asyncio
+    async def test_sync_provider_error_raises(self, db_session, sub_for_sync):
+        from streamarr.services.payment import PaymentService
 
         provider = AsyncMock()
-        provider.get_subscription_status = AsyncMock(
-            return_value={"status": "cancelled"}
-        )
-        svc = PaymentService(db=db_session, payment_provider=provider)
-        result = await svc.sync_subscription(sub_for_sync)
-
-        assert result.status == SubscriptionStatus.CANCELLED
-        assert result.cancelled_at == original_time
+        provider.get_subscription_status.side_effect = RuntimeError("provider down")
+        service = PaymentService(db=db_session, payment_provider=provider)
+        with pytest.raises(RuntimeError, match="provider down"):
+            await service.get_subscription_status(sub_for_sync.stripe_subscription_id)
 
 
 # ===========================================================================
