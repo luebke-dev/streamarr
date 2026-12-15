@@ -1,26 +1,7 @@
 name: Backend CI
 
-# Lint and test the FastAPI backend.
-#
-# Baseline measured on 5a15eb1 with the pinned tool versions from
-# backend/uv.lock (ruff 0.13.3, mypy 1.18.2, pytest 8.4.2):
-#
-#   uv run ruff check .   -> 970 findings (195 in src/, 472 in tests/, 303 in alembic/)
-#   uv run mypy src       -> 746 errors in 139 of 350 files
-#   uv run pytest         -> 4276 passed / 70 failed / 172 skipped (~13 min),
-#                            with the redis service container defined below.
-#                            Without a Redis, 186 fail instead: 116 of the
-#                            failures were nothing but "Error 111 connecting to
-#                            localhost:6379". The 70 that are left are spread
-#                            over 21 files (13 of them tests/api/test_cast_api.py)
-#                            and fail on a clean HEAD checkout too, so they are
-#                            a real backlog rather than a CI artefact.
-#
-# The full legacy checks report findings. The focused media regression suite
-# and lint checks below are blocking.
-#
-# `ruff format --check` is deliberately absent: the tree is not ruff-formatted
-# (394 of 573 files would be reformatted), so the step would only ever be noise.
+# Production lint and the full test suite are required.
+# Existing mypy and test/migration lint findings remain advisory.
 
 on:
   push:
@@ -68,15 +49,17 @@ jobs:
         run: >-
           uv run ruff check --isolated --select C901,F,B006,B023,ASYNC,S110
           src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,play,library_filters,playback_queries,release_rules}.py
-          src/streamarr/worker.py src/streamarr/services/{metadata_refresh,playback_session}.py
+          src/streamarr/worker.py src/streamarr/services/{metadata_refresh,playback_session,download,ffmpeg_command}.py
           src/streamarr/libraries/video_scoring.py
           src/streamarr/indexers/nab.py
           src/streamarr/api/v1/acquisition.py
-      - name: Ruff lint
-        continue-on-error: true # 970 findings on the current tree -- see header
-        run: uv run ruff check --output-format=github .
+      - name: Ruff production sources
+        run: uv run ruff check --output-format=github src
+      - name: Ruff tests and migrations
+        continue-on-error: true
+        run: uv run ruff check --output-format=github tests alembic
       - name: mypy
-        continue-on-error: true # 746 errors on the current tree -- see header
+        continue-on-error: true
         run: uv run mypy src
 
   test:
@@ -123,7 +106,7 @@ jobs:
           uv run pytest -q tests/api/test_media_invariants.py
           tests/test_acquisition.py tests/test_acquisition_flow.py
           tests/test_media_hierarchy.py tests/test_metadata_refresh_service.py
-          tests/test_playback_session_start_position.py
+          tests/test_playback_session_start_position.py tests/test_ffmpeg_command.py
           tests/test_video_scoring.py tests/test_newznab.py
           tests/test_library_service.py::test_media_page_and_count_share_filters_and_stable_order
           tests/test_service_play.py::test_release_flags_are_scoped_to_the_requested_item
@@ -132,7 +115,6 @@ jobs:
           tests/test_service_media.py::test_scoring_is_request_local_and_preserves_equal_rank_order
           tests/test_service_media.py::test_missing_plugin_still_respects_required_links
       - name: pytest
-        continue-on-error: true # see header -- flip to a gate once the suite is green
         env:
           # streamarr.config calls sys.exit(1) at import time without this.
           # CI-only throwaway value; the real key lives in the deployment env.
