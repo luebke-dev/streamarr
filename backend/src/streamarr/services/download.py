@@ -1079,8 +1079,6 @@ class DownloadService:
         Returns:
             dict: Result with success status and file info
         """
-        # Already imported at top
-
         # Lock the row for the duration of this transaction so two concurrent
         # completion deliveries for the same job (e.g. the downloader webhook
         # AND the poll picking it up) can't both pass the idempotency guard
@@ -1116,16 +1114,7 @@ class DownloadService:
             return {"success": False, "error": "Downloader not found"}
 
         folder = Path(path)
-
-        # Retry folder.exists() a few times: the usenet downloader runs on a
-        # remote host and its /downloads dir is rclone-sftp-mounted with a
-        # ~30s dir cache. The webhook-triggered TaskIQ handler races ahead of
-        # the cache, so the freshly-finished directory may not be visible yet.
-        for attempt in range(6):
-            if await asyncio.to_thread(folder.exists):
-                break
-            await asyncio.sleep(2 ** min(attempt, 3))
-        else:
+        if not await self._wait_for_mount(folder.exists):
             logger.error(
                 "Download path does not exist: %s for download %s", path, external_id
             )
@@ -1167,46 +1156,40 @@ class DownloadService:
 
         await self.db.refresh(media_item, attribute_names=["external_ids"])
 
+        files = await self._completed_files(folder, media_item.media_type, expected_files)
+        return await self._import_completed(download, release, media_item, files, folder)
+
+    @staticmethod
+    async def _wait_for_mount(probe):
+        # Retry folder.exists() a few times: the usenet downloader runs on a
+        # remote host and its /downloads dir is rclone-sftp-mounted with a
+        # ~30s dir cache. The webhook-triggered TaskIQ handler races ahead of
+        # the cache, so the freshly-finished directory may not be visible yet.
+        for delay in (1, 2, 4, 8, 8, 8):
+            if value := await asyncio.to_thread(probe):
+                return value
+            await asyncio.sleep(delay)
+        return await asyncio.to_thread(probe)
+
+    async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
         if await asyncio.to_thread(folder.is_file):
-            files = [folder]
-        else:
-            # Authoritative whitelist: the downloader tells us which files it
-            # actually produced for this job (list of basenames). Anything
-            # outside that list is an rclone cross-directory leak and must be
-            # ignored.  Retry a few times while the rclone VFS settles.
-            whitelist = {Path(n).name for n in (expected_files or []) if n}
-            files = []
+            return [folder]
 
-            def _scan_media_files() -> list[Path]:
-                try:
-                    return [
-                        f
-                        for f in folder.iterdir()
-                        if f.is_file()
-                        and self.is_valid_media_file(f, media_item.media_type)
-                    ]
-                except FileNotFoundError:
-                    return []
+        whitelist = {Path(n).name for n in (expected_files or []) if n}
 
-            for attempt in range(6):
-                entries = await asyncio.to_thread(_scan_media_files)
+        def scan() -> list[Path]:
+            try:
+                return [
+                    path for path in folder.iterdir()
+                    if (not whitelist or path.name in whitelist)
+                    and path.is_file() and self.is_valid_media_file(path, media_type)
+                ]
+            except FileNotFoundError:
+                return []
 
-                if whitelist:
-                    entries = [f for f in entries if f.name in whitelist]
-                if entries:
-                    files = entries
-                    break
-                await asyncio.sleep(2 ** min(attempt, 3))
+        return await self._wait_for_mount(scan)
 
-            if not files and whitelist:
-                logger.error(
-                    "Download %s: none of the expected files %s are visible at %s",
-                    external_id, sorted(whitelist), path,
-                )
-
-        # For single-item downloads (episodes, movies), pick only the largest
-        # file.  Downloads often contain extra files from unrelated releases
-        # that would otherwise be imported under the wrong media item.
+    async def _import_completed(self, download, release, media_item, files, path) -> dict:
         library_type = get_library_type_for_media_item_type(media_item.media_type)
         plan = None
         if (
@@ -1225,17 +1208,9 @@ class DownloadService:
                     "blacklisted": False,
                     "media_item_guid": str(media_item.guid),
                 }
-        if not plan and library_type in ("SHOWS", "MOVIES") and len(files) > 1:
-            sizes = await asyncio.to_thread(
-                lambda: {f: f.stat().st_size for f in files}
-            )
-            best = max(files, key=lambda f: sizes[f])
-            logger.info(
-                "Download %s: selected largest file %s (%d bytes) out of %d candidates",
-                download.external_id, best.name, sizes[best], len(files),
-            )
-            files = [best]
-
+        if not plan and library_type in ("SHOWS", "MOVIES"):
+            if len(files) > 1:
+                files = [await asyncio.to_thread(max, files, key=lambda file: file.stat().st_size)]
         if not files:
             logger.error("No valid media files found in %s", path)
             await self.mark_as_failed(download, "No valid media files found")
@@ -1247,6 +1222,13 @@ class DownloadService:
                 "media_item_guid": str(media_item.guid),
             }
 
+        if not plan and library_type in ("SHOWS", "MOVIES") and download.title:
+            mismatch = await self._import_mismatch(download, media_item, files[0], library_type)
+            if mismatch:
+                return mismatch
+        return await self._run_import_plugin(download, release, media_item, files, plan)
+
+    async def _import_mismatch(self, download, media_item, file, library_type):
         # Content guard: ensure the file we're about to import actually matches
         # the release/download we asked for. When the rclone mount misbehaves
         # (cross-directory listings) the picked file can be a completely
@@ -1254,28 +1236,29 @@ class DownloadService:
         # Daredevil episode, etc. Reject before plugin import; don't blacklist
         # the release (the release itself is fine, the mount handed back the
         # wrong bytes). The caller can retry.
-        if not plan and library_type in ("SHOWS", "MOVIES") and download.title:
-            expected_title = (
-                await self._expected_release_title(media_item)
-                if library_type == "SHOWS"
-                else download.title
+        expected_title = (
+            await self._expected_release_title(media_item)
+            if library_type == "SHOWS"
+            else download.title
+        )
+        mismatch_reason = self._detect_content_mismatch(
+            expected_title or download.title, file.name, library_type,
+        )
+        if mismatch_reason:
+            logger.error(
+                "Rejecting import for download %s: %s",
+                download.external_id, mismatch_reason,
             )
-            mismatch_reason = self._detect_content_mismatch(
-                expected_title or download.title, files[0].name, library_type,
-            )
-            if mismatch_reason:
-                logger.error(
-                    "Rejecting import for download %s: %s",
-                    download.external_id, mismatch_reason,
-                )
-                await self.mark_as_failed(download, mismatch_reason)
-                return {
-                    "success": False,
-                    "error": "Content mismatch",
-                    "blacklisted": False,
-                    "media_item_guid": str(media_item.guid),
-                }
+            await self.mark_as_failed(download, mismatch_reason)
+            return {
+                "success": False,
+                "error": "Content mismatch",
+                "blacklisted": False,
+                "media_item_guid": str(media_item.guid),
+            }
+        return None
 
+    async def _run_import_plugin(self, download, release, media_item, files, plan) -> dict:
         # Get the appropriate plugin based on media type.
         # media_type may be a sub-type (e.g. "SONGS"), so resolve to the
         # library type ("MUSIC") when a direct lookup fails.
@@ -1313,6 +1296,9 @@ class DownloadService:
                 db=self.db,
             )
 
+        return await self._finish_import(download, media_item, release, result)
+
+    async def _finish_import(self, download, media_item, release, result) -> dict:
         if result.get("success"):
             await self.mark_as_imported(download)
             from streamarr.services.acquisition import complete, record
@@ -1326,7 +1312,7 @@ class DownloadService:
             result["media_type"] = str(media_item.media_type.value if hasattr(media_item.media_type, "value") else media_item.media_type)
             # Keep the remote job: its files back the media_file record. The
             # retention task removes them (and the job) once eligible.
-            logger.info("Marked download %s as completed.", external_id)
+            logger.info("Marked download %s as completed.", download.external_id)
             if download.is_upgrade and download.replaces_media_file_guid:
                 try:
                     swapped = await self._apply_upgrade_swap(
