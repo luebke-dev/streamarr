@@ -434,3 +434,53 @@ async def test_cases_apply_age_gate_before_pagination(db_session, test_user):
         db_session, test_user, SimpleNamespace(allowed_libraries=["movies"]), 0
     )
     assert len(rows) == 1
+
+
+async def test_upgrade_page_batches_files_releases_and_links(
+    db_session, test_db_engine
+):
+    from sqlalchemy import event
+    from streamarr.services.monitoring import MonitoringService
+
+    db_session.add(item(monitored=True))
+    for n in range(10):
+        media = item(monitored=True)
+        release = MediaRelease(
+            guid=uuid4(),
+            media_item_guid=media.guid,
+            title="New.1080p",
+            publish_date=datetime.now(UTC),
+        )
+        db_session.add_all(
+            [
+                media,
+                release,
+                MediaReleaseLink(
+                    media_release_guid=release.guid,
+                    link=f"test{n}",
+                    link_type="torrent",
+                ),
+                MediaFile(
+                    media_item_guid=media.guid,
+                    file_path=f"/test/{n}.mkv",
+                    quality_rank=1,
+                ),
+            ]
+        )
+    await db_session.commit()
+    db_session.expunge_all()
+    statements = []
+
+    def observe(conn, cursor, statement, params, ctx, many):
+        statements.append(statement)
+
+    event.listen(test_db_engine.sync_engine, "before_cursor_execute", observe)
+    try:
+        page = await MonitoringService(db_session).monitored_page(0, missing=False)
+        assert len(page) == 10
+        for media in page:
+            assert QualityProfileService.best_loaded_file(media.files).quality_rank == 1
+            assert media.releases[0].links[0].link_type == "torrent"
+        assert len(statements) == 4
+    finally:
+        event.remove(test_db_engine.sync_engine, "before_cursor_execute", observe)
