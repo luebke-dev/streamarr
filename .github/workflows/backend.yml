@@ -67,7 +67,7 @@ jobs:
       - name: Media architecture checks
         run: >-
           uv run ruff check --isolated --select C901,F,B006,B023,ASYNC,S110
-          src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy}.py
+          src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,play,library_filters,playback_queries}.py
           src/streamarr/libraries/video_scoring.py
           src/streamarr/indexers/nab.py
           src/streamarr/api/v1/acquisition.py

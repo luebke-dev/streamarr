@@ -9,17 +9,16 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from streamarr.models.media import (
     MediaFile,
     MediaItem,
     MediaRelease,
-    MediaReleaseLink,
 )
 from streamarr.models.media_watch import MediaWatch
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
+from streamarr.services.playback_queries import current_download, release_flags
 from streamarr.services.media_hierarchy import SEASON, is_episode_candidate, show_level
 from streamarr.services.show_resume import (
     ShowResumeError,
@@ -106,8 +105,6 @@ async def _check_leaf_availability(
     user_guid: uuid.UUID,
 ) -> AvailabilityResult:
     """Check availability for a single playable item (movie, episode, song)."""
-    from streamarr.models.downloads import Download, DownloadStatus
-
     item_guid = media_item.guid
 
     # 1. Check if file exists on disk
@@ -115,14 +112,7 @@ async def _check_leaf_availability(
         return AvailabilityResult(status="available", target_guid=item_guid)
 
     # 2. Check if download in progress
-    download_result = await db.execute(
-        select(Download)
-        .join(MediaReleaseLink, Download.media_release_link_guid == MediaReleaseLink.guid)
-        .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
-        .where(MediaRelease.media_item_guid == item_guid)
-        .where(Download.status.notin_(DownloadStatus.TERMINAL))
-    )
-    download = download_result.scalars().first()
+    download = await current_download(db, item_guid)
     if download:
         return AvailabilityResult(
             status="downloading",
@@ -143,14 +133,7 @@ async def _check_leaf_availability(
         )
 
     # 3. Check for releases with download links
-    releases_result = await db.execute(
-        select(MediaRelease)
-        .where(MediaRelease.media_item_guid == item_guid)
-        .options(selectinload(MediaRelease.links))
-    )
-    releases = releases_result.scalars().all()
-    has_releases_with_links = any(r.links for r in releases)
-
+    has_releases, has_releases_with_links = await release_flags(db, item_guid)
     if has_releases_with_links:
         # Releases exist with download links — can be downloaded
         return AvailabilityResult(
@@ -164,7 +147,7 @@ async def _check_leaf_availability(
     # 4. Trigger auto-search if needed (24h cooldown)
     searched = await _maybe_trigger_search(db, media_item, user_guid)
 
-    if releases or searched:
+    if has_releases or searched:
         return AvailabilityResult(
             status="searching",
             target_guid=item_guid,

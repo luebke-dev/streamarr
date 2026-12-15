@@ -1,15 +1,13 @@
-import json
 import logging
 import uuid
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
+from streamarr.services.playback_queries import current_download, release_flags
 
 # ---------------------------------------------------------------------------
 # Backwards-compatible re-exports.
@@ -35,6 +33,7 @@ from streamarr.services.playback_decision import (  # noqa: F401  (re-export)
     extract_source_info,
     is_direct_playable,
     negotiate_codecs,
+    parse_probe_data,
 )
 from streamarr.services.transcode_lifecycle import (  # noqa: F401  (re-export)
     _get_base_library_path,
@@ -131,6 +130,102 @@ async def check_transcode_capacity(db: AsyncSession) -> bool:
 # Play action resolution (extracted from api/v1/play.py)
 # ---------------------------------------------------------------------------
 
+async def _local_play_action(file) -> PlayAction:
+    probe_data = parse_probe_data(file.probe_data)
+    if not probe_data or not any(
+        probe_data.get(key) for key in ("video_streams", "audio_streams", "streams")
+    ):
+        try:
+            from streamarr.worker import probe_media_file
+            await probe_media_file.kiq(str(file.guid))
+        except Exception as e:
+            logger.warning("Failed to queue re-probe for %s: %s", file.guid, e)
+        # Reuse the existing "downloading + importing" frontend state:
+        # it shows a spinner and polls, which is what we want while
+        # the re-probe finishes in the background.
+        return PlayAction(
+            status="downloading",
+            message="Probe pending",
+            download_progress=100.0,
+            download_status="importing",
+            download_phase="importing",
+        )
+    return PlayAction(
+        status="ready",
+        message="File found, ready to stream",
+        file=file,
+        file_path=file.file_path,
+        probe_data=probe_data,
+    )
+
+
+def _download_action(existing_download) -> PlayAction:
+    from streamarr.models.downloads import DownloadStatus
+
+    if existing_download.status == DownloadStatus.COMPLETED:
+        return PlayAction(
+            status="downloading",
+            message="Download complete, importing...",
+            download_progress=100.0,
+            download_status="importing",
+            download_phase="importing",
+        )
+    return PlayAction(
+        status="downloading",
+        message=f"Download in progress: {existing_download.status}",
+        download_progress=existing_download.progress or 0.0,
+        download_status=existing_download.status,
+        download_phase=download_phase(existing_download.status),
+        download_status_detail=existing_download.error_reason,
+    )
+
+
+async def _limit_error(db: AsyncSession, user_guid: UUID | None, has_links: bool) -> PlayAction | None:
+    if not user_guid:
+        return None
+    from streamarr.services.permission import PermissionService
+    from streamarr.services.rate_limiter import check_and_record
+
+    perms = await PermissionService(db).resolve_user_permissions(user_guid)
+    if perms is None:
+        return None
+    if has_links:
+        allowed = await check_and_record(
+            user_guid, "on_demand_fetch",
+            perms.on_demand_fetch_limit,
+            perms.on_demand_fetch_period_minutes,
+        )
+        if not allowed:
+            return PlayAction(
+                status="error",
+                message="On-demand download rate limit reached. Please wait.",
+            )
+        allowed = await check_and_record(
+            user_guid, "indexer_downloads",
+            perms.indexer_downloads_limit,
+            perms.indexer_downloads_period_minutes,
+        )
+        if not allowed:
+            return PlayAction(
+                status="error",
+                message="Release download limit reached. Please wait.",
+            )
+
+        return None
+    allowed = await check_and_record(
+        user_guid, "indexer_api_requests",
+        perms.indexer_api_requests_limit,
+        perms.indexer_api_requests_period_minutes,
+    )
+    if not allowed:
+        return PlayAction(
+            status="error",
+            message="Indexer search rate limit reached. Please wait.",
+        )
+
+    return None
+
+
 async def resolve_play_action(
     db: AsyncSession,
     media_item,
@@ -138,147 +233,24 @@ async def resolve_play_action(
     user_guid: UUID | None = None,
     media_source_id: UUID | None = None,
 ) -> PlayAction:
-    """Determine the play action for a media item.
-
-    Checks (in order):
-    1. File exists on disk → status='ready'
-    2. Download in progress → status='downloading'
-    3. Releases with links → triggers auto-download, status='downloading'
-    4. Releases without links → triggers search, status='searching'
-    5. No releases → triggers search, status='searching'
-    """
-    from streamarr.models.downloads import Download, DownloadStatus
-    from streamarr.models.media import MediaRelease, MediaReleaseLink
+    """Resolve local playback before initiating any user-requested acquisition."""
+    from streamarr.services.acquisition import instant
     from streamarr.worker import auto_download_media_item, search_media_item_releases
 
-    # 1. Check if file exists
     file = await local_source(db, media_id, media_source_id, retries=3)
     if file:
-        # Parse probe data
-        probe_data = None
-        if file.probe_data:
-            try:
-                probe_data = json.loads(file.probe_data)
-            except (ValueError, TypeError) as e:
-                logger.warning("Failed to parse probe data: %s", e)
-        # Refuse to start playback before the probe has produced real data.
-        # Without it ffmpeg would launch with no codec/duration and the UI
-        # would show unknown runtime. Queue a re-probe and tell the
-        # frontend to wait.
-        has_streams = bool(
-            probe_data
-            and (
-                probe_data.get("video_streams")
-                or probe_data.get("audio_streams")
-                or probe_data.get("streams")
-            )
-        )
-        if not has_streams:
-            try:
-                from streamarr.worker import probe_media_file
-                await probe_media_file.kiq(str(file.guid))
-            except Exception as e:
-                logger.warning("Failed to queue re-probe for %s: %s", file.guid, e)
-            # Reuse the existing "downloading + importing" frontend state:
-            # it shows a spinner and polls, which is what we want while
-            # the re-probe finishes in the background.
-            return PlayAction(
-                status="downloading",
-                message="Probe pending",
-                download_progress=100.0,
-                download_status="importing",
-                download_phase="importing",
-            )
-        return PlayAction(
-            status="ready",
-            message="File found, ready to stream",
-            file=file,
-            file_path=file.file_path,
-            probe_data=probe_data,
-        )
-    # 2. Check if download in progress
-    downloads_result = await db.execute(
-        select(Download)
-        .join(MediaReleaseLink, Download.media_release_link_guid == MediaReleaseLink.guid)
-        .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
-        .where(MediaRelease.media_item_guid == media_id)
-        .where(Download.status.notin_(DownloadStatus.TERMINAL))
-    )
-    existing_download = downloads_result.scalars().first()
-
-    if existing_download:
-        if existing_download.status == DownloadStatus.COMPLETED:
-            return PlayAction(
-                status="downloading",
-                message="Download complete, importing...",
-                download_progress=100.0,
-                download_status="importing",
-                download_phase="importing",
-            )
-        return PlayAction(
-            status="downloading",
-            message=f"Download in progress: {existing_download.status}",
-            download_progress=existing_download.progress or 0.0,
-            download_status=existing_download.status,
-            download_phase=download_phase(existing_download.status),
-            download_status_detail=existing_download.error_reason,
-        )
-
-    from streamarr.services.acquisition import instant
-
+        return await _local_play_action(file)
+    download = await current_download(db, media_id)
+    if download:
+        return _download_action(download)
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
 
-    # 3. Check for existing releases with download links
-    releases_result = await db.execute(
-        select(MediaRelease)
-        .where(MediaRelease.media_item_guid == media_id)
-        .options(selectinload(MediaRelease.links))
-        .order_by(MediaRelease.score.desc())
-    )
-    releases = releases_result.scalars().all()
-
-    releases_with_links = [r for r in releases if r.links]
-
-    # Resolve permissions once so the limit checks below can consult them
-    # without three separate queries.
-    perms = None
-    if user_guid:
-        from streamarr.services.permission import PermissionService
-        perms = await PermissionService(db).resolve_user_permissions(user_guid)
-
-    if releases_with_links:
-        # Enforce on-demand download rate limit (user-initiated fetch) and
-        # the indexer-downloads cap. The indexer cap covers downloads of
-        # already-indexed releases; on_demand_fetch covers the play-driven
-        # auto-fetch behaviour. Both must allow the action.
-        if user_guid and perms is not None:
-            from streamarr.services.rate_limiter import check_and_record
-            allowed = await check_and_record(
-                user_guid, "on_demand_fetch",
-                perms.on_demand_fetch_limit,
-                perms.on_demand_fetch_period_minutes,
-            )
-            if not allowed:
-                return PlayAction(
-                    status="error",
-                    message="On-demand download rate limit reached. Please wait.",
-                )
-            allowed = await check_and_record(
-                user_guid, "indexer_downloads",
-                perms.indexer_downloads_limit,
-                perms.indexer_downloads_period_minutes,
-            )
-            if not allowed:
-                return PlayAction(
-                    status="error",
-                    message="Release download limit reached. Please wait.",
-                )
-
-        logger.info(
-            "Smart Play: Found %s releases with links for %s, starting auto-download",
-            len(releases_with_links), media_item.title,
-        )
+    _, has_links = await release_flags(db, media_id)
+    error = await _limit_error(db, user_guid, has_links)
+    if error:
+        return error
+    if has_links:
         await auto_download_media_item.kiq(str(media_id), None, str(user_guid) if user_guid else None)
         return PlayAction(
             status="downloading",
@@ -288,36 +260,6 @@ async def resolve_play_action(
             download_phase="preparing",
         )
 
-    # Both remaining branches kick off a fresh indexer search — gate them
-    # together by indexer_api_requests_limit.
-    if user_guid and perms is not None:
-        from streamarr.services.rate_limiter import check_and_record
-        allowed = await check_and_record(
-            user_guid, "indexer_api_requests",
-            perms.indexer_api_requests_limit,
-            perms.indexer_api_requests_period_minutes,
-        )
-        if not allowed:
-            return PlayAction(
-                status="error",
-                message="Indexer search rate limit reached. Please wait.",
-            )
-
-    if releases:
-        logger.info(
-            "Smart Play: Found %s releases but none have download links, starting search",
-            len(releases),
-        )
-        await search_media_item_releases.kiq(str(media_id), str(user_guid) if user_guid else None)
-        return PlayAction(
-            status="searching",
-            message=f"Searching releases for {media_item.title}...",
-            download_status="searching",
-            download_phase="searching",
-        )
-
-    # 5. No releases at all
-    logger.info("Smart Play: No releases found for %s, starting search", media_item.title)
     await search_media_item_releases.kiq(str(media_id), str(user_guid) if user_guid else None)
     return PlayAction(
         status="searching",
@@ -331,6 +273,47 @@ async def resolve_play_action(
 # Prefetch next episode (extracted from api/v1/play.py)
 # ---------------------------------------------------------------------------
 
+async def _prefetch_target(db: AsyncSession, current_episode_id: UUID):
+    from streamarr.models.media import MediaItem, MediaType
+    from streamarr.services.media import MediaService
+    from streamarr.services.media_hierarchy import is_episode_candidate, season_type
+    from streamarr.services.system_settings import SystemSettingsService
+
+    unified_service = MediaService(db)
+
+    current_episode = await unified_service.get_by_id(current_episode_id)
+    if not current_episode or not is_episode_candidate(current_episode):
+        return None
+
+    if not current_episode.parent_guid:
+        return None
+
+    season = await unified_service.get_by_id(current_episode.parent_guid)
+    if (
+        not season
+        or not season.parent_guid
+        or season.media_type not in (MediaType.SHOWS, season_type())
+    ):
+        return None
+
+    # Check if prefetch downloads are enabled
+    settings_service = SystemSettingsService(db)
+    show_settings = await settings_service.get_library_settings("shows")
+    if not show_settings.get("enable_prefetch_downloads", False):
+        logger.info("Prefetch downloads disabled for shows, skipping")
+        return None
+
+    if current_episode.sequence_number is None or season.sequence_number is None:
+        return None
+    sibling = await unified_service.get_next_sibling(current_episode.guid)
+    if not sibling:
+        return None
+    next_episode = await db.get(MediaItem, UUID(sibling["guid"]))
+    if not next_episode or not is_episode_candidate(next_episode):
+        return None
+    return next_episode
+
+
 async def prefetch_next_episode(
     db: AsyncSession,
     current_episode_id: UUID,
@@ -343,61 +326,21 @@ async def prefetch_next_episode(
     3. Checks if the episode already has a file or download in progress
     4. Triggers search and download for the next episode
     """
-    from streamarr.models.downloads import Download, DownloadStatus
-    from streamarr.models.media import (
-        MediaItem,
-        MediaRelease,
-        MediaReleaseLink,
-        MediaType,
-    )
     from streamarr.models.user import User
-    from streamarr.services.media import MediaService
+    from streamarr.services.acquisition import instant
     from streamarr.services.media_access import can_read_media
-    from streamarr.services.media_hierarchy import is_episode_candidate, season_type
     from streamarr.services.permission import PermissionService
-    from streamarr.services.system_settings import SystemSettingsService
     from streamarr.worker import auto_download_media_item
 
     try:
-        unified_service = MediaService(db)
-
-        current_episode = await unified_service.get_by_id(current_episode_id)
-        if not current_episode or not is_episode_candidate(current_episode):
-            return
-
-        if not current_episode.parent_guid:
-            return
-
-        season = await unified_service.get_by_id(current_episode.parent_guid)
-        if (
-            not season
-            or not season.parent_guid
-            or season.media_type not in (MediaType.SHOWS, season_type())
-        ):
-            return
-
-        # Check if prefetch downloads are enabled
-        settings_service = SystemSettingsService(db)
-        show_settings = await settings_service.get_library_settings("shows")
-        if not show_settings.get("enable_prefetch_downloads", False):
-            logger.info("Prefetch downloads disabled for shows, skipping")
-            return
-
-        if current_episode.sequence_number is None or season.sequence_number is None:
-            return
-        sibling = await unified_service.get_next_sibling(current_episode.guid)
-        if not sibling:
-            return
-        next_episode = await db.get(MediaItem, UUID(sibling["guid"]))
-        if not next_episode or not is_episode_candidate(next_episode):
+        next_episode = await _prefetch_target(db, current_episode_id)
+        if next_episode is None:
             return
         if user_guid:
             user = await db.get(User, user_guid)
             permissions = await PermissionService(db).resolve_user_permissions(user_guid)
             if not user or not can_read_media(user, permissions, next_episode):
                 return
-
-        from streamarr.services.acquisition import instant
 
         if not await instant(db, next_episode):
             return
@@ -407,16 +350,7 @@ async def prefetch_next_episode(
             return
 
         # Check if download already in progress
-        existing_download = (
-            await db.execute(
-                select(Download)
-                .join(MediaReleaseLink, Download.media_release_link_guid == MediaReleaseLink.guid)
-                .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
-                .where(MediaRelease.media_item_guid == next_episode.guid)
-                .where(Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS))
-            )
-        ).scalars().first()
-
+        existing_download = await current_download(db, next_episode.guid, include_importing=False)
         if existing_download:
             logger.info("Next episode already has a download in progress: %s", existing_download.status)
             return
@@ -431,6 +365,38 @@ async def prefetch_next_episode(
 # ---------------------------------------------------------------------------
 # Stream selection (audio/subtitle language matching)
 # ---------------------------------------------------------------------------
+
+# ISO 639-1 <-> ISO 639-2 mapping for common languages
+# Maps both bibliographic (B) and terminological (T) codes
+_ISO_MAP: dict[str, set[str]] = {
+    "de": {"ger", "deu"},
+    "en": {"eng"},
+    "fr": {"fre", "fra"},
+    "es": {"spa"},
+    "it": {"ita"},
+    "ja": {"jpn"},
+    "ko": {"kor"},
+    "zh": {"zho", "chi"},
+    "pt": {"por"},
+    "ru": {"rus"},
+    "pl": {"pol"},
+    "nl": {"nld", "dut"},
+    "sv": {"swe"},
+    "no": {"nor", "nob", "nno"},
+    "da": {"dan"},
+    "fi": {"fin"},
+    "cs": {"ces", "cze"},
+    "hu": {"hun"},
+    "tr": {"tur"},
+    "ar": {"ara"},
+    "hi": {"hin"},
+    "th": {"tha"},
+    "uk": {"ukr"},
+    "el": {"ell", "gre"},
+    "he": {"heb"},
+    "ro": {"ron", "rum"},
+}
+
 
 def _match_language(stream_lang: str, preferred: str) -> bool:
     """Match a stream language tag against a user preference.
@@ -449,49 +415,34 @@ def _match_language(stream_lang: str, preferred: str) -> bool:
     if stream_lang.startswith(preferred) or preferred.startswith(stream_lang):
         return True
 
-    # ISO 639-1 <-> ISO 639-2 mapping for common languages
-    # Maps both bibliographic (B) and terminological (T) codes
-    _ISO_MAP: dict[str, set[str]] = {
-        "de": {"ger", "deu"},
-        "en": {"eng"},
-        "fr": {"fre", "fra"},
-        "es": {"spa"},
-        "it": {"ita"},
-        "ja": {"jpn"},
-        "ko": {"kor"},
-        "zh": {"zho", "chi"},
-        "pt": {"por"},
-        "ru": {"rus"},
-        "pl": {"pol"},
-        "nl": {"nld", "dut"},
-        "sv": {"swe"},
-        "no": {"nor", "nob", "nno"},
-        "da": {"dan"},
-        "fi": {"fin"},
-        "cs": {"ces", "cze"},
-        "hu": {"hun"},
-        "tr": {"tur"},
-        "ar": {"ara"},
-        "hi": {"hin"},
-        "th": {"tha"},
-        "uk": {"ukr"},
-        "el": {"ell", "gre"},
-        "he": {"heb"},
-        "ro": {"ron", "rum"},
-    }
+    return (
+        stream_lang in _ISO_MAP.get(preferred, ())
+        or preferred in _ISO_MAP.get(stream_lang, ())
+    )
 
-    # Check if preferred (ISO 639-1) maps to stream_lang (ISO 639-2)
-    if preferred in _ISO_MAP and stream_lang in _ISO_MAP[preferred]:
-        return True
 
-    # Check reverse: stream_lang might be ISO 639-1 and preferred ISO 639-2
-    for iso1, iso2_set in _ISO_MAP.items():
-        if stream_lang == iso1 and preferred in iso2_set:
-            return True
-        if preferred == iso1 and stream_lang in iso2_set:
-            return True
+def _audio_index(streams, preferences) -> int:
+    if not preferences:
+        return 0
+    for language in preferences:
+        for index, stream in enumerate(streams):
+            if _match_language(stream.get("language", ""), language):
+                return index
+    return next((i for i, stream in enumerate(streams) if stream.get("default")), 0)
 
-    return False
+
+def _subtitle_index(streams, language) -> int | None:
+    if not language:
+        return None
+    forced = None
+    for index, stream in enumerate(streams):
+        if not _match_language(stream.get("language", ""), language):
+            continue
+        if not stream.get("forced"):
+            return index
+        if forced is None:
+            forced = index
+    return forced
 
 
 def select_streams_for_user(
@@ -511,52 +462,14 @@ def select_streams_for_user(
     Returns:
         Dict with selected stream indices: {audio_stream: int, subtitle_stream: int | None}
     """
-    result = {
-        "audio_stream": 0,  # Default to first audio stream
-        "subtitle_stream": None,
+    # FFmpeg's -map uses indices relative to the stream type.
+    data = probe_data or {}
+    return {
+        "audio_stream": _audio_index(data.get("audio_streams") or [], preferred_audio_languages),
+        "subtitle_stream": _subtitle_index(
+            data.get("subtitle_streams") or [], preferred_subtitle_language
+        ),
     }
-
-    if not probe_data:
-        return result
-
-    audio_streams = probe_data.get("audio_streams", [])
-    subtitle_streams = probe_data.get("subtitle_streams", [])
-
-    # Select audio stream
-    # NOTE: We return the *relative* index within audio_streams (0-based),
-    # because ffmpeg's -map 0:a:N uses relative audio stream indices,
-    # not the absolute stream index from probe data.
-    if audio_streams:
-        matched = False
-        if preferred_audio_languages:
-            for pref_lang in preferred_audio_languages:
-                for i, stream in enumerate(audio_streams):
-                    lang = stream.get("language", "")
-                    if _match_language(lang, pref_lang):
-                        result["audio_stream"] = i
-                        matched = True
-                        break
-                if matched:
-                    break
-            if not matched:
-                # No match for any preferred language, use default stream if marked
-                for i, stream in enumerate(audio_streams):
-                    if stream.get("default"):
-                        result["audio_stream"] = i
-                        break
-
-    # Select subtitle stream (relative index within subtitle_streams)
-    if preferred_subtitle_language and subtitle_streams:
-        for i, stream in enumerate(subtitle_streams):
-            lang = stream.get("language", "")
-            if _match_language(lang, preferred_subtitle_language):
-                if not stream.get("forced"):
-                    result["subtitle_stream"] = i
-                    break
-                elif result["subtitle_stream"] is None:
-                    result["subtitle_stream"] = i
-
-    return result
 
 
 async def report_stream_problem(

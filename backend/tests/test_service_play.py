@@ -336,9 +336,6 @@ class TestResolvePlayAction:
         media_item = MagicMock()
         media_item.title = "Test Movie"
 
-        mock_release = MagicMock()
-        mock_release.links = [MagicMock()]
-
         file_result = MagicMock()
         file_result.scalars.return_value.first.return_value = None
 
@@ -346,7 +343,7 @@ class TestResolvePlayAction:
         download_result.scalars.return_value.first.return_value = None
 
         releases_result = MagicMock()
-        releases_result.scalars.return_value.all.return_value = [mock_release]
+        releases_result.one.return_value = (True, True)
 
         call_count = 0
 
@@ -379,9 +376,6 @@ class TestResolvePlayAction:
         media_item = MagicMock()
         media_item.title = "Test Movie"
 
-        mock_release = MagicMock()
-        mock_release.links = []
-
         file_result = MagicMock()
         file_result.scalars.return_value.first.return_value = None
 
@@ -389,7 +383,7 @@ class TestResolvePlayAction:
         download_result.scalars.return_value.first.return_value = None
 
         releases_result = MagicMock()
-        releases_result.scalars.return_value.all.return_value = [mock_release]
+        releases_result.one.return_value = (True, False)
 
         call_count = 0
 
@@ -428,7 +422,7 @@ class TestResolvePlayAction:
         download_result.scalars.return_value.first.return_value = None
 
         releases_result = MagicMock()
-        releases_result.scalars.return_value.all.return_value = []
+        releases_result.one.return_value = (False, False)
 
         call_count = 0
 
@@ -678,3 +672,53 @@ class TestSelectStreamsForUser:
         result = select_streams_for_user(None)
         assert result["audio_stream"] == 0
         assert result["subtitle_stream"] is None
+
+
+@pytest.mark.asyncio
+async def test_release_flags_are_scoped_to_the_requested_item(db_session):
+    from datetime import UTC, datetime
+
+    from streamarr.models.media import MediaItem, MediaRelease, MediaReleaseLink, MediaType
+    from streamarr.services.playback_queries import release_flags
+
+    item = MediaItem(guid=uuid.uuid4(), title="Movie", media_type=MediaType.MOVIES)
+    release = MediaRelease(
+        guid=uuid.uuid4(), title="Movie.1080p", media_item_guid=item.guid,
+        publish_date=datetime.now(UTC),
+    )
+    db_session.add_all([item, release])
+    await db_session.flush()
+    assert await release_flags(db_session, item.guid) == (True, False)
+    db_session.add(MediaReleaseLink(media_release_guid=release.guid, link="test", link_type="torrent"))
+    await db_session.flush()
+    assert await release_flags(db_session, item.guid) == (True, True)
+    assert await release_flags(db_session, uuid.uuid4()) == (False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", ["[1]", '"text"', "invalid", "null"])
+async def test_invalid_probe_queues_refresh(raw):
+    from streamarr.services.play import _local_play_action
+
+    source = MagicMock(probe_data=raw, guid=uuid.uuid4())
+    with patch("streamarr.worker.probe_media_file.kiq", new_callable=AsyncMock) as probe:
+        action = await _local_play_action(source)
+    assert action.download_phase == "importing"
+    probe.assert_awaited_once_with(str(source.guid))
+
+
+def test_language_order_and_subtitle_fallback():
+    data = {
+        "audio_streams": [{"language": "eng"}, {"language": "ger", "default": True}],
+        "subtitle_streams": [
+            {"language": "deu", "forced": True},
+            {"language": "deu", "forced": True},
+        ],
+    }
+    assert select_streams_for_user(data, ["de", "en"], "de") == {
+        "audio_stream": 1, "subtitle_stream": 0,
+    }
+    data["subtitle_streams"].append({"language": "ger"})
+    assert select_streams_for_user(data, None, "de") == {
+        "audio_stream": 0, "subtitle_stream": 2,
+    }

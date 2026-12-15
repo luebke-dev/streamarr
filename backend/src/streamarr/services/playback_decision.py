@@ -801,7 +801,8 @@ def parse_probe_data(raw_probe_data: str | dict | None) -> dict | None:
     if isinstance(raw_probe_data, dict):
         return raw_probe_data
     try:
-        return json.loads(raw_probe_data)
+        parsed = json.loads(raw_probe_data)
+        return parsed if isinstance(parsed, dict) else None
     except (TypeError, json.JSONDecodeError):
         return None
 
