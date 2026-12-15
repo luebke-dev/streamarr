@@ -7,10 +7,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-# Patch environment before importing the module under test
-os.environ.setdefault("LIGHTRAYS_JWT_SECRET", "test-secret-key-for-testing")
-os.environ.setdefault("LIGHTRAYS_URL", "http://lightrays-test:8080")
-
 from streamarr.services.lightrays import (
     _browser_websocket_url,
     create_lightrays_token,
@@ -23,6 +19,13 @@ from streamarr.services.lightrays import (
 # ---------------------------------------------------------------------------
 # JWT token generation
 # ---------------------------------------------------------------------------
+
+@pytest.fixture(autouse=True)
+def configured_lightrays(monkeypatch):
+    # Other modules can import the service first during full-suite collection.
+    monkeypatch.setattr("streamarr.services.lightrays.LIGHTRAYS_JWT_SECRET", "test-secret-key-for-testing")
+    monkeypatch.setattr("streamarr.services.lightrays.LIGHTRAYS_URL", "http://lightrays-test:8080")
+
 
 class TestCreateLightraysToken:
     def test_creates_token_string(self):
@@ -62,6 +65,12 @@ class TestCreateLightraysToken:
 # ---------------------------------------------------------------------------
 
 class TestLaunchSession:
+    @pytest.mark.asyncio
+    async def test_custom_image_requires_configured_signing_secret(self, monkeypatch):
+        monkeypatch.setattr("streamarr.services.lightrays.LIGHTRAYS_JWT_SECRET", "")
+        with pytest.raises(RuntimeError, match="custom docker_image"):
+            await launch_session(title="Demo", docker_image="ghcr.io/example/game-runtime:latest")
+
     @pytest.mark.asyncio
     async def test_launch_session_success(self):
         mock_response = MagicMock()
