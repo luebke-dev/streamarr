@@ -853,3 +853,30 @@ class TestAvailabilityStatus:
 
         assert updated is not None
         assert updated.availability_status == AvailabilityStatus.AVAILABLE
+
+
+@pytest.mark.asyncio
+async def test_media_page_and_count_share_filters_and_stable_order(db_session: AsyncSession):
+    service = LibraryService(db_session)
+    rows = [
+        MediaItem(guid=uuid.UUID(int=n), title="Match", media_type=kind,
+                  poster_path=poster, release_date=datetime(year, 1, 1))
+        for n, kind, poster, year in [
+            (3, MediaType.MOVIES, "a.jpg", 2024),
+            (2, MediaType.SHOWS, "b.jpg", 2024),
+            (1, MediaType.MOVIES, "c.jpg", 2024),
+            (4, MediaType.MOVIES, None, 2024),
+            (5, MediaType.MOVIES, "d.jpg", 2023),
+        ]
+    ]
+    db_session.add_all(rows)
+    await db_session.flush()
+    filters = dict(allowed_media_types=[MediaType.MOVIES], has_poster=True,
+                   search_term="atch", exclude_years=[2023], availability="none")
+    assert await service.count_media_items(**filters) == 2
+    for offset, expected in enumerate([1, 3]):
+        page = await service.list_media_items(**filters, order_by="title", limit=1, offset=offset)
+        assert [item.guid.int for item in page] == [expected]
+    filters["allowed_media_types"] = []
+    assert await service.list_media_items(**filters) == []
+    assert await service.count_media_items(**filters) == 0
