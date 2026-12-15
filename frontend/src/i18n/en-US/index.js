@@ -1,6 +1,7 @@
 // English translations for the application
 
 export default {
+  mediaReview: 'Requests and reports',
   twitch: {
     pauseStudio: 'Pause public broadcast',
     resumeStudio: 'Resume broadcast',
@@ -251,6 +252,12 @@ export default {
 
   // Media Detail (unified)
   mediaDetail: {
+    resume: 'Resume',
+    remainingMinutes: '{count} min left',
+    manageMedia: 'Manage media',
+    noEpisodes: 'No episodes available',
+    retryEpisodes: 'Retry loading episodes',
+    seasonDetails: 'Season details',
     download: 'Save to device',
     removeDownload: 'Delete download',
     downloading: 'Downloading … {percent} %',
@@ -2432,7 +2439,7 @@ export default {
     identifyError: 'Failed to identify song',
     reportProblem: 'Report Problem',
     reportDetails: 'Additional details',
-    reportSubmit: 'Report & Request New Download',
+    reportSubmit: 'Submit report',
     reportWrongContent: 'Wrong content (wrong movie/episode)',
     reportWrongLanguage: 'Wrong language',
     reportBadQuality: 'Bad video quality',

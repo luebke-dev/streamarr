@@ -1,7 +1,6 @@
 import asyncio
 import json
 import logging
-import os
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +10,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.services import trickplay
 from streamarr.services.download_status import download_phase
 
 # ---------------------------------------------------------------------------
@@ -245,6 +243,11 @@ async def resolve_play_action(
             download_status_detail=existing_download.error_reason,
         )
 
+    from streamarr.services.acquisition import instant
+
+    if not await instant(db, media_item):
+        return PlayAction(status="request", message="Media request required")
+
     # 3. Check for existing releases with download links
     releases_result = await db.execute(
         select(MediaRelease)
@@ -439,6 +442,10 @@ async def prefetch_next_episode(
                 next_season.sequence_number, next_episode.sequence_number,
             )
 
+        from streamarr.services.acquisition import instant
+
+        if not await instant(db, next_episode):
+            return
         # Check if next episode already has a file
         existing_file = (
             await db.execute(
@@ -625,60 +632,19 @@ async def report_stream_problem(
     details: str | None,
     user_guid: uuid.UUID,
 ) -> dict:
-    """Handle a user-reported stream problem by blacklisting releases and re-queuing download."""
-    from streamarr.models.media import (
-        AvailabilityStatus,
-        MediaFile,
-        MediaItem,
-        MediaRelease,
-    )
-    from streamarr.worker import auto_download_media_item
+    """Submit for review. A problem report must never remove shared files."""
+    from streamarr.models.user import User
+    from streamarr.models.media import MediaItem
+    from streamarr.services.acquisition import submit
 
-    result = await db.execute(
-        select(MediaItem).where(MediaItem.guid == media_item_guid)
-    )
-    media_item = result.scalars().first()
-    if not media_item:
-        raise ValueError(f"MediaItem {media_item_guid} not found")
-
-    # Blacklist all non-blacklisted releases for this media item
-    blacklist_reason = f"User report: {reason}" + (f" - {details}" if details else "")
-    releases_result = await db.execute(
-        select(MediaRelease).where(
-            MediaRelease.media_item_guid == media_item_guid,
-            MediaRelease.blacklisted_reason.is_(None),
-        )
-    )
-    releases = releases_result.scalars().all()
-    for release in releases:
-        release.blacklisted_reason = blacklist_reason
-
-    # Delete media files (DB records and physical files)
-    files_result = await db.execute(
-        select(MediaFile).where(MediaFile.media_item_guid == media_item_guid)
-    )
-    for media_file in files_result.scalars().all():
-        if media_file.file_path:
-            try:
-                await asyncio.to_thread(os.remove, media_file.file_path)
-            except FileNotFoundError:
-                logger.warning("File already missing: %s", media_file.file_path)
-            except OSError as e:
-                logger.error("Failed to delete file %s: %s", media_file.file_path, e)
-            # Drop the cached sprites even when the file was already gone —
-            # otherwise they would outlive the media they describe.
-            trickplay.purge(media_file.file_path)
-        await db.delete(media_file)
-
-    # Reset availability
-    media_item.availability_status = AvailabilityStatus.UNKNOWN
-    await db.commit()
-
-    # Queue re-download
-    await auto_download_media_item.kiq(str(media_item_guid), None, str(user_guid))
-
+    item = await db.get(MediaItem, media_item_guid)
+    user = await db.get(User, user_guid)
+    if not item or not user:
+        raise ValueError("Media or user not found")
+    case = await submit(db, user, item, reason, details or "")
     return {
         "status": "reported",
-        "releases_blacklisted": len(releases),
-        "new_download_queued": True,
+        "guid": str(case.guid),
+        "releases_blacklisted": 0,
+        "new_download_queued": False,
     }

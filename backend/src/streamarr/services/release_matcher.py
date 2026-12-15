@@ -437,17 +437,6 @@ class ReleaseMatcher:
                 },
             )
 
-        # Season pack handling
-        if parsed.is_season_pack:
-            if parsed.season == season:
-                # Season pack matches - this could be used for the whole season
-                return MatchResult(
-                    is_match=True,
-                    score=SCORE_LENIENT_MATCH,  # Lower score than specific episode releases
-                    match_type="season_pack",
-                    details={**details, "matched_by": "season_pack"},
-                )
-
         # Try matching against all titles
         best_match = MatchResult(
             is_match=False, score=0.0, match_type="no_match", details=details
@@ -472,6 +461,16 @@ class ReleaseMatcher:
             # If we got an exact match, no need to continue
             if match.match_type == "exact":
                 break
+
+        # A season number alone is shared by unrelated shows. Require a
+        # title match before accepting a pack without a matching TVDB ID.
+        if parsed.is_season_pack and best_match.is_match:
+            return MatchResult(
+                is_match=True,
+                score=SCORE_LENIENT_MATCH,
+                match_type="season_pack",
+                details={**best_match.details, "matched_by": "season_pack"},
+            )
 
         return best_match
 

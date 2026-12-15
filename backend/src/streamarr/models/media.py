@@ -180,9 +180,10 @@ class MediaItem(Base):
 
     # Monitoring (favorites auto-download / upgrades). An item is "monitored"
     # when it (or a favorited ancestor) should be auto-acquired and kept.
-    # ``monitored_source``: "favorite" (set by the favorite hook) | "manual".
+    # ``monitored_source``: "favorite", "manual", "managed" (explicit policy), or "imported".
     # ``monitored_reconciled_at``: last time the backfill/reconcile fanned out.
     monitored: Mapped[bool] = mapped_column(default=False, index=True)
+    deferred_until: Mapped[datetime | None] = mapped_column(types.DateTime(timezone=True), index=True)
     monitored_source: Mapped[str | None] = mapped_column()
     monitored_reconciled_at: Mapped[datetime | None] = mapped_column()
 

@@ -1,4 +1,5 @@
 __all__ = [
+    "Platform",
     "Base",
     "ActivityLog",
     "ApiKey",
@@ -36,6 +37,8 @@ __all__ = [
     "MarkerSource",
     "MediaItemTranslation",
     "MediaWatch",
+    "MediaCase",
+    "ArchivedFile",
     "MediaCast",
     "Person",
     "OverlayApplication",
@@ -114,7 +117,7 @@ from streamarr.models.mass_operation import (
 )
 from streamarr.models.media_marker import MarkerSource, MarkerType, MediaMarker
 from streamarr.models.media_translation import MediaItemTranslation
-from streamarr.models.media_watch import MediaWatch
+from streamarr.models.media_watch import ArchivedFile, MediaCase, MediaWatch
 from streamarr.models.overlay import (
     OverlayApplication,
     OverlayMediaScope,

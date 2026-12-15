@@ -1,6 +1,7 @@
 // German translations for the application
 
 export default {
+  mediaReview: 'Anfragen und Meldungen',
   twitch: {
     pauseStudio: 'Öffentliche Sendung pausieren',
     resumeStudio: 'Sendung fortsetzen',
@@ -252,6 +253,12 @@ export default {
 
   // Media Detail (unified)
   mediaDetail: {
+    resume: 'Weitersehen',
+    remainingMinutes: 'Noch {count} Min.',
+    manageMedia: 'Medien verwalten',
+    noEpisodes: 'Keine Folgen verfügbar',
+    retryEpisodes: 'Folgen erneut laden',
+    seasonDetails: 'Staffeldetails',
     download: 'Auf Gerät speichern',
     removeDownload: 'Download löschen',
     downloading: 'Wird geladen … {percent} %',
@@ -2054,7 +2061,7 @@ export default {
     identifyError: 'Song-Erkennung fehlgeschlagen',
     reportProblem: 'Problem melden',
     reportDetails: 'Weitere Details',
-    reportSubmit: 'Melden & neuen Download starten',
+    reportSubmit: 'Problem melden',
     reportWrongContent: 'Falscher Inhalt (falscher Film/Episode)',
     reportWrongLanguage: 'Falsche Sprache',
     reportBadQuality: 'Schlechte Videoqualitaet',

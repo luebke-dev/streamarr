@@ -1,21 +1,26 @@
 <template>
-  <q-card flat class="episode-card bg-grey-9 cursor-pointer" @click="$emit('view-child', episode)">
+  <q-card
+    flat
+    class="episode-card cursor-pointer"
+    :class="{ current }"
+    tabindex="0"
+    role="link"
+    :aria-current="current ? 'step' : undefined"
+    @keydown.enter.self.prevent="$emit('view-child', episode)"
+    @click="$emit('view-child', episode)"
+  >
     <div class="row no-wrap">
       <div class="episode-thumbnail">
-        <ArtworkImage :src="getPosterUrl(episode)" :ratio="16 / 9" class="full-height">
+        <ArtworkImage
+          :src="getStillUrl(episode) || getPosterUrl(episode)"
+          :ratio="16 / 9"
+          class="full-height"
+        >
           <template #error>
             <div class="absolute-full flex flex-center bg-grey-8">
               <q-icon name="mdi-television" size="48px" color="grey-6" />
             </div>
           </template>
-          <div class="absolute-bottom episode-number-overlay">
-            <div class="text-h6 text-bold">
-              {{ episode.sequence_number ? `${episode.sequence_number}` : '?' }}
-            </div>
-          </div>
-          <div class="absolute-full flex flex-center episode-play-overlay">
-            <q-icon name="mdi-play-circle" size="64px" color="white" />
-          </div>
         </ArtworkImage>
       </div>
 
@@ -36,7 +41,8 @@
               </div>
             </div>
             <q-btn
-              v-if="episode.files && episode.files.length > 0"
+              v-if="episode.availability_status !== 'unavailable' || episode.files?.length"
+              :aria-label="$t('common.play') + ' · ' + episode.title"
               round
               color="primary"
               icon="mdi-play"
@@ -59,27 +65,34 @@ import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 
 defineProps({
+  current: Boolean,
   episode: { type: Object, required: true },
 })
 
 defineEmits(['view-child', 'play-episode'])
 
-const { getPosterUrl, formatFullDate, formatRuntime } = useMediaHelpers()
+const { getStillUrl, getPosterUrl, formatFullDate, formatRuntime } = useMediaHelpers()
 </script>
 
 <style lang="scss" scoped>
 .episode-card {
-  transition: all 0.3s ease;
+  background: #ffffff07;
+  border: 1px solid #ffffff12;
+  &.current {
+    background: #258dff16;
+    border-color: #399afc99;
+  }
+  &:focus-visible {
+    outline: 3px solid white;
+    outline-offset: 2px;
+  }
+  transition: transform 0.2s ease;
   border-radius: 8px;
   overflow: hidden;
 
   &:hover {
     transform: translateY(-2px);
     box-shadow: 0 8px 16px rgba(0, 0, 0, 0.4);
-
-    .episode-play-overlay {
-      opacity: 1;
-    }
   }
 }
 
@@ -89,21 +102,12 @@ const { getPosterUrl, formatFullDate, formatRuntime } = useMediaHelpers()
   position: relative;
 }
 
-.episode-number-overlay {
-  background: linear-gradient(to top, rgba(0, 0, 0, 0.8), transparent);
-  padding: 8px 12px;
-}
-
-.episode-play-overlay {
-  background: rgba(0, 0, 0, 0.6);
-  opacity: 0;
-  transition: opacity 0.3s ease;
-  backdrop-filter: blur(2px);
-}
-
 .episode-info {
   display: flex;
   flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .episode-description {
@@ -123,13 +127,22 @@ const { getPosterUrl, formatFullDate, formatRuntime } = useMediaHelpers()
 }
 
 @media (max-width: 768px) {
-  .episode-card .row {
-    flex-direction: column;
-  }
-
   .episode-thumbnail {
-    width: 100%;
-    min-width: 100%;
+    min-width: 0;
+    width: 31%;
+  }
+  .episode-info .q-card__section {
+    padding: 10px;
+  }
+  .episode-info .text-h6 {
+    font-size: 15px;
+    line-height: 1.3;
+  }
+  .episode-description {
+    display: none;
+  }
+  .episode-info .q-btn {
+    margin-left: 4px;
   }
 }
 </style>

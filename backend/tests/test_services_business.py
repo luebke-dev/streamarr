@@ -97,7 +97,7 @@ class TestSystemSettingsStorageAndLightrays:
     @pytest.mark.asyncio
     async def test_get_system_settings_defaults(self, svc):
         result = await svc.get_system_settings()
-        assert result["site_name"] == "streamarr.media"
+        assert result["site_name"] == "Streamarr"
         assert result["locale"] == "de-DE"
 
     @pytest.mark.asyncio
@@ -1573,7 +1573,7 @@ class TestSystemSettingsUpdateNoneValues:
     @pytest.mark.asyncio
     async def test_update_system_settings_none_values(self, svc):
         result = await svc.update_system_settings()
-        assert result["site_name"] == "streamarr.media"
+        assert result["site_name"] == "Streamarr"
 
     @pytest.mark.asyncio
     async def test_update_subscription_settings_none_values(self, svc):

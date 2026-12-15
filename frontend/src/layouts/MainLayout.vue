@@ -131,6 +131,7 @@
         <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
         <DrawerItem icon="mdi-history" :title="$t('viewingHistory.drawerTitle')" link="/history" />
         <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
+        <DrawerItem v-if="authStore.isLoggedIn && !demo" link="/acquisition" icon="mdi-inbox-outline" :title="$t('mediaReview')" />
         <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
       </q-list>
 
@@ -270,7 +271,8 @@
             <q-item-section>{{ $t('mediaDetail.downloadsTitle') }}</q-item-section>
           </q-item>
           <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
-          <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
+          <DrawerItem v-if="authStore.isLoggedIn && !demo" link="/acquisition" icon="mdi-inbox-outline" :title="$t('mediaReview')" />
+        <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
         </q-list>
         <q-list v-if="authStore.isLoggedIn && !demo" separator dense>
           <q-item-label header class="row items-center justify-between">

@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import re
-import shutil
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -856,7 +855,11 @@ class MovieLibraryPlugin(LibraryBase):
                 if probe_data and extract_naming_metadata(probe_data).get("duration"):
                     break
                 await _asyncio.sleep(2 ** attempt)
-            naming_meta = extract_naming_metadata(probe_data) if probe_data else {}
+            if not probe_data or not extract_naming_metadata(probe_data).get(
+                "duration"
+            ):
+                continue
+            naming_meta = extract_naming_metadata(probe_data)
 
             logger.info("Registered movie file from rclone: %s", source_path)
 
@@ -875,6 +878,17 @@ class MovieLibraryPlugin(LibraryBase):
                 format=extension.lstrip("."),
                 probe_data=json.dumps(probe_data) if probe_data else None,
             )
+            if download_context.get("release") is not None:
+                from streamarr.services.upgrade_interfaces import (
+                    link_media_file_to_release,
+                )
+
+                await link_media_file_to_release(
+                    db,
+                    media_file,
+                    download_context["release"],
+                    download_context["media_item"].media_type,
+                )
             db.add(media_file)
             await db.commit()
 
@@ -882,7 +896,7 @@ class MovieLibraryPlugin(LibraryBase):
             # final name. Streamarr registers it in place by default (rclone
             # instances keep one copy); with automation.import_mode=library we
             # move it here, before anything else reads the path.
-            location = await self.finalize_import_location(media_file, db)
+            location = {} if download_context.get("manual") else await self.finalize_import_location(media_file, db)
             if location.get("moved"):
                 logger.info("Movie moved into library: %s", media_file.file_path)
 
@@ -898,17 +912,6 @@ class MovieLibraryPlugin(LibraryBase):
                 "Movie %s: %s file(s) imported but none were successfully probed — treating as failed import",
                 media_item.title, files_imported,
             )
-            from sqlalchemy import select
-
-            # Only clean up DB rows — files live on the rclone mount.
-            result = await db.execute(
-                select(MediaFile).where(
-                    MediaFile.media_item_guid == media_item.guid
-                )
-            )
-            for mf in result.scalars().all():
-                await db.delete(mf)
-            await db.commit()
             return {"success": False, "error": "Probe failed for all files"}
 
         try:
@@ -998,16 +1001,12 @@ class MovieLibraryPlugin(LibraryBase):
         # copy would otherwise see a half-written file at the final path, record
         # its partial size (a 3.1 GB film logged as 478 MB) and, before the
         # path guard, even register a second row for it.
-        tmp_dest = dest.with_name(f".{dest.name}.part")
-        try:
-            await asyncio.to_thread(shutil.copy2, str(src), str(tmp_dest))
-            await asyncio.to_thread(os.replace, str(tmp_dest), str(dest))
-        finally:
-            if tmp_dest.exists():
-                try:
-                    await asyncio.to_thread(tmp_dest.unlink)
-                except OSError:
-                    pass
+        from streamarr.libraries.base import get_import_mode
+        from streamarr.services.video_import import place
+
+        dest = await asyncio.to_thread(
+            place, src, dest, await get_import_mode(db) == "hardlink"
+        )
         logger.info("Promoted movie to library: %s -> %s", src, dest)
 
         media_file.file_path = str(dest)

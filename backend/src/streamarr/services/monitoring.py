@@ -3,8 +3,8 @@
 A media item is *monitored* when it (or a favorited ancestor) should be
 auto-acquired and kept. The flag lives on ``MediaItem.monitored`` /
 ``monitored_source`` (written by the favorites backfill / reconcile worker).
-This module is pure DB reads (no taskiq import) so Subsystems 1 & 3 can
-import it without circulars.
+The read paths are shared by monitoring, acquisition and upgrade scans.
+Only the explicit reconciliation job enqueues work.
 """
 
 from __future__ import annotations
@@ -91,6 +91,7 @@ class MonitoringService:
             q = base.order_by(
                 MediaItem.last_searched_at.is_(None).desc(),
                 MediaItem.last_searched_at.asc(),
+                MediaItem.guid,
             )
             if limit is not None:
                 q = q.limit(limit)
@@ -181,3 +182,107 @@ class MonitoringService:
         res = await self.db.execute(q)
         for mi in res.scalars().all():
             yield mi
+
+
+def selected(mode, number, episode, seasons, existing, released, today, specials):
+    if number == 0 and not specials:
+        return False
+    if mode == "all":
+        return True
+    if mode == "future":
+        return bool(released and released >= today)
+    if mode == "missing":
+        return not existing
+    if mode == "existing":
+        return existing
+    if mode == "first":
+        return bool(seasons and number == min(seasons))
+    if mode == "last":
+        return bool(seasons and number == max(seasons))
+    if mode == "pilot":
+        return number == 1 and episode == 1
+    return False
+
+
+async def configure_monitor(db, root, options):
+    mode = options["mode"]
+    root.extra_data = {**(root.extra_data or {}), "monitoring": options}
+    root.monitored = mode != "none"
+    if not root.monitored:
+        root.deferred_until = None
+    root.monitored_source = "managed"
+    if root.media_type.value != "SHOWS":
+        return int(root.monitored)
+    seasons = (
+        await db.scalars(select(MediaItem).filter_by(parent_guid=root.guid))
+    ).all()
+    by_id = {s.guid: s.sequence_number for s in seasons}
+    numbers = {n for n in by_id.values() if n}
+    episodes = (
+        await db.scalars(
+            select(MediaItem).where(MediaItem.parent_guid.in_(by_id.keys()))
+        )
+    ).all()
+    files = set(
+        await db.scalars(
+            select(MediaFile.media_item_guid).where(
+                MediaFile.media_item_guid.in_([e.guid for e in episodes])
+            )
+        )
+    )
+    enabled = set()
+    count = 0
+    for e in episodes:
+        e.monitored = selected(
+            mode,
+            by_id[e.parent_guid],
+            e.sequence_number,
+            numbers,
+            e.guid in files,
+            e.release_date.date() if e.release_date else None,
+            datetime.fromisoformat(options["since"]).date(),
+            options["specials"],
+        )
+        e.monitored_source = "managed"
+        if not e.monitored:
+            e.deferred_until = None
+        if e.monitored:
+            enabled.add(e.parent_guid)
+            count += 1
+    for s in seasons:
+        s.monitored = s.guid in enabled
+        s.monitored_source = "managed"
+    return count
+
+
+async def refresh_manual(db):
+    from datetime import UTC
+    from streamarr.workers.favorites_monitor_worker import _fan_out
+
+    roots = (
+        await db.scalars(
+            select(MediaItem).where(
+                MediaItem.parent_guid.is_(None),
+                MediaItem.monitored_source == "managed",
+                MediaItem.monitored.is_(True),
+                MediaItem.media_type == "SHOWS",
+            )
+        )
+    ).all()
+    for root in roots:
+        options = (root.extra_data or {}).get("monitoring")
+        if options:
+            await configure_monitor(db, root, options)
+    await db.commit()
+    missing = []
+    async for item in MonitoringService(db).iter_missing_monitored_leaves(
+        monitored_source="managed"
+    ):
+        if item.deferred_until or (
+            item.release_date and item.release_date.date() > datetime.now(UTC).date()
+        ):
+            continue
+        missing.append(item.guid)
+        if len(missing) >= 25:
+            break
+    return await _fan_out(missing, None)

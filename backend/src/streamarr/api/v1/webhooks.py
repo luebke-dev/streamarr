@@ -66,6 +66,8 @@ def _load_mount_map() -> dict[str, tuple[str, str]]:
     """Return the configured downloader mount map (env override or default)."""
     raw = os.environ.get("DOWNLOADER_MOUNT_MAP")
     if not raw:
+        if os.environ.get("STREAMARR_COMPOSE"):
+            return {**_DEFAULT_MOUNT_MAP, "usenet": ("/downloads", "/usenet-downloads")}
         return _DEFAULT_MOUNT_MAP
     try:
         parsed = json.loads(raw)
@@ -177,7 +179,7 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
     import asyncio
     download = None
     for attempt in range(5):
-        download = await service.get_download_by_external_id(job_id)
+        download = await service.get_by_external_id(job_id, lock=True)
         if download:
             break
         if attempt < 4:
@@ -187,13 +189,12 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
         logger.warning("%s webhook for unknown job: %s", downloader_name, job_id)
         return {"ignored": True, "reason": "unknown_job"}
 
-    if job_status in ("done", "completed"):
-        old_status = download.status
-        download.status = DownloadStatus.COMPLETED
-        download.progress = 100.0
-        await db.commit()
-        record_download_transition(old_status, download.status, downloader_name)
+    # A webhook may be redelivered after the import worker has committed.
+    # Never move an imported job back to Completed or Failed.
+    if download.status == DownloadStatus.IMPORTED:
+        return {"ignored": True, "reason": "already_imported"}
 
+    if job_status in ("done", "completed"):
         raw_path = payload.get("path") or payload.get("destination") or ""
         mapped_path = map_download_path(downloader_name, raw_path)
         expected_files = payload.get("files") or []
@@ -215,6 +216,12 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Download path is outside allowed download roots",
             )
+
+        old_status = download.status
+        download.status = DownloadStatus.COMPLETED
+        download.progress = 100.0
+        await db.commit()
+        record_download_transition(old_status, download.status, downloader_name)
 
         from streamarr.worker import handle_completed_download
 

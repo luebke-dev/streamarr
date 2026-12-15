@@ -116,6 +116,7 @@ const routes = [
         meta: { requiresAuth: true },
       },
 
+      { path: '/acquisition', component: () => import('pages/AcquisitionPage.vue'), meta: { requiresAuth: true } },
       // Central media detail page — /media/:guid
       {
         path: '/media/:guid',

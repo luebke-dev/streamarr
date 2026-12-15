@@ -121,10 +121,40 @@ class SmartCollectionService:
             resolve = await resolver.resolve(
                 build_result.refs, media_type=list_source_media_type
             )
+            acquire = (rule.filters or {}).get("acquire_movies") is True
+            if (
+                acquire
+                and rule.media_type == SmartCollectionMediaType.MOVIE
+                and resolve.unresolved
+            ):
+                from streamarr.services.library_imports import LibraryImportService
+                from streamarr.models.library import Library
+                from sqlalchemy import select, func
+
+                library = await self.db.scalar(
+                    select(Library).where(
+                        func.lower(Library.type).in_(["movie", "movies"])
+                    )
+                )
+                if library:
+                    for ref in [r for r in resolve.unresolved if r.provider == "tmdb"][
+                        :25
+                    ]:
+                        await LibraryImportService(self.db).import_by_external_id(
+                            library.guid, str(ref.external_id)
+                        )
+                    resolve = await resolver.resolve(
+                        build_result.refs, media_type=list_source_media_type
+                    )
             result.items_resolved = len(resolve.resolved)
             result.items_unresolved = len(resolve.unresolved)
 
             filtered = filter_resolved(resolve.resolved, rule.filters)
+            if acquire and rule.media_type == SmartCollectionMediaType.MOVIE:
+                for _, movie in filtered:
+                    if not movie.monitored_source:
+                        movie.monitored = True
+                        movie.monitored_source = "managed"
             result.items_filtered = len(filtered)
 
             target_list = await self._ensure_target_list(rule)

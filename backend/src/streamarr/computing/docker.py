@@ -203,6 +203,26 @@ class DockerComputingProvider(ComputingBase):
                 # Assume whole CPUs
                 host_config["NanoCpus"] = int(float(cpu_limit) * 1_000_000_000)
 
+        # Only background analysis competes at reduced CPU weight. Limit new
+        # jobs on the game host, never playback, broadcast or game encoders.
+        if labels and (
+            labels.get("trickplay.type") == "sprite"
+            or labels.get("task") in {"chromaprint", "blackdetect"}
+        ):
+            host_config["CpuShares"] = 128
+            # Lightrays names game containers after a 16-digit hex session ID.
+            try:
+                games = await self.client.containers.list(
+                    all=False, filters={"name": ["^/lightrays-[0-9a-f]{16}$"]}
+                )
+            except (aiodocker.exceptions.DockerError, OSError, TimeoutError) as exc:
+                logger.warning("Cannot check for local game sessions: %s", exc)
+            else:
+                if games:
+                    host_config["NanoCpus"] = min(
+                        host_config.get("NanoCpus") or 2_000_000_000, 2_000_000_000
+                    )
+
         # Memory limit
         if memory_limit:
             memory_bytes = self._parse_memory(memory_limit)

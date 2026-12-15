@@ -106,6 +106,7 @@ nav:
     - Plugins: administration/plugins.md
     - Indexers: administration/indexers.md
     - Download Clients: administration/downloaders.md
+    - Requests and acquisition: administration/acquisition.md
     - Transcoding: administration/transcoding.md
     - Retro Game Streaming: administration/game-streaming.md
     - Smart Collections & Overlays: administration/smart-collections.md

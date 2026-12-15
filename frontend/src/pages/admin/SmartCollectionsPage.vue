@@ -180,6 +180,8 @@
                   v-model="form.filters"
                   :disabled="form.is_system && editMode"
                 />
+                <q-toggle v-if="form.media_type === 'MOVIE' && !form.is_system" v-model="form.filters.acquire_movies"
+                  :label="$i18n.locale.startsWith('de') ? 'Fehlende Filme automatisch importieren und überwachen' : 'Automatically import and monitor missing movies'" />
               </div>
             </q-expansion-item>
 

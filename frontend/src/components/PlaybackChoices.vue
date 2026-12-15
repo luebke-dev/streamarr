@@ -3,17 +3,28 @@
     <span v-if="seconds">{{
       t('player.endsAt', { time: formatEndTime(seconds, locale, now) })
     }}</span>
-    <span v-if="audio.length"
+    <span v-if="audio.length && !choices"
       ><q-icon name="mdi-volume-high" /> {{ audio[audioIndex]?.label }}</span
     >
     <q-btn
       v-if="choices"
       flat
       dense
-      round
-      icon="mdi-tune-variant"
+      no-caps
+      class="track-picker"
+      icon-right="mdi-chevron-down"
       :aria-label="t('settings.playback')"
     >
+      <span v-if="files.length > 1">{{
+        file?.quality || (file?.height ? file.height + 'p' : t('settings.versionChoice'))
+      }}</span>
+      <span v-if="audio.length"
+        ><q-icon name="mdi-volume-high" /> {{ audio[audioIndex]?.label }}</span
+      >
+      <span v-if="subs.length"
+        ><q-icon name="mdi-subtitles-outline" />
+        {{ subs[subIndex]?.label || t('settings.automaticTrack') }}</span
+      >
       <q-menu class="q-pa-md" style="width: min(330px, 90vw)">
         <q-select
           v-if="files.length > 1"
@@ -84,6 +95,8 @@ const versions = computed(() =>
 )
 const probe = computed(() => {
   try {
+    if (file.value?.probe_data && typeof file.value.probe_data === 'object')
+      return file.value.probe_data
     return JSON.parse(file.value?.probe_data || '{}') || {}
   } catch {
     return {}
@@ -164,6 +177,29 @@ watch(
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 52%;
+  max-width: 100%;
+}
+.track-picker {
+  max-width: 100%;
+  font-size: 13px;
+}
+.track-picker :deep(.q-btn__content) {
+  gap: 10px;
+  flex-wrap: nowrap;
+  min-width: 0;
+}
+.track-picker span {
+  min-width: 0;
+}
+.track-picker span .q-icon {
+  font-size: 17px;
+}
+@media (max-width: 768px) {
+  .playback-choices {
+    gap: 2px 8px;
+  }
+  .track-picker {
+    min-height: 42px;
+  }
 }
 </style>

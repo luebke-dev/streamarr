@@ -28,7 +28,6 @@ from streamarr.api.v1.playback_params import PlaybackInfoQuery, PlayMediaQuery
 from streamarr.models.device import Device
 from streamarr.models.media import MediaItem
 from streamarr.services.media_access import (
-    require_media_mutation_access,
     require_media_play_access,
 )
 from streamarr.services.playback_info import PlaybackInfoService
@@ -407,9 +406,9 @@ async def identify_song(
 class StreamProblemReport(BaseModel):
     reason: Literal[
         "wrong_content", "wrong_language", "bad_quality",
-        "bad_audio", "broken_file", "other"
+        "bad_audio", "broken_file", "subtitles", "other"
     ]
-    details: str | None = None
+    details: str | None = Field(default=None,max_length=1500)
 
 
 @router.post(
@@ -423,18 +422,8 @@ async def report_problem(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
 ):
-    """Report a stream problem. Blacklists releases and queues a new download.
-
-    This is a destructive, library-wide operation: it blacklists every release
-    for the item and physically deletes its source files from disk and the
-    database, then re-queues a download. Because that mutates shared library
-    state for all users, it is restricted to administrators rather than being
-    triggerable by any single user report.
-    """
-    media_item = await _require_playable_media_item(
-        db, media_id, current_user, permissions
-    )
-    require_media_mutation_access(current_user, media_item)
+    """Open a non-destructive media issue for administrators."""
+    await _require_playable_media_item(db, media_id, current_user, permissions)
     try:
         result = await report_stream_problem_service(
             db=db,

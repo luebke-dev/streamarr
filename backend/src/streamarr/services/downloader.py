@@ -48,10 +48,14 @@ class DownloaderService:
 
     async def get_all(self) -> list[DownloaderRead]:
         """Get all configured downloaders (with api_key redacted)."""
+        return [self._to_read(d) for d in await self.get_models()]
+
+    async def get_models(self) -> list[Downloader]:
+        """Internal client construction only. API responses must use get_all()."""
         result = await self.db.execute(select(Downloader))
         rows = result.scalars().all()
         logger.debug("Retrieved %d downloaders", len(rows))
-        return [self._to_read(d) for d in rows]
+        return list(rows)
 
     async def get_model_by_id(self, downloader_id: str | uuid.UUID) -> Downloader | None:
         """Return the raw SA row including api_key for internal use."""
@@ -94,7 +98,7 @@ class DownloaderService:
         return self._to_read(db_downloader)
 
     @staticmethod
-    def get_client(downloader: Downloader) -> Sabnzbd | Deluge | Spotdl | TorrentDownloader:
+    def get_client(downloader: Downloader) -> Sabnzbd | Deluge | Spotdl | TorrentDownloader | UsenetDownloader:
         """
         Factory method to create the appropriate downloader client.
 
@@ -137,17 +141,26 @@ class DownloaderService:
                 base_url=downloader.host,
                 verify_ssl=downloader.verify_ssl,
             )
-        else:
-            # For backward compatibility, default to SABnzbd but log a warning
-            logger.warning(
-                f"Unknown downloader type '{downloader.type}' for downloader {downloader.guid}. "
-                f"Supported types are 'sabnzbd', 'deluge', 'spotdl', and 'torrent_downloader'. Defaulting to SABnzbd for backward compatibility."
-            )
-            return Sabnzbd(
-                base_url=downloader.host,
-                api_key=downloader.api_key,
-                verify_ssl=downloader.verify_ssl,
-            )
+        raise ValueError(f"Unknown downloader type: {downloader.type}")
+
+    @staticmethod
+    def compatible_clients(downloaders, link_type):
+        """Use only the highest priority configured adapter for a link.
+
+        Dispatch and retry must respect the same choice as initial selection.
+        A native adapter failure must never send a job to an external service.
+        """
+        types = {
+            "nzb": ("usenet_downloader", "sabnzbd"),
+            "magnet": ("torrent_downloader", "deluge"),
+            "torrent": ("torrent_downloader", "deluge"),
+            "spotify": ("spotdl",),
+        }
+        for kind in types.get((link_type or "").lower(), ()):
+            matches = [d for d in downloaders if (d.type or "").lower() == kind]
+            if matches:
+                return matches
+        return []
 
     @staticmethod
     def _breaker_key(downloader: Downloader) -> str:

@@ -236,8 +236,13 @@ def build_media_volumes(
     if include_books:
         volumes[_library_host_path("books", root)] = "/library/books"
     if include_downloads:
-        downloads = "sabnzbd" if os.environ.get("STREAMARR_COMPOSE") else "usenet-remote"
-        volumes[f"{root}/{downloads}/downloads"] = "/downloads"
+        if os.environ.get("STREAMARR_COMPOSE"):
+            volumes[f"{root}/usenet/downloads"] = "/usenet-downloads"
+            volumes[f"{root}/torrent/downloads"] = "/torrent-downloads"
+            # Keep registered files from older installations playable.
+            volumes[f"{root}/sabnzbd/downloads"] = "/downloads"
+        else:
+            volumes[f"{root}/usenet-remote/downloads"] = "/downloads"
     if include_cache:
         volumes[f"{root}/cache"] = "/cache"
     if include_writable_temp:

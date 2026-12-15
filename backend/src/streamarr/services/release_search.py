@@ -97,6 +97,14 @@ class ReleaseSearchService:
             media_item, matching_releases
         )
 
+        from streamarr.services.acquisition import record
+
+        record(
+            self.db,
+            media_item.guid,
+            "search",
+            f"Search · {release_count}/{len(releases_data)}",
+        )
         # Update last_searched_at
         media_item.last_searched_at = datetime.now(UTC)
         await self.db.commit()
@@ -127,7 +135,7 @@ class ReleaseSearchService:
         # without triggering a lazy load mid-async-flow.
         result = await self.db.execute(
             select(MediaItem)
-            .where(MediaItem.guid == media_item_guid)
+            .where(MediaItem.guid == uuid.UUID(str(media_item_guid)))
             .options(
                 selectinload(MediaItem.external_ids),
                 selectinload(MediaItem.releases).selectinload(MediaRelease.links),
@@ -398,6 +406,26 @@ class ReleaseSearchService:
         if not show_title:
             show_title = show.title if show else media_item.title
 
+        options = (getattr(show, "extra_data", None) or {}).get("monitoring", {})
+        if isinstance(options, dict):
+            for source, target in options.get("mapping", {}).items():
+                if target == [season_number, episode_number]:
+                    season_number, episode_number = map(int, source.split("x"))
+                    break
+            else:
+                token = None
+                if options.get("series_type") == "daily" and media_item.release_date:
+                    token = media_item.release_date.strftime("%Y.%m.%d")
+                elif options.get("series_type") == "anime":
+                    token = str(
+                        (media_item.extra_data or {}).get(
+                            "absolute_number", options.get("offset", 0) + episode_number
+                        )
+                    )
+                if token:
+                    return await indexer_service.search_shows(
+                        query=f"{show_title} {token}"
+                    )
         search_query = f"{show_title} S{season_number:02d}E{episode_number:02d}"
         logger.info(
             "Searching for episode releases: %s (tvdb=%s, imdb=%s)",
@@ -587,8 +615,43 @@ class ReleaseSearchService:
                 author=media_item.parent.title if media_item.parent else None,
             )
         else:
-            # TV show episode
-            return ReleaseMatcher.filter_matching_releases(
+            # Normalize only for matching. Preserve the real release name for scoring/import.
+            from streamarr.services.video_import import numbered
+
+            options = (getattr(show_context.get("show"), "extra_data", None) or {}).get(
+                "monitoring", {}
+            )
+            season, episode = (
+                show_context["season_number"],
+                show_context["episode_number"],
+            )
+            if (
+                isinstance(options, dict)
+                and options
+                and season is not None
+                and episode is not None
+            ):
+                normalized = []
+                for release in releases_data:
+                    title = release.get("title", "")
+                    if episode in numbered(title, season, [media_item], options):
+                        import re
+
+                        code = f"S{season:02d}E{episode:02d}"
+                        title = re.sub(
+                            r"(?i)S[0-9]+E[0-9]+|(?:19|20)\d\d[. _-]\d\d[. _-]\d\d|(?<= - )\d{1,4}(?=[ ._\[]|$)",
+                            code,
+                            title,
+                            count=1,
+                        )
+                        release = {
+                            **release,
+                            "_original": release["title"],
+                            "title": title,
+                        }
+                    normalized.append(release)
+                releases_data = normalized
+            matches = ReleaseMatcher.filter_matching_releases(
                 releases=releases_data,
                 media_title=show_context["show_title"] or media_item.title,
                 media_year=media_year,
@@ -598,6 +661,11 @@ class ReleaseSearchService:
                 min_score=0.0,
                 media_release_date=media_release_date_str,
             )
+
+            for result in matches:
+                if "_original" in result:
+                    result["title"] = result.pop("_original")
+            return matches
 
     def _match_music_releases(
         self,

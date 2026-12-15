@@ -955,6 +955,8 @@ class MediaService:
         supported_audio_codecs: list[str] | None = None,
         codec_match_bonus: int = 0,
         codec_mismatch_penalty: int = 0,
+        decisions: dict | None = None,
+        require_links: bool = False,
     ) -> MediaRelease | None:
         """Select the best release for a media item using quality scoring.
 
@@ -1044,8 +1046,30 @@ class MediaService:
             if codec_mismatch_penalty:
                 scoring_preferences.setdefault("codec_mismatch_penalty", codec_mismatch_penalty)
 
+        from streamarr.services.release_rules import evaluate, ready_at
+
+        trace = decisions if decisions is not None else {}
         scored_releases = []
         for release in releases:
+            entry = {"title": release.title, "reason": "lower_rank"}
+            trace[str(release.guid)] = entry
+            if require_links:
+                if release.blacklisted_reason:
+                    entry["reason"] = "blocked"
+                    entry["detail"] = release.blacklisted_reason
+                    continue
+                if not any(not x.blacklisted_reason for x in release.links):
+                    entry["reason"] = "no_link"
+                    entry["detail"] = ", ".join(
+                        sorted(
+                            {
+                                x.blacklisted_reason
+                                for x in release.links
+                                if x.blacklisted_reason
+                            }
+                        )
+                    )
+                    continue
             try:
                 if release.release_metadata:
                     metadata = release.release_metadata
@@ -1066,6 +1090,11 @@ class MediaService:
                 logger.warning("Failed to score release %s: %s", release.title, e)
                 scored_releases.append({"release": release, "score": 25.0, "metadata": {}})
 
+        for row in scored_releases:
+            entry = trace[str(row["release"].guid)]
+            entry["base"] = row["score"]
+            if row["score"] <= 0:
+                entry["reason"] = "plugin_rejected"
         # Filter out releases with score 0 (hard-rejected, e.g. wrong
         # language / blocked group / over-retention-age).
         scored_releases = [r for r in scored_releases if r["score"] > 0]
@@ -1086,8 +1115,19 @@ class MediaService:
                     title=r["release"].title,
                 )
                 pos = qp_service.profile_position(profile, q.id)
+                entry = trace[str(r["release"].guid)]
+                entry.update(quality=q.id, position=pos, revision=q.revision)
                 if pos is None:
-                    continue  # quality not allowed by the profile
+                    entry["reason"] = "quality"
+                    continue
+                matches, points, rejected = evaluate(r["release"].title, profile)
+                r["score"] += points
+                entry.update(matches=matches, score=r["score"])
+                if rejected:
+                    entry["reason"] = rejected
+                    continue
+                if require_links:
+                    entry["automatic_after"] = ready_at(r["release"], profile)
                 r["qpos"] = pos
                 r["qrev"] = q.revision
                 gated.append(r)
@@ -1101,6 +1141,7 @@ class MediaService:
                 key=lambda x: (x["qpos"], x["qrev"], x["score"]), reverse=True
             )
             best = gated[0]
+            trace[str(best["release"].guid)]["reason"] = "selected"
             logger.info(
                 "Selected best release (profile '%s'): '%s' qpos=%d score=%.1f",
                 profile.name, best["release"].title, best["qpos"], best["score"],
@@ -1109,6 +1150,7 @@ class MediaService:
 
         scored_releases.sort(key=lambda x: x["score"], reverse=True)
         best = scored_releases[0]
+        trace[str(best["release"].guid)]["reason"] = "selected"
         logger.info(
             "Selected best release: '%s' with score %.1f/100", best['release'].title, best['score']
         )
@@ -1233,6 +1275,12 @@ class MediaService:
 
             # DB is now consistent; remove the physical files it no longer references.
             for file_path_obj in paths_to_delete:
+                if await self.db.scalar(
+                    select(MediaFile.guid).where(
+                        MediaFile.file_path == str(file_path_obj)
+                    )
+                ):
+                    continue  # multi-episode file still in use
                 if file_path_obj.exists():
                     try:
                         file_path_obj.unlink()
