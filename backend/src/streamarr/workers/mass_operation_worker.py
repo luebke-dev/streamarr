@@ -6,10 +6,8 @@ import logging
 import uuid
 from datetime import UTC, datetime
 
-import redis.asyncio as redis_async
 from sqlalchemy import select
 
-from streamarr.config import settings
 from streamarr.database import sessionmanager
 from streamarr.models.mass_operation import (
     MassOperationRule,
@@ -17,40 +15,20 @@ from streamarr.models.mass_operation import (
 )
 from streamarr.services.mass_operation import MassOperationService
 from streamarr.services.task_events import record_worker_task_event
+from streamarr.workers.tick_lock import tick_lock
 
 logger = logging.getLogger(__name__)
 
 _LOCK_KEY = "mass_operations:tick:lock"
-_LOCK_TTL = 50
-_LOCK_RELEASE = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] "
-    "then return redis.call('del', KEYS[1]) else return 0 end"
-)
-
-
-async def _acquire() -> tuple[redis_async.Redis, str] | tuple[None, None]:
-    try:
-        rds = redis_async.from_url(
-            settings.redis_url, encoding="utf-8", decode_responses=True
-        )
-        token = uuid.uuid4().hex
-        if not await rds.set(_LOCK_KEY, token, ex=_LOCK_TTL, nx=True):
-            await rds.close()
-            return None, None
-        return rds, token
-    except Exception as exc:
-        logger.warning("mass-operation tick lock unavailable: %s", exc)
-        return None, None
 
 
 async def tick_mass_operations_impl() -> int:
     """Enqueue mass-operation rules whose ``next_run_at`` is due."""
-    rds, token = await _acquire()
-    if rds is None:
-        logger.debug("mass-operation tick skipped (lock held)")
-        return 0
+    async with tick_lock(_LOCK_KEY) as acquired:
+        if not acquired:
+            logger.debug("mass-operation tick skipped (lock held)")
+            return 0
 
-    try:
         now = datetime.now(UTC)
         async with sessionmanager.session() as db:
             stmt = (
@@ -74,12 +52,6 @@ async def tick_mass_operations_impl() -> int:
             await run_mass_operation_rule.kiq(str(rule_guid), False)
         logger.info("mass-operation tick enqueued %d run(s)", len(due_guids))
         return len(due_guids)
-    finally:
-        try:
-            await rds.eval(_LOCK_RELEASE, 1, _LOCK_KEY, token)
-            await rds.close()
-        except Exception:
-            pass
 
 
 async def run_mass_operation_rule_impl(

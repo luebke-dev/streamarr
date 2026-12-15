@@ -309,7 +309,7 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint=f"tv/{id}/external_ids")
         return result
 
-    async def get_show_season(self, id: str, season_number: str):
+    async def get_show_season(self, id: str | int, season_number: str):
         result = await self._request(endpoint=f"tv/{id}/season/{season_number}")
         return result
 

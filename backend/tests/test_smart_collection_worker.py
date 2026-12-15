@@ -13,6 +13,7 @@ import pytest
 
 from streamarr.models.smart_collection import SmartCollectionRunStatus
 from streamarr.workers import smart_collection_worker as worker
+from streamarr.workers import tick_lock
 
 
 # ---------------------------------------------------------------------------
@@ -30,25 +31,18 @@ class _FakeRedis:
         self.store: dict[str, str] = {}
         self.closed = False
 
-    async def set(self, key, value, ex=None, nx=False):
-        self.set_calls.append((key, value, ex, nx))
-        if self.can_acquire:
-            self.store[key] = value
+    def lock(self, key, timeout, blocking):
+        self.key = key
+        self.set_calls.append((key, None, timeout, not blocking))
+        return self
+
+    async def acquire(self):
         return self.can_acquire
 
-    async def delete(self, key):
-        self.delete_calls.append(key)
-        self.store.pop(key, None)
+    async def release(self):
+        self.delete_calls.append(self.key)
 
-    async def eval(self, script, numkeys, key, arg):
-        # Compare-and-delete: only release the lock we still own.
-        if self.store.get(key) == arg:
-            self.delete_calls.append(key)
-            self.store.pop(key, None)
-            return 1
-        return 0
-
-    async def close(self):
+    async def aclose(self):
         self.closed = True
 
 
@@ -62,7 +56,7 @@ class TestTick:
     async def test_skips_when_lock_held(self):
         redis = _FakeRedis(can_acquire=False)
         with patch.object(
-            worker.redis_async, "from_url", return_value=redis
+            tick_lock.redis_async, "from_url", return_value=redis
         ):
             enqueued = await worker.tick_smart_collections_impl()
         assert enqueued == 0
@@ -76,7 +70,7 @@ class TestTick:
         fake_settings = AsyncMock()
         fake_settings.get = AsyncMock(return_value=False)  # disabled
         with (
-            patch.object(worker.redis_async, "from_url", return_value=redis),
+            patch.object(tick_lock.redis_async, "from_url", return_value=redis),
             patch.object(worker.sessionmanager, "session") as session_cm,
             patch.object(worker, "SettingsService", return_value=fake_settings),
         ):
@@ -102,7 +96,7 @@ class TestTick:
             kiq=AsyncMock(side_effect=lambda g: kiq_calls.append(g))
         )
         with (
-            patch.object(worker.redis_async, "from_url", return_value=redis),
+            patch.object(tick_lock.redis_async, "from_url", return_value=redis),
             patch.object(worker.sessionmanager, "session") as session_cm,
             patch.object(worker, "SettingsService", return_value=fake_settings),
             patch(

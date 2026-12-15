@@ -21,6 +21,14 @@ from streamarr.services.media_hierarchy import episode_type, season_type
 logger = logging.getLogger(__name__)
 
 
+def _provider_id(value: str) -> int | str:
+    """TMDB and IGDB expect numeric IDs, other providers accept strings."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return str(value)
+
+
 def _get_external_id(media_item: MediaItem, provider: str) -> str | None:
     """Return the first external ID for a provider from a loaded media item."""
     for ext_id in media_item.external_ids:
@@ -53,6 +61,7 @@ async def refresh_from_provider(db: AsyncSession, item: MediaItem, plugin: Metad
     if not parent:
         logger.warning("Parent %s for %s not found", item.parent_guid, item.guid)
         return
+    show: MediaItem | None
     season, show = item, parent
     if parent.parent_guid:
         season, show = parent, await load_refresh_item(db, parent.parent_guid)
@@ -107,19 +116,6 @@ class MetadataService:
         )
         existing_item = existing.scalar_one_or_none()
 
-        media_type_str = self._get_provider_media_type(media_type)
-        # External IDs can be numeric (TMDB, IGDB) or string (Open Library, Spotify)
-        try:
-            ext_id_parsed = int(external_id)
-        except (ValueError, TypeError):
-            ext_id_parsed = str(external_id)
-        normalized = await plugin.get_normalized_details(ext_id_parsed, media_type_str)
-        if not normalized.title:
-            logger.warning("No metadata found for %s ID %s", provider_name, external_id)
-            return None
-
-        media_service = MediaService(self.db)
-
         if existing_item:
             # Show exists but may need seasons — check children
             if media_type == MediaType.SHOWS:
@@ -136,7 +132,16 @@ class MetadataService:
             else:
                 logger.info("%s already exists, skipping", existing_item.title)
                 return None
-        else:
+
+        media_type_str = self._get_provider_media_type(media_type)
+        normalized = await plugin.get_normalized_details(_provider_id(external_id), media_type_str)
+        if not normalized.title:
+            logger.warning("No metadata found for %s ID %s", provider_name, external_id)
+            return None
+
+        media_service = MediaService(self.db)
+
+        if not existing_item:
             # Create the media item
             media_item = await media_service.create_media_item(
                 media_type=media_type,
@@ -198,12 +203,7 @@ class MetadataService:
             return None
 
         media_type_str = self._get_provider_media_type(media_item.media_type)
-        # External IDs can be numeric (TMDB, IGDB) or string (Open Library, Spotify)
-        try:
-            ext_id_parsed = int(external_id)
-        except (ValueError, TypeError):
-            ext_id_parsed = str(external_id)
-        normalized = await plugin.get_normalized_details(ext_id_parsed, media_type_str)
+        normalized = await plugin.get_normalized_details(_provider_id(external_id), media_type_str)
         if not normalized.title:
             logger.warning("No metadata found for external ID %s", external_id)
             return None
@@ -274,11 +274,7 @@ class MetadataService:
             logger.warning("Parent show for season %s not found", season_guid)
             return None
 
-        try:
-            show_id = int(show_external_id)
-        except (TypeError, ValueError):
-            show_id = show_external_id
-
+        show_id = _provider_id(show_external_id)
         season_details = await plugin.get_show_season(show_id, str(season_number))
         if not season_details:
             logger.warning(

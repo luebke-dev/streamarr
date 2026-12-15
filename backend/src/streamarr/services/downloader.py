@@ -28,6 +28,7 @@ from streamarr.utils.http import call_with_resilience, host_key
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+DownloaderClient = Sabnzbd | Deluge | Spotdl | TorrentDownloader | UsenetDownloader
 
 
 class DownloaderService:
@@ -102,7 +103,7 @@ class DownloaderService:
         return self._to_read(db_downloader)
 
     @staticmethod
-    def get_client(downloader: Downloader) -> Sabnzbd | Deluge | Spotdl | TorrentDownloader | UsenetDownloader:
+    def get_client(downloader: Downloader) -> DownloaderClient:
         """
         Factory method to create the appropriate downloader client.
 
