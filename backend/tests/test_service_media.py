@@ -470,3 +470,44 @@ class TestCleanupStreamOnStopWithContentId:
         assert "library_cleanup" in result
         assert result["library_cleanup"] == {}
         mock_cleanup.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_scoring_is_request_local_and_preserves_equal_rank_order(db_session):
+    service = MediaService(db_session)
+    item = _make_media_item(media_type=MediaType.MOVIES)
+    first, second = _make_release(), _make_release()
+    preferences = {"codec_match_bonus": 12}
+    plugin = MagicMock()
+    plugin.score_release = AsyncMock(return_value=75)
+    decisions = {}
+    with patch("streamarr.services.media.get_plugin_instance", return_value=plugin):
+        result = await service.select_best_release(
+            item, [first, second], user_preferences=preferences, allowed_languages=[],
+            user_languages=["de"], codec_match_bonus=5, decisions=decisions,
+        )
+    assert result is first
+    assert preferences == {"codec_match_bonus": 12}
+    assert first.release_metadata == {"resolution": "1080p"}
+    assert plugin.score_release.await_args.args[1] == {
+        "codec_match_bonus": 12, "allowed_languages": [], "user_languages": ["de"],
+    }
+    assert decisions[str(first.guid)]["reason"] == "selected"
+    assert decisions[str(second.guid)]["reason"] == "lower_rank"
+
+
+@pytest.mark.asyncio
+async def test_missing_plugin_still_respects_required_links(db_session):
+    service = MediaService(db_session)
+    item = _make_media_item(media_type=MediaType.MOVIES)
+    blocked = _make_release(blacklisted_reason="failed")
+    missing = _make_release(blacklisted_reason=None, links=[])
+    valid = _make_release(blacklisted_reason=None, links=[MagicMock(blacklisted_reason=None)])
+    decisions = {}
+    with patch("streamarr.services.media.get_plugin_instance", return_value=None):
+        result = await service.select_best_release(
+            item, [blocked, missing, valid], require_links=True,
+            user_preferences={}, decisions=decisions,
+        )
+    assert result is valid
+    assert [row["reason"] for row in decisions.values()] == ["blocked", "no_link", "selected"]
