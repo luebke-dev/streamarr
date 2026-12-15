@@ -8,6 +8,7 @@ existing media items or creates the smallest required hierarchy.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from dataclasses import dataclass, field
@@ -97,8 +98,41 @@ class LibraryScanner:
         scan_id: uuid.UUID | None = None,
     ) -> LibraryReconcileResult:
         result = LibraryReconcileResult()
-        root = Path(root_path or library.path).resolve(strict=False)
         scan_id = scan_id or uuid.uuid4()
+        root, safe_entries = await asyncio.to_thread(
+            self._discover, Path(root_path or library.path), discovered, result
+        )
+        existing_files = await self._existing_files(library, root)
+        current_paths = {str(path) for _, _, path in safe_entries}
+        resolved_paths = await asyncio.to_thread(
+            self._check_discovery, root, [row.file_path for row in existing_files], bool(safe_entries)
+        )
+        by_path = dict(zip(map(str, resolved_paths), existing_files, strict=True))
+        by_identity = self._rename_candidates(existing_files, current_paths)
+
+        for entry, file, resolved in safe_entries:
+            row = by_path.get(str(resolved))
+            if row is None:
+                row = by_identity.pop(file["identity_key"], None)
+            if row is None:
+                await self._register_file(library, root, scan_id, result, entry, file, resolved)
+            else:
+                await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row)
+        for row, original in zip(existing_files, resolved_paths, strict=True):
+            if row.file_path in current_paths or str(original) in current_paths:
+                continue
+            if original == root or root in original.parents:
+                await self._remove_missing(row)
+                result.removed += 1
+
+        # The API/worker orchestration owns the transaction and commits the
+        # reconciliation together with its ActivityLog entry.
+        await self.db.flush()
+        return result
+
+    @staticmethod
+    def _discover(root, discovered, result):
+        root = root.resolve(strict=False)
         # A temporarily unavailable mount must never look like an empty
         # library and cause every file association to be removed.
         if not root.is_dir():
@@ -111,10 +145,10 @@ class LibraryScanner:
             if resolved != root and root not in resolved.parents:
                 result.skipped += 1
                 continue
-            if _is_ignored(root, resolved):
-                result.skipped += 1
-                continue
             try:
+                if _is_ignored(root, resolved):
+                    result.skipped += 1
+                    continue
                 stat = resolved.stat()
             except OSError:
                 result.skipped += 1
@@ -133,43 +167,26 @@ class LibraryScanner:
                 "identity_key": identity_key,
             }
             safe_entries.append((entry, normalized_file, resolved))
-        current_paths = {str(path) for _, _, path in safe_entries}
+        return root, safe_entries
 
-        root_prefix = f"{root}/"
-        existing_files = list(
-            (
-                await self.db.execute(
-                    select(MediaFile).where(
-                        or_(
-                            and_(
-                                MediaFile.library_guid == library.guid,
-                                or_(
-                                    MediaFile.library_root == str(root),
-                                    and_(
-                                        MediaFile.library_root.is_(None),
-                                        or_(
-                                            MediaFile.file_path == str(root),
-                                            MediaFile.file_path.startswith(root_prefix),
-                                        ),
-                                    ),
-                                ),
-                            ),
-                            and_(
-                                MediaFile.library_guid.is_(None),
-                                or_(
-                                    MediaFile.file_path == str(root),
-                                    MediaFile.file_path.startswith(root_prefix),
-                                ),
-                            ),
-                        )
-                    )
-                )
-            ).scalars()
+    async def _existing_files(self, library, root):
+        under_root = or_(
+            MediaFile.file_path == str(root),
+            MediaFile.file_path.startswith(f"{root}/", autoescape=True),
         )
-        by_path = {
-            str(Path(row.file_path).resolve(strict=False)): row
-            for row in existing_files
-        }
+        query = select(MediaFile).where(or_(
+            and_(
+                MediaFile.library_guid == library.guid,
+                or_(MediaFile.library_root == str(root),
+                    and_(MediaFile.library_root.is_(None), under_root)),
+            ),
+            and_(MediaFile.library_guid.is_(None), under_root),
+        ))
+        return list((await self.db.execute(query)).scalars())
+
+    @staticmethod
+    def _rename_candidates(existing_files, current_paths):
+        # A hard link with a still-visible name is not a rename.
         by_identity: dict[str, MediaFile] = {}
         duplicate_identities: set[str] = set()
         for existing in existing_files:
@@ -181,140 +198,107 @@ class LibraryScanner:
                 by_identity[existing.identity_key] = existing
         for duplicate in duplicate_identities:
             by_identity.pop(duplicate, None)
+        return {key: row for key, row in by_identity.items() if row.file_path not in current_paths}
 
-        # Discovery plugins currently return a list rather than an explicit
-        # success envelope. If an established library suddenly yields no files
-        # while its root is non-empty, fail closed instead of deleting records.
-        known_extensions = {
-            Path(row.file_path).suffix.casefold() for row in existing_files
-        }
-        media_still_present = (
-            any(
-                candidate.is_file() and candidate.suffix.casefold() in known_extensions
-                for candidate in root.rglob("*")
-            )
-            if existing_files and not safe_entries
-            else False
-        )
-        if media_still_present:
-            raise LibraryScanIncompleteError(
-                f"Library scan returned no files for non-empty path: {root}"
-            )
-
-        for entry, file, resolved in safe_entries:
-            path = str(resolved)
-            row = by_path.get(path)
-            renamed = False
-            if row is None and file.get("identity_key"):
-                # Preserve the MediaFile GUID and all derived data across a
-                # rename/move within the same configured root.
-                row = by_identity.get(str(file["identity_key"]))
-                if row is not None:
-                    renamed = row.file_path != path
-                    row.file_path = path
-                    row.file_name = (
-                        file.get("name")
-                        or file.get("filename")
-                        or file.get("file_name")
-                        or resolved.name
-                    )
-            if row:
-                row.library_guid = library.guid
-                row.library_root = str(root)
-                row.last_seen_scan_id = scan_id
-                changed = renamed or self._update_file(row, file)
-                result.updated += int(changed)
-                item = await self.db.get(MediaItem, row.media_item_guid)
-                if item:
-                    local_changed = await self._apply_local_metadata(
-                        item, self._enrich_local(entry, resolved, library.type)
-                    )
-                    await self._mark_available(item)
-                    if changed or local_changed:
-                        result.media_item_guids.append(str(item.guid))
-                if changed or not row.probe_data:
-                    result.probe_file_guids.append(str(row.guid))
-                continue
-
-            item = await self._resolve_item(library.type, entry, Path(path))
-
-            # One row per path. `by_path` only holds rows this library already
-            # claims, so a file that appeared while an import was still moving it
-            # in - or a row that another code path created for the same bytes -
-            # could otherwise be registered a second time.
-            clash = (
-                await self.db.execute(
-                    select(MediaFile)
-                    .where(MediaFile.file_path == path)
-                    .where(MediaFile.media_item_guid == item.guid)
+    @staticmethod
+    def _check_discovery(root, paths, has_entries):
+        if paths and not has_entries:
+            extensions = {Path(path).suffix.casefold() for path in paths}
+            if any(p.is_file() and p.suffix.casefold() in extensions for p in root.rglob("*")):
+                raise LibraryScanIncompleteError(
+                    f"Library scan returned no files for non-empty path: {root}"
                 )
-            ).scalars().first()
-            if clash is not None:
-                clash.library_guid = library.guid
-                clash.library_root = str(root)
-                clash.last_seen_scan_id = scan_id
-                clash.filesystem_device = file.get("filesystem_device")
-                clash.filesystem_inode = file.get("filesystem_inode")
-                clash.modified_ns = file.get("modified_ns")
-                clash.identity_key = file.get("identity_key")
-                if file.get("size"):
-                    clash.file_size = file.get("size")
-                await self.db.flush()
-                await self._mark_available(item)
-                result.updated += 1
-                if not clash.probe_data:
-                    result.probe_file_guids.append(str(clash.guid))
-                result.media_item_guids.append(str(item.guid))
-                continue
+        return [Path(path).resolve(strict=False) for path in paths]
 
-            row = MediaFile(
-                media_item_guid=item.guid,
-                library_guid=library.guid,
-                library_root=str(root),
-                filesystem_device=file.get("filesystem_device"),
-                filesystem_inode=file.get("filesystem_inode"),
-                modified_ns=file.get("modified_ns"),
-                identity_key=file.get("identity_key"),
-                last_seen_scan_id=scan_id,
-                file_path=path,
-                file_name=file.get("name")
-                or file.get("filename")
-                or file.get("file_name")
-                or Path(path).name,
-                file_size=file.get("size") or file.get("file_size"),
-                quality=file.get("quality") or entry.get("quality"),
-                format=file.get("format")
-                or file.get("ext")
-                or Path(path).suffix.lstrip("."),
-                imported_at=datetime.now(UTC),
+    async def _refresh_file(self, library, root, scan_id, result, entry, file, resolved, row):
+        renamed = row.file_path != str(resolved)
+        if renamed:
+            row.file_path = str(resolved)
+            row.file_name = file.get("name") or file.get("filename") or file.get("file_name") or resolved.name
+        row.library_guid = library.guid
+        row.library_root = str(root)
+        row.last_seen_scan_id = scan_id
+        changed = self._update_file(row, file) or renamed
+        result.updated += int(changed)
+        item = await self.db.get(MediaItem, row.media_item_guid)
+        if item:
+            local_changed = await self._apply_local_metadata(
+                item, await asyncio.to_thread(self._enrich_local, entry, resolved, library.type)
             )
-            self.db.add(row)
+            await self._mark_available(item)
+            if changed or local_changed:
+                result.media_item_guids.append(str(item.guid))
+        if changed or not row.probe_data:
+            result.probe_file_guids.append(str(row.guid))
+
+    async def _register_file(self, library, root, scan_id, result, entry, file, resolved):
+        path = str(resolved)
+        item = await self._resolve_item(library.type, entry, Path(path))
+
+        # One row per path. `by_path` only holds rows this library already
+        # claims, so a file that appeared while an import was still moving it
+        # in - or a row that another code path created for the same bytes -
+        # could otherwise be registered a second time.
+        clash = (
+            await self.db.execute(
+                select(MediaFile)
+                .where(MediaFile.file_path == path)
+                .where(MediaFile.media_item_guid == item.guid)
+            )
+        ).scalars().first()
+        if clash is not None:
+            clash.library_guid = library.guid
+            clash.library_root = str(root)
+            clash.last_seen_scan_id = scan_id
+            clash.filesystem_device = file.get("filesystem_device")
+            clash.filesystem_inode = file.get("filesystem_inode")
+            clash.modified_ns = file.get("modified_ns")
+            clash.identity_key = file.get("identity_key")
+            if file.get("size"):
+                clash.file_size = file.get("size")
             await self.db.flush()
             await self._mark_available(item)
-            result.added += 1
-            result.probe_file_guids.append(str(row.guid))
+            result.updated += 1
+            if not clash.probe_data:
+                result.probe_file_guids.append(str(clash.guid))
             result.media_item_guids.append(str(item.guid))
+            return
 
-        # Scope removals strictly to this library root. Metadata items are kept,
-        # like Jellyfin's offline records, so history/favourites can recover.
-        for row in existing_files:
-            resolved = Path(row.file_path).resolve(strict=False)
-            if resolved != root and root not in resolved.parents:
-                continue
-            if str(resolved) in current_paths:
-                continue
-            item = await self.db.get(MediaItem, row.media_item_guid)
-            await self.db.delete(row)
-            await self.db.flush()
-            if item and not await self._has_files(item.guid):
-                item.availability_status = AvailabilityStatus.UNKNOWN
-                await self._refresh_parent_availability(item.parent_guid)
-            result.removed += 1
-
-        # The API/worker orchestration owns the transaction and commits the
-        # reconciliation together with its ActivityLog entry.
+        row = MediaFile(
+            media_item_guid=item.guid,
+            library_guid=library.guid,
+            library_root=str(root),
+            filesystem_device=file.get("filesystem_device"),
+            filesystem_inode=file.get("filesystem_inode"),
+            modified_ns=file.get("modified_ns"),
+            identity_key=file.get("identity_key"),
+            last_seen_scan_id=scan_id,
+            file_path=path,
+            file_name=file.get("name")
+            or file.get("filename")
+            or file.get("file_name")
+            or Path(path).name,
+            file_size=file.get("size") or file.get("file_size"),
+            quality=file.get("quality") or entry.get("quality"),
+            format=file.get("format")
+            or file.get("ext")
+            or Path(path).suffix.lstrip("."),
+            imported_at=datetime.now(UTC),
+        )
+        self.db.add(row)
         await self.db.flush()
-        return result
+        await self._mark_available(item)
+        result.added += 1
+        result.probe_file_guids.append(str(row.guid))
+        result.media_item_guids.append(str(item.guid))
+
+    async def _remove_missing(self, row):
+        item = await self.db.get(MediaItem, row.media_item_guid)
+        await self.db.delete(row)
+        await self.db.flush()
+        if item and not await self._has_files(item.guid):
+            item.availability_status = AvailabilityStatus.UNKNOWN
+            await self._refresh_parent_availability(item.parent_guid)
 
     @staticmethod
     def _update_file(row: MediaFile, info: dict[str, Any]) -> bool:
@@ -610,7 +594,7 @@ class LibraryScanner:
         return show
 
     async def _resolve_item(self, library_type: str, info: dict[str, Any], path: Path):
-        info = self._enrich_local(info, path, library_type)
+        info = await asyncio.to_thread(self._enrich_local, info, path, library_type)
         kind = library_type.upper()
         if kind == "SHOWS":
             show_title = str(info.get("show_name") or path.parent.parent.name)

@@ -236,6 +236,7 @@ async def test_reconcile_preserves_file_identity_across_rename(db_session, tmp_p
 
     renamed = root / "Arrival (2016) - 4K.mkv"
     original.rename(renamed)
+    renamed.write_bytes(b"updated media")
     result = await scanner.reconcile(
         library, [{"path": str(renamed), "title": "Arrival"}]
     )
@@ -245,6 +246,7 @@ async def test_reconcile_preserves_file_identity_across_rename(db_session, tmp_p
     assert result.updated == 1
     assert result.removed == 0
     assert media_file.guid == original_guid
+    assert media_file.file_size == len(b"updated media")
     assert media_file.file_path == str(renamed)
 
 
