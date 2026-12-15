@@ -1,33 +1,30 @@
 """User review threads and administration of the existing acquisition pipeline."""
 
-from datetime import UTC, datetime, date, timedelta
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import UUID
+
 from fastapi import APIRouter, HTTPException, Query
-from sqlalchemy import select
 from pydantic import BaseModel, Field
+from sqlalchemy import select
+
 from streamarr.api.dependencies import (
-    CurrentUser,
     CurrentSuperuser,
+    CurrentUser,
     DatabaseSession,
     UserPermissionsDep,
 )
 from streamarr.api.v1._fs_roots import get_allowed_roots, is_under_allowed
-from streamarr.models.media import MediaItem, MediaRelease, MediaReleaseLink, MediaFile
-from streamarr.models.media_watch import MediaCase, ArchivedFile
-from streamarr.models.activity_log import ActivityLog
-from streamarr.models.downloads import Download
 from streamarr.models.group import Group
+from streamarr.models.media import MediaFile, MediaItem
+from streamarr.models.media_watch import ArchivedFile, MediaCase
 from streamarr.models.user import User
-from streamarr.services.media_access import get_visible_media_item, can_read_media
 from streamarr.services import acquisition as ac
-from streamarr.services.acquisition_queries import cases_page, episode_titles, visible_items
+from streamarr.services import acquisition_queries as queries
+from streamarr.services.media_access import get_visible_media_item
+from streamarr.services.monitoring import configure_monitor
 from streamarr.services.settings import SettingsService
-from streamarr.services.auto_download import AutoDownloadService
-from streamarr.services.media import MediaService
-from streamarr.services.monitoring import MonitoringService, configure_monitor
-from streamarr.services.quality_profile import QualityProfileService
 from streamarr.services.video_import import restore
 
 router = APIRouter()
@@ -76,7 +73,7 @@ async def cases(
     permissions: UserPermissionsDep,
     offset: int = Query(0, ge=0),
 ):
-    return await cases_page(db, user, permissions, offset)
+    return await queries.cases_page(db, user, permissions, offset)
 
 
 @router.post("/cases/{guid}")
@@ -94,26 +91,7 @@ async def update(
     action = body.action
     if action not in ("comment", "cancel") and not user.is_superuser:
         raise HTTPException(403)
-    if case.status not in ("pending", "waiting"):
-        raise HTTPException(409)
-    if action in ("approve", "decline") and case.kind != "request":
-        raise HTTPException(422)
-    if action == "resolve" and case.kind == "request":
-        raise HTTPException(422)
-    if action == "comment" and not body.text.strip():
-        raise HTTPException(422)
-    case.status = {
-        "approve": "approved",
-        "decline": "declined",
-        "cancel": "cancelled",
-        "resolve": "resolved",
-    }.get(action, case.status)
-    ac.note(case, user.guid, body.text)
-    ac.notify(db, case, item.title)
-    if action == "approve":
-        await ac.enqueue(db, case)
-    else:
-        await db.commit()
+    await ac.transition(db, case, item, user.guid, action, body.text)
     return case
 
 
@@ -171,60 +149,12 @@ async def monitor(
     return {"monitored": count}
 
 
-async def explain(db, item):
-    params = await AutoDownloadService(db)._resolve_scoring_params(item, None)
-    decisions = {}
-    best = (
-        await MediaService(db).select_best_release(
-            item, item.releases, decisions=decisions, require_links=True, **params
-        )
-        if item.releases
-        else None
-    )
-    return best, decisions
-
-
 @router.get("/item/{guid}")
 async def detail(guid: UUID, db: DatabaseSession, user: CurrentSuperuser):
-    item = await AutoDownloadService(db)._load_media_item(guid)
-    if not item:
+    result = await queries.item_detail(db, guid)
+    if result is None:
         raise HTTPException(404)
-    _, decisions = await explain(db, item)
-    events = [
-        {"at": e.created_at, "message": e.message}
-        for e in await db.scalars(
-            select(ActivityLog)
-            .filter_by(entity_guid=guid)
-            .order_by(ActivityLog.created_at.desc())
-            .limit(250)
-        )
-    ]
-    if item.last_searched_at and not any(
-        e["message"].startswith("Search ·") for e in events
-    ):
-        events.append({"at": item.last_searched_at, "message": "Search"})
-    for d in await db.scalars(
-        select(Download)
-        .join(
-            MediaReleaseLink, MediaReleaseLink.guid == Download.media_release_link_guid
-        )
-        .join(MediaRelease, MediaRelease.guid == MediaReleaseLink.media_release_guid)
-        .where(MediaRelease.media_item_guid == guid)
-    ):
-        events.append({"at": d.created_at, "message": d.title + " · " + d.status})
-    for f in await db.scalars(select(MediaFile).filter_by(media_item_guid=guid)):
-        events.append(
-            {
-                "at": f.imported_at or f.created_at,
-                "message": "Import · " + (f.file_name or Path(f.file_path).name),
-            }
-        )
-    return {
-        "decisions": decisions,
-        "history": sorted(events, key=lambda e: str(e["at"]), reverse=True),
-        "monitor": (item.extra_data or {}).get("monitoring"),
-        "tags": ac.assignment(item, (await ac.policy(db)).assignments)[0],
-    }
+    return result
 
 
 @router.post("/item/{guid}/import")
@@ -287,48 +217,4 @@ async def overview(
 ):
     if mode != "calendar" and not user.is_superuser:
         raise HTTPException(403)
-    service = MonitoringService(db)
-    rows = []
-    if mode == "calendar":
-        begin = datetime.combine(start or datetime.now(UTC).date(), datetime.min.time())
-        query = visible_items(select(MediaItem), user, permissions)
-        items = (
-            await db.scalars(
-                query.where(
-                    MediaItem.release_date >= begin,
-                    MediaItem.release_date < begin + timedelta(days=31),
-                )
-                .order_by(MediaItem.release_date, MediaItem.guid)
-                .offset(offset)
-                .limit(100)
-            )
-        ).all()
-    else:
-        items = await service.monitored_page(offset, missing=mode == "missing")
-    titles = await episode_titles(db, items, user, permissions)
-    quality = QualityProfileService(db)
-    for i in items:
-        candidate = None
-        if mode == "upgrades":
-            current = await quality.best_existing_file(i.guid)
-            if current is None:
-                continue
-            loaded = await AutoDownloadService(db)._load_media_item(i.guid)
-            best, _ = await explain(db, loaded)
-            if not best or not await quality.is_upgrade_wanted(
-                i, best, current_file=current
-            ):
-                continue
-            candidate = best.title
-        if not can_read_media(user, permissions, i):
-            continue
-        title = titles.get(i.guid, i.title)
-        rows.append(
-            {
-                "title": title,
-                "at": i.release_date,
-                "guid": i.guid,
-                "candidate": candidate,
-            }
-        )
-    return {"rows": rows, "more": len(items) == 100}
+    return await queries.overview(db, mode, user, permissions, start, offset)

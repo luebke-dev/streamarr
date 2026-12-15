@@ -227,6 +227,18 @@ class AutoDownloadService:
     # Internal helpers
     # ------------------------------------------------------------------ #
 
+    async def explain_selection(self, guid: uuid.UUID):
+        """Rank available releases without starting a download."""
+        item = await self._load_media_item(str(guid))
+        decisions = {}
+        if not item or not item.releases:
+            return item, None, decisions
+        params = await self._resolve_scoring_params(item, None)
+        best = await MediaService(self.db).select_best_release(
+            item, item.releases, decisions=decisions, require_links=True, **params
+        )
+        return item, best, decisions
+
     async def _load_media_item(
         self, media_item_guid: str, *, refresh: bool = False
     ) -> MediaItem | None:
