@@ -1,4 +1,9 @@
+from unittest.mock import AsyncMock, patch
+
 import pytest
+
+from streamarr.services.availability import check_availability
+from streamarr.services.play import resolve_play_action
 
 from .test_media_api import MediaFile, MediaType, _create_media_item
 
@@ -23,3 +28,25 @@ async def test_delete_preserves_shared_episode_file(
     )
     assert r.status_code == 204
     assert path.is_file(), "Other episode lost its file"
+
+
+async def test_variants(db_session, test_user, tmp_path):
+    item = await _create_media_item(db_session)
+    for name in ["missing", "present"]:
+        path = tmp_path / name
+        db_session.add(
+            MediaFile(
+                media_item_guid=item.guid,
+                file_path=str(path),
+                quality_rank=10 if name == "missing" else 1,
+                probe_data='{"streams":[{}]}',
+            )
+        )
+        await db_session.commit()
+    path.write_bytes(b"local")
+    with patch("streamarr.services.acquisition.instant", AsyncMock(return_value=False)):
+        r = await check_availability(db_session, item, test_user.guid)
+    assert r.status == "available"
+
+    result = await resolve_play_action(db_session, item, item.guid)
+    assert result.status == "ready" and result.file_path == str(path)

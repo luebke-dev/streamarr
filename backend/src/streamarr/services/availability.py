@@ -1,18 +1,17 @@
 """Unified availability check for all media types."""
 
-import asyncio
 import json
 import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.services.media_files import local_source
 from streamarr.models.media import (
     MediaFile,
     MediaItem,
@@ -105,13 +104,7 @@ async def _check_leaf_availability(
     item_guid = media_item.guid
 
     # 1. Check if file exists on disk
-    file_result = await db.execute(
-        select(MediaFile).where(MediaFile.media_item_guid == item_guid)
-    )
-    file = file_result.scalars().first()
-    # Path.exists() is a blocking stat() — run it off the event loop so slow /
-    # remote storage doesn't stall every other coroutine.
-    if file and await asyncio.to_thread(Path(file.file_path).exists):
+    if await local_source(db, item_guid):
         return AvailabilityResult(status="available", target_guid=item_guid)
 
     # 2. Check if download in progress

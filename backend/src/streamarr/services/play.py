@@ -3,7 +3,7 @@ import json
 import logging
 import uuid
 from dataclasses import dataclass
-from pathlib import Path
+from streamarr.services.media_files import local_source
 from uuid import UUID
 
 from sqlalchemy import select
@@ -149,72 +149,54 @@ async def resolve_play_action(
     5. No releases → triggers search, status='searching'
     """
     from streamarr.models.downloads import Download, DownloadStatus
-    from streamarr.models.media import MediaFile, MediaRelease, MediaReleaseLink
+    from streamarr.models.media import MediaRelease, MediaReleaseLink
     from streamarr.worker import auto_download_media_item, search_media_item_releases
 
     # 1. Check if file exists
-    file_query = select(MediaFile).where(MediaFile.media_item_guid == media_id)
-    if media_source_id is not None:
-        file_query = file_query.where(MediaFile.guid == media_source_id)
-    result = await db.execute(file_query)
-    file = result.scalars().first()
-
+    file = await local_source(db, media_id, media_source_id, retries=3)
     if file:
-        file_path = Path(file.file_path)
-        # Retry briefly if file was just imported (rename may still be in progress)
-        exists = await asyncio.to_thread(file_path.exists)
-        if not exists:
-            for _ in range(3):
-                await asyncio.sleep(1)
-                exists = await asyncio.to_thread(file_path.exists)
-                if exists:
-                    break
-        if exists:
-            # Parse probe data
-            probe_data = None
-            if file.probe_data:
-                try:
-                    probe_data = json.loads(file.probe_data)
-                except (json.JSONDecodeError, Exception) as e:
-                    logger.warning("Failed to parse probe data: %s", e)
-
-            # Refuse to start playback before the probe has produced real data.
-            # Without it ffmpeg would launch with no codec/duration and the UI
-            # would show unknown runtime. Queue a re-probe and tell the
-            # frontend to wait.
-            has_streams = bool(
-                probe_data
-                and (
-                    probe_data.get("video_streams")
-                    or probe_data.get("audio_streams")
-                    or probe_data.get("streams")
-                )
+        # Parse probe data
+        probe_data = None
+        if file.probe_data:
+            try:
+                probe_data = json.loads(file.probe_data)
+            except (ValueError, TypeError) as e:
+                logger.warning("Failed to parse probe data: %s", e)
+        # Refuse to start playback before the probe has produced real data.
+        # Without it ffmpeg would launch with no codec/duration and the UI
+        # would show unknown runtime. Queue a re-probe and tell the
+        # frontend to wait.
+        has_streams = bool(
+            probe_data
+            and (
+                probe_data.get("video_streams")
+                or probe_data.get("audio_streams")
+                or probe_data.get("streams")
             )
-            if not has_streams:
-                try:
-                    from streamarr.worker import probe_media_file
-                    await probe_media_file.kiq(str(file.guid))
-                except Exception as e:
-                    logger.warning("Failed to queue re-probe for %s: %s", file.guid, e)
-                # Reuse the existing "downloading + importing" frontend state:
-                # it shows a spinner and polls, which is what we want while
-                # the re-probe finishes in the background.
-                return PlayAction(
-                    status="downloading",
-                    message="Probe pending",
-                    download_progress=100.0,
-                    download_status="importing",
-                    download_phase="importing",
-                )
-
+        )
+        if not has_streams:
+            try:
+                from streamarr.worker import probe_media_file
+                await probe_media_file.kiq(str(file.guid))
+            except Exception as e:
+                logger.warning("Failed to queue re-probe for %s: %s", file.guid, e)
+            # Reuse the existing "downloading + importing" frontend state:
+            # it shows a spinner and polls, which is what we want while
+            # the re-probe finishes in the background.
             return PlayAction(
-                status="ready",
-                message="File found, ready to stream",
-                file=file,
-                file_path=file.file_path,
-                probe_data=probe_data,
+                status="downloading",
+                message="Probe pending",
+                download_progress=100.0,
+                download_status="importing",
+                download_phase="importing",
             )
-
+        return PlayAction(
+            status="ready",
+            message="File found, ready to stream",
+            file=file,
+            file_path=file.file_path,
+            probe_data=probe_data,
+        )
     # 2. Check if download in progress
     downloads_result = await db.execute(
         select(Download)
@@ -364,7 +346,6 @@ async def prefetch_next_episode(
     """
     from streamarr.models.downloads import Download, DownloadStatus
     from streamarr.models.media import (
-        MediaFile,
         MediaItem,
         MediaRelease,
         MediaReleaseLink,
@@ -447,15 +428,7 @@ async def prefetch_next_episode(
         if not await instant(db, next_episode):
             return
         # Check if next episode already has a file
-        existing_file = (
-            await db.execute(
-                select(MediaFile).where(MediaFile.media_item_guid == next_episode.guid)
-            )
-        ).scalars().first()
-
-        if existing_file and await asyncio.to_thread(
-            Path(existing_file.file_path).exists
-        ):
+        if await local_source(db, next_episode.guid):
             logger.info("Next episode already has a file, skipping prefetch")
             return
 
