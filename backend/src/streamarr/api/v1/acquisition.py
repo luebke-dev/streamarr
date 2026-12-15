@@ -22,6 +22,7 @@ from streamarr.models.group import Group
 from streamarr.models.user import User
 from streamarr.services.media_access import get_visible_media_item, can_read_media
 from streamarr.services import acquisition as ac
+from streamarr.services.acquisition_queries import cases_page, episode_titles, visible_items
 from streamarr.services.settings import SettingsService
 from streamarr.services.auto_download import AutoDownloadService
 from streamarr.services.media import MediaService
@@ -68,19 +69,6 @@ async def request(
     return await ac.submit(db, user, item, "request", body.text, body.quality)
 
 
-async def display_title(db, item, user, permissions):
-    if item.media_type.value == "EPISODES" and item.parent_guid:
-        season = await db.get(MediaItem, item.parent_guid)
-        show = (
-            await db.get(MediaItem, season.parent_guid)
-            if season and season.parent_guid
-            else None
-        )
-        if show and can_read_media(user, permissions, show):
-            return f"{show.title} · S{season.sequence_number}E{item.sequence_number} · {item.title}"
-    return item.title
-
-
 @router.get("/cases")
 async def cases(
     db: DatabaseSession,
@@ -88,27 +76,7 @@ async def cases(
     permissions: UserPermissionsDep,
     offset: int = Query(0, ge=0),
 ):
-    q = (
-        select(MediaCase, MediaItem, User.preferred_username)
-        .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
-        .join(User, User.guid == MediaCase.user_guid)
-    )
-    if not user.is_superuser:
-        q = q.where(MediaCase.user_guid == user.guid)
-    rows = await db.execute(
-        q.order_by(MediaCase.updated_at.desc(), MediaCase.guid)
-        .offset(offset)
-        .limit(100)
-    )
-    return [
-        {
-            "case": c,
-            "title": await display_title(db, i, user, permissions),
-            "user": name,
-        }
-        for c, i, name in rows
-        if can_read_media(user, permissions, i)
-    ]
+    return await cases_page(db, user, permissions, offset)
 
 
 @router.post("/cases/{guid}")
@@ -317,18 +285,13 @@ async def overview(
     start: date | None = None,
     offset: int = Query(0, ge=0),
 ):
-    from streamarr.services.media_access import allowed_media_types_for_permissions
-
     if mode != "calendar" and not user.is_superuser:
         raise HTTPException(403)
     service = MonitoringService(db)
     rows = []
     if mode == "calendar":
         begin = datetime.combine(start or datetime.now(UTC).date(), datetime.min.time())
-        query = select(MediaItem)
-        types = allowed_media_types_for_permissions(user, permissions)
-        if types is not None:
-            query = query.where(MediaItem.media_type.in_(types))
+        query = visible_items(select(MediaItem), user, permissions)
         items = (
             await db.scalars(
                 query.where(
@@ -341,19 +304,8 @@ async def overview(
             )
         ).all()
     else:
-        source = (
-            service.iter_missing_monitored_leaves()
-            if mode == "missing"
-            else service.iter_monitored_leaves()
-        )
-        items = []
-        async for i in source:
-            if offset:
-                offset -= 1
-            else:
-                items.append(i)
-            if len(items) >= 100:
-                break
+        items = await service.monitored_page(offset, missing=mode == "missing")
+    titles = await episode_titles(db, items, user, permissions)
     quality = QualityProfileService(db)
     for i in items:
         candidate = None
@@ -370,7 +322,7 @@ async def overview(
             candidate = best.title
         if not can_read_media(user, permissions, i):
             continue
-        title = await display_title(db, i, user, permissions)
+        title = titles.get(i.guid, i.title)
         rows.append(
             {
                 "title": title,

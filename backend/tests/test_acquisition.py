@@ -411,3 +411,26 @@ async def test_dispatch_recovers_after_outage(db_session, test_user):
         assert await ac.retry_approved(db) == 0
         send.assert_awaited_once_with(str(case.guid), str(case.dispatch_id))
     assert case.status == "queued" and case.dispatch_id is not None
+
+
+async def test_cases_apply_age_gate_before_pagination(db_session, test_user):
+    from types import SimpleNamespace
+    from streamarr.models.media_watch import MediaCase
+
+    test_user.parental_max_age = 12
+    for i in range(101):
+        media = item(min_age=16 if i else 6)
+        case = MediaCase(
+            media_item_guid=media.guid,
+            user_guid=test_user.guid,
+            kind="request",
+            status="pending",
+            quality="auto",
+            updated_at=datetime(2026, 1, 1 if not i else 2),
+        )
+        db_session.add_all([media, case])
+    await db_session.commit()
+    rows = await api.cases(
+        db_session, test_user, SimpleNamespace(allowed_libraries=["movies"]), 0
+    )
+    assert len(rows) == 1
