@@ -1,9 +1,7 @@
-import asyncio
 import json
 import logging
 import uuid
 from dataclasses import dataclass
-from streamarr.services.media_files import local_source
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.services.download_status import download_phase
+from streamarr.services.media_files import local_source
 
 # ---------------------------------------------------------------------------
 # Backwards-compatible re-exports.
@@ -339,7 +338,7 @@ async def prefetch_next_episode(
 ) -> None:
     """Find and prefetch the next episode for automatic download.
 
-    1. Finds the next episode in the same season
+    1. Uses the player’s episode navigation, including season boundaries
     2. Checks if prefetch downloads are enabled
     3. Checks if the episode already has a file or download in progress
     4. Triggers search and download for the next episode
@@ -351,22 +350,26 @@ async def prefetch_next_episode(
         MediaReleaseLink,
         MediaType,
     )
+    from streamarr.models.user import User
     from streamarr.services.media import MediaService
+    from streamarr.services.media_access import can_read_media
+    from streamarr.services.permission import PermissionService
+    from streamarr.services.show_resume import is_episode_candidate
     from streamarr.services.system_settings import SystemSettingsService
-    from streamarr.worker import auto_download_media_item, search_media_item_releases
+    from streamarr.worker import auto_download_media_item
 
     try:
         unified_service = MediaService(db)
 
         current_episode = await unified_service.get_by_id(current_episode_id)
-        if not current_episode or current_episode.media_type != MediaType.SHOWS:
+        if not current_episode or not is_episode_candidate(current_episode):
             return
 
         if not current_episode.parent_guid:
             return
 
         season = await unified_service.get_by_id(current_episode.parent_guid)
-        if not season or season.media_type != MediaType.SHOWS:
+        if not season or not season.parent_guid or season.media_type not in (MediaType.SHOWS, MediaType.SEASONS):
             return
 
         # Check if prefetch downloads are enabled
@@ -376,52 +379,19 @@ async def prefetch_next_episode(
             logger.info("Prefetch downloads disabled for shows, skipping")
             return
 
-        # Find next episode in same season
-        next_episode = (
-            await db.execute(
-                select(MediaItem)
-                .where(MediaItem.parent_guid == season.guid)
-                .where(MediaItem.sequence_number == current_episode.sequence_number + 1)
-                .where(MediaItem.media_type == MediaType.SHOWS)
-            )
-        ).scalars().first()
-
-        # If no next episode, try next season
-        if not next_episode:
-            logger.info("No next episode in S%02d, checking next season...", season.sequence_number)
-            show = await unified_service.get_by_id(season.parent_guid)
-            if not show:
+        if current_episode.sequence_number is None or season.sequence_number is None:
+            return
+        sibling = await unified_service.get_next_sibling(current_episode.guid)
+        if not sibling:
+            return
+        next_episode = await db.get(MediaItem, UUID(sibling["guid"]))
+        if not next_episode or not is_episode_candidate(next_episode):
+            return
+        if user_guid:
+            user = await db.get(User, user_guid)
+            permissions = await PermissionService(db).resolve_user_permissions(user_guid)
+            if not user or not can_read_media(user, permissions, next_episode):
                 return
-
-            next_season = (
-                await db.execute(
-                    select(MediaItem)
-                    .where(MediaItem.parent_guid == show.guid)
-                    .where(MediaItem.sequence_number == season.sequence_number + 1)
-                    .where(MediaItem.media_type == MediaType.SHOWS)
-                )
-            ).scalars().first()
-
-            if not next_season:
-                logger.info("No next season after S%02d", season.sequence_number)
-                return
-
-            next_episode = (
-                await db.execute(
-                    select(MediaItem)
-                    .where(MediaItem.parent_guid == next_season.guid)
-                    .where(MediaItem.sequence_number == 1)
-                    .where(MediaItem.media_type == MediaType.SHOWS)
-                )
-            ).scalars().first()
-
-            if not next_episode:
-                logger.info("Next season S%02d has no episodes", next_season.sequence_number)
-                return
-            logger.info(
-                "Found next episode: S%02dE%02d",
-                next_season.sequence_number, next_episode.sequence_number,
-            )
 
         from streamarr.services.acquisition import instant
 
@@ -447,20 +417,7 @@ async def prefetch_next_episode(
             logger.info("Next episode already has a download in progress: %s", existing_download.status)
             return
 
-        # Check if releases exist
-        existing_releases = (
-            await db.execute(
-                select(MediaRelease).where(MediaRelease.media_item_guid == next_episode.guid)
-            )
-        ).scalars().all()
-
-        logger.info("Prefetching next episode: %s", next_episode.title)
-
-        if not existing_releases:
-            logger.info("No releases found, searching first...")
-            await search_media_item_releases.kiq(str(next_episode.guid), str(user_guid) if user_guid else None)
-            await asyncio.sleep(2)
-
+        # AutoDownloadService searches on cache miss before choosing a release.
         await auto_download_media_item.kiq(str(next_episode.guid), None, str(user_guid) if user_guid else None)
 
     except Exception as e:
@@ -606,8 +563,8 @@ async def report_stream_problem(
     user_guid: uuid.UUID,
 ) -> dict:
     """Submit for review. A problem report must never remove shared files."""
-    from streamarr.models.user import User
     from streamarr.models.media import MediaItem
+    from streamarr.models.user import User
     from streamarr.services.acquisition import submit
 
     item = await db.get(MediaItem, media_item_guid)

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from streamarr.services.availability import check_availability
-from streamarr.services.play import resolve_play_action
+from streamarr.services.play import prefetch_next_episode, resolve_play_action
 
 from .test_media_api import MediaFile, MediaType, _create_media_item
 
@@ -50,3 +50,46 @@ async def test_variants(db_session, test_user, tmp_path):
 
     result = await resolve_play_action(db_session, item, item.guid)
     assert result.status == "ready" and result.file_path == str(path)
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+async def test_prefetch(db_session, test_user, legacy):
+    show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
+    season = await _create_media_item(
+        db_session,
+        media_type=MediaType.SHOWS if legacy else MediaType.SEASONS,
+        parent_guid=show.guid,
+    )
+    episode = await _create_media_item(
+        db_session,
+        media_type=MediaType.SHOWS if legacy else MediaType.EPISODES,
+        parent_guid=season.guid,
+    )
+    with patch(
+        "streamarr.services.system_settings.SystemSettingsService.get_library_settings",
+        AsyncMock(return_value={}),
+    ) as check:
+        await prefetch_next_episode(db_session, episode.guid, user_guid=test_user.guid)
+        check.assert_awaited_once()
+
+
+async def test_episode_search(db_session, test_user):
+    from streamarr.services.availability import _maybe_trigger_search
+
+    item = await _create_media_item(db_session, media_type=MediaType.EPISODES)
+    with patch("streamarr.worker.search_media_item_releases.kiq", AsyncMock()):
+        assert await _maybe_trigger_search(db_session, item, test_user.guid)
+
+
+async def test_failed_search(db_session, test_user):
+    from streamarr.services.availability import _maybe_trigger_search
+
+    item = await _create_media_item(db_session)
+    with patch(
+        "streamarr.worker.search_media_item_releases.kiq",
+        AsyncMock(side_effect=RuntimeError("offline")),
+    ):
+        with pytest.raises(RuntimeError):
+            await _maybe_trigger_search(db_session, item, test_user.guid)
+    await db_session.refresh(item)
+    assert item.last_searched_at is None
