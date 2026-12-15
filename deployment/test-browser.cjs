@@ -27,18 +27,13 @@ async function main() {
     await next()
     await page.waitForTimeout(450)
     await page.getByRole('button',{name:/Installation abschließen|complete setup/i}).click()
-    await page.waitForURL('**/auth/login?**')
-    console.log('Setup redirected to login')
-    await page.locator('input[type=email]:visible').fill(email)
-    await page.locator('input[type=password]:visible').fill(password)
-    await page.locator('input[type=password]:visible').press('Enter')
-    await page.waitForURL(url=>url.pathname==='/admin/setup')
+    // First-run setup signs the newly created administrator in automatically.
+    await page.waitForURL(url => url.pathname === '/admin/setup')
     await page.reload()
-    await page.locator('a[href*="libraries/create?setup"]').click()
+    await page.locator('a[href*="libraries/create?setup=libraries&type=MOVIES"]').click()
+    const folder = process.env.LIBRARY_TEST_DIR || '/library/movies'
+    await page.locator('form input[value="' + folder + '"]').first().waitFor()
     await page.locator('form input').first().fill('Cinema')
-    await page.locator('form .q-select').first().click()
-    await page.getByRole('option').filter({ hasText:/filme|movies/i }).first().click()
-    await page.locator('form input[value="/library/movies"]').first().waitFor()
     await page.locator('form button[type=submit]').click()
     await page.waitForURL('**/admin/setup?step=libraries')
     await page.getByText('Cinema',{exact:true}).first().waitFor()
@@ -46,8 +41,10 @@ async function main() {
     assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-checked'), 'true',
       'The first library should be scanned by default')
     const queued = page.waitForResponse(r=>r.url().endsWith('/api/tasks/scan_media_libraries/run'))
-    await page.getByRole('button',{name:/Zur Startseite|Go to home/i}).click()
+    await page.getByRole('button',{name:/Scan starten|start scan/i}).click()
     assert.ok((await queued).ok())
+    await page.waitForURL(url => url.pathname === '/admin/setup' && !!url.searchParams.get('run'))
+    await page.getByRole('link',{name:/Zur Startseite|Go to home/i}).click()
     await page.waitForURL(base+'/')
     assert.equal((await page.request.post(base+'/api/install/setup',{data:{
       email,password,first_name:'Install',last_name:'Test'
