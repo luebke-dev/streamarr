@@ -239,6 +239,25 @@ class TestGetStreamStatus:
 # GET /{session_id}/trickplay
 # ===========================================================================
 class TestGetTrickplayManifest:
+    async def test_direct_previews_use_only_the_file_bound_to_the_token(self, client, tmp_path):
+        service, play = _mock_token_service(session_id=None, file_path="/library/movie.mkv")
+        (tmp_path / "sprite_001.webp").write_bytes(b"frame")
+        (tmp_path / ".complete").touch()
+        with (
+            patch("streamarr.api.v1.stream.get_play_token_service", return_value=service),
+            patch("streamarr.api.v1.stream._resolve_media_file"),
+            patch("streamarr.api.v1.stream.trickplay.cache_dir", return_value=tmp_path) as cache,
+        ):
+            url = "/api/stream/direct/trickplay?token=tok"
+            data = (await client.get(url)).json()
+            assert data["complete"] is True
+            cache.assert_called_once_with("/library/movie.mkv")
+            sprite = data["sprites"][0]["url"]
+            assert (await client.get(sprite)).content == b"frame"
+            play.session_id = "another-session"
+            assert (await client.get(url)).status_code == 403
+            assert (await client.get(sprite)).status_code == 403
+
     async def test_no_token(self, client: AsyncClient):
         resp = await client.get("/api/stream/test-session/trickplay")
         assert resp.status_code == 401

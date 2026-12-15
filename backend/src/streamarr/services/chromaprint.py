@@ -60,7 +60,7 @@ class ChromaprintService:
         return fp
 
     async def detect_intros_for_season(
-        self, season_guid: uuid.UUID, *, include_outros: bool = True
+        self, season_guid: uuid.UUID, *, include_outros: bool = True, target: uuid.UUID | None = None
     ) -> dict:
         """
         Detect intros (chromaprint) and outros (black frame + silence) for all
@@ -75,7 +75,21 @@ class ChromaprintService:
         )
         episodes = episodes_result.scalars().all()
 
-        if len(episodes) < 2:
+        marker_service = MediaMarkerService(self.db)
+        need_intro = True
+        if target is not None:
+            current = next((ep for ep in episodes if ep.guid == target and ep.files), None)
+            if current is None:
+                return {"detected": 0, "skipped": "missing_episode"}
+            existing = await marker_service.get_effective_markers(target)
+            need_intro = existing.intro_start is None
+            include_outros = include_outros and existing.outro_start is None
+            # A playback request must not launch a full season scan. Reuse nearby
+            # cached audio signatures and only write markers for this episode.
+            peers = [ep for ep in episodes if ep.guid != target and ep.files]
+            peers.sort(key=lambda ep: abs((ep.sequence_number or 0) - (current.sequence_number or 0)))
+            episodes = [current, *peers[:2]]
+        if len(episodes) < 2 and target is None:
             logger.info(
                 "Season %s has fewer than 2 episodes, skipping detection", season_guid
             )
@@ -85,7 +99,7 @@ class ChromaprintService:
         fingerprints = {}
         need_extraction = []
 
-        for ep in episodes:
+        for ep in episodes if need_intro and len(episodes) >= 2 else ():
             if not ep.files:
                 continue
             file = ep.files[0]
@@ -114,13 +128,14 @@ class ChromaprintService:
                 await self.db.commit()
 
         result = {}
-        marker_service = MediaMarkerService(self.db)
 
         # --- Intro detection via chromaprint ---
         if len(fingerprints) >= 2:
             by_episode = await asyncio.to_thread(
                 self._find_common_segments, fingerprints
             )
+            if target is not None:
+                by_episode = {k: v for k, v in by_episode.items() if k == str(target)}
             for guid, segments in by_episode.items():
                 markers = [
                     MediaMarkerCreate(
@@ -153,6 +168,8 @@ class ChromaprintService:
         outro_stored = 0
         async with ComputingService(self.db) as computing:
             for ep in episodes:
+                if target is not None and ep.guid != target:
+                    continue
                 if not ep.files:
                     continue
                 file = ep.files[0]
@@ -388,7 +405,7 @@ class ChromaprintService:
         # an ``sh -c`` string, eliminating the previous injection vector.
         cmd = [
             "-ss",
-            str(int(analysis_start)),
+            str(analysis_start),
             "-t",
             str(int(duration - analysis_start)),
             "-i",
@@ -432,25 +449,24 @@ class ChromaprintService:
             if not black_events:
                 return None
 
-            # Look for the last significant black frame sequence in the final
-            # portion of the episode. The outro typically starts at a black
-            # transition in the last ~2 minutes.
-            min_outro_time = duration - 180  # Outro should be in last 3 minutes
-            for black_start_s, _black_end_s, black_dur_s in reversed(black_events):
-                black_start = float(black_start_s) + analysis_start
-                black_dur = float(black_dur_s)
-                # Accept black frames >= 0.2s as a scene transition
-                if black_start >= min_outro_time and black_dur >= 0.2:
-                    return black_start
-
-            # Fallback: if no black frame in last 3 min, take the last one overall
-            last_start = float(black_events[-1][0]) + analysis_start
-            last_dur = float(black_events[-1][2])
-            if last_dur >= 0.2 and last_start > duration - OUTRO_ANALYSIS_DURATION:
-                return last_start
-
-            return None
-
+            return self._outro_transition(black_events, analysis_start, duration)
         except Exception as e:
             logger.error("Black frame detection error: %s", e)
             return None
+
+
+    @staticmethod
+    def _outro_transition(events, offset, duration):
+        # Ignore the final fade to black. Consecutive fades around end cards
+        # belong together, so offer the skip from the start of that sequence.
+        start = None
+        for begin, end, length in reversed(events):
+            candidate = offset + float(begin)
+            if duration - candidate < 10 or float(length) < 0.2:
+                continue
+            if duration - candidate > 180:
+                break
+            if start is not None and start - (offset + float(end)) > 5:
+                break
+            start = candidate
+        return start
