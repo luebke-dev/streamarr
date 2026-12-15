@@ -17,7 +17,9 @@
               {{ $t(field.labelKey) }}
             </div>
             <q-select
-              v-model="prefs[field.key]"
+              :model-value="field.key === 'credits' ? creditsMode(prefs) : prefs.skip_intro_mode"
+              :display-value="creditsMode(prefs) == null ? $t('settings.skipMixed') : undefined"
+              :disable="updating"
               :options="skipModeOptions"
               option-value="value"
               option-label="label"
@@ -26,7 +28,7 @@
               outlined
               dense
               :loading="updating"
-              @update:model-value="save"
+              @update:model-value="save(field.key, $event)"
             />
           </div>
         </div>
@@ -39,12 +41,13 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
+import { creditsMode, withCreditsMode } from 'src/composables/skipPreferences'
 import { logger } from 'src/utils/logger'
 
 const { t } = useI18n()
 const authStore = useAuthStore()
 
-const updating = ref(false)
+const updating = ref(true)
 const prefs = ref({
   skip_intro_mode: 'button',
   skip_outro_mode: 'button',
@@ -59,8 +62,7 @@ const skipModeOptions = computed(() => [
 
 const skipFields = [
   { key: 'skip_intro_mode', icon: 'mdi-skip-next', labelKey: 'settings.skipIntro' },
-  { key: 'skip_outro_mode', icon: 'mdi-skip-previous', labelKey: 'settings.skipOutro' },
-  { key: 'skip_credits_mode', icon: 'mdi-movie-open', labelKey: 'settings.skipCredits' },
+  { key: 'credits', icon: 'mdi-movie-open', labelKey: 'settings.skipCredits' },
 ]
 
 async function load() {
@@ -74,13 +76,18 @@ async function load() {
   } catch (e) {
     // Fall back to defaults; not user-impacting but should be diagnosable
     logger.warn('Failed to load playback settings, using defaults', e)
+  } finally {
+    updating.value = false
   }
 }
 
-async function save() {
+async function save(key, mode) {
   updating.value = true
   try {
-    await authStore.updatePlaybackPreferences({ ...prefs.value })
+    const updated = key === 'credits'
+      ? withCreditsMode(prefs.value, mode)
+      : { ...prefs.value, skip_intro_mode: mode }
+    prefs.value = await authStore.updatePlaybackPreferences(updated)
   } catch (error) {
     logger.error('Failed to update playback preferences:', error)
   } finally {

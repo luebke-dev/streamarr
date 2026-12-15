@@ -52,6 +52,7 @@ pub mod observe {
     pub const SPEED: u64 = 6;
     pub const CORE_IDLE: u64 = 7;
     pub const EOF_REACHED: u64 = 8;
+    pub const CACHE_DURATION: u64 = 9;
 }
 
 /// How long to wait for mpv's IPC socket after starting it.
@@ -218,6 +219,9 @@ impl PlayerOptions {
             // entirely: `--really-quiet` would also hide the errors that explain a
             // failure to play.
             "--no-terminal".to_string(),
+            // The Streamarr overlay owns feedback for volume and seek commands.
+            "--osd-bar=no".to_string(),
+            "--osd-level=0".to_string(),
             format!("--vo={}", self.vo),
             format!("--hwdec={}", self.hwdec),
         ];
@@ -551,6 +555,8 @@ pub struct PlayerState {
     pub dialogue: bool,
     pub position: f64,
     pub duration: f64,
+    #[serde(default)]
+    pub buffered_seconds: f64,
     pub paused: bool,
     pub speed: f64,
     /// `true` once the file has been loaded and playback is possible.
@@ -567,6 +573,7 @@ impl Default for PlayerState {
             dialogue: false,
             position: 0.0,
             duration: 0.0,
+            buffered_seconds: 0.0,
             paused: false,
             speed: 1.0,
             loaded: false,
@@ -601,6 +608,14 @@ impl PlayerState {
                     return false;
                 }
                 self.position = value;
+                true
+            }
+            "demuxer-cache-duration" => {
+                let seconds = data.as_f64().unwrap_or_default().max(0.0);
+                if self.buffered_seconds == seconds {
+                    return false;
+                }
+                self.buffered_seconds = seconds;
                 true
             }
             "duration" => {
@@ -873,6 +888,7 @@ impl Mpv {
         for (id, property) in [
             (observe::TIME_POS, "time-pos"),
             (observe::DURATION, "duration"),
+            (observe::CACHE_DURATION, "demuxer-cache-duration"),
             (observe::PAUSE, "pause"),
             (observe::TRACK_LIST, "track-list"),
             (observe::SPEED, "speed"),
@@ -1733,12 +1749,26 @@ mod tests {
 
     // ── Observation ids ──
 
+    #[test]
+    fn buffered_time_tracks_mpv_and_clears_on_unavailable() {
+        let mut state = PlayerState::default();
+        assert!(state.apply_event("demuxer-cache-duration", &json!(18.25)));
+        assert_eq!(state.buffered_seconds, 18.25);
+        assert!(!state.apply_event("demuxer-cache-duration", &json!(18.25)));
+        assert!(state.apply_event("demuxer-cache-duration", &json!(null)));
+        assert_eq!(state.buffered_seconds, 0.0);
+        let args = PlayerOptions::default().to_args();
+        assert!(args.contains(&"--osd-bar=no".to_string()));
+        assert!(args.contains(&"--osd-level=0".to_string()));
+    }
+
     /// The ids are part of the protocol with mpv and are compared as numbers.
     #[test]
     fn observation_ids_are_distinct() {
         let ids = [
             observe::TIME_POS,
             observe::DURATION,
+            observe::CACHE_DURATION,
             observe::PAUSE,
             observe::TRACK_LIST,
             observe::SPEED,

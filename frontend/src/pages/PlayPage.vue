@@ -98,6 +98,7 @@
       :hint="nativePlaybackHint"
       :loaded="nativePlayer.state.value.loaded"
       :position="nativePlayer.state.value.position"
+      :buffered-seconds="nativePlayer.state.value.bufferedSeconds"
       :duration="nativePlayer.state.value.duration || videoDuration || 0"
       @seek-to="nativePlayer.seek"
       :tracks="nativeTracks"
@@ -109,6 +110,7 @@
       :retry="desktopRetry"
       :trickplay="desktopSprites"
       :next-up="desktopNext"
+      :markers="markers"
       :skip="nativeSkip"
       :qualities="qualityChoices"
       :quality="selectedQuality"
@@ -160,6 +162,8 @@
         <q-btn flat round icon="mdi-close" :aria-label="t('common.close')" @click="emit('dismiss')" />
       </div>
       <CustomPlayerControls v-show="!mini"
+        :item-guid="uuid"
+        :markers="markers"
         :player-state="playerControlState"
         :media-state="mediaControlState"
         :navigation-state="navigationControlState"
@@ -194,9 +198,9 @@
         @skip="skipToPosition(activeIntroMarker?.end)"
       />
       <SkipOverlay
-        :visible="!mini && (showSkipOutro || showSkipCredits)"
-        :label="showSkipCredits ? $t('player.skipCredits') : $t('player.skipOutro')"
-        @skip="skipToPosition(showSkipCredits ? videoDuration : markers?.outro_end)"
+        :visible="!mini && creditsTarget != null"
+        :label="$t('player.skipCredits')"
+        @skip="skipToPosition(creditsTarget)"
       />
 
       <!-- Song Identification Result -->
@@ -355,7 +359,7 @@ const {
 const markers = ref(null) // { intro_start, intro_end, outro_start, outro_end, credits_start, credits_end }
 const playbackPrefs = ref(null) // { skip_intro_mode, skip_outro_mode, skip_credits_mode }
 
-const { activeIntroMarker, showSkipIntro, showSkipOutro, showSkipCredits, skipToPosition } =
+const { activeIntroMarker, showSkipIntro, creditsTarget, skipToPosition } =
   useSkipMarkers({
     markers,
     playbackPrefs,
@@ -981,6 +985,39 @@ const nativePlayer = useNativePlayback({
 watch(()=>nativePlayer.state.value.loaded,loaded=>{
   if(loaded && nativePlayer.state.value.itemGuid===uuid.value)void confirmPlayback(uuid.value).catch(()=>{})
 })
+watch(uuid, () => { markers.value = null }, { flush: 'sync' })
+// Analysis runs in the worker after playback starts. Keep the current episode's
+// skip controls and timeline in sync without blocking the first frame.
+watch([playingDownload, status, uuid, contentType], ([download, state, id, type], _, cleanup) => {
+  if (!['native-streaming', 'streamable'].includes(state) || !id || localOnly()) return
+  const episode = type === 'episode'
+  if (!episode && !download) return
+  const controller = new AbortController()
+  let timer
+  cleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
+  let attempts = 0
+  const complete = () => markers.value?.intro_start != null && markers.value?.outro_start != null
+  const refresh = async () => {
+    if (controller.signal.aborted || complete() || authStore.serverUnavailable) return
+    try {
+      const { api } = await import('src/boot/axios')
+      const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/markers', {
+        signal: controller.signal,
+        params: download && episode && !attempts ? { analyze: true } : undefined,
+      })
+      if (controller.signal.aborted || uuid.value !== id) return
+      markers.value = data
+    } catch (error) {
+      if (controller.signal.aborted || [401, 403, 404].includes(error.response?.status)) return
+    }
+    if (episode && !complete() && ++attempts < 16)
+      timer = setTimeout(refresh, attempts < 5 ? 8000 : 25000)
+  }
+  timer = setTimeout(refresh, download ? 0 : 6000)
+})
 const desktopSession = computed(() => isDesktopApp() ? nativePlayer.summary.value : null)
 watch(desktopSession, (session) => {
   if (session && session.item_guid === uuid.value) markers.value = session.markers ?? null
@@ -1161,8 +1198,7 @@ watch(() => nativePlayer.state.value.ended, (ended) => {
 const nativeSkip = computed(() => {
   if (!usingNativePlayer.value || !nativePlayer.state.value.loaded) return null
   if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
-  if (showSkipCredits.value) return [t('player.skipCredits'), videoDuration.value]
-  if (showSkipOutro.value) return [t('player.skipOutro'), markers.value.outro_end]
+  if (creditsTarget.value != null) return [t('player.skipCredits'), creditsTarget.value]
   return ['', 0]
 })
 watch(nativeSkip, (action) => {
@@ -1590,13 +1626,20 @@ const { isPositionBuffered, setupXhrAuth, swapStreamSource } = useStreamSwap({
 })
 
 // Player event handlers (mounted/ready/timeupdate/ended/pause)
+// Direct files have a play token but no HLS session. Keep the preview route
+// separate from session cleanup and playback heartbeats.
+const previewSession = computed(() => {
+  const desktop = desktopSession.value
+  if (desktop) return desktop.session_id || (desktop.play_token ? 'direct' : '')
+  return sessionId.value || (directStreamUrl.value && playToken.value ? 'direct' : '')
+})
 const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause, trickplayManifest } =
   useVideoPlayerEvents({
     videoJsPlayer,
     playerState,
     videoElement,
     playToken: computed(() => desktopSession.value?.play_token || playToken.value),
-    sessionId: computed(() => desktopSession.value?.session_id || sessionId.value),
+    sessionId: previewSession,
     streamPosition,
     transcodeStartPosition,
     bufferedAmount,
@@ -1626,10 +1669,10 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
 
 const desktopSprites = computed(() => {
   const manifest = trickplayManifest.value
-  const session = desktopSession.value?.session_id
+  const session = previewSession.value
   if (!session || manifest?.session_id !== session || !manifest.ready) return null
   const server = getServerUrl(window.location.origin).replace(/\/+$/, '')
-  return { ...manifest, sprites: manifest.sprites.map(({ url }) => ({
+  return { ...manifest, viaShell: true, sprites: manifest.sprites.map(({ url }) => ({
     url: url?.startsWith('/api/stream/' + session + '/trickplay/') ? server + url : '',
   })) }
 })

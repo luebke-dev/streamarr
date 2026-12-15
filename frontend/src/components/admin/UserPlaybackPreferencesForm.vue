@@ -27,19 +27,9 @@
         />
 
         <q-select
-          v-model="playbackPrefs.skip_outro_mode"
-          :options="skipModeOptions"
-          :label="t('settings.skipOutro')"
-          outlined
-          dense
-          emit-value
-          map-options
-          option-value="value"
-          option-label="label"
-        />
-
-        <q-select
-          v-model="playbackPrefs.skip_credits_mode"
+          :model-value="creditsMode(playbackPrefs)"
+          :display-value="creditsMode(playbackPrefs) == null ? t('settings.skipMixed') : undefined"
+          @update:model-value="playbackPrefs = withCreditsMode(playbackPrefs, $event)"
           :options="skipModeOptions"
           :label="t('settings.skipCredits')"
           outlined
@@ -65,6 +55,7 @@
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
+import { creditsMode, withCreditsMode } from 'src/composables/skipPreferences'
 import { logger } from 'src/utils/logger'
 import {
   getUserPlaybackPreferences,

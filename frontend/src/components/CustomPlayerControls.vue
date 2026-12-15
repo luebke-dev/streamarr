@@ -41,6 +41,7 @@
           <div class="progress-bar-bg">
             <div class="progress-bar-buffered" :style="{ width: bufferedPercent + '%' }"></div>
             <div class="progress-bar-played" :style="{ width: progressPercent + '%' }"></div>
+            <SeekMarkers :duration="totalDuration" :regions="regions" :ticks="ticks" />
             <div
               class="progress-bar-handle"
               :style="{ left: progressPercent + '%' }"
@@ -59,6 +60,7 @@
               class="progress-preview__thumb"
               :style="hoverThumbnail"
             ></div>
+            <span v-if="hoverLabel" class="progress-preview__label">{{ hoverLabel }}</span>
             <span class="progress-preview__time">{{ formatTime(hoverTime) }}</span>
           </div>
         </div>
@@ -261,6 +263,8 @@
 </template>
 
 <script setup>
+import SeekMarkers from 'src/components/SeekMarkers.vue'
+import { useSeekTimeline } from 'src/composables/useSeekTimeline'
 import {formatEndTime as formatEnd} from 'src/composables/useMediaFormatters'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
@@ -281,7 +285,7 @@ import PlayerSecondaryActions from './PlayerSecondaryActions.vue'
 import { logger } from 'src/utils/logger'
 
 const $q = useQuasar()
-const { locale } = useI18n()
+const { locale, t } = useI18n()
 const authStore = useAuthStore()
 
 // Player tuning constants
@@ -299,6 +303,9 @@ const iconSize = computed(() => (isMobile.value ? '20px' : '24px'))
 const iconSizeLg = computed(() => (isMobile.value ? '24px' : '28px'))
 
 const props = defineProps({
+  markers: Object,
+  itemGuid: String,
+  offline: Boolean,
   playerState: {
     type: Object,
     default: null,
@@ -404,6 +411,8 @@ const realCurrentTime = computed(() => {
   return transcodeStartPosition.value + streamPosition.value
 })
 
+const { regions, ticks, describe } = useSeekTimeline(props, () => totalDuration.value)
+const hoverLabel = computed(() => describe(hoverTime.value, t))
 const progressPercent = computed(() => {
   if (totalDuration.value <= 0) return 0
   return Math.min(100, (realCurrentTime.value / totalDuration.value) * 100)
@@ -744,6 +753,12 @@ watch(
   border-radius: 2px;
   background-repeat: no-repeat;
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+}
+
+.progress-preview__label {
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .progress-preview__time {

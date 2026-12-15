@@ -4,7 +4,7 @@
  * The frames sit in a `columns × rows` grid per sheet, one frame every
  * `interval_seconds`, so the hovered time picks a sheet and a cell inside it.
  */
-export function trickplayFrame(manifest, time) {
+export function trickplayCell(manifest, time) {
   if (time === null || !manifest?.ready || !manifest.sprites?.length) return null
 
   const interval = manifest.interval_seconds || 10
@@ -25,8 +25,15 @@ export function trickplayFrame(manifest, time) {
   return {
     width: `${width}px`,
     height: `${height}px`,
-    backgroundImage: `url(${sheet.url})`,
+    url: sheet.url,
     backgroundPosition: `-${column * width}px -${row * height}px`,
     backgroundSize: `${columns * width}px ${rows * height}px`,
   }
+}
+
+export function trickplayFrame(manifest, time) {
+  const cell = trickplayCell(manifest, time)
+  if (!cell) return null
+  const { url, ...style } = cell
+  return { ...style, backgroundImage: `url(${url})` }
 }

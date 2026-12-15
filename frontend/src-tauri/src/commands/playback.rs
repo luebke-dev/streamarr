@@ -539,7 +539,7 @@ pub async fn play_media(
     // Only the calling webview needs the session-scoped credential for
     // sprite requests and cleanup. Keep it out of global player events.
     let mut result = serde_json::to_value(summary).map_err(|e| e.to_string())?;
-    if !overlay && play.session_id.is_some() {
+    if !overlay && (play.session_id.is_some() || play.is_direct_play()) {
         result["session_id"] = serde_json::json!(play.session_id);
         result["play_token"] = serde_json::json!(play.token);
     }

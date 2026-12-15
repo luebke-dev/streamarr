@@ -54,8 +54,8 @@ export function useSkipMarkers({
   })
 
   const inCreditsRegion = computed(() => {
-    if (!markers.value?.credits_start) return false
-    return realPosition.value >= markers.value.credits_start
+    const { credits_start: start, credits_end: end } = markers.value || {}
+    return start != null && realPosition.value >= start && (end == null || realPosition.value < end)
   })
 
   // Show skip button only in "button" mode
@@ -69,37 +69,34 @@ export function useSkipMarkers({
     () => inCreditsRegion.value && playbackPrefs.value?.skip_credits_mode === 'button',
   )
 
-  // Auto-skip watcher: consolidates intro/outro/credits into one reactive subscription.
-  let autoSkippedIntro = false
-  let autoSkippedOutro = false
-  let autoSkippedCredits = false
+  // The detector rounds to tenths of a second. Native players use the
+  // exact duration to distinguish episode completion from an ordinary seek.
+  const endTarget = (end) => {
+    const duration = videoDuration.value
+    return duration > 0 && end >= duration - 0.051 ? duration : end
+  }
 
-  watch(
-    () => [inIntroRegion.value, inOutroRegion.value, inCreditsRegion.value],
-    ([inIntro, inOutro, inCredits]) => {
-      if (inIntro && !autoSkippedIntro && playbackPrefs.value?.skip_intro_mode === 'auto') {
-        autoSkippedIntro = true
-        const end = activeIntroMarker.value?.end
-        if (end != null) onSkip(end)
-      } else if (!inIntro) {
-        autoSkippedIntro = false
-      }
+  // Preferences and markers can arrive after playback has entered a region.
+  // Choose one destination even when both end markers describe the same scene.
+  const automaticTarget = computed(() => {
+    const prefs = playbackPrefs.value
+    if (inCreditsRegion.value && prefs?.skip_credits_mode === 'auto')
+      return endTarget(markers.value.credits_end ?? videoDuration.value) || null
+    if (inOutroRegion.value && prefs?.skip_outro_mode === 'auto')
+      return endTarget(markers.value.outro_end)
+    if (inIntroRegion.value && prefs?.skip_intro_mode === 'auto')
+      return activeIntroMarker.value.end
+    return null
+  })
+  watch(automaticTarget, (target) => {
+    if (target != null) onSkip(target)
+  }, { immediate: true })
 
-      if (inOutro && !autoSkippedOutro && playbackPrefs.value?.skip_outro_mode === 'auto') {
-        autoSkippedOutro = true
-        onSkip(markers.value.outro_end)
-      } else if (!inOutro) {
-        autoSkippedOutro = false
-      }
-
-      if (inCredits && !autoSkippedCredits && playbackPrefs.value?.skip_credits_mode === 'auto') {
-        autoSkippedCredits = true
-        onSkip(videoDuration.value)
-      } else if (!inCredits) {
-        autoSkippedCredits = false
-      }
-    },
-  )
+  const creditsTarget = computed(() => {
+    if (showSkipCredits.value) return endTarget(markers.value.credits_end ?? videoDuration.value) || null
+    if (showSkipOutro.value) return endTarget(markers.value.outro_end)
+    return null
+  })
 
   const skipToPosition = (seconds) => {
     if (seconds != null) onSkip(seconds)
@@ -109,8 +106,7 @@ export function useSkipMarkers({
     realPosition,
     activeIntroMarker,
     showSkipIntro,
-    showSkipOutro,
-    showSkipCredits,
+    creditsTarget,
     skipToPosition,
   }
 }
