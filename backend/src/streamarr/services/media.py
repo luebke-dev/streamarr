@@ -1203,6 +1203,12 @@ class MediaService:
 
         return result
 
+    async def path_is_referenced(self, path: str) -> bool:
+        """A single physical video can cover multiple episodes."""
+        return await self.db.scalar(
+            select(MediaFile.guid).where(MediaFile.file_path == path).limit(1)
+        ) is not None
+
     async def cleanup_media_file(
         self,
         media_item_guid: UUID | str,
@@ -1275,11 +1281,7 @@ class MediaService:
 
             # DB is now consistent; remove the physical files it no longer references.
             for file_path_obj in paths_to_delete:
-                if await self.db.scalar(
-                    select(MediaFile.guid).where(
-                        MediaFile.file_path == str(file_path_obj)
-                    )
-                ):
+                if await self.path_is_referenced(str(file_path_obj)):
                     continue  # multi-episode file still in use
                 if file_path_obj.exists():
                     try:

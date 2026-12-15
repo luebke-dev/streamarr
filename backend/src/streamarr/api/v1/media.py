@@ -2830,10 +2830,11 @@ async def delete_media_file(
     await db.delete(file)
     await db.commit()
 
-    if delete_from_disk and file_path:
+    if delete_from_disk and file_path and not await MediaService(db).path_is_referenced(file_path):
         try:
-            if os.path.exists(file_path):
-                os.remove(file_path)
+            await asyncio.to_thread(os.remove, file_path)
+        except FileNotFoundError:
+            return
         except OSError as e:
             logger.warning("Could not delete file from disk %s: %s", file_path, e)
 
