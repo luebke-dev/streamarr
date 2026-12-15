@@ -143,7 +143,7 @@ async def update(
     ac.note(case, user.guid, body.text)
     ac.notify(db, case, item.title)
     if action == "approve":
-        await ac.enqueue(db, case, item)
+        await ac.enqueue(db, case)
     else:
         await db.commit()
     return case

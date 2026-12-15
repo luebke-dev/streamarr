@@ -46,6 +46,7 @@ class MediaCase(Base):
     )
     kind: Mapped[str]
     status: Mapped[str] = mapped_column(index=True)
+    dispatch_id: Mapped[uuid.UUID | None]
     quality: Mapped[str]
     thread: Mapped[list] = mapped_column(types.JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())

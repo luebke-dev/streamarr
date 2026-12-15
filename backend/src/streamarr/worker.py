@@ -1962,8 +1962,16 @@ async def scheduled_database_backup() -> dict:
 from streamarr.workers import library_monitor as _library_monitor  # noqa: E402,F401
 
 
+@broker.task(schedule=[{"cron": "* * * * *"}])
+async def dispatch_media_requests():
+    from streamarr.services.acquisition import retry_approved
+
+    async with sessionmanager.session() as db:
+        return await retry_approved(db)
+
+
 @broker.task()
-async def acquire_request(case_id: str) -> None:
+async def acquire_request(case_id: str, dispatch_id: str | None = None) -> None:
     from uuid import UUID
     from streamarr.models.media_watch import MediaCase
     from streamarr.models.media import MediaItem
@@ -1974,6 +1982,13 @@ async def acquire_request(case_id: str) -> None:
         case = await db.get(MediaCase, UUID(case_id), with_for_update=True)
         if not case or case.kind != "request" or case.status != "queued":
             return
+        # A failed commit after publish must not replay an older approval.
+        if case.dispatch_id != (UUID(dispatch_id) if dispatch_id else None):
+            return
+        if dispatch_id:
+            # Consume this generation atomically with the first worker write.
+            case.dispatch_id = None
+            await db.flush()
         item = await db.get(MediaItem, case.media_item_guid)
         try:
             result = await AutoDownloadService(db).auto_download(
@@ -1987,7 +2002,9 @@ async def acquire_request(case_id: str) -> None:
             await db.refresh(case)
             await db.refresh(item)
             result = None
-        if not result:
+        if result:
+            await db.commit()
+        else:
             await complete(db, item.guid)
             await db.refresh(case)
             if case.status == "queued":
