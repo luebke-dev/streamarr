@@ -422,7 +422,7 @@ class TestValidateConfig:
 
 
 # ---------------------------------------------------------------------------
-# close and async_setup
+# close
 # ---------------------------------------------------------------------------
 
 class TestCloseAndSetup:
@@ -431,24 +431,3 @@ class TestCloseAndSetup:
         mock_client.aclose = AsyncMock()
         await igdb.close()
         mock_client.aclose.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_async_setup_success(self):
-        from streamarr.metadata.igdb import async_setup
-
-        result = await async_setup({"client_id": "id", "client_secret": "secret"})
-        assert result is True
-
-    @pytest.mark.asyncio
-    async def test_async_setup_missing_field(self):
-        from streamarr.metadata.igdb import async_setup
-
-        result = await async_setup({"client_id": "id"})
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_async_setup_empty(self):
-        from streamarr.metadata.igdb import async_setup
-
-        result = await async_setup({})
-        assert result is False

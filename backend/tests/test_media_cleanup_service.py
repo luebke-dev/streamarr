@@ -301,7 +301,6 @@ class TestCleanupStreamOnStop:
                 db=db_session,
                 session_id="test-session-999",
                 content_id=None,
-                delete_library_file=False,
             )
 
         assert result["session_id"] == "test-session-999"
@@ -326,7 +325,6 @@ class TestCleanupStreamOnStop:
             result = await cleanup_stream_on_stop(
                 db=db_session,
                 session_id=session_id,
-                delete_library_file=False,
             )
 
         assert result["temp_cleanup"]["temp_files_deleted"] == 1

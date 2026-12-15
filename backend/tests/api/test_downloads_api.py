@@ -262,6 +262,8 @@ class TestListDownloads:
 
         mock_dl = MagicMock()
         mock_dl.media_release_link = mock_link
+        mock_dl.external_id = "fixture"
+        mock_link.release.size = 123
         mock_dl.title = "Fallback.Title"
         mock_dl.type = "nzb"
         mock_dl.status = "done"

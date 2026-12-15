@@ -320,3 +320,23 @@ async def test_refresh_worker_closes_provider_on_error():
         with pytest.raises(RuntimeError, match="provider"):
             await refresh_media_item_metadata(str(item.guid))
     plugin.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("domain, config", [
+    ("tmdb", {"api_key": "key"}),
+    ("tvdb", {"api_key": "key"}),
+    ("spotify", {"client_id": "id", "client_secret": "secret"}),
+    ("igdb", {"client_id": "id", "client_secret": "secret"}),
+])
+async def test_registered_metadata_provider_requires_all_credentials(domain, config, db_session):
+    from streamarr.services.metadata import MetadataService as ProviderSettings
+
+    service = ProviderSettings(db_session)
+    assert not await service.is_configured(domain)
+    for missing in config:
+        partial = {key: value for key, value in config.items() if key != missing}
+        with patch.object(service, "get_provider_config", return_value=partial):
+            assert not await service.is_configured(domain)
+    with patch.object(service, "get_provider_config", return_value=config):
+        assert await service.is_configured(domain)

@@ -239,6 +239,10 @@ class TestManageMediaLyrics:
 
         item = await _create_media_item(db_session)
         monkeypatch.setattr(lyrics_api, "SettingsService", FakeSettingsService)
+        async def fake_get(url, *, client, **kwargs):
+            return await client.get(url, **kwargs)
+
+        monkeypatch.setattr(lyrics_api, "safe_get", fake_get)
         monkeypatch.setattr(lyrics_api.httpx, "AsyncClient", FakeAsyncClient)
 
         resp = await client.get(
@@ -310,6 +314,10 @@ class TestManageMediaLyrics:
 
         item = await _create_media_item(db_session)
         monkeypatch.setattr(lyrics_api, "SettingsService", FakeSettingsService)
+        async def fake_get(url, *, client, **kwargs):
+            return await client.get(url, **kwargs)
+
+        monkeypatch.setattr(lyrics_api, "safe_get", fake_get)
         monkeypatch.setattr(lyrics_api.httpx, "AsyncClient", FakeAsyncClient)
 
         resp = await client.get(
