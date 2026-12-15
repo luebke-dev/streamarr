@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import uuid
 
 from fastapi import APIRouter, HTTPException
@@ -14,11 +13,11 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
-from streamarr.utils.extra_data import load_extra_data
 from streamarr.models.media import MediaItem
 from streamarr.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
+from streamarr.utils.extra_data import load_extra_data
 
 router = APIRouter()
 

@@ -27,8 +27,8 @@ import logging
 import time
 
 import redis.asyncio as aioredis
-from redis.exceptions import RedisError
 from fastapi import HTTPException, status
+from redis.exceptions import RedisError
 
 from ..config import settings
 

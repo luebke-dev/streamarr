@@ -12,8 +12,8 @@ from streamarr.smart_collections.builders.registry import (
 )
 from streamarr.smart_collections.cron import next_run_after, parse_cron
 from streamarr.smart_collections.service import (
-    SmartCollectionService,
     SmartCollectionRunResult,
+    SmartCollectionService,
 )
 
 __all__ = [

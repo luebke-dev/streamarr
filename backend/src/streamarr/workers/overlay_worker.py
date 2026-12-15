@@ -136,7 +136,7 @@ async def tick_render_missing_overlays_impl(batch: int = 200) -> int:
 
     if not guids:
         return 0
-    from streamarr.worker import render_overlay_for_item  # noqa: WPS433
+    from streamarr.worker import render_overlay_for_item
 
     for guid in guids:
         await render_overlay_for_item.kiq(str(guid), "POSTER")
@@ -176,7 +176,7 @@ async def bulk_rerender_for_template_impl(template_guid: str) -> int:
         guids = [row[0] for row in rows.all()]
         target_value = template.target.value
 
-    from streamarr.worker import render_overlay_for_item  # noqa: WPS433
+    from streamarr.worker import render_overlay_for_item
 
     for media_guid in guids:
         await render_overlay_for_item.kiq(str(media_guid), target_value)

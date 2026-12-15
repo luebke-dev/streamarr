@@ -159,7 +159,7 @@ def _utcnow() -> datetime:
 def _ensure_unique_ids(items: list[BaseModel]) -> None:
     seen: set[str] = set()
     for item in items:
-        item_id = getattr(item, "id")
+        item_id = item.id
         if item_id in seen:
             raise HTTPException(
                 status_code=422,

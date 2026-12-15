@@ -17,6 +17,7 @@ from streamarr.models.device import Device
 from streamarr.models.friendship import Friendship, FriendshipStatus
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.viewing_history import ViewingHistory
+from streamarr.services.library import MEDIA_ITEM_LOAD_OPTIONS
 from streamarr.services.media_hierarchy import (
     SHOW,
     hierarchy_labels,
@@ -69,7 +70,6 @@ UNCOMPLETE_THRESHOLD = 85.0
 # canonical shape from services/library so all serializers see the same
 # relationships pre-fetched (skipping any of these returns 500 with a
 # MissingGreenlet because Pydantic model_validate runs outside the session).
-from streamarr.services.library import MEDIA_ITEM_LOAD_OPTIONS
 
 _MEDIA_ITEM_LOAD_OPTIONS = (
     selectinload(ViewingHistory.media_item).options(*MEDIA_ITEM_LOAD_OPTIONS),

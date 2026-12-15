@@ -109,6 +109,7 @@ def age_filter_clause(user_max_age: int | None):
     Superusers should pass ``None`` (no gate) from the call site.
     """
     from sqlalchemy import or_, true
+
     from streamarr.models.media import MediaItem
 
     if user_max_age is None:

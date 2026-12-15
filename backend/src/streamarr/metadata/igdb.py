@@ -184,7 +184,7 @@ class IGDB(MetadataBase):
         # Convert IGDB timestamp to date string
         release_date = None
         if raw.get("first_release_date"):
-            from datetime import datetime, UTC
+            from datetime import UTC, datetime
             release_date = datetime.fromtimestamp(raw["first_release_date"], tz=UTC).strftime("%Y-%m-%d")
 
         return NormalizedMetadata(

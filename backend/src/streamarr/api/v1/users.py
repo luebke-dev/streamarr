@@ -11,7 +11,6 @@ from streamarr.api.dependencies import CurrentSuperuser, CurrentUser, DatabaseSe
 from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.models.library import Library
 from streamarr.models.media import MediaItem, MediaType
-from streamarr.models.user import User
 from streamarr.models.viewing_history import ViewingHistory
 from streamarr.schemas.invite import InviteListResponse
 from streamarr.schemas.media import MediaItemRead
@@ -35,6 +34,7 @@ from streamarr.schemas.viewing_history import (
     ViewingHistoryWithContent,
 )
 from streamarr.services.friendship import FriendshipService
+from streamarr.services.invite import InviteService
 from streamarr.services.library import MEDIA_ITEM_LOAD_OPTIONS
 from streamarr.services.media_hierarchy import (
     SEASON,
@@ -43,7 +43,6 @@ from streamarr.services.media_hierarchy import (
     is_show_tree,
     show_level,
 )
-from streamarr.services.invite import InviteService
 from streamarr.services.permission import MEDIA_TYPE_TO_LIBRARY
 from streamarr.services.user import UserService
 

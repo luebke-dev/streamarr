@@ -18,7 +18,11 @@ from streamarr.downloaders.spotdl import Spotdl
 from streamarr.downloaders.torrent_downloader import TorrentDownloader
 from streamarr.downloaders.usenet_downloader import UsenetDownloader
 from streamarr.models.downloader import Downloader
-from streamarr.schemas.downloader import DownloaderCreate, DownloaderRead, DownloaderUpdate
+from streamarr.schemas.downloader import (
+    DownloaderCreate,
+    DownloaderRead,
+    DownloaderUpdate,
+)
 from streamarr.utils.http import call_with_resilience, host_key
 
 logger = logging.getLogger(__name__)

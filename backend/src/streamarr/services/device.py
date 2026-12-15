@@ -8,14 +8,14 @@ import logging
 from datetime import UTC, datetime
 from uuid import UUID
 
-logger = logging.getLogger(__name__)
-
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.models.device import Device
 from streamarr.schemas.device import DeviceRead, DeviceReadWithUser
+
+logger = logging.getLogger(__name__)
 
 
 class DeviceService:

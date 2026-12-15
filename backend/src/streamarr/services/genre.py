@@ -7,13 +7,13 @@ import uuid
 from collections import defaultdict
 from datetime import date, datetime
 
-logger = logging.getLogger(__name__)
-
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.genre import Genre
 from streamarr.schemas.genre import GenreCreate, GenreRead, GenreUpdate
+
+logger = logging.getLogger(__name__)
 
 # ``get_genres_with_items`` powers the homepage browse strip and is
 # expensive (window function + ~2k rows per call). Cache it in Redis with

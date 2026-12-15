@@ -5,8 +5,8 @@ from __future__ import annotations
 from urllib.parse import quote
 
 from streamarr.models.media import MediaItem, MediaType
-from streamarr.utils.extra_data import load_extra_data
 from streamarr.schemas.media import MediaExternalLinkRead
+from streamarr.utils.extra_data import load_extra_data
 
 
 def load_media_extra_data(media_item: MediaItem) -> dict:

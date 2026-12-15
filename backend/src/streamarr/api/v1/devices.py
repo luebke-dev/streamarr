@@ -1,6 +1,4 @@
-from streamarr.utils.extra_data import load_extra_data
 """Device API Endpoints for managing user devices"""
-
 import json
 import logging
 import math
@@ -9,6 +7,8 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.utils.extra_data import load_extra_data
 
 from ...auth.dependencies import get_current_superuser, get_current_user
 from ...database import get_db_session

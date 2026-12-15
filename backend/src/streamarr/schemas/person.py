@@ -3,7 +3,6 @@
 import uuid
 from datetime import date, datetime
 
-
 from streamarr.schemas.base import BaseSchema
 
 # ==================== Person Schemas ====================

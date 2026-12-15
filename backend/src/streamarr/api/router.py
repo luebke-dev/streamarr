@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 
+from streamarr.api.v1.acquisition import router as acquisition_router
 from streamarr.api.v1.activity_logs import router as activity_logs_router
 from streamarr.api.v1.api_keys import router as api_keys_router
 from streamarr.api.v1.attachments import router as attachments_router
@@ -13,7 +14,6 @@ from streamarr.api.v1.client_logs import router as client_logs_router
 from streamarr.api.v1.cloud import router as cloud_router
 from streamarr.api.v1.computing import router as computing_router
 from streamarr.api.v1.devices import router as devices_router
-from streamarr.api.v1.acquisition import router as acquisition_router
 from streamarr.api.v1.downloaders import router as downloaders_router
 from streamarr.api.v1.downloads import router as downloads_router
 from streamarr.api.v1.environment import router as environment_router

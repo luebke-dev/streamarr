@@ -7,10 +7,10 @@ from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-logger = logging.getLogger(__name__)
-
 from streamarr.models.library import Library
 from streamarr.models.page_layout import PageLayout, PageSection
+
+logger = logging.getLogger(__name__)
 
 
 def _to_uuid(value: str | uuid.UUID) -> uuid.UUID:

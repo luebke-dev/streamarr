@@ -17,6 +17,8 @@ from streamarr.services.media_access import (
 )
 from streamarr.services.viewing_history import (
     ViewingHistoryService,
+)
+from streamarr.services.viewing_history import (
     get_playback_preferences as _get_playback_preferences,
 )
 

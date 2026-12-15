@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import get_db_session
 from streamarr.auth.dependencies import get_current_superuser, get_current_user
+from streamarr.schemas.activity_log import ActivityLogCreate
 from streamarr.schemas.settings import (
     AutomationSettingsResponse,
     AutomationSettingsUpdate,
@@ -41,7 +42,6 @@ from streamarr.schemas.settings import (
     TranscodingSettingsResponse,
     TranscodingSettingsUpdate,
 )
-from streamarr.schemas.activity_log import ActivityLogCreate
 from streamarr.services.activity_log import ActivityLogService
 from streamarr.services.network_runtime import get_network_runtime_config
 from streamarr.services.settings import SettingsService

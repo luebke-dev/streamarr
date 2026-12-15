@@ -9,7 +9,11 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession
 from streamarr.models.person import Person
-from streamarr.schemas.person import MediaCastWithMedia, PersonExternalLinkRead, PersonRead
+from streamarr.schemas.person import (
+    MediaCastWithMedia,
+    PersonExternalLinkRead,
+    PersonRead,
+)
 from streamarr.services.person import PersonService
 from streamarr.services.settings import get_tmdb_api_key
 

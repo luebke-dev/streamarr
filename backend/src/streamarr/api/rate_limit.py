@@ -6,13 +6,13 @@ restart and are shared across backend replicas because they live in Redis.
 
 from __future__ import annotations
 
-import logging
 import asyncio
-from typing import Callable
+import logging
+from collections.abc import Callable
 
 import redis.asyncio as aioredis
-from redis.exceptions import RedisError
 from fastapi import HTTPException, Request, status
+from redis.exceptions import RedisError
 
 from streamarr.config import settings
 

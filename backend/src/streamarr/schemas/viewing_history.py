@@ -2,8 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-
-from streamarr.schemas.base import PaginatedResponse, BaseSchema
+from streamarr.schemas.base import BaseSchema, PaginatedResponse
 
 if TYPE_CHECKING:
     from .media import MediaItemRead

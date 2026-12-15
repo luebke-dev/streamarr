@@ -7,7 +7,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession, get_current_user
+from streamarr.api.dependencies import (
+    CurrentSuperuser,
+    DatabaseSession,
+    get_current_user,
+)
 from streamarr.models.user import User
 from streamarr.schemas.banner import (
     BannerCreate,

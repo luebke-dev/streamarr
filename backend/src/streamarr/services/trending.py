@@ -7,11 +7,16 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import selectinload
 
-from streamarr.models.list import List, ListItem, ListItemType, ListType, ListVisibility
-from streamarr.models.media import MediaExternalId, MediaItem, MediaRelease, MediaReleaseLink, MediaType
 from streamarr.metadata.igdb import IGDB
 from streamarr.metadata.spotify import Spotify
 from streamarr.metadata.tmdb import TMDB
+from streamarr.models.list import List, ListItem, ListItemType, ListType, ListVisibility
+from streamarr.models.media import (
+    MediaExternalId,
+    MediaItem,
+    MediaRelease,
+    MediaType,
+)
 from streamarr.services.settings import (
     get_country,
     get_igdb_credentials,

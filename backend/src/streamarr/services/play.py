@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
-from streamarr.services.playback_queries import current_download, release_flags
 
 # ---------------------------------------------------------------------------
 # Backwards-compatible re-exports.
@@ -35,6 +34,7 @@ from streamarr.services.playback_decision import (  # noqa: F401  (re-export)
     negotiate_codecs,
     parse_probe_data,
 )
+from streamarr.services.playback_queries import current_download, release_flags
 from streamarr.services.transcode_lifecycle import (  # noqa: F401  (re-export)
     _get_base_library_path,
     _probe_video_with_computing_service,

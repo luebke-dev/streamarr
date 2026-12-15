@@ -4,8 +4,6 @@ import uuid
 from sqlalchemy import delete, func, select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-logger = logging.getLogger(__name__)
-
 from streamarr.models.group import Group, UserGroupLink
 from streamarr.models.user import User
 from streamarr.schemas.group import (
@@ -15,6 +13,8 @@ from streamarr.schemas.group import (
     UserPermissions,
     UserWithGroups,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GroupService:

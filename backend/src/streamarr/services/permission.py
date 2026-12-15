@@ -7,13 +7,13 @@ from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-logger = logging.getLogger(__name__)
-
 from streamarr.libraries.categories import MEDIA_TYPE_TO_CATEGORY
 from streamarr.models.user import User
 from streamarr.schemas.group import EffectivePermissions
 from streamarr.services.group import GroupService
 from streamarr.services.settings import SettingsService
+
+logger = logging.getLogger(__name__)
 
 # Mapping from library names used in groups to plugin setting keys
 LIBRARY_TO_PLUGIN = {

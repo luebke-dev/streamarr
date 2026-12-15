@@ -682,8 +682,8 @@ async def _client_section_will_be_empty(
         # cached home layout is open. The client hides this row when empty.
         if not media_type or media_type.upper() == "GAMES":
             return False
-        from streamarr.models.viewing_history import ViewingHistory
         from streamarr.models.media import MediaItem
+        from streamarr.models.viewing_history import ViewingHistory
 
         stmt = (
             select(ViewingHistory.guid)

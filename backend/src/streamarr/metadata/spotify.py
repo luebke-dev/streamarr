@@ -6,8 +6,8 @@ from typing import Any
 
 import httpx
 
-from streamarr.metadata.base import MetadataBase
 from streamarr.indexers.base import IndexerBase
+from streamarr.metadata.base import MetadataBase
 from streamarr.utils.http import make_async_client
 from streamarr.utils.retry import http_with_retries
 

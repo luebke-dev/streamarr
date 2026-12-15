@@ -190,7 +190,9 @@ class TranscodingSessionService:
         """Return runtime logs for a transcoding session."""
         if session.runtime_type == "kubernetes" and session.job_name:
             try:
-                from streamarr.services.kubernetes import get_kubernetes_transcoding_service
+                from streamarr.services.kubernetes import (
+                    get_kubernetes_transcoding_service,
+                )
 
                 k8s_service = get_kubernetes_transcoding_service()
                 return await k8s_service.get_job_logs(
@@ -237,7 +239,9 @@ class TranscodingSessionService:
         """Return provider-specific live runtime status for a session."""
         if session.runtime_type == "kubernetes" and session.job_name:
             try:
-                from streamarr.services.kubernetes import get_kubernetes_transcoding_service
+                from streamarr.services.kubernetes import (
+                    get_kubernetes_transcoding_service,
+                )
 
                 k8s_service = get_kubernetes_transcoding_service()
                 return {"kubernetes": await k8s_service.get_job_status(session.job_name)}
@@ -835,7 +839,9 @@ class TranscodingSessionService:
                     )
                     session.is_active = False
                     await self.delete_session(session.session_id)
-                    from streamarr.services.storage_cleanup import cleanup_session_temp_files
+                    from streamarr.services.storage_cleanup import (
+                        cleanup_session_temp_files,
+                    )
                     temp_result = cleanup_session_temp_files(session.session_id)
                     if temp_result["deleted"]:
                         logger.info(

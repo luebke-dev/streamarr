@@ -8,8 +8,6 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-logger = logging.getLogger(__name__)
-
 from streamarr.models.subscription import (
     PaymentHistory,
     SubscriptionPackage,
@@ -17,6 +15,8 @@ from streamarr.models.subscription import (
     UserSession,
     UserSubscription,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class SubscriptionService:

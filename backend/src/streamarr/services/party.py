@@ -9,8 +9,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.models.friendship import Friendship, FriendshipStatus
-from streamarr.models.user import User
 from streamarr.models.party import WatchParty, WatchPartyMember
+from streamarr.models.user import User
 from streamarr.schemas.party import (
     PlaybackSync,
     WatchPartyAdminResponse,
