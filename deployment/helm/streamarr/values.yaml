@@ -274,6 +274,7 @@ frontend:
 ## ---------------------------------------------------------------------------
 lightrays:
   enabled: false
+  extraEnv: []
   image:
     repository: streamarr-lightrays
     tag: "latest"
@@ -429,7 +430,3 @@ ingress:
     frontend: "/"
     backend: "/api"
     lightrays: "/lightrays"
-
-contentcreatorr:
-  backendSecret: ""
-  ingestSecret: ""
