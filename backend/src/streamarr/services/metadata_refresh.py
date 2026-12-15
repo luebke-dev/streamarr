@@ -469,6 +469,8 @@ class MetadataService:
         title = details.get("name", f"Season {season_number}")
 
         if existing:
+            if existing.media_type == MediaType.SHOWS:
+                existing.media_type = media_type
             existing.title = title
             existing.description = details.get("overview")
             existing.poster_path = details.get("poster_path")
@@ -511,6 +513,8 @@ class MetadataService:
         air_date = self._parse_date(data.get("air_date"))
 
         if existing:
+            if existing.media_type == MediaType.SHOWS:
+                existing.media_type = media_type
             existing.title = title
             existing.description = data.get("overview")
             existing.poster_path = data.get("still_path")

@@ -70,6 +70,7 @@ async def test_refresh_season_updates_existing_episode_and_adds_new_episode(
 
     assert refreshed is not None
     assert refreshed.guid == season.guid
+    assert refreshed.media_type == MediaType.SEASONS
     assert refreshed.title == "Season 3"
     assert refreshed.poster_path == "/season-3.jpg"
     plugin.get_show_season.assert_awaited_once_with(94997, "3")
@@ -83,6 +84,7 @@ async def test_refresh_season_updates_existing_episode_and_adds_new_episode(
 
     assert [episode.sequence_number for episode in episodes] == [1, 2]
     assert episodes[0].guid == existing_episode.guid
+    assert episodes[0].media_type == MediaType.EPISODES
     assert episodes[0].title == "Updated Episode"
     assert episodes[1].title == "New Episode"
     assert episodes[1].extra_data["id"] == 1002
