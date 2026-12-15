@@ -281,3 +281,42 @@ class TestApplyNormalizedReleaseDate:
         )
         assert item.title == "Planet der Affen - Survival"
         assert item.poster_path == "/poster.jpg"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", [MediaType.SHOWS, MediaType.EPISODES])
+async def test_episode_refresh_uses_series_id_even_for_specials(kind):
+    from streamarr.services.metadata_refresh import refresh_from_provider
+
+    series = SimpleNamespace(
+        guid=uuid.uuid4(), parent_guid=None,
+        external_ids=[SimpleNamespace(provider="tmdb", external_id="series-id")],
+    )
+    season = SimpleNamespace(guid=uuid.uuid4(), parent_guid=series.guid, sequence_number=0)
+    episode = SimpleNamespace(guid=uuid.uuid4(), parent_guid=season.guid, media_type=kind)
+    service, plugin, db = AsyncMock(), AsyncMock(), AsyncMock()
+    with (
+        patch("streamarr.services.metadata_refresh.MetadataService", return_value=service),
+        patch("streamarr.services.metadata_refresh.load_refresh_item", side_effect=[season, series]),
+    ):
+        await refresh_from_provider(db, episode, plugin, "tmdb")
+    service.refresh_season.assert_awaited_once_with(season.guid, plugin, "series-id", 0)
+    service.refresh.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_refresh_worker_closes_provider_on_error():
+    from streamarr.worker import refresh_media_item_metadata
+
+    item = SimpleNamespace(guid=uuid.uuid4(), media_type=MediaType.MOVIES)
+    plugin = AsyncMock()
+    with (
+        patch("streamarr.worker.sessionmanager") as manager,
+        patch("streamarr.services.metadata_refresh.load_refresh_item", return_value=item),
+        patch("streamarr.worker._refresh_provider", return_value=(plugin, "tmdb")),
+        patch("streamarr.services.metadata_refresh.refresh_from_provider", side_effect=RuntimeError("provider")),
+    ):
+        manager.session.return_value = _session_context(AsyncMock())
+        with pytest.raises(RuntimeError, match="provider"):
+            await refresh_media_item_metadata(str(item.guid))
+    plugin.close.assert_awaited_once()
