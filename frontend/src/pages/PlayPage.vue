@@ -250,7 +250,9 @@ import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
 import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
 import { useBookPlayback } from 'src/composables/useBookPlayback'
-import { playbackExtras, serverQualities } from 'src/composables/nativePlaybackExtras'
+import { usePlaybackTitles } from 'src/composables/usePlaybackTitles'
+import { useNativePlaybackExtras } from 'src/composables/useNativePlaybackExtras'
+import { serverQualities } from 'src/composables/nativePlaybackExtras'
 import { usePlayerControls, DEFAULT_TRANSCODE_OPTIONS, transcodeResolution } from 'src/composables/usePlayerControls'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
@@ -582,27 +584,7 @@ const {
   },
 })
 
-const contentTitle = computed(() => {
-  if (!contentInfo.value) return ''
-  if (contentType.value === 'episode') {
-    const showTitle = contentInfo.value.show_title || ''
-    const s = contentInfo.value.season_number
-    const e = contentInfo.value.episode_number
-    // The hierarchy fields stay empty when the item has no resolvable show
-    // (orphaned episode, still-scanning library). Join the parts that exist
-    // instead of rendering "undefined · SnullEnull".
-    const code =
-      s != null && e != null ? `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}` : ''
-    return [showTitle, code].filter(Boolean).join(' · ')
-  }
-  return contentInfo.value.title || contentInfo.value.name || ''
-})
-
-const contentSubtitle = computed(() => {
-  if (!contentInfo.value || contentType.value !== 'episode') return ''
-  // For episodes, just return the episode title
-  return contentInfo.value.title || ''
-})
+const { contentTitle, contentSubtitle } = usePlaybackTitles(contentInfo, contentType)
 
 const playerControlState = computed(() => ({
   videoElement: videoElement.value,
@@ -1671,32 +1653,11 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     playNextEpisode: playNextPlaybackItem,
   })
 
-const desktopSprites = computed(() => {
-  const manifest = trickplayManifest.value
-  const session = previewSession.value
-  if (!session || manifest?.session_id !== session || !manifest.ready) return null
-  const server = getServerUrl(window.location.origin).replace(/\/+$/, '')
-  return { ...manifest, viaShell: true, sprites: manifest.sprites.map(({ url }) => ({
-    url: url?.startsWith('/api/stream/' + session + '/trickplay/') ? server + url : '',
-  })) }
+const { desktopSprites, desktopNext } = useNativePlaybackExtras({
+  trickplayManifest, previewSession, cancelAdvance, hasNextPlaybackItem, contentType,
+  uuid, nextPlaybackItemData, qualityChoices, selectedQuality, sessionId,
+  nativePlayer, nativeSurfaceRequested,
 })
-const desktopNext = computed(() => {
-  if (cancelAdvance.value || !hasNextPlaybackItem.value || contentType.value !== 'episode') return null
-  return playbackExtras(uuid.value, null, null, [], 0, nextPlaybackItemData.value)
-})
-
-watch(
-  [trickplayManifest, qualityChoices, selectedQuality, nextPlaybackItemData, sessionId,
-    () => nativePlayer.state.value.loaded, cancelAdvance],
-  () => {
-    const state = nativePlayer.state.value
-    if (!nativeSurfaceRequested.value || !state.loaded || state.itemGuid !== uuid.value) return
-    const next = contentType.value === 'episode' && !cancelAdvance.value ? nextPlaybackItemData.value : null
-    const extras = playbackExtras(uuid.value, sessionId.value, trickplayManifest.value,
-      qualityChoices.value, selectedQuality.value, next)
-    getNativePlayer()?.playbackExtras?.(extras).catch(e => logger.debug('Player extras unavailable', e))
-  },
-)
 
 // Navigation
 function leaveGame() {
