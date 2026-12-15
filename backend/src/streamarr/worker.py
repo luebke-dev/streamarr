@@ -180,7 +180,7 @@ async def _add_download_impl(
     """Shared implementation for adding downloads of any media type."""
     async with sessionmanager.session() as db:
         download_service = DownloadService(db)
-        downloaders = await DownloaderService(db).get_all()
+        downloaders = await DownloaderService(db).get_models()
 
         uid = uuid.UUID(user_guid) if user_guid else None
         download = await download_service.add_media_download(
@@ -196,7 +196,7 @@ async def _add_download_impl(
                 # Resolve media_item_guid from release link chain
                 result = await db.execute(
                     select(MediaReleaseLink)
-                    .where(MediaReleaseLink.guid == release_guid)
+                    .where(MediaReleaseLink.guid == uuid.UUID(str(release_guid)))
                     .options(
                         selectinload(MediaReleaseLink.release)
                     )
@@ -1321,14 +1321,15 @@ async def retry_stuck_downloads() -> dict:
         result["stuck"] = len(stuck)
 
         for download in stuck:
-            age = now - download.created_at
+            created = download.created_at
+            # SQLite drops offsets when loading timestamps. Stored values are UTC.
+            age = now - (created if created.tzinfo else created.replace(tzinfo=UTC))
             link_guid = download.media_release_link_guid
 
             if age > timedelta(hours=_STUCK_DOWNLOAD_MAX_AGE_HOURS) or not link_guid:
-                download.status = DownloadStatus.FAILED
-                download.error_reason = (
-                    download.error_reason
-                    or "No downloader accepted this release (gave up retrying)"
+                await DownloadService(db).mark_as_failed(
+                    download,
+                    download.error_reason or "No downloader accepted this release (gave up retrying)",
                 )
                 result["failed"] += 1
                 logger.warning(
@@ -1958,7 +1959,82 @@ async def scheduled_database_backup() -> dict:
     return result
 
 
-# Create scheduler with Redis source after task registration.
 from streamarr.workers import library_monitor as _library_monitor  # noqa: E402,F401
 
+
+@broker.task()
+async def acquire_request(case_id: str) -> None:
+    from uuid import UUID
+    from streamarr.models.media_watch import MediaCase
+    from streamarr.models.media import MediaItem
+    from streamarr.services.acquisition import note, notify, complete
+    from streamarr.services.auto_download import AutoDownloadService
+
+    async with sessionmanager.session() as db:
+        case = await db.get(MediaCase, UUID(case_id), with_for_update=True)
+        if not case or case.kind != "request" or case.status != "queued":
+            return
+        item = await db.get(MediaItem, case.media_item_guid)
+        try:
+            result = await AutoDownloadService(db).auto_download(
+                str(item.guid),
+                user_guid=str(case.user_guid),
+                requested_quality=case.quality,
+            )
+        except Exception:
+            logger.exception("Could not start approved request %s", case_id)
+            await db.rollback()
+            await db.refresh(case)
+            await db.refresh(item)
+            result = None
+        if not result:
+            await complete(db, item.guid)
+            await db.refresh(case)
+            if case.status == "queued":
+                case.status = "waiting"
+                note(case, None, "No matching release or downloader")
+                notify(db, case, item.title)
+                await db.commit()
+
+
+@broker.task(schedule=[{"cron": "17 */6 * * *"}])
+async def reconcile_manual_media():
+    from streamarr.services.monitoring import refresh_manual
+
+    async with sessionmanager.session() as db:
+        return await refresh_manual(db)
+
+
+@broker.task(schedule=[{"cron": "*/5 * * * *"}])
+async def deferred_media():
+    from sqlalchemy import select, func
+    from streamarr.models.media import MediaItem, MediaFile
+
+    async with sessionmanager.session() as db:
+        items = (
+            await db.scalars(
+                select(MediaItem)
+                .where(MediaItem.deferred_until <= func.now())
+                .limit(25)
+                .with_for_update(skip_locked=True)
+            )
+        ).all()
+        for item in items:
+            if item.monitored:
+                if await db.scalar(
+                    select(MediaFile.guid).filter_by(media_item_guid=item.guid)
+                ):
+                    await run_upgrade_search.kiq(str(item.guid))
+                else:
+                    await search_media_item_releases.kiq(
+                        str(item.guid), None, force=True
+                    )
+                    await auto_download_media_item.kiq(
+                        str(item.guid), None, None, backfill=True
+                    )
+            item.deferred_until = None
+        await db.commit()
+
+
+# Initialize the scheduler after all tasks have been registered.
 scheduler = create_scheduler()

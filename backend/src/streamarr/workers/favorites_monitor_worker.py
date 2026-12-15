@@ -161,7 +161,19 @@ async def _missing_leaves(db: AsyncSession, leaf_guids: list) -> list:
             )
         ).scalars().all()
     )
-    return [g for g in leaf_guids if g not in have_file and g not in active]
+    protected = set(
+        await db.scalars(
+            select(MediaItem.guid).where(
+                MediaItem.guid.in_(leaf_guids),
+                MediaItem.monitored_source.in_(("managed", "manual")),
+            )
+        )
+    )
+    return [
+        g
+        for g in leaf_guids
+        if g not in have_file and g not in active and g not in protected
+    ]
 
 
 async def _fan_out(leaf_guids: list, user_guid: str | None) -> int:
@@ -232,6 +244,7 @@ async def _set_monitored(
         update(MediaItem)
         .where(MediaItem.guid.in_(guids))
         .where(MediaItem.monitored_source.is_distinct_from("manual"))
+        .where(MediaItem.monitored_source.is_distinct_from("managed"))
         .values(**values)
     )
     res = await db.execute(stmt)

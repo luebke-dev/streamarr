@@ -52,6 +52,7 @@ const reasonOptions = computed(() => [
   { label: t('player.reportWrongContent'), value: 'wrong_content' },
   { label: t('player.reportWrongLanguage'), value: 'wrong_language' },
   { label: t('player.reportBadQuality'), value: 'bad_quality' },
+  { label: t('player.subtitles'), value: 'subtitles' },
   { label: t('player.reportBadAudio'), value: 'bad_audio' },
   { label: t('player.reportBrokenFile'), value: 'broken_file' },
   { label: t('player.reportOther'), value: 'other' },

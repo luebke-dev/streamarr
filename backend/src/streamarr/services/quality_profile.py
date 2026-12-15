@@ -159,7 +159,7 @@ class QualityProfileService:
         self, media_item: MediaItem, *, favorite: bool | None = None
     ) -> QualityProfile:
         if favorite is None:
-            favorite = self.is_favorite_monitored(media_item)
+            return (await self.effective(media_item))[0]
         return await self.get_profile(media_item.media_type, favorite=favorite)
 
     async def effective(
@@ -170,7 +170,21 @@ class QualityProfileService:
         favorite-monitored items). When False the built-in default is returned
         and callers should preserve legacy (pure-additive) behaviour."""
         ptype = profile_type_for(media_item.media_type)
-        if self.is_favorite_monitored(media_item):
+        from streamarr.services.acquisition import assignment, policy
+
+        chosen = "inherit"
+        if isinstance(media_item, MediaItem):
+            rules = (await policy(self.db)).assignments
+            if rules:
+                source = media_item
+                for _ in range(2):
+                    if not source.parent_guid:
+                        break
+                    source = await self.db.get(MediaItem, source.parent_guid) or source
+                _, chosen = assignment(source, rules)
+        if chosen == "favorites" or (
+            chosen == "inherit" and self.is_favorite_monitored(media_item)
+        ):
             fav = await self._load_profile(ptype, favorites=True)
             if fav is not None:
                 return fav, True
@@ -302,7 +316,20 @@ class QualityProfileService:
         cut_pos = self.profile_position(profile, profile.cutoff)
         if cur_pos is None or cut_pos is None:
             return False
+        if profile.formats and profile.target_score is not None:
+            if await self.format_score(cur, profile) < profile.target_score:
+                return False
         return cur_pos >= cut_pos
+
+    async def format_score(self, file, profile):
+        from streamarr.services.release_rules import evaluate
+
+        source = (
+            await self.db.get(MediaRelease, file.source_release_guid)
+            if file.source_release_guid
+            else None
+        )
+        return evaluate(source.title if source else file.file_name or "", profile)[1]
 
     async def is_upgrade_wanted(
         self,
@@ -341,6 +368,21 @@ class QualityProfileService:
             if cut_pos is not None and cur_pos >= cut_pos:
                 return False
             return True
+        if (
+            cand_pos == cur_pos
+            and profile.formats
+            and cand_q.revision >= cur_q.revision
+        ):
+            from streamarr.services.release_rules import evaluate
+
+            before = await self.format_score(cur, profile)
+            _, after, rejected = evaluate(candidate_release.title, profile)
+            if rejected or after < before:
+                return False
+            if (
+                profile.target_score is None or before < profile.target_score
+            ) and after - before >= profile.upgrade_delta:
+                return True
         if cand_pos == cur_pos and cand_q.revision > cur_q.revision:
             # Same rung, newer revision (proper/repack) -> upgrade even at cutoff.
             return True

@@ -40,6 +40,7 @@ class AutoDownloadService:
         replace_media_file_guid: str | None = None,
         backfill: bool = False,
         platform: str | None = None,
+        requested_quality: str = "auto",
     ) -> dict[str, Any] | None:
         """Automatically download the best available release for a media item.
 
@@ -65,11 +66,20 @@ class AutoDownloadService:
             return None
 
         # Check eligibility
-        if not await self._is_eligible(media_item, upgrade=upgrade):
+        if not await self._is_eligible(media_item, upgrade=upgrade, variant=requested_quality):
             return None
 
         # Filter blacklisted releases
         releases = self._filter_blacklisted(media_item.releases or [])
+        if requested_quality != "auto":
+            from streamarr.parsers.release_parser import ReleaseParser
+
+            wanted = {"2160p"} if requested_quality == "4k" else {"720p", "1080p"}
+            releases = [
+                r
+                for r in releases
+                if ReleaseParser.extract_resolution(r.title) in wanted
+            ]
         if not releases:
             # Nothing known yet. Callers that enqueue search and grab together
             # (RSS sync, backfill) run them as separate tasks, so this one can
@@ -105,6 +115,15 @@ class AutoDownloadService:
             )
             return None
 
+        if requested_quality != "auto":
+            releases = [
+                r
+                for r in releases
+                if ReleaseParser.extract_resolution(r.title) in wanted
+            ]
+            if not releases:
+                return None
+
         # Platform-scoped acquisition: when the player asked for a specific
         # platform (e.g. N64), only download a release for THAT platform so a
         # multi-platform title (N64 ROM vs 3DS remake vs PC port) doesn't grab
@@ -125,6 +144,7 @@ class AutoDownloadService:
             media_item,
             releases,
             user_preferences,
+            require_links=True,
             **scoring_params,
         )
 
@@ -146,8 +166,38 @@ class AutoDownloadService:
                 )
                 return None
 
+        if backfill or upgrade:
+            from streamarr.services.quality_profile import QualityProfileService
+            from streamarr.services.release_rules import ready_at
+
+            profile = await QualityProfileService(self.db).resolve_profile(media_item)
+            due = ready_at(best_release, profile)
+            if due:
+                from streamarr.services.acquisition import record
+
+                record(
+                    self.db,
+                    media_item.guid,
+                    "deferred",
+                    f"{best_release.title} · {due.isoformat()}",
+                )
+                media_item.deferred_until = due
+                await self.db.commit()
+                return None
+
         # Get download link
         best_link = await self._get_best_link(best_release)
+        if (
+            best_link
+            and (backfill or upgrade)
+            and (profile.usenet_delay or profile.torrent_delay)
+        ):
+            from streamarr.services.release_rules import delay
+
+            best_link = min(
+                (link for link in best_release.links if not link.blacklisted_reason),
+                key=lambda link: delay(link, profile),
+            )
         if not best_link:
             logger.warning(
                 "Best release has no download links for media item %s",
@@ -182,7 +232,7 @@ class AutoDownloadService:
     ) -> MediaItem | None:
         query = (
             select(MediaItem)
-            .where(MediaItem.guid == media_item_guid)
+            .where(MediaItem.guid == uuid.UUID(str(media_item_guid)))
             .options(
                 selectinload(MediaItem.releases).selectinload(MediaRelease.links),
             )
@@ -196,7 +246,7 @@ class AutoDownloadService:
         return result.scalar_one_or_none()
 
     async def _is_eligible(
-        self, media_item: MediaItem, *, upgrade: bool = False
+        self, media_item: MediaItem, *, upgrade: bool = False, variant: str = "auto"
     ) -> bool:
         """Check if media item is eligible for download.
 
@@ -213,7 +263,12 @@ class AutoDownloadService:
                     MediaFile.media_item_guid == media_item.guid
                 )
             )
-            if files_result.first() is not None:
+            from streamarr.services.acquisition import file_quality
+
+            if any(
+                variant == "auto" or variant == file_quality(f)
+                for f in files_result.scalars().all()
+            ):
                 logger.info(
                     "Media item %s already has a file, skipping", media_item.guid
                 )
@@ -314,7 +369,7 @@ class AutoDownloadService:
         if user_guid:
             try:
                 user_result = await self.db.execute(
-                    select(User).where(User.guid == user_guid)
+                    select(User).where(User.guid == uuid.UUID(str(user_guid)))
                 )
                 user_obj = user_result.scalar_one_or_none()
                 if user_obj:
@@ -388,18 +443,6 @@ class AutoDownloadService:
         links = links_result.scalars().all()
         return links[0] if links else None
 
-    # Link types are produced by indexer/metadata plugins; keep this map close
-    # to where it's consumed so a new downloader plugin only needs one edit.
-    # Keys are MediaReleaseLink.link_type, values are downloader.type strings
-    # (case-insensitive). First match wins; allow a manual override list per
-    # link type for future flexibility.
-    _LINK_TYPE_TO_DOWNLOADER_TYPES: dict[str, tuple[str, ...]] = {
-        "nzb": ("usenet_downloader", "sabnzbd"),
-        "magnet": ("torrent_downloader", "deluge"),
-        "torrent": ("torrent_downloader", "deluge"),
-        "spotify": ("spotdl",),
-    }
-
     async def _get_downloader(
         self, media_item: MediaItem, link: MediaReleaseLink
     ) -> Any | None:
@@ -415,33 +458,11 @@ class AutoDownloadService:
             logger.warning("No downloaders configured")
             return None
 
-        link_type = (link.link_type or "").lower()
-        compatible_types = self._LINK_TYPE_TO_DOWNLOADER_TYPES.get(link_type)
-        if not compatible_types:
-            logger.warning(
-                "No downloader mapping for link_type=%r (link guid=%s); "
-                "media_type=%s — extend _LINK_TYPE_TO_DOWNLOADER_TYPES",
-                link_type, link.guid, media_item.media_type,
-            )
+        matches = DownloaderService.compatible_clients(downloaders, link.link_type)
+        if not matches:
+            logger.warning("No configured downloader matches link_type=%r", link.link_type)
             return None
-
-        for desired in compatible_types:
-            for d in downloaders:
-                if (d.type or "").lower() == desired:
-                    logger.info(
-                        "Selected downloader type=%s label=%s for link_type=%s",
-                        d.type, d.label, link_type,
-                    )
-                    return d
-
-        logger.warning(
-            "No configured downloader matches link_type=%r (need one of %s); "
-            "configured types: %s",
-            link_type,
-            list(compatible_types),
-            [d.type for d in downloaders],
-        )
-        return None
+        return matches[0]
 
     async def _create_download(
         self,
@@ -474,6 +495,9 @@ class AutoDownloadService:
             replaces_media_file_guid=replaces_guid,
         )
         self.db.add(download)
+        from streamarr.services.acquisition import record
+
+        record(self.db, media_item.guid, "download", f"Download · {best_release.title}")
         await self.db.commit()
 
         logger.info(

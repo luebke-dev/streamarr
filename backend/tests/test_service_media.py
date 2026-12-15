@@ -465,7 +465,6 @@ class TestCleanupStreamOnStopWithContentId:
                 session_id="test-session",
                 content_id=str(uuid.uuid4()),
                 input_path="/library/movies/test.mkv",
-                delete_library_file=True,
             )
 
         assert "library_cleanup" in result

@@ -1405,6 +1405,10 @@ const startPlayback = async (recoveryPosition = null) => {
       return
     }
 
+    if (playResponse.status === 'request') {
+      await router.replace('/media/' + uuid.value)
+      return
+    }
     const isStreamable =
       playResponse.status === 'ready' ||
       playResponse.availability === 'streamable' ||

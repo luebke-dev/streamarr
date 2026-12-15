@@ -1,7 +1,14 @@
 <template>
-  <div class="media-hero">
+  <div class="media-hero" :class="{ 'season-hero': seasonShow }">
     <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
-      <ArtworkImage v-if="backdropUrl" :src="backdropUrl" class="absolute-full hero-art" no-spinner />
+      <ArtworkImage
+        v-if="backdropUrl"
+        :src="backdropSource"
+        @error="failedBackdrop = backdropUrl"
+        class="absolute-full hero-art"
+        :position="seasonShow ? 'center 15%' : 'center center'"
+        no-spinner
+      />
       <div class="absolute-full bg-gradient-overlay"></div>
 
       <!-- Back button slot (top-left) -->
@@ -26,7 +33,12 @@
             v-if="posterUrl && !posterUrl.startsWith('/icons/favicon')"
             class="col-auto hero-cover"
           >
-            <ArtworkImage :src="posterUrl" class="media-poster-large" :style="posterStyle">
+            <ArtworkImage
+              :src="posterSource"
+              class="media-poster-large"
+              :style="posterStyle"
+              @error="failedPoster = posterUrl"
+            >
               <template v-slot:error>
                 <div class="absolute-full flex flex-center media-placeholder bg-grey-8">
                   <div class="text-center text-white">
@@ -78,9 +90,11 @@
 
 <script setup>
 import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 
 const props = defineProps({
+  seasonShow: Object,
   /**
    * URL for the backdrop image
    */
@@ -121,7 +135,7 @@ const props = defineProps({
    */
   height: {
     type: String,
-    default: 'clamp(340px, 52vh, 680px)',
+    default: 'clamp(360px, 48vh, 610px)',
   },
   /**
    * Width of the poster image
@@ -153,6 +167,21 @@ const props = defineProps({
   },
 })
 
+// Fall back to the original series art through the image cache if an
+// authenticated overlay request or its image decode fails.
+const failedPoster = ref(null)
+const failedBackdrop = ref(null)
+const posterSource = computed(() =>
+  failedPoster.value === props.posterUrl && props.seasonShow?.poster_path
+    ? getTmdbImageUrl(props.seasonShow.poster_path, 'w780')
+    : props.posterUrl,
+)
+const backdropSource = computed(() =>
+  failedBackdrop.value === props.backdropUrl && props.seasonShow?.backdrop_path
+    ? getTmdbImageUrl(props.seasonShow.backdrop_path, 'w1280')
+    : props.backdropUrl,
+)
+
 const posterStyle = computed(() => ({
   width: props.posterWidth,
   height: props.posterHeight,
@@ -178,10 +207,12 @@ const posterStyle = computed(() => ({
 .hero-body {
   position: relative;
   width: 100%;
-  padding: 92px var(--library-gutter) 24px;
+  max-width: 1740px;
+  margin-inline: auto;
+  padding: 88px var(--library-gutter) 8px;
 }
 .hero-cover {
-  margin-right: clamp(24px, 3vw, 56px);
+  margin-right: clamp(24px, 2.4vw, 44px);
 }
 .bg-gradient-overlay {
   background:
@@ -204,8 +235,10 @@ const posterStyle = computed(() => ({
 }
 
 .media-info-hero {
+  max-width: 850px;
   h1 {
-    font-size: clamp(1.7rem, 3vw, 3.5rem);
+    font-size: clamp(2rem, 3.6vw, 4rem);
+    letter-spacing: -0.035em;
     line-height: 1.12;
     font-weight: 700;
     text-wrap: balance;
@@ -284,16 +317,37 @@ const posterStyle = computed(() => ({
 // Chip styling for meta section
 .media-meta {
   :deep(.q-chip) {
-    font-weight: 600;
-    background: rgba(255, 255, 255, 0.1);
-    color: white;
-    border: 1px solid rgba(255, 255, 255, 0.2);
+    margin: 0;
+    background: #ffffff14 !important;
+    color: #e2e8f0 !important;
+    font-size: 13px;
+    font-weight: 500;
+    border-radius: 6px;
+    max-width: 100%;
   }
 }
 
 @media (max-width: 768px) {
   .hero-cover {
     display: none;
+  }
+  .season-hero .hero-cover + .col {
+    flex: 0 0 100%;
+    width: 100%;
+  }
+  .season-hero .hero-cover {
+    display: block;
+    width: 100%;
+    margin: 0 0 12px;
+  }
+  .season-hero .media-poster-large {
+    width: clamp(72px, 21vw, 104px) !important;
+    height: auto !important;
+    aspect-ratio: 2 / 3;
+    border-radius: 8px;
+  }
+  .season-hero .has-art .hero-body {
+    margin-top: clamp(-120px, -24vw, -80px);
   }
   .media-backdrop {
     min-height: 0 !important;
@@ -312,7 +366,7 @@ const posterStyle = computed(() => ({
     bottom: auto;
   }
   .hero-body {
-    padding-block: 72px 12px;
+    padding-block: 72px 0;
   }
   .has-art .hero-body {
     margin-top: -36px;

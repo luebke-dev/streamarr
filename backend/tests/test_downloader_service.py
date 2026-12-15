@@ -234,8 +234,8 @@ class TestDownloaderClientFactory:
         assert isinstance(client, Spotdl)
         assert client.base_url == "http://spotdl:3000"
 
-    def test_get_client_unknown_type_defaults_to_sabnzbd(self):
-        """Test that unknown types default to SABnzbd."""
+    def test_get_client_unknown_type_is_rejected(self):
+        """Unknown types must not receive SABnzbd requests."""
         downloader = Downloader(
             label="Unknown",
             host="http://unknown:8080",
@@ -243,9 +243,8 @@ class TestDownloaderClientFactory:
             type="transmission",
         )
 
-        client = DownloaderService.get_client(downloader)
-
-        assert isinstance(client, Sabnzbd)
+        with pytest.raises(ValueError, match="Unknown downloader type"):
+            DownloaderService.get_client(downloader)
 
 
 class TestDownloaderResilience:

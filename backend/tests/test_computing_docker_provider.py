@@ -184,3 +184,42 @@ async def test_stop_task_reports_a_missing_container_without_raising():
     provider = _provider_with_containers([])
 
     await provider.stop_task("task-id")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "labels,gaming,limit,expected",
+    [
+        ({"trickplay.type": "sprite"}, True, None, 2_000_000_000),
+        ({"task": "chromaprint"}, True, "500m", 500_000_000),
+        ({"task": "blackdetect"}, True, "4", 2_000_000_000),
+        ({"task": "chromaprint"}, False, None, None),
+        ({"task": "blackdetect"}, None, None, None),
+    ],
+)
+async def test_analysis_cpu_budget(labels, gaming, limit, expected):
+    provider = _provider()
+    provider.client = AsyncMock()
+    containers = provider.client.containers
+    if gaming is None:
+        containers.list.side_effect = OSError("unavailable")
+    else:
+        containers.list.return_value = [object()] if gaming else []
+    await provider.start_task("ffmpeg", labels=labels, cpu_limit=limit)
+    containers.list.assert_awaited_once_with(
+        all=False, filters={"name": ["^/lightrays-[0-9a-f]{16}$"]}
+    )
+    host = containers.create.call_args.kwargs["config"]["HostConfig"]
+    assert host["CpuShares"] == 128
+    assert host.get("NanoCpus") == expected
+
+
+@pytest.mark.asyncio
+async def test_playback_does_not_probe_games_or_change_cpu_budget():
+    provider = _provider()
+    provider.client = AsyncMock()
+    await provider.start_task("ffmpeg", labels={"task": "transcode"})
+    containers = provider.client.containers
+    containers.list.assert_not_awaited()
+    host = containers.create.call_args.kwargs["config"]["HostConfig"]
+    assert "CpuShares" not in host and "NanoCpus" not in host

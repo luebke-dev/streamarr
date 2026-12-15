@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 IMPORT_MODE_SETTING = "automation.import_mode"
 IMPORT_MODE_REGISTER = "register"
 IMPORT_MODE_LIBRARY = "library"
-IMPORT_MODES = (IMPORT_MODE_REGISTER, IMPORT_MODE_LIBRARY)
+IMPORT_MODES = (IMPORT_MODE_REGISTER, IMPORT_MODE_LIBRARY, "hardlink")
 
 
 async def get_import_mode(db: Any) -> str:
@@ -786,7 +786,10 @@ class LibraryBase(ABC):
         in place, a leftover download file is retention's problem, not a reason
         to fail an import that already succeeded.
         """
-        if await get_import_mode(db) != IMPORT_MODE_LIBRARY:
+        mode = await get_import_mode(db)
+        if mode == IMPORT_MODE_REGISTER or (
+            mode == "hardlink" and self.get_library_type() not in ("MOVIES", "SHOWS")
+        ):
             return {"success": True, "moved": False}
 
         promote = getattr(self, "promote_to_library", None)
@@ -812,6 +815,13 @@ class LibraryBase(ABC):
         if not destination or Path(destination) == source:
             return {"success": True, "moved": False}
 
+        if mode == "hardlink":
+            return {
+                "success": True,
+                "moved": True,
+                "source_removed": False,
+                "file_path": destination,
+            }
         source_removed = True
         try:
             await asyncio.to_thread(source.unlink)

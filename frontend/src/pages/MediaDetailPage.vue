@@ -31,6 +31,7 @@
       <MediaHeroSection
         :backdrop-url="heroBackdropUrl"
         :poster-url="heroPosterUrl"
+        :season-show="isSeason ? showItem : null"
         :title="heroTitle"
         :original-title="isEpisode || isSong ? mediaItem.title : mediaItem.original_title"
         :tagline="mediaItem.tagline"
@@ -56,7 +57,7 @@
         <template #meta-chips>
           <MediaMetaChips
             :year="mediaYear"
-            :status="mediaStatus"
+            :status="isMovie && mediaStatus === 'released' ? null : mediaStatus"
             :status-label="mediaStatusLabel"
             :status-color="mediaStatusColor"
             :content-rating="mediaItem?.content_rating"
@@ -119,6 +120,13 @@
         </template>
 
         <template #actions>
+          <div v-if="(episode || progress) && !isUnavailable && (isMovie || isEpisode || isShow || isSeason)" class="resume-line">
+            <strong v-if="episode">{{ episode.title }}</strong>
+            <template v-if="progress?.ratio">
+              <q-linear-progress rounded size="5px" :value="progress.ratio" color="primary" track-color="grey-6" />
+              <span>{{ $t('mediaDetail.remainingMinutes', { count: progress.minutes }) }}</span>
+            </template>
+          </div>
           <MediaActionButtons
             :show-play="hasPlayableContent || isUnavailable"
             :show-add-to-list="true"
@@ -127,6 +135,8 @@
             :show-played="!isGame && !isContainerType && !isUnavailable"
             :show-instant-mix="!isGame && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
+            :show-admin="authStore.isSuperuser && !isContainerType"
+            @admin="adminOpen = true"
             :is-favorited="isFavorited"
             :monitored="favoriteMonitored"
             :is-liked="isLiked"
@@ -174,6 +184,8 @@
               />
             </template>
           </MediaActionButtons>
+          <MediaReview :key="availability?.target_guid || mediaItem.guid" :item="mediaItem" :admin="authStore.isSuperuser"
+            :target="availability?.target_guid || mediaItem.guid" :requestable="availability?.status === 'request' && downloadStatus !== 'ready'" />
           <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
         </template>
       </MediaHeroSection>
@@ -219,22 +231,23 @@
 
       <!-- Media Content -->
       <div class="media-content q-px-xl q-pt-md">
-        <div>
-          <div>
+        <div class="detail-grid" :class="{ 'with-cast': castMembers.length }">
+          <div class="detail-main">
             <!-- Description/Overview -->
             <div v-if="mediaItem.description" class="media-description">
-              <h5 class="text-white q-mt-none q-mb-md">{{ $t('common.overview') }}</h5>
               <p class="text-grey-3 text-body1 line-height-lg">
                 {{ mediaItem.description }}
               </p>
             </div>
 
-            <MediaExternalLinks :links="externalLinks" />
+
 
             <!-- Type-specific sections -->
             <MediaChildrenSection
               :media-item="mediaItem"
               :children="children"
+              :current-season="seasonGuid"
+              :current-episode="availability?.target_guid"
               :grouped-tracks="groupedTracks"
               :is-show="isShow"
               :is-season="isSeason"
@@ -247,8 +260,10 @@
               @play-track="playTrack"
             />
 
-            <!-- Cast Section -->
-            <MediaCastRow :cast-members="castMembers" />
+            <MediaExternalLinks :links="externalLinks" />
+          </div>
+          <MediaCastRow v-if="castMembers.length" :cast-members="castMembers" class="detail-cast" />
+        </div>
 
             <!-- Similar items row (movies + shows) -->
             <SimilarMediaRow
@@ -257,8 +272,15 @@
               :item-title="mediaItem.title"
             />
 
+        <q-dialog v-if="authStore.isSuperuser && !isContainerType" v-model="adminOpen">
+          <q-card class="admin-sheet">
+            <q-bar class="bg-dark">
+              <div class="ellipsis">{{ mediaItem.title }}</div>
+              <q-space />
+              <q-btn v-close-popup flat round icon="mdi-close" :aria-label="$t('common.close')" />
+            </q-bar>
+            <q-card-section>
             <MediaAdminPanel
-              v-if="authStore.isSuperuser && !isContainerType"
               :media-item="mediaItem"
               :files="files"
               :file-duration="fileDuration"
@@ -281,14 +303,16 @@
               @delete-all-confirmed="deleteAllReleases"
               @media-updated="loadMediaItem"
             />
-          </div>
-        </div>
+            </q-card-section>
+          </q-card>
+        </q-dialog>
       </div>
     </div>
   </div>
 </template>
 
 <script>
+import { useDetailPlayback } from 'src/composables/useDetailPlayback'
 import { ref, computed, watch, onUnmounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useOfflineDownload } from 'src/composables/useOfflineDownload'
@@ -317,6 +341,7 @@ import MediaErrorState from 'src/components/MediaErrorState.vue'
 import { getViewingHistory } from 'src/services/userMediaService'
 import MediaHeroSection from 'src/components/MediaHeroSection.vue'
 import PlaybackChoices from 'src/components/PlaybackChoices.vue'
+import MediaReview from 'src/components/MediaReview.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
 import MediaAdminPanel from 'src/components/admin/MediaAdminPanel.vue'
@@ -333,6 +358,7 @@ export default {
     MediaErrorState,
     MediaHeroSection,
     PlaybackChoices,
+    MediaReview,
     MediaActionButtons,
     MediaMetaChips,
     MediaAdminPanel,
@@ -489,7 +515,9 @@ export default {
 
     const heroPosterUrl = computed(() => {
       // For episodes/seasons: use show poster
-      if ((isEpisode.value || isSeason.value) && showItem.value) return getPosterUrl(showItem.value)
+      if ((isEpisode.value || isSeason.value) && showItem.value) {
+        return getPosterUrl(showItem.value) || getPosterUrl(mediaItem.value)
+      }
       // For albums: use album poster (which is the Spotify album art)
       if (isAlbum.value) return getPosterUrl(mediaItem.value)
       // For songs: use parent album poster
@@ -506,7 +534,9 @@ export default {
         if (showItem.value) return getBackdropUrl(showItem.value)
       }
       // For seasons: use show backdrop
-      if (isSeason.value && showItem.value) return getBackdropUrl(showItem.value)
+      if (isSeason.value && showItem.value) {
+        return getBackdropUrl(showItem.value) || getBackdropUrl(mediaItem.value)
+      }
       // For albums/songs: use album poster as backdrop (music rarely has separate backdrops)
       if (isAlbum.value) return getPosterUrl(mediaItem.value)
       if (isSong.value && parentItem.value) return getPosterUrl(parentItem.value)
@@ -587,13 +617,16 @@ export default {
       (key) => $q.notify({ type: 'warning', message: t(key) }),
     )
 
+    const adminOpen = ref(false)
     const playButtonLabel = computed(() => {
       if (gameSession.value) return t('viewingHistory.continuePlaying')
       if (isGame.value) return t('common.playGame')
       if (isBook.value) return t('common.read')
       if (isMusic.value || isArtist.value || isAlbum.value || isSong.value)
         return t('common.listen')
-      return t('common.watch')
+      const resume = progress.value && (isMovie.value || isEpisode.value || isShow.value || isSeason.value)
+      const action = resume ? t('mediaDetail.resume') : t('common.watch')
+      return episodeCode.value ? episodeCode.value + ' · ' + action : action
     })
 
     // Media metadata computed properties
@@ -625,6 +658,8 @@ export default {
     )
 
     const hasPlayableContent = computed(() => {
+      if (downloadStatus.value === 'ready') return true
+      if (availability.value?.status === 'request') return false
       // Games always playable via Lightrays cloud streaming
       if (isGame.value) return true
       // Use availability endpoint result when available
@@ -666,6 +701,10 @@ export default {
       subscribe,
       unsubscribe,
       getWebSocketHandler: () => websocketHandler.value,
+    })
+
+    const { episode, seasonGuid, episodeCode, progress } = useDetailPlayback({
+      mediaItem, isShow, isSeason, children, availability, playbackData, files, playQuery,
     })
 
     const {
@@ -723,6 +762,8 @@ export default {
         websocketHandler.value = null
       }
 
+      availability.value = null
+      adminOpen.value = false
       try {
         // Subscribe to WebSocket events BEFORE fetching, so we don't miss
         // events triggered by the fetch (e.g. background release search)
@@ -1146,6 +1187,7 @@ export default {
       error,
       mediaItem,
       files,
+      episode, seasonGuid, progress, adminOpen,
       fileDuration, playbackData, playQuery,returnToLibrary,
       children,
       releases,
@@ -1267,14 +1309,28 @@ export default {
   background: $dark;
 }
 
+.admin-sheet { width: 1400px; max-width: 95vw; }
+.admin-sheet .q-bar { position: sticky; top: 0; z-index: 3; min-height: 48px; }
+.resume-line {
+  display:flex; gap:12px; align-items:center; flex-wrap:wrap; margin:0 0 14px;
+  color:#d5dce7; font-size:14px;
+  strong { font-size:16px; color:white; }
+  .q-linear-progress { width:clamp(90px,12vw,180px); }
+}
+.detail-main { min-width:0; }
+@media (min-width:1100px) {
+  .detail-grid.with-cast { display:grid; grid-template-columns:minmax(0,1fr) clamp(270px,22vw,350px); gap:5vw; }
+  .detail-cast { margin-top:0; min-width:0; }
+}
 .media-content {
-  max-width: var(--library-width);
+  max-width: min(1740px, var(--library-width));
   padding-inline: var(--library-gutter);
   margin: 0 auto;
 }
 
 .media-description {
-  max-width: 84ch;
+  max-width: 76ch;
+  text-wrap: pretty;
   .line-height-lg {
     line-height: 1.8;
   }

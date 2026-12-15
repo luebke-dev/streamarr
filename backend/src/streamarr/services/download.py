@@ -361,18 +361,20 @@ class DownloadService:
                     "Failed to get job_id from %s response: %s", downloader_type, status
                 )
                 return None
-        else:  # sabnzbd or default
+        elif downloader_type == "sabnzbd":
             nzo_ids = status.get("nzo_ids", [])
             if not nzo_ids:
                 logger.error("Failed to get nzo_ids from SABnzbd response: %s", status)
                 return None
             external_id = nzo_ids[0]
+        else:
+            return None
 
         return external_id
 
     async def add_media_download(
         self,
-        release_link_guid: str,
+        release_link_guid: str | uuid.UUID,
         downloaders: list[Downloader],
         media_type: str,
         user_guid: uuid.UUID | None = None,
@@ -390,6 +392,7 @@ class DownloadService:
             The created Download object if successful, None otherwise
         """
         # Fetch release link with relationships
+        release_link_guid = uuid.UUID(str(release_link_guid))
         result = await self.db.execute(
             select(MediaReleaseLink)
             .where(MediaReleaseLink.guid == release_link_guid)
@@ -437,20 +440,11 @@ class DownloadService:
         )
         existing_download = existing_download.scalars().first()
 
-        # Filter downloaders by media type:
-        # Music (spotify links) must use spotdl, everything else uses non-spotdl
-        if media_type == "music":
-            compatible = [d for d in downloaders if d.type.lower() == "spotdl"]
-        else:
-            compatible = [d for d in downloaders if d.type.lower() != "spotdl"]
+        from streamarr.services.downloader import DownloaderService
 
-        if not compatible:
-            # Fallback to all downloaders if no type-specific ones found
-            logger.warning(
-                "No %s-compatible downloader found, trying all downloaders",
-                media_type,
-            )
-            compatible = downloaders
+        compatible = DownloaderService.compatible_clients(downloaders, release_link.link_type)
+        if existing_download:
+            compatible.sort(key=lambda d: d.guid != existing_download.downloader_id)
 
         # Try each compatible downloader until one succeeds
         last_error: str | None = None
@@ -481,6 +475,7 @@ class DownloadService:
                 existing_download.external_id = external_id
                 old_status = existing_download.status
                 existing_download.status = DownloadStatus.QUEUED
+                existing_download.error_reason = None
                 existing_download.downloader_id = downloader.guid
                 await self.db.commit()
                 record_download_transition(old_status, existing_download.status, "add_media_download")
@@ -790,7 +785,7 @@ class DownloadService:
             )
         return None
 
-    async def get_by_external_id(self, external_id: str) -> Download | None:
+    async def get_by_external_id(self, external_id: str, *, lock: bool = False) -> Download | None:
         """Get a download by its external ID.
 
         Args:
@@ -799,9 +794,8 @@ class DownloadService:
         Returns:
             Download object if found, None otherwise
         """
-        result = await self.db.execute(
-            select(Download).where(Download.external_id == external_id)
-        )
+        query = select(Download).where(Download.external_id == external_id)
+        result = await self.db.execute(query.with_for_update() if lock else query)
         return result.scalar_one_or_none()
 
     async def mark_as_imported(self, download: Download) -> None:
@@ -829,6 +823,11 @@ class DownloadService:
         if reason:
             logger.error("Download %s failed: %s", download.external_id, reason)
         self.db.add(download)
+        from streamarr.services.acquisition import failed
+
+        guid = await self.get_media_item_guid_for_download(download)
+        if isinstance(guid, uuid.UUID):
+            await failed(self.db, guid)
         await self.db.commit()
         record_download_transition(old_status, download.status, "failure")
 
@@ -1089,12 +1088,7 @@ class DownloadService:
         # first commits its status transition, then reads the updated status
         # and short-circuits. On engines without row locks (SQLite in tests)
         # with_for_update is a harmless no-op.
-        result = await self.db.execute(
-            select(Download)
-            .where(Download.external_id == external_id)
-            .with_for_update()
-        )
-        download = result.scalar_one_or_none()
+        download = await self.get_by_external_id(external_id, lock=True)
 
         if not download:
             logger.error("Download with external ID %s not found.", external_id)
@@ -1214,7 +1208,24 @@ class DownloadService:
         # file.  Downloads often contain extra files from unrelated releases
         # that would otherwise be imported under the wrong media item.
         library_type = get_library_type_for_media_item_type(media_item.media_type)
-        if library_type in ("SHOWS", "MOVIES") and len(files) > 1:
+        plan = None
+        if (
+            library_type == "SHOWS"
+            and media_item.media_type == MediaType.EPISODES
+            and files
+        ):
+            from streamarr.services.video_import import episode_plan
+
+            plan = await episode_plan(self.db, media_item, files, self)
+            if plan == {}:
+                await self.mark_as_failed(download, "No unambiguous episode match")
+                return {
+                    "success": False,
+                    "error": "Content mismatch",
+                    "blacklisted": False,
+                    "media_item_guid": str(media_item.guid),
+                }
+        if not plan and library_type in ("SHOWS", "MOVIES") and len(files) > 1:
             sizes = await asyncio.to_thread(
                 lambda: {f: f.stat().st_size for f in files}
             )
@@ -1243,7 +1254,7 @@ class DownloadService:
         # Daredevil episode, etc. Reject before plugin import; don't blacklist
         # the release (the release itself is fine, the mount handed back the
         # wrong bytes). The caller can retry.
-        if library_type in ("SHOWS", "MOVIES") and download.title:
+        if not plan and library_type in ("SHOWS", "MOVIES") and download.title:
             expected_title = (
                 await self._expected_release_title(media_item)
                 if library_type == "SHOWS"
@@ -1288,16 +1299,29 @@ class DownloadService:
             "download": download,
             "media_item": media_item,
             "release_metadata": release_metadata,
+            "release": release,
         }
 
-        result = await plugin.handle_completed_download(
-            download_context=download_context,
-            files=files,
-            db=self.db,
-        )
+        if plan:
+            from streamarr.services.video_import import import_episodes
+
+            result = await import_episodes(self.db, plugin, download_context, plan)
+        else:
+            result = await plugin.handle_completed_download(
+                download_context=download_context,
+                files=files,
+                db=self.db,
+            )
 
         if result.get("success"):
             await self.mark_as_imported(download)
+            from streamarr.services.acquisition import complete, record
+
+            for item_id in result.get("episodes_imported", [str(media_item.guid)]):
+                record(
+                    self.db, uuid.UUID(item_id), "import", f"Import · {download.title}"
+                )
+                await complete(self.db, uuid.UUID(item_id))
             result["media_item_guid"] = str(media_item.guid)
             result["media_type"] = str(media_item.media_type.value if hasattr(media_item.media_type, "value") else media_item.media_type)
             # Keep the remote job: its files back the media_file record. The
@@ -1392,13 +1416,11 @@ class DownloadService:
             and old_mf.guid != new_mf.guid
             and old_mf.file_path != new_mf.file_path
         ):
-            from streamarr.services.media import MediaService
+            from streamarr.services.video_import import archive
 
-            await MediaService(self.db).cleanup_media_file(
-                media_item.guid,
-                file_path=old_mf.file_path,
-                delete_media_item=False,
-            )
+            if not await archive(self.db, old_mf):
+                await self.db.commit()
+                return False
         await self.db.commit()
         logger.info(
             "Upgrade swap complete for %s: new file %s replaced %s",
@@ -1409,10 +1431,3 @@ class DownloadService:
     # ------------------------------------------------------------------
     # Webhook handlers
     # ------------------------------------------------------------------
-
-    async def get_download_by_external_id(self, external_id: str) -> Download | None:
-        """Find a download by its external ID (e.g. spotdl job ID)."""
-        result = await self.db.execute(
-            select(Download).where(Download.external_id == external_id)
-        )
-        return result.scalars().first()

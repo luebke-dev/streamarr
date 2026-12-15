@@ -2,7 +2,7 @@
 
 import uuid
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch, PropertyMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -117,6 +117,11 @@ class TestExtractExternalId:
 
 
 class TestHandleCompletedDownload:
+    @pytest.fixture(autouse=True)
+    def fast_retries(self):
+        with patch("streamarr.services.download.asyncio.sleep", new_callable=AsyncMock):
+            yield
+
     @pytest.mark.asyncio
     async def test_download_not_found(self, db_session: AsyncSession):
         """Returns error when download not found."""
@@ -181,7 +186,7 @@ class TestHandleCompletedDownload:
         mock_folder = MagicMock()
         mock_folder.exists.return_value = True
         mock_folder.is_file.return_value = False
-        mock_folder.rglob.return_value = []
+        mock_folder.iterdir.return_value = []
 
         async def mock_refresh(obj, attribute_names=None):
             pass

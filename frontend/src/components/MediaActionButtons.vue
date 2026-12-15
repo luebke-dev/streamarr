@@ -10,7 +10,7 @@
       data-tv-default
       @tv-play="!playLoading && playIcon === 'mdi-play' && $emit('play')"
       :outline="playOutline"
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('play')"
       :loading="playLoading"
     />
@@ -21,12 +21,11 @@
       color="grey-7"
       icon="mdi-playlist-plus"
       :aria-label="addToListLabel"
-      :label="$q.screen.gt.lg ? addToListLabel : ''"
       outline
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('addToList')"
     >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ addToListLabel }}</q-tooltip>
+      <q-tooltip>{{ addToListLabel }}</q-tooltip>
     </q-btn>
 
     <!-- Favorite Button -->
@@ -35,9 +34,8 @@
       :aria-label="isFavorited ? removeFromFavoritesLabel : addToFavoritesLabel"
       :color="isFavorited ? 'red' : 'grey-7'"
       :icon="isFavorited ? 'mdi-heart' : 'mdi-heart-outline'"
-      :label="$q.screen.gt.lg ? (isFavorited ? removeFromFavoritesLabel : addToFavoritesLabel) : ''"
       :outline="!isFavorited"
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('toggleFavorite')"
       :loading="favoriteLoading"
     >
@@ -54,9 +52,8 @@
       :color="isLiked ? 'primary' : 'grey-7'"
       :icon="isLiked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'"
       :aria-label="isLiked ? unlikeLabel : likeLabel"
-      :label="$q.screen.gt.lg ? (isLiked ? unlikeLabel : likeLabel) : ''"
       :outline="!isLiked"
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('toggleLike')"
       :loading="likeLoading"
     >
@@ -69,9 +66,8 @@
       :color="isPlayed ? 'positive' : 'grey-7'"
       :icon="isPlayed ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
       :aria-label="isPlayed ? markUnplayedLabel : markPlayedLabel"
-      :label="$q.screen.gt.lg ? (isPlayed ? markUnplayedLabel : markPlayedLabel) : ''"
       :outline="!isPlayed"
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('togglePlayed')"
       :loading="playedLoading"
     >
@@ -84,17 +80,16 @@
       color="grey-7"
       icon="mdi-magnify"
       :aria-label="searchReleasesLabel"
-      :label="$q.screen.gt.lg ? searchReleasesLabel : ''"
       outline
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('searchReleases')"
       :loading="searchReleasesLoading"
     >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ searchReleasesLabel }}</q-tooltip>
+      <q-tooltip>{{ searchReleasesLabel }}</q-tooltip>
     </q-btn>
 
     <q-btn
-      v-if="$q.screen.lt.md && ((showInstantMix && !demo) || showRefreshMetadata)"
+      v-if="(showInstantMix && !demo) || showRefreshMetadata || showAdmin"
       outline
       color="grey-7"
       icon="mdi-dots-horizontal"
@@ -106,55 +101,26 @@
           <q-item v-if="showInstantMix && !demo" clickable @click="$emit('instantMix')"
             ><q-item-section>{{ instantMixLabel }}</q-item-section></q-item
           >
+          <q-item v-if="showAdmin" clickable @click="$emit('admin')">
+            <q-item-section>{{ t('mediaDetail.manageMedia') }}</q-item-section>
+          </q-item>
           <q-item v-if="showRefreshMetadata" clickable @click="$emit('refreshMetadata')"
             ><q-item-section>{{ refreshMetadataLabel }}</q-item-section></q-item
           >
         </q-list></q-menu
       >
     </q-btn>
-    <template v-else>
-      <!-- Instant Mix Button -->
-      <q-btn
-        v-if="showInstantMix && !demo"
-        color="grey-7"
-        icon="mdi-shuffle-variant"
-        :aria-label="instantMixLabel"
-        :label="$q.screen.gt.lg ? instantMixLabel : ''"
-        outline
-        :size="$q.screen.gt.lg ? 'lg' : 'md'"
-        @click="$emit('instantMix')"
-        :loading="instantMixLoading"
-      >
-        <q-tooltip v-if="!$q.screen.gt.lg">{{ instantMixLabel }}</q-tooltip>
-      </q-btn>
-
-      <!-- Refresh Metadata Button -->
-      <q-btn
-        v-if="showRefreshMetadata"
-        color="grey-7"
-        icon="mdi-refresh"
-        :aria-label="refreshMetadataLabel"
-        :label="$q.screen.gt.lg ? refreshMetadataLabel : ''"
-        outline
-        :size="$q.screen.gt.lg ? 'lg' : 'md'"
-        @click="$emit('refreshMetadata')"
-        :loading="refreshMetadataLoading"
-      >
-        <q-tooltip v-if="!$q.screen.gt.lg">{{ refreshMetadataLabel }}</q-tooltip>
-      </q-btn>
-    </template>
     <!-- Back Button -->
     <q-btn
       v-if="showBack"
       color="grey-7"
       icon="mdi-arrow-left"
       :aria-label="backLabel"
-      :label="$q.screen.gt.lg ? backLabel : ''"
       outline
-      :size="$q.screen.gt.lg ? 'lg' : 'md'"
+      size="md"
       @click="$emit('back')"
     >
-      <q-tooltip v-if="!$q.screen.gt.lg">{{ backLabel }}</q-tooltip>
+      <q-tooltip>{{ backLabel }}</q-tooltip>
     </q-btn>
 
     <!-- Custom Actions Slot -->
@@ -164,11 +130,9 @@
 
 <script setup>
 import { computed } from 'vue'
-import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 
 const demo = process.env.STREAMARR_DEMO
-const $q = useQuasar()
 const { t } = useI18n()
 
 const props = defineProps({
@@ -180,6 +144,7 @@ const props = defineProps({
   showPlayed: { type: Boolean, default: false },
   showSearchReleases: { type: Boolean, default: false },
   showInstantMix: { type: Boolean, default: false },
+  showAdmin: Boolean,
   showRefreshMetadata: { type: Boolean, default: false },
   showBack: { type: Boolean, default: false },
 
@@ -240,6 +205,7 @@ defineEmits([
   'togglePlayed',
   'searchReleases',
   'instantMix',
+  'admin',
   'refreshMetadata',
   'back',
 ])
@@ -248,32 +214,41 @@ defineEmits([
 <style scoped lang="scss">
 .detail-actions {
   gap: 8px;
-}
-
-@media (max-width: 768px) {
-  .detail-actions {
-    justify-content: space-evenly;
-    row-gap: 12px;
-    column-gap: 2px;
-
-    .q-btn {
-      min-height: 44px;
-      min-width: 44px;
-      padding: 0;
-      border-radius: 50%;
-    }
-    .q-btn[data-tv-default] {
-      flex: 0 0 100%;
-      min-height: 48px;
-      border-radius: 12px;
-      font-size: 16px !important;
-    }
-    .q-btn--outline:not([data-tv-default]) {
-      background: #ffffff12 !important;
-      color: #e4e9f2 !important;
+  align-items: center;
+  .q-btn {
+    min-height: 44px;
+    border-radius: 12px;
+  }
+  .q-btn[data-tv-default] {
+    padding-inline: 24px;
+    min-height: 48px;
+    font-size: 16px !important;
+  }
+  .q-btn[aria-label]:not([data-tv-default]) {
+    width: 44px;
+    padding: 0;
+    border-radius: 50%;
+    &.q-btn--outline {
+      background: #ffffff14 !important;
+      color: #f0f3fb !important;
       &::before {
-        border: 0;
+        border: 1px solid #ffffff20;
       }
+    }
+  }
+  .q-btn:focus-visible {
+    outline: 3px solid white;
+    outline-offset: 3px;
+  }
+}
+@media (max-width: 640px) {
+  .detail-actions {
+    justify-content: center;
+    .q-btn[data-tv-default] {
+      flex: 1 1 100%;
+    }
+    .q-btn[data-tv-default]:nth-last-child(-n + 2) {
+      flex: 1 1 60%;
     }
   }
 }

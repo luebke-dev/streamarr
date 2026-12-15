@@ -8,6 +8,9 @@
           :key="castEntry.guid"
           flat
           class="cast-card bg-grey-9 cursor-pointer"
+          role="link"
+          tabindex="0"
+          @keydown.enter.prevent="$router.push(`/person/${castEntry.person.guid}`)"
           @click="$router.push(`/person/${castEntry.person.guid}`)"
         >
           <ArtworkImage
@@ -98,6 +101,52 @@ defineProps({
     width: 100%;
     aspect-ratio: 2 / 3;
     border-radius: 8px 8px 0 0;
+  }
+}
+.cast-card:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
+}
+@media (min-width: 1100px) {
+  .cast-section.detail-cast {
+    h5 {
+      margin-top: 0;
+      font-size: 1.2rem;
+      font-weight: 600;
+    }
+    .cast-scroll-container {
+      max-height: 420px;
+      overflow-y: auto;
+      scrollbar-width: thin;
+    }
+    .cast-grid {
+      display: grid;
+      min-width: 0;
+      gap: 5px;
+    }
+    .cast-card {
+      display: flex;
+      align-items: center;
+      padding: 4px;
+      background: transparent !important;
+      width: 100%;
+      min-width: 0;
+      flex: auto;
+      &:hover {
+        transform: none;
+        background: #ffffff0f !important;
+      }
+      .q-card__section {
+        min-width: 0;
+      }
+    }
+    .cast-photo,
+    .cast-photo-placeholder {
+      width: 48px;
+      height: 48px;
+      border-radius: 50%;
+      flex: none;
+    }
   }
 }
 </style>

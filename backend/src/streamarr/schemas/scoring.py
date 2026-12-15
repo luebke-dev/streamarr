@@ -203,6 +203,13 @@ class QualityItem(BaseModel):
     allowed: bool = True
 
 
+class FormatRule(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    contains: str = Field(min_length=1, max_length=300)
+    points: int = Field(default=0, ge=-100000, le=100000)
+    required: bool = False
+
+
 class QualityProfile(BaseModel):
     """Ordered allowed-quality list + cutoff for one media type.
 
@@ -217,6 +224,12 @@ class QualityProfile(BaseModel):
     # rung id at which quality is "good enough" (upgrades stop here).
     cutoff: str | None = None
     upgrade_allowed: bool = True
+    formats: list[FormatRule] = Field(default_factory=list, max_length=100)
+    minimum_score: int | None = None
+    upgrade_delta: int = Field(default=1, ge=1)
+    target_score: int | None = None
+    usenet_delay: int = Field(default=0, ge=0, le=10080)
+    torrent_delay: int = Field(default=0, ge=0, le=10080)
     # Optional additive within-rung tiebreaker. Shape matches the legacy
     # MovieScoringConfig/ShowScoringConfig (free-form so all media kinds
     # can carry their own weights); None -> plugin defaults.

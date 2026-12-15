@@ -137,12 +137,12 @@ class ReleaseParser:
     # TV Show episode patterns (various formats)
     # S01E01, S01E01E02, S01E01-E03, S1E1, 1x01, etc.
     TV_EPISODE_PATTERN = re.compile(
-        r"[\.\s_-]S(\d{1,2})[\.\s_-]?E(\d{1,3})(?:[\.\s_-]?E(\d{1,3})|[\.\s_-]?-[\.\s_-]?E?(\d{1,3}))?[\.\s_-]",
+        r"(?:^|[\.\s_-])S(\d{1,2})[\.\s_-]?E(\d{1,3})(?:[\.\s_-]?E(\d{1,3})|[\.\s_-]?-[\.\s_-]?E?(\d{1,3}))?(?=[\.\s_-]|$)",
         re.IGNORECASE,
     )
     # Alternative format: 1x01
     TV_EPISODE_ALT_PATTERN = re.compile(
-        r"[\.\s_-](\d{1,2})x(\d{1,3})[\.\s_-]",
+        r"(?:^|[\.\s_-])(\d{1,2})x(\d{1,3})(?=[\.\s_-]|$)",
         re.IGNORECASE,
     )
     # Season pack: S01, Season 1, Season.1
@@ -275,7 +275,9 @@ class ReleaseParser:
         title = cls.CONTAINER_PATTERN.sub("", title)
 
         # Remove release group at end
-        title = cls.RELEASE_GROUP_PATTERN.sub("", title)
+        # A terminal -E03 or -03 is part of an episode range.
+        if not re.search(r"(?i)S[0-9]+E[0-9]+-E?[0-9]+$", title):
+            title = cls.RELEASE_GROUP_PATTERN.sub("", title)
 
         season = None
         episode = None

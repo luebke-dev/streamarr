@@ -79,13 +79,12 @@ async def check_availability(
     if media_type == "SHOWS" and media_item.parent_guid is None:
         return await _check_show_availability(db, media_item, user_guid)
 
-    # Seasons (SHOWS with parent, has children) — find next unplayed episode in this season
-    if media_type == "SHOWS" and media_item.parent_guid is not None:
-        # Check if this is a season (has children) vs episode (no children)
+    # Explicit seasons never own a video file, even while metadata is syncing.
+    # Legacy SHOWS children can be either seasons or individual episodes.
+    if media_type in ("SEASONS", "SHOWS"):
         children = await _get_children(db, media_item.guid)
-        if children:
+        if media_type == "SEASONS" or children:
             return await _check_season_availability(db, media_item, children, user_guid)
-        # Fall through to leaf item check (episode)
 
     # Artists/Albums — check if any child track has files
     if media_type in ("ARTISTS", "ALBUMS"):
@@ -132,6 +131,15 @@ async def _check_leaf_availability(
             download_status=download.status,
             download_phase=download_phase(download.status),
             download_status_detail=download.error_reason,
+        )
+
+    from streamarr.services.acquisition import instant
+
+    if not await instant(db, media_item):
+        return AvailabilityResult(
+            status="request",
+            target_guid=item_guid,
+            is_watched=await _is_watched(db, item_guid, user_guid),
         )
 
     # 3. Check for releases with download links
@@ -291,6 +299,10 @@ async def _check_collection_availability(
     if has_file:
         return AvailabilityResult(status="available", target_guid=item.guid)
 
+    from streamarr.services.acquisition import instant
+
+    if not await instant(db, item):
+        return AvailabilityResult(status="request", target_guid=leaf_guids[0])
     has_releases = (
         await db.execute(
             select(MediaRelease.media_item_guid)

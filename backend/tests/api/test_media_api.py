@@ -1917,6 +1917,37 @@ class TestAvailabilityAndWatchAccess:
         )
         assert resp.status_code == 404
 
+    @pytest.mark.parametrize("legacy", [False, True])
+    async def test_season_plays_local_episode_without_season_file(
+        self, client, db_session, user_headers, tmp_path, legacy,
+    ):
+        show = await _create_media_item(db_session, media_type=MediaType.SHOWS)
+        season = await _create_media_item(
+            db_session,
+            media_type=MediaType.SHOWS if legacy else MediaType.SEASONS,
+            parent_guid=show.guid,
+            sequence_number=2,
+        )
+        for number in (2, 1):
+            episode = await _create_media_item(
+                db_session,
+                media_type=MediaType.SHOWS if legacy else MediaType.EPISODES,
+                parent_guid=season.guid,
+                sequence_number=number,
+            )
+            path = tmp_path / f"S02E{number:02}.mkv"
+            path.touch()
+            db_session.add(MediaFile(media_item_guid=episode.guid, file_path=str(path)))
+        await db_session.commit()
+
+        resp = await client.get(
+            f"/api/media/{season.guid}/availability", headers=user_headers
+        )
+        assert resp.status_code == 200
+        assert resp.json()["status"] == "available"
+        assert resp.json()["target_guid"] == str(episode.guid)
+        assert resp.json()["target_action"] == "start"
+
     async def test_get_availability_success_uses_shared_policy(
         self,
         client: AsyncClient,

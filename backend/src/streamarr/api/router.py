@@ -13,6 +13,7 @@ from streamarr.api.v1.client_logs import router as client_logs_router
 from streamarr.api.v1.cloud import router as cloud_router
 from streamarr.api.v1.computing import router as computing_router
 from streamarr.api.v1.devices import router as devices_router
+from streamarr.api.v1.acquisition import router as acquisition_router
 from streamarr.api.v1.downloaders import router as downloaders_router
 from streamarr.api.v1.downloads import router as downloads_router
 from streamarr.api.v1.environment import router as environment_router
@@ -111,6 +112,7 @@ router.include_router(suggestions_router, prefix="/suggestions", tags=["suggesti
 router.include_router(system_router, prefix="/system", tags=["system"])
 router.include_router(trailers_router, prefix="/trailers", tags=["trailers"])
 router.include_router(indexers_router, prefix="/indexers", tags=["indexers"])
+router.include_router(acquisition_router, prefix="/acquisition", tags=["acquisition"])
 router.include_router(downloads_router, prefix="/downloads", tags=["downloads"])
 router.include_router(genres_router, prefix="/genres", tags=["genres"])
 router.include_router(groups_router, prefix="/groups", tags=["groups"])

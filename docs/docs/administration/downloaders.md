@@ -16,7 +16,7 @@ Download clients fetch the releases found by your [indexers](indexers.md). strea
 | **Usenet service** (`usenet_downloader`) | Usenet | Built-in NNTP service with multi-server failover |
 | **SpotDL** (`spotdl`) | Spotify | Built-in Spotify music service using librespot |
 
-When a download starts, the client is chosen by **link type**, not media type: NZB links go to the Usenet service or SABnzbd, magnet/torrent links to the torrent service or Deluge, and Spotify links always to SpotDL. Music downloads therefore require a SpotDL downloader to be configured.
+Streamarr selects a client by link type. NZBs go to the built-in Usenet downloader when configured. Magnet and torrent links prefer the built-in torrent downloader. If a built-in client fails, the worker retries within that client type. SABnzbd and Deluge are optional integrations for installations that explicitly configure them without the corresponding built-in downloader. Spotify links require SpotDL.
 
 !!! note "SpotDL is a legacy name"
     The Spotify service is registered under the historical name *SpotDL*, but it does not use the spotdl tool — it downloads native OGG Vorbis audio through librespot.

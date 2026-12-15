@@ -31,3 +31,36 @@ class MediaWatch(Base):
 
     user = relationship("User")
     media_item = relationship("MediaItem")
+
+
+class MediaCase(Base):
+    """Review thread attached to a title. Passive availability watches stay independent."""
+
+    __tablename__ = "media_case"
+    guid: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    user_guid: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.guid", ondelete="CASCADE"), index=True
+    )
+    media_item_guid: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("media_item.guid", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[str]
+    status: Mapped[str] = mapped_column(index=True)
+    quality: Mapped[str]
+    thread: Mapped[list] = mapped_column(types.JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(
+        server_default=func.now(), onupdate=func.now()
+    )
+
+
+class ArchivedFile(Base):
+    __tablename__ = "archived_file"
+    guid: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=uuid.uuid4)
+    media_item_guid: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("media_item.guid", ondelete="RESTRICT"), index=True
+    )
+    original: Mapped[str]
+    stored: Mapped[str] = mapped_column(unique=True)
+    metadata_snapshot: Mapped[dict] = mapped_column(types.JSON)
+    created_at: Mapped[datetime] = mapped_column(server_default=func.now())
