@@ -85,7 +85,7 @@ async function cachedApiRequest(
     if (cached?.staleAt > Date.now()) remember(key, cached)
   }
   const now = Date.now()
-  if (cached?.expiresAt > now && !options.preview) {
+  if (cached?.expiresAt > now && !options.preview && !options.revalidate) {
     return { data: cached.data, cached: true, stale: false }
   }
 

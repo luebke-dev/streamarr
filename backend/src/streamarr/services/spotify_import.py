@@ -18,9 +18,20 @@ from streamarr.models.media import (
 )
 from streamarr.services.library import LibraryService
 from streamarr.services.media import MediaService
+from streamarr.services.redis_event import get_redis_event_service
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)
+
+
+async def _children_changed(parent_guid: uuid.UUID) -> None:
+    """Only signal the change. Clients fetch the list with their own permissions."""
+    try:
+        await get_redis_event_service().publish_media_item_updated(
+            parent_guid, "children_updated", {}
+        )
+    except Exception as exc:
+        logger.warning("Could not notify music subscribers for %s: %s", parent_guid, exc)
 
 
 class SpotifyMusicImportService:
@@ -187,10 +198,16 @@ class SpotifyMusicImportService:
             if genres:
                 await self.media_service.set_genres(album_item.guid, genres)
 
+            # The artist can show the album while its tracks are still importing.
+            if primary_artist_item is not None:
+                await _children_changed(primary_artist_item.guid)
+
             # --- 3) Import Tracks/Songs ---
             tracks = await spotify.get_album_tracks(spotify_id)
             for track in tracks:
                 await self._import_track(track, album_item.guid)
+            if tracks:
+                await _children_changed(album_item.guid)
 
             logger.info(
                 "Successfully imported album: %s with %s tracks (Spotify %s)",

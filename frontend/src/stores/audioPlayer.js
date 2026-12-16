@@ -27,6 +27,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     isVisible: false,
     isLoading: false,
     error: null, // terminal playback failures only
+    requestedTrack: null,
     statusMessage: null, // transient status text (e.g. "still downloading")
     lyrics: null,
     lyricsLoading: false,
@@ -141,6 +142,8 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
      */
     async _loadAndPlay(track, start = 0) {
       const loadId = ++this._loadId
+      this.error = this.statusMessage = null
+      this.requestedTrack = track
       this.isLoading = true
       this.isVisible = true
 
@@ -156,12 +159,14 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         const audioUrl = await this._getAudioUrl(track.guid, loadId)
         if (loadId !== this._loadId) return
         if (!audioUrl) {
-          this.error = 'No audio file available'
+          this.error ||= 'unavailable'
+          this.statusMessage = null
           this.isLoading = false
           return
         }
 
         // Now switch to the new track
+        this.requestedTrack = null
         this.currentTrack = track
         this.lyrics = null
         this.lyricsError = null
@@ -198,17 +203,22 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
         for (let attempt = 0; playback.status && playback.status !== 'ready'; attempt++) {
           if (attempt >= maxAttempts || loadId !== this._loadId) return null
+          if (['unavailable', 'failed', 'error', 'request'].includes(playback.status) ||
+              ['failed', 'error'].includes(playback.download_status)) {
+            this.error = playback.status === 'request' ? 'request' : 'unavailable'
+            return null
+          }
 
           // File not ready yet — show transient status (NOT an error) and poll
           // the read-only availability endpoint until the file is on disk
-          this.statusMessage = playback.message || `Status: ${playback.status}`
+          this.statusMessage = playback.status === 'searching' ? 'searching' : 'preparing'
           await new Promise((resolve) => setTimeout(resolve, pollInterval))
           if (loadId !== this._loadId) return null
 
           const availabilityResp = await api.get(`/api/media/${mediaGuid}/availability`)
-          if ((availabilityResp.data || {}).status === 'available') {
-            playback = await requestPlayback()
-          }
+          if (loadId !== this._loadId) return null
+          const state = availabilityResp.data
+          playback = state?.status === 'available' ? await requestPlayback() : state || playback
         }
 
         if (loadId !== this._loadId) return null
@@ -239,6 +249,9 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     },
 
     togglePlay() {
+      if (this.error && this.requestedTrack && !this.isPlaying) {
+        return this._loadAndPlay(this.requestedTrack)
+      }
       if (this.isPlaying) {
         this.pause()
       } else {
@@ -360,7 +373,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         this._audio.pause()
         this._audio.src = ''
       }
-      this.currentTrack = null
+      this.currentTrack = this.requestedTrack = null
       this.isPlaying = false
       this.isVisible = false
       this.currentTime = 0

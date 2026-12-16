@@ -449,6 +449,36 @@ export default {
     // Monotonic token guarding loadMediaItem against out-of-order responses:
     // fast A->B navigation must not let A's slower fetch overwrite B's state.
     let currentLoadId = 0
+    let musicRefreshTimer
+    let musicRevision = 0
+
+    async function refreshMusicChildren(guid, loadId) {
+      const revision = ++musicRevision
+      const current = () => currentLoadId === loadId && revision === musicRevision
+      let updated = false
+      const cached = await mediaService.loadMediaChildren(guid, true, (items) => {
+        if (!current()) return
+        updated = true
+        children.value = items || []
+      })
+      if (current() && !updated) children.value = cached || []
+    }
+
+    function musicChanged(guid, loadId) {
+      if (loadId !== currentLoadId || musicRefreshTimer) return
+      // Coalesce a burst of committed albums, without polling during idle periods.
+      musicRefreshTimer = playbackTimers.schedule(async () => {
+        musicRefreshTimer = null
+        if (loadId !== currentLoadId) return
+        try {
+          ++musicRevision
+          await mediaService.invalidateChildren(guid)
+          if (loadId === currentLoadId) await refreshMusicChildren(guid, loadId)
+        } catch (err) {
+          logger.debug('Music refresh failed', err)
+        }
+      }, 200)
+    }
 
     // Media type detection + boolean flags (shared with cast/playback routing)
     const {
@@ -748,6 +778,8 @@ export default {
       }
 
       // Claim this invocation's token; any later loadMediaItem() supersedes it.
+      playbackTimers.clear(musicRefreshTimer)
+      musicRefreshTimer = null
       const loadId = ++currentLoadId
       preview.value = null
       const isStale = () => loadId !== currentLoadId
@@ -773,7 +805,9 @@ export default {
         // events triggered by the fetch (e.g. background release search)
         websocketHandler.value = async (event, data) => {
           logger.debug('[MediaDetail] WebSocket event:', event, data)
-          if (event === 'releases_updated') {
+          if (event === 'children_updated') {
+            musicChanged(guid, loadId)
+          } else if (event === 'releases_updated') {
             handleReleasesUpdated(data)
             refreshAvailability()
           } else if (event === 'files_updated' || event === 'media_available') {
@@ -834,15 +868,8 @@ export default {
 
         // For artists, load albums; for albums, load tracks
         if (data.media_type === 'ARTISTS' || data.media_type === 'ALBUMS') {
-          const childrenData = await mediaService.loadMediaChildren(guid, true)
+          await refreshMusicChildren(guid, loadId)
           if (isStale()) return
-          children.value = childrenData || []
-          logger.debug(
-            'Loaded children:',
-            children.value.length,
-            'for',
-            data.media_type === 'ARTISTS' ? 'artist' : 'album',
-          )
         }
 
         // For episodes/seasons: load parent hierarchy
@@ -1159,6 +1186,9 @@ export default {
     // Re-fetch availability + files after WS reconnects so events missed
     // during the disconnect gap don't leave this page showing stale state.
     const stopReconnectListener = onReconnected(() => {
+      if ((isArtist.value || isAlbum.value) && activeSubscriptionGuid.value) {
+        musicChanged(activeSubscriptionGuid.value, currentLoadId)
+      }
       if (mediaItem.value) {
         refreshAvailability()
       }
@@ -1166,6 +1196,9 @@ export default {
 
     // Cleanup on unmount
     onUnmounted(() => {
+      currentLoadId++
+      playbackTimers.clear(musicRefreshTimer)
+      musicRefreshTimer = null
       stopReconnectListener()
       if (activeSubscriptionGuid.value && websocketHandler.value) {
         unsubscribeAvailabilityTarget(activeSubscriptionGuid.value)

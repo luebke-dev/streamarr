@@ -45,7 +45,7 @@ export function syncMusic(player, ws, route) {
       path(),
     ],
     () => {
-      if (path().startsWith('/play/') || path().startsWith('/offline/play/')) {
+      if (path().startsWith('/play/')) {
         lastQueue = ''
         return
       }

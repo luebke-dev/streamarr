@@ -1,9 +1,13 @@
 import { beforeEach, afterEach, it, expect, vi } from 'vitest'
 import { flushPromises } from '@vue/test-utils'
 import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
-import { getMediaItem, getShowHierarchy } from 'src/composables/useUnifiedMedia'
+import {
+  getMediaItem,
+  getMediaItemChildren,
+  getShowHierarchy,
+} from 'src/composables/useUnifiedMedia'
 import { getPersonCredits, getShowResume } from 'src/services/userMediaService'
-import { refreshMetadata } from 'src/services/mediaService'
+import { invalidateChildren, refreshMetadata } from 'src/services/mediaService'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))
 vi.mock('boot/axios', () => ({ api: { get: mocks.get, post: mocks.post } }))
@@ -115,4 +119,41 @@ it('suppresses late UI refreshes only for invalidated resources', async () => {
   await Promise.all(pending)
   expect(onRefresh).not.toHaveBeenCalled()
   expect(keep).toHaveBeenCalledTimes(1)
+})
+
+it('revalidates empty music children during imports without dropping the offline copy', async () => {
+  mocks.get.mockResolvedValueOnce({ data: [] })
+  expect(await getMediaItemChildren('artist')).toEqual([])
+  const update = vi.fn()
+  const albums = [{ guid: 'album' }]
+  mocks.get.mockResolvedValueOnce({ data: albums })
+  await getMediaItemChildren('artist', true, update)
+  await flushPromises()
+  expect(update).toHaveBeenCalledWith(albums)
+  expect(await getMediaItemChildren('artist')).toEqual(albums)
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+})
+
+it('ignores a delayed response for an invalidated artist and keeps unrelated albums cached', async () => {
+  const update = vi.fn()
+  let complete
+  mocks.get.mockResolvedValueOnce({ data: [{ guid: 'track' }] })
+  await getMediaItemChildren('album')
+  mocks.get.mockImplementationOnce(
+    () =>
+      new Promise((resolve) => {
+        complete = resolve
+      }),
+  )
+  const first = getMediaItemChildren('artist', true, update)
+  await flushPromises()
+  await invalidateChildren('artist')
+  mocks.get.mockResolvedValueOnce({ data: [{ guid: 'new' }] })
+  await getMediaItemChildren('artist', true, update)
+  complete({ data: [] })
+  await first
+  expect(update).toHaveBeenCalledTimes(1)
+  expect(update).toHaveBeenCalledWith([{ guid: 'new' }])
+  expect(await getMediaItemChildren('album')).toEqual([{ guid: 'track' }])
+  expect(mocks.get).toHaveBeenCalledTimes(3)
 })

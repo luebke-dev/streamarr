@@ -1,6 +1,16 @@
 <template>
   <transition name="slide-up">
     <div v-if="playerStore.isVisible" class="audio-player" :style="bottomOffsetStyle">
+      <div
+        v-if="playerStore.error || playerStore.statusMessage"
+        class="audio-notice row items-center no-wrap q-px-md q-py-xs"
+        role="status"
+      >
+        <span class="col ellipsis">
+          {{ playerStore.requestedTrack?.title || playerStore.currentTrack?.title }} ·
+          {{ $t('audioPlayer.' + noticeKey) }}
+        </span>
+      </div>
       <!-- Progress bar at top of player -->
       <div class="progress-bar-container" @click="onProgressClick" @mousedown="onProgressDragStart">
         <div class="progress-bar-bg" />
@@ -310,6 +320,11 @@ const bottomOffsetStyle = computed(() =>
 
 const router = useRouter()
 const playerStore = useAudioPlayerStore()
+const noticeKey = computed(() => {
+  if (playerStore.error === 'request') return 'request'
+  if (playerStore.error) return 'unavailable'
+  return playerStore.statusMessage === 'searching' ? 'searching' : 'preparing'
+})
 const previousVolume = ref(0.8)
 const showLyrics = ref(false)
 
@@ -395,6 +410,16 @@ async function playFromQueue(idx) {
     color: white;
     text-decoration: underline;
   }
+}
+
+.audio-notice {
+  position: absolute;
+  bottom: 100%;
+  left: 0;
+  right: 0;
+  background: #17191f;
+  color: white;
+  font-size: 13px;
 }
 
 // Progress bar

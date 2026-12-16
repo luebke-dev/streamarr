@@ -457,7 +457,7 @@ function handleMessage(message) {
   }
 
   // For subscribed events, route to channel handlers
-  if (event === 'releases_updated' || event === 'files_updated' || event === 'media_available') {
+  if (['releases_updated', 'files_updated', 'media_available', 'children_updated'].includes(event)) {
     let channelKey = null
 
     // New unified media system - check for media_item_id first

@@ -1,4 +1,5 @@
 import { api } from 'boot/axios'
+import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import {
   getMediaItem,
   invalidateMediaCache,
@@ -10,8 +11,12 @@ export function loadMediaItem(guid, options = {}) {
   return getMediaItem(guid, options)
 }
 
-export function loadMediaChildren(guid, orderBySequence = true) {
-  return getMediaItemChildren(guid, orderBySequence)
+export function invalidateChildren(guid) {
+  return invalidateApiCache((key) => key.split('|')[3] === `/api/media/${guid}/children`)
+}
+
+export function loadMediaChildren(guid, orderBySequence = true, onRefresh) {
+  return getMediaItemChildren(guid, orderBySequence, onRefresh)
 }
 
 export function loadMediaReleases(guid, params = {}) {
