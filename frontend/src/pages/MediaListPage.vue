@@ -1,7 +1,8 @@
 <template>
   <div class="media-list-page">
+    <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
-    <div v-if="loadingLayout" class="flex flex-center q-pa-xl" style="min-height: 50vh">
+    <div v-else-if="loadingLayout" class="flex flex-center q-pa-xl" style="min-height: 50vh">
       <q-spinner-dots size="50px" color="primary" />
     </div>
 
@@ -86,6 +87,7 @@
 
     <!-- Section config dialog -->
     <SectionConfigDialog
+      v-if="!route.meta.localOnly"
       v-model="editor.showConfigDialog.value"
       :section="editor.editingSection.value"
       :genre-options="editor.genreOptions.value"
@@ -143,6 +145,7 @@ import {
   layoutExists as sharedLayoutExists,
 } from 'src/composables/useLayoutEditor'
 import { arrangeHome, readHomePreferences } from 'src/services/homeSections'
+import LocalMediaSection from 'src/components/sections/LocalMediaSection.vue'
 import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
 import AddSectionButton from 'src/components/sections/AddSectionButton.vue'
@@ -434,8 +437,8 @@ async function searchIgdb() {
 }
 
 // Initialize
-onMounted(async () => {
-  loadLayout()
+onMounted(() => {
+  if (!route.meta.localOnly) loadLayout()
 })
 
 // Watch for route changes

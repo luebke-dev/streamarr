@@ -9,14 +9,14 @@
           :data-couch-item="item.guid"
           @tv-play.stop="navigateToPlay(item)"
           :aria-label="
-            item.live ? getTitle(item) + ' · ' + $t('viewingHistory.liveGame') : getTitle(item)
+            isActive(item) ? getTitle(item) + ' · ' + $t('viewingHistory.liveGame') : getTitle(item)
           "
           :aria-disabled="item.live?.devices >= 2"
           role="button"
           tabindex="0"
           @keydown.enter.prevent="navigateToDetail(item)"
           class="continue-watching-card cursor-pointer"
-          :class="{ 'live-game': item.live }"
+          :class="{ 'live-frame': isActive(item) }"
           flat
           @click="navigateToDetail(item)"
         >
@@ -73,6 +73,7 @@ import { useViewingHistory } from 'src/composables/useViewingHistory'
 import { getArtworkImageUrl, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
 import { activeGames, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
+import { useActivePlayback } from 'src/composables/useActivePlayback'
 import { useInterval } from 'src/composables/useInterval'
 import { logger } from 'src/utils/logger'
 
@@ -98,6 +99,14 @@ export default defineComponent({
     const sessions = ref([])
     const supportsGames = computed(() => !props.contentType || props.contentType === 'game')
     const continueWatchingItems = computed(() => mergeLiveGames(history.value, sessions.value))
+    const playing = useActivePlayback(() =>
+      props.contentType !== 'game' && history.value.length ? authStore.user?.guid : null,
+    )
+    function isActive(item) {
+      if (['game', 'games'].includes(item.content_type)) return Boolean(item.live)
+      const id = item.media_item?.guid || item.episode_guid || item.movie_guid || item.song_guid
+      return playing.value.has(id)
+    }
     let generation = 0
     let pending = null
     async function refreshSessions() {
@@ -247,6 +256,7 @@ export default defineComponent({
       getCardPosterUrl,
       getTitle,
       isMusicItem,
+      isActive,
       sectionTitle,
       emptyPlaceholder,
     }
@@ -255,7 +265,7 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.live-game::after {
+.live-frame::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -271,8 +281,8 @@ export default defineComponent({
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .live-game::after {
-    animation: live-frame 2.2s ease-in-out infinite alternate, live-colors 12s linear infinite;
+  .live-frame::after {
+    animation: live-frame 1.6s ease-in-out infinite alternate, live-colors 9s linear infinite;
   }
 }
 
