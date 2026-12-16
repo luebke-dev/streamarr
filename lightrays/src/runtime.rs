@@ -42,6 +42,11 @@ pub trait Runtime: Send + Sync {
     /// Stop the workload gracefully and clean up.
     async fn stop(&self, name: &str) -> Result<()>;
 
+    /// Only synchronous runtimes can snapshot a quiescent game directory.
+    async fn stop_game(&self, name: &str, _owner: &str, _app: Option<&str>) -> Result<()> {
+        self.stop(name).await
+    }
+
     /// One-shot resource usage snapshot.
     async fn stats(&self, name: &str) -> Result<ContainerStats>;
 

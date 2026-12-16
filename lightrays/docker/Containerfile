@@ -93,7 +93,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         # GStreamer runtime + plugins (including webrtcbin in plugins-bad)
-        wl-clipboard \
+        python3 wl-clipboard \
         gstreamer1.0-tools \
         gstreamer1.0-plugins-base \
         gstreamer1.0-plugins-good \
@@ -152,6 +152,7 @@ ENV LIGHTRAYS_HOSTNAME=Lightrays \
 EXPOSE 8080 8081 9090
 
 # ── Entrypoint ──────────────────────────────────────────────────────────────
+COPY docker/lightrays_saves.py /usr/local/lib/lightrays_saves.py
 COPY docker/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh
 

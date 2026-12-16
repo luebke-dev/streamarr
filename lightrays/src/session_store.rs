@@ -187,7 +187,10 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
             // Cleanup is best-effort across multiple subsystems; if the
             // runtime stop fails we still need to unload PulseAudio and
             // decrement metrics. Log so the failure isn't invisible.
-            if let Err(e) = runtime.stop(name).await {
+            if let Err(e) = runtime
+                .stop_game(name, &session.owner_sub, session.app_id.as_deref())
+                .await
+            {
                 log::warn!("Failed to stop workload {} during cleanup: {:#}", name, e);
             }
         }
