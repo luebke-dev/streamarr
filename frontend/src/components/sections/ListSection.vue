@@ -1,6 +1,13 @@
 <template>
-  <!-- Prefix mode: render each matched per-user list as its own row -->
-  <div v-if="prefixMode">
+  <MediaRowSection
+    v-if="mixForYou"
+    :title="$t('recs.for_you')"
+    :items="mixedItems"
+    :loading="loading"
+    @play-item="$emit('play-item', $event)"
+    @item-click="$emit('navigate-to-item', $event)"
+  />
+  <div v-else-if="prefixMode">
     <MediaRowSection
       @play-item="$emit('play-item', $event)"
       @item-click="$emit('navigate-to-item', $event)"
@@ -56,6 +63,31 @@ const hasRenderedPrefixLists = computed(() =>
   Object.prototype.hasOwnProperty.call(props.section, 'rendered_prefix_lists'),
 )
 const prefixMode = computed(() => !!props.section.config?.list_update_source_prefix)
+
+const mixForYou = computed(
+  () => !props.mediaType && props.section.config?.list_update_source_prefix === 'rec:for_you:',
+)
+
+// Preserve the recommendation ranking within each source, including cached home layouts.
+const mixedItems = computed(() => {
+  const sources = prefixLists.value.map((list) => list.items || [])
+  const limit = Math.max(1, Number(props.section.config?.max_items) || 20)
+  const seen = new Set()
+  const result = []
+  const longest = Math.max(0, ...sources.map((source) => source.length))
+  for (let rank = 0; rank < longest; rank++) {
+    for (const source of sources) {
+      const item = source[rank]
+      if (!item) continue
+      const key = item.guid || item.id
+      if (key == null || seen.has(key)) continue
+      seen.add(key)
+      result.push(item)
+      if (result.length >= limit) return result
+    }
+  }
+  return result
+})
 
 const listGuid = computed(
   () =>
