@@ -387,8 +387,11 @@ SMART_COLLECTION_DEFAULTS: list[dict[str, Any]] = [
 
 
 def _resolution_overlay(
-    slug: str, *, label: str, height_gte: int, z_order: int
+    slug: str, *, label: str, height_gte: int, z_order: int, height_lt: int | None = None
 ) -> dict[str, Any]:
+    limits = [{"field": "resolution.height", "op": "gte", "value": height_gte}]
+    if height_lt is not None:
+        limits.append({"field": "resolution.height", "op": "lt", "value": height_lt})
     return {
         "guid": _overlay_guid(slug),
         "slug": slug,
@@ -396,11 +399,7 @@ def _resolution_overlay(
         "description": f"Top-right '{label}' badge for {label} sources.",
         "media_scope": "BOTH",
         "target": "POSTER",
-        "condition": {
-            "all": [
-                {"field": "resolution.height", "op": "gte", "value": height_gte},
-            ]
-        },
+        "condition": {"all": limits},
         "elements": [
             {
                 "type": "text",
@@ -430,12 +429,14 @@ OVERLAY_DEFAULTS: list[dict[str, Any]] = [
         "overlay-1080p",
         label="1080p",
         height_gte=1080,
+        height_lt=2160,
         z_order=8,
     ),
     _resolution_overlay(
         "overlay-720p",
         label="720p",
         height_gte=720,
+        height_lt=1080,
         z_order=6,
     ),
     {

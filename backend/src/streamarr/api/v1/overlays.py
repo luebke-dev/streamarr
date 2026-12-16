@@ -24,7 +24,6 @@ from streamarr.models.overlay import (
     OverlayTemplate,
 )
 from streamarr.overlays import OverlayService
-from streamarr.overlays.context import build_render_context
 from streamarr.overlays.renderer import iter_template_entries
 from streamarr.overlays.service import _MEDIA_SCOPE_TOKENS, _resolve_image_url
 from streamarr.schemas.overlay import (
@@ -280,7 +279,7 @@ async def preview_item(
             return Response(content=base_bytes, media_type="image/jpeg")
 
         entries = iter_template_entries(templates)
-        context = build_render_context(item)
+        context = await service.render_context(item)
         rendered = service.renderer.render(base_bytes, entries, context)
         return Response(content=rendered.data, media_type="image/jpeg")
     finally:

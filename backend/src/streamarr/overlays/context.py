@@ -39,20 +39,7 @@ def _availability_value(item: MediaItem) -> str:
     return getattr(raw, "value", str(raw)) if raw is not None else ""
 
 
-def _max_height(item: MediaItem) -> int:
-    files = getattr(item, "files", None) or []
-    heights = [getattr(f, "height", None) or 0 for f in files]
-    return max(heights, default=0)
-
-
-def _max_width(item: MediaItem) -> int:
-    files = getattr(item, "files", None) or []
-    widths = [getattr(f, "width", None) or 0 for f in files]
-    return max(widths, default=0)
-
-
-def _file_attribute_any(item: MediaItem, attr: str) -> set[str]:
-    files = getattr(item, "files", None) or []
+def _file_attribute_any(files: list[Any], attr: str) -> set[str]:
     out: set[str] = set()
     for f in files:
         value = getattr(f, attr, None)
@@ -61,14 +48,15 @@ def _file_attribute_any(item: MediaItem, attr: str) -> set[str]:
     return out
 
 
-def build_render_context(item: MediaItem) -> dict[str, Any]:
+def build_render_context(item: MediaItem, *, descendants: list[Any] | None = None) -> dict[str, Any]:
     """Build the per-item context the renderer & condition DSL read.
 
     Keys are dotted strings — match what conditions store in their JSON.
     Values are primitives or simple containers so the DSL stays trivial.
     """
-    max_h = _max_height(item)
-    max_w = _max_width(item)
+    files = [*(getattr(item, "files", None) or []), *(descendants or [])]
+    max_h = max((getattr(f, "height", None) or 0 for f in files), default=0)
+    max_w = max((getattr(f, "width", None) or 0 for f in files), default=0)
     return {
         # Identity / classification
         "media_type": _media_type_value(item),
@@ -87,7 +75,7 @@ def build_render_context(item: MediaItem) -> dict[str, Any]:
         "resolution.height": max_h,
         "resolution.width": max_w,
         "resolution.label": resolution_label(max_h) or "",
-        "codecs.video": list(_file_attribute_any(item, "codec")),
-        "codecs.audio": list(_file_attribute_any(item, "audio_codec")),
-        "has_files": bool(getattr(item, "files", None) or []),
+        "codecs.video": list(_file_attribute_any(files, "codec")),
+        "codecs.audio": list(_file_attribute_any(files, "audio_codec")),
+        "has_files": bool(files),
     }

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import uuid
 from collections.abc import Sequence
 from dataclasses import dataclass, field
@@ -11,11 +12,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.models.media import MediaItem
+from streamarr.models.media import MediaFile, MediaItem, MediaType
 from streamarr.models.overlay import (
     OverlayApplication,
     OverlayMediaScope,
@@ -137,7 +138,7 @@ class OverlayService:
                 skipped_reason="no-source-url",
             )
 
-        context = build_render_context(item)
+        context = await self.render_context(item)
         templates = await self._load_templates(scope, target)
         applicable = [
             t for t in templates if evaluate_condition(t.condition, context)
@@ -176,6 +177,7 @@ class OverlayService:
         if (
             existing is not None
             and existing.source_hash == precomputed_hash
+            and os.path.isfile(existing.output_path)
         ):
             return OverlayApplyResult(
                 media_guid=media_guid,
@@ -223,9 +225,13 @@ class OverlayService:
             output_path=str(output_path),
             source_hash=render.source_hash,
         )
-        await self.image_cache.prune_overlays_for_item(
-            media_guid, {render.source_hash}
+        # Posters and backdrops share the same per-item output directory.
+        keep = await self.db.scalars(
+            select(OverlayApplication.source_hash).where(
+                OverlayApplication.media_item_guid == media_guid
+            )
         )
+        await self.image_cache.prune_overlays_for_item(media_guid, set(keep))
 
         return OverlayApplyResult(
             media_guid=media_guid,
@@ -250,13 +256,31 @@ class OverlayService:
         )
         if scope is None:
             return []
-        context = build_render_context(item)
+        context = await self.render_context(item)
         templates = await self._load_templates(scope, target)
         return [t for t in templates if evaluate_condition(t.condition, context)]
 
     # ------------------------------------------------------------------
     # DB helpers
     # ------------------------------------------------------------------
+
+    async def render_context(self, item: MediaItem) -> dict[str, Any]:
+        if item.media_type != MediaType.SHOWS:
+            return build_render_context(item)
+        # Series files live on direct children or episodes below seasons.
+        # Group by codecs so even long shows don't load each episode into memory.
+        children = select(MediaItem.guid).where(MediaItem.parent_guid == item.guid)
+        episodes = select(MediaItem.guid).where(MediaItem.parent_guid.in_(children))
+        stmt = (
+            select(
+                func.max(MediaFile.height).label("height"),
+                func.max(MediaFile.width).label("width"),
+                MediaFile.codec,
+            )
+            .where(MediaFile.media_item_guid.in_(children.union_all(episodes)))
+            .group_by(MediaFile.codec)
+        )
+        return build_render_context(item, descendants=list((await self.db.execute(stmt)).all()))
 
     async def _load_item(self, media_guid: uuid.UUID) -> MediaItem | None:
         stmt = (

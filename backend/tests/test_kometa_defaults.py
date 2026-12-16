@@ -19,14 +19,13 @@ from streamarr.metadata.list_sources import (
 from streamarr.schemas.mass_operation import _MassOperationCommon  # noqa: F401
 from streamarr.schemas.overlay import OverlayTemplateCreate
 from streamarr.schemas.smart_collection import SmartCollectionCreate
-from streamarr.smart_collections import build_builder, builder_types
+from streamarr.smart_collections import builder_types
 from streamarr.smart_collections.cron import parse_cron
 from streamarr.smart_collections.defaults import (
     OVERLAY_DEFAULTS,
     SMART_COLLECTION_DEFAULTS,
     all_default_slugs,
 )
-
 
 # ---------------------------------------------------------------------------
 # Identity invariants
@@ -132,3 +131,17 @@ def test_guid_is_stable_across_calls():
     second = _smart_guid("tmdb-popular-movies")
     assert first == second
     assert uuid.UUID(first).version == 5
+
+
+@pytest.mark.parametrize("height,expected", [
+    (480, []), (720, ["720p"]), (1079, ["720p"]), (1080, ["1080p"]),
+    (1440, ["1080p"]), (2160, ["4K"]), (4320, ["4K"]),
+])
+def test_only_one_resolution_badge_matches(height, expected):
+    from streamarr.overlays.conditions import evaluate_condition
+
+    assert [
+        entry["elements"][0]["text"] for entry in OVERLAY_DEFAULTS
+        if entry["slug"] in {"overlay-4k", "overlay-1080p", "overlay-720p"}
+        and evaluate_condition(entry["condition"], {"resolution.height": height})
+    ] == expected
