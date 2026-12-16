@@ -96,6 +96,7 @@
 </template>
 
 <script setup>
+import { overlayServeUrl } from 'src/utils/posters'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -127,7 +128,10 @@ const backdropUrl = usePosterSource(() => {
   const c = props.contentInfo
   if (!c) return null
   return (
+    (c.backdrop_path && overlayServeUrl(c, 'BACKDROP')) ||
     getTmdbBackdropUrl(c.backdrop_path, 'original') ||
+    (c.show_backdrop_path &&
+      overlayServeUrl({ guid: c.show_guid, media_type: 'SHOWS' }, 'BACKDROP')) ||
     getTmdbBackdropUrl(c.show_backdrop_path, 'original') ||
     getTmdbStillUrl(c.still_path, 'w780') ||
     null
@@ -139,7 +143,9 @@ const posterUrl = usePosterSource(() => {
   if (!c) return null
   return (
     getTmdbStillUrl(c.still_path, 'w500') ||
-    getTmdbPosterUrl(c.poster_path, 'w500') ||
+    ((c.poster_path || c.poster_url) && overlayServeUrl(c)) ||
+    getTmdbPosterUrl(c.poster_path || c.poster_url, 'w500') ||
+    (c.show_poster_path && overlayServeUrl({ guid: c.show_guid, media_type: 'SHOWS' })) ||
     getTmdbPosterUrl(c.show_poster_path, 'w500') ||
     null
   )

@@ -49,6 +49,7 @@ class ViewingHistoryRead(ViewingHistoryBase):
 class ViewingHistoryWithContent(ViewingHistoryRead):
     media_item: "MediaItemRead | None" = None
     show_title: str | None = None
+    show_guid: uuid.UUID | None = None
     season_number: int | None = None
     episode_number: int | None = None
 
@@ -66,6 +67,7 @@ class ContinueWatchingItem(BaseSchema):
     last_watched_at: datetime
     media_item: "MediaItemRead | None" = None
     show_title: str | None = None
+    show_guid: uuid.UUID | None = None
     season_number: int | None = None
     episode_number: int | None = None
 
@@ -94,6 +96,7 @@ class RecentlyWatchedItem(BaseSchema):
     last_watched_at: datetime
     media_item: "MediaItemRead | None" = None
     show_title: str | None = None
+    show_guid: uuid.UUID | None = None
     season_number: int | None = None
     episode_number: int | None = None
 

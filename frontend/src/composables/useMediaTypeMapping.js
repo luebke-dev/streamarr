@@ -1,4 +1,4 @@
-import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
+import { getMediaImageUrl } from 'src/composables/useMediaFormatters'
 
 /**
  * Maps a result.type (lowercased) to the card-component type expected by PosterCard.
@@ -61,13 +61,7 @@ export function useMediaTypeMapping() {
   }
 
   function getPosterUrl(result) {
-    if (result?.poster_path) {
-      return getTmdbImageUrl(result.poster_path, 'w500')
-    }
-    if (result?.backdrop_path) {
-      return getTmdbImageUrl(result.backdrop_path, 'w500')
-    }
-    return null
+    return getMediaImageUrl(result, { preferBackdrop: false, width: 'w500', fallback: null })
   }
 
   function getResultKey(result) {

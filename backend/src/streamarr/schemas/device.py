@@ -154,6 +154,7 @@ class DeviceSessionPlayQueueCreate(BaseModel):
 class DeviceSessionPlayCommandCreate(BaseModel):
     """Compatible play instruction for a connected device session."""
 
+    media_type: Literal["audio"] | None = None
     item_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
     play_command: DeviceSessionPlayCommand = "play_now"
     start_position_seconds: int | None = Field(default=None, ge=0)
@@ -239,6 +240,8 @@ class DeviceActiveSessionsResponse(BaseModel):
 
 class DeviceNowPlayingRead(BaseModel):
     """Normalized now-playing state for a device session."""
+
+    volume: float | None = None
 
     media_guid: uuid.UUID | None = None
     media_type: str | None = None

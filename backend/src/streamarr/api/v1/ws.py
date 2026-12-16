@@ -46,7 +46,7 @@ async def update_device_status(
     issue a single ``UPDATE ... WHERE`` instead of SELECT-then-update so
     each ping costs one round-trip instead of two.
     """
-    from sqlalchemy import and_, update
+    from sqlalchemy import and_, select, update
 
     # Resolve media_guid up-front; the WS payload may omit it or send
     # a string we must coerce.
@@ -66,6 +66,21 @@ async def update_device_status(
 
     async for db in get_db_session():
         try:
+            extra = {}
+            if "volume" in status_data or "queue_state" in status_data:
+                info = await db.scalar(
+                    select(Device.device_info).where(
+                        Device.user_id == UUID(user_id), Device.device_id == device_id
+                    ).with_for_update()
+                )
+                info = info if isinstance(info, dict) else {}
+                changes = {}
+                if "volume" in status_data:
+                    changes["playback_volume"] = status_data["volume"]
+                if "queue_state" in status_data:
+                    changes["queue_state"] = status_data["queue_state"]
+                if any(info.get(k) != v for k, v in changes.items()):
+                    extra["device_info"] = {**info, **changes}
             stmt = (
                 update(Device)
                 .where(
@@ -84,6 +99,7 @@ async def update_device_status(
                     playback_updated_at=now,
                     last_activity=now,
                     updated_at=now,
+                    **extra,
                 )
             )
             result = await db.execute(stmt)
@@ -98,6 +114,23 @@ async def update_device_status(
         except Exception as e:
             logger.error("Error updating device status: %s", e)
             await db.rollback()
+            return
+        if result.rowcount:
+            # The user channel is authenticated, private and shared across replicas.
+            await get_websocket_manager().broadcast_to_resource(
+                "user", user_id, "device_playback",
+                {
+                    "device_id": device_id,
+                    "media_guid": str(media_guid_value) if media_guid_value else None,
+                    "media_type": status_data.get("media_type"),
+                    "media_title": status_data.get("media_title"),
+                    "is_playing": status_data.get("is_playing", False),
+                    "position_seconds": status_data.get("position", 0),
+                    "duration_seconds": status_data.get("duration", 0),
+                    "volume": status_data.get("volume"),
+                    "updated_at": now.isoformat(),
+                },
+            )
         break
 
 

@@ -54,6 +54,7 @@ export function useVideoPlayerEvents({
   onPlayerError,
   setupMediaSession,
   checkEpisodeNavigation,
+  onCompleted,
   shouldAutoAdvanceOnEnded,
   playNextEpisode,
 }) {
@@ -250,15 +251,22 @@ export function useVideoPlayerEvents({
           mediaDuration,
         )
 
-        // Update WebSocket with current playback status
+        // Avoid publishing identical sub-second timeupdate frames to all devices.
+        const last = wsStore.currentPlayback?.value
+        const volume = playerState.value.muted ? 0 : playerState.value.volume
+        if (!last || last.mediaGuid !== uuid.value || last.isPlaying !== !!playerState.value.playing ||
+          Math.floor(last.position) !== Math.floor(realPosition) || last.volume !== volume) {
         wsStore.updatePlaybackStatus({
           isPlaying: playerState.value.playing || false,
           mediaType: contentType.value,
           mediaGuid: uuid.value,
           mediaTitle: contentInfo.value?.title || contentInfo.value?.name || '',
           position: realPosition,
+          volume,
           duration: videoDuration.value,
         })
+
+        }
 
         // Save progress every 10 seconds (check if we crossed a 10-second boundary)
         const currentInterval = Math.floor(realPosition / 10)
@@ -294,6 +302,7 @@ export function useVideoPlayerEvents({
     const dur = playerState.value?.duration || duration.value || videoDuration.value
     if (dur > 0) {
       updateProgress(dur, dur, { eventName: 'stop' })
+      if (contentType.value === 'episode') void onCompleted?.(uuid.value)
     }
 
     // Clear playback status on video end

@@ -122,6 +122,13 @@
 
         <!-- Time display + Volume + Close (right) -->
         <div class="right-controls row items-center no-wrap col-shrink">
+          <q-btn flat round dense icon="mdi-devices" :aria-label="$t('playPage.nativePlayback.transfer')">
+            <q-menu><div class="q-pa-md column">
+              <DesktopHandoff v-if="playerStore.currentTrack" :guid="playerStore.currentTrack.guid"
+                :position="playerStore.currentTime" :queue="{ids:playerStore.queue.map(t => t.guid),index:playerStore.queueIndex}"
+                @sent="playerStore.pause()" />
+            </div></q-menu>
+          </q-btn>
           <!-- Time display -->
           <div class="time-display text-caption text-grey-5 q-mr-sm gt-xs">
             {{ playerStore.formattedCurrentTime }} / {{ playerStore.formattedDuration }}
@@ -279,6 +286,7 @@
 </template>
 
 <script setup>
+import DesktopHandoff from 'src/components/DesktopHandoff.vue'
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'

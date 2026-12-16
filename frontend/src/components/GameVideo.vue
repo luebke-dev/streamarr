@@ -36,12 +36,110 @@
     :history="items"
     :busy="busy"
     :failed="failed"
-    @play="chooseMedia"
+    :current-device-id="auth.deviceId"
+    :device="remote.targetDevice"
+    @target="selectDevice"
+    @play="playSelection"
     @dismiss="dismiss"
   />
   <Teleport :to="dock || 'body'" :disabled="!dock">
     <div
-      v-if="!editing && nowPlaying.title"
+      v-if="!editing && !remoteDock && !episode && !music && suggestions.length"
+      class="remote-suggestions"
+    >
+      <q-btn
+        v-for="device in suggestions"
+        :key="device.device_id"
+        flat
+        dense
+        no-caps
+        icon="mdi-remote-tv"
+        @click="selectDevice(device)"
+      >
+        <span class="ellipsis"
+          >{{ device.name || device.browser || device.platform }} ·
+          {{ device.current_media_title }}</span
+        >
+      </q-btn>
+    </div>
+    <template v-if="remoteDock">
+      <div class="now-playing" aria-live="polite">
+        <strong class="ellipsis">{{
+          remoteDock.name || remoteDock.browser || remoteDock.platform
+        }}</strong>
+        <span class="ellipsis">{{
+          commandFailed
+            ? t('remoteControl.commandFailed')
+            : !online
+              ? t(
+                  remote.targetSessionLoading
+                    ? 'remoteControl.loadingSession'
+                    : 'remoteControl.sessionUnavailable',
+                )
+              : remoteMedia?.media_title ||
+                remoteDock.current_media_title ||
+                t('remoteControl.sessionReady')
+        }}</span>
+      </div>
+      <div v-if="remoteVolume && supported('volume')" class="pip-progress">
+        <input
+          type="range"
+          min="0"
+          max="100"
+          :value="receiverVolume == null ? 50 : Math.round(receiverVolume * 100)"
+          :aria-label="t('remoteControl.volume')"
+          @change="send('volume', { level: $event.target.valueAsNumber / 100 })"
+        />
+      </div>
+      <div v-else-if="remoteMedia?.duration_seconds > 0" class="pip-progress">
+        <span>{{ formatTime(remoteMedia.position_seconds || 0) }}</span>
+        <input
+          type="range"
+          min="0"
+          :max="remoteMedia.duration_seconds"
+          :value="remoteMedia.position_seconds || 0"
+          :aria-label="t('playPage.gameSeek')"
+          :disabled="!supported('seek')"
+          @change="send('seek', { position: $event.target.valueAsNumber })"
+        />
+        <span>{{ formatTime(remoteMedia.duration_seconds) }}</span>
+      </div>
+      <div class="video-controls" :style="{ '--video-key': 42 * scale + 'px' }">
+        <q-btn
+          v-for="[key, command, icon, label] in remoteKeys"
+          :key="key"
+          flat
+          dense
+          :disable="!supported(command || remoteToggle) || !remoteMedia?.media_guid"
+          :icon="icon || (remoteToggle === 'pause' ? 'mdi-pause' : 'mdi-play')"
+          :aria-label="
+            t(
+              'remoteControl.' +
+                (label || (remoteToggle === 'pause' ? 'pauseCommand' : 'playCommand')),
+            )
+          "
+          @click="remoteAction(key)"
+        />
+        <q-btn
+          v-if="supported('volume')"
+          flat
+          dense
+          icon="mdi-volume-high"
+          :aria-label="t('remoteControl.volume')"
+          :aria-pressed="remoteVolume"
+          @click="remoteVolume = !remoteVolume"
+        />
+        <q-btn
+          flat
+          dense
+          icon="mdi-close"
+          :aria-label="t('remoteControl.disconnect')"
+          @click="selectDevice(null)"
+        />
+      </div>
+    </template>
+    <div
+      v-if="!remoteDock && !editing && nowPlaying.title"
       class="now-playing"
       aria-live="polite"
       :title="[nowPlaying.title, nowPlaying.detail].filter(Boolean).join(' · ')"
@@ -58,7 +156,7 @@
       <strong class="ellipsis">{{ nowPlaying.title }}</strong>
       <span v-if="nowPlaying.detail" class="ellipsis">{{ nowPlaying.detail }}</span>
     </div>
-    <div v-if="!editing && total > 0 && (episode || music)" class="pip-progress">
+    <div v-if="!remoteDock && !editing && total > 0 && (episode || music)" class="pip-progress">
       <span>{{ formatTime(position) }}</span>
       <input
         type="range"
@@ -72,7 +170,7 @@
       <span>−{{ formatTime(Math.max(0, total - position)) }}</span>
     </div>
     <div
-      v-if="music && !editing"
+      v-if="!remoteDock && music && !editing"
       class="video-controls"
       :style="{ '--video-key': 42 * scale + 'px' }"
     >
@@ -104,7 +202,7 @@
       <q-btn flat dense icon="mdi-close" :aria-label="t('common.close')" @click="close()" />
     </div>
     <div
-      v-if="editing || episode"
+      v-if="!remoteDock && (editing || episode)"
       class="video-controls"
       :style="{
         opacity: editing ? 1 : opacity,
@@ -328,12 +426,15 @@
 <script setup>
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { posterUrl } from 'src/utils/posters'
+import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { useGameRemote } from 'src/composables/useGameRemote'
 import GameMediaPicker from './GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import {
+  getMyDevices,
   getContinueWatching,
   getShowResume,
   saveViewingHistory,
@@ -569,6 +670,90 @@ const frameSize = computed(() => props.frame?.size ?? 100)
 const large = computed(() => frameSize.value > 100)
 const { t } = useI18n()
 const auth = useAuthStore()
+const {
+  remote,
+  volume: receiverVolume,
+  select,
+  action: remoteAction,
+  send,
+  supported,
+  failed: commandFailed,
+  toggle: remoteToggle,
+  online,
+} = useGameRemote(() => props.avoidToolbar && !props.editing, updateSuggestion)
+const suggestions = ref([])
+let devices = []
+let refreshed = 0
+function updateSuggestion(data) {
+  const match = devices.find((d) => d.device_id === data.device_id)
+  if (!match) return
+  match.is_playing = data.is_playing
+  match.current_media_title = data.media_title
+  suggestions.value = devices.filter((d) => d.is_playing && d.current_media_title)
+}
+watch(
+  () => props.avoidToolbar,
+  async (visible) => {
+    if (!visible || !auth.deviceId || remote.targetDevice || Date.now() - refreshed < 10000) return
+    refreshed = Date.now()
+    try {
+      const data = await getMyDevices({ page_size: 50 })
+      devices = otherOnlineDevices(data.items || [], auth.deviceId)
+      suggestions.value = devices.filter((d) => d.is_playing && d.current_media_title)
+    } catch {
+      suggestions.value = []
+    }
+  },
+  { immediate: true },
+)
+const remoteDock = computed(() => !props.editing && remote.targetDevice)
+const remoteMedia = computed(() => remote.targetNowPlaying)
+const lockPlayer = window.Capacitor?.Plugins?.StreamarrPlayer
+function lockControls(data) {
+  if (typeof lockPlayer?.remoteMedia === 'function') lockPlayer.remoteMedia(data).catch(() => {})
+}
+watch([remoteMedia, online, () => auth.user?.guid], ([media, active, owner]) => {
+  if (!active || !owner || !media?.media_guid) return lockControls({})
+  lockControls({
+    owner,
+    device: remote.targetDevice.device_id,
+    name: remote.targetDevice.name || remote.targetDevice.browser || 'Streamarr',
+    title: media.media_title || 'Streamarr',
+    playing: media.is_playing,
+    position: media.position_seconds,
+    duration: media.duration_seconds,
+    commands: remote.supportedCommands,
+  })
+})
+onBeforeUnmount(() => lockControls({}))
+const remoteVolume = ref(false)
+const remoteKeys = [
+  ['previous', 'previous', 'mdi-skip-previous', 'previous'],
+  ['rewind', 'skip_backward', 'mdi-rewind-10', 'skipBackward'],
+  ['pause', '', '', ''],
+  ['forward', 'skip_forward', 'mdi-fast-forward-10', 'skipForward'],
+  ['next', 'next', 'mdi-skip-next', 'next'],
+  ['stop', 'stop', 'mdi-stop', 'stopCommand'],
+]
+function selectDevice(device) {
+  remoteVolume.value = false
+  select(device)
+  if (visible.value) dismiss()
+  emit('show-toolbar')
+}
+async function playSelection(item, queue) {
+  if (!remote.targetDevice) return chooseMedia(item, queue)
+  if (busy.value) return
+  const guid = item.song_guid || item.episode_guid || item.movie_guid
+  busy.value = true
+  const id = ++generation
+  const ok = await send('play_command', { guid, position: item.progress_seconds || 0 })
+  if (generation !== id) return
+  busy.value = false
+  dismiss()
+  emit('show-toolbar')
+  return ok
+}
 const visible = ref(false)
 const busy = ref(false)
 const failed = ref(false)
@@ -903,19 +1088,18 @@ watch(episode, () => {
 const markers = ref(null)
 const prefs = ref({})
 const duration = computed(() => player.state.value.duration || 0)
-const { showSkipIntro, activeIntroMarker, creditsTarget, skipToPosition } =
-  useSkipMarkers({
-    markers,
-    playbackPrefs: prefs,
-    transcodeStartPosition: ref(0),
-    streamPosition: computed(() => player.state.value.position || 0),
-    videoDuration: duration,
-    onSkip: (seconds) => {
-      if (!current || !player.state.value.loaded || busy.value) return
-      if (seconds >= duration.value) finish()
-      else player.seek(seconds)
-    },
-  })
+const { showSkipIntro, activeIntroMarker, creditsTarget, skipToPosition } = useSkipMarkers({
+  markers,
+  playbackPrefs: prefs,
+  transcodeStartPosition: ref(0),
+  streamPosition: computed(() => player.state.value.position || 0),
+  videoDuration: duration,
+  onSkip: (seconds) => {
+    if (!current || !player.state.value.loaded || busy.value) return
+    if (seconds >= duration.value) finish()
+    else player.seek(seconds)
+  },
+})
 
 const skip = computed(() => {
   if (waiting.value) return null
@@ -1170,6 +1354,7 @@ onBeforeUnmount(close)
 // Shared by the game window shortcuts and the normal controller controls.
 function action(name) {
   if (name === 'picker') return openPicker()
+  if (remoteDock.value) return remoteAction(name)
   if (music.value && ['pause', 'previous', 'next'].includes(name)) {
     return name === 'pause' ? music.value.togglePlay() : music.value[name]()
   }
@@ -1367,6 +1552,15 @@ defineExpose({
   place-items: center;
   color: white;
   background: var(--game-glass);
+}
+.remote-suggestions {
+  display: flex;
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 3px 8px;
+}
+.remote-suggestions span {
+  max-width: 52vw;
 }
 .video-controls {
   flex: none;

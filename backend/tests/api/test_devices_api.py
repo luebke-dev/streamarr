@@ -4,15 +4,12 @@ import json
 import uuid
 from datetime import UTC, datetime
 
-import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models import ActivityLog, Device, User
 from streamarr.models.media import AvailabilityStatus, MediaFile, MediaItem, MediaType
-
-from .conftest import auth_headers
 
 
 # ---------------------------------------------------------------------------
@@ -503,6 +500,7 @@ class TestDeviceCommands:
             json={
                 "item_ids": [str(first_guid), str(second_guid)],
                 "play_command": "play_next",
+                "media_type": "audio",
                 "start_index": 1,
                 "start_position_ticks": 420_000_000,
                 "media_source_id": "source-1",
@@ -520,6 +518,7 @@ class TestDeviceCommands:
         assert manager.calls[0]["payload"] == {
             "item_ids": [str(first_guid), str(second_guid)],
             "play_command": "play_next",
+            "media_type": "audio",
             "start_position_seconds": 42,
             "start_position_ticks": 420_000_000,
             "media_source_id": "source-1",

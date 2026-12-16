@@ -1,6 +1,14 @@
 // English translations for the application
 
 export default {
+  inbox: {
+    title: 'Notifications',
+    all: 'Mark all as read',
+    refresh: 'Refresh',
+    empty: 'No notifications',
+    end: 'End game session?',
+    error: 'Action failed. Please try again.',
+  },
   acquisition: {
     calendarStart: '31 days from',
     acquisition: 'Acquisition',
@@ -344,6 +352,12 @@ export default {
     downloadQueued: 'Preparing …',
     downloadFailed: 'Download failed',
     playOffline: 'Play offline',
+    hideRecommendation: 'Not interested',
+    undoRecommendation: 'Allow recommendations again',
+    nextDownload: 'Download upcoming episodes on unmetered Wi-Fi',
+    downloadCount: 'Episodes ahead',
+    downloadSpace: 'Storage limit (GB)',
+    downloadCleanup: 'Remove automatically downloaded episodes after playback',
     emptyDownloads: 'No downloads available',
     downloadsTitle: 'Downloads',
     downloadReady: 'Available on this device',
@@ -1198,6 +1212,9 @@ export default {
 
   // Remote Control
   remoteControl: {
+    localPlayback: 'On this device',
+    disconnect: 'Disconnect remote control',
+    commandFailed: 'Command failed',
     title: 'Remote Control',
     loading: 'Loading targets...',
     noDevices: 'No targets found',
@@ -1275,6 +1292,13 @@ export default {
     skipModeAuto: 'Skip automatically',
     skipModeDisabled: 'Disabled',
     gaming: 'Cloud Gaming',
+    gamePush: 'Game session push notifications',
+    pushDirect: 'Direct WebSocket connection to your server. Android shows a silent service notification.',
+    pushFirebase: 'Firebase via the push bridge. Google receives an update signal without game or account details.',
+    pushReady: 'Connected',
+    pushWaiting: 'Connecting…',
+    pushFallback: 'Push unavailable. Streamarr checks the server periodically.',
+    pushNoPermission: 'Allow notifications in Android settings.',
     gamingDescription: 'Streaming, controls and audio for your games',
     gameQuality: 'Video and connection',
     gameNetworkHint: 'Choose a profile to edit. Streamarr switches between Wi-Fi and mobile data automatically during play.',
@@ -1856,6 +1880,7 @@ export default {
 
   // Search Results Page
   searchResultsPage: {
+    people: 'People',
     // Header
     searchResults: 'Search Results',
     forQuery: 'for "{query}"',

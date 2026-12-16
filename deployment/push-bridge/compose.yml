@@ -1,0 +1,24 @@
+name: streamarr-push
+services:
+  bridge:
+    build: ../../backend
+    command: ["/app/.venv/bin/python", "-m", "uvicorn", "streamarr.push_bridge:app", "--host", "0.0.0.0", "--port", "8000", "--no-access-log"]
+    environment:
+      REDIS_URL: redis://limits:6379/0
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase
+    secrets: [firebase]
+    ports: ["127.0.0.1:8089:8000"]
+    depends_on: [limits]
+    restart: unless-stopped
+    read_only: true
+    security_opt: ["no-new-privileges:true"]
+  limits:
+    image: redis:7-alpine
+    volumes: ["quota:/data"]
+    command: ["redis-server", "--save", "", "--appendonly", "yes", "--maxmemory", "64mb", "--maxmemory-policy", "noeviction"]
+    restart: unless-stopped
+secrets:
+  firebase:
+    file: ${STREAMARR_FIREBASE_ACCOUNT:?Set an external service account file}
+volumes:
+  quota:

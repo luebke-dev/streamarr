@@ -1033,9 +1033,31 @@ class TestViewingStatsExtended:
         assert data["in_progress_content"] == 1
         assert data["total_watch_time_seconds"] == 8800
 
+    @pytest.mark.parametrize("typed", [False, True], ids=["legacy", "typed"])
     async def test_stats_with_episodes(
-        self, client: AsyncClient, test_user: User, user_headers, show_hierarchy
+        self,
+        client: AsyncClient,
+        test_user: User,
+        user_headers,
+        show_hierarchy,
+        db_session: AsyncSession,
+        typed: bool,
     ):
+        if typed:
+            show_hierarchy["season"].media_type = MediaType.SEASONS
+            for key in ("ep1", "ep2"):
+                show_hierarchy[key].media_type = MediaType.EPISODES
+
+        # A completed season must not inflate the episode count.
+        db_session.add(
+            ViewingHistory(
+                user_guid=test_user.guid,
+                media_item_guid=show_hierarchy["season"].guid,
+                is_completed=True,
+            )
+        )
+        await db_session.commit()
+
         for ep_key in ("ep1", "ep2"):
             ep = show_hierarchy[ep_key]
             await client.post(

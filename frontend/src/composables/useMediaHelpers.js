@@ -25,9 +25,9 @@ export function useMediaHelpers() {
   const { t } = useI18n()
 
   const getPosterUrl = (media) => {
-    if (media?.poster_url) return getTmdbPosterUrl(media.poster_url)
-    if (!media?.poster_path) return null
-    return overlayServeUrl(media) || getTmdbPosterUrl(media.poster_path)
+    const poster = media?.poster_url || media?.poster_path
+    if (!poster) return null
+    return overlayServeUrl(media) || getTmdbPosterUrl(poster)
   }
 
   const getBackdropUrl = (media) => {

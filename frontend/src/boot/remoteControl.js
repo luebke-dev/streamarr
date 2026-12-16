@@ -6,6 +6,8 @@
  * it navigates to the PlayPage to start playback.
  */
 
+import { useAudioPlayerStore } from 'stores/audioPlayer'
+import { syncMusic, controlMusic, playMusicQueue } from 'src/services/musicConnect'
 import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
@@ -45,6 +47,9 @@ export default boot(({ router, app }) => {
     if (import.meta.hot) import.meta.hot.dispose(stop)
   }
   const remoteControlStore = useRemoteControlStore()
+  const audio = useAudioPlayerStore()
+  const stopMusicSync = syncMusic(audio, ws, router.currentRoute)
+  if (import.meta.hot) import.meta.hot.dispose(stopMusicSync)
 
   unsubscribe = ws.on('remote_control', async (data) => {
     const { command, payload, from_device_id, from_user_id } = data
@@ -58,6 +63,13 @@ export default boot(({ router, app }) => {
     logger.debug('[RemoteControl Boot] Command received:', command, payload)
 
     if (!payload) return
+    if (!/^\/(offline\/)?play\//.test(router.currentRoute?.value?.path || "")) {
+      if (command === 'play_command' && payload.media_type === 'audio') {
+        await playMusicQueue(audio, payload.item_ids, payload.start_index || 0, payload.start_position_seconds)
+        return
+      }
+      if (controlMusic(audio, command, payload)) return
+    }
     // The player-specific receiver only exists on PlayPage. Remote starts must
     // also work while the desktop is showing its library or settings.
     if (command === 'play' || command === 'play_media') {

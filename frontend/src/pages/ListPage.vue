@@ -475,7 +475,7 @@ const existingListItemKeys = computed(() => {
 // movies/shows so 4K/HDR badges show up on list cards.
 function getItemPoster(item) {
   if (!item.item_data) return null
-  const overlay = overlayServeUrl(item.item_data)
+  const overlay = overlayServeUrl({ type: item.item_type, ...item.item_data })
   if (overlay) return overlay
   if (!item.item_data.poster_path) return null
   return getTmdbImageUrl(item.item_data.poster_path, 'w500')
@@ -546,6 +546,8 @@ function addItemActionLabel(item) {
 function addItemPoster(item) {
   const poster = item.poster_path || item.image || item.image_url || item.cover_url
   if (!poster) return null
+  const overlay = overlayServeUrl(item)
+  if (overlay) return overlay
   if (poster.startsWith?.('http')) return poster
   return getTmdbImageUrl(poster, 'w185')
 }

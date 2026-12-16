@@ -117,6 +117,20 @@
           </div>
 
           <template v-else>
+            <section v-if="people.length" class="q-mb-lg">
+              <h2 class="text-subtitle1 q-my-sm">{{ t('searchResultsPage.people') }}</h2>
+              <div class="row no-wrap q-gutter-sm scroll q-pb-sm">
+                <q-btn v-for="person in people" :key="person.guid" rounded no-caps
+                  class="col-auto" color="grey-9" :to="'/person/' + person.guid"
+                  :data-couch-item="'person-' + person.guid">
+                  <q-avatar size="34px" class="q-mr-sm">
+                    <ArtworkImage v-if="person.profile_path" :src="getTmdbImageUrl(person.profile_path, 'w185')" fit="cover" />
+                    <q-icon v-else name="mdi-account" />
+                  </q-avatar>
+                  {{ person.name }}
+                </q-btn>
+              </div>
+            </section>
             <aside v-if="tvActive && preview" class="search-preview">
               <ArtworkImage
                 v-if="getPosterUrl(preview)"
@@ -194,6 +208,8 @@
 const searches = new WeakMap()
 </script>
 <script setup>
+import { usePersonResults } from 'src/composables/usePersonResults'
+import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 import SearchGrid from 'components/SearchGrid.vue'
 import PosterCaption from 'components/PosterCaption.vue'
 import { useAuthStore } from 'src/stores/auth'
@@ -318,12 +334,13 @@ const activeFilterCount = computed(
 )
 
 const hasSearchContext = computed(() => Boolean(searchQuery.value || isBrowseMode.value))
+const people = usePersonResults(searchQuery, computed(() => !!filters.value.media_type || activeFilterCount.value > 0))
 const hasNoResults = computed(
   () =>
-    hasSearchContext.value && searchResults.value.length === 0 && listResults.value.length === 0,
+    hasSearchContext.value && searchResults.value.length === 0 && listResults.value.length === 0 && !people.value.length,
 )
 const resultSummary = computed(() =>
-  t('searchResultsPage.resultsFound', { count: totalResults.value }),
+  t('searchResultsPage.resultsFound', { count: totalResults.value + people.value.length }),
 )
 const resultsHeading = computed(() =>
   searchQuery.value ? searchQuery.value : t('searchResultsPage.searchResults'),
@@ -335,7 +352,7 @@ const preview = computed(() =>
 )
 
 function resultKey(item, idx) {
-  return item.guid ?? getResultKey(item) ?? idx
+  return item.guid ?? [item.type, getResultKey(item), idx].join(':')
 }
 
 // --- Type tabs -------------------------------------------------------------

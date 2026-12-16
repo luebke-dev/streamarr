@@ -29,6 +29,17 @@ from streamarr.utils.net import UnsafeUrlError, assert_safe_url
 logger = logging.getLogger(__name__)
 
 
+async def _inbox_changed(user_id: UUID) -> None:
+    from streamarr.services.websocket import get_websocket_manager
+
+    try:
+        await get_websocket_manager().broadcast_to_resource(
+            "user", str(user_id), "inbox_changed", {}
+        )
+    except Exception:
+        logger.warning("Inbox refresh deferred until reconnect")
+
+
 class NotificationService:
     """Service for managing notifications"""
 
@@ -52,6 +63,7 @@ class NotificationService:
         await self.db.commit()
         await self.db.refresh(db_notification)
         logger.info("Created notification id=%s user_id=%s type=%s", db_notification.guid, notification_create.user_id, notification_create.notification_type)
+        await _inbox_changed(db_notification.user_id)
         return db_notification
 
     async def get_by_id(self, notification_id: UUID) -> Notification | None:
@@ -187,6 +199,7 @@ class NotificationService:
         self.db.add(notification)
         await self.db.commit()
         await self.db.refresh(notification)
+        await _inbox_changed(notification.user_id)
         logger.debug("Marked notification as read id=%s", notification_id)
         return notification
 
@@ -209,6 +222,7 @@ class NotificationService:
         result = await self.db.execute(stmt)
         await self.db.commit()
 
+        await _inbox_changed(user_id)
         logger.info("Marked all notifications as read for user_id=%s count=%d", user_id, result.rowcount)
         return result.rowcount
 
@@ -218,8 +232,10 @@ class NotificationService:
         if not notification:
             return False
 
+        owner = notification.user_id
         await self.db.delete(notification)
         await self.db.commit()
+        await _inbox_changed(owner)
         return True
 
     async def delete_all_for_user(self, user_id: UUID) -> int:
@@ -234,6 +250,7 @@ class NotificationService:
 
         result = await self.db.execute(stmt)
         await self.db.commit()
+        await _inbox_changed(user_id)
 
         return result.rowcount
 

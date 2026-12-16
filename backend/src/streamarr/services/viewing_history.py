@@ -26,6 +26,17 @@ from streamarr.services.media_hierarchy import (
 )
 
 
+def _episode_filter():
+    """Match explicit episodes and legacy SHOWS rows below a season."""
+    return or_(
+        MediaItem.media_type == MediaType.EPISODES,
+        and_(
+            MediaItem.media_type == MediaType.SHOWS,
+            MediaItem.parent.has(MediaItem.parent_guid.isnot(None)),
+        ),
+    )
+
+
 async def _enqueue_rec_rebuilds_for_watcher_and_friends(
     db: AsyncSession, user_guid: uuid.UUID
 ) -> None:
@@ -391,15 +402,7 @@ class ViewingHistoryService:
             )
         elif content_type == "episode":
             query = query.where(
-                ViewingHistory.media_item.has(
-                    or_(
-                        MediaItem.media_type == MediaType.EPISODES,
-                        and_(
-                            MediaItem.media_type == MediaType.SHOWS,
-                            MediaItem.parent_guid.isnot(None),
-                        ),
-                    )
-                )
+                ViewingHistory.media_item.has(_episode_filter())
             )
         elif content_type == "game":
             query = query.where(
@@ -472,8 +475,7 @@ class ViewingHistoryService:
             .join(MediaItem)
             .where(
                 ViewingHistory.user_guid == user_guid,
-                MediaItem.media_type == MediaType.SHOWS,
-                MediaItem.parent_guid.isnot(None),
+                _episode_filter(),
                 ViewingHistory.is_completed == True,  # noqa: E712
             )
         ) or 0

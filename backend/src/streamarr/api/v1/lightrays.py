@@ -15,6 +15,8 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.api.v1.game_push import queue_sync, session_cards
+from streamarr.api.v1.game_push import router as push_router
 from streamarr.models.media import MediaType
 from streamarr.services.cloud import game_ice
 from streamarr.services.container_profiles import (
@@ -22,6 +24,9 @@ from streamarr.services.container_profiles import (
     compute_app_id,
     resolve_launch_config,
 )
+from streamarr.services.game_push import INACTIVITY_KEY as _INACTIVITY_KEY
+from streamarr.services.game_push import InactivitySettings
+from streamarr.services.game_push import inactivity_settings as _inactivity_settings
 from streamarr.services.lightrays import (
     create_lightrays_token,
     get_session_record,
@@ -45,6 +50,7 @@ from streamarr.services.viewing_history import ViewingHistoryService
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+router.include_router(push_router)
 
 # Root of the Lightrays persistent-state dir, mounted (read-only) into the
 # backend by the compose stack. Lightrays lays out per-app state under
@@ -394,6 +400,7 @@ async def lightrays_launch(
     except Exception as exc:
         logger.warning("Failed to write game stream history: %s", exc)
 
+    await queue_sync(str(current_user.guid))
     return LaunchResponse(
         session_id=session_id,
         websocket_url=data.get("websocket_url") or data.get("ws_url") or "",
@@ -405,19 +412,6 @@ async def lightrays_launch(
             via_link=request.headers.get("x-streamarr-remote") == "1",
         ) or [],
     )
-
-
-class InactivitySettings(BaseModel):
-    enabled: bool = Field(default=True, strict=True)
-    minutes: int = Field(default=30, strict=True, ge=1, le=1440)
-
-
-_INACTIVITY_KEY = "lightrays.inactivity_notification"
-
-
-async def _inactivity_settings(session: DatabaseSession) -> InactivitySettings:
-    value = await SettingsService(session).get(_INACTIVITY_KEY, {})
-    return InactivitySettings.model_validate(value)
 
 
 @router.get("/inactivity")
@@ -445,17 +439,8 @@ async def active_sessions(
     response.headers["Cache-Control"] = "private, no-store"
     if not permissions or permissions.max_game_streams <= 0:
         return []
-    try:
-        items, _ = await owned_sessions(str(current_user.guid), previews=previews)
-        if items:
-            settings = await _inactivity_settings(session)
-            for item in items:
-                item["inactivity_minutes"] = settings.minutes if settings.enabled else 0
-        return items
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503, detail="Game sessions unavailable"
-        ) from exc
+    return await session_cards(str(current_user.guid), session, previews)
+
 
 
 class CompanionMedia(BaseModel):
@@ -604,6 +589,7 @@ async def _stop_game(body, db, current_user, *, end: bool):
             status_code=502, detail="Failed to stop streaming session"
         ) from exc
 
+    await queue_sync(str(current_user.guid))
     if result.get("status") == "detached":
         return result
 

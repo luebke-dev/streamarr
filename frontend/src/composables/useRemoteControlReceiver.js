@@ -72,6 +72,7 @@ export function useRemoteControlReceiver({
   wsStore,
   videoJsPlayer,
   nativePlayer = null,
+  onNativeVolume,
   router,
   remoteControlStore,
   transcodeStartPosition,
@@ -102,6 +103,7 @@ export function useRemoteControlReceiver({
     if (nativePlayer?.state?.value?.active && ['pause', 'resume', 'play', 'stop', 'seek', 'volume', 'mute', 'skip_forward', 'skip_backward'].includes(command)) {
       try {
         if (!await applyNativeRemoteCommand(nativePlayer, command, payload || {})) return
+        if (command === 'volume') onNativeVolume?.(payload.level)
         remoteControlStore.isRemoteControlled = true
         remoteControlStore.remoteController = data.from_device_id
         if (command === 'stop') router.back()
@@ -171,6 +173,7 @@ export function useRemoteControlReceiver({
         }
         break
       case 'play_command': {
+        if (payload?.media_type === 'audio') return
         const itemIds = Array.isArray(payload?.item_ids) ? payload.item_ids : []
         const startIndex = Number.isInteger(payload?.start_index) ? payload.start_index : 0
         const targetItemId = itemIds[startIndex] || itemIds[0]

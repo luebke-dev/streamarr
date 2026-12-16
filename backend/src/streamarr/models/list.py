@@ -138,6 +138,7 @@ class List(Base):
             "uq_list_global_update_source",
             "update_source",
             unique=True,
+            sqlite_where=text("owner_guid IS NULL AND update_source IS NOT NULL"),
             postgresql_where=text(
                 "owner_guid IS NULL AND update_source IS NOT NULL"
             ),
@@ -147,6 +148,7 @@ class List(Base):
             "owner_guid",
             "update_source",
             unique=True,
+            sqlite_where=text("owner_guid IS NOT NULL AND update_source IS NOT NULL"),
             postgresql_where=text(
                 "owner_guid IS NOT NULL AND update_source IS NOT NULL"
             ),

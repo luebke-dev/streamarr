@@ -27,7 +27,7 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Keep only the current, expiring access token. Refresh remains with the app. */
+/** Serialises account changes, push registration and session snapshots. */
 internal object GameSessions {
     private const val channel = "game_sessions"
     private const val job = 7245
@@ -35,7 +35,7 @@ internal object GameSessions {
     private const val idleId = 7246
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
-    private var generation = 0
+    @Volatile private var generation = 0
     private var local = ""
     private val posted = mutableMapOf<String, Pair<String, Long>>()
     var onUnauthorized: ((String) -> Unit)? = null
@@ -58,6 +58,65 @@ internal object GameSessions {
         return JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12)))
     }
 
+    private fun save(c: Context, data: JSONObject) {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val target = file(c)
+        val temp = File(target.parentFile, "$channel.new")
+        temp.writeBytes(cipher.iv + cipher.doFinal(data.toString().toByteArray()))
+        check(temp.renameTo(target))
+    }
+
+    // Use the existing encrypted account and serial worker even when the WebView sleeps.
+    fun remote(c: Context, owner: String, device: String, command: String, seconds: Long?) {
+        val version = generation
+        worker.execute {
+            runCatching {
+                val data = read(c)
+                if (version != generation || owner != data.optString("owner")) return@execute
+                val base = data.getString("url").removeSuffix("/lightrays/sessions")
+                val url = URL(base + "/devices/by-id/" + android.net.Uri.encode(device) + "/commands")
+                val conn = url.openConnection() as HttpURLConnection
+                try {
+                    conn.instanceFollowRedirects = false
+                    conn.connectTimeout = 4000
+                    conn.readTimeout = 5000
+                    conn.requestMethod = "POST"
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json")
+                    conn.setRequestProperty("Authorization", "Bearer " + data.getString("token"))
+                    val payload = JSONObject().put("position", seconds)
+                    val body = JSONObject().put("command", command).put("payload", payload)
+                    conn.outputStream.use { it.write(body.toString().toByteArray()) }
+                    if (conn.responseCode == 401) main.post { onUnauthorized?.invoke(owner) }
+                } finally {
+                    conn.disconnect()
+                }
+            }.onFailure { android.util.Log.w("RemoteMedia", "Remote command unavailable") }
+        }
+    }
+
+    fun readPush(c: Context, callback: (JSONObject?) -> Unit) {
+        val version = generation
+        worker.execute {
+            val data = runCatching { read(c) }.getOrNull()?.takeIf(GamePush::active)
+            main.post { callback(data.takeIf { version == generation }) }
+        }
+    }
+
+    fun renewPush(c: Context) {
+        worker.execute {
+            val old = runCatching { read(c) }.getOrNull() ?: return@execute
+            if (!old.optBoolean("push")) return@execute
+            runCatching {
+                val next = JSONObject(old.toString()).put("renew", true)
+                GamePush.configure(c, old, next)
+                next.remove("renew")
+                save(c, next)
+            }
+        }
+    }
+
     // Main thread. Invalidate in-flight responses before changing accounts.
     fun configure(c: Context, data: JSObject) {
         generation++
@@ -70,15 +129,22 @@ internal object GameSessions {
         if (!enabled || c.getSharedPreferences(channel, Context.MODE_PRIVATE).all.values.any {
                 !(it as? String).orEmpty().startsWith("$owner/")
             }) render(c, "", JSONArray())
+        val version = generation
+        val next = if (enabled) JSONObject(data.toString()) else null
+        if (next?.optBoolean("push") != true) PushTransport.stop(c)
         worker.execute {
-            file(c).delete()
-            if (enabled) runCatching {
-                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                cipher.init(Cipher.ENCRYPT_MODE, key())
-                file(c).writeBytes(cipher.iv + cipher.doFinal(data.toString().toByteArray()))
+            val old = runCatching { read(c) }.getOrNull()
+            if (next == null || !GamePush.sameAccount(old, next)) file(c).delete()
+            runCatching { GamePush.configure(c, old, next) }
+            val ready = next != null && runCatching { save(c, next) }.isSuccess && GamePush.active(next)
+            main.post {
+                if (version == generation) {
+                    if (ready) PushTransport.start(c) else PushTransport.stop(c)
+                }
             }
         }
         if (!enabled) {
+            RemoteMedia.clear(c)
             scheduler.cancel(job)
             return
         }
@@ -89,7 +155,14 @@ internal object GameSessions {
         polling = object : Runnable {
             override fun run() {
                 refresh(c) {
-                    if (polling === this) main.postDelayed(this, if (posted.isEmpty()) 20000L else 15000L)
+                    if (polling === this) {
+                        val interval = when {
+                            !PushTransport.connected -> if (posted.isEmpty()) 20000L else 15000L
+                            posted.isEmpty() -> 900000L
+                            else -> 60000L
+                        }
+                        main.postDelayed(this, interval)
+                    }
                 }
             }
         }.also { it.run() }
@@ -102,15 +175,22 @@ internal object GameSessions {
             val pictures = mutableMapOf<String, Bitmap>()
             val result = runCatching {
                 val data = read(c)
-                val conn = URL(data.getString("url") + "?previews=true").openConnection() as HttpURLConnection
+                val push = GamePush.active(data)
+                val url = if (push) GamePush.url(data) else data.getString("url") + "?previews=true"
+                val conn = URL(url).openConnection() as HttpURLConnection
                 try {
                     conn.connectTimeout = 5000
                     conn.readTimeout = 6000
                     conn.instanceFollowRedirects = false
-                    conn.setRequestProperty("Authorization", "Bearer " + data.getString("token"))
+                    conn.setRequestProperty("Authorization", if (push) "Push " + data.getString("pushToken")
+                        else "Bearer " + data.getString("token"))
                     val rows = when (conn.responseCode) {
                         200 -> JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
                         401 -> {
+                            if (push) {
+                                data.remove("pushToken")
+                                save(c, data)
+                            }
                             expiredOwner = data.getString("owner")
                             null
                         }
@@ -134,6 +214,7 @@ internal object GameSessions {
             main.post {
                 if (version == generation) {
                     expiredOwner?.let { owner ->
+                        PushTransport.stop(c)
                         // Hide private cards until reauthenticated, preserving dismissal history.
                         val manager = c.getSystemService(NotificationManager::class.java)
                         for (card in manager.activeNotifications) {

@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -74,10 +74,21 @@ class PersonService:
 
     async def search(self, query: str, limit: int = 20) -> list[Person]:
         """Search for persons by name."""
+        query = query.strip()
+        if not query:
+            return []
         result = await self.db.execute(
             select(Person)
-            .where(Person.name.ilike(f"%{query}%"))
-            .order_by(Person.name)
+            .where(Person.name.icontains(query, autoescape=True))
+            .order_by(
+                case(
+                    (func.lower(Person.name) == func.lower(query), 0),
+                    (Person.name.istartswith(query, autoescape=True), 1),
+                    else_=2,
+                ),
+                Person.name,
+                Person.guid,
+            )
             .limit(limit)
         )
         return list(result.scalars().all())

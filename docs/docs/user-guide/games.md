@@ -95,6 +95,15 @@ On Android, use **Take over** in the notification to replace the other connectio
 
 The device playing audio reports progress every 2.5 seconds and when you pause, resume or seek. When switching devices, Streamarr estimates the current position from the age of the last report if it is at most 12 seconds old. Paused media and sessions left with **Keep active** resume at the saved position. Buffering and network delays can affect accuracy. The server keeps the playback information for the configured game session timeout and removes it when the session is released.
 
+### Android push notifications
+
+In **Settings → Cloud Gaming**, enable **Game session push notifications** and allow Android notifications. The switch is scoped to the current account and server.
+
+- **Direct** maintains a WebSocket to your server and shows a silent Android connection notification. This connection indicator is separate from the game card. No Google services are required.
+- **Firebase** receives an update signal through the push bridge. The official bridge is free for self-hosted users, with up to 500 notifications per device token per day, resetting at midnight UTC. No Link subscription is required. The phone loads the session details and preview directly from your server. It must still be able to reach the server outside your home network.
+
+If the settings show that push is unavailable, the app continues periodic checks. Android may defer these in the background. After a force stop, open the app again.
+
 ## Controls During a Session
 
 In a desktop browser, click the video to capture the mouse. **Lock Mouse** captures relative movement and **Esc** releases it. **Fullscreen** changes the local view. **Match resolution** asks the host to resize the stream and can briefly interrupt the picture.

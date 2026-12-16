@@ -1,6 +1,14 @@
 // German translations for the application
 
 export default {
+  inbox: {
+    title: 'Benachrichtigungen',
+    all: 'Alle als gelesen markieren',
+    refresh: 'Aktualisieren',
+    empty: 'Keine Nachrichten',
+    end: 'Spielsitzung beenden?',
+    error: 'Aktion fehlgeschlagen. Bitte erneut versuchen.',
+  },
   acquisition: {
     calendarStart: '31 Tage ab',
     acquisition: 'Beschaffung',
@@ -345,6 +353,12 @@ export default {
     downloadQueued: 'Wird vorbereitet …',
     downloadFailed: 'Download fehlgeschlagen',
     playOffline: 'Offline abspielen',
+    hideRecommendation: 'Nicht mehr empfehlen',
+    undoRecommendation: 'Wieder empfehlen',
+    nextDownload: 'Nächste Folgen im ungetakteten WLAN herunterladen',
+    downloadCount: 'Folgen im Voraus',
+    downloadSpace: 'Speicherlimit (GB)',
+    downloadCleanup: 'Automatisch geladene Folgen nach dem Abspielen löschen',
     emptyDownloads: 'Keine Downloads verfügbar',
     downloadsTitle: 'Downloads',
     downloadReady: 'Auf diesem Gerät verfügbar',
@@ -1206,6 +1220,9 @@ export default {
 
   // Remote Control
   remoteControl: {
+    localPlayback: 'Auf diesem Gerät',
+    disconnect: 'Fernsteuerung trennen',
+    commandFailed: 'Befehl fehlgeschlagen',
     title: 'Fernsteuerung',
     loading: 'Ziele werden geladen...',
     noDevices: 'Keine Ziele gefunden',
@@ -1283,6 +1300,13 @@ export default {
     skipModeAuto: 'Automatisch überspringen',
     skipModeDisabled: 'Deaktiviert',
     gaming: 'Cloud Gaming',
+    gamePush: 'Push für Spielsitzungen',
+    pushDirect: 'Direkte WebSocket-Verbindung zum eigenen Server. Android zeigt dafür eine stille Dienstmeldung.',
+    pushFirebase: 'Firebase über die Push-Bridge. Google erhält einen Aktualisierungshinweis ohne Spiel- oder Kontodaten.',
+    pushReady: 'Verbunden',
+    pushWaiting: 'Verbindung wird hergestellt …',
+    pushFallback: 'Push nicht verfügbar. Streamarr fragt den Server regelmäßig ab.',
+    pushNoPermission: 'Benachrichtigungen in den Android-Einstellungen erlauben.',
     gamingDescription: 'Streaming, Steuerung und Ton für deine Spiele',
     gameQuality: 'Bild und Verbindung',
     gameNetworkHint: 'Wähle das Profil, das du bearbeiten möchtest. Beim Spielen wechselt Streamarr automatisch zwischen WLAN und Mobilfunk.',
@@ -2462,6 +2486,7 @@ export default {
 
   // Search Results Page
   searchResultsPage: {
+    people: 'Personen',
     // Header
     searchResults: 'Suchergebnisse',
     forQuery: 'für "{query}"',

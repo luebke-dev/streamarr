@@ -1,10 +1,17 @@
 import { ref, watch } from 'vue'
 import { Notify } from 'quasar'
 import { api } from 'boot/axios'
-import { getServerUrl } from 'src/utils/authStorage'
+import { getServerUrl, getConfiguredServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 
 export const localGameSession = ref('')
+export const gamePushEnabled = ref(false)
+let preference = ''
+
+export function setGamePush(enabled) {
+  gamePushEnabled.value = enabled
+  if (preference) localStorage.setItem(preference, enabled ? '1' : '0')
+}
 
 export function gameRoute(session, mode = 'join') {
   return {
@@ -55,6 +62,7 @@ export function watchAndroidGames(router, auth) {
               token: auth.accessToken,
               owner: owner(),
               local: localGameSession.value,
+              push: gamePushEnabled.value,
             }
           : {},
       )
@@ -90,17 +98,27 @@ export function watchAndroidGames(router, auth) {
     }
   }
   let listening = false
-  watch(
+  return watch(
     [
       () => auth.initialized,
       owner,
       () => auth.accessToken,
       () => auth.gamingEnabled,
       localGameSession,
+      gamePushEnabled,
       () => getServerUrl(),
     ],
     () => {
       if (!auth.initialized) return
+      const key = owner() ? JSON.stringify(['gamePush', getConfiguredServerUrl() || getServerUrl(), owner()]) : ''
+      if (key !== preference) {
+        preference = key
+        const enabled = !!key && localStorage.getItem(key) === '1'
+        if (gamePushEnabled.value !== enabled) {
+          gamePushEnabled.value = enabled
+          return
+        }
+      }
       if (!listening) {
         listening = true
         player.addListener('gameSession', act)

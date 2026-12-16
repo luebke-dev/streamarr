@@ -93,6 +93,8 @@
       inside this same desktop window.
     -->
     <native-playback-view
+      ref="nativeView"
+      @volume-status="nativeVolume = $event"
       v-else-if="status === 'native-streaming'"
       :title="contentTitle"
       :hint="nativePlaybackHint"
@@ -151,6 +153,7 @@
         @mounted="onPlayerMounted"
         @ready="onPlayerReady"
         @timeupdate="onTimeUpdate"
+        @volumechange="onTimeUpdate"
         @ended="onVideoEnded"
         @pause="onVideoPause"
       />
@@ -184,6 +187,11 @@
         @report-problem="showReportDialog = true"
       >
         <template #window-control>
+          <q-btn v-if="!partyStore.isInParty && !localOnly()" flat round dense icon="mdi-devices" :aria-label="t('playPage.nativePlayback.transfer')">
+            <q-menu><div class="q-pa-md column">
+              <DesktopHandoff :guid="uuid" :position="wsStore.currentPlayback.value.position" @sent="goBack" />
+            </div></q-menu>
+          </q-btn>
           <q-btn v-if="!isAndroidApp() && !isDesktopApp() && !partyStore.isInParty" class="minimize-video" flat round dense icon="mdi-picture-in-picture-bottom-right" :aria-label="t('settings.miniVideo')" @click="emit('minimize')" />
         </template>
       </CustomPlayerControls>
@@ -240,6 +248,7 @@ import { useDownloadPolling } from 'src/composables/useDownloadPolling'
 import { useViewingProgress } from 'src/composables/useViewingProgress'
 import { useNativePlayback, usesNativePlayback } from 'src/composables/useNativePlayback'
 import { registerDeviceCapabilities } from 'src/composables/useDeviceCapabilities'
+import DesktopHandoff from 'src/components/DesktopHandoff.vue'
 import { confirmPlayback } from 'src/services/mediaHandoff'
 import { useDesktopContinuity } from 'src/composables/useDesktopContinuity'
 import { getNativePlayer } from 'src/services/nativePlayer'
@@ -255,6 +264,7 @@ import { useNativePlaybackExtras } from 'src/composables/useNativePlaybackExtras
 import { serverQualities } from 'src/composables/nativePlaybackExtras'
 import { usePlayerControls, DEFAULT_TRANSCODE_OPTIONS, transcodeResolution } from 'src/composables/usePlayerControls'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
+import { useNextDownload } from 'src/composables/useNextDownload'
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { usePlaylistNavigation } from 'src/composables/usePlaylistNavigation'
 import { usePlaybackBootstrap } from 'src/composables/usePlaybackBootstrap'
@@ -400,6 +410,8 @@ async function openDownload(response) {
     }else{
       await setupStreamablePlayback(response)
     }
+    if (isAndroidApp() && !localOnly() && contentType.value === 'episode' && !nextEpisodeData.value)
+      void checkEpisodeNavigation()
     if(nativePlayer.state.value.error || status.value==='error') throw Error('Local playback failed')
     return true
   }catch{
@@ -558,6 +570,8 @@ const {
   playNextEpisode,
   resetEpisodeNavigation,
 } = useEpisodeNavigation({ uuid, contentType, router:playbackNavigation })
+
+const cleanupAutoDownload = useNextDownload(nextEpisodeData, status, uuid)
 
 const {
   resetPlaylistNavigation,
@@ -964,8 +978,9 @@ const nativePlayer = useNativePlayback({
   },
 })
 
-watch(()=>nativePlayer.state.value.loaded,loaded=>{
-  if(loaded && nativePlayer.state.value.itemGuid===uuid.value)void confirmPlayback(uuid.value).catch(()=>{})
+watch(() => wsStore.currentPlayback.value, (playing) => {
+  if (playing?.isPlaying && playing.mediaGuid === uuid.value)
+    void confirmPlayback(uuid.value, playing.position).catch(() => {})
 })
 watch(uuid, () => { markers.value = null }, { flush: 'sync' })
 // Analysis runs in the worker after playback starts. Keep the current episode's
@@ -1194,9 +1209,11 @@ const updateProgressRef = { current: null }
 
 // Report native mpv state through the same device channel as the web player.
 // Throttle by integer position/state so per-frame native events do not flood it.
+const nativeView = ref(null)
+const nativeVolume = ref(null)
 let lastNativeStatus = ''
-watch(() => nativePlayer.state.value, (state) => {
-  const stamp = [state.active, state.loaded, state.paused, state.ended, state.itemGuid, Math.floor(state.position), Math.floor(state.duration)].join(':')
+watch([() => nativePlayer.state.value, nativeVolume], ([state]) => {
+  const stamp = [state.active, nativeVolume.value, state.loaded, state.paused, state.ended, state.itemGuid, Math.floor(state.position), Math.floor(state.duration)].join(':')
   if (stamp === lastNativeStatus) return
   const previouslyActive = lastNativeStatus.startsWith('true:')
   lastNativeStatus = stamp
@@ -1209,6 +1226,7 @@ watch(() => nativePlayer.state.value, (state) => {
     mediaType: contentType.value,
     mediaGuid: state.itemGuid || uuid.value,
     mediaTitle: contentInfo.value?.title || contentInfo.value?.name || null,
+    volume: nativeVolume.value,
     position: state.position,
     duration: state.duration,
   })
@@ -1490,6 +1508,7 @@ const { subscribe: subscribeRemoteControl, unsubscribe: unsubscribeRemoteControl
     wsStore,
     videoJsPlayer,
     nativePlayer,
+    onNativeVolume: (value) => nativeView.value?.reflectVolume(value),
     router: playbackNavigation,
     remoteControlStore,
     transcodeStartPosition,
@@ -1649,6 +1668,7 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     },
     setupMediaSession,
     checkEpisodeNavigation,
+    onCompleted: cleanupAutoDownload,
     shouldAutoAdvanceOnEnded: () => !cancelAdvance.value && (contentType.value === 'episode' || !!playlistId.value),
     playNextEpisode: playNextPlaybackItem,
   })

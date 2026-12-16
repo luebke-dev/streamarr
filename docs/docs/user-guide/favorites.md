@@ -16,6 +16,12 @@ You can toggle a favorite in two places:
 !!! tip "Episodes count for the whole show"
     Favoriting an episode or a season marks the **entire show** as a favorite. The same applies to songs and albums, which roll up to their artist or album.
 
+## Adjusting personal recommendations
+
+On a movie or series page, select the thumbs-down button **Not interested** to remove that title from your own recommendations and similar titles. You can still find it in search. Select it again to allow the title in future recommendations. This leaves your library, favorites and other accounts unchanged.
+
+When Streamarr rebuilds your profile, favorites and likes contribute one positive signal per title. An excluded title contributes neither a positive genre signal nor a new recommendation based on that title.
+
 ## Viewing Your Favorites
 
 Your favorites are kept in a personal **Favorites** list that is created automatically and cannot be deleted:

@@ -59,6 +59,7 @@ dev = [
     "pytest-asyncio>=0.25.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.13.3",
+    "types-python-jose>=3.5.0.20260408",
 ]
 
 [tool.coverage.run]

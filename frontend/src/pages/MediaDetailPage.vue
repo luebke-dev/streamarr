@@ -174,6 +174,8 @@
             @refresh-metadata="refreshMetadata"
           >
             <template #custom-actions>
+              <RecommendationButton v-if="mediaItem?.guid && (isMovie || isShow)"
+                :key="mediaItem.guid" :guid="mediaItem.guid" />
               <q-btn
                 v-if="gameSession"
                 outline
@@ -342,6 +344,7 @@ import { getViewingHistory } from 'src/services/userMediaService'
 import MediaHeroSection from 'src/components/MediaHeroSection.vue'
 import PlaybackChoices from 'src/components/PlaybackChoices.vue'
 import MediaReview from 'src/components/MediaReview.vue'
+import RecommendationButton from 'src/components/RecommendationButton.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
 import MediaAdminPanel from 'src/components/admin/MediaAdminPanel.vue'
@@ -360,6 +363,7 @@ export default {
     PlaybackChoices,
     MediaReview,
     MediaActionButtons,
+    RecommendationButton,
     MediaMetaChips,
     MediaAdminPanel,
     SimilarMediaRow,

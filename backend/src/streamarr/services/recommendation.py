@@ -25,7 +25,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING
 
 import redis.asyncio as redis
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -99,6 +99,55 @@ class RecommendationService:
         self._list_service = ListService(db)
         self._tmdb: TmdbClient | None = None
 
+    EXCLUSIONS = "feedback:excluded"
+
+    def excluded(self, owner: uuid.UUID):
+        return (
+            select(ListItem.item_guid)
+            .join(List, List.guid == ListItem.list_guid)
+            .where(
+                List.owner_guid == owner,
+                List.update_source == self.EXCLUSIONS,
+                List.deleted_at.is_(None),
+            )
+        )
+
+    async def set_excluded(self, owner: uuid.UUID, item: MediaItem, hidden: bool) -> None:
+        feedback = await self._list_service.get_or_create_system_list(
+            owner, update_source=self.EXCLUSIONS, name="Not interested"
+        )
+        # Serialize edits for this account, including retries from a second device.
+        await self.db.scalar(select(List.guid).where(List.guid == feedback.guid).with_for_update())
+        existing = await self.db.scalar(self.excluded(owner).where(ListItem.item_guid == item.guid))
+        affected = {feedback.guid}
+        if hidden:
+            if not existing:
+                self.db.add(ListItem(
+                    list_guid=feedback.guid, item_guid=item.guid,
+                    added_by_guid=owner, item_type=self._list_item_type(item.media_type.value),
+                ))
+            # Invalidate materialized recommendations without touching shared lists.
+            removed = await self.db.scalars(
+                delete(ListItem).where(
+                    ListItem.item_guid == item.guid,
+                    ListItem.list_guid.in_(select(List.guid).where(
+                        List.owner_guid == owner, List.list_type == ListType.SYSTEM,
+                        List.update_source.startswith("rec:"),
+                    )),
+                ).returning(ListItem.list_guid)
+            )
+            affected.update(removed)
+        elif existing:
+            await self.db.execute(delete(ListItem).where(
+                ListItem.list_guid == feedback.guid, ListItem.item_guid == item.guid,
+            ))
+        await self.db.flush()
+        count = select(func.count()).where(ListItem.list_guid == List.guid).correlate(List)
+        await self.db.execute(update(List).where(List.guid.in_(affected)).values(
+            item_count=count.scalar_subquery()
+        ).execution_options(synchronize_session=False))
+        await self.db.commit()
+
     # ------------------------------------------------------------------
     # Redis + external caching
     # ------------------------------------------------------------------
@@ -166,9 +215,9 @@ class RecommendationService:
         user_uuid = _u(user_guid)
         mt = media_type.upper()
 
-        # Genre histogram from viewing history + favorites + user-added list items
+        # Genre histogram from viewing history, favorites and explicit likes.
         # Episodes resolve to parent show before genre lookup (episodes have no genres).
-        from streamarr.models.list import ListType as LT
+        excluded = set(await self.db.scalars(self.excluded(user_uuid)))
 
         genre_counts: dict[int, float] = defaultdict(float)
         language_counts: dict[str, float] = defaultdict(float)
@@ -236,6 +285,8 @@ class RecommendationService:
         vh_parents = await _load_parent_chain([item for _vh, item in vh_rows])
         for vh, item in vh_rows:
             root = _resolve_root(item, vh_parents)
+            if root.guid in excluded:
+                continue
             if mt == "MOVIES" and root.media_type.value != "MOVIES":
                 continue
             if mt == "SHOWS" and root.media_type.value not in ("SHOWS",):
@@ -244,35 +295,31 @@ class RecommendationService:
             for g in root.genres or []:
                 genre_counts[g.id] += w
 
-        # Favorites (items in user's favorites list)
-        fav_res = await self.db.execute(
-            select(List).where(
+        # Treat favorites and likes as one positive vote per title.
+        votes = await self.db.execute(
+            select(ListItem, MediaItem)
+            .join(List, List.guid == ListItem.list_guid)
+            .join(MediaItem, MediaItem.guid == ListItem.item_guid)
+            .where(
                 List.owner_guid == user_uuid,
-                List.list_type == LT.FAVORITES,
+                or_(List.list_type == ListType.FAVORITES,
+                    List.update_source == ListService.LIKED_MEDIA_UPDATE_SOURCE),
                 List.deleted_at.is_(None),
             )
+            .order_by(ListItem.created_at.desc())
+            .options(selectinload(MediaItem.genres))
         )
-        fav_list = fav_res.scalar_one_or_none()
-        if fav_list:
-            fav_items = await self.db.execute(
-                select(ListItem, MediaItem)
-                .join(MediaItem, MediaItem.guid == ListItem.item_guid)
-                .where(ListItem.list_guid == fav_list.guid)
-                .options(selectinload(MediaItem.genres))
-            )
-            fav_rows = fav_items.all()
-            fav_parents = await _load_parent_chain(
-                [item for _li, item in fav_rows]
-            )
-            for li, item in fav_rows:
-                root = _resolve_root(item, fav_parents)
-                if mt == "MOVIES" and root.media_type.value != "MOVIES":
-                    continue
-                if mt == "SHOWS" and root.media_type.value != "SHOWS":
-                    continue
-                w = await _weight_for(li.created_at, 0.7 * 1.5)
-                for g in root.genres or []:
-                    genre_counts[g.id] += w
+        rows = votes.all()
+        parents = await _load_parent_chain([item for _, item in rows])
+        seen = set(excluded)
+        for vote, item in rows:
+            root = _resolve_root(item, parents)
+            if root.guid in seen or root.media_type.value != mt:
+                continue
+            seen.add(root.guid)
+            weight = await _weight_for(vote.created_at, 0.7 * 1.5)
+            for genre in root.genres or []:
+                genre_counts[genre.id] += weight
 
         # Top cast (persons) from viewing history items
         top_media_q = (
@@ -282,6 +329,7 @@ class RecommendationService:
             .where(
                 ViewingHistory.user_guid == user_uuid,
                 MediaItem.media_type == mt,
+                MediaItem.guid.not_in(excluded),
                 or_(MediaCast.cast_order.is_(None), MediaCast.cast_order < 10),
             )
             .group_by(MediaCast.person_guid)
@@ -382,6 +430,7 @@ class RecommendationService:
             .where(
                 ViewingHistory.user_guid == user_uuid,
                 MediaItem.media_type == mt,
+                MediaItem.guid.not_in(self.excluded(user_uuid)),
             )
             .order_by(ViewingHistory.last_watched_at.desc())
             .limit(limit)
@@ -568,7 +617,7 @@ class RecommendationService:
         # Load items + genres + cast (batch)
         item_res = await self.db.execute(
             select(MediaItem)
-            .where(MediaItem.guid.in_(candidates))
+            .where(MediaItem.guid.in_(candidates), MediaItem.guid.not_in(self.excluded(user_uuid)))
             .options(selectinload(MediaItem.genres), selectinload(MediaItem.cast))
         )
         items = {it.guid: it for it in item_res.scalars().unique().all()}
@@ -928,8 +977,9 @@ class RecommendationService:
         guids = await self.retrieve_similar_item(item, limit=limit)
         if not guids:
             return []
-        res = await self.db.execute(
-            select(MediaItem).where(MediaItem.guid.in_(guids))
-        )
+        query = select(MediaItem).where(MediaItem.guid.in_(guids))
+        if user_uuid is not None:
+            query = query.where(MediaItem.guid.not_in(self.excluded(user_uuid)))
+        res = await self.db.execute(query)
         by_guid = {it.guid: it for it in res.scalars().all()}
         return [by_guid[g] for g in guids if g in by_guid]

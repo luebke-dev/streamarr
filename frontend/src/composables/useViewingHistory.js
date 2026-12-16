@@ -2,15 +2,13 @@ import { useRouter } from 'vue-router'
 import { api } from 'boot/axios'
 import { getMediaImageUrl, formatEpisodeTitle } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
-import { overlayServeUrl } from 'src/utils/posters'
+import { historyPosterUrl } from 'src/utils/posters'
 
 export function useViewingHistory() {
   const router = useRouter()
 
   function getPosterUrl(item) {
-    // Prefer an overlay-rendered poster for local movies/shows. Episodes
-    // and music items fall through to the existing artwork resolver.
-    const overlay = overlayServeUrl(item?.media_item, 'POSTER')
+    const overlay = historyPosterUrl(item)
     if (overlay) return overlay
     return getMediaImageUrl(item.media_item, { preferBackdrop: true })
   }

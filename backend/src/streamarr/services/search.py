@@ -902,6 +902,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         igdb_id: int | None = None,
         spotify_id: str | None = None,
         media_type_str: str = "",
+        openlibrary_id: str | None = None,
     ) -> ImportedItem | None:
         """
         Get a media item from the local DB or import it synchronously from a provider.
@@ -910,6 +911,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             tmdb_id: TMDB ID of the item (for movies/shows)
             igdb_id: IGDB ID of the item (for games)
             spotify_id: Spotify ID of the item (for music albums)
+            openlibrary_id: Open Library work ID for books
             media_type_str: "MOVIES", "SHOWS", "GAMES", or "MUSIC"
 
         Returns:
@@ -921,6 +923,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             tmdb_id=tmdb_id,
             igdb_id=igdb_id,
             spotify_id=spotify_id,
+            openlibrary_id=openlibrary_id,
         )
 
         if not external_id:
@@ -999,8 +1002,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         tmdb_id: int | None,
         igdb_id: int | None,
         spotify_id: str | None,
+        openlibrary_id: str | None = None,
     ) -> tuple[MediaType, int | str | None, str]:
         type_map: dict[str, tuple] = {
+            "BOOKS":   (MediaType.BOOKS, openlibrary_id, "openlibrary"),
             "GAMES":   (MediaType.GAMES,   igdb_id,     "igdb"),
             "MUSIC":   (MediaType.ALBUMS,  spotify_id,  "spotify"),
             "ALBUMS":  (MediaType.ALBUMS,  spotify_id,  "spotify"),
@@ -1031,7 +1036,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         return {"guid": str(row[0]), "library_guid": None} if row else None
 
     async def _active_library_exists(self, type_upper: str) -> bool:
-        library_type = "MUSIC" if type_upper in ("ARTISTS", "SONGS", "MUSIC") else type_upper
+        library_type = "MUSIC" if type_upper in ("ALBUMS", "ARTISTS", "SONGS", "MUSIC") else type_upper
         lib_result = await self.db.execute(
             select(Library.guid)
             .where(Library.type.ilike(library_type))
@@ -1048,6 +1053,15 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         provider: str,
         external_id: int | str,
     ) -> ImportedItem | None:
+        if media_type == MediaType.BOOKS:
+            from streamarr.services.book_import import BookImportService
+
+            book = await BookImportService(self.db).import_book(str(external_id))
+            if book:
+                return {"guid": book["guid"], "library_guid": None}
+            return await self._existing_imported_item(
+                media_type=media_type, provider=provider, external_id=external_id
+            )
         if media_type == MediaType.SONGS:
             return await self._import_spotify_song(external_id)
 

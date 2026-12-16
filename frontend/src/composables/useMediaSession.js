@@ -18,7 +18,9 @@
  *   - getTmdbImageUrl: (path, size) => string  — artwork helper
  */
 
-import { onBeforeUnmount } from 'vue'
+import { onBeforeUnmount, shallowRef, watch } from 'vue'
+import { usePosterSource } from './usePosterSource'
+import { historyPosterUrl } from 'src/utils/posters'
 import { logger } from 'src/utils/logger'
 
 const HANDLED_ACTIONS = [
@@ -38,6 +40,15 @@ export function useMediaSession({
   playPreviousEpisode,
   getTmdbImageUrl,
 }) {
+  const artworkSource = shallowRef(null)
+  const artwork = usePosterSource(artworkSource)
+  let metadata
+  function applyArtwork(url) {
+    if (metadata && navigator.mediaSession?.metadata === metadata) {
+      metadata.artwork = url ? [{ src: url }] : []
+    }
+  }
+  watch(artwork, applyArtwork)
   const setupMediaSession = () => {
     if (!('mediaSession' in navigator)) {
       logger.debug('MediaSession API not supported')
@@ -54,24 +65,13 @@ export function useMediaSession({
       album = `Season ${contentInfo.value?.season_number || ''}`
     }
 
-    navigator.mediaSession.metadata = new MediaMetadata({
-      title: title,
-      artist: artist,
-      album: album,
-      artwork:
-        contentInfo.value?.poster_path || contentInfo.value?.still_path
-          ? [
-              {
-                src: getTmdbImageUrl(
-                  contentInfo.value?.poster_path || contentInfo.value?.still_path,
-                  'w500',
-                ),
-                sizes: '500x750',
-                type: 'image/jpeg',
-              },
-            ]
-          : [],
-    })
+    metadata = new MediaMetadata({ title, artist, album })
+    navigator.mediaSession.metadata = metadata
+    const media = contentInfo.value
+    artworkSource.value =
+      historyPosterUrl({ media_item: media }) ||
+      getTmdbImageUrl(media?.poster_path || media?.still_path, 'w500')
+    applyArtwork(artwork.value)
 
     // Only register next/previous handlers for episodes
     if (contentType.value === 'episode') {

@@ -10,7 +10,7 @@ import logging
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -246,7 +246,8 @@ class GetOrImportRequest(BaseModel):
     tmdb_id: int | None = None
     igdb_id: int | None = None
     spotify_id: str | None = None
-    media_type: str  # "MOVIES", "SHOWS", "GAMES", or "MUSIC"
+    openlibrary_id: str | None = Field(None, pattern=r"^OL[0-9]{1,16}W$")
+    media_type: str
 
 
 class GetOrImportResponse(BaseModel):
@@ -278,13 +279,16 @@ async def get_or_import_media_item(
         HTTPException 404: When the import failed.
     """
     if request.media_type.upper() not in (
-        "MOVIES", "SHOWS", "GAMES", "MUSIC", "ARTISTS", "ALBUMS", "SONGS",
+        "MOVIES", "SHOWS", "GAMES", "MUSIC", "ARTISTS", "ALBUMS", "SONGS", "BOOKS",
     ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Invalid media_type '{request.media_type}'. "
-            "Allowed: MOVIES, SHOWS, GAMES, MUSIC, ARTISTS, ALBUMS, SONGS",
+            "Allowed: MOVIES, SHOWS, GAMES, MUSIC, ARTISTS, ALBUMS, SONGS, BOOKS",
         )
+
+    if request.media_type.upper() == "BOOKS" and not request.openlibrary_id:
+        raise HTTPException(status_code=400, detail="Expected an Open Library work ID")
 
     if request.media_type.upper() == "GAMES" and not request.igdb_id:
         raise HTTPException(
@@ -310,6 +314,7 @@ async def get_or_import_media_item(
             tmdb_id=request.tmdb_id,
             igdb_id=request.igdb_id,
             spotify_id=request.spotify_id,
+            openlibrary_id=request.openlibrary_id,
             media_type_str=request.media_type.upper(),
         )
         if not result:

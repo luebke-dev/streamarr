@@ -1,3 +1,4 @@
+import { overlayServeUrl } from 'src/utils/posters'
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
 import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
@@ -91,7 +92,7 @@ export async function checkDownloads() {
   return allowed
 }
 
-export function rememberDownload(guid, item) {
+export function rememberDownload(guid, item, automatic = false) {
   const scope = offlineScope()
   const data = scope && read(scope)
   if (!data?.allowed) throw new Error('Offline-Downloads nicht erlaubt.')
@@ -101,6 +102,7 @@ export function rememberDownload(guid, item) {
   items[guid] = {
     key,
     guid,
+    automatic: !!automatic,
     fileGuid: item.file_guid,
     title: item.media_title,
     duration: item.duration,
@@ -132,6 +134,7 @@ export async function describeDownload(item) {
   const season = media.parent_guid && (await catalogEntry(scope, media.parent_guid))
   const show = season?.parent_guid && (await catalogEntry(scope, season.parent_guid))
   if (offlineScope() !== owner) return item
+  const artwork = [show, season, media].find((row) => row?.poster_path)
   return {
     ...item,
     title: media.title || item.title,
@@ -139,7 +142,8 @@ export async function describeDownload(item) {
     show_title: show?.title,
     season_number: season?.sequence_number,
     episode_number: media.sequence_number,
-    artworkGuid: [show, season, media].find((row) => row?.poster_path)?.guid,
+    artworkGuid: artwork?.guid,
+    overlay: overlayServeUrl(artwork),
   }
 }
 
@@ -155,19 +159,23 @@ export async function pinOfflineArtwork(signal) {
     if (await offlineCover(download.key)) continue
     const item = await describeDownload(download)
     if (!current() || !item.artworkGuid) continue
-    try {
-      const { data } = await api.get(
-        '/api/media/' + encodeURIComponent(item.artworkGuid) + '/images/poster/proxy',
-        {
-          params: { max_width: 240 },
+    const original = '/api/media/' + encodeURIComponent(item.artworkGuid) + '/images/poster/proxy'
+    // Keep the small original as a fallback for older servers and oversized overlays.
+    for (const url of [item.overlay, original]) {
+      if (!url || !current()) continue
+      try {
+        const { data } = await api.get(url, {
+          params: url === original ? { max_width: 240 } : undefined,
           responseType: 'blob',
           signal,
-        },
-      )
-      if (data?.type?.startsWith('image/') && data.size <= 1024 * 1024)
-        await saveOfflineCover(item.key, data, current)
-    } catch {
-      // Artwork is optional. Playback is independent of provider availability.
+        })
+        if (data?.type?.startsWith('image/') && data.size <= 1024 * 1024) {
+          await saveOfflineCover(item.key, data, current)
+          break
+        }
+      } catch {
+        // Artwork is optional. Playback is independent of provider availability.
+      }
     }
   }
 }

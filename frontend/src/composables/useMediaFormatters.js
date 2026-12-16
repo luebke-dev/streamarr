@@ -115,22 +115,18 @@ export function getTmdbStillUrl(stillPath, size = 'w300') {
 export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w780', fallback = '/icons/favicon-128x128.png' } = {}) {
   if (!mediaItem) return fallback
 
-  // Overlay-aware route for local items. Episodes/books/games/music
-  // skip this branch and fall through to provider-specific logic.
-  if (
-    !process.env.STREAMARR_DEMO && mediaItem.guid
-    && (mediaItem.media_type === 'MOVIES' || mediaItem.media_type === 'SHOWS')
-    && (mediaItem.poster_path || mediaItem.backdrop_path)
-  ) {
-    const target = (preferBackdrop || !mediaItem.poster_path) && mediaItem.backdrop_path ? 'BACKDROP' : 'POSTER'
-    return overlayServeUrl(mediaItem, target)
+  const hasPoster = mediaItem.poster_path || mediaItem.poster_url
+  const useBackdrop = mediaItem.backdrop_path && (preferBackdrop || !hasPoster)
+  if (hasPoster || useBackdrop) {
+    const url = overlayServeUrl(mediaItem, useBackdrop ? 'BACKDROP' : 'POSTER')
+    if (url) return url
   }
 
   if (mediaItem.cover_url) return getArtworkImageUrl(mediaItem.cover_url)
   if (mediaItem.poster_url) {
     return getArtworkImageUrl(mediaItem.poster_url, { provider: 'tmdb', size: 'w500' })
   }
-  if (preferBackdrop && mediaItem.backdrop_path) {
+  if (useBackdrop) {
     return getArtworkImageUrl(mediaItem.backdrop_path, { provider: 'tmdb', size: width })
   }
   if (mediaItem.poster_path) {

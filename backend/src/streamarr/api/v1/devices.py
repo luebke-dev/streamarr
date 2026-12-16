@@ -577,7 +577,10 @@ def _now_playing_for_device(device: Device) -> DeviceNowPlayingRead | None:
         return None
     position = device.current_playback_position or 0
     duration = device.current_playback_duration or 0
+    info = device.device_info if isinstance(device.device_info, dict) else {}
+    volume = info.get("playback_volume")
     return DeviceNowPlayingRead(
+        volume=volume if type(volume) in (float, int) and 0 <= volume <= 1 else None,
         media_guid=device.current_media_guid,
         media_type=device.current_media_type,
         media_title=device.current_media_title,
@@ -1303,6 +1306,8 @@ async def send_device_session_play_command(
         "item_ids": [str(item_id) for item_id in body.item_ids],
         "play_command": body.play_command,
     }
+    if body.media_type:
+        payload["media_type"] = body.media_type
     if start_position_seconds is not None:
         payload["start_position_seconds"] = start_position_seconds
     if body.start_position_ticks is not None:
