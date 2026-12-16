@@ -35,7 +35,11 @@ from streamarr.services.playback_decision import (  # noqa: F401  (re-export)
     negotiate_codecs,
     parse_probe_data,
 )
-from streamarr.services.playback_queries import current_download, release_flags
+from streamarr.services.playback_queries import (
+    current_download,
+    release_flags,
+    song_sources_failed,
+)
 from streamarr.services.transcode_lifecycle import (  # noqa: F401  (re-export)
     _get_base_library_path,
     _probe_video_with_computing_service,
@@ -246,6 +250,9 @@ async def resolve_play_action(
         return _download_action(download)
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
+
+    if getattr(media_item, "media_type", None) == "SONGS" and await song_sources_failed(db, media_id):
+        return PlayAction(status="error", message="Track unavailable", download_status="failed")
 
     _, has_links = await release_flags(db, media_id)
     error = await _limit_error(db, user_guid, has_links)

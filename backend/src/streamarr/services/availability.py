@@ -19,7 +19,11 @@ from streamarr.models.media_watch import MediaWatch
 from streamarr.services.download_status import download_phase
 from streamarr.services.media_files import local_source
 from streamarr.services.media_hierarchy import SEASON, is_episode_candidate, show_level
-from streamarr.services.playback_queries import current_download, release_flags
+from streamarr.services.playback_queries import (
+    current_download,
+    release_flags,
+    song_sources_failed,
+)
 from streamarr.services.show_resume import (
     ShowResumeError,
     ShowResumeService,
@@ -131,6 +135,9 @@ async def _check_leaf_availability(
             target_guid=item_guid,
             is_watched=await _is_watched(db, item_guid, user_guid),
         )
+
+    if media_item.media_type == "SONGS" and await song_sources_failed(db, item_guid):
+        return AvailabilityResult(status="unavailable", target_guid=item_guid, download_status="failed")
 
     # 3. Check for releases with download links
     has_releases, has_releases_with_links = await release_flags(db, item_guid)

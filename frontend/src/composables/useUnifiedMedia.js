@@ -155,9 +155,10 @@ export async function searchMediaItems(query, options = {}) {
  * @param {boolean} orderBySequence - Order by sequence number
  * @returns {Promise} API response with child items
  */
-export async function getMediaItemChildren(itemGuid, orderBySequence = true) {
+export async function getMediaItemChildren(itemGuid, orderBySequence = true, onRefresh) {
   const params = { order_by_sequence: orderBySequence }
-  const response = await cachedApiGet(`/api/media/${itemGuid}/children`, { params }, metadataPolicy)
+  const policy = onRefresh ? { ...metadataPolicy, revalidate: true, onRefresh } : metadataPolicy
+  const response = await cachedApiGet(`/api/media/${itemGuid}/children`, { params }, policy)
   return response.data
 }
 

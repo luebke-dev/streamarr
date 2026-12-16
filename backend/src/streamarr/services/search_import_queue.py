@@ -118,6 +118,10 @@ class SearchImportQueueMixin:
                     continue
                 external_id, provider, type_str, media_type = resolved
 
+                # Spotify suggestions can fan out into hundreds of album/track calls.
+                # get-or-import handles the artist the user actually opens.
+                if provider == "spotify":
+                    continue
                 if type_str not in active_types:
                     logger.info(
                         "Skipping import for %s %s - no active %s library (active: %s)",

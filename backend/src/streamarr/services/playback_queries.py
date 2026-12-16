@@ -42,3 +42,16 @@ async def release_flags(db: AsyncSession, item_id: UUID) -> tuple[bool, bool]:
     result = await db.execute(select(releases.exists(), linked.exists()))
     has_releases, has_links = result.one()
     return has_releases, has_links
+
+
+async def song_sources_failed(db: AsyncSession, item_id: UUID) -> bool:
+    """A rejected song link is not a pending download. Leave alternatives usable."""
+    sources = select(MediaReleaseLink.guid).join(
+        MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid
+    ).where(MediaRelease.media_item_guid == item_id)
+    usable = sources.where(
+        MediaRelease.blacklisted_reason.is_(None),
+        MediaReleaseLink.blacklisted_reason.is_(None),
+    )
+    found, active = (await db.execute(select(sources.exists(), usable.exists()))).one()
+    return bool(found and not active)

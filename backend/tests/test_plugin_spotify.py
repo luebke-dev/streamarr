@@ -154,6 +154,19 @@ class TestRequest:
 
 class TestSearch:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("method", ["search_artists", "search_albums", "search_tracks"])
+    async def test_search_limit_and_market(self, spotify, mock_client, method, monkeypatch):
+        from streamarr.config import settings
+
+        monkeypatch.setattr(settings.metadata, "locale", "en-GB")
+        mock_client.post.return_value = _mock_response(_auth_response())
+        mock_client.get.return_value = _mock_response({})
+        await getattr(spotify, method)("example", limit=20)
+        params = mock_client.get.await_args.kwargs["params"]
+        assert params["limit"] == 10
+        assert params["market"] == "GB"
+
+    @pytest.mark.asyncio
     async def test_search_albums(self, spotify, mock_client):
         spotify.access_token = "token"
         spotify.token_expires_at = time.time() + 3600
@@ -339,6 +352,28 @@ class TestDetails:
         )
         result = await spotify.get_artist_albums("ar1")
         assert len(result) == 1
+
+    @pytest.mark.asyncio
+    async def test_artist_albums_paginate_and_deduplicate(self, spotify, mock_client):
+        mock_client.post.return_value = _mock_response(_auth_response())
+        first = [{"id": str(i)} for i in range(10)]
+        mock_client.get.side_effect = [
+            _mock_response({"items": first, "next": "next"}),
+            _mock_response({"items": [first[-1], {"id": "10"}], "next": "next"}),
+            _mock_response({"items": [{"id": "11"}], "next": None}),
+        ]
+        result = await spotify.get_artist_albums("artist", limit=12)
+        assert [album["id"] for album in result] == [str(i) for i in range(12)]
+        params = [call.kwargs["params"] for call in mock_client.get.await_args_list]
+        assert [(p["limit"], p["offset"]) for p in params] == [(10, 0), (2, 10), (1, 12)]
+        assert all(p["market"] and p["include_groups"] == "album,single" for p in params)
+
+    @pytest.mark.asyncio
+    async def test_artist_albums_stop_on_repeated_page(self, spotify, mock_client):
+        mock_client.post.return_value = _mock_response(_auth_response())
+        mock_client.get.return_value = _mock_response({"items": [{"id": "a"}], "next": "next"})
+        assert await spotify.get_artist_albums("artist") == [{"id": "a"}]
+        assert mock_client.get.await_count == 2
 
     @pytest.mark.asyncio
     async def test_get_artist_albums_empty(self, spotify, mock_client):
@@ -566,6 +601,18 @@ class TestTrackToRelease:
 
 class TestValidateConfig:
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("status", [403, 429])
+    async def test_token_without_search_access(self, spotify, status):
+        with patch("streamarr.metadata.spotify.httpx.AsyncClient") as factory:
+            client = factory.return_value = AsyncMock()
+            client.post.return_value = _mock_response(_auth_response())
+            client.get.return_value = _mock_response({}, status_code=status)
+            result = await spotify.validate_config({"client_id": "id", "client_secret": "secret"})
+            assert not result["valid"]
+            assert "search" in result["errors"][0]
+            client.aclose.assert_awaited_once()
+
+    @pytest.mark.asyncio
     async def test_validate_config_missing_fields(self, spotify):
         result = await spotify.validate_config({})
         assert result["valid"] is False
@@ -580,7 +627,8 @@ class TestValidateConfig:
     @patch("streamarr.metadata.spotify.httpx.AsyncClient")
     async def test_validate_config_success(self, mock_client_cls, spotify):
         mock_instance = AsyncMock()
-        mock_instance.post.return_value = _mock_response({})
+        mock_instance.post.return_value = _mock_response(_auth_response())
+        mock_instance.get.return_value = _mock_response({"artists": {"items": []}})
         mock_instance.aclose = AsyncMock()
         mock_client_cls.return_value = mock_instance
         result = await spotify.validate_config(
@@ -664,3 +712,33 @@ class TestCloseAndSetup:
         mock_client.aclose = AsyncMock()
         await spotify.close()
         mock_client.aclose.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_long_spotify_backoff_does_not_block_worker_or_repeat_requests(spotify, mock_client):
+    store = AsyncMock()
+    store.exists.side_effect = [False, True]
+    mock_client.post.return_value = _mock_response(_auth_response())
+    mock_client.get.return_value = _mock_response({}, 429, {"Retry-After": "85439"})
+    with patch("streamarr.metadata.spotify.get_redis", return_value=store):
+        assert await spotify.get_artist_albums("artist") == []
+        assert await spotify.get_album_details("another") == {}
+    store.set.assert_awaited_once_with(spotify._backoff_key(), "1", ex=85439)
+    assert mock_client.get.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_music_suggestions_do_not_queue_discographies():
+    from streamarr.services.search import SearchService
+
+    service = SearchService(AsyncMock())
+    service._active_library_types = {"MUSIC"}
+    service._dispatch_import = AsyncMock()
+    service._exists_in_library = AsyncMock(return_value=False)
+    service._acquire_import_lock = AsyncMock(return_value=True)
+    from streamarr.schemas.search import SearchType
+
+    hit = {"type": SearchType.MUSIC, "music_type": "artist", "spotify_id": "artist"}
+    await service._queue_imports([hit], SearchType.MUSIC)
+    service._dispatch_import.assert_not_awaited()
+    service._acquire_import_lock.assert_not_awaited()

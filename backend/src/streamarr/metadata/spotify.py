@@ -6,8 +6,10 @@ from typing import Any
 
 import httpx
 
+from streamarr.config import settings
 from streamarr.indexers.base import IndexerBase
 from streamarr.metadata.base import MetadataBase
+from streamarr.services.rate_limiter import get_redis
 from streamarr.utils.http import make_async_client
 from streamarr.utils.retry import http_with_retries
 
@@ -81,7 +83,7 @@ class Spotify(MetadataBase, IndexerBase):
             list[dict]: Search results
         """
         search_type = kwargs.get("search_type", "album")
-        limit = kwargs.get("limit", 20)
+        limit = kwargs.get("limit", 10)
 
         if search_type == "album":
             return await self.search_albums(query, limit)
@@ -171,25 +173,50 @@ class Spotify(MetadataBase, IndexerBase):
                 _response_cache.pop(k, None)
         _response_cache[key] = (time.time() + _CACHE_TTL, value)
 
+    def _backoff_key(self) -> str:
+        digest = hashlib.sha256(self.client_id.encode()).hexdigest()
+        return f"spotify:backoff:{digest}"
+
+    async def _limited(self) -> bool:
+        try:
+            return bool(await (await get_redis()).exists(self._backoff_key()))
+        except Exception as exc:
+            logger.debug("Spotify rate limit lookup unavailable: %s", type(exc).__name__)
+            return False
+
+    async def _backoff(self, seconds: int) -> None:
+        try:
+            store = await get_redis()
+            await store.set(self._backoff_key(), "1", ex=seconds)
+        except Exception as exc:
+            logger.warning("Cannot remember Spotify rate limit: %s", type(exc).__name__)
+
     async def _request(
         self, endpoint: str, params: dict | None = None
     ) -> dict[str, Any]:
         """Make a request to the Spotify API with caching and retry on rate limit."""
-        if not await self._ensure_authenticated():
-            return {}
-
         params = params or {}
         cache_key = self._cache_key(endpoint, params)
         cached = self._cache_get(cache_key)
         if cached is not None:
             return cached
 
+        if await self._limited() or not await self._ensure_authenticated():
+            return {}
+
         async def do_request():
-            return await self.client.get(
+            response = await self.client.get(
                 f"{self.base_url}/{endpoint}",
                 headers={"Authorization": f"Bearer {self.access_token}"},
                 params=params,
             )
+
+            if response.status_code == 429:
+                delay = response.headers.get("Retry-After", "")
+                if delay.isdecimal() and int(delay) >= 5:
+                    await self._backoff(int(delay))
+                    raise RuntimeError(f"Spotify quota exhausted for {delay}s")
+            return response
 
         async def refresh_auth():
             # Drop the token so _ensure_authenticated triggers a fresh fetch.
@@ -221,50 +248,33 @@ class Spotify(MetadataBase, IndexerBase):
         self._cache_set(cache_key, data)
         return data
 
-    async def search_albums(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
-        """Search for albums by name"""
-        result = await self._request(
-            "search",
-            params={
-                "q": query,
-                "type": "album",
-                "limit": limit,
-            },
-        )
+    @staticmethod
+    def _market() -> str:
+        # Client Credentials tokens have no user country.
+        _, separator, region = (settings.metadata.locale or "").replace("_", "-").rpartition("-")
+        return region.upper() if separator and len(region) == 2 and region.isalpha() else "DE"
 
-        if "albums" in result and "items" in result["albums"]:
-            return result["albums"]["items"]
-        return []
+    @staticmethod
+    def _search_params(query: str, kind: str, limit: int) -> dict[str, Any]:
+        return {
+            "q": query,
+            "type": kind,
+            "limit": min(10, max(1, limit)),
+            "market": Spotify._market(),
+        }
 
-    async def search_tracks(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
-        """Search for tracks by name"""
-        result = await self._request(
-            "search",
-            params={
-                "q": query,
-                "type": "track",
-                "limit": limit,
-            },
-        )
+    async def _search_items(self, query: str, kind: str, limit: int) -> list[dict[str, Any]]:
+        result = await self._request("search", params=self._search_params(query, kind, limit))
+        return (result.get(kind + "s") or {}).get("items") or []
 
-        if "tracks" in result and "items" in result["tracks"]:
-            return result["tracks"]["items"]
-        return []
+    async def search_albums(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        return await self._search_items(query, "album", limit)
 
-    async def search_artists(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
-        """Search for artists by name"""
-        result = await self._request(
-            "search",
-            params={
-                "q": query,
-                "type": "artist",
-                "limit": limit,
-            },
-        )
+    async def search_tracks(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        return await self._search_items(query, "track", limit)
 
-        if "artists" in result and "items" in result["artists"]:
-            return result["artists"]["items"]
-        return []
+    async def search_artists(self, query: str, limit: int = 10) -> list[dict[str, Any]]:
+        return await self._search_items(query, "artist", limit)
 
     async def get_album_details(self, album_id: str) -> dict[str, Any]:
         """Get detailed information about a specific album"""
@@ -286,7 +296,7 @@ class Spotify(MetadataBase, IndexerBase):
         """Get tracks from a specific album"""
         result = await self._request(
             f"albums/{album_id}/tracks",
-            params={"limit": limit},
+            params={"limit": limit, "market": self._market()},
         )
 
         if "items" in result:
@@ -324,18 +334,28 @@ class Spotify(MetadataBase, IndexerBase):
     async def get_artist_albums(
         self, artist_id: str, limit: int = 20, include_groups: str = "album,single"
     ) -> list[dict[str, Any]]:
-        """Get albums by a specific artist"""
-        result = await self._request(
-            f"artists/{artist_id}/albums",
-            params={
-                "limit": limit,
-                "include_groups": include_groups,
-            },
-        )
-
-        if "items" in result:
-            return result["items"]
-        return []
+        """Respect the requested result count across Spotify's ten-item pages."""
+        albums: dict[str, dict[str, Any]] = {}
+        offset = 0
+        while len(albums) < limit and offset <= 1000:
+            page = await self._request(
+                f"artists/{artist_id}/albums",
+                params={
+                    "limit": min(10, limit - len(albums)),
+                    "offset": offset,
+                    "market": self._market(),
+                    "include_groups": include_groups,
+                },
+            )
+            items = page.get("items") or []
+            previous = len(albums)
+            for album in items:
+                if album and album.get("id"):
+                    albums.setdefault(album["id"], album)
+            if not page.get("next") or previous == len(albums):
+                break
+            offset += len(items)
+        return list(albums.values())[:max(0, limit)]
 
     async def get_trending_albums(
         self, limit: int = 50, country: str = "DE"
@@ -454,7 +474,7 @@ class Spotify(MetadataBase, IndexerBase):
                         }
                         results.append(self._track_to_release(t))
         elif q:
-            tracks = await self.search_tracks(q, limit=kwargs.get("limit", 20))
+            tracks = await self.search_tracks(q, limit=kwargs.get("limit", 10))
             for t in tracks:
                 results.append(self._track_to_release(t))
 
@@ -519,25 +539,42 @@ class Spotify(MetadataBase, IndexerBase):
         if errors:
             return {"valid": False, "errors": errors}
 
+        test_client = httpx.AsyncClient()
         try:
-            test_client = httpx.AsyncClient()
             response = await test_client.post(
-                "https://accounts.spotify.com/api/token",
+                self.auth_url,
                 data={"grant_type": "client_credentials"},
                 auth=(client_id, client_secret),
             )
-            await test_client.aclose()
-
-            if response.status_code == 401:
+            if response.status_code in (400, 401):
                 errors.append("Invalid Spotify credentials - authentication failed")
             elif response.status_code != 200:
-                errors.append(f"Spotify API returned status code {response.status_code}")
+                errors.append(f"Spotify authentication returned status {response.status_code}")
+            elif token := response.json().get("access_token"):
+                # Token issuance alone does not guarantee catalogue access.
+                probe = await test_client.get(
+                    f"{self.base_url}/search",
+                    headers={"Authorization": f"Bearer {token}"},
+                    params=self._search_params("Daft Punk", "artist", 1),
+                )
+                if probe.status_code == 403:
+                    errors.append("Spotify denied search access. Check app access and Premium status.")
+                elif probe.status_code == 429:
+                    errors.append("Spotify search rate limit reached. Retry later.")
+                elif probe.status_code != 200:
+                    errors.append(f"Spotify search returned status {probe.status_code}")
+                elif not isinstance(probe.json().get("artists", {}).get("items"), list):
+                    errors.append("Spotify returned an invalid search response")
+            else:
+                errors.append("Spotify did not return an access token")
         except httpx.TimeoutException:
             errors.append("Connection to Spotify API timed out")
-        except httpx.HTTPError as e:
-            errors.append(f"Failed to connect to Spotify API: {str(e)}")
-        except Exception as e:
-            errors.append(f"Unexpected error while validating Spotify credentials: {str(e)}")
+        except httpx.HTTPError:
+            errors.append("Failed to connect to Spotify API")
+        except Exception:
+            errors.append("Unexpected error while validating Spotify credentials")
+        finally:
+            await test_client.aclose()
 
         return {"valid": len(errors) == 0, "errors": errors}
 
