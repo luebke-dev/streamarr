@@ -16,6 +16,7 @@ import { offlineScope, offlineItem, rememberDownload, forgetDownload, checkDownl
 import { useOfflineStore } from 'src/stores/offline'
 import {
   canDownloadNatively,
+  canPrefetch,
   localPlaybackUrl,
   onNativeDownloadEvent,
   removeNativeDownload,
@@ -117,6 +118,18 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
         throw new Error('Offline-Downloads nicht verfügbar.')
       }
       if (request !== revision || scope !== offlineScope()) return
+      if (options.wifiOnly) {
+        const key = offlineItem(guid())?.key
+        if (key && await localPlaybackUrl(key)) {
+          if (request === revision) status.value = 'ready'
+          return
+        }
+        if (!(await canPrefetch())) {
+          if (request === revision) status.value = 'idle'
+          return
+        }
+        if (scope !== offlineScope() || request !== revision) return
+      }
       await store.requestOfflineSync([guid()])
       if (request !== revision) return
       queued = true
@@ -132,7 +145,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       }
 
       if (scope !== offlineScope()) return
-      const key = rememberDownload(guid(), item)
+      const key = rememberDownload(guid(), item, options.wifiOnly)
       // Events first: the plugin can report progress before `download()` resolves.
       unsubscribe?.()
       unsubscribe = onNativeDownloadEvent((eventName, payload) => {
@@ -166,7 +179,7 @@ export function useOfflineDownload(mediaGuidRef, options = {}) {
       await report({ status: 'downloading', progress: 0 })
       if (request !== revision) return
       if (scope !== offlineScope()) return
-      await startNativeDownload({ mediaGuid: key, url: item.download_url })
+      await startNativeDownload({ mediaGuid: key, url: item.download_url, ...(options.wifiOnly ? { wifiOnly: true, limitGB: options.limitGB } : {}) })
     } catch (failure) {
       if (request !== revision) return
       status.value = 'failed'

@@ -19,6 +19,7 @@ const storeMock = {
 }
 
 const nativeMock = {
+  canPrefetch: vi.fn(async () => true),
   localPlaybackUrl: vi.fn(async () => null),
   canDownloadNatively: vi.fn(() => true),
   startNativeDownload: vi.fn(async () => ({})),
@@ -187,4 +188,21 @@ describe('useOfflineDownload', () => {
     nativeMock.canDownloadNatively.mockReturnValue(true)
     expect(run().canDownload).toBe(true)
   })
+})
+
+it('checks Wi-Fi before queueing and pins automatic transfers to Wi-Fi', async () => {
+  const d = run('ep2', { wifiOnly: true })
+  nativeMock.canPrefetch.mockResolvedValueOnce(false)
+  await d.start()
+  expect(storeMock.requestOfflineSync).not.toHaveBeenCalled()
+  await d.start()
+  expect(nativeMock.startNativeDownload).toHaveBeenCalledWith(expect.objectContaining({ wifiOnly: true }))
+})
+
+it('preserves an existing manual download', async () => {
+  nativeMock.localPlaybackUrl.mockResolvedValue('file:///existing')
+  const d = run('ep3', { wifiOnly: true })
+  await d.start()
+  expect(storeMock.requestOfflineSync).not.toHaveBeenCalled()
+  expect(nativeMock.startNativeDownload).not.toHaveBeenCalled()
 })

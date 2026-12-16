@@ -372,6 +372,7 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
         last_watched_at=item.last_watched_at,
         media_item=media_item_data,
         show_title=hierarchy["show_title"],
+        show_guid=hierarchy.get("show_guid"),
         season_number=hierarchy["season_number"],
         episode_number=hierarchy["episode_number"],
     )
@@ -396,6 +397,7 @@ def _history_to_continue_watching(item) -> ContinueWatchingItem:
         last_watched_at=item.last_watched_at,
         media_item=media_item_data,
         show_title=hierarchy["show_title"],
+        show_guid=hierarchy.get("show_guid"),
         season_number=hierarchy["season_number"],
         episode_number=hierarchy["episode_number"],
     )
@@ -421,6 +423,7 @@ def _history_to_recently_watched(item) -> RecentlyWatchedItem:
         last_watched_at=item.last_watched_at,
         media_item=media_item_data,
         show_title=hierarchy["show_title"],
+        show_guid=hierarchy.get("show_guid"),
         season_number=hierarchy["season_number"],
         episode_number=hierarchy["episode_number"],
     )

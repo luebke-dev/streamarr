@@ -21,7 +21,7 @@ import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { getMyDevices } from 'src/services/mediaComponentsService'
 import { sendPlayback } from 'src/services/mediaHandoff'
-const props = defineProps({ guid: String, position: Number })
+const props = defineProps({ guid: String, position: Number, queue: Object })
 const emit = defineEmits(['sent'])
 const { t } = useI18n()
 const auth = useAuthStore()
@@ -44,6 +44,7 @@ onMounted(async () => {
 })
 async function transfer(device) {
   busy.value = true
+  const source = props.guid
   try {
     failed.value = !(await sendPlayback(
       remote,
@@ -51,8 +52,9 @@ async function transfer(device) {
       props.guid,
       props.position,
       controller.signal,
+      props.queue,
     ))
-    if (!failed.value) emit('sent')
+    if (!failed.value && source === props.guid && !controller.signal.aborted) emit('sent')
   } catch {
     failed.value = true
   } finally {

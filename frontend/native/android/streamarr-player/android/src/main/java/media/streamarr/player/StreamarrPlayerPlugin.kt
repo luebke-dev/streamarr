@@ -57,6 +57,30 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun gamePushStatus(call: PluginCall) {
+        activity.runOnUiThread {
+            val c = context.applicationContext
+            GameSessions.readPush(c) { data ->
+                call.resolve(JSObject().apply {
+                    put("transport", PushTransport.name)
+                    put("ready", data != null)
+                    put("connected", PushTransport.connected)
+                    put("allowed", androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled())
+                })
+            }
+        }
+    }
+
+    @PluginMethod
+    fun remoteMedia(call: PluginCall) {
+        activity.runOnUiThread {
+            runCatching { RemoteMedia.update(context.applicationContext, call.data) }
+                .onSuccess { call.resolve() }
+                .onFailure { call.reject("Media controls unavailable") }
+        }
+    }
+
+    @PluginMethod
     fun watchGames(call: PluginCall) {
         activity.runOnUiThread {
             if (!asked && call.data.optString("owner").isNotEmpty()) {
@@ -531,6 +555,11 @@ class StreamarrPlayerPlugin : Plugin() {
      * list is what records the *result* (`/devices/{guid}/offline-items`).
      */
     @PluginMethod
+    fun prefetchAvailable(call: PluginCall) {
+        call.resolve(JSObject().apply { put("available", downloads.unmeteredWifi() != null) })
+    }
+
+    @PluginMethod
     fun download(call: PluginCall) {
         val mediaGuid = call.getString("mediaGuid")
         val url = call.getString("url")
@@ -541,6 +570,8 @@ class StreamarrPlayerPlugin : Plugin() {
         val headers = PlaybackRequest.readHeaders(call.data)
 
         downloads.download(
+            limitGB = call.getInt("limitGB", 10) ?: 10,
+            wifiOnly = call.getBoolean("wifiOnly", false) == true,
             mediaGuid = mediaGuid,
             url = url,
             headers = headers,
@@ -620,6 +651,7 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
+        RemoteMedia.clear(context.applicationContext)
         stopNetworkWatch?.invoke()
         stopNetworkWatch = null
         // Released here and not only in `stop()`: an app that is killed from the recents

@@ -1,21 +1,16 @@
 """Tests for WebSocketManager, WebSocketConnection, and device status helpers."""
 
-import asyncio
-import uuid
-from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import fakeredis.aioredis
 import pytest
-import pytest_asyncio
 
 from streamarr.services.websocket import (
     WebSocketConnection,
     WebSocketManager,
-    set_device_status_callback,
     get_device_status_callback,
+    set_device_status_callback,
 )
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -427,9 +422,10 @@ class TestDeviceStatusHandling:
                 conn,
                 {
                     "action": "device_status",
-                    "device_id": "d1",
+                    "device_id": "another",
                     "is_playing": True,
                     "position": 42,
+                    "volume": 0.73,
                 },
             )
 
@@ -437,6 +433,7 @@ class TestDeviceStatusHandling:
             args = cb.call_args[0]
             assert args[0] == "u1"  # user_id
             assert args[1] == "d1"  # device_id
+            assert args[2]["volume"] == 0.73
 
             # Clean up
             set_device_status_callback(None)

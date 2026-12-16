@@ -27,8 +27,8 @@
           <q-td :props="props">
             <div class="row items-center no-wrap q-gutter-sm">
               <ArtworkImage
-                v-if="props.row.media_item?.poster_path"
-                :src="getPosterUrl(props.row.media_item)"
+                v-if="props.row.media_item?.poster_path || props.row.show_guid"
+                :src="getPosterUrl(props.row)"
                 width="40px"
                 ratio="2/3"
                 class="rounded-borders"
@@ -103,7 +103,7 @@ import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
-import { overlayServeUrl } from 'src/utils/posters'
+import { historyPosterUrl } from 'src/utils/posters'
 
 const props = defineProps({
   items: { type: Array, required: true },
@@ -157,8 +157,9 @@ const columns = computed(() => [
 
 const onRequest = (requestProps) => emit('request', requestProps)
 
-const getPosterUrl = (mediaItem) => {
-  const overlay = overlayServeUrl(mediaItem, 'POSTER')
+const getPosterUrl = (row) => {
+  const mediaItem = row.media_item
+  const overlay = historyPosterUrl(row)
   if (overlay) return overlay
   if (!mediaItem?.poster_path) return ''
   if (mediaItem.poster_path.startsWith('http')) return mediaItem.poster_path

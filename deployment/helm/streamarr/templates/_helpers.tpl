@@ -201,6 +201,8 @@ Pulls passwords from the Secret produced by secrets.yaml.
     secretKeyRef:
       name: {{ include "streamarr.secretName" . }}
       key: lightrays-jwt-secret
+- name: STREAMARR_PUSH_BRIDGE_URL
+  value: {{ .Values.global.pushBridgeUrl | quote }}
 - name: REDIS_URL
   value: "redis://{{ include "streamarr.redisHost" . }}:{{ .Values.redis.service.port }}/0"
 - name: ELASTICSEARCH_HOST

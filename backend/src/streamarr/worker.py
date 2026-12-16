@@ -49,6 +49,7 @@ from streamarr.workers.favorites_monitor_worker import (
     tick_favorites_reconcile_impl,
     unmonitor_favorite_impl,
 )
+from streamarr.workers.game_push import sync_game_push as sync_game_push
 from streamarr.workers.library_scan_worker import scan_all_libraries_impl
 from streamarr.workers.mass_operation_worker import (
     run_mass_operation_rule_impl,

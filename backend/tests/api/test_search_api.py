@@ -1,7 +1,7 @@
 """Tests for the Search API endpoints (/api/search/*)."""
 
-from unittest.mock import AsyncMock, patch
 import uuid
+from unittest.mock import AsyncMock, patch
 
 import pytest
 from httpx import AsyncClient
@@ -567,6 +567,17 @@ class TestGetOrImport:
         assert data["guid"] == "abc-123"
         assert data["library_guid"] == "lib-456"
         mock_search_service.close.assert_awaited_once()
+
+    async def test_book_work_id(self, client, admin_headers, mock_search_service):
+        mock_search_service.get_or_import_item.return_value = {"guid": "book"}
+        for work, expected in [("OL123W", 200), (None, 400), ("../abc", 422)]:
+            response = await client.post(
+                "/api/search/get-or-import",
+                json={"media_type": "BOOKS", "openlibrary_id": work},
+                headers=admin_headers,
+            )
+            assert response.status_code == expected
+        assert mock_search_service.get_or_import_item.await_args.kwargs["openlibrary_id"] == "OL123W"
 
     async def test_success_game(
         self,

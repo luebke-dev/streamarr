@@ -4,6 +4,17 @@
       <q-btn round flat icon="mdi-arrow-left" to="/" :aria-label="$t('common.back')" />
       <h1 class="text-h5 q-my-none q-ml-sm">{{ $t('mediaDetail.downloadsTitle') }}</h1>
     </div>
+    <section v-if="isAndroidApp() && owner && permitted" class="q-mb-lg">
+      <q-toggle v-model="prefetch" :label="t('mediaDetail.nextDownload')" @update:model-value="savePreference" />
+      <div v-if="prefetch" class="row q-col-gutter-md q-mt-xs">
+        <q-select class="col-6" outlined dense :options="[1,2,3,5]" v-model="options.count"
+          :label="t('mediaDetail.downloadCount')" @update:model-value="saveOption('count',$event)" />
+        <q-select class="col-6" outlined dense :options="[2,5,10,20,50]" v-model="options.gb"
+          :label="t('mediaDetail.downloadSpace')" @update:model-value="saveOption('gb',$event)" />
+        <q-toggle v-model="options.cleanup" :label="t('mediaDetail.downloadCleanup')"
+          @update:model-value="saveOption('cleanup',$event ? 1 : 0)" />
+      </div>
+    </section>
     <q-spinner v-if="loading" />
     <p v-else-if="!items.length" class="text-grey-5 q-pa-md">
       {{ $t('mediaDetail.emptyDownloads') }}
@@ -69,6 +80,19 @@ import {
   refreshDownloads,
 } from 'src/services/offlineLibrary'
 
+import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { prefetchEnabled, downloadOptions } from 'src/composables/useNextDownload'
+
+const owner = offlineScope()
+const prefetch = ref(prefetchEnabled(owner))
+const permitted = ref(false)
+const options = ref(downloadOptions(owner))
+function saveOption(name, value) {
+  if (owner && owner === offlineScope()) localStorage.setItem(owner + ':next-' + name, String(value))
+}
+function savePreference(value) {
+  if (owner && owner === offlineScope()) localStorage.setItem(owner + ':next-wifi', value ? '1' : '0')
+}
 const items = ref([])
 const loading = ref(true)
 const store = useOfflineStore()
@@ -80,9 +104,9 @@ onUnmounted(() => {
   for (const item of items.value) if (item.cover) URL.revokeObjectURL(item.cover)
 })
 onMounted(async () => {
-  const owner = offlineScope()
   try {
-    if (!(await checkDownloads())) return
+    if (!(await checkDownloads()) || owner !== offlineScope()) return
+    permitted.value = true
     const files = new Map((await listNativeDownloads()).map((file) => [file.mediaGuid, file.bytes]))
     try {
       await refreshDownloads(store, files)

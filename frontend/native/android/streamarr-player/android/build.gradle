@@ -45,7 +45,13 @@ buildscript {
 apply plugin: 'com.android.library'
 apply plugin: 'kotlin-android'
 
+def pushVariant = providers.gradleProperty('streamarrPush').getOrElse('direct')
+if (!(pushVariant in ['direct', 'firebase'])) throw new GradleException('Unknown streamarrPush variant')
+
 android {
+    sourceSets.main.java.srcDir("src/${pushVariant}/java")
+    sourceSets.debug.manifest.srcFile("src/${pushVariant}/AndroidManifest.xml")
+    sourceSets.release.manifest.srcFile("src/${pushVariant}/AndroidManifest.xml")
     namespace "media.streamarr.player"
     compileSdk project.hasProperty('compileSdkVersion') ? rootProject.ext.compileSdkVersion : 35
     defaultConfig {
@@ -86,6 +92,10 @@ repositories {
 }
 
 dependencies {
+    if (pushVariant == "direct") implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    if (pushVariant == 'firebase') {
+        implementation 'com.google.firebase:firebase-messaging:24.1.2'
+    }
     implementation fileTree(dir: 'libs', include: ['*.jar'])
     implementation project(':capacitor-android')
     implementation "io.github.webrtc-sdk:android:144.7559.15"

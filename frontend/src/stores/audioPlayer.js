@@ -95,7 +95,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
      * @param {Object} track - Track info: { guid, title, artist, albumTitle, albumArt, duration }
      * @param {Array} [albumTracks] - Optional: full album track list for queueing
      */
-    async play(track, albumTracks = null) {
+    async play(track, albumTracks = null, start = 0, index = null) {
       this.init()
       this.error = null
       this.statusMessage = null
@@ -103,14 +103,14 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
       if (albumTracks && albumTracks.length > 0) {
         this.queue = albumTracks
-        this.queueIndex = albumTracks.findIndex((t) => t.guid === track.guid)
+        this.queueIndex = albumTracks[index]?.guid === track.guid ? index : albumTracks.findIndex((t) => t.guid === track.guid)
         if (this.queueIndex === -1) this.queueIndex = 0
       } else {
         this.queue = [track]
         this.queueIndex = 0
       }
 
-      await this._loadAndPlay(track)
+      await this._loadAndPlay(track, start)
     },
 
     /**
@@ -139,7 +139,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     /**
      * Internal: load a track's audio source and start playback
      */
-    async _loadAndPlay(track) {
+    async _loadAndPlay(track, start = 0) {
       const loadId = ++this._loadId
       this.isLoading = true
       this.isVisible = true
@@ -147,6 +147,12 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       try {
         // Get the audio source URL — may poll while downloading
         // Keep old track playing until URL is ready
+        if (track.needsTitle) {
+          const { getMediaItem } = await import('src/composables/useUnifiedMedia')
+          const item = await getMediaItem(track.guid, { load_files:false, load_releases:false, load_external_ids:false })
+          if (loadId !== this._loadId) return
+          Object.assign(track, { title:item.title, needsTitle:false })
+        }
         const audioUrl = await this._getAudioUrl(track.guid, loadId)
         if (loadId !== this._loadId) return
         if (!audioUrl) {
@@ -160,7 +166,9 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         this.lyrics = null
         this.lyricsError = null
         this._lastProgressReport = null
+        this.currentTime = 0
         this._audio.src = audioUrl
+        if (Number.isFinite(start) && start > 0) this._audio.currentTime = start
         await this._audio.play()
         this.loadLyrics(track.guid)
       } catch (err) {

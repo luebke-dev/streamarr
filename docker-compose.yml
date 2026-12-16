@@ -64,6 +64,7 @@ services:
       - ELASTICSEARCH_HOST=elasticsearch
       - ELASTICSEARCH_PORT=9200
       - SECRET_KEY=${SECRET_KEY}
+      - STREAMARR_PUSH_BRIDGE_URL=${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
       - LIGHTRAYS_URL=http://lightrays:8080
       - LIGHTRAYS_PUBLIC_URL=${LIGHTRAYS_PUBLIC_URL:-}
       - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
@@ -141,6 +142,9 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - ELASTICSEARCH_HOST=elasticsearch
       - ELASTICSEARCH_PORT=9200
+      - LIGHTRAYS_URL=http://lightrays:8080
+      - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
+      - STREAMARR_PUSH_BRIDGE_URL=${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
       - SECRET_KEY=${SECRET_KEY}
       - PROJECT_ROOT=${PROJECT_ROOT:-/root/streamarr.media/}
       # Host paths of the library mounts below, so sibling FFmpeg containers

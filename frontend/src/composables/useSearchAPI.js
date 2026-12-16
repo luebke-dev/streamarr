@@ -1,3 +1,4 @@
+import { mergeSearchHits } from 'src/utils/mergeSearchHits'
 import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { api } from 'boot/axios'
 import { useQuasar } from 'quasar'
@@ -119,11 +120,8 @@ export function useSearchAPI(router) {
 
       const response = await api.post('/api/search/', payload, { signal })
       const hits = response.data?.hits || []
-      if (append) {
-        searchResults.value = [...searchResults.value, ...hits]
-      } else {
-        searchResults.value = hits
-      }
+      if (signal.aborted) return
+      searchResults.value = mergeSearchHits(append ? searchResults.value : [], hits)
       totalResults.value = response.data?.total ?? hits.length
       currentPage.value = response.data?.page ?? page
       totalPages.value = response.data?.total_pages ?? 0
@@ -189,7 +187,7 @@ export function useSearchAPI(router) {
       return
     }
 
-    if (!result.tmdb_id && !result.igdb_id && !result.spotify_id) {
+    if (!result.tmdb_id && !result.igdb_id && !result.spotify_id && !result.openlibrary_id) {
       return
     }
 
@@ -197,7 +195,8 @@ export function useSearchAPI(router) {
 
     try {
       const importPayload = { media_type: mediaTypeStr }
-      if (result.igdb_id) importPayload.igdb_id = result.igdb_id
+      if (result.openlibrary_id) importPayload.openlibrary_id = result.openlibrary_id
+      else if (result.igdb_id) importPayload.igdb_id = result.igdb_id
       else if (result.spotify_id) importPayload.spotify_id = result.spotify_id
       else importPayload.tmdb_id = result.tmdb_id
 

@@ -24,6 +24,7 @@ x-app: &app
     CHROMAPRINT_IMAGE: ${CHROMAPRINT_IMAGE:-${REGISTRY:-ghcr.io/luebke-dev}/streamarr-fingerprint:${IMAGE_TAG:-stable}}
     STREAMARR_COMPOSE: "true"
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
+    STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
     LIGHTRAYS_URL: ${LIGHTRAYS_URL:-http://host.docker.internal:${LIGHTRAYS_PORT:-8009}}
     LIGHTRAYS_STATE_DIR: /state/lightrays
     STREAMARR_ARTWORK_CACHE_ENABLED: ${STREAMARR_ARTWORK_CACHE_ENABLED:-true}

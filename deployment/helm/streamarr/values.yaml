@@ -5,6 +5,7 @@
 ## Global
 ## ---------------------------------------------------------------------------
 global:
+  pushBridgeUrl: "https://api.streamarr.luebke.dev/push"
   # Image registry + repository prefix. Local images built via docker-compose
   # default to `streamarr-<service>`; override `imageRegistry` to point at a
   # private registry that hosts the same names.

@@ -4,7 +4,11 @@ import { useAuthStore } from './auth'
 import { logger } from 'src/utils/logger'
 import { api } from 'boot/axios'
 
-export const useRemoteControlStore = defineStore('remoteControl', () => {
+export const useRemoteControlStore = defineStore('remoteControl', createRemoteControl)
+
+// Game overlays can own a selection without changing the app-wide cast target.
+export function createRemoteControl() {
+  let sessionVersion = 0
   // State
   const targetDevice = ref(null)
   const targetSession = ref(null)
@@ -66,6 +70,8 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
 
   // Set target device for remote control
   function setTargetDevice(device) {
+    sessionVersion++
+    targetSessionLoading.value = false
     targetDevice.value = device
     targetSession.value = null
     targetSessionError.value = null
@@ -76,6 +82,8 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
 
   // Clear target device
   function clearTargetDevice() {
+    sessionVersion++
+    targetSessionLoading.value = false
     targetDevice.value = null
     targetSession.value = null
     targetSessionError.value = null
@@ -184,6 +192,7 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
     if (command === 'play_command') {
       return {
         item_ids: payload.item_ids || [],
+        ...(payload.media_type ? { media_type: payload.media_type } : {}),
         play_command: payload.play_command || 'play_now',
         start_index: payload.start_index,
         start_position_seconds: payload.start_position_seconds,
@@ -209,6 +218,8 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
   }
 
   async function loadTargetSession(device = targetDevice.value) {
+    const version = ++sessionVersion
+    targetSessionLoading.value = false
     if (!device || isNativeCastTarget(device) || !device.device_id) {
       targetSession.value = null
       targetSessionError.value = null
@@ -221,6 +232,7 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
       const response = await api.get(
         `/api/devices/by-id/${encodeURIComponent(device.device_id)}/session`,
       )
+      if (version !== sessionVersion) return null
       const session = response.data || null
       targetSession.value = session
       if (targetDevice.value?.device_id === device.device_id && session?.device) {
@@ -228,13 +240,26 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
       }
       return session
     } catch (error) {
+      if (version !== sessionVersion) return null
       targetSession.value = null
       targetSessionError.value = error
       logger.error('[RemoteControl] Failed to load target session:', error)
       return null
     } finally {
-      targetSessionLoading.value = false
+      if (version === sessionVersion) targetSessionLoading.value = false
     }
+  }
+
+  function applyPlayback(status) {
+    if (!targetSession.value || targetDevice.value?.device_id !== status.device_id) return
+    // An older HTTP snapshot must not overwrite live progress.
+    sessionVersion++
+    targetSessionLoading.value = false
+    targetSessionError.value = null
+    targetDevice.value.is_ws_connected = true
+    targetDevice.value.is_playing = status.is_playing
+    targetDevice.value.current_media_title = status.media_title
+    targetSession.value.now_playing = status.media_guid ? status : null
   }
 
   async function sendDeviceSessionCommand(command, payload = {}) {
@@ -246,6 +271,7 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
         `/api/devices/by-id/${encodeURIComponent(device.device_id)}/${endpoint}`,
         deviceSessionPayload(command, payload),
       )
+      if (device.device_id !== targetDevice.value?.device_id) return true
       loadTargetSession(device).catch((error) =>
         logger.warn('[RemoteControl] Target session refresh failed:', error),
       )
@@ -282,6 +308,7 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
   function sendPlayCommand(itemIds, options = {}) {
     return sendRemoteCommand('play_command', {
       item_ids: itemIds,
+      ...(options.mediaType ? { media_type: options.mediaType } : {}),
       play_command: options.playCommand || options.play_command || 'play_now',
       start_index: options.startIndex ?? options.start_index,
       start_position_seconds: options.startPositionSeconds ?? options.start_position_seconds,
@@ -385,6 +412,7 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
     playbackProfileForTarget,
     playbackOptionsForTarget,
     loadTargetSession,
+    applyPlayback,
     loadCastTargetStatus,
     isCommandSupported,
     sendRemoteCommand,
@@ -405,4 +433,4 @@ export const useRemoteControlStore = defineStore('remoteControl', () => {
     sendSkipBackwardCommand,
     clearRemoteControlled,
   }
-})
+}

@@ -54,7 +54,7 @@ export function canDownloadNatively() {
  * Progress arrives as `download:progress` events — a promise that resolved at the end would
  * leave a 40-minute download with no feedback.
  */
-export async function startNativeDownload({ mediaGuid, url, headers } = {}) {
+export async function startNativeDownload({ mediaGuid, url, headers, wifiOnly, limitGB } = {}) {
   const plugin = nativePlugin()
   if (!plugin) throw new Error('Kein natives Plugin: Download nur in der Android-App.')
   if (!mediaGuid || !url) throw new Error('Download braucht mediaGuid und url.')
@@ -69,9 +69,15 @@ export async function startNativeDownload({ mediaGuid, url, headers } = {}) {
   await plugin.download({
     mediaGuid,
     url: target.href,
+    ...(wifiOnly ? { wifiOnly: true, limitGB } : {}),
     headers: token ? { ...headers, Authorization: 'Bearer ' + token } : undefined,
   })
   return { mediaGuid }
+}
+
+export async function canPrefetch() {
+  const plugin = nativePlugin()
+  return !!(await plugin?.prefetchAvailable?.())?.available
 }
 
 /** What the device currently holds. */

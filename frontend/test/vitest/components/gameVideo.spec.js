@@ -19,6 +19,7 @@ vi.mock('src/services/nativePlayer', () => ({
   getNativePlayer: () => ({ playbackExtras: mocks.playbackExtras }),
 }))
 const mocks = vi.hoisted(() => ({
+  getMyDevices: vi.fn(),
   playbackExtras: vi.fn(async () => {}),
   startPlayback: vi.fn(),
   stopStreaming: vi.fn(async () => {}),
@@ -604,3 +605,35 @@ it.each(['available', 'last', 'closed'])(
     }
   },
 )
+
+it('attaches to an own player through the game picker without starting another PiP', async () => {
+  const device = { device_id: 'pc', name: 'Desktop', is_ws_connected: true }
+  mocks.getContinueWatching.mockResolvedValue([])
+  mocks.getMyDevices.mockResolvedValue({ items: [device] })
+  const get = vi.spyOn(api, 'get').mockResolvedValueOnce({
+    data: {
+      device,
+      capabilities: { supported_commands: ['pause', 'seek'] },
+      now_playing: {
+        media_title: 'House',
+        media_guid: 'ep',
+        is_playing: true,
+        duration_seconds: 900,
+        position_seconds: 123,
+      },
+    },
+  })
+  const view = mount(GameVideo, { global: { mocks: { $t: (key) => key } } })
+  await view.vm.openPicker()
+  await view.get('[data-tab="devices"]').trigger('click')
+  await flushPromises()
+  await view.findAll('.q-item')[1].trigger('click')
+  await flushPromises()
+  expect(view.get('.now-playing').text()).toContain('House')
+  expect(view.get('.pip-progress input').element.value).toBe('123')
+  expect(view.get('[aria-label="remoteControl.pauseCommand"]').element.disabled).toBe(false)
+  await view.get('[aria-label="remoteControl.disconnect"]').trigger('click')
+  expect(view.find('.now-playing').exists()).toBe(false)
+  view.unmount()
+  get.mockRestore()
+})

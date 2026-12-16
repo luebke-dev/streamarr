@@ -600,6 +600,8 @@ class ListService:
                 t = translation_map.get(media_data.guid)
                 item_with_data.item_data = {
                     "guid": str(media_data.guid),
+                    "media_type": media_data.media_type.value,
+                    "updated_at": media_data.updated_at.isoformat() if media_data.updated_at else None,
                     "title": t.title if t and t.title else media_data.title,
                     "poster_path": media_data.poster_path,
                     "backdrop_path": media_data.backdrop_path,

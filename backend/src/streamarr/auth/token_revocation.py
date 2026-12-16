@@ -136,3 +136,10 @@ async def revoke_user_refresh_tokens(user_guid) -> None:
         )
     except RedisError as e:
         logger.warning("Failed to revoke refresh tokens for user=%s: %s", user_guid, e)
+
+    from streamarr.services.game_push import revoke_owner
+
+    try:
+        await revoke_owner(str(user_guid))
+    except RedisError:
+        logger.warning("Failed to revoke Android subscriptions for user=%s", user_guid)

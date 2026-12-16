@@ -8,7 +8,10 @@
     >
       <header>
         <q-icon name="mdi-multimedia" size="21px" />
-        <strong class="col">{{ t('playPage.gameVideo') }}</strong>
+        <strong class="col ellipsis"
+          >{{ t('playPage.gameVideo')
+          }}<template v-if="device"> · {{ device.name || device.browser }}</template></strong
+        >
         <q-btn
           flat
           round
@@ -45,7 +48,7 @@
           </option>
         </select>
       </header>
-      <label v-else-if="category !== 'resume'" class="search">
+      <label v-else-if="category !== 'resume' && category !== 'devices'" class="search">
         <q-icon name="mdi-magnify" size="20px" />
         <input
           type="search"
@@ -75,17 +78,25 @@
             <q-item-section avatar
               ><q-icon
                 :name="
-                  item.song_guid
-                    ? 'mdi-music-note'
-                    : item.movie_guid
-                      ? 'mdi-movie-outline'
-                      : 'mdi-television-play'
+                  category === 'devices'
+                    ? 'mdi-devices'
+                    : item.song_guid
+                      ? 'mdi-music-note'
+                      : item.movie_guid
+                        ? 'mdi-movie-outline'
+                        : 'mdi-television-play'
                 "
             /></q-item-section>
             <q-item-section>
               <q-item-label class="ellipsis">{{
                 item.show_title || item.media_item?.title
               }}</q-item-label>
+              <q-item-label
+                v-if="item.device?.current_media_title"
+                class="text-grey-4 ellipsis"
+                caption
+                >{{ item.device.current_media_title }}</q-item-label
+              >
               <q-item-label v-if="item.episode_guid" class="text-grey-4 ellipsis" caption
                 >S{{ item.season_number }} E{{ item.episode_number }} ·
                 {{ item.media_item?.title }}</q-item-label
@@ -95,7 +106,12 @@
               }}</q-item-label>
             </q-item-section>
             <q-item-section side
-              ><q-icon :name="item.series ? 'mdi-chevron-right' : 'mdi-play'"
+              ><q-icon
+                v-if="category === 'devices'"
+                :name="
+                  device?.device_id === item.device?.device_id ? 'mdi-check' : 'mdi-chevron-right'
+                " />
+              <q-icon v-else :name="item.series ? 'mdi-chevron-right' : 'mdi-play'"
             /></q-item-section>
           </q-item>
         </q-list>
@@ -115,17 +131,26 @@
   </div>
 </template>
 <script setup>
+import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { getMyDevices } from 'src/services/mediaComponentsService'
 import { ref, computed, nextTick, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { listMediaItems, getShowHierarchy } from 'src/composables/useUnifiedMedia'
-const props = defineProps({ history: Array, busy: Boolean, failed: Boolean })
-const emit = defineEmits(['play', 'dismiss'])
+const props = defineProps({
+  device: Object,
+  currentDeviceId: String,
+  history: Array,
+  busy: Boolean,
+  failed: Boolean,
+})
+const emit = defineEmits(['play', 'dismiss', 'target'])
 const { t } = useI18n()
 const tabs = [
   { key: 'resume', label: 'viewingHistory.continue' },
   { key: 'MOVIES', label: 'movies' },
   { key: 'SHOWS', label: 'shows' },
   { key: 'SONGS', label: 'music' },
+  { key: 'devices', label: 'settings.devices' },
 ]
 const category = ref('resume'),
   query = ref(''),
@@ -206,7 +231,22 @@ async function browse(number, series = null) {
   if (category.value === 'resume') return
   loading.value = true
   try {
-    if (series) {
+    if (category.value === 'devices') {
+      const data = await getMyDevices({ page_size: 50 })
+      if (version !== id) return
+      const devices = otherOnlineDevices(data.items || [], props.currentDeviceId)
+      results.value = [
+        { device: null, media_item: { guid: 'local', title: t('remoteControl.localPlayback') } },
+        ...devices.map((device) => ({
+          device,
+          media_item: {
+            guid: device.device_id,
+            title:
+              device.name || device.browser || device.platform || t('remoteControl.unknownDevice'),
+          },
+        })),
+      ]
+    } else if (series) {
       const data = await getShowHierarchy(series.guid)
       if (version !== id) return
       seasons.value = data.seasons.filter((s) => s.episodes?.length)
@@ -238,6 +278,7 @@ async function browse(number, series = null) {
   }
 }
 function choose(item) {
+  if (category.value === 'devices') return emit('target', item.device)
   if (item.series) return browse(1, item.media_item)
   const previous = props.history.find(
     (h) => (h.episode_guid || h.movie_guid) === (item.episode_guid || item.movie_guid),

@@ -315,7 +315,7 @@ function removeResumeListeners() {
 /**
  * Send current device/playback status to the server.
  */
-function sendDeviceStatus() {
+function sendDeviceStatus(queue) {
   const deviceId = getStoredDeviceId()
   return send({
     action: 'device_status',
@@ -326,6 +326,8 @@ function sendDeviceStatus() {
     media_title: currentPlayback.value.mediaTitle,
     position: Math.floor(currentPlayback.value.position),
     duration: Math.floor(currentPlayback.value.duration),
+    volume: currentPlayback.value.volume,
+    ...(queue ? { music_queue: queue } : {}),
   })
 }
 
@@ -340,9 +342,10 @@ function updatePlaybackStatus(status) {
     mediaTitle: status.mediaTitle ?? null,
     position: status.position ?? 0,
     duration: status.duration ?? 0,
+    volume: status.volume,
   }
   if (globalSocket?.readyState === WebSocket.OPEN) {
-    sendDeviceStatus()
+    sendDeviceStatus(status.queue)
   }
 }
 

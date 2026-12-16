@@ -51,14 +51,18 @@ RUN yes | sdkmanager --licenses > /dev/null 2>&1 && \
 COPY --from=quasar-build /app/src-capacitor /app/src-capacitor
 COPY --from=quasar-build /app/native/android /app/native/android
 WORKDIR /app/src-capacitor/android
-RUN grep -Fq '../../native/android/streamarr-player/android' capacitor.settings.gradle && \
+ARG STREAMARR_PUSH=direct
+RUN --mount=type=secret,id=google_services,target=/app/src-capacitor/android/app/google-services.json \
+    if [ "$STREAMARR_PUSH" = firebase ]; then test -s app/google-services.json || exit 1; fi && \
+    grep -Fq '../../native/android/streamarr-player/android' capacitor.settings.gradle && \
     chmod +x gradlew && \
-    ./gradlew :streamarr-capacitor-player:testDebugUnitTest assembleDebug --no-daemon
+    ./gradlew -PstreamarrPush="$STREAMARR_PUSH" :streamarr-capacitor-player:testDebugUnitTest assembleDebug --no-daemon
 
 # Stage 3: Extract APK
 FROM docker.io/library/alpine:3.22
+ARG STREAMARR_PUSH=direct
 
-COPY --from=android-build /app/src-capacitor/android/app/build/outputs/apk/debug/*.apk /apk/
+COPY --from=android-build /app/src-capacitor/android/app/build/outputs/apk/debug/app-debug.apk /apk/streamarr-${STREAMARR_PUSH}.apk
 
 # Default: copy APK to /out volume
 CMD ["sh", "-c", "cp /apk/*.apk /out/ && echo 'APK copied to /out/' && ls -lh /out/*.apk"]

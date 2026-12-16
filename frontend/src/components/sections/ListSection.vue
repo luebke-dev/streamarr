@@ -117,7 +117,8 @@ async function loadFromGuid(guid) {
     .filter((item) => item.item_data)
     .map((item) => ({
       ...item.item_data,
-      guid: item.item_data.guid || item.guid,
+      guid: item.item_data.guid || item.item_guid,
+      type: item.item_data.type || item.item_type,
     }))
     .filter((item) => {
       if (f.has_poster === true && !item.poster_path) return false

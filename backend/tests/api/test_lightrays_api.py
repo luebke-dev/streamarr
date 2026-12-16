@@ -694,7 +694,7 @@ class TestLightraysReconnect:
         other = {"user_id": "someone-else", "media_id": str(uuid.uuid4())}
         with (
             patch("streamarr.api.v1.lightrays.get_session_record", return_value=other),
-            patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([], [])) as owned,
+            patch("streamarr.api.v1.game_push.owned_sessions", return_value=([], [])) as owned,
             patch("streamarr.api.v1.lightrays.stop_session") as stop,
         ):
             response = await client.get("/api/lightrays/sessions", headers=admin_headers)
@@ -707,7 +707,7 @@ class TestLightraysReconnect:
             stop.assert_not_called()
 
     async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
-        with patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([], [])) as owned:
+        with patch("streamarr.api.v1.game_push.owned_sessions", return_value=([], [])) as owned:
             result = await client.get("/api/lightrays/sessions?previews=true", headers=user_headers)
             assert result.status_code == 200
             assert "no-store" in result.headers["cache-control"]
@@ -723,7 +723,7 @@ class TestLightraysReconnect:
             assert invalid.status_code == 422
 
         row = {"session_id": "mine", "input_idle_seconds": 600}
-        with patch("streamarr.api.v1.lightrays.owned_sessions", return_value=([row], [])):
+        with patch("streamarr.api.v1.game_push.owned_sessions", return_value=([row], [])):
             for enabled, minutes in [(True, 10), (False, 10), (True, 30)]:
                 data = {"enabled": enabled, "minutes": minutes}
                 assert (await client.put(url, headers=admin_headers, json=data)).json() == data

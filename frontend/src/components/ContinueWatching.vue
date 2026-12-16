@@ -229,6 +229,9 @@ export default defineComponent({
       }
       const media = item.media_item
       if (media?.backdrop_path) return getMediaImageUrl(media)
+      if (item.content_type === 'episode' && media?.poster_path) {
+        return getArtworkImageUrl(media.poster_path, { size: 'w500' })
+      }
       const poster = getPosterUrl(item)
       return poster?.startsWith('/icons/favicon') ? undefined : poster
     }

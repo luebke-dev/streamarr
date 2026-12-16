@@ -164,7 +164,7 @@ import {
   deleteViewingHistoryItem,
 } from 'src/services/userMediaService'
 import { getTmdbImageUrl, formatWatchTime } from 'src/composables/useMediaFormatters'
-import { overlayServeUrl } from 'src/utils/posters'
+import { historyPosterUrl } from 'src/utils/posters'
 
 const router = useRouter()
 const { t } = useI18n()
@@ -235,7 +235,7 @@ watch(activeFilter, () => {
 const getPosterUrl = (item) => {
   const media = item.media_item
   if (!media) return '/icons/favicon-128x128.png'
-  const overlay = overlayServeUrl(media, 'POSTER')
+  const overlay = historyPosterUrl(item)
   if (overlay) return overlay
   if (media.backdrop_path) return getTmdbImageUrl(media.backdrop_path, 'w780')
   if (media.poster_path) return getTmdbImageUrl(media.poster_path, 'w500')

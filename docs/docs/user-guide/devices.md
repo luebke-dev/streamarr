@@ -33,6 +33,8 @@ You can control playback on any of your other signed-in devices. Click the **rem
 
 Select a target and a **Casting to** entry appears at the bottom of the menu. While a target is selected, pressing **Play** on a media page — a movie, an episode, an album — starts playback *on that device* instead of locally, confirmed by a "Playback started on …" message. Click the **X** next to the target to go back to local playback.
 
+You can also pick up a movie, episode or music track from another device on your account. Music keeps the current queue when the source provides it. The original player waits for playback to advance on the destination before pausing. If playback fails to start, you can keep watching or listening on the original device.
+
 The menu doubles as a remote:
 
 === "streamarr devices"
@@ -51,6 +53,10 @@ The menu doubles as a remote:
 !!! tip "No targets found?"
     Open streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.
 
+## Notifications
+
+Open the bell in the toolbar to see your personal notification history and unread count. Open an entry to read it, mark all as read or delete individual entries. For your active games you can join a session with a free slot or confirm that you want to end it. An old idle reminder cannot reopen a finished session.
+
 ## Offline downloads
 
 streamarr can prepare **offline copies per device**, so a device can play an item without streaming — subtitles included. Whether offline downloads are available to you, and how many items you can keep, depends on your permissions or [membership plan](membership.md) (look for the *Offline downloads* feature).
@@ -63,6 +69,14 @@ Each item on a device moves through these statuses:
 | **Downloading** | Being transferred — a progress bar shows the percentage |
 | **Ready** | Available for offline playback on that device |
 | **Failed** | Something went wrong — the error message is shown on the item |
+
+### Automatically download the next episode on Android
+
+Open **Downloads** and enable **Download the next episode**. The switch is off by default and is specific to the current account, server and device. It appears when the account can download media.
+
+After 15 seconds on an episode, the app checks for the next one and skips files already on the device. Transfers use unmetered Wi-Fi. Switching to mobile data does not move the transfer to that connection. Choose how many episodes to keep ahead (1, 2, 3 or 5) and a storage budget (2, 5, 10, 20 or 50 GB). The defaults are one episode and 10 GB. Automatic transfers require a known file size and leave at least 1 GB free. Existing offline copies count towards the budget. Server limits still apply.
+
+Optionally enable automatic cleanup to remove automatically downloaded episodes after playback ends. Manual downloads are excluded from cleanup.
 
 ### Managing offline items
 

@@ -7,12 +7,17 @@ async function nowPlaying(device) {
 
 // Only pause the source after the receiving player has reported the right
 // media and position. Never issue a stop based solely on a successful POST.
-export async function sendPlayback(remote, device, guid, position, signal) {
-  const start = Math.max(0, Math.floor(position))
+export async function sendPlayback(remote, device, guid, position, signal, queue = null) {
+  const start = Math.max(0, Math.floor(position || 0))
   const before = await nowPlaying(device)
   if (signal.aborted) return false
   remote.setTargetDevice(device)
-  if (!(await remote.sendPlayCommand([guid], { startPositionSeconds: start }))) return false
+  const options = { startPositionSeconds: start }
+  if (queue) {
+    if (queue.ids[queue.index] !== guid || queue.ids.length > 500) return false
+    Object.assign(options, { startIndex: queue.index, mediaType: 'audio' })
+  }
+  if (!(await remote.sendPlayCommand(queue?.ids || [guid], options))) return false
   for (let i = 0; i < 20 && !signal.aborted; i++) {
     await new Promise((resolve) => setTimeout(resolve, 750))
     if (signal.aborted) return false
@@ -20,7 +25,8 @@ export async function sendPlayback(remote, device, guid, position, signal) {
     if (
       now?.media_guid === guid &&
       now.is_playing &&
-      Math.abs(now.position_seconds - start) < 20 &&
+      Math.abs(now.position_seconds - start) <= 5 &&
+      now.position_seconds > start &&
       (!before?.is_playing ||
         before.media_guid !== guid ||
         before.position_seconds !== now.position_seconds)
@@ -31,23 +37,65 @@ export async function sendPlayback(remote, device, guid, position, signal) {
 }
 
 let pending
+let revision = 0
 export async function receivePlayback(device, router) {
-  const playing = await nowPlaying(device)
-  if (!playing?.media_guid || !['episode', 'movie', 'audio'].includes(playing.media_type))
-    return false
-  pending = { device, guid: playing.media_guid, until: Date.now() + 45000 }
-  const failure = await router.push({
-    path: '/play/' + playing.media_guid,
-    query: { type: playing.media_type, t: String(playing.position_seconds || 0) },
-  })
-  if (failure) pending = null
-  return !failure
-}
-export async function confirmPlayback(guid) {
-  const old = pending
+  const request = ++revision
   pending = null
-  if (!old || old.guid !== guid || Date.now() > old.until) return
+  const { data } = await api.get(endpoint(device) + '/session')
+  const playing = data?.now_playing
+  if (
+    request !== revision ||
+    !playing?.media_guid ||
+    !['episode', 'movie', 'audio', 'music'].includes(playing.media_type)
+  )
+    return false
+  const start = playing.position_seconds || 0
+  const guid = playing.media_guid
+  const transfer = { device, guid, start, at: Date.now() }
+  pending = transfer
+  try {
+    let ok
+    if (['audio', 'music'].includes(playing.media_type)) {
+      const { playMusicQueue } = await import('./musicConnect')
+      const { useAudioPlayerStore } = await import('src/stores/audioPlayer')
+      if (transfer !== pending) return false
+      const ids = data.queue_state?.items?.map((item) => item.media_guid) || []
+      const index = data.queue_state?.current_index
+      ok =
+        ids[index] === guid
+          ? await playMusicQueue(useAudioPlayerStore(), ids, index, start)
+          : await playMusicQueue(useAudioPlayerStore(), [guid], 0, start)
+    } else {
+      ok = !(await router.push({
+        path: '/play/' + guid,
+        query: { type: playing.media_type, t: String(start) },
+      }))
+    }
+    if (!ok && transfer === pending) pending = null
+    return ok
+  } catch (error) {
+    if (transfer === pending) pending = null
+    throw error
+  }
+}
+export async function confirmPlayback(guid, position) {
+  const old = pending
+  if (!old || old.guid !== guid || old.checking || !Number.isFinite(position)) return
+  const elapsed = (Date.now() - old.at) / 1000
+  if (elapsed > 45) {
+    pending = null
+    return
+  }
+  if (position <= old.start || position > old.start + elapsed + 5) return
+  old.checking = true
   const playing = await nowPlaying(old.device)
-  if (playing?.media_guid === guid && playing.is_playing)
+  if (pending !== old) return
+  pending = null
+  if (
+    playing?.media_guid === guid &&
+    playing.is_playing &&
+    Math.abs(playing.position_seconds - old.start) <= elapsed + 5 &&
+    Date.now() - old.at < 45000
+  )
     await api.post(endpoint(old.device) + '/commands', { command: 'pause', payload: {} })
 }

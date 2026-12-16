@@ -1283,6 +1283,42 @@ async def search_media_items(
 # ==================== Hierarchical Operations ====================
 
 
+async def _feedback_item(db, current_user, permissions, item_guid):
+    item = await MediaService(db).get_media_item(item_guid)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Media item not found")
+    require_media_read_access(current_user, permissions, item, hide_age_denials=True)
+    return item
+
+
+@router.put("/{item_guid}/recommendation")
+async def update_recommendation_preference(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    hidden: bool,
+):
+    item = await _feedback_item(db, current_user, permissions, item_guid)
+    if item.media_type.value not in ("MOVIES", "SHOWS") or item.parent_guid:
+        raise HTTPException(status_code=422, detail="Expected a movie or series")
+    await RecommendationService(db).set_excluded(current_user.guid, item, hidden)
+    return {"hidden": hidden}
+
+
+@router.get("/{item_guid}/recommendation")
+async def recommendation_preference(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    await _feedback_item(db, current_user, permissions, item_guid)
+    excluded = RecommendationService(db).excluded(current_user.guid)
+    found = await db.scalar(excluded.where(excluded.selected_columns.item_guid == item_guid))
+    return {"hidden": found is not None}
+
+
 @router.get("/{item_guid}/similar", response_model=list[MediaItemSummary])
 async def get_media_item_similar(
     db: DatabaseSession,

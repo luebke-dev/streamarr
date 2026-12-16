@@ -328,8 +328,10 @@
 </template>
 
 <script setup>
+import { otherOnlineDevices } from 'src/utils/onlineDevices'
 import { receivePlayback } from 'src/services/mediaHandoff'
-import { ref, computed } from 'vue'
+import { useDevicePlayback } from 'src/composables/useDevicePlayback'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
@@ -350,6 +352,11 @@ const sessionNowPlaying = computed(() => remoteControlStore.targetNowPlaying)
 const sessionQueueState = computed(() => remoteControlStore.targetQueueState)
 const castStatus = computed(() => remoteControlStore.targetCastStatus)
 const volumeLevel = ref(0.5)
+const live = useDevicePlayback(remoteControlStore)
+watch(() => remoteControlStore.targetDevice?.device_id, live.reset)
+watch(live.volume, value => {
+  if (value != null) volumeLevel.value = value
+})
 const isMuted = ref(false)
 const messageDialogOpen = ref(false)
 const messageTitle = ref('')
@@ -357,12 +364,7 @@ const messageText = ref('')
 const messageSending = ref(false)
 
 // Filter out current device and offline devices
-const otherDevices = computed(() => {
-  const currentDeviceId = authStore.deviceId
-  return userDevices.value.filter(
-    (device) => device.device_id !== currentDeviceId && device.is_ws_connected,
-  )
-})
+const otherDevices = computed(() => otherOnlineDevices(userDevices.value, authStore.deviceId))
 
 const remoteTargets = computed(() => [...otherDevices.value, ...castTargets.value])
 const selectedSupportsVolume = computed(() => remoteControlStore.supportsVolumeControl)

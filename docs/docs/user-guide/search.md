@@ -27,6 +27,12 @@ While you type, a suggestion list appears below the search field. Each suggestio
 
 The results page groups matches into sections by type: Movies, Shows, Music, Artists, Games, Books — plus a **Lists** section when lists match your query. The header shows the total result count, the number of active filters, and where the results came from (provider or local index).
 
+### People and matching titles
+
+An unfiltered search shows up to eight people with matching names. Exact names come first, followed by names beginning with the query. Select a person to open their profile. Filtering by media type hides this row.
+
+When the same work appears again with a matching provider ID, the results keep the local entry. A shared title alone does not merge separate works. Administrators can open an external Open Library work through the existing book importer.
+
 ### The Filter Bar
 
 A filter bar sits above the results. Active filters appear as removable chips, with a **Clear all** button next to them.

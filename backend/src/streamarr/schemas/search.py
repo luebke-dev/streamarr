@@ -196,6 +196,7 @@ class SearchHit(BaseSchema):
     tmdb_id: int | None = Field(default=None, description="TMDB id")
     igdb_id: int | None = Field(default=None, description="IGDB id")
     spotify_id: str | None = Field(default=None, description="Spotify id")
+    openlibrary_id: str | None = None
     type: SearchType = Field(..., description="Item type")
     score: float = Field(..., description="Relevance score")
 

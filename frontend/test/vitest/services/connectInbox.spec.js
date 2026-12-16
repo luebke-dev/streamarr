@@ -1,0 +1,65 @@
+import { it, expect, vi } from 'vitest'
+import { ref, reactive, nextTick } from 'vue'
+import { gameNotice } from 'src/services/inbox'
+import { syncMusic, controlMusic, playMusicQueue } from 'src/services/musicConnect'
+vi.mock('src/composables/useUnifiedMedia', () => ({
+  getMediaItem: vi.fn(async () => ({ title: 'Selected' })),
+}))
+vi.mock('boot/axios', () => ({ api: {} }))
+
+it('requires a current owned session and the same game before offering a resume action', () => {
+  const detail = {
+    extra_data: JSON.stringify({
+      kind: 'idle_game',
+      session_id: 'one',
+      media_id: 'abc',
+      minutes: 30,
+    }),
+  }
+  const game = { session_id: 'one', media_id: 'abc' }
+  expect(gameNotice(detail, []).session).toBeUndefined()
+  expect(gameNotice(detail, [{ ...game, media_id: 'other' }]).session).toBeUndefined()
+  expect(gameNotice(detail, [game]).session).toBe(game)
+  expect(gameNotice({ extra_data: 'broken' }, [])).toBeNull()
+})
+
+it('publishes the music queue once, updates time and leaves game playback alone', async () => {
+  const route = ref({ path: '/' })
+  const ws = { updatePlaybackStatus: vi.fn(), isConnected: ref(true), currentPlayback: ref({}) }
+  const a = { guid: 'a', title: 'A' }
+  const player = reactive({
+    queue: [a],
+    queueIndex: 0,
+    currentTime: 0,
+    currentTrack: a,
+    volume: 0.6,
+    duration: 40,
+    pause: vi.fn(),
+  })
+  const stop = syncMusic(player, ws, route)
+  player.isPlaying = true
+  await nextTick()
+  expect(ws.updatePlaybackStatus.mock.calls[0][0].queue).toEqual({ index: 0, ids: ['a'] })
+  player.currentTime = 1
+  await nextTick()
+  expect(ws.updatePlaybackStatus.mock.calls[1][0].queue).toBeUndefined()
+  route.value = { path: '/play/game' }
+  player.currentTime = 2
+  await nextTick()
+  expect(ws.updatePlaybackStatus).toHaveBeenCalledTimes(2)
+  expect(controlMusic(player, 'pause', {})).toBe(true)
+  expect(player.pause).toHaveBeenCalledOnce()
+  stop()
+})
+it('restores music position and the exact duplicate queue entry', async () => {
+  const id = '00000000-0000-4000-8000-000000000001'
+  const player = { play: vi.fn(), currentTrack: { guid: id } }
+  expect(await playMusicQueue(player, [id, id], 1, 32)).toBe(true)
+  expect(player.play).toHaveBeenCalledWith(
+    expect.objectContaining({ guid: id, title: 'Selected' }),
+    expect.any(Array),
+    32,
+    1,
+  )
+  expect(await playMusicQueue(player, ['../invalid'], 0, 0)).toBe(false)
+})

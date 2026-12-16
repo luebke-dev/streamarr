@@ -1,6 +1,9 @@
 package media.streamarr.player
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
 import android.util.Log
 import java.io.File
 import java.io.FileOutputStream
@@ -30,6 +33,16 @@ import java.util.concurrent.Executors
  */
 class DownloadStore(private val context: Context) {
     private val executor = Executors.newSingleThreadExecutor()
+
+    fun unmeteredWifi(): Network? {
+        val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
+        val network = manager.activeNetwork ?: return null
+        val caps = manager.getNetworkCapabilities(network) ?: return null
+        return network.takeIf {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+        }
+    }
 
     private fun directory(): File = File(context.filesDir, "offline").apply { mkdirs() }
 
@@ -74,6 +87,8 @@ class DownloadStore(private val context: Context) {
         mediaGuid: String,
         url: String,
         headers: Map<String, String>,
+        wifiOnly: Boolean = false,
+        limitGB: Int = 10,
         onProgress: (downloaded: Long, total: Long) -> Unit,
         onDone: (path: String, bytes: Long) -> Unit,
         onError: (message: String) -> Unit,
@@ -82,7 +97,16 @@ class DownloadStore(private val context: Context) {
             val target = fileFor(mediaGuid, url)
             val temporary = File(target.absolutePath + ".part")
             try {
-                val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                val endpoint = URL(url)
+                val raw = if (wifiOnly) {
+                    if (target.isFile) {
+                        onDone(target.absolutePath, target.length())
+                        return@execute
+                    }
+                    val wifi = unmeteredWifi() ?: error("WLAN nicht verfügbar")
+                    wifi.openConnection(endpoint)
+                } else endpoint.openConnection()
+                val connection = (raw as HttpURLConnection).apply {
                     headers.forEach { (key, value) -> setRequestProperty(key, value) }
                     instanceFollowRedirects = headers.isEmpty()
                     connectTimeout = 30_000
@@ -95,6 +119,12 @@ class DownloadStore(private val context: Context) {
                         return@execute
                     }
                     val total = connection.getHeaderField("Content-Length")?.toLongOrNull() ?: -1L
+                    if (wifiOnly) {
+                        val used = directory().listFiles()?.sumOf { it.length() } ?: error("Offline-Speicher")
+                        check(total in 1..minOf(limitGB.coerceIn(1, 50) * 1_000_000_000L - used, directory().usableSpace - 1_000_000_000L)) {
+                            "Speicherlimit für automatische Downloads"
+                        }
+                    }
                     var copied = 0L
                     var lastReported = -1L
                     connection.inputStream.use { input ->
@@ -103,6 +133,7 @@ class DownloadStore(private val context: Context) {
                             while (true) {
                                 val read = input.read(buffer)
                                 if (read <= 0) break
+                                if (wifiOnly) check(copied + read <= total)
                                 output.write(buffer, 0, read)
                                 copied += read
                                 // Percent granularity: a callback per buffer would wake the

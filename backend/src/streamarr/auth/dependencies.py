@@ -10,6 +10,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.requests import HTTPConnection
 
 from ..config import settings
 from ..database import get_db_session
@@ -95,7 +96,7 @@ async def _resolve_user_from_api_key(
     return user
 
 
-def _real_client_ip(request: Request | None) -> str | None:
+def _real_client_ip(request: HTTPConnection | None) -> str | None:
     """Resolve the true client IP, honouring the trusted reverse-proxy chain.
 
     Each trusted proxy *appends* its peer to X-Forwarded-For, so the client
@@ -117,7 +118,7 @@ def _real_client_ip(request: Request | None) -> str | None:
     return None
 
 
-def _is_remote_request(request: Request | None) -> bool:
+def _is_remote_request(request: HTTPConnection | None) -> bool:
     """Best-effort remote/local classifier for user remote-access policy.
 
     Classifies the real client IP (behind the trusted proxy chain), not the
@@ -139,7 +140,7 @@ def _is_remote_request(request: Request | None) -> bool:
 async def _enforce_user_policy(
     user: User,
     session: AsyncSession,
-    request: Request | None,
+    request: HTTPConnection | None,
 ) -> None:
     """Enforce schedule and remote-access policy for authenticated users."""
     if user.is_superuser:

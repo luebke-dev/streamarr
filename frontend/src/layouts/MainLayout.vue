@@ -36,6 +36,7 @@
           <CouchModeButton />
           <RemoteControlButton v-if="!demo" />
 
+          <NotificationCenter v-if="!demo" />
           <UserMenu v-if="!demo" />
 
           <q-btn
@@ -315,6 +316,7 @@ import { useAuthStore } from 'src/stores/auth'
 import { useListsStore } from 'src/stores/lists'
 import { useSettingsStore } from 'src/stores/settings'
 import DrawerItem from 'components/DrawerItem.vue'
+import NotificationCenter from 'components/NotificationCenter.vue'
 import UserMenu from 'components/UserMenu.vue'
 import PartyButton from 'components/PartyButton.vue'
 import RemoteControlButton from 'components/RemoteControlButton.vue'

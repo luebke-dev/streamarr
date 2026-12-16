@@ -218,7 +218,7 @@
         </div>
         <div v-if="panel === 'settings'" class="panel">
           <q-btn
-            v-if="desktop && !offline && itemGuid && !inParty"
+            v-if="!offline && itemGuid && !inParty"
             flat
             no-caps
             icon="mdi-devices"
@@ -515,6 +515,7 @@ const props = defineProps({
 })
 
 const emit = defineEmits([
+  'volume-status',
   'skip',
   'cancel-next',
   'property',
@@ -537,7 +538,12 @@ const label = (key) => instance.proxy.$t('playPage.nativePlayback.' + key)
 const remaining = computed(() => Math.ceil(props.duration - props.position))
 const locked = ref(false)
 const volume = ref(100)
+function reflectVolume(level) {
+  volume.value = Math.round(level * 100)
+}
+defineExpose({ reflectVolume })
 const muted = ref(false)
+watch([volume, muted], () => emit('volume-status', muted.value ? 0 : volume.value / 100))
 const brightness = ref(0)
 const zoom = ref(false)
 const metrics = ref({})

@@ -734,7 +734,7 @@ class WebSocketManager:
             "duration": 7200                        // Optional: total duration in seconds
         }
         """
-        device_id = message.get("device_id") or connection.device_id
+        device_id = connection.device_id or message.get("device_id")
 
         if not device_id:
             await connection.send_event(
@@ -758,6 +758,24 @@ class WebSocketManager:
             "position": message.get("position", 0),
             "duration": message.get("duration", 0),
         }
+
+        volume = message.get("volume")
+        if type(volume) in (float, int) and 0 <= volume <= 1:
+            status_data["volume"] = volume
+
+        queue = message.get("music_queue")
+        if status_data["media_type"] == "audio" and isinstance(queue, dict):
+            ids, index = queue.get("ids"), queue.get("index")
+            if (
+                isinstance(ids, list) and 0 < len(ids) <= 500
+                and type(index) is int and 0 <= index < len(ids)
+                and ids[index] == status_data["media_guid"]
+            ):
+                try:
+                    items = [{"media_guid": str(UUID(str(guid)))} for guid in ids]
+                    status_data["queue_state"] = {"items": items, "current_index": index}
+                except ValueError:
+                    pass
 
         # Call the registered callback to update device in database
         callback = get_device_status_callback()
@@ -868,6 +886,8 @@ class WebSocketManager:
         if play_command not in self._VALID_PLAY_COMMANDS:
             raise RemoteControlError(f"Invalid play_command: {play_command}")
         sanitized_payload["play_command"] = play_command
+        if payload.get("media_type") == "audio":
+            sanitized_payload["media_type"] = "audio"
         start_index = payload.get("start_index")
         if isinstance(start_index, int):
             if start_index < 0 or start_index >= len(sanitized_payload["item_ids"]):
