@@ -57,14 +57,20 @@ export default defineRouter(function (/* { store, ssrContext } */) {
     try {
       const authStore = useAuthStore()
 
-      // Offline cold start only opens the local library and its account-bound files.
-      // Do not initialize a server session or grant access to any other route.
-      if(navigator.onLine===false && !authStore.initialized) await synchronizeDesktopConnection().catch(()=>{})
-      if (navigator.onLine === false && offlineItems().length) {
-        if (to.path === '/offline' ||
-            (to.path === '/offline/play/' + to.params.id && offlineItem(to.params.id))) return next()
-        return next('/offline')
+      // Never mount the signed-in shell for a disconnected cold start.
+      // Only home and a player for a file owned by this account are available.
+      function localNavigation() {
+        if (to.path === '/' || (to.name === 'play' && offlineItem(to.params.id))) {
+          to.meta.localOnly = true
+          return next()
+        }
+        return next({ path: '/', replace: true })
       }
+
+      if (navigator.onLine === false && !authStore.initialized) {
+        await synchronizeDesktopConnection().catch(() => {})
+      }
+      if (navigator.onLine === false && offlineItems().length) return localNavigation()
 
       // Initialize auth store if not already done
       if (!authStore.initialized) {
@@ -78,12 +84,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
 
       // A connected Wi-Fi network does not guarantee a reachable server.
       if (authStore.serverUnavailable && offlineItems().length && !to.path.startsWith('/auth/')) {
-        if (to.path === '/offline' ||
-            (to.path === '/offline/play/' + to.params.id && offlineItem(to.params.id))) return next()
-        if (to.path === '/' && from.path === '/offline') {
-          await authStore.fetchAuthStatus()
-        }
-        if (authStore.serverUnavailable) return next('/offline')
+        return localNavigation()
       }
 
       // Fresh-instance guard: until the deployment is installed, funnel every
@@ -130,6 +131,12 @@ export default defineRouter(function (/* { store, ssrContext } */) {
             path: '/auth/login',
             query: redirectPath ? { redirect: redirectPath } : {},
           })
+          return
+        }
+
+        // Keep old bookmarks and media-detail links in the appropriate layout.
+        if (to.path === '/acquisition' && authStore.isAdmin) {
+          next({ path: '/admin/acquisition', query: to.query, hash: to.hash, replace: true })
           return
         }
 

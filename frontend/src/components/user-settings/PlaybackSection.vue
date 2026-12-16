@@ -32,6 +32,38 @@
             />
           </div>
         </div>
+        <section v-if="isAndroidApp() && owner && permitted" class="q-mt-lg">
+          <q-toggle
+            v-model="prefetch"
+            :label="t('mediaDetail.nextDownload')"
+            @update:model-value="savePreference"
+          />
+          <div v-if="prefetch" class="row q-col-gutter-md q-mt-xs">
+            <q-select
+              class="col-6"
+              outlined
+              dense
+              :options="[1, 2, 3, 5]"
+              v-model="options.count"
+              :label="t('mediaDetail.downloadCount')"
+              @update:model-value="saveOption('count', $event)"
+            />
+            <q-select
+              class="col-6"
+              outlined
+              dense
+              :options="[2, 5, 10, 20, 50]"
+              v-model="options.gb"
+              :label="t('mediaDetail.downloadSpace')"
+              @update:model-value="saveOption('gb', $event)"
+            />
+            <q-toggle
+              v-model="options.cleanup"
+              :label="t('mediaDetail.downloadCleanup')"
+              @update:model-value="saveOption('cleanup', $event ? 1 : 0)"
+            />
+          </div>
+        </section>
       </q-card-section>
     </q-card>
   </div>
@@ -43,6 +75,28 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'
 import { creditsMode, withCreditsMode } from 'src/composables/skipPreferences'
 import { logger } from 'src/utils/logger'
+
+import { checkDownloads, offlineScope } from 'src/services/offlineLibrary'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { prefetchEnabled, downloadOptions } from 'src/composables/useNextDownload'
+
+const owner = offlineScope()
+const prefetch = ref(prefetchEnabled(owner))
+const permitted = ref(false)
+const options = ref(downloadOptions(owner))
+function saveOption(name, value) {
+  if (owner && owner === offlineScope())
+    localStorage.setItem(owner + ':next-' + name, String(value))
+}
+function savePreference(value) {
+  if (owner && owner === offlineScope())
+    localStorage.setItem(owner + ':next-wifi', value ? '1' : '0')
+}
+
+onMounted(async () => {
+  if (!isAndroidApp() || !owner) return
+  permitted.value = (await checkDownloads()) && owner === offlineScope()
+})
 
 const { t } = useI18n()
 const authStore = useAuthStore()
@@ -84,9 +138,10 @@ async function load() {
 async function save(key, mode) {
   updating.value = true
   try {
-    const updated = key === 'credits'
-      ? withCreditsMode(prefs.value, mode)
-      : { ...prefs.value, skip_intro_mode: mode }
+    const updated =
+      key === 'credits'
+        ? withCreditsMode(prefs.value, mode)
+        : { ...prefs.value, skip_intro_mode: mode }
     prefs.value = await authStore.updatePlaybackPreferences(updated)
   } catch (error) {
     logger.error('Failed to update playback preferences:', error)

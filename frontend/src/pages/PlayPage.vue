@@ -294,6 +294,7 @@ const props=defineProps({playbackRoute:Object,mini:Boolean})
 const emit=defineEmits(['minimize','expand','dismiss','advance'])
 const currentRoute=useRoute()
 const route = {
+  get meta() { return (props.playbackRoute || currentRoute).meta || {} },
   get params() { return (props.playbackRoute || currentRoute).params },
   get query() { return (props.playbackRoute || currentRoute).query },
   get path() { return (props.playbackRoute || currentRoute).path },
@@ -1779,7 +1780,7 @@ watch(
 
 // Save progress and stop stream on page unload (handled by useViewingProgress composable above)
 
-const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.path.startsWith('/offline/') || prefersOfflinePlayback())
+const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.meta.localOnly === true || prefersOfflinePlayback())
 
 async function checkContent() {
   if (!localOnly()) {

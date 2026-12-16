@@ -95,3 +95,17 @@ it('prefers a permitted local copy on a normal online play route', async () => {
   expect(localPlaybackUrl).toHaveBeenCalledTimes(2)
   view.unmount()
 })
+
+it('uses the normal player offline without fetching a server manifest', async () => {
+  const { localPlaybackUrl } = await import('src/services/nativeOffline')
+  const { view, router } = await mountEpisode()
+  vi.stubGlobal('Capacitor', { isNativePlatform: () => true, getPlatform: () => 'android' })
+  router.currentRoute.value.meta.localOnly = true
+  const page = view.vm
+  page.nativeSurfaceRequested = true
+  page.offlineStore.fetchManifest = vi.fn()
+  localPlaybackUrl.mockResolvedValueOnce('file:///saved.mp4')
+  expect(await page.tryOfflinePlayback()).toMatchObject({ direct_file_url: 'file:///saved.mp4' })
+  expect(page.offlineStore.fetchManifest).not.toHaveBeenCalled()
+  view.unmount()
+})

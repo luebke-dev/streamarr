@@ -1,13 +1,4 @@
 const routes = [
-  {
-    path: '/offline',
-    component: () => import('layouts/EmptyLayout.vue'),
-    meta: { requiresAuth: true },
-    children: [
-      { path: '', component: () => import('pages/OfflinePage.vue') },
-      { path: 'play/:id', component: () => import('pages/PlayPage.vue') },
-    ],
-  },
   // Installation route (no auth required, only available before first user)
   {
     path: '/install',
@@ -124,9 +115,9 @@ const routes = [
         component: () => import('pages/MediaDetailPage.vue'),
         meta: { requiresAuth: true },
       },
-      // Library browse pages — /movies, /shows, /games, /music, /books
+      // Library browse pages — /movies, /shows, /games, /music, /books, /photos
       {
-        path: '/:mediaType(movies|shows|games|music|books)',
+        path: '/:mediaType(movies|shows|games|music|books|photos)',
         component: () => import('pages/MediaListPage.vue'),
         meta: { requiresAuth: true },
       },
@@ -177,6 +168,10 @@ const routes = [
         component: () => import('src/pages/admin/SessionsPage.vue'),
       },
       {
+        path: 'acquisition',
+        component: () => import('pages/AcquisitionPage.vue'),
+      },
+      {
         path: 'downloads',
         component: () => import('src/pages/admin/DownloadsPage.vue'),
       },
@@ -190,7 +185,7 @@ const routes = [
       },
       {
         path: 'libraries/create',
-        component: () => import('src/pages/admin/CreateLibraryPage.vue'),
+        redirect: { path: '/admin/setup', query: { step: 'libraries' } },
       },
       {
         path: 'libraries/:id',

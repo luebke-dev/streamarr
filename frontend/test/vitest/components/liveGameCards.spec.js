@@ -7,6 +7,14 @@ const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }))
 vi.mock('boot/axios', () => ({ api: { get: mocks.get } }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+const ws = {
+  currentPlayback: reactive({ value: {} }),
+  onGlobalEvent: vi.fn(),
+  offGlobalEvent: vi.fn(),
+  onReconnected: vi.fn(),
+  offReconnected: vi.fn(),
+}
+vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => ws }))
 const auth = reactive({ user: { guid: 'me' } })
 vi.mock('stores/auth', () => ({ useAuthStore: () => auth }))
 const active = {
@@ -36,6 +44,8 @@ function show(props = {}) {
 
 beforeEach(() => {
   vi.useFakeTimers()
+  ws.currentPlayback.value = {}
+  ws.onGlobalEvent.mockClear()
   auth.user = { guid: 'me' }
   mocks.push.mockReset()
   mocks.get.mockReset().mockImplementation(async (path) => ({
@@ -56,8 +66,8 @@ it('promotes one live preview above history and joins the same session via TV pl
   await show()
   const cards = wrapper.findAll('[data-couch-item]')
   expect(cards).toHaveLength(2)
-  expect(cards[0].classes()).toContain('live-game')
-  expect(cards[1].classes()).not.toContain('live-game')
+  expect(cards[0].classes()).toContain('live-frame')
+  expect(cards[1].classes()).not.toContain('live-frame')
   expect(cards[0].attributes('aria-label')).toContain('viewingHistory.liveGame')
   expect(cards[0].text()).not.toContain('viewingHistory.liveGame')
   expect(cards[0].get('.content-overlay').text()).toBe('RDR')
@@ -82,7 +92,7 @@ it('promotes one live preview above history and joins the same session via TV pl
   }
   mocks.get.mockResolvedValueOnce({ data: [] })
   await vi.advanceTimersByTimeAsync(15000)
-  expect(wrapper.find('.live-game').exists()).toBe(false)
+  expect(wrapper.find('.live-frame').exists()).toBe(false)
   expect(wrapper.findAll('[data-couch-item]')).toHaveLength(2)
 })
 
@@ -103,8 +113,8 @@ it('explains why a full session cannot be joined without adding a play prompt', 
 
 it('never loads previews in movie rows', async () => {
   await show({ contentType: 'movie' })
-  expect(mocks.get).toHaveBeenCalledTimes(1)
-  expect(wrapper.find('.live-game').exists()).toBe(false)
+  expect(mocks.get.mock.calls.some(([path]) => path.endsWith('sessions'))).toBe(false)
+  expect(wrapper.find('.live-frame').exists()).toBe(false)
 })
 
 it('discards an old account response arriving after sign-out', async () => {
@@ -121,7 +131,7 @@ it('discards an old account response arriving after sign-out', async () => {
   await flushPromises()
   finish({ data: [active] })
   await flushPromises()
-  expect(wrapper.find('.live-game').exists()).toBe(false)
+  expect(wrapper.find('.live-frame').exists()).toBe(false)
 })
 
 it('refreshes the live frame after the server cache expires and stops on unmount', async () => {
@@ -136,4 +146,80 @@ it('refreshes the live frame after the server cache expires and stops on unmount
   mocks.get.mockClear()
   await vi.advanceTimersByTimeAsync(30000)
   expect(mocks.get).not.toHaveBeenCalled()
+})
+
+it('tracks active devices independently without changing the action on a movie', async () => {
+  await show({ contentType: 'movie' })
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  const movie = wrapper.get('[data-couch-item="movie"]')
+  const event = { device_id: 'tv', media_guid: 'movie', is_playing: true }
+  update(event)
+  update({ ...event, device_id: 'pc' })
+  update({ ...event, is_playing: false })
+  await flushPromises()
+  expect(movie.classes()).toContain('live-frame')
+  await movie.trigger('click')
+  expect(mocks.push).toHaveBeenCalledWith('/media/movie')
+  update({ ...event, device_id: 'pc', media_guid: null })
+  await flushPromises()
+  expect(movie.classes()).not.toContain('live-frame')
+  update(event)
+  await vi.advanceTimersByTimeAsync(15001)
+  expect(movie.classes()).not.toContain('live-frame')
+})
+
+it.each(['music', 'episode', 'book'])(
+  'uses the media ID for local %s playback',
+  async (content_type) => {
+    mocks.get.mockResolvedValueOnce({
+      data: [{ guid: 'row', content_type, media_item: { guid: 'id' } }],
+    })
+    await show({ contentType: content_type })
+    ws.currentPlayback.value = { mediaGuid: 'id', isPlaying: true }
+    await flushPromises()
+    expect(wrapper.find('.live-frame').exists()).toBe(true)
+    ws.currentPlayback.value.isPlaying = false
+    await flushPromises()
+    expect(wrapper.find('.live-frame').exists()).toBe(false)
+  },
+)
+
+it('marks a connected player on load and ignores an older event after pause', async () => {
+  const now = new Date().toISOString()
+  const device = {
+    device_id: 'tv',
+    is_ws_connected: true,
+    is_playing: true,
+    playback_updated_at: now,
+    current_media_guid: 'movie',
+  }
+  mocks.get
+    .mockResolvedValueOnce({
+      data: [
+        { guid: 'row', content_type: 'movie', movie_guid: 'movie' },
+        { guid: 'other', content_type: 'movie', movie_guid: 'other' },
+      ],
+    })
+    .mockResolvedValueOnce({
+      data: {
+        items: [
+          device,
+          { ...device, device_id: 'offline', current_media_guid: 'other', is_ws_connected: false },
+        ],
+      },
+    })
+  await show({ contentType: 'movie' })
+  expect(wrapper.get('.live-frame').attributes('data-couch-item')).toBe('row')
+  expect(wrapper.findAll('.live-frame')).toHaveLength(1)
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  update({
+    device_id: 'tv',
+    is_playing: false,
+    updated_at: new Date(Date.now() + 1000).toISOString(),
+  })
+  update({ device_id: 'tv', media_guid: 'movie', is_playing: true, updated_at: now })
+  await flushPromises()
+  expect(wrapper.find('.live-frame').exists()).toBe(false)
+  wrapper.unmount()
+  expect(ws.offGlobalEvent).toHaveBeenCalledWith('device_playback', update)
 })

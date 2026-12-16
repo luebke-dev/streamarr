@@ -34,8 +34,7 @@ vi.mock('src/router/routes', () => {
   return {
     default: [
       { path: '/install', component: Stub, meta: { requiresAuth: false } },
-      { path: '/offline', component: Stub },
-      { path: '/offline/play/:id', component: Stub },
+      { path: '/play/:id', name: 'play', component: Stub, meta: { requiresAuth: true } },
       {
         path: '/auth',
         component: Stub,
@@ -100,16 +99,19 @@ describe('router navigation guard', () => {
     expect(status).not.toHaveBeenCalled()
   })
 
-  it('limits a disconnected server session to the download list and granted files', async () => {
+  it('limits a disconnected server session to home and granted files', async () => {
     const router = buildRouter()
     downloads.push({ guid: 'saved' })
     mockAuthStore.serverUnavailable = true
     await router.push('/admin')
-    expect(router.currentRoute.value.path).toBe('/offline')
-    await router.push('/offline/play/saved')
-    expect(router.currentRoute.value.path).toBe('/offline/play/saved')
-    await router.push('/offline/play/not-downloaded')
-    expect(router.currentRoute.value.path).toBe('/offline')
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.meta.localOnly).toBe(true)
+    await router.push('/play/saved')
+    expect(router.currentRoute.value.path).toBe('/play/saved')
+    expect(router.currentRoute.value.meta.localOnly).toBe(true)
+    await router.push('/play/not-downloaded')
+    expect(router.currentRoute.value.path).toBe('/')
+    expect(router.currentRoute.value.meta.localOnly).toBe(true)
   })
 
   it('redirects unauthenticated users on requiresAuth routes to /auth/login with redirect query', async () => {

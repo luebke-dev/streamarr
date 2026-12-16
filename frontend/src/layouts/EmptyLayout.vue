@@ -9,6 +9,6 @@
 <script setup>
 import { useRoute } from 'vue-router'
 import { useCouchMode } from 'src/composables/useCouchMode'
-const offline = useRoute().path.startsWith('/offline')
+const offline = useRoute().meta.localOnly
 if (offline) useCouchMode()
 </script>
