@@ -188,6 +188,7 @@ export default {
 
   // Navigation
   games: 'Games',
+  photos: 'Photos',
   books: 'Books',
   movies: 'Movies',
   shows: 'Shows',
@@ -359,7 +360,6 @@ export default {
     downloadSpace: 'Storage limit (GB)',
     downloadCleanup: 'Remove automatically downloaded episodes after playback',
     emptyDownloads: 'No downloads available',
-    downloadsTitle: 'Downloads',
     downloadReady: 'Available on this device',
     notifyWhenAvailable: 'Notify when available',
     watching: 'Watching',
@@ -583,7 +583,6 @@ export default {
     downloaders: 'Downloaders',
     metadata: 'Metadata',
     libraries: 'Libraries',
-    createLibrary: 'Create Library',
     shows: 'Shows',
     movies: 'Movies',
     games: 'Games',
@@ -1258,6 +1257,12 @@ export default {
 
   // Settings
   settings: {
+    homeHint: 'Choose the rows on your home screen and use the arrows to reorder them.',
+    noHomeRows: 'No rows have been set up for your home screen yet.',
+    myAccount: 'My account',
+    profile: 'Profile',
+    preferences: 'Preferences',
+    unlimitedAge: 'No limit',
     home: 'Home',
     homeError: 'Could not load or save home preferences.',
     versionChoice: 'Version',
@@ -1265,13 +1270,12 @@ export default {
     miniVideo: 'Mini player',
     expandVideo: 'Expand',
 
-    title: 'User Settings',
+    title: 'Settings',
     subtitle: 'Manage your personal information and settings',
     personalInfo: 'Personal Information',
     accountInfo: 'Account Information',
-    language: 'Language Settings',
-    languageDescription:
-      'Configure your preferred languages for the interface, audio, and subtitles',
+    language: 'Languages',
+    languageDescription: 'Choose languages for the interface, audio tracks and subtitles.',
     uiLanguage: 'Interface Language',
     audioLanguage: 'Preferred Audio Language',
     audioLanguages: 'Preferred Audio Languages',
@@ -1326,7 +1330,7 @@ export default {
     oidcPasswordInfo:
       'You are using OIDC authentication. Password changes must be done through your identity provider.',
     dangerZone: 'Danger Zone',
-    dangerZoneDescription: 'These actions are irreversible. Please be careful.',
+    dangerZoneDescription: 'Once you delete your account, it cannot be restored.',
 
     // Form fields
     firstName: 'First Name',
@@ -2623,6 +2627,10 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    searching: 'Searching for track…',
+    preparing: 'Preparing playback…',
+    unavailable: 'Unable to play in Streamarr',
+    request: 'Media request required',
     noTrack: 'No track selected',
     queue: 'Queue',
     emptyQueue: 'Queue is empty',
@@ -2764,7 +2772,7 @@ export default {
     loadTypesFailed: 'Could not load library types or plugins. Reload this page to try again.',
     folderHint: 'With default Docker Compose settings, copy a movie to data/library/movies on the host. Choose Movies and check that the server path is /library/movies.',
     quickStart: 'Skip optional steps and review',
-    noLibraries: 'No active libraries yet. You can finish now and add one later.',
+    noLibraries: 'No active libraries yet. You can finish now and enable one later.',
     startScan: 'Finish and start scan',
     scanTitle: 'Library scan',
     scanUnknown: 'Could not retrieve the scan status. Check Tasks before starting another scan.',
@@ -2789,7 +2797,7 @@ export default {
     docker_socketHint: 'Separate FFmpeg containers require the optional Compose override.',
     free: 'free in the cache',
     libraries: 'Libraries',
-    librariesText: 'Choose the folders Streamarr should scan. You can skip any remaining step and return from Administration.',
+    librariesText: 'Select a library, check its server path and enable it. You can change your selection later.',
     folders: 'Mounted media folders',
     metadata: 'Metadata',
     metadataText: 'Connect providers for posters, descriptions and cast. Test your credentials before scanning.',
@@ -2878,6 +2886,7 @@ export default {
 
   // Admin Library Settings
   adminLibrary: {
+    enablePhotosLibrary: 'Enable photos',
     // Page titles
     moviesTitle: 'Movie Library Settings',
     showsTitle: 'Show Library Settings',
@@ -2885,50 +2894,9 @@ export default {
     booksTitle: 'Books Library Settings',
     gamesTitle: 'Games Library Settings',
 
-    // Create Library Page
-    createLibrary: 'Create Library',
-    libraryName: 'Library Name',
-    libraryNameHint: 'A unique name for this library',
-    libraryNameRequired: 'Please enter a library name',
-    libraryType: 'Library Type',
-    libraryTypeHint: 'Type of media in this library',
-    libraryTypeRequired: 'Please select a library type',
-    libraryPlugin: 'Library Plugin',
-    libraryPluginHint: 'Plugin to manage this library',
-    libraryPluginRequired: 'Please select a plugin',
-    loadPluginsError: 'Failed to load plugins',
-    metadataProvider: 'Metadata Provider',
-    metadataProviderHint: 'Provider for fetching metadata (optional)',
-    loadMetadataProvidersError: 'Failed to load metadata providers',
-    noMetadataProvidersAvailable:
-      'No compatible metadata providers available. Install and configure a provider first.',
     libraryPath: 'Library Path',
     libraryPathHint: 'Path where files will be stored (must exist)',
     libraryPathRequired: 'Please enter a library path',
-    pathInfo: 'Library Path Information',
-    pathInfoTooltip: 'Important path information',
-    pathInfoMessage:
-      '<p>The library path must be an <strong>existing directory</strong>.</p>' +
-      '<p><strong>Examples:</strong></p>' +
-      '<ul>' +
-      '<li><code>/data/library/movies</code></li>' +
-      '<li><code>/mnt/media/shows</code></li>' +
-      '<li><code>/library/games</code></li>' +
-      '</ul>' +
-      '<p><strong>Note:</strong> The path will be validated by the backend.</p>',
-    libraryDescription: 'Description',
-    libraryDescriptionHint: 'Optional description of this library',
-    libraryEnabled: 'Library Enabled',
-    libraryCreated: 'Library created successfully',
-    createLibraryError: 'Failed to create library',
-    duplicateLibraryType: 'Library type already exists',
-    duplicateLibraryTypeHint:
-      'A {type} library already exists. Only one library per type can be created.',
-    notConfigured: 'Not Configured',
-    autoSelectedPlugin: 'Plugin automatically selected',
-    autoSelectedMetadataProvider: 'Metadata provider automatically selected',
-    loadLibraryTypesError: 'Failed to load library types',
-
     // Section titles
     libraryConfiguration: 'Library Configuration',
     downloadRules: 'Download Rules',
@@ -3023,14 +2991,6 @@ export default {
     previewError: 'Failed to generate preview',
     loadSettingsError: 'Failed to load settings',
 
-    // Delete Library
-    dangerZone: 'Danger Zone',
-    deleteLibrary: 'Delete Library',
-    deleteLibraryTitle: 'Delete Library',
-    deleteLibraryConfirm:
-      'Are you sure you want to delete the library "{name}"? This action cannot be undone and all associated data will be lost.',
-    libraryDeleted: 'Library deleted successfully',
-    deleteLibraryError: 'Failed to delete library',
   },
 
   // Admin Downloads Page
@@ -3318,6 +3278,37 @@ export default {
 
   // Admin Dashboard
   adminDashboard: {
+    gameSessions: 'Game sessions',
+    parked: 'Parked',
+    gameDevices: 'Devices',
+    gameLoss: 'Packet loss',
+    gameIdle: 'No input',
+    hostGpu: 'Host GPU',
+    startRate: 'Initial bitrate',
+    resourcesUnavailable: 'Resource data unavailable',
+    latestSample: 'Latest sample',
+    waiting: 'waiting',
+    diskDetails: 'Analyze disk usage',
+    admin: 'Administration',
+    overview: 'Overview',
+    filter: 'Search menu',
+    noMatches: 'No matches',
+    queueTitle: 'Queue',
+    resume: 'Resume',
+    pause: 'Pause',
+    pausedShort: 'paused',
+    unreachable: 'Unavailable',
+    allDownloads: 'All downloads',
+    stale: 'Missing or stale data.',
+    controlError: 'Some downloaders did not confirm the change.',
+    catalog: 'Media catalog',
+    tracks: 'Tracks',
+    indexed: 'Indexed files',
+    free: 'free',
+    used: 'used',
+    other: 'Other',
+    configured: 'Downloaders',
+    unknownJob: 'Unnamed download',
     dashboardTitle: 'Admin Dashboard',
     dashboardSubtitle: 'System overview and management',
     refresh: 'Refresh',
@@ -3329,7 +3320,7 @@ export default {
     inProgress: 'In Progress',
     libraryItems: 'Library Items',
     totalItems: 'Total Items',
-    activeUsers: 'Active Users',
+    activeUsers: 'Users online',
     online: 'Online',
     recentDownloads: 'Recent Downloads',
     viewAll: 'View All',
@@ -3341,10 +3332,8 @@ export default {
     pauseQueue: 'Pause all downloads',
     resumeQueue: 'Resume all downloads',
     queuedShort: 'queued',
-    quickActions: 'Quick Actions',
     addIndexer: 'Add Indexer',
     searchReleases: 'Search Releases',
-    manageUsers: 'Manage Users',
     systemInfo: 'System Information',
     version: 'Version',
     uptime: 'Uptime',
@@ -3360,9 +3349,6 @@ export default {
     books: 'Books',
     unknownUser: 'Unknown User',
     justNow: 'Just now',
-    addLibrary: 'Add Library',
-    manageSessions: 'Manage Sessions',
-    metadataProviders: 'Metadata Providers',
     activeDownloaders: 'Active Downloaders',
     libraries: 'Libraries',
     refreshSuccess: 'Dashboard refreshed successfully',
@@ -3540,7 +3526,7 @@ export default {
     cleanup: 'Cleanup',
     cleanupTooltip: 'Clean up orphaned temp files and stale sessions',
     refresh: 'Refresh',
-    terminateAll: 'Terminate All',
+    terminateAll: 'Stop all transcodes',
     totalSessions: 'Total Sessions',
     active: 'Active',
     inactive: 'Inactive',
