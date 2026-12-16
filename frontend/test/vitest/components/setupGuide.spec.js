@@ -4,7 +4,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Install from 'src/pages/auth/InstallPage.vue'
 import Setup from 'src/pages/admin/SetupPage.vue'
 import Scan from 'src/pages/admin/SetupScan.vue'
-import Create from 'src/pages/admin/CreateLibraryPage.vue'
 
 const svc = vi.hoisted(() =>
   Object.fromEntries(
@@ -16,11 +15,6 @@ const svc = vi.hoisted(() =>
       'localLogin',
       'listLibraries',
       'getSystemSettings',
-      'getLibraryTypes',
-      'getLibraryPlugins',
-      'getLibraryMetadataProviders',
-      'libraryFolders',
-      'createLibrary',
       'runTask',
       'getTaskRun',
       'listMediaItems',
@@ -43,7 +37,7 @@ const global = {
   mocks: { $t: (key) => key },
   stubs: {
     QPage: { template: '<div><slot /></div>' },
-    QItem: { template: '<div><slot /></div>' },
+    QItem: { props: ['to'], template: '<div :data-target="to?.path"><slot /></div>' },
     QBtn: { props: ['label', 'to'], template: '<button>{{label}}</button>' },
     QStepper: { template: '<div><slot /></div>' },
     QStep: { template: '<div><slot /></div>' },
@@ -61,12 +55,8 @@ beforeEach(() => {
   route.query = {}
   svc.getInstallStatus.mockResolvedValue({ installed: false })
   svc.getInstallWizard.mockResolvedValue({ steps: [], completed: false })
-  svc.listLibraries.mockResolvedValue([{ guid: 'id', name: 'Films' }])
+  svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'MOVIES', enabled: true }])
   svc.getSystemSettings.mockResolvedValue({})
-  svc.getLibraryTypes.mockResolvedValue([{ type: 'MOVIES', label: 'Movies' }])
-  svc.getLibraryPlugins.mockResolvedValue([{ id: 'movies', library_type: 'MOVIES' }])
-  svc.getLibraryMetadataProviders.mockResolvedValue({})
-  svc.libraryFolders.mockResolvedValue([{ key: 'movies_library', path: '/library/movies' }])
 })
 afterEach(() => {
   wrapper?.unmount()
@@ -100,19 +90,15 @@ describe('first run', () => {
       )
     },
   )
-  it('suggests a mounted folder, preserves a custom name and shows conflicts', async () => {
-    route.query = { setup: 'libraries', type: 'MOVIES' }
-    svc.createLibrary.mockRejectedValueOnce({ response: { status: 409 } })
-    const vm = await render(Create)
-    expect(vm.library).toMatchObject({
-      name: 'Movies',
-      path: '/library/movies',
-      plugin_id: 'movies',
-    })
-    vm.library.name = 'Films'
-    await vm.createLibrary()
-    expect(wrapper.text()).toContain('adminLibrary.duplicateLibraryTypeHint')
-    expect(vm.library.name).toBe('Films')
+  it('lists inactive types for configuration and excludes them from scans', async () => {
+    svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'PHOTOS', enabled: false }])
+    const vm = await render(Setup)
+    expect(svc.listLibraries).toHaveBeenCalledWith({ include_disabled: true })
+    expect(vm.choices).toHaveLength(1)
+    expect(vm.libraries).toEqual([])
+    expect(vm.scan).toBe(false)
+    expect(wrapper.text()).toContain('adminLibrary.disabled')
+    expect(wrapper.find('[data-target="/admin/libraries/photos"]').exists()).toBe(true)
   })
   it('will not queue a second scan when retrying completion', async () => {
     route.query = { step: 'finish' }

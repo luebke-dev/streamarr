@@ -181,7 +181,7 @@ async def get_install_wizard_status(
     await _require_install_wizard_access(db, current_user)
     settings_service = SettingsService(db)
     user_count = await _count_users(db)
-    library_count_result = await db.execute(select(func.count()).select_from(Library))
+    library_count_result = await db.execute(select(func.count()).select_from(Library).where(Library.enabled))
     library_count = library_count_result.scalar() or 0
 
     site_name = await settings_service.get("system.site_name", "Streamarr")
@@ -216,7 +216,7 @@ async def get_install_wizard_status(
         ),
         InstallWizardStep(
             id="libraries",
-            label="Add media libraries",
+            label="Enable media libraries",
             complete=library_count > 0,
             details={"library_count": library_count},
         ),

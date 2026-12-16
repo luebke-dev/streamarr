@@ -46,40 +46,41 @@
               <p class="text-grey-5">{{ t('setupGuide.' + step + 'Text') }}</p>
               <template v-if="step === 'libraries' || step === 'finish'">
                 <q-list separator>
-                  <q-item v-for="row in libraries" :key="row.guid" class="q-px-none">
-                    <q-item-section avatar
-                      ><q-icon name="mdi-folder" color="primary"
-                    /></q-item-section>
-                    <q-item-section
-                      ><q-item-label>{{ row.name }}</q-item-label
-                      ><q-item-label caption>{{ row.path }}</q-item-label></q-item-section
-                    >
+                  <q-item
+                    v-for="row in step === 'libraries' ? choices : libraries"
+                    :key="row.guid"
+                    class="q-px-none"
+                    :to="
+                      step === 'libraries'
+                        ? {
+                            path: '/admin/libraries/' + row.type.toLowerCase(),
+                            query: { setup: 'libraries' },
+                          }
+                        : undefined
+                    "
+                  >
+                    <q-item-section avatar>
+                      <q-icon
+                        :name="row.enabled ? 'mdi-folder-check' : 'mdi-folder-outline'"
+                        :color="row.enabled ? 'positive' : 'grey-6'"
+                      />
+                    </q-item-section>
+                    <q-item-section>
+                      <q-item-label>{{ t(row.type.toLowerCase()) }}</q-item-label>
+                      <q-item-label caption style="overflow-wrap: anywhere">{{
+                        row.path
+                      }}</q-item-label>
+                    </q-item-section>
+                    <q-item-section v-if="step === 'libraries'" side>
+                      <div class="row items-center">
+                        {{ t(row.enabled ? 'adminLibrary.enabled' : 'adminLibrary.disabled') }}
+                        <q-icon name="mdi-chevron-right" size="sm" />
+                      </div>
+                    </q-item-section>
                   </q-item>
                 </q-list>
                 <template v-if="step === 'libraries'">
-                  <p v-if="!libraries.length">{{ t('setupGuide.folderHint') }}</p>
-                  <div class="row q-gutter-sm">
-                    <q-btn
-                      v-for="choice in choices"
-                      :key="choice.type"
-                      outline
-                      no-caps
-                      icon="mdi-plus"
-                      :label="choice.label"
-                      :to="{
-                        path: '/admin/libraries/create',
-                        query: { setup: 'libraries', type: choice.type },
-                      }"
-                    />
-                    <q-btn
-                      v-if="!choices.length && !libraries.length"
-                      outline
-                      no-caps
-                      icon="mdi-folder-plus-outline"
-                      :label="t('adminLibrary.createLibrary')"
-                      to="/admin/libraries/create?setup=libraries"
-                    />
-                  </div>
+                  <p v-if="!libraries.length" class="q-mt-md">{{ t('setupGuide.folderHint') }}</p>
                   <q-btn
                     v-if="libraries.length"
                     class="q-mt-lg"
@@ -98,7 +99,7 @@
                       ><q-btn
                         flat
                         no-caps
-                        :label="t('adminLibrary.createLibrary')"
+                        :label="t('setupGuide.libraries')"
                         to="/admin/setup?step=libraries"
                     /></template>
                   </q-banner>
@@ -238,7 +239,6 @@ import {
   savePublicUrl,
 } from 'src/services/acquisitionAdminService'
 import SetupScan from './SetupScan.vue'
-import { getLibraryTypes } from 'src/services/libraryAdminService'
 import { runTask } from 'src/services/systemAdminService'
 
 const { t } = useI18n()
@@ -263,7 +263,7 @@ const scanRun = computed(() =>
 )
 const choices = ref([])
 const wizard = ref(null),
-  libraries = ref([]),
+  libraries = computed(() => choices.value.filter((row) => row.enabled)),
   error = ref(''),
   busy = ref(false)
 const url = ref(''),
@@ -292,16 +292,15 @@ async function load() {
   try {
     const [status, rows, settings] = await Promise.all([
       getInstallWizard(),
-      listLibraries({ enabled_only: true }),
+      listLibraries({ include_disabled: true }),
       getSystemSettings(),
     ])
-    libraries.value = rows
+    choices.value = rows
     savedUrl.value = settings.app_url || ''
     url.value =
       savedUrl.value || (['http:', 'https:'].includes(location.protocol) ? location.origin : '')
-    scan.value = !status.completed && !!rows.length
+    scan.value = !status.completed && !!libraries.value.length
     wizard.value = status
-    choices.value = await getLibraryTypes().catch(() => [])
   } catch {
     error.value = t('setupGuide.failed')
   }

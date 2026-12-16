@@ -6,11 +6,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.models.library import Library
 from streamarr.models.media import (
-    AvailabilityStatus,
-    MediaItem,
-    MediaRelease,
     MediaType,
 )
 from streamarr.services.library import LibraryService
@@ -77,51 +73,65 @@ class TestUpdateLibrarySettings:
 
 class TestInitializeDefaultLibraries:
     @pytest.mark.asyncio
-    async def test_initialize_default_libraries_uses_plugins(self, db_session: AsyncSession):
-        """initialize_default_libraries creates libraries from _plugins."""
+    async def test_defaults_are_inactive_and_idempotent(self, db_session):
         service = LibraryService(db_session)
-
-        mock_plugin = MockPlugin("MOVIES")
-        mock_plugin.get_name = lambda: "Movies"
-
-        # The method iterates _plugin_classes and instantiates each plugin_class()
-        service._plugin_classes = {"MOVIES": lambda: mock_plugin}
-
-        with patch.object(service, "get_library_by_type", return_value=None), \
-             patch.object(service, "create_library", new_callable=AsyncMock) as mock_create:
-            mock_create.return_value = MagicMock()
+        with patch.object(service, "create_library", new_callable=AsyncMock) as manual:
             created = await service.initialize_default_libraries()
-
-        assert len(created) == 1
+            assert {row.type for row in created} == set(service._plugin_classes)
+            assert all(not row.enabled for row in created)
+            assert await service.initialize_default_libraries() == []
+            assert not await service.list_visible_libraries(include_disabled=True)
+            manual.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_initialize_default_libraries_skips_existing(self, db_session: AsyncSession):
-        """initialize_default_libraries skips existing library types."""
+    async def test_existing_paths_and_activation_survive_restart(self, db_session):
+        from streamarr.services.library import LibraryConfigService
+
         service = LibraryService(db_session)
-
-        mock_plugin = MockPlugin("MOVIES")
-        mock_plugin.get_name = lambda: "Movies"
-        service._plugins = {"MOVIES": mock_plugin}
-
-        with patch.object(service, "get_library_by_type", return_value=MagicMock(name="Existing")):
-            created = await service.initialize_default_libraries()
-
-        assert len(created) == 0
+        config = LibraryConfigService(db_session)
+        service._plugin_classes = {"MOVIES": service._plugin_classes["MOVIES"]}
+        [row] = await service.initialize_default_libraries()
+        row.path = "/mnt/films"
+        await db_session.commit()
+        assert await config.read_storage("plugin.movies") == ("/mnt/films", False)
+        await config.write_type_settings("plugin.movies", {"enable_library": True})
+        assert await service.get_library_by_type("MOVIES") is row
+        assert row.path == "/mnt/films"
+        await config.write_type_settings("plugin.movies", {"library_path": "/new/films"})
+        assert row.enabled and row.path == "/new/films"
+        await config.write_type_settings("plugin.movies", {"enable_library": False})
+        assert await service.initialize_default_libraries() == []
+        assert await service.get_library_by_type("MOVIES") is None
+        assert await config.read_storage("plugin.movies") == ("/new/films", False)
 
     @pytest.mark.asyncio
-    async def test_initialize_default_libraries_handles_error(self, db_session: AsyncSession):
-        """initialize_default_libraries catches exceptions per library type."""
+    async def test_legacy_and_current_settings_share_permissions_and_path(self, db_session):
+        from streamarr.services.library import LibraryConfigService
+        from streamarr.services.system_settings import SystemSettingsService
+
         service = LibraryService(db_session)
+        service._plugin_classes = {"BOOKS": service._plugin_classes["BOOKS"]}
+        [books] = await service.initialize_default_libraries()
+        legacy = SystemSettingsService(db_session)
+        config = LibraryConfigService(db_session)
+        assert not (await legacy.get_libraries_enabled())["books_enabled"]
+        await legacy.update_library_settings("books", enabled=True, library_path="/mnt/books")
+        assert await config.read_storage("plugin.books") == ("/mnt/books", True)
+        await service.update_library(books.guid, enabled=False)
+        assert not (await legacy.get_library_settings("books"))["enable_library"]
+        assert not (await legacy.get_libraries_enabled())["books_enabled"]
+        assert await service.initialize_default_libraries() == []
+        assert books.path == "/mnt/books"
 
-        mock_plugin = MockPlugin("MOVIES")
-        mock_plugin.get_name = lambda: "Movies"
-        service._plugins = {"MOVIES": mock_plugin}
-
-        with patch.object(service, "get_library_by_type", return_value=None), \
-             patch.object(service, "create_library", side_effect=Exception("create error")):
-            created = await service.initialize_default_libraries()
-
-        assert len(created) == 0
+    @pytest.mark.asyncio
+    async def test_one_faulty_plugin_does_not_block_others(self, db_session):
+        service = LibraryService(db_session)
+        service._plugin_classes = {
+            "BROKEN": MagicMock(side_effect=ValueError("broken plugin")),
+            "PHOTOS": service._plugin_classes["PHOTOS"],
+        }
+        [row] = await service.initialize_default_libraries()
+        assert row.type == "PHOTOS"
 
 
 # ---------------------------------------------------------------------------
@@ -279,6 +289,7 @@ class TestRescoreReleases:
             with patch.object(db_session, "commit", new_callable=AsyncMock):
                 result = await service.rescore_releases(media_item, [mock_release])
 
+        assert result == [mock_release]
         assert mock_release.score == 75
 
     @pytest.mark.asyncio

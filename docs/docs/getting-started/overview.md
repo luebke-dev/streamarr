@@ -30,7 +30,7 @@ Every library type shares the same unified media model, so browsing, search, fav
 | 📖 Books | OpenLibrary | Authors and books with an in-app EPUB reader — see [Books](../user-guide/books.md) |
 | 📷 Photos | Local files | Photo libraries using the same unified media model |
 
-Admins create a library per media type and configure storage paths, metadata, and download rules — see [Libraries](../administration/libraries.md).
+Admins enable the libraries they need and configure storage paths, metadata, and download rules — see [Libraries](../administration/libraries.md).
 
 ## Main capabilities
 
