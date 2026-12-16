@@ -381,6 +381,9 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                         payload.pop("media", None)
                     pipe.multi()
                     pipe.set(peers, json.dumps(state), ex=12)
+                if "fps" in payload:
+                    payload["sampled_at"] = time.time()
+                    payload["client_kind"] = device.get("kind") if device else None
                 if "media" in payload:
                     payload["media_updated_at"] = time.time()
                 if payload:
@@ -391,6 +394,49 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                 return state
             except WatchError:
                 continue
+
+
+async def monitored_sessions(admin_id: str) -> list[dict]:
+    """Read the live workload list without reserving, repairing or releasing slots."""
+    if not LIGHTRAYS_JWT_SECRET:
+        return []
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.get(
+            f"{LIGHTRAYS_URL}/api/sessions",
+            headers=_auth_headers(admin_id, scope="lightrays:monitor"),
+        )
+        response.raise_for_status()
+        rows = response.json()["sessions"]
+    if not rows:
+        return []
+
+    from streamarr.services.rate_limiter import _get_redis
+
+    fields = ("sampled_at", "client_kind", "resolution", "fps", "ping", "loss", "codec", "mbps")
+    redis = await _get_redis()
+    async with redis.pipeline(transaction=False) as pipe:
+        for row in rows:
+            key = _session_key(row["session_id"])
+            pipe.hmget(key, "user_id", "started_at")
+            pipe.hmget(f"{key}:context", *fields)
+        records = await pipe.execute()
+
+    now = time.time()
+    items = []
+    for row, (owner, start), sample in zip(rows, records[::2], records[1::2], strict=True):
+        item = {
+            k: row.get(k)
+            for k in ("session_id", "user_id", "title", "devices", "input_idle_seconds", "target_kbps")
+        }
+        if owner == row["user_id"]:
+            if start:
+                item["duration_seconds"] = max(0, int(now - float(start)))
+            if row["devices"] and sample[0] and now - float(sample[0]) < 15:
+                item["stats"] = {
+                    k: json.loads(v) for k, v in zip(fields, sample, strict=True) if v is not None
+                }
+        items.append(item)
+    return sorted(items, key=lambda item: (-item["devices"], item["session_id"]))
 
 
 async def owned_sessions(

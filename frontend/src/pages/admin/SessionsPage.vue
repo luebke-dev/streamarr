@@ -29,7 +29,7 @@
       <div class="col-12 col-sm-4">
         <q-card flat bordered>
           <q-card-section class="text-center">
-            <div class="text-h3 text-primary">{{ stats.total }}</div>
+            <div class="text-h3 text-primary">{{ stats.total + games.length }}</div>
             <div class="text-caption text-grey">{{ $t('sessionsPage.totalSessions') }}</div>
           </q-card-section>
         </q-card>
@@ -37,7 +37,7 @@
       <div class="col-12 col-sm-4">
         <q-card flat bordered>
           <q-card-section class="text-center">
-            <div class="text-h3 text-positive">{{ stats.active }}</div>
+            <div class="text-h3 text-positive">{{ stats.active + games.filter(g => g.devices > 0).length }}</div>
             <div class="text-caption text-grey">{{ $t('sessionsPage.active') }}</div>
           </q-card-section>
         </q-card>
@@ -52,6 +52,11 @@
       </div>
     </div>
 
+    <section v-if="games.length || gamesUnavailable" class="admin-card q-mb-md">
+      <h2 class="text-h6 q-ma-md">{{ t('adminDashboard.gameSessions') }} · {{ games.length }}</h2>
+      <p v-if="gamesUnavailable" class="q-mx-md text-warning" role="alert">{{ t('adminDashboard.stale') }}</p>
+      <GameSessionRow v-for="game in games" :key="game.session_id" :game="game" />
+    </section>
     <!-- Sessions Table -->
     <q-card flat bordered>
       <q-table
@@ -430,6 +435,8 @@ import {
   cleanupSessions,
 } from 'src/services/systemAdminService'
 import { formatLongDuration, formatTime } from 'src/composables/useMediaFormatters'
+import GameSessionRow from './GameSessionRow.vue'
+import { listAdminGames } from 'src/services/lightraysService'
 import { useInterval } from 'src/composables/useInterval'
 const { t } = useI18n()
 
@@ -438,6 +445,8 @@ const loading = ref(false)
 const cleanupLoading = ref(false)
 const sessions = ref([])
 const deviceSessions = ref([])
+const games = ref([])
+const gamesUnavailable = ref(false)
 const stats = ref({ total: 0, active: 0 })
 
 // Dialogs
@@ -536,7 +545,7 @@ const deviceSessionColumns = computed(() => [
 
 // Computed
 const uniqueUsers = computed(
-  () => new Set(sessions.value.map((s) => s.user_guid).filter(Boolean)).size,
+  () => new Set([...sessions.value.map((s) => s.user_guid), ...games.value.map(g => g.user_id)].filter(Boolean)).size,
 )
 
 // Field descriptors driving the session-details dialog. Each entry pulls
@@ -598,10 +607,13 @@ const loadSessions = async ({ background = false } = {}) => {
     loading.value = true
   }
   try {
-    const [sessionsResult, deviceSessionsResult] = await Promise.allSettled([
+    const [sessionsResult, deviceSessionsResult, gamesResult] = await Promise.allSettled([
       getSessions(),
       getActiveDeviceSessions(),
+      listAdminGames(),
     ])
+    gamesUnavailable.value = gamesResult.status === 'rejected'
+    if (!gamesUnavailable.value) games.value = gamesResult.value
     if (sessionsResult.status === 'fulfilled') {
       const data = sessionsResult.value
       sessions.value = data.sessions || []

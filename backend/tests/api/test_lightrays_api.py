@@ -819,3 +819,42 @@ class TestLightraysReconnect:
         response = await client.get(url, headers=user_headers)
         assert response.json()["controller_profiles"] == profiles
         assert response.json()["mouse_speed"] == 2
+
+
+async def test_game_monitor_only_admin(client, user_headers, admin_headers, test_user, test_superuser):
+    from httpx import Request, Response
+
+    from streamarr.services.lightrays import _session_key
+    from streamarr.services.rate_limiter import _get_redis
+
+    path = "/api/lightrays/admin/sessions"
+    assert (await client.get(path, headers=user_headers)).status_code == 403
+    redis = await _get_redis()
+    rows = []
+    for user, devices, age in [(test_user, 2, 1), (test_superuser, 0, 1), (test_user, 1, 60)]:
+        sid = uuid.uuid4().hex
+        rows.append({"session_id": sid, "user_id": str(user.guid), "title": "AoE", "devices": devices, "preview": "secret"})
+        key = _session_key(sid)
+        await redis.hset(key, mapping={"user_id": str(user.guid), "started_at": time.time() - 70})
+        await redis.hset(key + ":context", mapping={
+            "sampled_at": time.time() - age, "media": '"secret"', "fps": 60, "loss": 0.4,
+        })
+
+    response = Response(200, request=Request("GET", "http://test"), json={"sessions": rows})
+    with (
+        patch("streamarr.services.lightrays.LIGHTRAYS_JWT_SECRET", "test"),
+        patch("streamarr.services.lightrays._auth_headers", return_value={}) as auth,
+        patch("streamarr.services.lightrays.httpx.AsyncClient.get", return_value=response),
+    ):
+        # Transport patch must not intercept the ASGI test client's request.
+        result = await client.request("GET", path, headers=admin_headers)
+        auth.assert_called_once_with(str(test_superuser.guid), scope="lightrays:monitor")
+    assert result.status_code == 200
+    assert "no-store" in result.headers["cache-control"]
+    assert "secret" not in result.text
+    live, stale, parked = result.json()
+    assert live["user_name"] == (test_user.preferred_username or f"{test_user.first_name} {test_user.last_name}")
+    assert live["stats"]["fps"] == 60 and live["stats"]["loss"] == 0.4
+    assert live["duration_seconds"] >= 70
+    assert "stats" not in stale and "stats" not in parked
+    assert parked["devices"] == 0

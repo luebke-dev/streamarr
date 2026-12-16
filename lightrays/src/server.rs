@@ -883,6 +883,24 @@ async fn handle_launch(
     .into_response()
 }
 
+fn listed_for(principal: &auth::Principal, owner: &str) -> bool {
+    principal.has_scope("lightrays:monitor")
+        || (principal.has_scope("lightrays:list") && principal.subject == owner)
+}
+
+#[test]
+fn monitoring_is_read_only_and_normal_lists_remain_private() {
+    let mut viewer = auth::Principal {
+        subject: "sam".into(),
+        scopes: vec!["lightrays:list".into(), "lightrays:preview".into()],
+    };
+    assert!(listed_for(&viewer, "sam"));
+    assert!(!listed_for(&viewer, "other"));
+    viewer.scopes = vec!["lightrays:monitor".into()];
+    assert!(listed_for(&viewer, "other"));
+    assert!(!viewer.can_access("other"));
+}
+
 async fn handle_sessions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -892,26 +910,30 @@ async fn handle_sessions(
         &state.config.jwt_secret,
         &state.config.jwt_audience,
     ) {
-        Ok(p) if p.has_scope("lightrays:list") => p,
+        Ok(p) if p.has_scope("lightrays:list") || p.has_scope("lightrays:monitor") => p,
         Ok(_) => return forbidden("Missing session list scope").into_response(),
         Err(e) => return e.into_response(),
     };
-    let owned: Vec<_> = state
+    let monitor = owner.has_scope("lightrays:monitor");
+    let visible: Vec<_> = state
         .sessions
         .lock()
         .await
         .iter()
-        .filter(|(_, s)| s.owner_sub == owner.subject)
+        .filter(|(_, s)| listed_for(&owner, &s.owner_sub))
         .map(|(id, s)| (id.clone(), s.clone()))
         .collect();
     let mut sessions = Vec::new();
-    for (id, s) in owned {
+    for (id, s) in visible {
         let devices = s.peers.lock().await.len();
         let mut row = serde_json::json!({
             "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
             "input_idle_seconds": s.stream.seconds_since_input(),
         });
-        if owner.has_scope("lightrays:preview") {
+        if monitor {
+            row["user_id"] = s.owner_sub.clone().into();
+            row["target_kbps"] = s.bitrate_kbps.into();
+        } else if owner.has_scope("lightrays:preview") {
             let mut cached = s.preview.lock().await;
             if !matches!(cached.as_ref(), Some((when, _)) if when.elapsed() < Duration::from_secs(8))
             {
@@ -927,6 +949,9 @@ async fn handle_sessions(
             }
         }
         sessions.push(row);
+    }
+    if monitor {
+        return Json(serde_json::json!({"sessions":sessions})).into_response();
     }
     Json(serde_json::json!({"sessions":sessions,"ice_servers":build_ice_servers(&state.config)}))
         .into_response()
