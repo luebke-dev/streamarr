@@ -2,13 +2,13 @@ import { api } from 'boot/axios'
 
 // --- Downloads ---
 
-export async function listDownloads() {
-  const response = await api.get('/api/downloads')
+export async function listDownloads(limit) {
+  const response = await api.get('/api/downloads', { params: { limit } })
   return response.data
 }
 
-export async function getDownloadOverview() {
-  const response = await api.get('/api/downloads/overview')
+export async function getDownloadOverview(limit) {
+  const response = await api.get('/api/downloads/overview', { params: { limit } })
   return response.data
 }
 
@@ -106,12 +106,12 @@ export async function getSystemSettings() {
 }
 
 export async function getStorageOverview() {
-  const response = await api.get('/api/settings/storage/overview')
+  const response = await api.get('/api/settings/storage/overview', { timeout: 120000 })
   return response.data
 }
 
-export async function listUsers() {
-  const response = await api.get('/api/users')
+export async function getDashboardSummary() {
+  const response = await api.get('/api/settings/dashboard')
   return response.data
 }
 
@@ -120,13 +120,8 @@ export async function getOnlineUsers() {
   return response.data
 }
 
-export async function getMedia(params) {
-  const response = await api.get('/api/media', { params })
-  return response.data
-}
-
 export async function listSessions() {
-  const response = await api.get('/api/sessions')
+  const response = await api.get('/api/sessions', { params: { active_only: true } })
   return response.data
 }
 

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
@@ -52,10 +52,11 @@ async def list_downloads(
     db: DatabaseSession,
     current_user: CurrentSuperuser,
     user_guid: uuid.UUID | None = None,
+    limit: int | None = Query(None, ge=1, le=100),
 ):
     """List all downloads with media information"""
     service = DownloadService(db)
-    downloads = await service.list_downloads(user_guid=user_guid)
+    downloads = await service.list_downloads(user_guid=user_guid, limit=limit)
     return [DownloadResponse(**d) for d in downloads]
 
 
@@ -71,12 +72,12 @@ class QueueSpeedLimitRequest(BaseModel):
 
 @router.get("/overview")
 async def downloads_overview(
-    db: DatabaseSession, current_user: CurrentSuperuser
+    db: DatabaseSession, current_user: CurrentSuperuser, limit: int | None = Query(None, ge=1, le=100),
 ):
     """Live queue state: counts, aggregate rate, per-job progress, pause state."""
     from streamarr.services.download_control import DownloadControlService
 
-    return await DownloadControlService(db).overview()
+    return await DownloadControlService(db).overview(limit=limit)
 
 
 @router.post("/control/pause")

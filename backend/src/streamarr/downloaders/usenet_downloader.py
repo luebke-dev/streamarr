@@ -81,6 +81,9 @@ class UsenetDownloader(DownloaderBase):
             downloads.append(
                 {
                     "external_id": job.get("id"),
+                    "name": job.get("name") or job.get("track_id") or "",
+                    "total_bytes": job.get("total_bytes", 0),
+                    "downloaded_bytes": job.get("downloaded_bytes", 0),
                     "status": mapped_status,
                     "progress": progress,
                     "speed_bps": job.get("speed_bps", 0),

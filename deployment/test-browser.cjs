@@ -30,13 +30,16 @@ async function main() {
     // First-run setup signs the newly created administrator in automatically.
     await page.waitForURL(url => url.pathname === '/admin/setup')
     await page.reload()
-    await page.locator('a[href*="libraries/create?setup=libraries&type=MOVIES"]').click()
+    await page.locator('a[href*="libraries/movies?setup=libraries"]').click()
     const folder = process.env.LIBRARY_TEST_DIR || '/library/movies'
-    await page.locator('form input[value="' + folder + '"]').first().waitFor()
-    await page.locator('form input').first().fill('Cinema')
-    await page.locator('form button[type=submit]').click()
+    const root = page.locator('form input[type=text]').first()
+    await page.waitForFunction(() => document.querySelector('form input[type=text]')?.value)
+    await root.fill(folder)
+    const toggle = page.locator('form .q-toggle').first()
+    if (await toggle.getAttribute('aria-checked') !== 'true') await toggle.click()
+    await page.locator('form button[type=submit]').first().click()
     await page.waitForURL('**/admin/setup?step=libraries')
-    await page.getByText('Cinema',{exact:true}).first().waitFor()
+    await page.getByText(folder,{exact:true}).first().waitFor()
     await page.locator('nav a[href*="step=finish"]').click()
     assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-checked'), 'true',
       'The first library should be scanned by default')
@@ -49,7 +52,21 @@ async function main() {
     assert.equal((await page.request.post(base+'/api/install/setup',{data:{
       email,password,first_name:'Install',last_name:'Test'
     }})).status(),403)
-    console.log('Login, reload, first library, scan and repeat setup checks passed')
+    // A rendered admin shell alone does not prove that the API was deployed.
+    const checkTab = async (endpoint, navigate) => {
+      const response = page.waitForResponse(r =>
+        new URL(r.url()).pathname === '/api/acquisition/' + endpoint && r.request().method() === 'GET')
+      await navigate()
+      const result = await response
+      assert.equal(result.status(), 200, endpoint)
+      assert.match(result.headers()['content-type'], /application\/json/)
+    }
+    await checkTab('cases', () => page.goto(base + '/admin/acquisition'))
+    const tabs = page.locator('.inbox').getByRole('tab')
+    for (const [index, endpoint] of ['overview/calendar', 'overview/missing', 'overview/upgrades', 'trash', 'policy'].entries()) {
+      await checkTab(endpoint, () => tabs.nth(index + 1).click())
+    }
+    console.log('Login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
     console.error(new URL(page.url()).pathname, error.name, error.message.split('\n')[0].replaceAll(password,'[redacted]'))
     console.error((await page.locator('body').innerText()).replaceAll(password,'[redacted]').slice(-480))

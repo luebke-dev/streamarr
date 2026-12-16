@@ -514,6 +514,16 @@ async def update_storage_settings(
     return StorageSettingsResponse(**settings)
 
 
+@router.get("/dashboard")
+async def get_dashboard_summary(
+    session: AsyncSession = Depends(get_db_session),
+    current_user=Depends(get_current_superuser),
+):
+    from streamarr.services.admin_dashboard import dashboard_summary
+
+    return await dashboard_summary(session)
+
+
 @router.get("/storage/overview", response_model=StorageOverviewResponse)
 async def get_storage_overview(
     session: AsyncSession = Depends(get_db_session),

@@ -132,7 +132,6 @@
         <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
         <DrawerItem icon="mdi-history" :title="$t('viewingHistory.drawerTitle')" link="/history" />
         <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
-        <DrawerItem v-if="authStore.isLoggedIn && !demo" link="/acquisition" icon="mdi-inbox-outline" :title="$t('mediaReview')" />
         <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
       </q-list>
 
@@ -267,13 +266,8 @@
           />
         </q-card-section>
         <q-list dense>
-          <q-item v-if="(isAndroidApp() || isDesktopApp()) && authStore.isLoggedIn" v-close-popup clickable to="/offline">
-            <q-item-section avatar><q-icon name="mdi-download-circle-outline" /></q-item-section>
-            <q-item-section>{{ $t('mediaDetail.downloadsTitle') }}</q-item-section>
-          </q-item>
           <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
-          <DrawerItem v-if="authStore.isLoggedIn && !demo" link="/acquisition" icon="mdi-inbox-outline" :title="$t('mediaReview')" />
-        <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
+          <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
         </q-list>
         <q-list v-if="authStore.isLoggedIn && !demo" separator dense>
           <q-item-label header class="row items-center justify-between">
@@ -327,7 +321,7 @@ import AudioPlayer from 'components/AudioPlayer.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
-import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 
@@ -432,6 +426,7 @@ const linksList = computed(() => {
       MUSIC: 'mdi-music',
       GAMES: 'mdi-gamepad-variant',
       BOOKS: 'mdi-book-open-page-variant',
+      PHOTOS: 'mdi-image-multiple',
     }
 
     // Map library type to translation key
@@ -441,6 +436,7 @@ const linksList = computed(() => {
       MUSIC: 'music',
       GAMES: 'games',
       BOOKS: 'books',
+      PHOTOS: 'photos',
     }
 
     // Filter by enabled + user's allowed_libraries permission
