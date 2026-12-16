@@ -55,7 +55,7 @@ Navigate to **Admin** → **Metadata Providers**. Each provider appears as an ex
 !!! tip
     **Test Connection** uses the values currently in the form, so you can verify credentials before saving. With an empty form it tests the stored configuration instead.
 
-When you create a library, you choose a metadata provider compatible with its media type; providers that are not yet configured are flagged in the selection, so set up your providers first. See [Libraries](libraries.md).
+Configure the metadata providers for your media types before scanning the corresponding libraries. See [Libraries](libraries.md).
 
 ## Plugin Package Registry
 

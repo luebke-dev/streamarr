@@ -323,21 +323,31 @@ class SimpleLibraryConfig(BaseModel):
 
 
 # Update Models
-class MovieLibraryUpdate(BaseModel):
-    """Update movie library configuration."""
-
+class LibraryStorageUpdate(BaseModel):
     library_path: str | None = None
     enable_library: bool | None = None
+
+    @field_validator("library_path")
+    @classmethod
+    def validate_root(cls, value: str | None) -> str | None:
+        if value is not None:
+            path = Path(value)
+            if not path.is_absolute() or path.parent == path or ".." in path.parts or "\x00" in value:
+                raise ValueError("Expected an absolute library directory")
+        return value
+
+
+class MovieLibraryUpdate(LibraryStorageUpdate):
+    """Update movie library configuration."""
+
     enable_on_demand_downloads: bool | None = None
     naming: dict[str, str | bool] | None = None
     allowed_languages: list[str] | None = None
 
 
-class ShowLibraryUpdate(BaseModel):
+class ShowLibraryUpdate(LibraryStorageUpdate):
     """Update show library configuration."""
 
-    library_path: str | None = None
-    enable_library: bool | None = None
     enable_on_demand_downloads: bool | None = None
     enable_prefetch_downloads: bool | None = None
     hide_season_zero: bool | None = None
@@ -345,11 +355,9 @@ class ShowLibraryUpdate(BaseModel):
     allowed_languages: list[str] | None = None
 
 
-class SimpleLibraryUpdate(BaseModel):
+class SimpleLibraryUpdate(LibraryStorageUpdate):
     """Update simple library configuration."""
 
-    library_path: str | None = None
-    enable_library: bool | None = None
     enable_on_demand_downloads: bool | None = None
     naming: dict[str, str | bool] | None = None
     allowed_platforms: list[str] | None = None  # For games: filter by platform
@@ -371,10 +379,14 @@ async def _load_naming_config(
 ) -> NamingConfig:
     """Load naming configuration with schema and current templates."""
     schema_dict = plugin_instance.get_naming_schema()
+    get_preview = getattr(plugin_instance, "get_preview_data", None)
+    preview = get_preview() if callable(get_preview) else {}
 
     variables = [
         NamingVariable(
-            name=var["name"], description=var["description"], example=var["example"]
+            name=var["name"],
+            description=var["description"],
+            example=str(var.get("example", preview.get(var["name"], ""))),
         )
         for var in schema_dict.get("variables", [])
     ]
@@ -519,7 +531,7 @@ async def list_library_types(
 ):
     """
     List available library types from installed library plugins.
-    Only returns types that don't already have an enabled library.
+    Only returns types that have no library, including inactive slots.
     Returns translated names and descriptions based on Accept-Language header.
 
     Returns:
@@ -530,7 +542,7 @@ async def list_library_types(
     registered = plugin_facade.get_registered_plugins()
 
     service = LibraryService(db)
-    existing_libraries = await service.list_libraries(enabled_only=True)
+    existing_libraries = await service.list_libraries()
     existing_types = {lib.type for lib in existing_libraries}
 
     logger.info("Found %s registered library plugins", len(registered))
@@ -702,7 +714,7 @@ async def get_library_plugin_ui_config(
 # ============================================================================
 
 
-@router.post("", response_model=LibraryRead, status_code=status.HTTP_201_CREATED)
+@router.post("", response_model=LibraryRead, status_code=status.HTTP_201_CREATED, deprecated=True)
 async def create_library(
     library_data: LibraryCreate,
     db: DatabaseSession,
@@ -725,7 +737,7 @@ async def create_library(
     )
 
     # Check if a library with this type already exists
-    existing = await service.get_library_by_type(library_type)
+    existing = await service.get_library_by_type(library_type, include_disabled=True)
     if existing:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
@@ -1422,7 +1434,7 @@ async def update_library(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
 
 
-@router.delete("/{library_guid}", status_code=status.HTTP_204_NO_CONTENT)
+@router.delete("/{library_guid}", status_code=status.HTTP_204_NO_CONTENT, deprecated=True)
 async def delete_library(
     library_guid: uuid.UUID,
     db: DatabaseSession,
@@ -1446,21 +1458,6 @@ async def delete_library(
 # LIBRARY TYPE CONFIGURATION ENDPOINTS
 # ============================================================================
 
-async def _type_library_enabled(settings_service: SettingsService, prefix: str) -> bool:
-    """Return whether a library type is enabled, defaulting to enabled.
-
-    An unset ``plugin.<type>.enable_library`` means "never configured", not
-    "switched off": every library plugin declares the setting with a default of
-    ``True``, and ``LibraryService.list_visible_libraries`` already treats a
-    missing key as enabled. Reading it as ``False`` here is what made the admin
-    page announce a disabled library while its media stayed browsable and
-    playable — and saving that page would then have hidden the library for
-    real.
-    """
-    value = await settings_service.get(f"{prefix}.enable_library")
-    return True if value is None else bool(value)
-
-
 # MOVIES LIBRARY CONFIG
 @router.get("/movies/config", response_model=MovieLibraryConfig)
 async def get_movie_library_config(
@@ -1470,8 +1467,7 @@ async def get_movie_library_config(
     """Get complete movie library configuration."""
     settings_service = SettingsService(session)
 
-    library_path = await settings_service.get("plugin.movies.library_path")
-    enable_library = await _type_library_enabled(settings_service, "plugin.movies")
+    library_path, enable_library = await LibraryConfigService(session).read_storage("plugin.movies")
     enable_on_demand = await settings_service.get(
         "plugin.movies.enable_on_demand_downloads"
     )
@@ -1592,8 +1588,7 @@ async def get_show_library_config(
     """Get complete show library configuration."""
     settings_service = SettingsService(session)
 
-    library_path = await settings_service.get("plugin.shows.library_path")
-    enable_library = await _type_library_enabled(settings_service, "plugin.shows")
+    library_path, enable_library = await LibraryConfigService(session).read_storage("plugin.shows")
     enable_on_demand = await settings_service.get(
         "plugin.shows.enable_on_demand_downloads"
     )
@@ -1739,8 +1734,7 @@ async def get_generic_library_config(
     settings_service = SettingsService(session)
     prefix = f"plugin.{library_type_lower}"
 
-    library_path = await settings_service.get(f"{prefix}.library_path")
-    enable_library = await _type_library_enabled(settings_service, prefix)
+    library_path, enable_library = await LibraryConfigService(session).read_storage(prefix)
     enable_on_demand = await settings_service.get(
         f"{prefix}.enable_on_demand_downloads"
     )

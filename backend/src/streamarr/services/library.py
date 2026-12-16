@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Unpack
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -211,17 +211,15 @@ class LibraryService:
         )
         return result.scalar_one_or_none()
 
-    async def get_library_by_type(self, library_type: str) -> Library | None:
-        """Get the first enabled library of a specific type.
-
-        Args:
-            library_type: Library type string (e.g., 'MOVIES', 'SHOWS', 'AUDIOBOOKS')
-        """
+    async def get_library_by_type(
+        self, library_type: str, *, include_disabled: bool = False
+    ) -> Library | None:
+        """Prefer the oldest active row when legacy databases have duplicates."""
+        query = select(Library).where(Library.type == library_type.upper())
+        if not include_disabled:
+            query = query.where(Library.enabled)
         result = await self.db.execute(
-            select(Library)
-            .where(Library.type == library_type, Library.enabled)
-            .order_by(Library.created_at)
-            .limit(1)
+            query.order_by(Library.enabled.desc(), Library.created_at, Library.guid).limit(1)
         )
         return result.scalars().first()
 
@@ -267,7 +265,14 @@ class LibraryService:
 
         library.updated_at = datetime.now(UTC)
 
-        await self.db.commit()
+        if enabled is not None or path:
+            await LibraryConfigService(self.db).write_type_settings(
+                f"plugin.{library.type.lower()}",
+                {"enable_library": enabled, "library_path": path or None},
+                row=library,
+            )
+        else:
+            await self.db.commit()
         await self.db.refresh(library)
 
         logger.info("Updated library: %s (%s)", library.name, library.type)
@@ -303,38 +308,63 @@ class LibraryService:
         return stats
 
     async def initialize_default_libraries(self) -> list[Library]:
-        """
-        Initialize default libraries for all types if they don't exist.
+        """Register missing storage slots without creating folders or starting scans."""
+        if self.db.get_bind().dialect.name == "postgresql":
+            # Serialize concurrent API starts until this transaction completes.
+            await self.db.execute(text("SELECT pg_advisory_xact_lock(hashtext('streamarr.libraries'))"))
+        existing = await self.list_libraries()
+        known = {row.type.upper() for row in existing}
+        settings = SettingsService(self.db)
+        # Read explicit keys, since built-in defaults predate fixed libraries
+        # and would otherwise activate every type on a fresh install.
+        from streamarr.models.setting import Setting
 
-        Returns:
-            List of created libraries
-        """
-        created = []
-
-        for lib_type, plugin_class in self._plugin_classes.items():
-            # Check if library of this type already exists
-            existing = await self.get_library_by_type(lib_type)
-            if existing:
-                logger.info("Library for %s already exists: %s", lib_type, existing.name)
+        keys = [
+            f"plugin.{kind.lower()}.{field}"
+            for kind in self._plugin_classes
+            for field in ("library_path", "enable_library", "enabled")
+        ]
+        rows = await self.db.scalars(select(Setting).where(Setting.key.in_(keys)))
+        stored = {item.key: item.value for item in rows}
+        changes = {}
+        active = {row.type for row in existing if row.enabled}
+        for row in existing:
+            if row.type in active and not row.enabled:
                 continue
-
-            plugin = plugin_class()
-            # Create default library
+            prefix = f"plugin.{row.type.lower()}"
+            if False in (stored.get(f"{prefix}.enabled"), stored.get(f"{prefix}.enable_library")):
+                row.enabled = False
+            if not row.enabled and stored.get(f"{prefix}.enabled") is not False:
+                changes[f"{prefix}.enabled"] = False
+        created = []
+        for kind, plugin_class in self._plugin_classes.items():
+            if kind in known:
+                continue
+            prefix = f"plugin.{kind.lower()}"
+            path = stored.get(f"{prefix}.library_path")
+            flags = (stored.get(f"{prefix}.enable_library"), stored.get(f"{prefix}.enabled"))
+            enabled = True in flags and False not in flags
             try:
-                default_path = await plugin.get_default_path()
-                library = await self.create_library(
-                    name=f"Default {plugin.get_name()}",
-                    type=lib_type,
-                    plugin_id=lib_type.lower(),
-                    path=default_path,
-                    enabled=True,
-                    description=f"Default {plugin.get_name().lower()} storage",
+                plugin = plugin_class()
+                row = Library(
+                    name=plugin.get_name(),
+                    type=kind,
+                    plugin_id=kind.lower(),
+                    path=path or await plugin.get_default_path(),
+                    enabled=enabled,
+                    created_at=datetime.now(UTC),
+                    updated_at=datetime.now(UTC),
                 )
-                created.append(library)
-                logger.info("Created default library for %s", lib_type)
-            except Exception as e:
-                logger.error("Failed to create default library for %s: %s", lib_type, e)
-
+            except Exception:
+                logger.exception("Could not load library defaults for %s", kind)
+                continue
+            self.db.add(row)
+            created.append(row)
+            changes[f"{prefix}.enabled"] = enabled
+        if changes:
+            await settings.set_many(changes)
+        else:
+            await self.db.commit()
         return created
 
     # ==================== Library settings / serialization ====================
@@ -386,7 +416,9 @@ class LibraryService:
         A library type is hidden when ``plugin.<type>.enable_library`` is false,
         unless an admin explicitly requests ``include_disabled``.
         """
-        libraries = await self.list_libraries(enabled_only=enabled_only)
+        libraries = await self.list_libraries(
+            enabled_only=enabled_only or not (include_disabled and is_admin)
+        )
         if include_disabled and is_admin:
             return libraries
 
@@ -1031,14 +1063,39 @@ class LibraryConfigService:
         self.db = db
         self.settings = SettingsService(db)
 
+    async def read_storage(self, prefix: str) -> tuple[str | None, bool]:
+        """Use the actual scan root and respect legacy plugin-level opt-outs."""
+        row = await LibraryService(self.db).get_library_by_type(
+            prefix.removeprefix("plugin."), include_disabled=True
+        )
+        enabled = await self.settings.get(f"{prefix}.enable_library")
+        permitted = await self.settings.get(f"{prefix}.enabled", True)
+        if row is not None:
+            return row.path, row.enabled and permitted and enabled is not False
+        return await self.settings.get(f"{prefix}.library_path"), permitted and enabled is not False
+
     async def write_type_settings(
-        self, prefix: str, values: dict[str, Any]
+        self, prefix: str, values: dict[str, Any], *, row: Library | None = None
     ) -> None:
         """Persist ``plugin.<prefix>.<key>`` for each non-``None`` value.
 
         ``None`` values are skipped (partial update semantics), matching the
         ``if update.<field> is not None`` guards the handlers used before.
         """
-        for key, value in values.items():
-            if value is not None:
-                await self.settings.set(f"{prefix}.{key}", value)
+        if row is None:
+            row = await LibraryService(self.db).get_library_by_type(
+                prefix.removeprefix("plugin."), include_disabled=True
+            )
+        updates = {f"{prefix}.{k}": v for k, v in values.items() if v is not None}
+        enabled = values.get("enable_library")
+        path = values.get("library_path")
+        if enabled is not None:
+            # Permissions still consume the original plugin key.
+            updates[f"{prefix}.enabled"] = enabled
+        if row is not None and (enabled is not None or path is not None):
+            if path is not None:
+                row.path = path
+            if enabled is not None:
+                row.enabled = enabled
+            row.updated_at = datetime.now(UTC)
+        await self.settings.set_many(updates)

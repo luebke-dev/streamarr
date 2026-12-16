@@ -14,7 +14,7 @@ This section covers the administration features of streamarr.media. The admin ar
 After [installation](../getting-started/installation.md), the setup wizard at `/install` creates your admin account. From there, a typical setup order is:
 
 1. **Configure metadata providers** — TMDB/TVDB for movies and shows, IGDB for games, MusicBrainz/Spotify for music, OpenLibrary for books → [Plugins](plugins.md)
-2. **Create libraries** — at least one library per media type you want to serve → [Libraries](libraries.md)
+2. **Enable libraries** for the media types you want to serve → [Libraries](libraries.md)
 3. **Add indexers** — Newznab/Torznab sources for automated release searching → [Indexers](indexers.md)
 4. **Set up download clients** — SABnzbd, Deluge, or the built-in torrent/usenet/Spotify downloaders → [Download Clients](downloaders.md)
 5. **Review transcoding** — containerized FFmpeg settings and playback profiles → [Transcoding](transcoding.md)
@@ -35,7 +35,7 @@ The tables below follow the four sections of the admin sidebar.
 
 ### Libraries
 
-Each library type (Movies, Shows, Games, Music, Books) has its own settings page, covering paths, metadata, quality profiles, and release scoring. New libraries are created via **Create Library**. See [Libraries](libraries.md).
+Each library type (Movies, Shows, Games, Music, Books, Photos) has its own settings page, covering paths, metadata, quality profiles, and release scoring. See [Libraries](libraries.md).
 
 ### Users & Curation
 

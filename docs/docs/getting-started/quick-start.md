@@ -16,7 +16,7 @@ After [installation](installation.md), open [the setup wizard](http://localhost:
 ### Play your first file
 
 1. With the default Compose layout, put a browser-compatible movie in `data/library/movies` beside `compose.yaml`. For a custom data directory, use its `library/movies` folder. Give UID 1001 read access.
-2. Select **Movies** under **Libraries**. Check the suggested name, plugin and container path (`/library/movies`), then select **Create**.
+2. Select **Movies** under **Libraries**. Check the container path (`/library/movies`), enable the library and save.
 3. Select **Skip optional steps and review**. Leave the scan enabled and select **Finish and start scan**.
 4. Open a local title from the scan results and press **Watch**. If the results are empty, check the mount and permissions, then rerun the scan under **Administration → Tasks**.
 
@@ -36,20 +36,13 @@ Go to **Administration → Metadata**. Each provider shows whether it is **Confi
 | OpenLibrary | Books | none required |
 
 !!! tip "Optional metadata"
-    If you configure a compatible provider before creating the library, Streamarr can select it automatically. You can also add artwork and descriptions after the first scan.
+    Configure a compatible metadata provider before scanning for the best results. You can also add artwork and descriptions after the first scan.
 
 See [Metadata Providers](../administration/plugins.md) for details.
 
-## 3. Create your libraries
+## 3. Enable your libraries
 
-Go to **Administration → Libraries → Create Library** and create one library per media type you want to serve: **Movies**, **Shows**, **Music**, **Games**, **Books**, or **Photos**.
-
-- **Library Type** — the media type; the matching library plugin and metadata provider are selected automatically.
-- **Library Name** — a unique name.
-- **Library Path** — where files are stored. The path must be an **existing directory** visible to the backend, e.g. `/library/movies`.
-
-!!! warning "One library per type"
-    Only one library of each type can be created.
+Open **Administration → Libraries** and select **Movies**, **Shows**, **Music**, **Games**, **Books** or **Photos**. Check that the directory is mounted inside the backend container, enable the library and save. Repeat for each type you want to serve.
 
 Per-library settings — file naming templates, download rules, and quality/release scoring — are covered in [Libraries](../administration/libraries.md).
 

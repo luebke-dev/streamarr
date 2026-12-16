@@ -10,6 +10,7 @@ from typing import Any
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.services import trickplay
+from streamarr.services.library import LibraryConfigService
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -45,8 +46,8 @@ class SystemSettingsService:
             if value is not None:
                 media_type = key.removesuffix("_enabled")
                 logger.info("Library %s enabled=%s", media_type, value)
-                await self._settings_service.set(
-                    f"plugin.{media_type}.enabled", value
+                await LibraryConfigService(self.session).write_type_settings(
+                    f"plugin.{media_type}", {"enable_library": value}
                 )
         return await self.get_libraries_enabled()
 
@@ -67,6 +68,8 @@ class SystemSettingsService:
             settings[field_name] = await self._settings_service.get(
                 f"plugin.{prefix}.{kv_suffix}", field_def["default"]
             )
+        path, enabled = await LibraryConfigService(self.session).read_storage(f"plugin.{prefix}")
+        settings.update(enable_library=enabled, library_path=path)
         return settings
 
     async def update_library_settings(
@@ -82,12 +85,11 @@ class SystemSettingsService:
 
         schema = plugin.get_settings_schema()
         prefix = library_type.lower()
+        values = {}
         for field_name, value in kwargs.items():
-            if value is not None:
-                kv_suffix = schema.get(field_name, {}).get("key", field_name)
-                await self._settings_service.set(
-                    f"plugin.{prefix}.{kv_suffix}", value
-                )
+            key = schema.get(field_name, {}).get("key", field_name)
+            values["enable_library" if key == "enabled" else key] = value
+        await LibraryConfigService(self.session).write_type_settings(f"plugin.{prefix}", values)
         logger.debug("Updated library settings for %s: %s", library_type, list(kwargs.keys()))
         return await self.get_library_settings(library_type)
 

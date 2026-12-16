@@ -1,40 +1,7 @@
 import { api } from 'boot/axios'
 
-// ---- Library type / plugin / metadata-provider discovery ----
-
-export async function getLibraryTypes() {
-  const response = await api.get('/api/libraries/types')
-  return response.data
-}
-
-export async function getLibraryPlugins(libraryType) {
-  const response = await api.get('/api/libraries/plugins', {
-    params: { library_type: libraryType },
-  })
-  return response.data
-}
-
-export async function getLibraryMetadataProviders(libraryType) {
-  const response = await api.get('/api/libraries/metadata-providers', {
-    params: { library_type: libraryType },
-  })
-  return response.data
-}
-
-// ---- Library CRUD ----
-
-export async function createLibrary(payload) {
-  const response = await api.post('/api/libraries', payload)
-  return response.data
-}
-
 export async function getLibrary(libraryId) {
   const response = await api.get(`/api/libraries/${libraryId}`)
-  return response.data
-}
-
-export async function deleteLibrary(libraryId) {
-  const response = await api.delete(`/api/libraries/${libraryId}`)
   return response.data
 }
 
@@ -147,9 +114,4 @@ export async function saveTranscodingSettings(payload) {
 export async function getComputingStatus() {
   const response = await api.get('/api/computing/status')
   return response.data
-}
-
-export async function libraryFolders() {
-  const { data } = await api.get('/api/environment/paths')
-  return data.filter(item => item.key.endsWith('_library') && item.is_dir && item.readable)
 }

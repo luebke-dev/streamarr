@@ -308,23 +308,6 @@
       </q-card-section>
     </q-card>
 
-    <!-- Danger Zone -->
-    <q-card flat bordered class="q-mb-md">
-      <q-card-section>
-        <div class="text-h6 text-negative q-mb-md">
-          <q-icon name="mdi-alert" class="q-mr-sm" />
-          {{ $t('adminLibrary.dangerZone') }}
-        </div>
-        <q-btn
-          color="negative"
-          :label="$t('adminLibrary.deleteLibrary')"
-          icon="mdi-delete"
-          @click="confirmDeleteLibrary"
-          :loading="deleting"
-        />
-      </q-card-section>
-    </q-card>
-
     <!-- Variables Help Dialog -->
     <q-dialog v-model="showVariablesDialog">
       <q-card style="min-width: 500px">
@@ -362,7 +345,6 @@ import { useQuasar } from 'quasar'
 import {
   getPlatforms,
   getLibrary,
-  deleteLibrary as deleteLibraryRequest,
   getLibraryConfig,
   saveLibraryConfig,
   previewNaming as previewNamingRequest,
@@ -378,7 +360,7 @@ import { useI18n } from 'vue-i18n'
 import ScoringConfigPanel from 'components/admin/ScoringConfigPanel.vue'
 import QualityProfilePanel from 'components/admin/QualityProfilePanel.vue'
 import FormBanner from 'src/components/FormBanner.vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { logger } from 'src/utils/logger'
 
 const props = defineProps({
@@ -390,13 +372,13 @@ const props = defineProps({
 
 // libraryId can be a UUID (legacy) or a type name like "movies"
 const isTypeName = computed(() => {
-  const knownTypes = ['movies', 'shows', 'games', 'music', 'books', 'audiobooks']
-  return knownTypes.includes(props.libraryId.toLowerCase())
+  return Object.hasOwn(MEDIA_TYPE_META, props.libraryId.toLowerCase())
 })
 
 const $q = useQuasar()
 const { t } = useI18n()
 const router = useRouter()
+const route = useRoute()
 
 // State
 const library = ref(null)
@@ -424,7 +406,6 @@ const showVariablesDialog = ref(false)
 const scoringConfig = ref(null)
 const loadingScoring = ref(false)
 const savingScoring = ref(false)
-const deleting = ref(false)
 
 // Quality profile state (Sonarr-style ordered list + cutoff)
 const qualityLadder = ref([])
@@ -448,6 +429,7 @@ const MEDIA_TYPE_META = {
   games: { nameKey: 'games', enableLabelKey: 'adminLibrary.enableGamesLibrary' },
   music: { nameKey: 'music', enableLabelKey: 'adminLibrary.enableMusicLibrary' },
   books: { nameKey: 'books', enableLabelKey: 'adminLibrary.enableBooksLibrary' },
+  photos: { nameKey: 'photos', enableLabelKey: 'adminLibrary.enablePhotosLibrary' },
   audiobooks: { nameKey: 'audiobooks', enableLabelKey: 'adminLibrary.enableShowLibrary' },
 }
 
@@ -571,8 +553,11 @@ const saveSettings = async () => {
     })
     originalSettings.value = { ...settings.value }
     originalNamingSettings.value = { ...namingSettings.value }
+    $q.notify({ type: 'positive', message: t('adminLibrary.settingsSaved') })
+    if (route.query.setup === 'libraries') await router.push('/admin/setup?step=libraries')
   } catch (error) {
     logger.error('Failed to save settings:', error)
+    $q.notify({ type: 'negative', message: t('setupGuide.failed') })
   } finally {
     saving.value = false
   }
@@ -630,26 +615,6 @@ const saveScoring = async (config) => {
   } finally {
     savingScoring.value = false
   }
-}
-
-const confirmDeleteLibrary = () => {
-  $q.dialog({
-    title: t('adminLibrary.deleteLibraryTitle'),
-    message: t('adminLibrary.deleteLibraryConfirm', { name: library.value?.name }),
-    ok: { label: t('adminLibrary.deleteLibrary'), color: 'negative' },
-    cancel: { label: t('common.cancel'), flat: true },
-  }).onOk(async () => {
-    deleting.value = true
-    try {
-      await deleteLibraryRequest(props.libraryId)
-      router.push('/admin')
-    } catch (error) {
-      logger.error('Failed to delete library:', error)
-      $q.notify({ type: 'negative', message: t('adminLibrary.deleteLibraryError') })
-    } finally {
-      deleting.value = false
-    }
-  })
 }
 
 const resetScoring = () => {

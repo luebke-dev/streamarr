@@ -15,9 +15,6 @@ from streamarr.models import ActivityLog
 from streamarr.models.library import Library
 from streamarr.models.user import User
 
-from .conftest import auth_headers
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -25,18 +22,18 @@ from .conftest import auth_headers
 async def _create_library(db: AsyncSession, **overrides) -> Library:
     """Insert a Library row directly into the test DB."""
     now = datetime.now(UTC)
-    defaults = dict(
-        guid=uuid.uuid4(),
-        name="Test Movies",
-        type="MOVIES",
-        plugin_id="movies",
-        path="/data/library/movies",
-        enabled=True,
-        settings=None,
-        description=None,
-        created_at=now,
-        updated_at=now,
-    )
+    defaults = {
+        "guid": uuid.uuid4(),
+        "name": "Test Movies",
+        "type": "MOVIES",
+        "plugin_id": "movies",
+        "path": "/data/library/movies",
+        "enabled": True,
+        "settings": None,
+        "description": None,
+        "created_at": now,
+        "updated_at": now,
+    }
     defaults.update(overrides)
     lib = Library(**defaults)
     db.add(lib)
@@ -1314,16 +1311,13 @@ class TestPluginUIConfig:
 
 
 class TestGenericLibraryConfig:
-    async def test_get_dedicated_type_returns_400(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+    @pytest.mark.parametrize("library_type", ["movies", "shows"])
+    async def test_dedicated_config_routes_take_precedence(
+        self, client: AsyncClient, admin_headers, library_type
     ):
-        resp = await client.get("/api/libraries/movies/config", headers=admin_headers)
-        # This hits the dedicated endpoint, not generic, so it works (already tested)
-        # But let's test that "movies" through generic config is rejected
-        # The generic endpoint is at /{library_type}/config and movies/shows are excluded
-        # Since /movies/config matches the dedicated route first, we can't easily test the
-        # generic branch for "movies". Let's test with "shows" too.
-        pass
+        resp = await client.get(f"/api/libraries/{library_type}/config", headers=admin_headers)
+        assert resp.status_code == 200
+        assert "naming" in resp.json()
 
     @patch("streamarr.api.v1.libraries.get_plugin_instance")
     async def test_get_generic_config_success(
@@ -3194,3 +3188,11 @@ class TestShowLibraryConfigAllowedLanguages:
             },
         )
         assert resp.status_code == 200
+
+
+async def test_book_naming_variables_use_preview_examples(client, admin_headers):
+    response = await client.get("/api/libraries/books/config", headers=admin_headers)
+    assert response.status_code == 200
+    variables = response.json()["naming"]["schema"]["variables"]
+    examples = {entry["name"]: entry["example"] for entry in variables}
+    assert examples == {"author": "Frank Herbert", "title": "Dune", "year": "1965"}

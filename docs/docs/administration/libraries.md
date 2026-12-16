@@ -1,30 +1,18 @@
 ---
-description: Create Streamarr libraries, map server folders, choose metadata providers and control file naming and on-demand downloads.
+description: Enable Streamarr libraries, map server folders, choose metadata providers and control file naming and on-demand downloads.
 ---
 
 # Library Management
 
-Libraries are the core of streamarr.media. Each library manages one media type and carries its own storage path, naming conventions, release scoring, and quality profiles. **Only one library per type can exist** — the type dropdown only offers types that do not already have an enabled library.
+Streamarr provides one library for each registered media type. On first startup, Movies, Shows, Music, Games, Books and Photos start disabled. Upgrades keep existing paths and activation settings.
 
-## Creating a Library
+## Enabling a library
 
-1. Open **Admin → Dashboard** and use the **Add Library** quick action (route `/admin/libraries/create`)
-2. Fill in the form:
+1. Open **Admin → Setup → Libraries** or select the media type under **Admin → Libraries**.
+2. Check the directory inside the backend container, such as `/library/movies`. Mount the matching volume in Docker Compose or Kubernetes before scanning.
+3. Enable the library and save. The setup wizard offers to scan active libraries at the end.
 
-| Field | Description |
-|-------|-------------|
-| **Library Name** | A unique name for this library |
-| **Library Type** | Movies, Shows, Music, Games, Books, or Photos |
-| **Library Plugin** | Plugin that manages this library — auto-selected when only one exists |
-| **Metadata Provider** | Optional provider for fetching metadata, filtered by media type; unconfigured providers are flagged **Not Configured** — see [Plugins](plugins.md) |
-| **Library Path** | Existing directory where files are stored, e.g. `/data/library/movies` — validated by the backend |
-| **Description** | Optional |
-| **Library Enabled** | Whether the library is active |
-
-!!! warning "Container paths"
-    The library path is resolved *inside* the backend container and must already exist. Make sure the corresponding volume is mounted in your Docker/Kubernetes deployment.
-
-After creation, each library appears in the admin sidebar under **Libraries** (Movies, Shows, Games, Music, Books) with its own settings page at `/admin/libraries/<type>`.
+You can disable a library again without deleting its files or configuration. Changing the path changes the scan root and does not move files.
 
 ## Library Settings
 
@@ -93,10 +81,6 @@ In `library` mode the move reuses the promotion path (the one favorites use), so
 - **Favorites** — optional override for favorited items (used with the "keep favorites" automation in [System Settings](system-configuration.md)); if unset, the standard profile applies
 
 The quality ladder depends on the media type — video ranges from CAM up to Bluray-2160p Remux, audio from MP3 to Lossless Hi-Res, books from Scan/OCR to Retail EPUB. Toggle **Allow upgrades to better releases** to enable quality-upgrade scans.
-
-### Danger Zone
-
-**Delete Library** removes the library after a confirmation dialog. This cannot be undone — all associated data is lost.
 
 ## Scanning and Metadata Refresh
 

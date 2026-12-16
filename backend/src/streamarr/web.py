@@ -42,12 +42,14 @@ async def lifespan(_app: FastAPI):
     except Exception:
         logger.error("Failed to load settings from database", exc_info=True)
 
-    # Load library plugins (static registry, no async needed)
+    # Provision registered libraries after loading existing settings.
     try:
-        from streamarr.libraries import get_registered_plugins
+        from streamarr.database import sessionmanager
+        from streamarr.services.library import LibraryService
 
-        lib_plugins = get_registered_plugins()
-        logger.info("Library plugins loaded: %s", list(lib_plugins.keys()))
+        async with sessionmanager.session() as db:
+            created = await LibraryService(db).initialize_default_libraries()
+            logger.info("Registered %d missing libraries", len(created))
     except Exception:
         logger.error("Failed to load library plugins", exc_info=True)
 

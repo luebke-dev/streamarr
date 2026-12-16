@@ -162,29 +162,7 @@ class SettingsService:
 
     async def set(self, key: str, value: Any) -> Setting:
         """Set a setting value. Creates or updates the setting."""
-        statement = select(Setting).where(col(Setting.key) == key)
-        result = await self.session.execute(statement)
-        setting = result.scalars().first()
-
-        if setting is None:
-            setting = Setting(key=key, value=value)
-            self.session.add(setting)
-        else:
-            setting.value = value
-            setting.updated_at = datetime.now(UTC)
-            self.session.add(setting)
-
-        await self.session.commit()
-        await self.session.refresh(setting)
-
-        # Local update + broadcast eviction. The local update covers the
-        # common case where the same process reads after writing; the
-        # broadcast handles other workers/replicas.
-        _cache[key] = value
-        await _publish_invalidate(key)
-        logger.debug("Set setting key=%s", key)
-
-        return setting
+        return (await self.set_many({key: value}))[0]
 
     async def delete(self, key: str) -> bool:
         """Delete a setting. Returns True if setting existed."""
@@ -232,11 +210,27 @@ class SettingsService:
         return all_settings
 
     async def set_many(self, settings: dict[str, Any]) -> list[Setting]:
-        """Set multiple settings at once."""
+        """Commit related values together before publishing cache updates."""
+        if not settings:
+            return []
+        rows = await self.session.scalars(
+            select(Setting).where(col(Setting.key).in_(list(settings)))
+        )
+        existing = {row.key: row for row in rows}
         results = []
         for key, value in settings.items():
-            setting = await self.set(key, value)
-            results.append(setting)
+            row = existing.get(key)
+            if row is None:
+                row = Setting(key=key, value=value)
+                self.session.add(row)
+            else:
+                row.value = value
+                row.updated_at = datetime.now(UTC)
+            results.append(row)
+        await self.session.commit()
+        for key, value in settings.items():
+            _cache[key] = value
+            await _publish_invalidate(key)
         return results
 
     async def get_many(self, keys: list[str], *, default: Any = None) -> dict[str, Any]:
