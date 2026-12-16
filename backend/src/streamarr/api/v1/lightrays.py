@@ -8,6 +8,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -18,6 +19,7 @@ from streamarr.api.dependencies import (
 from streamarr.api.v1.game_push import queue_sync, session_cards
 from streamarr.api.v1.game_push import router as push_router
 from streamarr.models.media import MediaType
+from streamarr.models.user import User
 from streamarr.services.cloud import game_ice
 from streamarr.services.container_profiles import (
     available_platforms,
@@ -32,6 +34,7 @@ from streamarr.services.lightrays import (
     get_session_record,
     get_stats,
     launch_session,
+    monitored_sessions,
     owned_sessions,
     release_session,
     release_session_slot,
@@ -428,6 +431,27 @@ async def update_inactivity(
     return settings
 
 
+@router.get("/admin/sessions")
+async def admin_game_sessions(
+    session: DatabaseSession, current_user: CurrentSuperuser, response: Response
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    try:
+        games = await monitored_sessions(str(current_user.guid))
+    except Exception as exc:
+        raise HTTPException(503, "Game monitoring unavailable") from exc
+    if games:
+        owners = {UUID(game["user_id"]) for game in games}
+        users = await session.execute(
+            select(User.guid, User.preferred_username, User.first_name, User.last_name)
+            .where(User.guid.in_(owners))
+        )
+        names = {str(uid): login or f"{first} {last}".strip() for uid, login, first, last in users}
+        for game in games:
+            game["user_name"] = names.get(game["user_id"])
+    return games
+
+
 @router.get("/sessions")
 async def active_sessions(
     session: DatabaseSession,
@@ -474,6 +498,8 @@ class SessionContext(SessionRequest):
     fps: int = Field(ge=0, le=1000)
     ping: int = Field(ge=0, le=60000)
     loss: float = Field(ge=0, le=100)
+    codec: str | None = Field(default=None, max_length=32)
+    mbps: float | None = Field(default=None, ge=0, le=10000)
     media: CompanionMedia | None = None
 
 
