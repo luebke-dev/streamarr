@@ -12,20 +12,32 @@
           </span>
         </div>
 
-        <q-btn
-          rounded
-          no-wrap
-          outline
-          no-caps
-          icon="mdi-tune-variant"
-          :label="$t('searchResultsPage.filters')"
-          :color="filtersOpen ? 'primary' : undefined"
-          @click="filtersOpen = !filtersOpen"
-        >
-          <q-badge v-if="activeFilterCount" floating color="primary">
-            {{ activeFilterCount }}
-          </q-badge>
-        </q-btn>
+        <div class="row no-wrap items-center q-gutter-x-xs">
+          <q-btn
+            v-if="activeFilterCount"
+            flat dense round
+            icon="mdi-filter-remove"
+            :aria-label="$t('searchResultsPage.clearAll')"
+            @click="clearAllFilters"
+          >
+            <q-tooltip>{{ $t('searchResultsPage.clearAll') }}</q-tooltip>
+          </q-btn>
+          <q-btn
+            rounded
+            no-wrap
+            outline
+            no-caps
+            icon="mdi-tune-variant"
+            :label="$t('searchResultsPage.filters')"
+            :color="filtersOpen ? 'primary' : undefined"
+            :aria-expanded="filtersOpen"
+            @click="filtersOpen = !filtersOpen"
+          >
+            <q-badge v-if="activeFilterCount" floating color="primary">
+              {{ activeFilterCount }}
+            </q-badge>
+          </q-btn>
+        </div>
       </header>
 
       <SearchFilterBar
@@ -98,16 +110,7 @@
             <h2>{{ $t('searchResultsPage.noResults') }}</h2>
             <p class="text-body1 text-grey-6">{{ $t('searchResultsPage.noResultsHint') }}</p>
             <q-btn
-              v-if="activeFilterCount"
-              flat
-              color="primary"
-              icon="mdi-filter-remove"
-              :label="$t('searchResultsPage.clearAll')"
-              class="q-mt-md"
-              @click="clearAllFilters"
-            />
-            <q-btn
-              v-else
+              v-if="!activeFilterCount"
               color="primary"
               icon="mdi-home"
               :label="$t('searchResultsPage.backToHome')"

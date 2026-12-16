@@ -13,16 +13,6 @@
       >
         {{ chip.label }}
       </q-chip>
-      <q-btn
-        flat
-        dense
-        round
-        class="active-filter-clear"
-        icon="mdi-filter-remove"
-        @click="clearFilters"
-      >
-        <q-tooltip>{{ $t('searchResultsPage.clearAll') }}</q-tooltip>
-      </q-btn>
     </div>
 
     <q-slide-transition>
@@ -415,7 +405,7 @@ const props = defineProps({
     type: Object,
     required: true,
   },
-  /** Whether the filter panel is open. The active-filter chips stay visible either way. */
+  /** Summarize only filters whose controls are currently hidden. */
   expanded: { type: Boolean, default: false },
   genreOptions: { type: Array, default: () => [] },
   platformOptions: { type: Array, default: () => [] },
@@ -438,24 +428,27 @@ const playedOptions = buildPlayedOptions(t)
 const detailsOpen = ref(false)
 const exclusionsOpen = ref(false)
 
-const ARRAY_FILTER_KEYS = new Set([
+const basicFields = new Set([
+  'genre_id',
   'genre_ids',
-  'exclude_genre_ids',
+  'platform_id',
   'platform_ids',
-  'exclude_platform_ids',
-  'years',
-  'exclude_years',
-  'genres',
-  'exclude_genres',
-  'exclude_containers',
-  'exclude_content_ratings',
+  'availability',
+  'year_from',
+  'year_to',
 ])
+
+function fieldVisible(key) {
+  if (!props.expanded || key === 'genres') return false
+  if (basicFields.has(key)) return true
+  return key.startsWith('exclude_') ? exclusionsOpen.value : detailsOpen.value
+}
 
 const activeFilterChips = computed(() => {
   const chips = []
   for (const key of PANEL_FILTER_KEYS) {
     const value = props.modelValue[key]
-    if (isEmptyValue(value)) continue
+    if (isEmptyValue(value) || fieldVisible(key)) continue
     const values = Array.isArray(value) ? value : [value]
     for (const item of values) {
       chips.push({
@@ -475,8 +468,7 @@ function emitField(key, value) {
 
 function listValue(key, fallbackKey) {
   const value = props.modelValue[key]
-  if (Array.isArray(value) && value.length > 0) return value
-  if (value != null && value !== '') return [value]
+  if (!isEmptyValue(value)) return Array.isArray(value) ? value : [value]
   const fallback = props.modelValue[fallbackKey]
   return fallback != null && fallback !== '' ? [fallback] : []
 }
@@ -569,12 +561,6 @@ function removeFilterChip(chip) {
   emitField(chip.key, null)
 }
 
-function clearFilters() {
-  const next = { ...props.modelValue }
-  for (const key of PANEL_FILTER_KEYS) next[key] = ARRAY_FILTER_KEYS.has(key) ? [] : null
-  emit('update:modelValue', next)
-}
-
 function onGenreFilter(val, update) {
   emit('genre-filter', val, update)
 }
@@ -599,10 +585,6 @@ function onStudioFilter(val, update) {
   gap: 6px;
   flex-wrap: wrap;
   margin-bottom: 10px;
-}
-
-.active-filter-clear {
-  flex: 0 0 auto;
 }
 
 .filter-grid {
