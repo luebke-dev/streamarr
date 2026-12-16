@@ -144,17 +144,13 @@ class TestQueueControl:
     async def test_pause_and_resume_all(
         self, client: AsyncClient, admin_headers, stub_downloader
     ):
-        resp = await client.post(
-            "/api/downloads/control/pause", headers=admin_headers
-        )
+        resp = await client.post("/api/downloads/control/pause", headers=admin_headers)
         assert resp.status_code == 200
         assert resp.json()["downloaders"][0]["ok"] is True
         assert stub_downloader.calls == ["pause"]
         assert stub_downloader.paused is True
 
-        resp = await client.post(
-            "/api/downloads/control/resume", headers=admin_headers
-        )
+        resp = await client.post("/api/downloads/control/resume", headers=admin_headers)
         assert resp.status_code == 200
         assert stub_downloader.calls == ["pause", "resume"]
         assert stub_downloader.paused is False
@@ -186,3 +182,20 @@ class TestQueueControl:
             "/api/downloads/control/speedlimit", headers=user_headers, json={"kbps": 1}
         )
         assert resp.status_code in (401, 403)
+
+
+async def test_paused_queue_preview_keeps_identity_and_full_counts(
+    client, admin_headers, stub_downloader
+):
+    stub_downloader.paused = True
+    job = stub_downloader.jobs[0]
+    job["external_id"] = job.pop("id")
+    response = await client.get(
+        "/api/downloads/overview?limit=1", headers=admin_headers
+    )
+    data = response.json()
+    assert data["counts"] == {"downloading": 0, "paused": 1, "queued": 1}
+    assert data["speed_bps"] == 0
+    assert len(data["jobs"]) == 1
+    assert data["jobs"][0]["id"] == job["external_id"]
+    assert data["jobs"][0]["name"] == job["name"]

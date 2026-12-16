@@ -4,6 +4,7 @@ Monitors disk usage for download and transcoding directories,
 automatically deletes old files when thresholds are exceeded.
 """
 
+import asyncio
 import glob
 import logging
 import re
@@ -177,26 +178,30 @@ class StorageCleanupService:
                 "/library/games",
             ]
 
-        overview = {
-            "temp": {
-                **self.get_disk_usage(temp_path),
-                "directory_size": self.get_directory_size(temp_path),
-            },
-            "downloads": {
-                **self.get_disk_usage(downloads_path),
-                "directory_size": self.get_directory_size(downloads_path),
-            },
-            "libraries": {},
-        }
-
-        for lib_path in library_paths:
-            name = Path(lib_path).name
-            overview["libraries"][name] = {
-                **self.get_disk_usage(lib_path),
-                "directory_size": self.get_directory_size(lib_path),
+        # Directory walks can block on network mounts for several seconds.
+        def scan() -> dict:
+            overview = {
+                "temp": {
+                    **self.get_disk_usage(temp_path),
+                    "directory_size": self.get_directory_size(temp_path),
+                },
+                "downloads": {
+                    **self.get_disk_usage(downloads_path),
+                    "directory_size": self.get_directory_size(downloads_path),
+                },
+                "libraries": {},
             }
 
-        return overview
+            for lib_path in library_paths:
+                name = Path(lib_path).name
+                overview["libraries"][name] = {
+                    **self.get_disk_usage(lib_path),
+                    "directory_size": self.get_directory_size(lib_path),
+                }
+
+            return overview
+
+        return await asyncio.to_thread(scan)
 
     async def cleanup_transcode_temp(
         self,

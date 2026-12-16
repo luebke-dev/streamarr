@@ -21,12 +21,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.downloader import Downloader
 from streamarr.models.downloads import Download
+from streamarr.services.download import DownloadService
 from streamarr.services.downloader import DownloaderService
 
 logger = logging.getLogger(__name__)
 
 # Row statuses that still have work ahead of them.
-_ACTIVE_STATUSES = ("queued", "pending", "Downloading", "downloading", "paused")
+_ACTIVE_STATUSES = ("queued", "pending", "in_progress", "downloading", "paused")
 
 
 class DownloadControlService:
@@ -40,9 +41,7 @@ class DownloadControlService:
         clients: list[tuple[Downloader, Any]] = []
         for downloader in rows:
             try:
-                clients.append(
-                    (downloader, DownloaderService.get_client(downloader))
-                )
+                clients.append((downloader, DownloaderService.get_client(downloader)))
             except Exception as exc:  # noqa: BLE001 - one broken client must not hide the rest
                 logger.warning(
                     "Queue control: cannot build client for %s: %s",
@@ -52,22 +51,21 @@ class DownloadControlService:
         return clients
 
     async def _status_counts(self) -> dict[str, int]:
-        rows = (
-            await self.db.execute(
-                select(Download.status, func.count())
-                .where(Download.status.in_(_ACTIVE_STATUSES))
-                .group_by(Download.status)
-            )
-        ).all()
-        counts = {str(status): n for status, n in rows}
-        downloading = counts.get("Downloading", 0) + counts.get("downloading", 0)
-        paused = counts.get("paused", 0)
-        queued = counts.get("queued", 0) + counts.get("pending", 0) + paused
-        return {"queued": queued, "downloading": downloading, "paused": paused}
+        status = func.lower(Download.status)
+        rows = await self.db.execute(
+            select(status, func.count())
+            .where(status.in_(_ACTIVE_STATUSES))
+            .group_by(status)
+        )
+        counts = dict(rows.all())
+        return {
+            "queued": counts.get("queued", 0) + counts.get("pending", 0),
+            "downloading": counts.get("downloading", 0) + counts.get("in_progress", 0),
+            "paused": counts.get("paused", 0),
+        }
 
-    async def overview(self) -> dict[str, Any]:
+    async def overview(self, limit: int | None = None) -> dict[str, Any]:
         """Queue state plus live job figures, ready for the UI."""
-        counts = await self._status_counts()
         downloaders: list[dict[str, Any]] = []
         jobs: list[dict[str, Any]] = []
         speed_total = 0
@@ -89,28 +87,38 @@ class DownloadControlService:
                     entry["speed_limit_kbps"] = control.get("speed_limit_kbps")
             except Exception as exc:  # noqa: BLE001 - report, don't fail the page
                 entry["error"] = str(exc)[:200]
-                logger.debug(
-                    "Queue control: %s unreachable: %s", downloader.label, exc
-                )
+                logger.debug("Queue control: %s unreachable: %s", downloader.label, exc)
 
             try:
                 for job in await client.get_downloads():
                     status = str(job.get("status") or "").lower()
-                    speed = int(job.get("speed_bps") or 0)
+                    if status == "in_progress":
+                        status = "downloading"
+                    if status == "pending":
+                        status = "queued"
+                    if entry["paused"] and status == "downloading":
+                        status = "paused"
+                    speed = (
+                        int(job.get("speed_bps") or 0) if status == "downloading" else 0
+                    )
                     if status == "downloading":
                         speed_total += speed
                     jobs.append(
                         {
-                            "id": str(job.get("id") or job.get("guid") or ""),
+                            "id": str(
+                                job.get("external_id")
+                                or job.get("id")
+                                or job.get("guid")
+                                or ""
+                            ),
                             "name": job.get("name") or job.get("title") or "",
                             "status": status,
                             "progress": float(job.get("progress") or 0),
                             "speed_bps": speed,
-                            "downloaded_bytes": int(
-                                job.get("downloaded_bytes") or 0
-                            ),
+                            "downloaded_bytes": int(job.get("downloaded_bytes") or 0),
                             "total_bytes": int(job.get("total_bytes") or 0),
                             "downloader": downloader.label,
+                            "_client": downloader.guid,
                         }
                     )
             except Exception as exc:  # noqa: BLE001
@@ -124,13 +132,35 @@ class DownloadControlService:
 
         controllable = [d for d in downloaders if d["paused"] is not None]
         active = [j for j in jobs if j["status"] in ("downloading", "queued", "paused")]
-        active.sort(key=lambda j: (j["status"] != "downloading", -j["speed_bps"]))
+        active.sort(
+            key=lambda j: (
+                j["status"] != "downloading",
+                -j["speed_bps"],
+                -j["progress"],
+            )
+        )
+        # A stopped client can report frozen transfers as "downloading".
+        # Keep the badges and the visible rows on the same live snapshot.
+        counts = (
+            {
+                status: sum(job["status"] == status for job in active)
+                for status in ("queued", "downloading", "paused")
+            }
+            if any(not entry["error"] for entry in downloaders)
+            else await self._status_counts()
+        )
+        preview = active[:limit]
+        ids = [row["id"] for row in preview if row["id"]]
+        titles = await DownloadService(self.db).queue_titles(ids) if limit and ids else {}
+        for row in preview:
+            key = (row.pop("_client"), row["id"])
+            row["name"] = titles.get(key) or row["name"]
         return {
             "counts": counts,
             "speed_bps": speed_total,
             "paused": all(d["paused"] for d in controllable) if controllable else None,
             "downloaders": downloaders,
-            "jobs": active,
+            "jobs": preview,
         }
 
     async def pause_all(self) -> dict[str, Any]:

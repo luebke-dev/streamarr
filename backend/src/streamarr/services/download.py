@@ -123,18 +123,17 @@ class DownloadService:
                     media_item_guid = str(media_item.guid)
                     media_title = media_item.title
 
-                    # Check if this is an episode: has parent (season) which has parent (show)
-                    season = media_item.parent
-                    if season and season.parent:
-                        show = season.parent
-                        show_title = show.title
-                        season_number = season.sequence_number
-                        episode_number = media_item.sequence_number
-                        season_str = str(season_number or 0).zfill(2)
-                        episode_str = str(episode_number or 0).zfill(2)
-                        display_title = f"{show_title} - S{season_str}E{episode_str} - {media_title}"
-                    else:
-                        display_title = media_title
+                    parent = media_item.parent
+                    display_title = media_title
+                    if parent and parent.parent:
+                        if media_item.media_type == MediaType.EPISODES:
+                            show_title = parent.parent.title
+                            season_number = parent.sequence_number
+                            episode_number = media_item.sequence_number
+                            code = f"S{season_number or 0:02d}E{episode_number or 0:02d}"
+                            display_title = f"{show_title} - {code} - {media_title}"
+                        elif media_item.media_type == MediaType.SONGS:
+                            display_title = f"{parent.parent.title} - {media_title}"
             except Exception as e:
                 logger.warning("Failed to resolve download display title: %s", e)
 
@@ -147,20 +146,15 @@ class DownloadService:
             "episode_number": episode_number,
         }
 
-    async def list_downloads(
-        self, user_guid: uuid.UUID | None = None
-    ) -> list[dict]:
-        """List all downloads with resolved media information.
+    async def queue_titles(self, external_ids: list[str]) -> dict[tuple[uuid.UUID, str], str]:
+        """Match preview rows by client and job ID, even for opaque NZB names."""
+        rows = await self._with_media(select(Download).where(Download.external_id.in_(external_ids)))
+        return {
+            (row.downloader_id, row.external_id): self._build_display_title(row)["display_title"]
+            for row in reversed(rows)
+        }
 
-        Args:
-            user_guid: Optional filter by user GUID
-
-        Returns:
-            List of dicts ready for DownloadResponse construction
-        """
-        query = select(Download)
-        if user_guid:
-            query = query.where(Download.user_guid == user_guid)
+    async def _with_media(self, query) -> list[Download]:
         result = await self.db.execute(
             query
             .options(
@@ -174,7 +168,25 @@ class DownloadService:
             )
             .order_by(Download.created_at.desc())
         )
-        downloads = result.scalars().all()
+        return list(result.scalars().all())
+
+    async def list_downloads(
+        self, user_guid: uuid.UUID | None = None, *, limit: int | None = None
+    ) -> list[dict]:
+        """List all downloads with resolved media information.
+
+        Args:
+            user_guid: Optional filter by user GUID
+
+        Returns:
+            List of dicts ready for DownloadResponse construction
+        """
+        query = select(Download)
+        if user_guid:
+            query = query.where(Download.user_guid == user_guid)
+        if limit is not None:
+            query = query.limit(limit)
+        downloads = await self._with_media(query)
 
         response = []
         for download in downloads:

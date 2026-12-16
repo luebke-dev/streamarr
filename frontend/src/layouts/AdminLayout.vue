@@ -1,6 +1,6 @@
 <template>
-  <q-layout view="lHh Lpr lFf">
-    <q-header class="bg-dark">
+  <q-layout class="admin-shell" view="hHh Lpr lFf">
+    <q-header class="admin-header">
       <q-toolbar>
         <q-btn
           flat
@@ -12,122 +12,57 @@
         />
 
         <q-toolbar-title class="row items-center no-wrap">
-          <img src="/icons/streamarr.svg" width="34" height="34" class="q-mr-sm" alt="" />
-          {{ settingsStore.getSiteName }}
+          <router-link to="/" class="admin-brand">
+            <img src="/icons/streamarr.svg" width="32" height="32" alt="" />
+            <span class="ellipsis">{{ settingsStore.getSiteName }}</span>
+          </router-link>
+          <span class="admin-breadcrumb gt-xs">{{ $t('adminDashboard.admin') }}</span>
         </q-toolbar-title>
 
-        <q-space />
+        <q-btn
+          flat
+          no-caps
+          icon="mdi-arrow-left"
+          class="q-mr-sm"
+          to="/"
+          :aria-label="$t('adminMenu.home')"
+          :label="$q.screen.gt.xs ? $t('adminMenu.home') : undefined"
+        />
 
         <UserMenu />
       </q-toolbar>
     </q-header>
 
-    <q-drawer v-model="leftDrawerOpen" show-if-above bordered>
-      <q-list dense>
-        <q-item-label header>{{ $t('adminMenu.menu') }}</q-item-label>
-        <DrawerItem icon="mdi-speedometer" :title="$t('adminMenu.dashboard')" to="/admin/" />
-        <DrawerItem icon="mdi-download" :title="$t('adminMenu.downloads')" to="/admin/downloads" />
-        <DrawerItem
-          :title="$t('adminMenu.activeSessions')"
-          to="/admin/active-sessions"
-          icon="mdi-monitor-eye"
-        />
-        <DrawerItem icon="mdi-home" :title="$t('adminMenu.home')" to="/" />
-
-        <q-item-label header>{{ $t('adminMenu.libraries') }}</q-item-label>
-
-        <DrawerItem icon="mdi-movie" :title="$t('movies')" to="/admin/libraries/movies" />
-        <DrawerItem icon="mdi-television" :title="$t('shows')" to="/admin/libraries/shows" />
-        <DrawerItem icon="mdi-gamepad-variant" :title="$t('games')" to="/admin/libraries/games" />
-        <DrawerItem icon="mdi-music" :title="$t('music')" to="/admin/libraries/music" />
-        <DrawerItem icon="mdi-book" :title="$t('books')" to="/admin/libraries/books" />
-
-        <q-item-label header>{{ $t('adminMenu.usersSection') }}</q-item-label>
-        <DrawerItem icon="mdi-account" :title="$t('adminMenu.users')" to="/admin/users" />
-        <DrawerItem icon="mdi-account-group" :title="$t('adminMenu.groups')" to="/admin/groups" />
-        <DrawerItem
-          icon="mdi-account-multiple-plus"
-          :title="$t('adminMenu.invites')"
-          to="/admin/invites"
-        />
-        <DrawerItem
-          icon="mdi-monitor-cellphone"
-          :title="$t('adminMenu.devices')"
-          to="/admin/devices"
-        />
-        <DrawerItem
-          icon="mdi-format-list-bulleted"
-          :title="$t('adminMenu.lists')"
-          to="/admin/lists"
-        />
-        <DrawerItem
-          icon="mdi-auto-fix"
-          :title="$t('adminMenu.smartCollections')"
-          to="/admin/smart-collections"
-        />
-        <DrawerItem
-          icon="mdi-image-multiple"
-          :title="$t('adminMenu.overlays')"
-          to="/admin/overlays"
-        />
-        <DrawerItem
-          icon="mdi-pencil-box-multiple"
-          :title="$t('adminMenu.massOperations')"
-          to="/admin/mass-operations"
-        />
-        <DrawerItem
-          icon="mdi-view-dashboard-edit"
-          :title="$t('adminMenu.pageLayouts')"
-          to="/admin/page-layouts"
-        />
-        <q-item-label header>{{ $t('adminMenu.system') }}</q-item-label>
-        <DrawerItem icon="mdi-bullhorn" :title="$t('adminMenu.banners')" to="/admin/banners" />
-        <!-- Packages + vouchers belong to the subscription/payment flow.
-             Hide them when subscriptions are disabled in admin settings. -->
-        <template v-if="settingsStore.isSubscriptionsEnabled">
+    <q-drawer v-model="leftDrawerOpen" show-if-above bordered :width="260" :breakpoint="920">
+      <nav class="admin-nav" :aria-label="$t('adminDashboard.admin')">
+        <div class="nav-search">
+          <q-input
+            v-model="filter"
+            clearable
+            dense
+            outlined
+            :placeholder="$t('adminDashboard.filter')"
+            :aria-label="$t('adminDashboard.filter')"
+            @keyup.esc="filter = ''"
+          >
+            <template #prepend><q-icon name="mdi-magnify" size="20px" /></template>
+          </q-input>
+        </div>
+        <q-list v-for="group in visibleGroups" :key="group.key">
+          <q-item-label header>{{ $t(group.key) }}</q-item-label>
           <DrawerItem
-            icon="mdi-package-variant-closed"
-            :title="$t('adminMenu.packages')"
-            to="/admin/packages"
+            v-for="item in group.items"
+            :key="item.to"
+            :icon="item.icon"
+            :title="item.title"
+            :link="item.to"
+            @click="filter = ''"
           />
-          <DrawerItem
-            icon="mdi-ticket-percent"
-            :title="$t('adminMenu.vouchers')"
-            to="/admin/vouchers"
-          />
-        </template>
-        <DrawerItem icon="mdi-tune-variant" :title="$t('setupGuide.title')" to="/admin/setup" />
-        <DrawerItem icon="mdi-cog" :title="$t('adminMenu.settings')" to="/admin/settings" />
-        <DrawerItem icon="mdi-link-variant" title="Streamarr Link" to="/admin/link" />
-        <DrawerItem
-          icon="mdi-file-arrow-left-right"
-          :title="$t('adminMenu.transcoding')"
-          to="/admin/transcoding"
-        />
-        <DrawerItem
-          icon="mdi-cloud-download"
-          :title="$t('adminMenu.downloaders')"
-          to="/admin/downloaders"
-        />
-        <DrawerItem
-          icon="mdi-database-search"
-          :title="$t('adminMenu.indexers')"
-          to="/admin/indexers"
-        />
-        <DrawerItem
-          icon="mdi-cloud-search"
-          :title="$t('adminMenu.metadata')"
-          to="/admin/metadata"
-        />
-        <DrawerItem
-          icon="mdi-gamepad-square"
-          :title="$t('adminMenu.gameRuntimes')"
-          to="/admin/game-runtimes"
-        />
-        <DrawerItem icon="mdi-cogs" :title="$t('adminMenu.tasks')" to="/admin/tasks" />
-        <DrawerItem icon="mdi-monitor-cellphone" :title="$t('adminMenu.logs')" to="/admin/logs" />
-        <DrawerItem icon="mdi-account-group" :title="$t('adminMenu.parties')" to="/admin/parties" />
-      </q-list>
+        </q-list>
+        <div v-if="!visibleGroups.length" class="q-pa-md text-grey-5">
+          {{ $t('adminDashboard.noMatches') }}
+        </div>
+      </nav>
     </q-drawer>
 
     <q-page-container>
@@ -150,7 +85,8 @@
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
+import { useI18n } from 'vue-i18n'
 import DrawerItem from 'components/DrawerItem.vue'
 import UserMenu from 'components/UserMenu.vue'
 import GlobalBanners from 'components/GlobalBanners.vue'
@@ -159,6 +95,105 @@ import { useSettingsStore } from 'src/stores/settings'
 
 const leftDrawerOpen = ref(false)
 const settingsStore = useSettingsStore()
+
+const { t } = useI18n()
+const filter = ref('')
+const groups = [
+  {
+    key: 'adminMenu.menu',
+    items: [
+      { to: '/admin/', label: 'adminMenu.dashboard', icon: 'mdi-speedometer' },
+      { to: '/admin/active-sessions', label: 'adminMenu.activeSessions', icon: 'mdi-monitor-eye' },
+      { to: '/admin/downloads', label: 'adminMenu.downloads', icon: 'mdi-download' },
+      { to: '/admin/tasks', label: 'adminMenu.tasks', icon: 'mdi-cogs' },
+      { to: '/admin/logs', label: 'adminMenu.logs', icon: 'mdi-monitor-cellphone' },
+    ],
+  },
+  {
+    key: 'adminMenu.libraries',
+    items: [
+      { to: '/admin/libraries/movies', label: 'movies', icon: 'mdi-movie' },
+      { to: '/admin/libraries/shows', label: 'shows', icon: 'mdi-television' },
+      { to: '/admin/libraries/games', label: 'games', icon: 'mdi-gamepad-variant' },
+      { to: '/admin/libraries/music', label: 'music', icon: 'mdi-music' },
+      { to: '/admin/libraries/photos', label: 'photos', icon: 'mdi-image-multiple' },
+      { to: '/admin/libraries/books', label: 'books', icon: 'mdi-book' },
+    ],
+  },
+  {
+    key: 'adminMenu.content',
+    items: [
+      { to: '/admin/acquisition', label: 'mediaReview', icon: 'mdi-inbox-outline' },
+      { to: '/admin/lists', label: 'adminMenu.lists', icon: 'mdi-format-list-bulleted' },
+      { to: '/admin/smart-collections', label: 'adminMenu.smartCollections', icon: 'mdi-auto-fix' },
+      { to: '/admin/overlays', label: 'adminMenu.overlays', icon: 'mdi-image-multiple' },
+      {
+        to: '/admin/mass-operations',
+        label: 'adminMenu.massOperations',
+        icon: 'mdi-pencil-box-multiple',
+      },
+      {
+        to: '/admin/page-layouts',
+        label: 'adminMenu.pageLayouts',
+        icon: 'mdi-view-dashboard-edit',
+      },
+      { to: '/admin/banners', label: 'adminMenu.banners', icon: 'mdi-bullhorn' },
+    ],
+  },
+  {
+    key: 'adminMenu.usersSection',
+    items: [
+      { to: '/admin/users', label: 'adminMenu.users', icon: 'mdi-account' },
+      { to: '/admin/groups', label: 'adminMenu.groups', icon: 'mdi-account-group' },
+      { to: '/admin/invites', label: 'adminMenu.invites', icon: 'mdi-account-multiple-plus' },
+      { to: '/admin/devices', label: 'adminMenu.devices', icon: 'mdi-monitor-cellphone' },
+      { to: '/admin/parties', label: 'adminMenu.parties', icon: 'mdi-account-group' },
+      { to: '/admin/packages', label: 'adminMenu.packages', icon: 'mdi-package-variant-closed' },
+      { to: '/admin/vouchers', label: 'adminMenu.vouchers', icon: 'mdi-ticket-percent' },
+    ],
+  },
+  {
+    key: 'adminMenu.playbackStreaming',
+    items: [
+      {
+        to: '/admin/transcoding',
+        label: 'adminMenu.transcoding',
+        icon: 'mdi-file-arrow-left-right',
+      },
+      { to: '/admin/game-runtimes', label: 'adminMenu.gameRuntimes', icon: 'mdi-gamepad-square' },
+      { to: '/admin/link', label: 'Streamarr Link', icon: 'mdi-link-variant' },
+    ],
+  },
+  {
+    key: 'adminMenu.system',
+    items: [
+      { to: '/admin/settings', label: 'adminMenu.settings', icon: 'mdi-cog' },
+      { to: '/admin/setup', label: 'setupGuide.title', icon: 'mdi-tune-variant' },
+      { to: '/admin/downloaders', label: 'adminMenu.downloaders', icon: 'mdi-cloud-download' },
+      { to: '/admin/indexers', label: 'adminMenu.indexers', icon: 'mdi-database-search' },
+      { to: '/admin/metadata', label: 'adminMenu.metadata', icon: 'mdi-cloud-search' },
+    ],
+  },
+]
+const visibleGroups = computed(() => {
+  const query = filter.value?.trim().toLocaleLowerCase() || ''
+  return groups
+    .map((group) => ({
+      ...group,
+      items: group.items
+        .filter(
+          (item) =>
+            settingsStore.isSubscriptionsEnabled ||
+            !['/admin/vouchers', '/admin/packages'].includes(item.to),
+        )
+        .map((item) => ({
+          ...item,
+          title: item.label === 'Streamarr Link' ? item.label : t(item.label),
+        }))
+        .filter((item) => (item.title + ' ' + t(group.key)).toLocaleLowerCase().includes(query)),
+    }))
+    .filter((group) => group.items.length)
+})
 
 function toggleLeftDrawer() {
   leftDrawerOpen.value = !leftDrawerOpen.value

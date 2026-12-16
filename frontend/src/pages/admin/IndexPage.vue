@@ -1,678 +1,592 @@
 <template>
-  <q-page class="admin-dashboard q-pa-md q-pa-md-lg">
-    <!-- Status Cards -->
-    <div class="row q-col-gutter-md q-mb-lg">
-      <div class="col-6 col-md-3">
-        <q-card class="admin-stat" flat>
-          <q-card-section class="row items-center no-wrap q-pa-sm q-pa-md-md">
-            <q-avatar
-              :color="systemHealth === 'healthy' ? 'positive' : 'negative'"
-              text-color="white"
-              size="42px"
-              class="q-mr-md"
-            >
-              <q-icon :name="systemHealth === 'healthy' ? 'mdi-check' : 'mdi-alert'" size="20px" />
-            </q-avatar>
-            <div>
-              <div class="admin-stat-label">{{ $t('adminDashboard.systemHealth') }}</div>
-              <div class="admin-stat-value">
+  <q-page class="admin-dashboard">
+    <header class="dash-head">
+      <h1>{{ tr('overview') }}</h1>
+      <q-btn
+        flat
+        no-caps
+        icon="mdi-refresh"
+        :aria-label="tr('refresh')"
+        :label="$q.screen.gt.xs ? tr('refresh') : undefined"
+        :loading="busy"
+        @click="refresh"
+      />
+    </header>
+    <div v-if="failures.length" role="alert" class="notice">
+      <q-icon name="mdi-alert-circle-outline" /> {{ tr('stale') }}
+      {{ failures.map((key) => tr(sourceLabels[key])).join(', ') }}
+    </div>
+    <div class="metrics">
+      <router-link
+        v-for="card in metrics"
+        :key="card.label"
+        :to="'/admin/' + card.path"
+        class="metric admin-card"
+        :style="{ '--tone': card.color }"
+      >
+        <span class="glyph"><q-icon :name="'mdi-' + card.icon" size="21px" /></span>
+        <div>
+          <div class="muted">{{ tr(card.label) }}</div>
+          <strong>{{ number(card.value) }}</strong>
+          <small v-if="card.note">{{ card.note }}</small>
+        </div>
+      </router-link>
+    </div>
+    <div class="dash-grid">
+      <div class="stack">
+        <section class="admin-card" v-if="data.games?.length">
+          <div class="panel-head">
+            <h2>{{ tr('gameSessions') }} · {{ data.games.length }}</h2>
+            <router-link to="/admin/active-sessions">{{ tr('viewAll') }}</router-link>
+          </div>
+          <GameSessionRow v-for="game in data.games.slice(0, 5)" :key="game.session_id" :game="game" />
+        </section>
+        <section class="admin-card" v-if="sessions.length">
+          <div class="panel-head">
+            <h2>{{ tr('transcoding') }}</h2>
+            <router-link to="/admin/active-sessions">{{ tr('viewAll') }}</router-link>
+          </div>
+          <div class="entry" v-for="s in sessions.slice(0, 5)" :key="s.session_id">
+            <q-icon name="mdi-play-circle-outline" size="22px" color="teal-4" />
+            <div class="copy">
+              <div class="ellipsis">{{ s.content_title || s.content_id }}</div>
+              <div class="muted ellipsis">
                 {{
-                  systemHealth === 'healthy'
-                    ? $t('adminDashboard.healthy')
-                    : $t('adminDashboard.unhealthy')
+                  [s.user_name || tr('unknownUser'), s.resolution, s.video_codec, s.audio_codec]
+                    .filter(Boolean)
+                    .join(' · ')
                 }}
               </div>
             </div>
-          </q-card-section>
-        </q-card>
-      </div>
-
-      <div class="col-6 col-md-3">
-        <q-card class="admin-stat clickable" flat @click="router.push('/admin/active-sessions')">
-          <q-card-section class="row items-center no-wrap q-pa-sm q-pa-md-md">
-            <q-avatar color="teal" text-color="white" size="42px" class="q-mr-md">
-              <q-icon name="mdi-cast" size="20px" />
-            </q-avatar>
-            <div>
-              <div class="admin-stat-label">{{ $t('adminDashboard.activeStreams') }}</div>
-              <div class="admin-stat-value">{{ stats.activeStreams }}</div>
-            </div>
-          </q-card-section>
-        </q-card>
-      </div>
-
-      <div class="col-6 col-md-3">
-        <q-card class="admin-stat clickable" flat @click="router.push('/admin/downloads')">
-          <q-card-section class="row items-center no-wrap q-pa-sm q-pa-md-md">
-            <q-avatar color="info" text-color="white" size="42px" class="q-mr-md">
-              <q-icon name="mdi-download" size="20px" />
-            </q-avatar>
-            <div>
-              <div class="admin-stat-label">{{ $t('adminDashboard.activeDownloads') }}</div>
-              <div class="admin-stat-value">{{ stats.activeDownloads }}</div>
-              <div v-if="downloadSummary" class="admin-stat-sub">{{ downloadSummary }}</div>
-            </div>
-          </q-card-section>
-        </q-card>
-      </div>
-
-      <div class="col-6 col-md-3">
-        <q-card class="admin-stat clickable" flat @click="router.push('/admin/users')">
-          <q-card-section class="row items-center no-wrap q-pa-sm q-pa-md-md">
-            <q-avatar color="orange" text-color="white" size="42px" class="q-mr-md">
-              <q-icon name="mdi-account-group" size="20px" />
-            </q-avatar>
-            <div>
-              <div class="admin-stat-label">{{ $t('adminDashboard.activeUsers') }}</div>
-              <div class="admin-stat-value">
-                {{ stats.totalUsers
-                }}<span class="admin-stat-sub">
-                  / {{ stats.activeUsers }} {{ $t('adminDashboard.online') }}</span
-                >
-              </div>
-            </div>
-          </q-card-section>
-        </q-card>
-      </div>
-    </div>
-
-    <!-- Library Breakdown -->
-    <q-card flat class="admin-card q-mb-md" v-if="libraryStats.length">
-      <q-card-section class="q-pb-sm">
-        <div class="admin-heading">{{ $t('adminDashboard.libraryOverview') }}</div>
-      </q-card-section>
-      <q-card-section class="q-pt-none">
-        <div class="row q-col-gutter-sm">
-          <div v-for="lib in libraryStats" :key="lib.type" class="col-6 col-sm-4 col-md">
-            <div class="lib-chip">
-              <q-icon :name="lib.icon" :color="lib.color" size="18px" class="q-mr-xs" />
-              <span class="text-weight-medium">{{ lib.count }}</span>
-              <span class="text-grey-5 q-ml-xs">{{ lib.name }}</span>
-            </div>
+            {{ formatTime(s.duration_seconds) }}
           </div>
-        </div>
-      </q-card-section>
-    </q-card>
+        </section>
 
-    <div class="row q-col-gutter-md">
-      <!-- Main Column -->
-      <div class="col-12 col-lg-8">
-        <!-- Active Streams -->
-        <q-card flat class="admin-card q-mb-md" v-if="sessions.length > 0">
-          <q-card-section class="q-pb-none row items-center justify-between">
-            <div class="admin-heading">{{ $t('adminDashboard.activeStreams') }}</div>
+        <section class="admin-card">
+          <div class="panel-head">
+            <h2>{{ tr('queueTitle') }}</h2>
             <q-btn
+              v-if="typeof data.queue?.paused === 'boolean'"
               flat
               dense
-              size="sm"
-              color="primary"
-              :label="$t('adminDashboard.viewAll')"
-              @click="router.push('/admin/active-sessions')"
-            />
-          </q-card-section>
-          <q-list separator class="q-pt-sm">
-            <q-item v-for="s in sessions.slice(0, 5)" :key="s.session_id" dense>
-              <q-item-section avatar>
-                <q-avatar color="teal-9" text-color="white" size="32px">
-                  <q-icon
-                    :name="s.content_type === 'movie' ? 'mdi-movie' : 'mdi-television'"
-                    size="16px"
-                  />
-                </q-avatar>
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ s.content_title || s.content_id }}</q-item-label>
-                <q-item-label caption
-                  >{{ s.user_name || $t('adminDashboard.unknownUser') }} &middot;
-                  {{ s.video_codec }}/{{ s.audio_codec
-                  }}<span v-if="s.resolution"> &middot; {{ s.resolution }}</span></q-item-label
-                >
-              </q-item-section>
-              <q-item-section side>
-                <q-badge outline color="teal" :label="formatTime(s.duration_seconds)" />
-              </q-item-section>
-            </q-item>
-          </q-list>
-        </q-card>
-
-        <!-- Download Activity -->
-        <q-card flat class="admin-card q-mb-md">
-          <q-card-section class="q-pb-none row items-center justify-between">
-            <div class="admin-heading">{{ $t('adminDashboard.downloadActivity') }}</div>
-            <div class="row items-center q-gutter-sm">
-              <q-chip
-                v-if="downloadPaused || downloadOverview?.speed_bps > 0"
-                :color="downloadPaused ? 'warning' : 'positive'"
-                text-color="white"
-                dense
-                :icon="downloadPaused ? 'mdi-pause-circle' : 'mdi-download-network'"
-                :label="
-                  downloadPaused
-                    ? $t('adminDashboard.queuePaused')
-                    : formatSpeed(downloadOverview?.speed_bps)
-                "
-              />
-              <q-btn
-                v-if="downloadPaused || downloadJobs.length > 0"
-                flat
-                dense
-                size="sm"
-                :color="downloadPaused ? 'positive' : 'warning'"
-                :icon="downloadPaused ? 'mdi-play' : 'mdi-pause'"
-                :loading="queueBusy"
-                @click="toggleQueue"
-              >
-                <q-tooltip>
-                  {{
-                    downloadPaused
-                      ? $t('adminDashboard.resumeQueue')
-                      : $t('adminDashboard.pauseQueue')
-                  }}
-                </q-tooltip>
-              </q-btn>
-              <q-btn
-                flat
-                dense
-                size="sm"
-                color="primary"
-                :label="$t('adminDashboard.viewAll')"
-                @click="router.push('/admin/downloads')"
-              />
-            </div>
-          </q-card-section>
-          <div v-if="downloadJobs.length === 0" class="text-center text-grey-6 q-pa-lg">
-            {{ $t('adminDashboard.queueIdle') }}
-          </div>
-          <q-card-section v-else class="q-pt-sm column q-gutter-sm">
-            <div v-for="job in downloadJobs" :key="job.id">
-              <div class="row items-center justify-between text-caption q-mb-xs">
-                <span class="ellipsis" style="max-width: 60%">{{ job.name }}</span>
-                <span class="text-grey-4">
-                  {{ Math.round(job.progress) }}% &middot; {{ formatSpeed(job.speed_bps) }}
-                  <span v-if="job.total_bytes">
-                    &middot; {{ formatFileSize(job.downloaded_bytes) }} /
-                    {{ formatFileSize(job.total_bytes) }}</span
-                  >
-                </span>
-              </div>
-              <q-linear-progress
-                :value="job.progress / 100"
-                color="info"
-                track-color="grey-9"
-                rounded
-                size="6px"
-              />
-            </div>
-          </q-card-section>
-        </q-card>
-
-        <!-- Recent Downloads -->
-        <q-card flat class="admin-card q-mb-md">
-          <q-card-section class="q-pb-none row items-center justify-between">
-            <div class="admin-heading">{{ $t('adminDashboard.recentDownloads') }}</div>
-            <q-btn
-              flat
-              dense
-              size="sm"
-              color="primary"
-              :label="$t('adminDashboard.viewAll')"
-              @click="router.push('/admin/downloads')"
-            />
-          </q-card-section>
-          <div v-if="recentDownloads.length === 0" class="text-center text-grey-6 q-pa-lg">
-            {{ $t('adminDashboard.noRecentDownloads') }}
-          </div>
-          <q-list v-else separator class="q-pt-sm">
-            <q-item v-for="dl in recentDownloads" :key="dl.guid" dense>
-              <q-item-section avatar>
-                <q-avatar :color="downloadStatusColor(dl.status)" text-color="white" size="32px">
-                  <q-icon :name="downloadStatusIcon(dl.status)" size="16px" />
-                </q-avatar>
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ dl.display_title || dl.title }}</q-item-label>
-                <q-item-label caption>
-                  {{ dl.started_by_name || '' }}
-                  <span v-if="dl.created_at">
-                    &middot; {{ formatRelativeTime(dl.created_at) }}</span
-                  >
-                </q-item-label>
-              </q-item-section>
-              <q-item-section side class="row items-center q-gutter-xs">
-                <q-linear-progress
-                  v-if="dl.progress != null && dl.status === 'downloading'"
-                  :value="dl.progress / 100"
-                  color="info"
-                  track-color="grey-8"
-                  rounded
-                  size="4px"
-                  style="width: 50px"
-                />
-                <q-badge
-                  :color="downloadStatusColor(dl.status)"
-                  :label="downloadStatusLabel(dl.status)"
-                />
-              </q-item-section>
-            </q-item>
-          </q-list>
-        </q-card>
-      </div>
-
-      <!-- Sidebar -->
-      <div class="col-12 col-lg-4">
-        <!-- Storage -->
-        <q-card flat class="admin-card q-mb-md">
-          <q-card-section class="q-pb-sm">
-            <div class="admin-heading">{{ $t('adminDashboard.storage.title') }}</div>
-          </q-card-section>
-          <q-card-section class="q-pt-none" v-if="storageLoading">
-            <q-spinner color="primary" size="1.5rem" />
-          </q-card-section>
-          <q-card-section class="q-pt-none text-caption text-grey-6" v-else-if="!storageData">
-            {{ $t('adminDashboard.noData') }}
-          </q-card-section>
-          <q-card-section class="q-pt-none column q-gutter-sm" v-else-if="storageData">
-            <div v-for="(lib, name) in storageData.libraries" :key="name">
-              <div class="row items-center justify-between text-caption">
-                <span class="text-grey-5 text-capitalize">{{ name }}</span>
-                <span class="text-weight-medium">{{ formatFileSize(lib.directory_size) }}</span>
-              </div>
-              <q-linear-progress
-                :value="totalLibrarySize > 0 ? lib.directory_size / totalLibrarySize : 0"
-                color="purple"
-                track-color="grey-9"
-                rounded
-                size="3px"
-                class="q-mt-xs"
-              />
-            </div>
-            <q-separator class="q-my-xs" />
-            <div v-for="comp in storageCompartments" :key="comp.key">
-              <div class="row items-center justify-between text-caption">
-                <span class="text-grey-5">{{ $t(`adminDashboard.storage.${comp.labelKey}`) }}</span>
-                <span class="text-weight-medium">{{
-                  formatFileSize(comp.entry.directory_size)
-                }}</span>
-              </div>
-              <q-linear-progress
-                :value="comp.entry.total > 0 ? comp.entry.used / comp.entry.total : 0"
-                :color="comp.color"
-                track-color="grey-9"
-                rounded
-                size="3px"
-                class="q-mt-xs"
-              />
-              <div class="text-caption text-grey-6 q-mt-xs">
-                {{ comp.entry.usage_percent }}% {{ $t('adminDashboard.storage.diskUsage') }}
-              </div>
-            </div>
-          </q-card-section>
-        </q-card>
-
-        <!-- System Info -->
-        <q-card flat class="admin-card q-mb-md">
-          <q-card-section class="q-pb-sm">
-            <div class="admin-heading">{{ $t('adminDashboard.systemInfo') }}</div>
-          </q-card-section>
-          <q-card-section class="q-pt-none">
-            <div class="info-row" v-for="item in sysInfoItems" :key="item.label">
-              <span class="text-grey-5">{{ item.label }}</span>
-              <span class="text-weight-medium">{{ item.value }}</span>
-            </div>
-          </q-card-section>
-        </q-card>
-
-        <!-- Quick Actions -->
-        <q-card flat class="admin-card">
-          <q-card-section class="q-pb-sm">
-            <div class="admin-heading">{{ $t('adminDashboard.quickActions') }}</div>
-          </q-card-section>
-          <q-card-section class="q-pt-none column q-gutter-xs">
-            <q-btn
-              v-for="action in quickActions"
-              :key="action.route"
-              flat
               no-caps
-              align="left"
-              class="action-btn"
-              @click="router.push(action.route)"
+              :icon="paused ? 'mdi-play' : 'mdi-pause'"
+              :label="paused ? tr('resume') : tr('pause')"
+              :aria-label="tr(paused ? 'resumeQueue' : 'pauseQueue')"
+              :disable="errors.queue"
+              :loading="changing"
+              @click="toggleQueue"
+            />
+          </div>
+          <div class="queue-info" v-if="counts">
+            <span v-if="data.queue.speed_bps > 0">{{ formatSpeed(data.queue.speed_bps) }}</span>
+            <span>{{ number(counts.queued) }} {{ tr('waiting') }}</span>
+            <span v-if="counts.paused">{{ number(counts.paused) }} {{ tr('pausedShort') }}</span>
+          </div>
+          <div class="notice" role="alert" v-if="controlFailed">{{ tr('controlError') }}</div>
+          <div v-if="offline.length" class="notice">
+            {{ tr('unreachable') }} {{ offline.map((d) => d.label).join(', ') }}
+          </div>
+          <q-skeleton v-if="!data.queue && !errors.queue" height="72px" />
+          <div class="empty" v-else-if="!jobs.length">
+            {{ errors.queue || offline.length ? tr('noData') : tr('queueIdle') }}
+          </div>
+          <div
+            class="entry"
+            v-for="(job, index) in jobs.slice(0, 5)"
+            :key="[job.downloader, job.id || index].join('/')"
+          >
+            <q-icon
+              :name="downloadStatusIcon(job.status)"
+              :color="job.status === 'paused' ? 'amber-5' : 'blue-4'"
+              size="21px"
+            />
+            <div class="copy">
+              <div class="ellipsis" :title="job.name">
+                {{ job.name || job.downloader || job.id || tr('unknownJob') }}
+              </div>
+              <div class="muted">
+                {{
+                  [
+                    status(job.status),
+                    job.speed_bps > 0 && formatSpeed(job.speed_bps),
+                    job.total_bytes > 0 &&
+                      formatFileSize(job.downloaded_bytes) +
+                        ' / ' +
+                        formatFileSize(job.total_bytes),
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                }}
+              </div>
+              <q-linear-progress
+                v-if="job.progress > 0"
+                rounded
+                size="4px"
+                :value="Math.min(1, job.progress / 100)"
+                :color="job.status === 'paused' ? 'amber-6' : 'blue-5'"
+                class="q-mt-xs"
+              />
+            </div>
+            <span class="percent" v-if="job.progress > 0"
+              >{{ Math.min(100, Math.round(job.progress)) }}%</span
             >
-              <q-icon :name="action.icon" :color="action.color" size="20px" class="q-mr-sm" />
-              {{ action.label }}
-            </q-btn>
-          </q-card-section>
-        </q-card>
+          </div>
+          <router-link class="panel-link" to="/admin/downloads"
+            >{{ tr('allDownloads') }} <q-icon name="mdi-arrow-right"
+          /></router-link>
+        </section>
+
+        <section class="admin-card">
+          <div class="panel-head">
+            <h2>{{ tr('recentDownloads') }}</h2>
+            <router-link to="/admin/downloads">{{ tr('viewAll') }}</router-link>
+          </div>
+          <q-skeleton v-if="!data.recent && !errors.recent" height="72px" />
+          <div class="empty" v-else-if="!data.recent?.length">
+            {{ errors.recent ? tr('noData') : tr('noRecentDownloads') }}
+          </div>
+          <div v-for="dl in data.recent" :key="dl.guid" class="entry">
+            <q-icon
+              :name="downloadStatusIcon(dl.status)"
+              :color="downloadStatusColor(dl.status)"
+              size="21px"
+            />
+            <div class="copy">
+              <div class="ellipsis" :title="dl.title">{{ dl.display_title || dl.title }}</div>
+              <div class="muted ellipsis">
+                {{ [dl.started_by_name, date(dl.created_at)].filter(Boolean).join(' · ') }}
+              </div>
+            </div>
+            <span class="state">{{ status(dl.status) }}</span>
+          </div>
+        </section>
       </div>
+      <aside class="stack">
+        <section class="admin-card">
+          <div class="panel-head">
+            <h2>{{ tr('catalog') }}</h2>
+          </div>
+          <router-link
+            class="entry"
+            v-for="item in catalog"
+            :key="item.key"
+            :to="'/admin/libraries/' + item.path"
+          >
+            <q-icon :name="'mdi-' + item.icon" :style="{ color: item.color }" size="20px" />
+            <span class="copy">{{ tr(item.key) }}</span>
+            <b>{{ number(data.summary ? data.summary.catalog[item.type] || 0 : null) }}</b>
+            <q-icon name="mdi-chevron-right" class="muted" />
+          </router-link>
+        </section>
+        <section class="admin-card">
+          <div class="panel-head">
+            <h2>{{ tr('indexed') }}</h2>
+            <b>{{ data.summary ? formatFileSize(total) : '–' }}</b>
+          </div>
+          <div v-if="total" class="storage-bar" aria-hidden="true">
+            <span
+              v-for="item in sizes"
+              :key="item.key"
+              :style="{ flex: item.size, background: item.color }"
+            />
+          </div>
+          <div v-for="item in sizes" :key="item.key" class="disk-line">
+            <span class="dot" :style="{ background: item.color }" /><span class="copy">{{
+              tr(item.key)
+            }}</span
+            >{{ formatFileSize(item.size) }}
+          </div>
+          <q-expansion-item :label="tr('diskDetails')" icon="mdi-harddisk" @show="loadStorage">
+            <q-linear-progress v-if="loadingStorage" indeterminate />
+            <div v-else-if="!storage" class="empty">{{ tr('noData') }}</div>
+            <div class="drive" v-for="disk in storage" :key="disk.label">
+              <div>
+                {{ disk.label }} ·
+                {{ disk.total ? formatFileSize(disk.directory_size) : tr('noData') }}
+              </div>
+              <template v-if="disk.total">
+                <q-linear-progress class="q-my-xs" rounded :value="disk.used / disk.total" />
+                <small class="muted"
+                  >{{ formatFileSize(disk.free) }} {{ tr('free') }} · {{ disk.usage_percent }}%
+                  {{ tr('used') }}</small
+                >
+              </template>
+            </div>
+          </q-expansion-item>
+        </section>
+        <section class="admin-card">
+          <div class="panel-head">
+            <h2>{{ tr('systemInfo') }}</h2>
+            <router-link to="/admin/settings">{{ t('adminMenu.settings') }}</router-link>
+          </div>
+          <router-link
+            class="entry"
+            v-for="item in system"
+            :key="item.key"
+            :to="'/admin/' + item.path"
+          >
+            <span class="copy">{{ tr(item.label) }}</span
+            ><b>{{ number(data.summary?.[item.key]) }}</b
+            ><q-icon class="muted" name="mdi-chevron-right" />
+          </router-link>
+        </section>
+      </aside>
     </div>
   </q-page>
 </template>
 
 <script setup>
-import { ref, reactive, onMounted, onUnmounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  getSystemSettings,
-  getStorageOverview,
-  listUsers,
-  getOnlineUsers,
-  getMedia,
-  listSessions,
-  listDownloads,
-  listIndexers,
-  listDownloaders,
-  listLibraries,
-  getDownloadOverview,
-  pauseDownloadQueue,
-  resumeDownloadQueue,
-} from 'src/services/acquisitionAdminService'
-import { logger } from 'src/utils/logger'
-import {
-  formatFileSize,
-  formatTime,
-  formatSpeed,
-} from 'src/composables/useMediaFormatters'
-import {
-  downloadStatusColor,
-  downloadStatusIcon,
-  isKnownStatus,
-} from './downloadStatus'
+import { getStorageOverview } from 'src/services/acquisitionAdminService'
+import { formatFileSize, formatTime, formatSpeed } from 'src/composables/useMediaFormatters'
+import { downloadStatusColor, downloadStatusIcon, isKnownStatus } from './downloadStatus'
+import GameSessionRow from './GameSessionRow.vue'
+import { useDashboard } from './useDashboard'
 
-const { t } = useI18n()
-
-// Raw statuses are mixed-case API values; show the translated word instead of
-// leaking "Failed" / "cancelled" into a German UI.
-const downloadStatusLabel = (status) =>
-  isKnownStatus(status)
-    ? t(`adminDownloads.statuses.${String(status).toLowerCase()}`)
-    : String(status || '')
-const router = useRouter()
-
-const systemHealth = ref('healthy')
-
-const stats = reactive({
-  activeDownloads: 0,
-  activeStreams: 0,
-  totalLibraryItems: 0,
-  totalUsers: 0,
-  activeUsers: 0,
-  movieCount: 0,
-  showCount: 0,
-  musicCount: 0,
-  gameCount: 0,
-  bookCount: 0,
-})
-
-const systemInfo = reactive({ activeIndexers: 0, activeDownloaders: 0, libraryCount: 0 })
-const sessions = ref([])
-const recentDownloads = ref([])
-// Live queue state straight from the downloader. Kept apart from `recentDownloads`
-// (the DB view): the DB poll is slow and shows history, this shows what the
-// client is doing right now - rate, pause state, per-job progress.
-const downloadOverview = ref(null)
-const queueBusy = ref(false)
-const downloadPaused = computed(() => downloadOverview.value?.paused === true)
-const downloadJobs = computed(() => downloadOverview.value?.jobs || [])
-
-// The card is a counter, not a speedometer: only say something when there is
-// something to say, otherwise the sub-line rendered a lone dash.
-const downloadSummary = computed(() => {
-  const speed = downloadOverview.value?.speed_bps || 0
-  const queued = downloadOverview.value?.counts?.queued || 0
-  if (downloadPaused.value) return t('adminDashboard.queuePaused')
-  if (speed > 0) return formatSpeed(speed)
-  if (queued > 0) return `${queued} ${t('adminDashboard.queuedShort')}`
-  return ''
-})
-const storageLoading = ref(false)
-const storageData = ref(null)
-
-const totalLibrarySize = computed(() => {
-  if (!storageData.value?.libraries) return 0
-  return Object.values(storageData.value.libraries).reduce((s, l) => s + (l.directory_size || 0), 0)
-})
-
-// Two storage compartments outside library directories: yt-dlp/torrent
-// downloads + transcode/temp scratch. Rendered as identical progress bars
-// so we collapse them into a single data-driven loop in the template.
-const storageCompartments = computed(() => {
-  const data = storageData.value
-  if (!data) return []
-  return [
-    { key: 'downloads', labelKey: 'downloads', color: 'info', entry: data.downloads },
-    { key: 'temp', labelKey: 'transcodes', color: 'amber', entry: data.temp },
-  ]
-})
-
-// Each library type with its presentation metadata + the matching key on
-// the reactive `stats` object. Driving the breakdown row through a single
-// data table beats five copy-pasted card definitions.
-const LIBRARY_TYPES = [
-  { type: 'movies', countKey: 'movieCount', icon: 'mdi-movie', color: 'purple' },
-  { type: 'shows', countKey: 'showCount', icon: 'mdi-television', color: 'teal' },
-  { type: 'music', countKey: 'musicCount', icon: 'mdi-music', color: 'pink' },
-  { type: 'games', countKey: 'gameCount', icon: 'mdi-gamepad-variant', color: 'green' },
-  { type: 'books', countKey: 'bookCount', icon: 'mdi-book', color: 'amber' },
+const { t, locale } = useI18n()
+const tr = (key) => t('adminDashboard.' + key)
+const number = (value) => (value == null ? '–' : value.toLocaleString(locale.value))
+const date = (value) =>
+  value && Number.isFinite(Date.parse(value))
+    ? new Date(value).toLocaleString(locale.value, { dateStyle: 'short', timeStyle: 'short' })
+    : ''
+const status = (value) =>
+  isKnownStatus(value) ? t('adminDownloads.statuses.' + value.toLowerCase()) : value
+const {
+  data,
+  errors,
+  failures,
+  busy,
+  refresh,
+  changing,
+  controlFailed,
+  toggleQueue,
+  counts,
+  jobs,
+  offline,
+} = useDashboard()
+const sourceLabels = {
+  summary: 'catalog',
+  queue: 'queueTitle',
+  recent: 'recentDownloads',
+  online: 'activeUsers',
+  sessions: 'transcoding',
+  games: 'gameSessions',
+}
+const paused = computed(() => data.queue?.paused === true)
+const sessions = computed(() => data.sessions?.sessions?.filter((s) => s.is_active !== false) || [])
+const metrics = computed(() => [
+  {
+    label: 'activeUsers',
+    icon: 'account-group-outline',
+    path: 'users',
+    color: '#66daca',
+    value: data.online?.count,
+    note: data.summary && '/ ' + number(data.summary.users),
+  },
+  {
+    label: 'transcoding',
+    icon: 'movie-play',
+    path: 'active-sessions',
+    color: '#ac9aff',
+    value: data.sessions?.active_count,
+  },
+  {
+    label: 'activeDownloads',
+    icon: 'download-outline',
+    path: 'downloads',
+    color: '#65baff',
+    value: counts.value?.downloading,
+  },
+  {
+    label: 'queueTitle',
+    icon: 'playlist-play',
+    path: 'downloads',
+    color: '#f8be70',
+    value: counts.value && counts.value.queued + counts.value.paused,
+    note: paused.value ? tr('queuePaused') : '',
+  },
+])
+const catalog = [
+  { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline', color: '#af9afa' },
+  { type: 'SHOWS', key: 'shows', path: 'shows', icon: 'television', color: '#60c6ed' },
+  { type: 'GAMES', key: 'games', path: 'games', icon: 'gamepad-variant-outline', color: '#66daca' },
+  { type: 'SONGS', key: 'tracks', path: 'music', icon: 'music-note-outline', color: '#f793bd' },
+  {
+    type: 'BOOKS',
+    key: 'books',
+    path: 'books',
+    icon: 'book-open-page-variant-outline',
+    color: '#f8be70',
+  },
 ]
-
-const libraryStats = computed(() =>
-  LIBRARY_TYPES.map(({ type, countKey, icon, color }) => ({
-    type,
-    icon,
-    color,
-    name: t(`adminDashboard.${type}`),
-    count: stats[countKey],
-  })).filter((x) => x.count > 0),
-)
-
-const sysInfoItems = computed(() => [
-  { label: t('adminDashboard.activeIndexers'), value: systemInfo.activeIndexers },
-  { label: t('adminDashboard.activeDownloaders'), value: systemInfo.activeDownloaders },
-  { label: t('adminDashboard.libraries'), value: systemInfo.libraryCount },
-])
-
-const quickActions = computed(() => [
-  {
-    icon: 'mdi-plus',
-    color: 'purple',
-    label: t('adminDashboard.addLibrary'),
-    route: '/admin/libraries/create',
-  },
-  {
-    icon: 'mdi-account-plus',
-    color: 'orange',
-    label: t('adminDashboard.manageUsers'),
-    route: '/admin/users',
-  },
-  {
-    icon: 'mdi-server',
-    color: 'teal',
-    label: t('adminDashboard.manageSessions'),
-    route: '/admin/active-sessions',
-  },
-  {
-    icon: 'mdi-cloud-search',
-    color: 'amber',
-    label: t('adminDashboard.metadataProviders'),
-    route: '/admin/metadata',
-  },
-  {
-    icon: 'mdi-cog',
-    color: 'grey-5',
-    label: t('adminDashboard.systemSettings'),
-    route: '/admin/settings',
-  },
-])
-
-const formatRelativeTime = (dateStr) => {
-  const diffMin = Math.floor((Date.now() - new Date(dateStr)) / 60000)
-  if (diffMin < 1) return t('adminDashboard.justNow')
-  if (diffMin < 60) return `${diffMin}m`
-  const diffH = Math.floor(diffMin / 60)
-  if (diffH < 24) return `${diffH}h`
-  return `${Math.floor(diffH / 24)}d`
-}
-
-// Data loading
-const loadAll = () =>
-  Promise.all([
-    loadHealth(),
-    loadStats(),
-    loadSessions(),
-    loadDownloads(),
-    loadDownloadOverview(),
-    loadSystemInfo(),
-    loadStorage(),
-  ])
-
-const loadHealth = async () => {
-  try {
-    await getSystemSettings()
-    systemHealth.value = 'healthy'
-  } catch (e) {
-    logger.warn('System health probe failed', e)
-    systemHealth.value = 'unhealthy'
-  }
-}
-
-const loadStats = async () => {
-  try {
-    const mediaTypes = ['MOVIES', 'SHOWS', 'SONGS', 'GAMES', 'BOOKS']
-    const [users, total, ...mediaRes] = await Promise.all([
-      listUsers(),
-      getMedia({ per_page: 1 }),
-      ...mediaTypes.map((media_type) => getMedia({ media_type, per_page: 1 })),
-    ])
-    stats.totalUsers = (users || []).length
-    try {
-      const online = await getOnlineUsers()
-      stats.activeUsers = online?.count ?? 0
-    } catch (err) {
-      logger.warn('Failed to load online user count:', err)
-      stats.activeUsers = 0
-    }
-    stats.totalLibraryItems = total?.total || 0
-    ;[stats.movieCount, stats.showCount, stats.musicCount, stats.gameCount, stats.bookCount] =
-      mediaRes.map((r) => r?.total || 0)
-  } catch (error) {
-    logger.error('Error loading stats:', error)
-  }
-}
-
-const loadSessions = async () => {
-  try {
-    const res = await listSessions()
-    sessions.value = res.sessions || []
-    stats.activeStreams = res.active_count || 0
-  } catch (error) {
-    logger.error('Error loading sessions:', error)
-  }
-}
-
-const loadDownloads = async () => {
-  try {
-    const all = (await listDownloads()) || []
-    stats.activeDownloads = all.filter(
-      (d) => d.status === 'downloading' || d.status === 'in_progress' || d.status === 'queued',
-    ).length
-    recentDownloads.value = [...all]
-      .sort((a, b) => new Date(b.created_at) - new Date(a.created_at))
-      .slice(0, 5)
-  } catch (error) {
-    logger.error('Error loading downloads:', error)
-  }
-}
-
-const loadDownloadOverview = async () => {
-  try {
-    downloadOverview.value = await getDownloadOverview()
-  } catch (error) {
-    // A single unreachable downloader must not blank the dashboard.
-    logger.error('Error loading download overview:', error)
-  }
-}
-
-const toggleQueue = async () => {
-  queueBusy.value = true
-  try {
-    if (downloadPaused.value) await resumeDownloadQueue()
-    else await pauseDownloadQueue()
-    await loadDownloadOverview()
-    await loadDownloads()
-  } catch (error) {
-    logger.error('Error toggling download queue:', error)
-  } finally {
-    queueBusy.value = false
-  }
-}
-
-const loadSystemInfo = async () => {
-  try {
-    const [i, d, l] = await Promise.all([
-      listIndexers(),
-      listDownloaders(),
-      listLibraries({ include_disabled: true }),
-    ])
-    systemInfo.activeIndexers = i?.length || 0
-    systemInfo.activeDownloaders = d?.length || 0
-    systemInfo.libraryCount = l?.length || 0
-  } catch (error) {
-    logger.error('Error loading system info:', error)
-  }
-}
-
-const loadStorage = async () => {
-  storageLoading.value = true
-  try {
-    storageData.value = await getStorageOverview()
-  } catch (error) {
-    logger.error('Error loading storage:', error)
-  } finally {
-    storageLoading.value = false
-  }
-}
-
-// The rate has to move to be useful, so the queue is polled while the dashboard
-// is open; the heavier storage/user/media calls stay one-shot.
-const QUEUE_POLL_MS = 5000
-let queueTimer = null
-
-onMounted(() => {
-  loadAll()
-  queueTimer = setInterval(loadDownloadOverview, QUEUE_POLL_MS)
+const system = [
+  { key: 'indexers', label: 'activeIndexers', path: 'indexers' },
+  { key: 'downloaders', label: 'configured', path: 'downloaders' },
+  { key: 'libraries', label: 'libraries', path: 'setup' },
+]
+const sizes = computed(() => {
+  const values = data.summary?.indexed_bytes || {}
+  const rows = catalog.map((item) => ({ ...item, size: values[item.type] || 0 }))
+  rows[1].size += (values.EPISODES || 0) + (values.SEASONS || 0)
+  const rest =
+    Object.values(values).reduce((a, b) => a + b, 0) - rows.reduce((a, b) => a + b.size, 0)
+  return [...rows, { key: 'other', color: '#8997ac', size: rest }]
+    .filter((item) => item.size > 0)
+    .sort((a, b) => b.size - a.size)
 })
-
-onUnmounted(() => {
-  if (queueTimer) clearInterval(queueTimer)
-})
+const total = computed(() => sizes.value.reduce((a, b) => a + b.size, 0))
+const storage = ref(null)
+const loadingStorage = ref(false)
+async function loadStorage() {
+  if (loadingStorage.value || storage.value) return
+  loadingStorage.value = true
+  try {
+    const res = await getStorageOverview()
+    storage.value = [
+      ...Object.entries(res.libraries).map(([key, value]) => ({
+        ...value,
+        label: catalog.some((item) => item.path === key) ? tr(key) : key,
+      })),
+      { ...res.downloads, label: tr('storage.downloads') },
+      { ...res.temp, label: tr('storage.transcodes') },
+    ]
+  } catch {
+    storage.value = null
+  } finally {
+    loadingStorage.value = false
+  }
+}
 </script>
 
-<style lang="scss" scoped>
-.lib-chip {
+<style scoped lang="scss">
+.admin-dashboard {
+  max-width: 1540px;
+  margin: auto;
+  padding: clamp(14px, 2.4vw, 36px);
+  font-variant-numeric: tabular-nums;
+  --gap: clamp(12px, 1.5vw, 22px);
+  --pad: clamp(14px, 1.55vw, 22px);
+}
+.dash-head,
+.panel-head,
+.entry,
+.metric,
+.panel-link,
+.disk-line,
+.queue-info {
   display: flex;
   align-items: center;
-  padding: 6px 10px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.04);
-  font-size: 0.875rem;
+  gap: 12px;
 }
-
-.info-row {
-  display: flex;
+.dash-head,
+.panel-head {
   justify-content: space-between;
-  padding: 6px 0;
-  font-size: 0.85rem;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
-  &:last-child {
-    border-bottom: none;
+}
+.dash-head {
+  margin-bottom: 20px;
+}
+h1,
+h2 {
+  margin: 0;
+  line-height: 1.28;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+h1 {
+  font-size: clamp(24px, 2.4vw, 32px);
+}
+h2 {
+  font-size: 17px;
+}
+.panel-head {
+  padding: 14px var(--pad);
+  min-height: 60px;
+}
+.metrics,
+.dash-grid,
+.stack {
+  display: grid;
+  gap: var(--gap);
+  align-content: start;
+  min-width: 0;
+}
+.metrics {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin-bottom: var(--gap);
+}
+.dash-grid {
+  grid-template-columns: minmax(0, 1.8fr) minmax(330px, 1fr);
+}
+.metric {
+  padding: var(--pad);
+  gap: 14px;
+}
+.glyph {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  color: var(--tone);
+  background: color-mix(in srgb, var(--tone) 12%, transparent);
+}
+.metric strong {
+  font-size: 26px;
+  line-height: 1.2;
+}
+.metric small {
+  margin-left: 7px;
+  color: #bbb;
+  font-size: 13px;
+}
+.muted,
+.queue-info {
+  color: #aaa;
+  font-size: 13px;
+}
+a {
+  color: inherit;
+  text-decoration: none;
+}
+a:hover {
+  background: #ffffff08;
+}
+a:focus-visible {
+  outline: 2px solid #68b7ff;
+  outline-offset: -2px;
+}
+.panel-head a,
+.panel-link,
+.panel-head :deep(.q-btn) {
+  color: #83c0ff;
+  font-size: 13px;
+  font-weight: 600;
+}
+.panel-link,
+.entry {
+  padding: 13px var(--pad);
+  border-top: 1px solid #ffffff0f;
+}
+.panel-link {
+  justify-content: center;
+  gap: 6px;
+}
+.copy {
+  min-width: 0;
+  flex: 1;
+}
+.copy .ellipsis:first-child {
+  font-weight: 500;
+  font-size: 15px;
+}
+.state {
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #ffffff0b;
+  color: #ddd;
+}
+.percent {
+  font-weight: 600;
+}
+.queue-info {
+  padding: 0 var(--pad) 14px;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.notice {
+  color: #ffcb86;
+}
+.notice {
+  background: #e8a24a10;
+  padding: 10px 16px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.empty {
+  color: #aaa;
+  text-align: center;
+  padding: 24px 12px;
+}
+.storage-bar {
+  display: flex;
+  gap: 3px;
+  height: 10px;
+  border-radius: 10px;
+  overflow: hidden;
+  margin: 0 var(--pad) 10px;
+}
+.disk-line {
+  padding: 5px var(--pad);
+  font-size: 13px;
+}
+.dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+}
+.drive {
+  padding: 8px var(--pad);
+}
+.admin-card {
+  min-width: 0;
+  overflow: hidden;
+}
+:deep(.q-expansion-item) {
+  border-top: 1px solid #ffffff10;
+  margin-top: 12px;
+}
+@media (max-width: 1180px) {
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
-
-.action-btn {
-  border-radius: 6px;
-  font-size: 0.85rem;
-  &:hover {
-    background: rgba(255, 255, 255, 0.06);
+@media (max-width: 1090px) {
+  .dash-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 600px) {
+  .metric {
+    align-items: start;
+    gap: 8px;
+    flex-direction: column;
+    position: relative;
+    padding: 12px;
+  }
+  .glyph {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .metric strong {
+    font-size: 22px;
+  }
+  .entry {
+    gap: 9px;
+  }
+  .copy .ellipsis:first-child {
+    font-size: 14px;
+  }
+  .muted,
+  .metric small {
+    font-size: 12px;
+  }
+  .panel-head {
+    gap: 6px;
+  }
+  h2 {
+    font-size: 16px;
+  }
+  .state {
+    max-width: 38%;
+    overflow-wrap: anywhere;
   }
 }
 </style>

@@ -14,7 +14,7 @@ The admin area is only accessible to users with **superuser privileges**. Open i
 - Or directly at `/admin`
 
 !!! note
-    Dashboard figures are loaded when you open the page. Reload the page to refresh them.
+    The dashboard refreshes automatically while visible. Use Refresh to request new figures immediately.
 
 ## Status Cards
 
@@ -29,7 +29,7 @@ Four status cards at the top show key metrics:
 
 ## Library Overview
 
-A compact row of chips showing the item count per library type: Movies, Shows, Music (song count), Games, and Books. Only library types that contain items are displayed. See [Libraries](libraries.md) for creating and configuring libraries.
+A compact row of chips showing the item count per library type: Movies, Shows, Music (song count), Games, and Books. Only library types that contain items are displayed. See [Libraries](libraries.md) for enabling and configuring libraries.
 
 ## Active Streams
 
@@ -40,6 +40,12 @@ Lists up to five current streaming sessions (the card is hidden when nothing is 
 - **Codec info**: video/audio codec and, if known, resolution
 - **Duration** the stream has been running
 - **View All** opens the full Active Sessions page
+
+## Game sessions
+
+The dashboard refreshes up to five game rows every five seconds. **View All** shows every user’s sessions, including parked games. Expand a row to inspect input inactivity, packet loss, container CPU and memory, and host GPU usage. GPU usage covers the whole host.
+
+For shared games, the latest reporting device supplies the stream measurements. Samples expire after 15 seconds and disappear on disconnect. Monitoring requires the updated Lightrays server. It grants no access to join a game or view its screen.
 
 ## Recent Downloads
 
@@ -69,16 +75,6 @@ Disk usage overview:
 - **Indexers**: number of configured indexers
 - **Active Downloaders**: number of configured download clients
 - **Libraries**: number of created libraries (including disabled ones)
-
-## Quick Actions (Sidebar)
-
-Shortcut buttons for common admin tasks:
-
-- Add Library
-- Manage Users
-- Manage Sessions
-- Metadata Providers
-- System Settings
 
 ## Admin Navigation
 
