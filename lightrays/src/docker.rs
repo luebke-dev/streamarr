@@ -680,6 +680,33 @@ impl Runtime for DockerRunner {
         self.stop_container(name).await
     }
 
+    async fn stop_game(&self, name: &str, owner: &str, app: Option<&str>) -> Result<()> {
+        self.stop(name).await?;
+        let (Some(config), Some(app)) = (std::env::var_os("LIGHTRAYS_SAVE_CONFIG"), app) else {
+            return Ok(());
+        };
+        if config.is_empty() || owner.is_empty() || app.is_empty() {
+            return Ok(());
+        }
+        // stop_container is best effort. Never snapshot a still-running container.
+        match self.docker.inspect_container(name, None).await {
+            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+            Ok(_) => anyhow::bail!("workload still present, save backup skipped"),
+            Err(e) => return Err(e.into()),
+        }
+        let mut command = tokio::process::Command::new("/usr/bin/python3");
+        command
+            .args(["-I", "/usr/local/lib/lightrays_saves.py", "backup"])
+            .arg(config)
+            .args(["--", owner, app])
+            .kill_on_drop(true);
+        match tokio::time::timeout(std::time::Duration::from_secs(60), command.status()).await {
+            Ok(Ok(status)) if status.success() => {}
+            result => log::error!("Game save backup failed for {}: {:?}", name, result),
+        }
+        Ok(())
+    }
+
     async fn stats(&self, name: &str) -> Result<ContainerStats> {
         self.get_container_stats(name).await
     }
