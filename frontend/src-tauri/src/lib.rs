@@ -18,6 +18,7 @@ pub mod commands;
 #[cfg(feature = "libmpv")]
 pub mod render;
 pub mod storage;
+mod tray;
 
 use std::sync::Arc;
 
@@ -178,6 +179,20 @@ pub fn run() {
         Err(err) => log::error!("libmpv nicht anlegbar: {err}"),
     }
 
+    let background = std::env::args_os().any(|a| a == "--background");
+    let use_tray = std::env::args_os().any(|a| a == "--tray");
+    let mut context = tauri::generate_context!();
+    if background {
+        if let Some(main) = context
+            .config_mut()
+            .app
+            .windows
+            .iter_mut()
+            .find(|w| w.label == "main")
+        {
+            main.visible = false;
+        }
+    }
     let mut builder = tauri::Builder::default();
 
     // Single instance first: the plugin must see the command line before anything
@@ -187,11 +202,7 @@ pub fn run() {
         if argv.iter().any(|arg| arg == "--background") {
             return;
         }
-        if let Some(window) = app.get_webview_window("main") {
-            let _ = window.show();
-            let _ = window.set_focus();
-            let _ = window.unminimize();
-        }
+        tray::open(app);
     }));
 
     builder
@@ -215,8 +226,15 @@ pub fn run() {
         // arrive, and `setup` below reads the link that may have started this process.
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .plugin(tauri_plugin_window_state::Builder::default().build())
-        .setup(|app| {
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::all()
+                        - tauri_plugin_window_state::StateFlags::VISIBLE,
+                )
+                .build(),
+        )
+        .setup(move |app| {
             let config_root = app
                 .path()
                 .app_config_dir()
@@ -241,27 +259,32 @@ pub fn run() {
             if let Err(e) = commands::deeplink::install(app.handle()) {
                 log::warn!("Deep-Link-Einrichtung fehlgeschlagen: {e}");
             }
-            if std::env::args().any(|arg| arg == "--background") {
-                if let Some(window) = app.get_webview_window("main") {
-                    window.hide()?;
+            if use_tray {
+                let ready = tray::install(app.handle()).unwrap_or_else(|e| {
+                    log::warn!("Infobereich nicht verfügbar: {e}");
+                    false
+                });
+                if background && !ready {
+                    tray::open(app.handle());
                 }
             }
             Ok(())
         })
         .on_window_event(|window, event| {
-            // The window-state plugin persists geometry on exit; this only covers the
-            // case of the main window being closed, which must end the app rather than
-            // leave a process running with no visible window.
-            if window.label() == "main" {
-                if let WindowEvent::Resized(size) = event {
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                WindowEvent::Resized(size) => {
                     let state = window.state::<AppState>();
                     state.playback().resize(size.width, size.height);
                 }
-            }
-            if let WindowEvent::CloseRequested { .. } = event {
-                if window.label() == "main" {
-                    log::info!("Hauptfenster geschlossen — App wird beendet");
+                WindowEvent::CloseRequested { api, .. } if tray::can_hide(window.app_handle()) => {
+                    if window.hide().is_ok() {
+                        api.prevent_close();
+                    }
                 }
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -334,7 +357,7 @@ pub fn run() {
             commands::couch::couch_pads,
             commands::couch::couch_set_fullscreen,
         ])
-        .run(tauri::generate_context!())
+        .run(context)
         .expect("error while running streamarr.media desktop app");
 }
 
