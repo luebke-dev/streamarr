@@ -1,522 +1,504 @@
 <template>
-  <q-page class="q-pa-md">
-    <div style="max-width: 900px; margin: 0 auto">
-      <!-- Header -->
-      <div class="row items-center q-mb-lg">
-        <div class="col">
-          <div class="text-h4 text-weight-bold">
-            <q-icon name="mdi-cog" class="q-mr-sm" />
-            {{ $t('settings.title') }}
-          </div>
-          <div class="text-subtitle1 text-grey-6 q-mt-xs">
-            {{ $t('settings.subtitle') }}
+  <q-page class="account-page">
+    <div class="account-layout" :class="{ 'has-selection': selected }">
+      <aside class="account-menu">
+        <h1>{{ t('settings.title') }}</h1>
+        <div class="identity">
+          <q-avatar size="44px">
+            <img v-if="account.picture" :src="account.picture" alt="" />
+            <span v-else>{{ initials }}</span>
+          </q-avatar>
+          <div class="identity-copy">
+            <strong class="ellipsis">{{ displayName }}</strong>
+            <span class="ellipsis">{{ account.email }}</span>
           </div>
         </div>
-      </div>
+        <nav :aria-label="t('settings.title')">
+          <div v-for="group in groups" :key="group.label" class="nav-group">
+            <h2>{{ t('settings.' + group.label) }}</h2>
+            <router-link
+              v-for="item in group.items"
+              :key="item.key"
+              :to="{ path: route.path, query: { ...route.query, section: item.key } }"
+              :class="{ chosen: active === item.key }"
+              :aria-current="active === item.key ? 'page' : null"
+            >
+              <q-icon :name="item.icon" size="21px" />
+              <span>{{ t('settings.' + item.key) }}</span>
+              <q-icon name="mdi-chevron-right" size="18px" />
+            </router-link>
+          </div>
+        </nav>
+      </aside>
 
-      <div class="row q-gutter-sm q-mb-lg">
-        <q-btn
-          v-for="section in ['home','playback', 'gaming']"
-          :key="section"
-          outline
-          rounded
-          no-caps
-          :icon="section==='home'?'mdi-home-outline':section === 'gaming' ? 'mdi-gamepad-variant' : 'mdi-play-circle-outline'"
-          :label="$t('settings.' + section)"
-          @click="$refs[section].$el.scrollIntoView({ block: 'start' })"
-        />
-      </div>
-
-      <!-- Profile Section -->
-      <div class="row q-col-gutter-md q-mb-lg">
-        <!-- Profile Information -->
-        <div class="col-12 col-md-8">
-          <q-card flat bordered>
-            <q-card-section>
-              <div class="text-h6 q-mb-md">
-                <q-icon name="mdi-account-edit" class="q-mr-sm" />
-                {{ $t('settings.personalInfo') }}
-              </div>
-
-              <q-form @submit="updateProfile" class="q-gutter-md">
-                <div class="row q-col-gutter-md">
-                  <div class="col-12 col-sm-6">
-                    <q-input
-                      v-model="profileForm.first_name"
-                      :label="$t('settings.firstName')"
-                      outlined
-                      dense
-                      :loading="updating"
-                      :disable="updating"
-                      :rules="[(val) => !!val || $t('settings.firstNameRequired')]"
-                    >
-                      <template v-slot:prepend>
-                        <q-icon name="mdi-account" />
-                      </template>
-                    </q-input>
-                  </div>
-
-                  <div class="col-12 col-sm-6">
-                    <q-input
-                      v-model="profileForm.last_name"
-                      :label="$t('settings.lastName')"
-                      outlined
-                      dense
-                      :loading="updating"
-                      :disable="updating"
-                      :rules="[(val) => !!val || $t('settings.lastNameRequired')]"
-                    >
-                      <template v-slot:prepend>
-                        <q-icon name="mdi-account" />
-                      </template>
-                    </q-input>
-                  </div>
-                </div>
-
-                <q-input
-                  v-model="profileForm.email"
-                  :label="$t('settings.email')"
-                  type="email"
-                  outlined
-                  dense
-                  :loading="updating"
-                  :disable="updating || isOIDCUser"
-                  :rules="[(val) => !!val || $t('settings.emailRequired')]"
-                  :hint="isOIDCUser ? $t('settings.emailReadonly') : ''"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-email" />
-                  </template>
-                </q-input>
-
-                <q-input
-                  v-model="profileForm.preferred_username"
-                  :label="$t('settings.username')"
-                  outlined
-                  dense
-                  :loading="updating"
-                  :disable="updating"
-                  :hint="$t('settings.usernameHint')"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-at" />
-                  </template>
-                </q-input>
-
-                <div class="row q-gutter-sm q-mt-md">
-                  <q-btn
-                    type="submit"
-                    color="primary"
-                    :label="$t('settings.updateProfile')"
-                    :loading="updating"
-                    :disable="updating || !hasProfileChanges"
-                    icon="mdi-content-save"
-                    unelevated
-                  />
-                  <q-btn
-                    flat
-                    :label="$t('common.reset')"
-                    color="grey-7"
-                    @click="resetProfileForm"
-                    :disable="updating"
-                  />
-                </div>
-              </q-form>
-            </q-card-section>
-          </q-card>
-        </div>
-
-        <!-- Account Info Sidebar -->
-        <div class="col-12 col-md-4">
-          <q-card flat bordered>
-            <q-card-section>
-              <div class="text-h6 q-mb-md">
-                <q-icon name="mdi-information" class="q-mr-sm" />
-                {{ $t('settings.accountInfo') }}
-              </div>
-
-              <q-list dense>
-                <q-item>
-                  <q-item-section>
-                    <q-item-label caption>{{ $t('settings.userId') }}</q-item-label>
-                    <q-item-label class="text-caption text-grey-7 q-mt-xs">
-                      {{ userInfo.guid || '-' }}
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-
-                <q-item>
-                  <q-item-section>
-                    <q-item-label caption>{{ $t('settings.accountStatus') }}</q-item-label>
-                    <q-item-label class="q-mt-xs">
-                      <q-badge
-                        :color="userInfo.is_active ? 'green' : 'grey'"
-                        :label="
-                          userInfo.is_active ? $t('settings.active') : $t('settings.inactive')
-                        "
+      <section class="account-content" :aria-label="t('settings.' + active)">
+        <router-link
+          class="return-link"
+          :to="{ path: route.path, query: { ...route.query, section: undefined } }"
+          replace
+        >
+          <q-icon name="mdi-chevron-left" size="22px" />{{ t('settings.title') }}
+        </router-link>
+        <q-linear-progress v-if="fetchingProfile && needsAccount" indeterminate />
+        <q-banner
+          v-else-if="profileError && needsAccount"
+          class="rounded-borders bg-dark"
+          role="alert"
+        >
+          {{ t('settings.loadUserInfoError') }}
+          <template #action>
+            <q-btn
+              flat
+              no-caps
+              icon="mdi-refresh"
+              :label="t('common.refresh')"
+              @click="loadUserInfo"
+            />
+          </template>
+        </q-banner>
+        <template v-else>
+          <template v-if="active === 'profile'">
+            <q-card flat bordered>
+              <q-card-section>
+                <h2 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h2>
+                <q-form @submit="updateProfile" class="profile-form">
+                  <div class="row q-col-gutter-md">
+                    <div class="col-12 col-sm-6">
+                      <q-input
+                        v-model="profileForm.first_name"
+                        :label="$t('settings.firstName')"
+                        outlined
+                        hide-bottom-space
+                        dense
+                        :loading="updating"
+                        :disable="updating"
+                        :rules="[(val) => !!val || $t('settings.firstNameRequired')]"
                       />
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-
-                <q-item v-if="userInfo.is_superuser">
-                  <q-item-section>
-                    <q-item-label caption>{{ $t('settings.administrator') }}</q-item-label>
-                    <q-item-label class="q-mt-xs">
-                      <q-badge color="primary" :label="$t('settings.adminRights')" />
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-
-                <q-item v-if="userInfo.oidc_sub">
-                  <q-item-section>
-                    <q-item-label caption>{{ $t('settings.authentication') }}</q-item-label>
-                    <q-item-label class="q-mt-xs">
-                      <q-badge color="blue" :label="$t('settings.oidcProvider')" />
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-
-                <q-item>
-                  <q-item-section>
-                    <q-item-label caption>{{ $t('settings.registeredSince') }}</q-item-label>
-                    <q-item-label class="q-mt-xs">
-                      {{ formatDate(userInfo.created_at) }}
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-              </q-list>
-            </q-card-section>
-          </q-card>
-        </div>
-      </div>
-
-      <!-- Language Section -->
-      <div class="q-mb-lg">
-        <q-card flat bordered>
-          <q-card-section>
-            <div class="text-h6 q-mb-sm">
-              <q-icon name="mdi-translate" class="q-mr-sm" />
-              {{ $t('settings.language') }}
-            </div>
-            <div class="text-body2 text-grey-6 q-mb-lg">
-              {{ $t('settings.languageDescription') }}
-            </div>
-
-            <div class="q-gutter-md">
-              <!-- UI Language -->
-              <div>
-                <div class="text-subtitle2 q-mb-sm">
-                  <q-icon name="mdi-web" class="q-mr-xs" />
-                  {{ $t('settings.uiLanguage') }}
-                </div>
-                <q-select
-                  v-model="selectedUiLanguage"
-                  :options="availableUiLanguages"
-                  option-value="value"
-                  option-label="label"
-                  emit-value
-                  map-options
-                  outlined
-                  dense
-                  :loading="updatingLanguages"
-                  @update:model-value="updateLanguageSettings"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-web" />
-                  </template>
-                  <template v-slot:selected-item="scope">
-                    <div class="row items-center q-gutter-sm">
-                      <span class="text-h6">{{ scope.opt.flag }}</span>
-                      <span>{{ scope.opt.label }}</span>
                     </div>
-                  </template>
-                  <template v-slot:option="scope">
-                    <q-item v-bind="scope.itemProps">
-                      <q-item-section avatar>
-                        <span class="text-h6">{{ scope.opt.flag }}</span>
-                      </q-item-section>
-                      <q-item-section>
-                        <q-item-label>{{ scope.opt.label }}</q-item-label>
-                      </q-item-section>
-                    </q-item>
-                  </template>
-                </q-select>
-              </div>
 
-              <!-- Audio Languages -->
-              <div>
-                <div class="text-subtitle2 q-mb-sm">
-                  <q-icon name="mdi-volume-high" class="q-mr-xs" />
-                  {{ $t('settings.audioLanguages') }}
-                </div>
-                <LanguagePrioritySelector
-                  v-model="selectedAudioLanguages"
-                  :options="availableMediaLanguages"
-                  :hint="$t('settings.audioLanguagesHint')"
-                  :loading="updatingLanguages"
-                  prepend-icon="mdi-volume-high"
-                  @change="updateLanguageSettings"
-                />
-              </div>
-
-              <!-- Subtitle Language -->
-              <div>
-                <div class="text-subtitle2 q-mb-sm">
-                  <q-icon name="mdi-closed-caption" class="q-mr-xs" />
-                  {{ $t('settings.subtitleLanguage') }}
-                </div>
-                <q-select
-                  v-model="selectedSubtitleLanguage"
-                  :options="availableSubtitleLanguages"
-                  option-value="value"
-                  option-label="label"
-                  emit-value
-                  map-options
-                  outlined
-                  dense
-                  clearable
-                  :loading="updatingLanguages"
-                  @update:model-value="updateLanguageSettings"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-closed-caption" />
-                  </template>
-                  <template v-slot:selected-item="scope">
-                    <div class="row items-center q-gutter-sm">
-                      <span class="text-h6">{{ scope.opt.flag }}</span>
-                      <span>{{ scope.opt.label }}</span>
+                    <div class="col-12 col-sm-6">
+                      <q-input
+                        v-model="profileForm.last_name"
+                        :label="$t('settings.lastName')"
+                        outlined
+                        hide-bottom-space
+                        dense
+                        :loading="updating"
+                        :disable="updating"
+                        :rules="[(val) => !!val || $t('settings.lastNameRequired')]"
+                      />
                     </div>
-                  </template>
-                  <template v-slot:option="scope">
-                    <q-item v-bind="scope.itemProps">
-                      <q-item-section avatar>
-                        <span class="text-h6">{{ scope.opt.flag }}</span>
-                      </q-item-section>
-                      <q-item-section>
-                        <q-item-label>{{ scope.opt.label }}</q-item-label>
-                      </q-item-section>
-                    </q-item>
-                  </template>
-                </q-select>
-                <div class="text-caption text-grey-6 q-mt-xs q-ml-sm">
-                  {{ $t('settings.subtitleHint') }}
-                </div>
-              </div>
-            </div>
-          </q-card-section>
-        </q-card>
-      </div>
+                  </div>
 
-      <!-- Parental Control Section -->
-      <div class="q-mb-lg">
-        <q-card flat bordered>
-          <q-card-section>
-            <div class="text-h6 q-mb-sm">
-              <q-icon name="mdi-shield-account" class="q-mr-sm" />
-              {{ $t('settings.parentalControl', 'Parental control') }}
-            </div>
-            <div class="text-body2 text-grey-6 q-mb-md">
-              {{
-                $t(
-                  'settings.parentalControlDescription',
-                  'Hide and block movies / shows whose age rating is above this threshold. Unrated media is always visible.',
-                )
-              }}
-            </div>
-            <q-select
-              v-model="selectedParentalMaxAge"
-              :options="parentalAgeOptions"
-              option-value="value"
-              option-label="label"
-              emit-value
-              map-options
-              outlined
-              dense
-              :loading="updatingParental"
-              @update:model-value="updateParentalControl"
-            >
-              <template v-slot:prepend>
-                <q-icon name="mdi-shield-account" />
-              </template>
-            </q-select>
-          </q-card-section>
-        </q-card>
-      </div>
-
-      <!-- Playback Preferences Section -->
-      <PlaybackSection ref="playback" style="scroll-margin-top: 80px" />
-
-      <!-- Gaming Preferences Section -->
-      <HomeSection ref="home" style="scroll-margin-top:80px" />
-      <GamingSection ref="gaming" style="scroll-margin-top: 80px" />
-
-      <!-- Devices Section -->
-      <DevicesSection @current-device-removed="onCurrentDeviceRemoved" />
-
-      <!-- Security Section -->
-      <div class="q-mb-lg">
-        <q-card flat bordered class="q-mb-md">
-          <q-card-section>
-            <div class="text-h6 q-mb-md">
-              <q-icon name="mdi-lock" class="q-mr-sm" />
-              {{ $t('settings.changePassword') }}
-            </div>
-
-            <div class="text-body2 text-grey-6 q-mb-md">
-              {{ $t('settings.changePasswordDescription') }}
-            </div>
-
-            <FormBanner
-              v-if="isOIDCUser"
-              type="info"
-              :message="$t('settings.oidcPasswordInfo')"
-              no-margin
-              class="q-mb-md"
-            />
-
-            <q-form v-else @submit="changePassword" class="q-gutter-md">
-              <q-input
-                v-model="passwordForm.currentPassword"
-                :type="showCurrentPassword ? 'text' : 'password'"
-                :label="$t('settings.currentPassword')"
-                outlined
-                :rules="[(val) => !!val || $t('settings.currentPasswordRequired')]"
-              >
-                <template v-slot:append>
-                  <q-icon
-                    :name="showCurrentPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                    class="cursor-pointer"
-                    @click="showCurrentPassword = !showCurrentPassword"
+                  <q-input
+                    v-model="profileForm.email"
+                    :label="$t('settings.email')"
+                    type="email"
+                    outlined
+                    hide-bottom-space
+                    dense
+                    :loading="updating"
+                    :disable="updating || isOIDCUser"
+                    :rules="[(val) => !!val || $t('settings.emailRequired')]"
+                    :hint="isOIDCUser ? $t('settings.emailReadonly') : ''"
                   />
-                </template>
-              </q-input>
 
-              <q-input
-                v-model="passwordForm.newPassword"
-                :type="showNewPassword ? 'text' : 'password'"
-                :label="$t('settings.newPassword')"
-                outlined
-                :rules="[
-                  (val) => !!val || $t('settings.newPasswordRequired'),
-                  (val) => val.length >= 8 || $t('settings.passwordMinLength'),
-                ]"
-              >
-                <template v-slot:append>
-                  <q-icon
-                    :name="showNewPassword ? 'mdi-eye-off' : 'mdi-eye'"
-                    class="cursor-pointer"
-                    @click="showNewPassword = !showNewPassword"
+                  <q-input
+                    v-model="profileForm.preferred_username"
+                    :label="$t('settings.username')"
+                    outlined
+                    hide-bottom-space
+                    dense
+                    :loading="updating"
+                    :disable="updating"
+                    :hint="$t('settings.usernameHint')"
                   />
-                </template>
-              </q-input>
 
-              <q-input
-                v-model="passwordForm.confirmPassword"
-                :type="showNewPassword ? 'text' : 'password'"
-                :label="$t('settings.confirmPassword')"
-                outlined
-                :rules="[
-                  (val) => !!val || $t('settings.confirmPasswordRequired'),
-                  (val) => val === passwordForm.newPassword || $t('settings.passwordMismatch'),
-                ]"
-              />
+                  <div class="profile-actions">
+                    <q-btn
+                      type="submit"
+                      color="primary"
+                      :label="$t('settings.updateProfile')"
+                      :loading="updating"
+                      :disable="updating || !hasProfileChanges"
+                      no-caps
+                      unelevated
+                    />
+                    <q-btn
+                      flat
+                      no-caps
+                      :label="$t('common.reset')"
+                      color="grey-4"
+                      @click="resetProfileForm"
+                      :disable="updating || !hasProfileChanges"
+                    />
+                  </div>
+                </q-form>
+              </q-card-section>
+            </q-card>
+            <q-card flat bordered class="q-mt-md">
+              <q-card-section>
+                <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h2>
+                <dl class="facts">
+                  <div>
+                    <dt>{{ t('settings.accountStatus') }}</dt>
+                    <dd>
+                      <span class="status-point" :class="{ online: userInfo.is_active }" />
+                      {{ t(userInfo.is_active ? 'settings.active' : 'settings.inactive') }}
+                      <template v-if="userInfo.is_superuser">
+                        · {{ t('settings.administrator') }}</template
+                      >
+                    </dd>
+                  </div>
+                  <div v-if="isOIDCUser">
+                    <dt>{{ t('settings.authentication') }}</dt>
+                    <dd>{{ t('settings.oidcProvider') }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('settings.registeredSince') }}</dt>
+                    <dd>{{ formatDate(userInfo.created_at) }}</dd>
+                  </div>
+                  <div>
+                    <dt>{{ t('settings.userId') }}</dt>
+                    <dd class="user-id">{{ userInfo.guid || '–' }}</dd>
+                  </div>
+                </dl>
+              </q-card-section>
+            </q-card>
+          </template>
+          <template v-if="active === 'language'">
+            <div class="q-mb-lg">
+              <q-card flat bordered>
+                <q-card-section>
+                  <div class="text-h6 q-mb-sm">
+                    <q-icon name="mdi-translate" class="q-mr-sm" />
+                    {{ $t('settings.language') }}
+                  </div>
+                  <div class="text-body2 text-grey-6 q-mb-lg">
+                    {{ $t('settings.languageDescription') }}
+                  </div>
 
-              <q-btn
-                type="submit"
-                color="primary"
-                icon="mdi-lock-reset"
-                :label="$t('settings.changePasswordBtn')"
-                :loading="changingPassword"
-              />
-            </q-form>
-          </q-card-section>
-        </q-card>
+                  <div class="q-gutter-md">
+                    <!-- UI Language -->
+                    <div>
+                      <div class="text-subtitle2 q-mb-sm">
+                        <q-icon name="mdi-web" class="q-mr-xs" />
+                        {{ $t('settings.uiLanguage') }}
+                      </div>
+                      <q-select
+                        v-model="selectedUiLanguage"
+                        :options="availableUiLanguages"
+                        option-value="value"
+                        option-label="label"
+                        emit-value
+                        map-options
+                        outlined
+                        dense
+                        :loading="updatingLanguages"
+                        @update:model-value="updateLanguageSettings"
+                      >
+                        <template v-slot:prepend>
+                          <q-icon name="mdi-web" />
+                        </template>
+                        <template v-slot:selected-item="scope">
+                          <div class="row items-center q-gutter-sm">
+                            <span class="text-h6">{{ scope.opt.flag }}</span>
+                            <span>{{ scope.opt.label }}</span>
+                          </div>
+                        </template>
+                        <template v-slot:option="scope">
+                          <q-item v-bind="scope.itemProps">
+                            <q-item-section avatar>
+                              <span class="text-h6">{{ scope.opt.flag }}</span>
+                            </q-item-section>
+                            <q-item-section>
+                              <q-item-label>{{ scope.opt.label }}</q-item-label>
+                            </q-item-section>
+                          </q-item>
+                        </template>
+                      </q-select>
+                    </div>
 
-        <!-- Danger Zone -->
-        <q-card flat bordered class="border-negative">
-          <q-card-section class="bg-negative text-white">
-            <div class="text-h6">
-              <q-icon name="mdi-alert" class="q-mr-sm" />
-              {{ $t('settings.dangerZone') }}
+                    <!-- Audio Languages -->
+                    <div>
+                      <div class="text-subtitle2 q-mb-sm">
+                        <q-icon name="mdi-volume-high" class="q-mr-xs" />
+                        {{ $t('settings.audioLanguages') }}
+                      </div>
+                      <LanguagePrioritySelector
+                        v-model="selectedAudioLanguages"
+                        :options="availableMediaLanguages"
+                        :hint="$t('settings.audioLanguagesHint')"
+                        :loading="updatingLanguages"
+                        prepend-icon="mdi-volume-high"
+                        @change="updateLanguageSettings"
+                      />
+                    </div>
+
+                    <!-- Subtitle Language -->
+                    <div>
+                      <div class="text-subtitle2 q-mb-sm">
+                        <q-icon name="mdi-closed-caption" class="q-mr-xs" />
+                        {{ $t('settings.subtitleLanguage') }}
+                      </div>
+                      <q-select
+                        v-model="selectedSubtitleLanguage"
+                        :options="availableSubtitleLanguages"
+                        option-value="value"
+                        option-label="label"
+                        emit-value
+                        map-options
+                        outlined
+                        dense
+                        clearable
+                        :loading="updatingLanguages"
+                        @update:model-value="updateLanguageSettings"
+                      >
+                        <template v-slot:prepend>
+                          <q-icon name="mdi-closed-caption" />
+                        </template>
+                        <template v-slot:selected-item="scope">
+                          <div class="row items-center q-gutter-sm">
+                            <span class="text-h6">{{ scope.opt.flag }}</span>
+                            <span>{{ scope.opt.label }}</span>
+                          </div>
+                        </template>
+                        <template v-slot:option="scope">
+                          <q-item v-bind="scope.itemProps">
+                            <q-item-section avatar>
+                              <span class="text-h6">{{ scope.opt.flag }}</span>
+                            </q-item-section>
+                            <q-item-section>
+                              <q-item-label>{{ scope.opt.label }}</q-item-label>
+                            </q-item-section>
+                          </q-item>
+                        </template>
+                      </q-select>
+                      <div class="text-caption text-grey-6 q-mt-xs q-ml-sm">
+                        {{ $t('settings.subtitleHint') }}
+                      </div>
+                    </div>
+                  </div>
+                </q-card-section>
+              </q-card>
             </div>
-          </q-card-section>
-          <q-card-section>
-            <div class="text-body2 text-grey-7 q-mb-md">
-              {{ $t('settings.dangerZoneDescription') }}
-            </div>
-            <q-btn
-              outline
-              color="negative"
-              icon="mdi-delete-forever"
-              :label="$t('settings.deleteAccount')"
-              @click="confirmDeleteAccount"
-            />
-          </q-card-section>
-        </q-card>
-      </div>
+          </template>
+          <template v-if="active === 'security'">
+            <div class="q-mb-lg">
+              <q-card flat bordered class="q-mb-md">
+                <q-card-section>
+                  <div class="text-h6 q-mb-md">
+                    <q-icon name="mdi-lock" class="q-mr-sm" />
+                    {{ $t('settings.changePassword') }}
+                  </div>
 
-      <!-- Connection Section (desktop app only) -->
-      <div v-if="isDesktop" class="q-mb-lg">
-        <q-card flat bordered>
-          <q-card-section>
-            <div class="text-h6 q-mb-md">
-              <q-icon name="mdi-server-network" class="q-mr-sm" />
-              {{ $t('settings.serverConnection') }}
+                  <div class="text-body2 text-grey-6 q-mb-md">
+                    {{ $t('settings.changePasswordDescription') }}
+                  </div>
+
+                  <FormBanner
+                    v-if="isOIDCUser"
+                    type="info"
+                    :message="$t('settings.oidcPasswordInfo')"
+                    no-margin
+                    class="q-mb-md"
+                  />
+
+                  <q-form v-else @submit="changePassword" class="q-gutter-md">
+                    <q-input
+                      v-model="passwordForm.currentPassword"
+                      :type="showCurrentPassword ? 'text' : 'password'"
+                      :label="$t('settings.currentPassword')"
+                      outlined
+                      :rules="[(val) => !!val || $t('settings.currentPasswordRequired')]"
+                    >
+                      <template v-slot:append>
+                        <q-icon
+                          :name="showCurrentPassword ? 'mdi-eye-off' : 'mdi-eye'"
+                          class="cursor-pointer"
+                          @click="showCurrentPassword = !showCurrentPassword"
+                        />
+                      </template>
+                    </q-input>
+
+                    <q-input
+                      v-model="passwordForm.newPassword"
+                      :type="showNewPassword ? 'text' : 'password'"
+                      :label="$t('settings.newPassword')"
+                      outlined
+                      :rules="[
+                        (val) => !!val || $t('settings.newPasswordRequired'),
+                        (val) => val.length >= 8 || $t('settings.passwordMinLength'),
+                      ]"
+                    >
+                      <template v-slot:append>
+                        <q-icon
+                          :name="showNewPassword ? 'mdi-eye-off' : 'mdi-eye'"
+                          class="cursor-pointer"
+                          @click="showNewPassword = !showNewPassword"
+                        />
+                      </template>
+                    </q-input>
+
+                    <q-input
+                      v-model="passwordForm.confirmPassword"
+                      :type="showNewPassword ? 'text' : 'password'"
+                      :label="$t('settings.confirmPassword')"
+                      outlined
+                      :rules="[
+                        (val) => !!val || $t('settings.confirmPasswordRequired'),
+                        (val) =>
+                          val === passwordForm.newPassword || $t('settings.passwordMismatch'),
+                      ]"
+                    />
+
+                    <q-btn
+                      no-caps
+                      type="submit"
+                      color="primary"
+                      icon="mdi-lock-reset"
+                      :label="$t('settings.changePasswordBtn')"
+                      :loading="changingPassword"
+                    />
+                  </q-form>
+                </q-card-section>
+              </q-card>
+
+              <!-- Danger Zone -->
+              <q-card flat bordered class="border-negative">
+                <q-card-section class="text-negative q-pb-none">
+                  <div class="text-h6">
+                    <q-icon name="mdi-delete-outline" class="q-mr-sm" />
+                    {{ $t('settings.deleteAccount') }}
+                  </div>
+                </q-card-section>
+                <q-card-section>
+                  <div class="text-body2 text-grey-7 q-mb-md">
+                    {{ $t('settings.dangerZoneDescription') }}
+                  </div>
+                  <q-btn
+                    no-caps
+                    outline
+                    color="negative"
+                    icon="mdi-delete-forever"
+                    :label="$t('settings.deleteAccount')"
+                    @click="confirmDeleteAccount"
+                  />
+                </q-card-section>
+              </q-card>
             </div>
-            <p class="text-body2 text-grey-6 q-mb-md">
-              {{ $t('settings.serverConnectionHint') }}
-            </p>
-            <q-input
-              v-model="desktopServerUrl"
-              :label="$t('settings.serverUrl')"
-              outlined
-              placeholder="http://localhost:8000"
-              class="q-mb-md"
-            >
-              <template v-slot:prepend>
-                <q-icon name="mdi-web" />
-              </template>
-            </q-input>
-            <q-btn
-              color="primary"
-              icon="mdi-content-save"
-              :label="$t('settings.saveAndReconnect')"
-              @click="saveDesktopServerUrl"
-            />
-          </q-card-section>
-        </q-card>
-      </div>
-    </div>
-  
-    <!--
+          </template>
+          <template v-if="active === 'connection'">
+            <div class="q-mb-lg">
+              <q-card flat bordered>
+                <q-card-section>
+                  <div class="text-h6 q-mb-md">
+                    <q-icon name="mdi-server-network" class="q-mr-sm" />
+                    {{ $t('settings.serverConnection') }}
+                  </div>
+                  <p class="text-body2 text-grey-6 q-mb-md">
+                    {{ $t('settings.serverConnectionHint') }}
+                  </p>
+                  <q-input
+                    v-model="desktopServerUrl"
+                    :label="$t('settings.serverUrl')"
+                    outlined
+                    placeholder="http://localhost:8000"
+                    class="q-mb-md"
+                  >
+                    <template v-slot:prepend>
+                      <q-icon name="mdi-web" />
+                    </template>
+                  </q-input>
+                  <q-btn
+                    color="primary"
+                    icon="mdi-content-save"
+                    :label="$t('settings.saveAndReconnect')"
+                    @click="saveDesktopServerUrl"
+                  />
+                </q-card-section>
+              </q-card>
+            </div>
+
+            <!--
       Desktop only. The report is assembled by the shell, which is the only place
       that can read mpv's log files; a browser has no such thing, so the section
       would be an empty promise.
     -->
-    <q-card v-if="isDesktop" flat bordered class="q-mt-lg">
-      <q-card-section>
-        <div class="text-h6">{{ $t('desktopReport.title') }}</div>
-        <div class="text-caption text-grey-6 q-mt-xs">{{ $t('desktopReport.subtitle') }}</div>
-      </q-card-section>
-      <q-card-actions>
-        <q-btn
-          outline
-          color="primary"
-          icon="mdi-bug-outline"
-          :label="$t('desktopReport.title')"
-          @click="showDesktopReport = true"
-        />
-      </q-card-actions>
-    </q-card>
-
-    <DesktopReportDialog v-model="showDesktopReport" />
-</q-page>
+            <q-card flat bordered class="q-mt-lg">
+              <q-card-section>
+                <div class="text-h6">{{ $t('desktopReport.title') }}</div>
+                <div class="text-caption text-grey-6 q-mt-xs">
+                  {{ $t('desktopReport.subtitle') }}
+                </div>
+              </q-card-section>
+              <q-card-actions>
+                <q-btn
+                  outline
+                  color="primary"
+                  icon="mdi-bug-outline"
+                  :label="$t('desktopReport.title')"
+                  @click="showDesktopReport = true"
+                />
+              </q-card-actions>
+            </q-card>
+          </template>
+          <keep-alive>
+            <HomeSection v-if="active === 'home'" />
+          </keep-alive>
+          <PlaybackSection v-if="active === 'playback'" />
+          <template v-if="active === 'playback'">
+            <div class="q-mb-lg">
+              <q-card flat bordered>
+                <q-card-section>
+                  <div class="text-h6 q-mb-sm">
+                    <q-icon name="mdi-shield-account" class="q-mr-sm" />
+                    {{ $t('settings.parentalControl', 'Parental control') }}
+                  </div>
+                  <div class="text-body2 text-grey-6 q-mb-md">
+                    {{
+                      $t(
+                        'settings.parentalControlDescription',
+                        'Hide and block movies / shows whose age rating is above this threshold. Unrated media is always visible.',
+                      )
+                    }}
+                  </div>
+                  <q-select
+                    v-model="selectedParentalMaxAge"
+                    :options="parentalAgeOptions"
+                    option-value="value"
+                    option-label="label"
+                    emit-value
+                    map-options
+                    outlined
+                    dense
+                    :loading="updatingParental"
+                    @update:model-value="updateParentalControl"
+                  >
+                    <template v-slot:prepend>
+                      <q-icon name="mdi-shield-account" />
+                    </template>
+                  </q-select>
+                </q-card-section>
+              </q-card>
+            </div>
+          </template>
+          <GamingSection v-if="active === 'gaming'" />
+          <DevicesSection
+            v-if="active === 'devices'"
+            @current-device-removed="onCurrentDeviceRemoved"
+          />
+        </template>
+      </section>
+    </div>
+    <DesktopReportDialog v-if="isDesktop" v-model="showDesktopReport" />
+  </q-page>
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
-import { Dialog } from 'quasar'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { Dialog, Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { loadLocale } from 'src/i18n'
 import { useAuthStore } from 'src/stores/auth'
@@ -547,6 +529,52 @@ const desktopServerUrl = ref(isDesktop ? getServerUrl('http://localhost:8000') :
 
 // State
 const userInfo = ref({})
+const fetchingProfile = ref(true)
+const profileError = ref(false)
+const route = useRoute()
+const groups = [
+  {
+    label: 'myAccount',
+    items: [
+      { key: 'profile', icon: 'mdi-account-outline' },
+      { key: 'security', icon: 'mdi-shield-lock-outline' },
+      { key: 'devices', icon: 'mdi-devices' },
+      ...(isDesktop ? [{ key: 'connection', icon: 'mdi-server-network' }] : []),
+    ],
+  },
+  {
+    label: 'preferences',
+    items: [
+      { key: 'home', icon: 'mdi-home-outline' },
+      { key: 'language', icon: 'mdi-translate' },
+      { key: 'playback', icon: 'mdi-play-circle-outline' },
+      { key: 'gaming', icon: 'mdi-controller' },
+    ],
+  },
+]
+const selected = computed(() =>
+  groups.some((group) => group.items.some((item) => item.key === route.query.section)),
+)
+const active = computed(() => (selected.value ? route.query.section : 'profile'))
+const needsAccount = computed(() =>
+  ['profile', 'security', 'language', 'playback'].includes(active.value),
+)
+const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore.user || {}))
+const displayName = computed(
+  () =>
+    account.value.preferred_username ||
+    [account.value.first_name, account.value.last_name].filter(Boolean).join(' ') ||
+    account.value.username ||
+    t('settings.profile'),
+)
+const initials = computed(() =>
+  displayName.value
+    .split(/ +/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join('')
+    .toUpperCase(),
+)
 const updating = ref(false)
 const updatingLanguages = ref(false)
 const originalProfileData = ref({})
@@ -555,15 +583,17 @@ const originalProfileData = ref({})
 const changingPassword = ref(false)
 const showCurrentPassword = ref(false)
 const showNewPassword = ref(false)
-const passwordForm = ref({
-  currentPassword: '',
-  newPassword: '',
-  confirmPassword: '',
-})
+const passwordForm = ref({ currentPassword: '', newPassword: '', confirmPassword: '' })
 
-// Devices state — handled by DevicesSection component
-// Playback preferences — handled by PlaybackSection component
-// Gaming preferences — handled by GamingSection component
+function resetPassword() {
+  passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
+  showCurrentPassword.value = false
+  showNewPassword.value = false
+}
+
+watch(active, (_, previous) => {
+  if (previous === 'security') resetPassword()
+})
 
 // Language settings
 const selectedUiLanguage = ref('en-US')
@@ -572,14 +602,10 @@ const selectedSubtitleLanguage = ref(null)
 const selectedParentalMaxAge = ref(null)
 const updatingParental = ref(false)
 
-const parentalAgeOptions = [
-  { value: null, label: 'No limit' },
-  { value: 0, label: 'Everyone (0+)' },
-  { value: 6, label: 'Ages 6+' },
-  { value: 12, label: 'Ages 12+' },
-  { value: 16, label: 'Ages 16+' },
-  { value: 18, label: 'Adults only (18+)' },
-]
+const parentalAgeOptions = computed(() => [
+  { value: null, label: t('settings.unlimitedAge') },
+  ...[0, 6, 12, 16, 18].map((value) => ({ value, label: value + '+' })),
+])
 
 const availableUiLanguages = UI_LANGUAGES
 const availableMediaLanguages = MEDIA_LANGUAGES
@@ -656,11 +682,10 @@ async function changePassword() {
       new_password: passwordForm.value.newPassword,
     })
 
-    // Reset form
-    passwordForm.value = { currentPassword: '', newPassword: '', confirmPassword: '' }
-    showCurrentPassword.value = false
-    showNewPassword.value = false
+    resetPassword()
+    Notify.create({ type: 'positive', message: t('settings.passwordChanged') })
   } catch (error) {
+    Notify.create({ type: 'negative', message: t('settings.passwordChangeError') })
     logger.error('Error changing password:', error)
   } finally {
     changingPassword.value = false
@@ -669,6 +694,8 @@ async function changePassword() {
 
 // Methods
 async function loadUserInfo() {
+  fetchingProfile.value = true
+  profileError.value = false
   try {
     const data = await settingsService.getCurrentUser()
     userInfo.value = data
@@ -699,7 +726,10 @@ async function loadUserInfo() {
 
     // Playback / Gaming preferences are loaded by their own section components
   } catch (error) {
+    profileError.value = true
     logger.error('Failed to load user info:', error)
+  } finally {
+    fetchingProfile.value = false
   }
 }
 
@@ -710,9 +740,12 @@ async function updateProfile() {
     const data = await settingsService.updateCurrentUser(profileForm.value)
 
     // Update stores
-    authStore.user = data
+    userInfo.value = { ...userInfo.value, ...data }
+    authStore.user = userInfo.value
+    Notify.create({ type: 'positive', message: t('settings.profileUpdated') })
     originalProfileData.value = { ...profileForm.value }
   } catch (error) {
+    Notify.create({ type: 'negative', message: t('settings.profileUpdateError') })
     logger.error('Failed to update profile:', error)
   } finally {
     updating.value = false
@@ -782,17 +815,284 @@ function saveDesktopServerUrl() {
 }
 </script>
 
-<style scoped>
-.device-card {
-  transition: all 0.3s ease;
+<style lang="scss" scoped>
+.account-page {
+  padding: clamp(20px, 3vw, 48px) clamp(16px, 4vw, 72px) 60px;
+  color: #f5f6f8;
+  background: #000;
+  --line: #ffffff17;
+  --muted: #a4a8b2;
+  --accent: #82bcff;
 }
-
-.device-card:hover {
-  transform: translateY(-4px);
-  box-shadow: 0 4px 8px rgba(0, 0, 0, 0.1);
+.account-layout {
+  margin: 0 auto;
+  max-width: 1180px;
+  display: grid;
+  grid-template-columns: minmax(236px, 25%) minmax(0, 1fr);
+  gap: clamp(28px, 4vw, 58px);
+  align-items: start;
 }
-
-.border-negative {
-  border: 1px solid var(--q-negative);
+.account-menu {
+  position: sticky;
+  top: 88px;
+  min-width: 0;
+  h1 {
+    margin: 0 0 22px;
+    font-size: 28px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: -0.6px;
+  }
+}
+.identity {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  padding-bottom: 22px;
+  border-bottom: 1px solid var(--line);
+  .q-avatar {
+    background: #182c45;
+    color: var(--accent);
+    font-weight: 600;
+  }
+}
+.identity-copy {
+  min-width: 0;
+  strong,
+  span {
+    display: block;
+  }
+  strong {
+    font-size: 16px;
+  }
+  span {
+    color: var(--muted);
+    font-size: 13px;
+  }
+}
+.nav-group {
+  margin-top: 24px;
+  h2 {
+    margin: 0 12px 9px;
+    font-size: 12px;
+    line-height: 1.6;
+    letter-spacing: 1px;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 600;
+  }
+  a {
+    display: flex;
+    align-items: center;
+    padding: 12px;
+    gap: 13px;
+    min-height: 48px;
+    border-radius: 10px;
+    font-size: 15px;
+    font-weight: 500;
+    color: #d5d7de;
+    text-decoration: none;
+    .q-icon:last-child {
+      margin-left: auto;
+      opacity: 0.45;
+    }
+    &:hover {
+      background: #ffffff0d;
+    }
+    &.chosen {
+      background: #14263c;
+      color: var(--accent);
+    }
+  }
+}
+.return-link {
+  display: none;
+}
+.account-content {
+  min-width: 0;
+  :deep(.q-card) {
+    background: #101113;
+    border: 1px solid var(--line);
+    border-radius: 16px;
+    box-shadow: none;
+  }
+  :deep(.q-card__section--vert) {
+    padding: clamp(18px, 2.4vw, 30px);
+  }
+  :deep(.q-card__actions) {
+    padding: 0 18px 18px;
+  }
+  :deep(.text-h6) {
+    font-size: 19px;
+    line-height: 1.4;
+    font-weight: 600;
+  }
+  :deep(.text-h6 > .q-icon:first-child) {
+    color: var(--accent);
+  }
+  :deep(.text-grey-6),
+  :deep(.text-grey-7) {
+    color: var(--muted) !important;
+  }
+  :deep(.q-field--outlined .q-field__control) {
+    border-radius: 10px;
+    background: #ffffff03;
+  }
+  :deep(.q-field--outlined .q-field__control:before) {
+    border-color: #ffffff30;
+  }
+  :deep(.q-field__bottom) {
+    padding: 6px 2px 0;
+    line-height: 1.4;
+  }
+  :deep(.q-btn:not(.q-btn--round)) {
+    border-radius: 9px;
+    text-transform: none;
+  }
+  :deep(.q-expansion-item) {
+    background: #ffffff04;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+  }
+  :deep(.q-list--bordered > .q-expansion-item) {
+    border: 0;
+    border-radius: 0;
+  }
+  :deep(.text-negative .q-icon) {
+    color: inherit;
+  }
+  :deep(.device-card) {
+    background: #18191c;
+  }
+  :deep(.device-card .q-card__section) {
+    padding: 16px;
+  }
+  :deep(.device-card .q-card__actions) {
+    padding: 8px;
+  }
+  :deep(.device-card .text-h6) {
+    font-size: 16px;
+    overflow-wrap: anywhere;
+  }
+  .border-negative {
+    border-color: #fa707040;
+  }
+}
+.profile-form {
+  display: grid;
+  gap: 20px;
+}
+.profile-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.facts {
+  margin: 0;
+  > div {
+    display: flex;
+    align-items: baseline;
+    gap: 10px;
+    justify-content: space-between;
+    padding: 12px 0;
+  }
+  > div + div {
+    border-top: 1px solid var(--line);
+  }
+  > div:last-child {
+    padding-bottom: 0;
+  }
+  dt {
+    color: var(--muted);
+  }
+  dd {
+    margin: 0;
+    text-align: right;
+    overflow-wrap: anywhere;
+  }
+  .user-id {
+    font: 13px monospace;
+    color: #c5c8cf;
+    user-select: all;
+  }
+}
+.status-point {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #888;
+  margin-right: 4px;
+}
+.online {
+  background: #52d9a1;
+}
+@media (max-height: 680px) {
+  .account-menu {
+    position: static;
+  }
+}
+@media (max-width: 820px) {
+  .account-layout {
+    display: block;
+  }
+  .account-menu {
+    position: static;
+  }
+  .account-menu h1 {
+    font-size: 24px;
+  }
+  .has-selection .account-menu,
+  .account-layout:not(.has-selection) .account-content {
+    display: none;
+  }
+  .nav-group {
+    h2 {
+      margin-left: 2px;
+    }
+    a,
+    a.chosen {
+      border-radius: 0;
+      color: inherit;
+      background: #101113;
+      min-height: 53px;
+      padding: 13px 15px;
+    }
+    a:first-of-type {
+      border-radius: 14px 14px 0 0;
+    }
+    a:last-of-type {
+      border-radius: 0 0 14px 14px;
+    }
+    a + a {
+      border-top: 1px solid var(--line);
+    }
+    a .q-icon:first-child {
+      color: var(--accent);
+    }
+  }
+  .return-link {
+    display: inline-flex;
+    align-items: center;
+    color: var(--accent);
+    text-decoration: none;
+    font-weight: 500;
+    min-height: 44px;
+    margin: -8px 0 10px -6px;
+  }
+}
+@media (max-width: 530px) {
+  .facts > div {
+    flex-direction: column;
+    gap: 4px;
+  }
+  .facts dd {
+    text-align: left;
+    max-width: 100%;
+  }
+  .profile-actions :deep(.q-btn) {
+    flex: 1 1 auto;
+    min-height: 42px;
+  }
 }
 </style>

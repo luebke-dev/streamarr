@@ -17,8 +17,8 @@
           <div class="text-h6">{{ $t('settings.noDevices') }}</div>
         </div>
 
-        <div v-else class="row q-col-gutter-md">
-          <div v-for="device in devices" :key="device.guid" class="col-12 col-sm-6 col-md-4">
+        <div v-else class="device-grid">
+          <div v-for="device in devices" :key="device.guid">
             <q-card flat bordered class="device-card">
               <q-card-section class="text-center">
                 <q-avatar size="64px" color="primary" text-color="white" class="q-mb-md">
@@ -419,3 +419,11 @@ onMounted(() => {
   loadDevices()
 })
 </script>
+
+<style scoped>
+.device-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+}
+</style>

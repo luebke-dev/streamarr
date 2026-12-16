@@ -191,6 +191,7 @@ export default {
   movies: 'Filme',
   shows: 'Serien',
   music: 'Musik',
+  photos: 'Fotos',
   books: 'Bücher',
   users: 'Benutzer',
   downloads: 'Downloads',
@@ -360,7 +361,6 @@ export default {
     downloadSpace: 'Speicherlimit (GB)',
     downloadCleanup: 'Automatisch geladene Folgen nach dem Abspielen löschen',
     emptyDownloads: 'Keine Downloads verfügbar',
-    downloadsTitle: 'Downloads',
     downloadReady: 'Auf diesem Gerät verfügbar',
     notifyWhenAvailable: 'Benachrichtigen wenn verfügbar',
     watching: 'Wird beobachtet',
@@ -585,7 +585,6 @@ export default {
     downloaders: 'Downloader',
     metadata: 'Metadaten',
     libraries: 'Bibliotheken',
-    createLibrary: 'Bibliothek erstellen',
     shows: 'Serien',
     movies: 'Filme',
     games: 'Spiele',
@@ -1266,6 +1265,12 @@ export default {
 
   // Settings
   settings: {
+    homeHint: 'Wähle die Reihen für deine Startseite und ändere ihre Reihenfolge mit den Pfeilen.',
+    noHomeRows: 'Für deine Startseite sind noch keine Reihen eingerichtet.',
+    myAccount: 'Mein Konto',
+    profile: 'Profil',
+    preferences: 'Vorlieben',
+    unlimitedAge: 'Keine Beschränkung',
     home: 'Startseite',
     homeError: 'Startseiteneinstellungen konnten nicht geladen oder gespeichert werden.',
     versionChoice: 'Fassung',
@@ -1273,13 +1278,12 @@ export default {
     miniVideo: 'Miniplayer',
     expandVideo: 'Vergrößern',
 
-    title: 'Benutzereinstellungen',
+    title: 'Einstellungen',
     subtitle: 'Verwalten Sie Ihre persönlichen Informationen und Einstellungen',
     personalInfo: 'Persönliche Informationen',
     accountInfo: 'Kontoinformationen',
-    language: 'Spracheinstellungen',
-    languageDescription:
-      'Konfigurieren Sie Ihre bevorzugten Sprachen für Benutzeroberfläche, Ton und Untertitel',
+    language: 'Sprachen',
+    languageDescription: 'Sprache für die Oberfläche, Tonspuren und Untertitel festlegen.',
     uiLanguage: 'Sprache der Benutzeroberfläche',
     audioLanguage: 'Bevorzugte Tonsprache',
     audioLanguages: 'Bevorzugte Tonsprachen',
@@ -1289,7 +1293,7 @@ export default {
     languageSettingsUpdated: 'Spracheinstellungen erfolgreich aktualisiert',
     languageSettingsError: 'Fehler beim Aktualisieren der Spracheinstellungen',
     playback: 'Wiedergabe',
-    playbackDescription: 'Automatisches Überspringen von Intros und Abspann konfigurieren',
+    playbackDescription: 'Lege fest, wann Intros und Abspann übersprungen werden.',
     parentalControl: 'Kindersicherung',
     parentalControlDescription:
       'Filme und Serien ausblenden und blockieren, deren Altersfreigabe über diesem Schwellwert liegt. Medien ohne Altersfreigabe sind immer sichtbar.',
@@ -1334,14 +1338,14 @@ export default {
     oidcPasswordInfo:
       'Du verwendest OIDC-Authentifizierung. Passwortänderungen müssen über deinen Identitätsanbieter vorgenommen werden.',
     dangerZone: 'Gefahrenbereich',
-    dangerZoneDescription: 'Diese Aktionen sind unwiderruflich. Bitte seien Sie vorsichtig.',
+    dangerZoneDescription: 'Wenn du dein Konto löschst, lässt es sich nicht wiederherstellen.',
 
     // Form fields
     firstName: 'Vorname',
     lastName: 'Nachname',
     email: 'E-Mail-Adresse',
     username: 'Benutzername (optional)',
-    usernameHint: 'Wird in der Anzeige verwendet, falls angegeben',
+    usernameHint: 'Wird anstelle deines Namens angezeigt.',
     currentPassword: 'Aktuelles Passwort',
     newPassword: 'Neues Passwort',
     confirmPassword: 'Neues Passwort bestätigen',
@@ -1390,7 +1394,7 @@ export default {
     passwordMinLength: 'Passwort muss mindestens 8 Zeichen lang sein',
     passwordComplexity:
       'Passwort muss mindestens einen Großbuchstaben, einen Kleinbuchstaben und eine Zahl enthalten',
-    emailReadonly: 'E-Mail kann nicht geändert werden (OIDC-Benutzer)',
+    emailReadonly: 'Deine E-Mail-Adresse wird vom Anmeldedienst verwaltet.',
 
     // Dialogs
     createListTitle: 'Neue Liste erstellen',
@@ -1405,7 +1409,7 @@ export default {
 
     // Devices
     devices: 'Meine Geräte',
-    devicesDescription: 'Verwalten Sie die Geräte, mit denen Sie auf Ihr Konto zugreifen',
+    devicesDescription: 'Hier kannst du deine Geräte umbenennen oder abmelden.',
     deviceName: 'Gerätename',
     deviceType: 'Gerätetyp',
     lastSeen: 'Zuletzt gesehen',
@@ -2244,6 +2248,10 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    searching: 'Titel wird gesucht …',
+    preparing: 'Wiedergabe wird vorbereitet …',
+    unavailable: 'Wiedergabe in Streamarr nicht möglich',
+    request: 'Medienwunsch erforderlich',
     noTrack: 'Kein Titel ausgewählt',
     queue: 'Warteschlange',
     emptyQueue: 'Warteschlange ist leer',
@@ -2386,7 +2394,7 @@ export default {
     loadTypesFailed: 'Bibliothekstypen oder Plugins konnten nicht geladen werden. Lade die Seite erneut.',
     folderHint: 'Bei der Standardinstallation mit Docker Compose kopierst du einen Film auf dem Host nach data/library/movies. Wähle Filme und prüfe den Serverpfad /library/movies.',
     quickStart: 'Optionale Schritte überspringen',
-    noLibraries: 'Noch keine aktive Bibliothek. Du kannst die Einrichtung abschließen und später eine hinzufügen.',
+    noLibraries: 'Noch keine aktive Bibliothek. Du kannst die Einrichtung abschließen und später eine aktivieren.',
     startScan: 'Abschließen und Scan starten',
     scanTitle: 'Bibliotheksscan',
     scanUnknown: 'Der Scanstatus ist nicht verfügbar. Prüfe die Aufgaben, bevor du erneut scannst.',
@@ -2411,7 +2419,7 @@ export default {
     docker_socketHint: 'Für separate FFmpeg-Container ist die optionale Compose-Erweiterung erforderlich.',
     free: 'frei im Cache',
     libraries: 'Bibliotheken',
-    librariesText: 'Wähle die Medienordner aus, die Streamarr durchsuchen soll. Du kannst alle weiteren Schritte überspringen und später im Adminbereich nachholen.',
+    librariesText: 'Wähle eine Bibliothek, prüfe den Serverpfad und aktiviere sie. Du kannst die Auswahl später ändern.',
     folders: 'Eingebundene Medienordner',
     metadata: 'Metadaten',
     metadataText: 'Verbinde die Anbieter für Poster, Beschreibungen und Besetzung. Teste die Zugangsdaten vor dem ersten Scan.',
@@ -2880,6 +2888,7 @@ export default {
 
   // Admin Library Settings
   adminLibrary: {
+    enablePhotosLibrary: 'Fotos aktivieren',
     // Page titles
     moviesTitle: 'Film-Bibliothek Einstellungen',
     showsTitle: 'Serien-Bibliothek Einstellungen',
@@ -2887,50 +2896,9 @@ export default {
     booksTitle: 'Bücher-Bibliothek Einstellungen',
     gamesTitle: 'Spiele-Bibliothek Einstellungen',
 
-    // Create Library Page
-    createLibrary: 'Bibliothek erstellen',
-    libraryName: 'Bibliothek-Name',
-    libraryNameHint: 'Ein eindeutiger Name für diese Bibliothek',
-    libraryNameRequired: 'Bitte geben Sie einen Bibliothek-Namen ein',
-    libraryType: 'Bibliothek-Typ',
-    libraryTypeHint: 'Art der Medien in dieser Bibliothek',
-    libraryTypeRequired: 'Bitte wählen Sie einen Bibliothek-Typ',
-    libraryPlugin: 'Bibliothek-Plugin',
-    libraryPluginHint: 'Plugin zum Verwalten dieser Bibliothek',
-    libraryPluginRequired: 'Bitte wählen Sie ein Plugin',
-    loadPluginsError: 'Fehler beim Laden der Plugins',
-    metadataProvider: 'Metadaten-Anbieter',
-    metadataProviderHint: 'Anbieter zum Abrufen von Metadaten (optional)',
-    loadMetadataProvidersError: 'Fehler beim Laden der Metadaten-Anbieter',
-    noMetadataProvidersAvailable:
-      'Keine kompatiblen Metadaten-Anbieter verfügbar. Installieren und konfigurieren Sie zuerst einen Anbieter.',
     libraryPath: 'Bibliothek-Pfad',
     libraryPathHint: 'Pfad wo Dateien gespeichert werden (muss existieren)',
     libraryPathRequired: 'Bitte geben Sie einen Bibliothek-Pfad ein',
-    pathInfo: 'Bibliothek-Pfad Informationen',
-    pathInfoTooltip: 'Wichtige Informationen zum Pfad',
-    pathInfoMessage:
-      '<p>Der Bibliothek-Pfad muss ein <strong>existierendes Verzeichnis</strong> sein.</p>' +
-      '<p><strong>Beispiele:</strong></p>' +
-      '<ul>' +
-      '<li><code>/data/library/movies</code></li>' +
-      '<li><code>/mnt/media/serien</code></li>' +
-      '<li><code>/library/games</code></li>' +
-      '</ul>' +
-      '<p><strong>Hinweis:</strong> Der Pfad wird vom Backend validiert.</p>',
-    libraryDescription: 'Beschreibung',
-    libraryDescriptionHint: 'Optionale Beschreibung dieser Bibliothek',
-    libraryEnabled: 'Bibliothek aktiviert',
-    libraryCreated: 'Bibliothek erfolgreich erstellt',
-    createLibraryError: 'Fehler beim Erstellen der Bibliothek',
-    duplicateLibraryType: 'Bibliothek-Typ existiert bereits',
-    duplicateLibraryTypeHint:
-      'Eine {type} Bibliothek existiert bereits. Pro Typ kann nur eine Bibliothek erstellt werden.',
-    notConfigured: 'Nicht konfiguriert',
-    autoSelectedPlugin: 'Plugin automatisch ausgewählt',
-    autoSelectedMetadataProvider: 'Metadaten-Anbieter automatisch ausgewählt',
-    loadLibraryTypesError: 'Fehler beim Laden der Bibliothek-Typen',
-
     // Section titles
     libraryConfiguration: 'Bibliothek-Konfiguration',
     downloadRules: 'Download-Regeln',
@@ -3026,14 +2994,6 @@ export default {
     previewError: 'Fehler beim Generieren der Vorschau',
     loadSettingsError: 'Fehler beim Laden der Einstellungen',
 
-    // Delete Library
-    dangerZone: 'Gefahrenzone',
-    deleteLibrary: 'Bibliothek löschen',
-    deleteLibraryTitle: 'Bibliothek löschen',
-    deleteLibraryConfirm:
-      'Bist du sicher, dass du die Bibliothek "{name}" löschen möchtest? Diese Aktion kann nicht rückgängig gemacht werden und alle zugehörigen Daten gehen verloren.',
-    libraryDeleted: 'Bibliothek erfolgreich gelöscht',
-    deleteLibraryError: 'Fehler beim Löschen der Bibliothek',
   },
 
   // Admin Downloads Page
@@ -3321,6 +3281,37 @@ export default {
 
   // Admin Dashboard
   adminDashboard: {
+    gameSessions: 'Spielsitzungen',
+    parked: 'Geparkt',
+    gameDevices: 'Geräte',
+    gameLoss: 'Paketverlust',
+    gameIdle: 'Ohne Eingabe',
+    hostGpu: 'GPU des Hosts',
+    startRate: 'Startbitrate',
+    resourcesUnavailable: 'Ressourcendaten nicht verfügbar',
+    latestSample: 'Letzter Messwert',
+    waiting: 'wartend',
+    diskDetails: 'Speicher analysieren',
+    admin: 'Verwaltung',
+    overview: 'Übersicht',
+    filter: 'Menü durchsuchen',
+    noMatches: 'Keine Treffer',
+    queueTitle: 'Warteschlange',
+    resume: 'Fortsetzen',
+    pause: 'Pausieren',
+    pausedShort: 'pausiert',
+    unreachable: 'Nicht erreichbar',
+    allDownloads: 'Alle Downloads',
+    stale: 'Daten fehlen oder sind veraltet.',
+    controlError: 'Die Änderung wurde nicht von allen Downloadern bestätigt.',
+    catalog: 'Medienkatalog',
+    tracks: 'Musiktitel',
+    indexed: 'Erfasste Dateien',
+    free: 'frei',
+    used: 'belegt',
+    other: 'Sonstige',
+    configured: 'Downloader',
+    unknownJob: 'Unbenannter Download',
     dashboardTitle: 'Admin Dashboard',
     dashboardSubtitle: 'Systemübersicht und Verwaltung',
     refresh: 'Aktualisieren',
@@ -3332,9 +3323,9 @@ export default {
     inProgress: 'In Bearbeitung',
     libraryItems: 'Bibliotheksinhalte',
     totalItems: 'Gesamt',
-    activeUsers: 'Aktive Benutzer',
+    activeUsers: 'Benutzer online',
     online: 'Online',
-    recentDownloads: 'Aktive Downloads',
+    recentDownloads: 'Letzte Downloads',
     viewAll: 'Alle anzeigen',
     noRecentDownloads: 'Keine aktuellen Downloads',
     downloadActivity: 'Download-Aktivität',
@@ -3344,10 +3335,8 @@ export default {
     pauseQueue: 'Alle Downloads pausieren',
     resumeQueue: 'Alle Downloads fortsetzen',
     queuedShort: 'in Warteschlange',
-    quickActions: 'Schnellaktionen',
     addIndexer: 'Indexer hinzufügen',
     searchReleases: 'Releases suchen',
-    manageUsers: 'Benutzer verwalten',
     systemInfo: 'Systeminformationen',
     version: 'Version',
     uptime: 'Laufzeit',
@@ -3363,9 +3352,6 @@ export default {
     books: 'Bücher',
     unknownUser: 'Unbekannter Benutzer',
     justNow: 'Gerade eben',
-    addLibrary: 'Bibliothek hinzufügen',
-    manageSessions: 'Sessions verwalten',
-    metadataProviders: 'Metadaten-Anbieter',
     activeDownloaders: 'Aktive Downloader',
     libraries: 'Bibliotheken',
     refreshSuccess: 'Dashboard erfolgreich aktualisiert',
@@ -3544,7 +3530,7 @@ export default {
     cleanup: 'Bereinigen',
     cleanupTooltip: 'Verwaiste temporäre Dateien und abgelaufene Sitzungen bereinigen',
     refresh: 'Aktualisieren',
-    terminateAll: 'Alle beenden',
+    terminateAll: 'Alle Transcodierungen beenden',
     totalSessions: 'Sitzungen gesamt',
     active: 'Aktiv',
     inactive: 'Inaktiv',

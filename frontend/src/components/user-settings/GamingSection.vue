@@ -59,7 +59,7 @@
             </div>
           </div>
         </q-expansion-item>
-        <div class="q-gutter-md">
+        <div class="q-gutter-md q-mt-sm">
           <div>
             <div class="text-subtitle2 q-mb-sm">
               <q-icon name="mdi-keyboard" class="q-mr-xs" />
@@ -109,7 +109,6 @@
               :step="0.1"
               label
               :label-value="`${prefs.mouse_speed.toFixed(1)}x`"
-              label-always
               :disable="updating"
               @change="save('mouse')"
             />
@@ -138,7 +137,6 @@
                 :step="0.05"
                 label
                 :label-value="`${Math.round(prefs.analog_deadzone * 100)}%`"
-                label-always
                 :disable="updating"
                 @change="save"
               />

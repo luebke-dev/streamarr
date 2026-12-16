@@ -2,7 +2,10 @@
   <q-card class="q-mb-lg" flat bordered>
     <q-card-section>
       <div class="text-h6">{{ t('settings.home') }}</div>
-      <q-banner v-if="failed" class="text-negative">{{ t('settings.homeError') }}</q-banner>
+      <p class="text-body2 text-grey-6 q-mt-sm">{{ t('settings.homeHint') }}</p>
+      <q-linear-progress v-if="loading" indeterminate />
+      <q-banner v-else-if="failed" class="text-negative">{{ t('settings.homeError') }}</q-banner>
+      <p v-else-if="!rows.length">{{ t('settings.noHomeRows') }}</p>
       <q-list v-if="rows.length">
         <q-item v-for="(row, i) in rows" :key="row.guid">
           <q-item-section>
@@ -58,6 +61,7 @@ import { fetchPageLayoutViaApi } from 'src/services/userMediaService'
 import { getSectionLabel } from 'src/components/sections/sectionRegistry'
 import { arrangeHome, readHomePreferences, saveHomePreferences } from 'src/services/homeSections'
 const { t } = useI18n()
+const loading = ref(true)
 const saved = ref(false)
 const rows = ref([]),
   hidden = ref([]),
@@ -80,6 +84,8 @@ onMounted(async () => {
     hidden.value = Array.isArray(prefs.hidden) ? [...prefs.hidden] : []
   } catch {
     failed.value = true
+  } finally {
+    loading.value = false
   }
 })
 function toggle(id) {
