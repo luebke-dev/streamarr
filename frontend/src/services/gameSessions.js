@@ -25,7 +25,8 @@ export function endOwnGame(sessionId) {
 }
 
 export async function activeGames(previews = true) {
-  const { data } = await api.get('/api/lightrays/sessions', { params: { previews } })
+  const params = previews ? { previews, live_preview: true } : { previews }
+  const { data } = await api.get('/api/lightrays/sessions', { params })
   return data
 }
 

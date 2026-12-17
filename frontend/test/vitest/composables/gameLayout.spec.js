@@ -165,3 +165,86 @@ it('keeps desktop input preferences tied to the selected game layout', () => {
   expect(restored.controls.value.relative).toBe(true)
   localStorage.clear()
 })
+
+it('snaps centers and undoes one drag at a time without losing bindings', () => {
+  const controls = ref({ touchLayout: {} })
+  const editor = useGameLayout(controls)
+  editor.editLayout()
+  const id = 'action-wow'
+  editor.action(id, { items: [{ code: 'KeyB' }] })
+  const node = {
+    dataset: { move: id },
+    getBoundingClientRect: () => ({ left: 10, top: 10, width: 40, height: 40 }),
+    offsetParent: { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 200 }) },
+  }
+  const e = {
+    pointerId: 1,
+    clientX: 30,
+    clientY: 30,
+    target: { closest: (s) => (s === '[data-move]' ? node : null) },
+    currentTarget: { setPointerCapture: vi.fn() },
+    stopPropagation: vi.fn(),
+    preventDefault: vi.fn(),
+  }
+  editor.grid.value = true
+  editor.intercept({ ...e, type: 'pointerdown' })
+  for (const clientX of [70, 98, 195])
+    editor.intercept({ ...e, type: 'pointermove', clientX, clientY: 99 })
+  expect(editor.guide.value).toEqual({ x: 200, y: 100 })
+  editor.intercept({ ...e, type: 'pointerup' })
+  expect(editor.positions.value[id].x).toBe(0.5)
+  editor.undo()
+  expect(editor.positions.value[id].x).toBe(0.32)
+  editor.action(id, null)
+  expect(editor.positions.value[id]).toBeUndefined()
+  editor.undo()
+  editor.finishLayout(true)
+  expect(controls.value.touchLayout[id].items[0].code).toBe('KeyB')
+})
+
+it('copies a legacy WoW setup and restores each character including independent RT scripts', async () => {
+  localStorage.clear()
+  const original = {
+    active: true,
+    controls: {
+      touchLayout: {
+        'action-rt': {
+          script: true,
+          gapSeconds: 1,
+          items: [{ code: 'Pad2', mods: ['Pad7'], repeatSeconds: 30 }],
+        },
+      },
+    },
+  }
+  const auth = { updateGamingPreferences: vi.fn(async () => ({})) }
+  const wow = useGameControlProfile('wow', auth)
+  wow.applyProfiles({
+    controller_profiles: { default: { touchScale: 87 }, wow: original, other: { active: true } },
+  })
+  const l = wow.layouts
+  l.rename('Tank')
+  l.copy(' Mage ')
+  l.copy('mage')
+  expect(l.game.value.list.map((p) => p.name)).toEqual(['Tank', 'Mage'])
+  const interval = (x) => x.controls.value.touchLayout['action-rt'].items[0]
+  interval(wow).repeatSeconds = 15
+  l.choose(0)
+  expect(interval(wow).repeatSeconds).toBe(30)
+  l.choose(1)
+  wow.flush()
+  const cloud = JSON.parse(JSON.stringify(auth.updateGamingPreferences.mock.calls[0][0]))
+  expect(cloud.controller_profiles.other.active).toBe(true)
+  expect(cloud.controller_profiles.wow.controls.touchLayout['action-rt'].gapSeconds).toBe(1)
+  expect(interval(useGameControlProfile('wow')).repeatSeconds).toBe(15)
+  localStorage.clear()
+  const restored = useGameControlProfile('wow')
+  restored.applyProfiles(cloud)
+  expect(interval(restored).repeatSeconds).toBe(15)
+  restored.selectProfile(false)
+  expect(restored.controls.value.touchScale).toBe(87)
+  restored.selectProfile(true)
+  restored.layouts.remove()
+  expect(interval(restored).repeatSeconds).toBe(30)
+  expect(useGameControlProfile('wow').layouts.game.value.list).toHaveLength(1)
+  localStorage.clear()
+})

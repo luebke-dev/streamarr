@@ -167,3 +167,184 @@ it('clears both latched sticks and pending touches on native background without 
   expect(left.locked()).toBe(true)
   view.unmount()
 })
+
+function cameraPad() {
+  const view = mount(TouchGamepad, {
+    props: { rightControl: 'swipe' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  const container = {
+    setPointerCapture: vi.fn(),
+    getBoundingClientRect: () => ({ left: 10, width: 800 }),
+  }
+  const point = (type, x, timeStamp, extra = {}, surface = true) =>
+    view.vm.stickGesture(
+      {
+        type,
+        clientX: x,
+        clientY: 100,
+        timeStamp,
+        pointerType: 'touch',
+        pointerId: 2,
+        isPrimary: true,
+        currentTarget: container,
+        preventDefault: vi.fn(),
+        ...extra,
+      },
+      surface,
+    )
+  const axes = () => view.emitted('input').at(-1)[0].sticks
+  return { view, point, axes }
+}
+
+it('turns with the second finger while the left stick keeps moving', async () => {
+  const { view, point, axes } = cameraPad()
+  expect(view.find('.right').exists()).toBe(false)
+  const stick = view.get('.left')
+  stick.element.setPointerCapture = vi.fn()
+  stick.element.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 })
+  await stick.trigger('pointerdown', { pointerId: 1, clientX: 50, clientY: 10 })
+  expect(point('pointerdown', 450, 0, { isPrimary: false })).toBe(true)
+  point('pointermove', 480, 16)
+  expect(axes()).toEqual([0, -1, 1, 0])
+  point('pointermove', 350, 32)
+  expect(axes()).toEqual([0, -1, -1, 0])
+  point('pointerup', 350, 35)
+  expect(axes()).toEqual([0, -1, 0, 0])
+  expect(view.emitted('toggle-toolbar')).toBeUndefined()
+  view.unmount()
+})
+
+it('leaves buttons, left side and taps alone, releases on idle and cancellation', async () => {
+  vi.useFakeTimers()
+  const { view, point, axes } = cameraPad()
+  try {
+    expect(point('pointerdown', 400, 0)).toBe(false)
+    expect(point('pointerdown', 510, 0, {}, false)).toBe(false)
+    expect(point('pointerdown', 510, 0, { pointerType: 'mouse' })).toBe(false)
+    point('pointerdown', 510, 0)
+    point('pointerup', 511, 80)
+    expect(view.emitted('toggle-toolbar')).toHaveLength(1)
+    expect(view.emitted('input')).toBeUndefined()
+    point('pointerdown', 510, 100)
+    point('pointermove', 510, 115, { clientY: 120 })
+    expect(axes()).toEqual([0, 0, 0, 1])
+    vi.advanceTimersByTime(51)
+    expect(axes()).toEqual([0, 0, 0, 0])
+    point('pointermove', 550, 180)
+    point('pointercancel', 550, 190)
+    expect(axes()).toEqual([0, 0, 0, 0])
+    point('pointerdown', 500, 200)
+    point('pointermove', 550, 210)
+    await view.setProps({ rightControl: 'stick' })
+    expect(axes()).toEqual([0, 0, 0, 0])
+    expect(view.find('.right').exists()).toBe(true)
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('responds to shorter strokes above 3× and caps full stick travel', async () => {
+  const { view, point, axes } = cameraPad()
+  try {
+    await view.setProps({ speed: 3 })
+    point('pointerdown', 510, 0)
+    point('pointermove', 514, 40)
+    expect(view.emitted('input')).toBeUndefined()
+    point('pointermove', 516, 50)
+    expect(axes()[2]).toBeCloseTo(18 / 32.5)
+    point('pointerup', 516, 55)
+    await view.setProps({ speed: 10 })
+    point('pointerdown', 510, 100)
+    point('pointermove', 514, 140)
+    expect(axes()).toEqual([0, 0, 1, 0])
+    point('pointermove', 524, 150, { clientY: 110 })
+    expect(Math.hypot(...axes().slice(2))).toBeCloseTo(1)
+    point('pointerup', 524, 151)
+    expect(axes()).toEqual([0, 0, 0, 0])
+    expect(view.emitted('toggle-toolbar')).toBeUndefined()
+  } finally {
+    view.unmount()
+  }
+})
+
+it('anchors a floating left stick to the touch, preserves camera input and releases a lock on tap', async () => {
+  const { view, point, axes } = cameraPad()
+  await view.setProps({ leftControl: 'floating' })
+  view.element.getBoundingClientRect = () => ({ left: 10, top: 54 })
+  const stick = view.get('.stick.left')
+  stick.element.getBoundingClientRect = () => ({ width: 100 })
+  expect(stick.element.style.visibility).toBe('hidden')
+  expect(point('pointerdown', 150, 0, {}, false)).toBe(false)
+  expect(point('pointerdown', 150, 0)).toBe(true)
+  await view.vm.$nextTick()
+  expect(stick.element.style.left).toBe('140px')
+  expect(stick.element.style.top).toBe('46px')
+  expect(stick.element.style.visibility).toBe('visible')
+  point('pointermove', 150, 10, { clientY: 60 })
+  point('pointerdown', 510, 12, { pointerId: 3, isPrimary: false })
+  point('pointermove', 540, 25, { pointerId: 3 })
+  expect(axes()).toEqual([0, -1, 1, 0])
+  point('pointerup', 150, 30, { clientY: 60 })
+  expect(axes()).toEqual([0, 0, 1, 0])
+  await view.vm.$nextTick()
+  expect(stick.element.style.visibility).toBe('hidden')
+  point('pointerup', 540, 35, { pointerId: 3 })
+  point('pointerdown', 250, 50)
+  point('pointermove', 335, 60)
+  point('pointerup', 335, 65)
+  await view.vm.$nextTick()
+  expect(axes()).toEqual([1, 0, 0, 0])
+  expect(stick.classes()).toContain('locked')
+  expect(stick.element.style.left).toBe('240px')
+  point('pointerdown', 50, 70)
+  point('pointerup', 50, 80)
+  expect(axes()).toEqual([0, 0, 0, 0])
+  expect(view.emitted('toggle-toolbar')).toBeUndefined()
+  view.unmount()
+})
+
+it('handles simultaneous swipes with independent sensitivity, idle timers and cancellation', async () => {
+  vi.useFakeTimers()
+  const { view, point, axes } = cameraPad()
+  try {
+    await view.setProps({ leftControl: 'swipe', movementSpeed: 10, speed: 1 })
+    expect(view.find('.left').exists()).toBe(false)
+    point('pointerdown', 150, 0)
+    point('pointermove', 154, 40)
+    expect(axes()).toEqual([1, 0, 0, 0])
+    vi.advanceTimersByTime(35)
+    point('pointerdown', 510, 45, { pointerId: 3 })
+    point('pointermove', 503, 75, { pointerId: 3 })
+    expect(axes()[2]).toBeCloseTo(-7 / 19.5)
+    vi.advanceTimersByTime(16)
+    expect(axes()[0]).toBe(0)
+    expect(axes()[2]).toBeLessThan(0)
+    point('pointercancel', 503, 95, { pointerId: 3 })
+    expect(axes()).toEqual([0, 0, 0, 0])
+    point('pointermove', 450, 110)
+    expect(axes()).toEqual([1, 0, 0, 0])
+    window.dispatchEvent(new Event('blur'))
+    expect(axes()).toEqual([0, 0, 0, 0])
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
+})
+
+it('keeps held and locked sticks visible independently of other idle controls', async () => {
+  const { view, left } = pad()
+  await view.setProps({ fade: true })
+  expect(view.classes()).toContain('fade-idle')
+  await left.down(0.2, 0)
+  expect(view.get('.left').classes()).toContain('held')
+  expect(view.get('.right').classes()).not.toContain('held')
+  await left.move(1, 0)
+  await left.up()
+  expect(view.get('.left').classes()).not.toContain('held')
+  expect(left.locked()).toBe(true)
+  await view.setProps({ fade: false })
+  expect(view.classes()).not.toContain('fade-idle')
+  view.unmount()
+})

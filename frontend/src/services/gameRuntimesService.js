@@ -42,3 +42,7 @@ export async function getInactivitySettings() {
 export async function saveInactivitySettings(settings) {
   return (await api.put('/api/lightrays/inactivity', settings)).data
 }
+
+export async function getRunnerInventory() {
+  return (await api.get('/api/game-runtimes/inventory')).data
+}

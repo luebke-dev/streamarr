@@ -1,13 +1,23 @@
 <template>
-  <div class="touch-pad" @contextmenu.prevent>
+  <div ref="pad" class="touch-pad" :class="{ 'fade-idle': fade }" @contextmenu.prevent>
     <div
-      v-for="(label, i) in ['L', 'R']"
-      :key="label"
-      :data-move="'stick' + i"
-      :style="{ ...gamePosition(positions['stick' + i]), '--lock-radius': radius }"
+      v-for="i in visibleSticks"
+      :key="i"
+      :data-move="modes[i] === 'stick' ? 'stick' + i : undefined"
+      :style="{ ...stickStyle(i), '--lock-radius': radius }"
       class="stick"
-      :aria-label="enabled[i] ? $t('playPage.stickLock', { stick: label }) : label"
-      :class="[i ? 'right' : 'left', { locked: locked[i], latchable: enabled[i] }]"
+      :aria-label="
+        enabled[i] ? $t('playPage.stickLock', { stick: stickLabels[i] }) : stickLabels[i]
+      "
+      :class="[
+        i ? 'right' : 'left',
+        {
+          held: [...held.values()].includes(i + 16),
+          locked: locked[i],
+          latchable: enabled[i],
+          floating: modes[i] === 'floating',
+        },
+      ]"
       @pointerdown.prevent="start($event, i + 16)"
       @pointermove="move"
       @pointerup="end"
@@ -20,7 +30,7 @@
         }"
       >
         <i v-if="locked[i]" class="mdi mdi-lock" aria-hidden="true" />
-        <template v-else>{{ label }}</template>
+        <template v-else>{{ stickLabels[i] }}</template>
       </span>
     </div>
     <div
@@ -37,7 +47,7 @@
         :style="group.cluster ? undefined : gamePosition(positions['button' + i])"
         type="button"
         tabindex="-1"
-        :class="['key-' + i, { held: buttons[i] }]"
+        :class="['key-' + i, { held: buttons[i] || actionButtons.has(i) }]"
         @pointerdown.prevent="start($event, i)"
         @pointerup="end"
         @pointercancel="end"
@@ -46,38 +56,43 @@
         {{ labels[i] }}
       </button>
     </div>
+    <TouchActions
+      ref="actions"
+      :blocked="actionsBlocked"
+      :gcd-seconds="gcdSeconds"
+      :positions="positions"
+      :preview="preview"
+      @key="sendKey"
+      @pad="setActionButton"
+    />
   </div>
 </template>
 
 <script setup>
+import { padLabels as labels } from 'src/utils/touchActions'
+import TouchActions from './TouchActions.vue'
 import { gamePosition } from 'src/composables/useGameLayout'
-import { computed, watch, ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, watch, ref, shallowReactive, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps({
   positions: { type: Object, default: () => ({}) },
+  fade: Boolean,
+  preview: Boolean,
+  actionsBlocked: Boolean,
+  gcdSeconds: Number,
+  leftControl: { type: String, default: 'stick' },
+  movementSpeed: { type: Number, default: 1 },
+  rightControl: { type: String, default: 'stick' },
+  speed: { type: Number, default: 1 },
   lockLeft: { type: Boolean, default: true },
   lockRight: { type: Boolean, default: true },
   lockRadius: { type: Number, default: 150 },
 })
-const emit = defineEmits(['input'])
-const labels = [
-  'A',
-  'B',
-  'X',
-  'Y',
-  'LB',
-  'RB',
-  'LT',
-  'RT',
-  'View',
-  'Menu',
-  'L3',
-  'R3',
-  '▲',
-  '▼',
-  '◀',
-  '▶',
-]
+const emit = defineEmits(['input', 'toggle-toolbar', 'key'])
+const actions = ref(null)
+function sendKey(code, down) {
+  emit('key', code, down)
+}
 const groups = [
   { name: 'abxy', cluster: true, keys: [0, 1, 2, 3] },
   { name: 'dpad', cluster: true, keys: [12, 13, 14, 15] },
@@ -92,8 +107,28 @@ function groupPosition(group) {
 }
 const buttons = ref(labels.map(() => false))
 const axes = ref([0, 0, 0, 0])
-const held = new Map()
+const held = shallowReactive(new Map())
 const locked = ref([false, false])
+const pad = ref(null)
+const stickLabels = ['L', 'R']
+const modes = computed(() => [props.leftControl, props.rightControl])
+const origins = ref([null, null])
+const visibleSticks = computed(() =>
+  [0, 1].filter((i) => ['stick', 'floating'].includes(modes.value[i])),
+)
+function stickStyle(i) {
+  const point = props.positions['stick' + i]
+  if (modes.value[i] !== 'floating') return gamePosition(point)
+  const origin = origins.value[i]
+  return {
+    visibility: origin ? 'visible' : 'hidden',
+    left: (origin?.x || 0) + 'px',
+    top: (origin?.y || 0) + 'px',
+    right: 'auto',
+    bottom: 'auto',
+    transform: 'translate(-50%, -50%) scale(' + (point?.size || 100) / 100 + ')',
+  }
+}
 const enabled = computed(() => [props.lockLeft, props.lockRight])
 const radius = computed(() => Math.min(220, Math.max(110, props.lockRadius)) / 100)
 watch(enabled, (states) => {
@@ -101,17 +136,27 @@ watch(enabled, (states) => {
     if (active || !locked.value[stick]) continue
     locked.value[stick] = false
     if (![...held.values()].includes(stick + 16)) {
+      origins.value[stick] = null
       axes.value.splice(stick * 2, 2, 0, 0)
       publish()
     }
   }
 })
 
+// Keep touch controls independent of overlapping shortcut presses.
+const actionButtons = shallowReactive(new Set())
+function setActionButton(index, down) {
+  if (down) actionButtons.add(index)
+  else actionButtons.delete(index)
+  if (!buttons.value[index]) publish()
+}
 function publish() {
+  if (props.preview) return
+  const pressed = buttons.value.map((down, i) => down || actionButtons.has(i))
   emit('input', {
-    buttons: [...buttons.value],
+    buttons: pressed,
     sticks: [...axes.value],
-    triggers: [6, 7].map((i) => (buttons.value[i] ? 255 : 0)),
+    triggers: [6, 7].map((i) => (pressed[i] ? 255 : 0)),
   })
 }
 function start(e, i) {
@@ -137,15 +182,17 @@ function move(e) {
   const rect = e.currentTarget.getBoundingClientRect()
   const x = e.clientX - rect.left - rect.width / 2
   const y = e.clientY - rect.top - rect.height / 2
+  deflect(i - 16, x, y, rect.width, e.type === 'pointermove')
+}
+function deflect(stick, x, y, width, dragging) {
   const r = Math.hypot(x, y)
   // The dashed guide and the gesture use the same multiple of the stick radius.
-  const stick = i - 16
-  if (enabled.value[stick] && e.type === 'pointermove' && rect.width > 0) {
-    const threshold = (rect.width / 2) * radius.value
+  if (enabled.value[stick] && dragging && width > 0) {
+    const threshold = (width / 2) * radius.value
     if (r >= threshold) locked.value[stick] = true
-    else if (r < threshold - rect.width * 0.08) locked.value[stick] = false
+    else if (r < threshold - width * 0.08) locked.value[stick] = false
   }
-  const scale = r < rect.width * 0.06 ? 0 : 1 / Math.max(r, rect.width * 0.3)
+  const scale = !r || r < width * 0.06 ? 0 : 1 / Math.max(r, width * 0.3)
   axes.value.splice(stick * 2, 2, x * scale, y * scale)
   publish()
 }
@@ -160,15 +207,107 @@ function end(e) {
   } else buttons.value[i] = false
   publish()
 }
+// Each finger owns the side where it started, even after crossing the middle.
+const gestures = [null, null]
+function center(i) {
+  clearTimeout(gestures[i]?.timer)
+  if (!axes.value[2 * i] && !axes.value[2 * i + 1]) return
+  axes.value.splice(2 * i, 2, 0, 0)
+  publish()
+}
+function stickGesture(e, surface) {
+  if (e.type === 'pointerdown') {
+    if (!surface || e.pointerType !== 'touch') return false
+    const rect = e.currentTarget.getBoundingClientRect()
+    const i = e.clientX < rect.left + rect.width / 2 ? 0 : 1
+    const floating = modes.value[i] === 'floating'
+    if (!floating && modes.value[i] !== 'swipe') return false
+    if (gestures[i]) return true
+    e.preventDefault()
+    e.currentTarget.setPointerCapture(e.pointerId)
+    const speed = i ? props.speed : props.movementSpeed
+    const g = {
+      id: e.pointerId,
+      x: e.clientX,
+      y: e.clientY,
+      time: e.timeStamp,
+      sample: e.timeStamp,
+      primary: e.isPrimary,
+      moving: false,
+      speed,
+      floating,
+      unlock: locked.value[i],
+      threshold: floating ? 6 : Math.min(6, Math.max(3, 18 / speed)),
+    }
+    gestures[i] = g
+    if (floating) {
+      const area = pad.value.getBoundingClientRect()
+      origins.value[i] = { x: g.x - area.left, y: g.y - area.top }
+      g.width = pad.value
+        .querySelector(i ? '.stick.right' : '.stick.left')
+        .getBoundingClientRect().width
+      locked.value[i] = false
+      center(i)
+    }
+    return true
+  }
+  const i = gestures.findIndex((g) => g && g.id === e.pointerId)
+  if (i < 0) return false
+  const g = gestures[i]
+  const dx = e.clientX - g.x,
+    dy = e.clientY - g.y
+  if (e.type === 'pointermove') {
+    if (!g.moving && Math.hypot(dx, dy) < g.threshold) return true
+    g.moving = true
+    if (g.floating) {
+      deflect(i, dx, dy, g.width, true)
+      return true
+    }
+    // Swipe velocity sets stick travel. Stop when the finger rests.
+    const ms = Math.max(4, Math.min(50, e.timeStamp - g.sample))
+    const scale = 1 / Math.max(Math.hypot(dx, dy), (ms * 0.65) / g.speed)
+    axes.value.splice(2 * i, 2, dx * scale, dy * scale)
+    publish()
+    clearTimeout(g.timer)
+    g.timer = setTimeout(() => center(i), 50)
+    g.sample = e.timeStamp
+    g.x = e.clientX
+    g.y = e.clientY
+  } else {
+    if (
+      e.type === 'pointerup' &&
+      g.primary &&
+      !g.unlock &&
+      !g.moving &&
+      Math.hypot(dx, dy) < g.threshold &&
+      e.timeStamp - g.time < 350
+    )
+      emit('toggle-toolbar')
+    if (e.type !== 'pointerup' || !locked.value[i]) {
+      locked.value[i] = false
+      origins.value[i] = null
+      center(i)
+    }
+    gestures[i] = null
+  }
+  return true
+}
+watch(modes, reset)
 function reset() {
-  if (!held.size && !locked.value.some(Boolean)) return
+  actions.value?.reset()
+  if (!actionButtons.size && !gestures.some(Boolean) && !held.size && !locked.value.some(Boolean))
+    return
+  actionButtons.clear()
+  for (const gesture of gestures) clearTimeout(gesture?.timer)
+  gestures.fill(null)
+  origins.value.fill(null)
   locked.value.fill(false)
   held.clear()
   buttons.value.fill(false)
   axes.value.fill(0)
   publish()
 }
-defineExpose({ reset })
+defineExpose({ reset, stickGesture })
 onMounted(() => {
   window.addEventListener('blur', reset)
   document.addEventListener('visibilitychange', reset)
@@ -195,6 +334,20 @@ onBeforeUnmount(() => {
   user-select: none;
   font-size: calc(min(9cqw, (100cqh - 72px) / 6.7, 46px) * var(--pad-scale, 1));
   -webkit-tap-highlight-color: transparent;
+}
+// Removing the animation on press immediately restores the selected opacity.
+// Releasing the control restarts its delay independently of other fingers.
+.fade-idle {
+  :deep(.custom-action:not(.held)),
+  button:not(.held),
+  .stick:not(.floating, .locked, .held) {
+    animation: dim-idle 400ms ease 3s forwards;
+  }
+}
+@keyframes dim-idle {
+  to {
+    opacity: 0.28;
+  }
 }
 button,
 .stick {
@@ -234,7 +387,10 @@ button {
     font: bold 0.36em system-ui;
   }
 }
-.stick.latchable:active:not(.locked)::before {
+.stick.floating {
+  pointer-events: none;
+}
+.stick.latchable:is(.held, .floating):not(.locked)::before {
   content: '';
   position: absolute;
   inset: -1px;

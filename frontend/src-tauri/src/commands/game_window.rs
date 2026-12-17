@@ -698,7 +698,7 @@ impl Window {
         }
         let text = format!(
             "{w} × {h}   {fps:.0} FPS   {mbps:.1} Mbit/s   RTP −{lost}   {}",
-            if self.pads.iter().any(|p| p.mouse_mode) {
+            if self.options.pad_mouse && self.has_controller() {
                 "Pad → Maus"
             } else if self.has_controller() {
                 "Pad"
@@ -774,13 +774,13 @@ impl Window {
             // Neutralize held buttons and sticks before accepting new input.
             self.wait_release = true;
         }
+        self.options.pad_mouse = hud.input_profile.as_ref().is_some_and(|input| input.pad_mouse);
         if self.embedded {
             if let Some(input) = hud.input_profile.as_ref() {
                 self.options.relative = input.relative;
                 self.options.mouse_speed = input.mouse_speed.clamp(0.1, 3.);
                 self.options.deadzone = input.deadzone.clamp(0., 0.5);
                 self.options.swap_face = input.swap_face;
-                self.options.pad_mouse = input.pad_mouse;
             }
         }
         if hud.prompt && !self.hud.prompt {
@@ -960,9 +960,7 @@ struct SessionPad {
     buttons: [bool; 16],
     axes: [i16; 4],
     triggers: [Option<u8>; 2],
-    mouse_mode: bool,
     mouse_buttons: [bool; 3],
-    start_at: Option<Instant>,
     last_move: Instant,
 }
 
@@ -972,7 +970,6 @@ impl SessionPad {
         self.axes = [0; 4];
         self.triggers = [None; 2];
         self.mouse_buttons = [false; 3];
-        self.start_at = None;
     }
     fn new(sdl: &sdl2::Sdl) -> Self {
         Self {
@@ -985,9 +982,7 @@ impl SessionPad {
             buttons: [false; 16],
             axes: [0; 4],
             triggers: [Some(0); 2],
-            mouse_mode: false,
             mouse_buttons: [false; 3],
-            start_at: None,
             last_move: Instant::now(),
         }
     }
@@ -1001,8 +996,6 @@ impl SessionPad {
     ) {
         if self.pad.as_ref().is_some_and(|p| !p.attached()) {
             self.pad = None;
-            self.mouse_mode = false;
-            self.start_at = None;
             self.last_scan = None;
         }
         if self.pad.is_none()
@@ -1052,24 +1045,7 @@ impl SessionPad {
                 .map(|a| (i32::from(pad.axis(a).max(0)) * 255 / 32767) as u8);
             axes = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY].map(|a| pad.axis(a));
         }
-        if !options.pad_mouse {
-            self.mouse_mode = false;
-        }
-        if options.pad_mouse && focused && self.pad.is_some() {
-            if buttons[9] {
-                self.start_at.get_or_insert_with(Instant::now);
-                buttons[9] = false;
-            } else if let Some(start) = self.start_at.take() {
-                if start.elapsed() >= Duration::from_millis(750) {
-                    self.mouse_mode = !self.mouse_mode;
-                } else if !self.mouse_mode {
-                    buttons[9] = true;
-                }
-            }
-        } else {
-            self.start_at = None;
-        }
-        let mouse_buttons = if self.mouse_mode {
+        let mouse_buttons = if options.pad_mouse {
             [buttons[0], buttons[2], buttons[1]]
         } else {
             [false; 3]
@@ -1081,7 +1057,7 @@ impl SessionPad {
                 self.mouse_buttons[i] = pressed;
             }
         }
-        if self.mouse_mode {
+        if options.pad_mouse {
             if self.last_move.elapsed() >= Duration::from_millis(16) {
                 let speed = |v: i16| {
                     if v.unsigned_abs() < 6500 {
@@ -1096,7 +1072,10 @@ impl SessionPad {
                 }
                 self.last_move = Instant::now();
             }
+            // Xbox Menu/Start always belongs to the game, including held presses.
+            let start = buttons[9];
             buttons = [false; 16];
+            buttons[9] = start;
             axes = [0; 4];
             triggers = [0; 2];
         }
@@ -1249,6 +1228,26 @@ mod tests {
             });
             messages
         };
+        // A legacy profile enabled the old hold gesture, never mouse mode itself.
+        let mut options: GameOptions = serde_json::from_value(json!({"padMouse":true})).unwrap();
+        assert!(!options.pad_mouse);
+        for mouse in [false, true] {
+            options.pad_mouse = mouse;
+            for pressed in [true, false] {
+                // SAFETY: Start is one of the virtual buttons allocated above.
+                assert_eq!(unsafe {
+                    sys::SDL_JoystickSetVirtualButton(joystick, Button::Start as i32, pressed as u8)
+                }, 0);
+                api.update();
+                let mut events = Vec::new();
+                session.poll(true, &options, &mut HashSet::new(), |m| {
+                    events.push(m);
+                    true
+                });
+                assert!(events.contains(&json!({"type":"gamepadbutton","index":9,"pressed":pressed})));
+                session.poll(true, &options, &mut HashSet::new(), |_| panic!("duplicate edge"));
+            }
+        }
         // SAFETY: all writes use valid axes/buttons of the still-attached device.
         unsafe {
             for axis in [Axis::TriggerLeft, Axis::TriggerRight] {

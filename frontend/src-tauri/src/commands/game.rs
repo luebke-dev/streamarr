@@ -374,6 +374,8 @@ pub struct GameOptions {
     pub swap_face: bool,
     pub rumble: bool,
     pub background_pad: bool,
+    // Session-only toolbar state. Ignore the old saved hold-to-toggle preference.
+    #[serde(skip)]
     pub pad_mouse: bool,
     pub mute_unfocused: bool,
     pub keep_awake: bool,
@@ -405,7 +407,7 @@ impl Default for GameOptions {
             swap_face: false,
             rumble: true,
             background_pad: false,
-            pad_mouse: true,
+            pad_mouse: false,
             mute_unfocused: false,
             keep_awake: true,
             controllers: 1,

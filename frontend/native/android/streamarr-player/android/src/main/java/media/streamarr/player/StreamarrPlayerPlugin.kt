@@ -129,8 +129,57 @@ class StreamarrPlayerPlugin : Plugin() {
         pad?.resume()
     }
 
+    private var lens: android.widget.Magnifier? = null
+
+    private fun hideLens() {
+        if (Build.VERSION.SDK_INT >= 28) lens?.dismiss()
+        lens = null
+    }
+
+    @PluginMethod
+    fun gameLens(call: PluginCall) {
+        val target = activity ?: return call.resolve()
+        target.runOnUiThread {
+            val surface = gameDisplay.renderer
+            val x = call.getFloat("x")
+            val y = call.getFloat("y")
+            if (Build.VERSION.SDK_INT < 28 || surface == null || !surface.isShown ||
+                !surface.holder.surface.isValid || systemPip != PipContent.NONE || gameWindow == null ||
+                x == null || y == null || !target.hasWindowFocus()) {
+                hideLens()
+                return@runOnUiThread call.resolve()
+            }
+            val web = bridge.webView
+            val location = IntArray(2)
+            web.getLocationInWindow(location)
+            val wx = location[0] + x * web.width
+            val wy = location[1] + y * web.height
+            surface.getLocationInWindow(location)
+            val sx = (wx - location[0]).coerceIn(0f, surface.width.toFloat())
+            val sy = (wy - location[1]).coerceIn(0f, surface.height.toFloat())
+            val dp = web.resources.displayMetrics.density
+            runCatching {
+                val current = lens ?: (if (Build.VERSION.SDK_INT >= 29) {
+                    android.widget.Magnifier.Builder(surface)
+                        .setSize((216 * dp).toInt(), (104 * dp).toInt())
+                        .setInitialZoom(2.5f).setCornerRadius(14 * dp).build()
+                } else {
+                    @Suppress("DEPRECATION")
+                    android.widget.Magnifier(surface)
+                }).also { lens = it }
+                if (Build.VERSION.SDK_INT >= 29) {
+                    val offset = if (sy < 162 * dp) 100 * dp else -100 * dp
+                    current.show(sx, sy, sx, sy + offset)
+                } else current.show(sx, sy)
+                if (call.getBoolean("refresh") == true) current.update()
+            }.onFailure { hideLens() }
+            call.resolve()
+        }
+    }
+
     // A visible PiP WebView may never receive DOM blur or visibilitychange.
     private fun releaseGameInputs() {
+        hideLens()
         if (gameWindow != null) notifyListeners("game:pad", JSObject().put("reset", true))
     }
 
@@ -371,6 +420,7 @@ class StreamarrPlayerPlugin : Plugin() {
                 closeGamePeers()
                 pad?.close()
                 pad = null
+                hideLens()
                 gameDisplay.release(bridge.webView)
                 stopNetworkWatch?.invoke()
                 stopNetworkWatch = null
@@ -664,6 +714,7 @@ class StreamarrPlayerPlugin : Plugin() {
             closeGamePeers()
             pad?.close()
             pad = null
+            hideLens()
             gameDisplay.release(bridge.webView)
             gameWindow?.exit()
             gameWindow = null

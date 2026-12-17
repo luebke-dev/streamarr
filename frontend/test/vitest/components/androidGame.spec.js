@@ -34,6 +34,7 @@ vi.mock('src/utils/gamePreferences', async (original) => ({
 }))
 vi.mock('src/services/nativePlayerCapacitor', () => ({
   setAndroidGameMode: mode,
+  androidGameLens: vi.fn(),
   androidGameNetwork: networkInfo,
   listenGameNetwork: watchNetwork,
   androidGameCodecs: async () => ['av1', 'h264'],
@@ -363,7 +364,7 @@ it('counts from the server session time even while the toolbar is hidden', async
   }
 })
 
-it('keeps only reset, cancel and save in the layout bar', async () => {
+it('limits the layout bar to editing tools and lets users preview and undo a new action', async () => {
   const view = mount(GameStreamView, {
     props: { sessionId: 'session' },
     global: {
@@ -378,11 +379,25 @@ it('keeps only reset, cancel and save in the layout bar', async () => {
   await view.get('.pad-options .full-width').trigger('click')
   const bar = view.get('.layout-tools')
   expect(bar.findAll('button').map((button) => button.attributes('aria-label'))).toEqual([
+    'playPage.layoutPreview',
+    'playPage.addAction',
+    'playPage.addWheel',
+    'playPage.layoutGrid',
+    'playPage.layoutUndo',
     'playPage.layoutReset',
     'playPage.cancel',
     'playPage.layoutSave',
   ])
   expect(view.find('.touch-pad').exists()).toBe(true)
+  await bar.get('[aria-label="playPage.addAction"]').trigger('click')
+  await view.get('.action-editor input').setValue('Pet')
+  await view.get('.action-editor').trigger('submit')
+  expect(view.get('.custom-action').text()).toBe('Pet')
+  await bar.get('[aria-label="playPage.layoutPreview"]').trigger('click')
+  expect(view.find('.editing').exists()).toBe(false)
+  await bar.get('[aria-label="playPage.layoutPreview"]').trigger('click')
+  await bar.get('[aria-label="playPage.layoutUndo"]').trigger('click')
+  expect(view.find('.custom-action').exists()).toBe(false)
   await bar.get('[aria-label="playPage.cancel"]').trigger('click')
   expect(view.find('.layout-tools').exists()).toBe(false)
   view.unmount()
@@ -620,6 +635,12 @@ it('shows estimated play time by the phone and forces saving independently of th
     await flushPromises()
     expect(view.find('.battery-time').exists()).toBe(false)
     expect(view.get('.batteries').text()).toContain('44%')
+    expect(toggle.attributes('aria-pressed')).toBe('false')
+    expect(quality.value).toMatchObject({ fps: 120, bitrate: 45, saving: false })
+    await toggle.trigger('click')
+    sampleStats.value = { phone: 81, charging: true }
+    await flushPromises()
+    expect(quality.value.saving).toBe(true)
     await toggle.trigger('click')
     expect(quality.value).toMatchObject({ fps: 120, bitrate: 45, saving: false })
     expect(localStorage.getItem(key)).toBe(saved)
@@ -753,5 +774,49 @@ it.each(['ask', 'stop', 'keep', 'cancel', 'failed'])('handles active Twitch on p
     view.unmount()
     account.user = null
     localStorage.clear()
+  }
+})
+
+it('reserves stationary holds for floating and swipe controls unless the lens was explicitly armed', async () => {
+  const { androidGameLens } = await import('src/services/nativePlayerCapacitor')
+  const key = 'streamarr.desktop.game.v1'
+  localStorage.setItem(key, JSON.stringify({ leftControl: 'floating', rightControl: 'swipe' }))
+  document.body.classList.add('streamarr-native-video')
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'live' },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await flushPromises()
+    vi.useFakeTimers()
+    androidGameLens.mockClear()
+    const video = view.get('.stream-video')
+    const container = view.get('.stream-container').element
+    container.setPointerCapture = vi.fn()
+    container.getBoundingClientRect = () => ({ left: 0, width: 800 })
+    const finger = { pointerId: 1, pointerType: 'touch', isPrimary: true, button: 0, clientX: 120, clientY: 100 }
+    for (const x of [120, 600]) {
+      await video.trigger('pointerdown', { ...finger, clientX: x })
+      await vi.advanceTimersByTimeAsync(800)
+      expect(androidGameLens).not.toHaveBeenCalled()
+      if (x === 120) expect(view.get('.stick.left').element.style.visibility).toBe('visible')
+      await video.trigger('pointercancel', { ...finger, clientX: x })
+    }
+    await video.trigger('pointerdown', finger)
+    await video.trigger('pointerup', finger)
+    const button = view.get('[aria-label="playPage.touchLens"]')
+    await button.trigger('click')
+    await video.trigger('pointerdown', finger)
+    expect(androidGameLens).toHaveBeenCalledTimes(1)
+    expect(view.get('.stick.left').element.style.visibility).toBe('hidden')
+    await video.trigger('pointerup', finger)
+    expect(androidGameLens).toHaveBeenLastCalledWith({})
+    await video.trigger('pointerdown', finger)
+    expect(view.get('.stick.left').element.style.visibility).toBe('visible')
+  } finally {
+    view.unmount()
+    document.body.classList.remove('streamarr-native-video')
+    localStorage.removeItem(key)
+    vi.useRealTimers()
   }
 })
