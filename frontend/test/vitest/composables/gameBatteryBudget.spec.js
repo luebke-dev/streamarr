@@ -47,3 +47,21 @@ it('uses laptop runtime while learning and releases the limit when plugged in', 
     bitrate: 8,
   })
 })
+
+it('ignores stale battery limits on external power but retains heat protection', () => {
+  const profile = {
+    fps: 120,
+    bitrate: 45,
+    adaptive: true,
+    dynamicResolution: true,
+    energySaver: true,
+  }
+  const low = { phone: 9, constrained: true, powerSave: true }
+  expect(gameLimits(profile, low).saving).toBe(true)
+  expect(gameLimits(profile, { ...low, charging: true })).toMatchObject({
+    saving: false,
+    fps: 120,
+    bitrate: 45,
+  })
+  expect(gameLimits(profile, { ...low, charging: true, hot: true }).saving).toBe(true)
+})

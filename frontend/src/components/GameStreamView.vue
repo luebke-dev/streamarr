@@ -20,7 +20,7 @@
       :inert="!!gameDialog"
       ref="streamContainerRef"
       class="stream-container"
-      :class="{ editing }"
+      :class="{ editing: editing && !preview && !editorAction, 'layout-grid': editing && grid && !preview }"
       @pointerdown.capture="handleSurface"
       @pointermove.capture="handleSurface"
       @pointerup.capture="handleSurface"
@@ -28,7 +28,20 @@
       @lostpointercapture.capture="handleSurface"
       @click.capture="intercept"
     >
+      <div v-if="editing && guide" class="layout-guides" :style="{ '--guide-x':guide.x+'px','--guide-y':guide.y+'px' }" />
+      <TouchActionEditor v-if="editing && editorAction" :item="positions[editorAction.id]" :radial="editorAction.radial"
+        @close="editorAction=null" @remove="changeAction(null)" @save="changeAction"/>
       <div v-if="editing" class="layout-tools">
+        <q-btn flat dense :icon="preview?'mdi-pencil':'mdi-eye-outline'" :aria-pressed="preview" :aria-label="$t('playPage.layoutPreview')" @click="togglePreview" />
+        <span v-if="preview" class="layout-hint">{{ $t('playPage.previewHint') }}</span>
+        <template v-else>
+        <template v-if="controls.touchMode==='pad' && !keyboard">
+          <q-btn flat dense icon="mdi-plus-circle-outline" :aria-label="$t('playPage.addAction')" @click="openAction(false)" />
+          <q-btn flat dense icon="mdi-chart-donut" :aria-label="$t('playPage.addWheel')" @click="openAction(true)" />
+          <q-btn v-if="positions[selected]?.items" flat dense icon="mdi-pencil" :aria-label="$t('playPage.editAction')" @click="openAction(isWheel(positions[selected]),selected)" />
+        </template>
+        <q-btn flat dense icon="mdi-grid" :aria-label="$t('playPage.layoutGrid')" :color="grid?'primary':undefined" :aria-pressed="grid" @click="grid=!grid" />
+        <q-btn flat dense icon="mdi-undo" :aria-label="$t('playPage.layoutUndo')" :disable="!canUndo" @click="undo" />
         <q-btn
           flat
           dense
@@ -55,6 +68,7 @@
           <q-icon name="mdi-resize" size="18px" />
           <input
             v-model.number="size"
+            @change="endResize"
             type="range"
             min="50"
             max="200"
@@ -64,6 +78,7 @@
           <output>{{ size }}%</output>
         </label>
         <span v-else class="layout-hint">{{ $t('playPage.layoutHint') }}</span>
+        </template>
       </div>
       <!-- The transparent Android video still participates in hit testing. Paint controls last. -->
       <div
@@ -88,14 +103,24 @@
               !keyboard &&
               !controllerConnected)
         "
-        :key="String(editing) + personal"
+        :key="String(editing) + personal + layouts.game.value.index + preview"
         :class="{ 'edge-controls': android }"
+        :preview="preview"
+        :gcd-seconds="controls.gcdSeconds"
+        :actions-blocked="interrupted || !!gameDialog || settingsOpen || !!editorAction"
+        @key="stream.key"
+        :fade="controls.touchFade && !editing"
+        :left-control="controls.leftControl"
+        :movement-speed="controls.movementSpeed"
+        :right-control="controls.rightControl"
+        :speed="controls.cameraSpeed"
+        @toggle-toolbar="!editing && toggleByTap()"
         :lock-left="controls.lockLeft"
         :lock-right="controls.lockRight"
         :lock-radius="controls.lockRadius"
         :positions="positions"
         :style="{
-          opacity: editing ? 1 : controls.touchOpacity / 100,
+          opacity: editing && !preview ? 1 : controls.touchOpacity / 100,
           '--pad-scale': controls.touchScale / 100,
           '--pad-inset': controls.touchInset + 'px',
         }"
@@ -109,7 +134,7 @@
           controls.touchMode === 'mouse' &&
           !keyboard
         "
-        :key="'mouse' + editing + personal"
+        :key="'mouse' + editing + personal + layouts.game.value.index"
         :positions="positions"
         :speed="controls.mouseSpeed"
         @move="stream.moveMouse"
@@ -305,12 +330,20 @@
               @click="selectProfile(own)"
             />
           </div>
+          <GameProfilePicker v-if="personal" :layouts="layouts" />
+          <label class="row items-center justify-between q-mt-sm">
+            {{ $t('playPage.sharedGcd') }}
+            <select class="gcd-select" v-model="controls.gcdSeconds">
+              <option :value="0">{{ $t('playPage.gcdOff') }}</option>
+              <option v-for="n in 40" :key="n" :value="n/10">{{ (n/10).toLocaleString() }} s</option>
+            </select>
+          </label>
         </div>
         <details v-if="desktop && embedded">
           <summary>{{ $t('playPage.gameInputProfile') }}</summary>
           <div class="column">
             <q-toggle
-              v-for="name in ['relative', 'swapMouse', 'reverseScroll', 'swapFace', 'padMouse']"
+              v-for="name in ['relative', 'swapMouse', 'reverseScroll', 'swapFace']"
               :key="name"
               v-model="controls[name]"
               dense
@@ -347,14 +380,21 @@
           :disable="toolbarLocked"
           @click="beginEdit"
         />
+        <div v-if="controls.touchMode === 'pad'" class="column q-gutter-y-sm q-mb-sm">
+          <q-toggle dense v-model="controls.touchFade" :label="$t('playPage.touchFade')" />
+          <q-toggle v-if="!desktop && touchDevice" dense v-model="controls.touchLens" :label="$t('playPage.touchLens')" />
+          <small v-if="!desktop && touchDevice && controls.touchLens">{{ $t('playPage.touchLensHint') }}</small>
+        </div>
+        <TouchCameraSettings v-if="controls.touchMode === 'pad'" left v-model="controls.leftControl" v-model:speed="controls.movementSpeed" />
+        <TouchCameraSettings v-if="controls.touchMode === 'pad'" v-model="controls.rightControl" v-model:speed="controls.cameraSpeed" />
         <div class="row items-center justify-between q-mb-xs">
           <strong>{{ $t('playPage.lockSticks') }}</strong>
-          <q-toggle v-model="controls.lockLeft" dense :label="$t('playPage.lockLeft')" />
-          <q-toggle v-model="controls.lockRight" dense :label="$t('playPage.lockRight')" />
+          <q-toggle v-if="['stick', 'floating'].includes(controls.leftControl)" v-model="controls.lockLeft" dense :label="$t('playPage.lockLeft')" />
+          <q-toggle v-if="['stick', 'floating'].includes(controls.rightControl)" v-model="controls.lockRight" dense :label="$t('playPage.lockRight')" />
         </div>
         <label
           v-for="field in fields"
-          v-show="field.key !== 'lockRadius' || controls.lockLeft || controls.lockRight"
+          v-show="field.key !== 'lockRadius' || (['stick', 'floating'].includes(controls.leftControl) && controls.lockLeft) || (['stick', 'floating'].includes(controls.rightControl) && controls.lockRight)"
           :key="field.key"
           >{{ $t('playPage.' + field.key) }} · {{ controls[field.key] }}
           <input
@@ -367,7 +407,7 @@
         </label>
       </div>
       <div
-        v-if="editing"
+        v-if="editing && !preview"
         class="camera-placeholder"
         data-move="facecam"
         :style="{
@@ -533,6 +573,19 @@
             }}</span>
             <q-tooltip v-if="desktop">{{ $t('playPage.gameMouseShortcut') }}</q-tooltip>
             <q-tooltip v-else class="lt-lg">{{ $t('playPage.gamePointerLock') }}</q-tooltip>
+          </q-btn>
+          <q-btn
+            v-if="desktop && controllerConnected"
+            flat
+            dense
+            size="15px"
+            icon="mdi-cursor-default-outline"
+            :color="padMouseActive ? 'primary' : undefined"
+            :aria-label="$t('playPage.inputpadMouse')"
+            :aria-pressed="padMouseActive"
+            @click="padMouseActive = !padMouseActive"
+          >
+            <q-tooltip>{{ $t('playPage.inputpadMouse') }}</q-tooltip>
           </q-btn>
           <q-btn
             v-if="!touchDevice"
@@ -1112,6 +1165,7 @@
 </template>
 
 <script setup>
+import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { shortcutMap } from 'src/utils/gameShortcuts'
 import { useI18n } from 'vue-i18n'
@@ -1120,11 +1174,17 @@ import { usePosterSource } from 'src/composables/usePosterSource'
 import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
 import TouchTrackpad from './TouchTrackpad.vue'
+import { useGameLens } from 'src/composables/useGameLens'
+import { isWheel } from 'src/utils/touchActions'
+import { auraSource } from 'src/composables/useAuraWatch'
+import GameProfilePicker from './GameProfilePicker.vue'
+import TouchActionEditor from './TouchActionEditor.vue'
 import TouchGamepad from './TouchGamepad.vue'
-import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick, provide } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import {
+  androidGameLens,
   androidGameCodecs,
   androidGameNetwork,
   listenGameNetwork,
@@ -1235,7 +1295,7 @@ const android = isAndroidApp()
 const immersive = ref(false)
 const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
-const { controls, personal, selectProfile, flush } = useGameControlProfile(props.gameId, auth)
+const { controls, personal, selectProfile, flush, layouts } = useGameControlProfile(props.gameId, auth)
 const saved = readPreferences()
 const shortcuts = shortcutMap(saved.shortcuts)
 const warningsEnabled = ref(saved.warnings !== false)
@@ -1369,8 +1429,17 @@ function resizeTo(size) {
 
 const keyboard = ref(false)
 const settingsOpen = ref(false)
-const { editing, positions, selected, size, editLayout, finishLayout, resetLayout, intercept } =
-  useGameLayout(controls)
+const { editing, positions, selected, size, editLayout, finishLayout, resetLayout, intercept,
+  grid, guide, preview, togglePreview, canUndo, undo, action, endResize } = useGameLayout(controls)
+const editorAction = ref(null)
+function openAction(radial,id) {
+  editorAction.value = {radial,id:id || 'action-'+generateDeviceId()}
+}
+function changeAction(value) {
+  action(editorAction.value.id, value)
+  editorAction.value = null
+}
+watch(editing, value=>{ if (!value) editorAction.value=null })
 function updateFrame(frame, key = 'pip') {
   if (!editing.value && !toolbarLocked.value)
     controls.value.touchLayout = { ...controls.value.touchLayout, [key]: frame }
@@ -1386,6 +1455,7 @@ function toggleGameVideo() {
   if (!padMenu.value) toolbarVisible.value = false
 }
 function beginEdit() {
+  touchPad.value?.reset()
   settingsOpen.value = false
   if (gameVideo.value?.visible) gameVideo.value.dismiss()
   editLayout()
@@ -1401,7 +1471,14 @@ function chooseMode(mode) {
   controls.value.touchMode = !keyboard.value && controls.value.touchMode === mode ? 'off' : mode
   keyboard.value = settingsOpen.value = false
 }
+const lensArmed = ref(false)
 const tools = computed(() => [
+  ...(lensEnabled.value ? [{
+    icon: 'mdi-magnify-plus-outline',
+    label: 'touchLens',
+    active: lensArmed.value,
+    run: () => { lensArmed.value = !lensArmed.value },
+  }] : []),
   {
     icon: 'mdi-mouse',
     label: 'gameTrackpad',
@@ -1470,7 +1547,11 @@ const stream = useLightraysStreaming({
   phoneRumble,
   android,
   onDetached: detached,
-  onInputReset: () => touchPad.value?.reset(),
+  onInputReset: () => {
+    lensArmed.value = false
+    lens.reset()
+    touchPad.value?.reset()
+  },
   onPadMenu,
   quality: effective,
   nativeQuality: desktop
@@ -1496,6 +1577,10 @@ const stream = useLightraysStreaming({
         ],
       })
     : null,
+})
+provide(auraSource, {
+  scope: () => auth.user?.guid && props.gameId && [auth.user.guid, props.gameId, layouts.game.value.index],
+  check: stream.checkAura,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
 const localPlayer = { id: generateDeviceId(), kind: desktop ? 'desktop' : android ? 'android' : 'browser' }
@@ -1709,13 +1794,15 @@ if (android || desktop)
   watch(stats, (value) => {
     if (!value || interrupted.value) return
     const previous = effective.value
+    const pluggedIn = android && value.charging === true && !device.value.charging
+    if (pluggedIn) forceSaving.value = false
     const budget = estimateBattery(value, quality.value.energySaver ? quality.value.playMinutes : 0)
     device.value = { ...value, ...budget }
     if (value.network)
       linkInfo.value = { frequency: value.frequency, ethernet: value.network === 'ethernet' }
     if (android) syncNetwork()
     if (previous.fps !== effective.value.fps || previous.bitrate !== effective.value.bitrate)
-      stream.applyQuality(false, true)
+      stream.applyQuality(false, !pluggedIn)
   })
 let disposed = false
 let sessionOrigin
@@ -1863,6 +1950,10 @@ const videoRef = ref(null)
 const streamContainerRef = ref(null)
 const toolbarVisible = ref(!android || !touchDevice)
 const toolbarLocked = ref(false)
+const padMouseActive = ref(false)
+watch([() => props.sessionId, controllerConnected], () => {
+  padMouseActive.value = false
+})
 const captureMouse = computed(
   () =>
     embedded.value &&
@@ -1949,7 +2040,7 @@ if (desktop) {
       mouseSpeed: controls.value.mouseSpeed,
       deadzone: controls.value.deadzone,
       swapFace: controls.value.swapFace,
-      padMouse: controls.value.padMouse,
+      padMouse: padMouseActive.value,
     },
     ...desktopGameHud({
       title: props.gameTitle,
@@ -2087,13 +2178,35 @@ function onPadMenu(action) {
 // Only a tap that starts on the uncovered game surface belongs to the toolbar.
 // Prevent the synthetic mouse click that would also capture the pointer in the game.
 let tap = null
+const lens = useGameLens(videoRef, android ? androidGameLens : null, (pointerId) => {
+  if (tap?.id === pointerId) tap = null
+})
+const lensEnabled = computed(() => touchDevice && !desktop && controls.value.touchLens &&
+  controls.value.touchMode === 'pad' && streaming.value && !editing.value && !keyboard.value &&
+  !settingsOpen.value && !interrupted.value && !gameDialog.value)
+watch(lensEnabled, (enabled) => {
+  if (!enabled) lens.reset()
+})
+watch([lensEnabled, toolbarVisible], () => { lensArmed.value = false })
 function handleSurface(event) {
   if (editing.value) {
     tap = null
+    if (preview.value && touchPad.value && event.pointerType === 'touch') {
+      const free = event.target === videoRef.value || event.target === event.currentTarget
+      if (touchPad.value.stickGesture(event, free)) return
+    }
     return intercept(event)
   }
   if (!touchDevice || ((!desktop || embedded.value) && event.pointerType === 'mouse')) return
   const surface = event.target === videoRef.value || event.target === event.currentTarget
+  if (lensArmed.value && event.type === 'pointerdown' && lens.handle(event, surface, true)) {
+    event.preventDefault()
+    lensArmed.value = false
+    return
+  }
+  // An active stick owns its pointer until release, even when held still.
+  if (touchPad.value?.stickGesture?.(event, surface)) return
+  if (lensEnabled.value && lens.handle(event, surface)) return
   if (event.type === 'pointerdown') {
     if (!surface || event.button !== 0 || !event.isPrimary) return
     event.preventDefault()
@@ -2126,7 +2239,9 @@ onBeforeRouteLeave(() => {
     return false
   }
   if (editing.value && !stopRequested) {
-    finishLayout(false)
+    if (editorAction.value) editorAction.value=null
+    else if (preview.value) togglePreview()
+    else finishLayout(false)
     return false
   }
   if (gameVideo.value?.visible && !stopRequested) {
@@ -2587,6 +2702,15 @@ async function onBack() {
   }
 }
 
+.stream-container :deep(.game-lens) {
+  position: absolute;
+  pointer-events: none;
+  z-index: 4;
+  border: 1px solid #ffffff99;
+  border-radius: 14px;
+  box-shadow: 0 4px 20px #0009;
+}
+
 .stream-video {
   width: 100%;
   height: 100%;
@@ -2764,6 +2888,13 @@ async function onBack() {
   span {
     color: #b6c7d9;
   }
+}
+.gcd-select {
+  background: #172539;
+  color: white;
+  padding: 8px;
+  border: 0;
+  border-radius: 10px;
 }
 .profile-switch {
   display: grid;
@@ -2978,10 +3109,23 @@ async function onBack() {
   color: white;
   z-index: 2;
 }
+.layout-grid::before {
+  background-image: linear-gradient(#a7dcff35 1px, transparent 1px),linear-gradient(90deg,#a7dcff35 1px, transparent 1px) !important;
+  background-size:24px 24px !important;
+  background-position:calc(50% + 12px) calc(50% + 12px) !important;
+}
+.layout-guides {
+  position:absolute;inset:0;pointer-events:none;z-index:35;
+  background:linear-gradient(#72e4ff,#72e4ff) var(--guide-x) 0/1px 100% no-repeat,
+    linear-gradient(#72e4ff,#72e4ff) 0 var(--guide-y)/100% 1px no-repeat;
+}
 .layout-tools {
   position: absolute;
+  flex-wrap:wrap;
+  justify-content:center;
+  width:max-content;
   z-index: 40;
-  top: 24%;
+  top: max(18%, env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   display: flex;
@@ -2998,7 +3142,7 @@ async function onBack() {
   }
   .layout-size,
   .layout-hint {
-    width: min(230px, calc(95vw - 150px));
+    width: min(210px, 85vw);
     display: flex;
     align-items: center;
     justify-content: center;

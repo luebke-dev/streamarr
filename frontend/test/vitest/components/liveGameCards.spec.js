@@ -223,3 +223,17 @@ it('marks a connected player on load and ignores an older event after pause', as
   wrapper.unmount()
   expect(ws.offGlobalEvent).toHaveBeenCalledWith('device_playback', update)
 })
+
+it('requests a preview ticket and keeps the snapshot under the live canvas', async () => {
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [{ ...active, preview_ticket: 'card-only' }] : [],
+  }))
+  await show()
+  expect(mocks.get).toHaveBeenCalledWith('/api/lightrays/sessions', {
+    params: { previews: true, live_preview: true },
+  })
+  const picture = wrapper.get('.picture')
+  expect(picture.get('canvas').attributes('aria-hidden')).toBe('true')
+  expect(picture.attributes('src')).toBe('data:image/jpeg;base64,YWJj')
+  expect(wrapper.html()).not.toContain('card-only')
+})

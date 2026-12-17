@@ -27,6 +27,12 @@
             class="rounded-borders"
             no-spinner
           >
+            <LiveGamePreview
+              v-if="item.live?.preview_ticket"
+              :key="item.live.session_id"
+              :session-id="item.live.session_id"
+              :ticket="item.live.preview_ticket"
+            />
             <!-- Dark gradient overlay -->
             <div class="absolute-full overlay-gradient"></div>
 
@@ -64,6 +70,7 @@
 </template>
 
 <script>
+import LiveGamePreview from 'src/components/LiveGamePreview.vue'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, defineComponent, ref, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -79,7 +86,7 @@ import { logger } from 'src/utils/logger'
 
 export default defineComponent({
   name: 'ContinueWatching',
-  components: { ArtworkImage },
+  components: { ArtworkImage, LiveGamePreview },
   props: {
     contentType: {
       type: String,
@@ -129,7 +136,7 @@ export default defineComponent({
         if (pending === version) pending = null
       }
     }
-    // LightRays caches captures for eight seconds. Only poll this often while live.
+    // Refresh session metadata, preview tickets and fallback snapshots independently of video.
     const timer = useInterval(refreshSessions, 15000)
     const previewTimer = useInterval(refreshSessions, 8500)
     watch(() => sessions.value.length > 0, (live) => {

@@ -30,14 +30,21 @@ export const defaults = {
   resolution: 'auto',
   touchMode: 'pad',
   touchLayout: {},
+  gcdSeconds: 0,
   gameVolume: 100,
   pipGameVolume: 100,
   pipVideoVolume: 100,
   touchScale: 100,
+  touchFade: true,
+  touchLens: true,
   touchOpacity: 90,
   touchInset: 0,
   lockLeft: true,
   lockRight: true,
+  leftControl: 'stick',
+  movementSpeed: 1,
+  rightControl: 'stick',
+  cameraSpeed: 1,
   lockRadius: 150,
   fps: 60,
   bitrate: 0,
@@ -59,7 +66,6 @@ export const defaults = {
   hiddenTools: [],
   controllers: 1,
   swapFace: false,
-  padMouse: true,
   relative: true,
   swapMouse: false,
   reverseScroll: false,
@@ -227,14 +233,15 @@ export function gameBatteryBudget() {
 
 export function gameLimits(settings, device = {}) {
   const low = device.phone != null && !device.charging && device.phone <= 20
+  const batteryLimit = !device.charging && (device.powerSave || low)
   const saving = !!(
     settings.forceSaving ||
-    (settings.energySaver && (device.hot || device.powerSave || low || device.constrained))
+    (settings.energySaver && (device.hot || batteryLimit || (!device.charging && device.constrained)))
   )
   let fps = settings.fps
   if (saving) fps = Math.min(fps, 30)
   else if (settings.dynamicResolution && settings.adaptive) {
-    if (device.hot || device.powerSave || low) fps = Math.min(fps, 60)
+    if (device.hot || batteryLimit) fps = Math.min(fps, 60)
     else if (device.warm || (device.phone != null && !device.charging && device.phone <= 30))
       fps = Math.min(fps, 90)
   }

@@ -20,7 +20,9 @@
           emit-value
           map-options
           :label="$t('mediaDetail.runtime')"
-          :hint="sharedRuntime ? $t('mediaDetail.sharedRuntimeHint') : $t('mediaDetail.runtimeHint')"
+          :hint="
+            sharedRuntime ? $t('mediaDetail.sharedRuntimeHint') : $t('mediaDetail.runtimeHint')
+          "
           :loading="loadingRuntimes"
         />
       </div>
@@ -51,13 +53,27 @@
         />
       </div>
 
+      <div class="col-12">
+        <RunnerSettings
+          v-model="gameEnv"
+          :kind="selected?.kind"
+          :profile="selected?.runtime_profile"
+          :inherited="selected?.env"
+        />
+        <q-banner
+          v-if="runtime && !selected && !loadingRuntimes"
+          dense
+          class="bg-transparent text-warning"
+          >{{ t('runner.missing') }}</q-banner
+        >
+      </div>
       <div class="col-12 flex justify-end">
         <q-btn
           color="primary"
           icon="mdi-content-save"
           :label="$t('common.save')"
           :loading="saving"
-          :disable="Boolean(validationError) || !hasChanges"
+          :disable="Boolean(validationError) || !hasChanges || !validLimits(gameEnv)"
           @click="save"
         />
       </div>
@@ -66,6 +82,8 @@
 </template>
 
 <script setup>
+import RunnerSettings from './RunnerSettings.vue'
+import { validLimits } from './runnerSettings'
 import { computed, ref, watch, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -101,9 +119,12 @@ const isGame = computed(() => props.mediaItem?.media_type === MediaTypes.GAMES)
 const normalizedImage = computed(() => normalizeDockerImage(dockerImage.value))
 const validationError = computed(() => validateDockerImage(normalizedImage.value))
 
-const sharedRuntime = computed(() =>
-  runtimes.value.some((entry) => entry.name === runtime.value && entry.state_scope === 'user'),
+const gameEnv = ref({})
+const originalEnv = ref('{}')
+const selected = computed(() =>
+  runtimes.value.find((r) => r.name === runtime.value || r.guid === runtime.value),
 )
+const sharedRuntime = computed(() => selected.value?.state_scope === 'user')
 
 const runtimeOptions = computed(() =>
   runtimes.value.map((r) => ({
@@ -124,7 +145,8 @@ const hasChanges = computed(
   () =>
     normalizedImage.value !== originalImage.value ||
     (runtime.value || '') !== (originalRuntime.value || '') ||
-    appRef.value !== originalAppRef.value,
+    appRef.value !== originalAppRef.value ||
+    JSON.stringify(gameEnv.value) !== originalEnv.value,
 )
 
 watch(
@@ -137,6 +159,8 @@ watch(
     originalRuntime.value = runtime.value
     appRef.value = String(lr.app_ref || '').trim()
     originalAppRef.value = appRef.value
+    gameEnv.value = { ...(lr.env || {}) }
+    originalEnv.value = JSON.stringify(gameEnv.value)
   },
   { immediate: true },
 )
@@ -203,13 +227,17 @@ async function save() {
   try {
     const extraData = parseExtraData(props.mediaItem)
     const existing =
-      extraData.lightrays && typeof extraData.lightrays === 'object' && !Array.isArray(extraData.lightrays)
+      extraData.lightrays &&
+      typeof extraData.lightrays === 'object' &&
+      !Array.isArray(extraData.lightrays)
         ? { ...extraData.lightrays }
         : {}
 
     setOrDelete(existing, 'docker_image', image)
     setOrDelete(existing, 'profile', runtime.value || '')
     setOrDelete(existing, 'app_ref', appRef.value)
+    if (Object.keys(gameEnv.value).length) existing.env = { ...gameEnv.value }
+    else delete existing.env
 
     if (Object.keys(existing).length > 0) {
       extraData.lightrays = existing
@@ -224,6 +252,7 @@ async function save() {
     originalImage.value = image
     originalRuntime.value = runtime.value
     originalAppRef.value = appRef.value
+    originalEnv.value = JSON.stringify(gameEnv.value)
     $q.notify({ type: 'positive', message: t('mediaDetail.streamingSettingsSaved') })
     emit('media-updated', updated)
   } catch {

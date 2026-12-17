@@ -141,8 +141,8 @@
       <p class="q-pa-md">
         {{
           label(
-            'Start am Controller 750 ms halten, um die Maussteuerung umzuschalten.',
-            'Hold Start for 750 ms to toggle controller mouse mode.',
+            '„Controller als Maus“ über das Pfeilsymbol in der Spielleiste umschalten. Die Menütaste bleibt im Spiel verfügbar.',
+            'Toggle controller mouse mode with the pointer icon in the game toolbar. Start stays available in the game.',
           )
         }}
       </p>
@@ -278,7 +278,6 @@ const toggles = [
   ['reverseScroll', 'Scrollrichtung umkehren', 'Reverse scrolling'],
   ['grabKeyboard', 'Systemtasten einfangen', 'Capture system keys'],
   ['rumble', 'Controller-Vibration', 'Controller vibration'],
-  ['padMouse', 'Maus per Controller', 'Controller mouse mode'],
   ['swapFace', 'A/B und X/Y tauschen', 'Swap A/B and X/Y'],
   ['backgroundPad', 'Controller bei Fokusverlust aktiv', 'Background controller input'],
   ['muteUnfocused', 'Ton bei Fokusverlust aus', 'Mute on focus loss'],

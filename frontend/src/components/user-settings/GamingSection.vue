@@ -37,14 +37,21 @@
                 { value: 'off', label: t('settings.gameTouchOff') },
               ]"
             />
+            <div v-if="controls.touchMode === 'pad'" class="column q-gutter-y-sm q-mb-sm">
+              <q-toggle dense v-model="controls.touchFade" :label="$t('playPage.touchFade')" />
+              <q-toggle v-if="!isDesktopApp()" dense v-model="controls.touchLens" :label="$t('playPage.touchLens')" />
+              <small v-if="!isDesktopApp() && controls.touchLens">{{ $t('playPage.touchLensHint') }}</small>
+            </div>
+            <TouchCameraSettings v-if="controls.touchMode === 'pad'" left v-model="controls.leftControl" v-model:speed="controls.movementSpeed" />
+            <TouchCameraSettings v-if="controls.touchMode === 'pad'" v-model="controls.rightControl" v-model:speed="controls.cameraSpeed" />
             <div class="row items-center">
               <span class="q-mr-sm">{{ t('playPage.lockSticks') }}</span>
-              <q-toggle v-model="controls.lockLeft" :label="t('playPage.lockLeft')" />
-              <q-toggle v-model="controls.lockRight" :label="t('playPage.lockRight')" />
+              <q-toggle v-if="['stick', 'floating'].includes(controls.leftControl)" v-model="controls.lockLeft" :label="t('playPage.lockLeft')" />
+              <q-toggle v-if="['stick', 'floating'].includes(controls.rightControl)" v-model="controls.lockRight" :label="t('playPage.lockRight')" />
             </div>
             <div
               v-for="field in touchFields"
-              v-show="field.key !== 'lockRadius' || controls.lockLeft || controls.lockRight"
+              v-show="field.key !== 'lockRadius' || (['stick', 'floating'].includes(controls.leftControl) && controls.lockLeft) || (['stick', 'floating'].includes(controls.rightControl) && controls.lockRight)"
               :key="field.key"
             >
               {{ t('playPage.' + field.key) }} · {{ controls[field.key] }}
@@ -165,6 +172,7 @@
 </template>
 
 <script setup>
+import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
 import GameDeviceSettings from './GameDeviceSettings.vue'

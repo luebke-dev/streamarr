@@ -40,6 +40,10 @@ const PLUGIN_EVENTS = [
   'player:back',
 ]
 
+export function androidGameLens(point) {
+  nativePlugin()?.gameLens?.(point)?.catch(() => {})
+}
+
 export async function setAndroidGameMode(enabled) {
   const plugin = nativePlugin()
   if (!plugin?.setGameMode) return false

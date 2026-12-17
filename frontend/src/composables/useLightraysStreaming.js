@@ -1,3 +1,4 @@
+import { resolveWebSocketUrl } from 'src/utils/gameSocket'
 import { ref, onUnmounted, watch } from 'vue'
 import {
   androidGamePeer,
@@ -54,6 +55,21 @@ export function useLightraysStreaming({
 
   // ── Internal refs ──
   let ws = null
+  let auraId = 0, pendingAura
+  function checkAura(icon) {
+    if (!streaming.value || ws?.readyState !== 1 || pendingAura) return Promise.resolve(null)
+    return new Promise((resolve) => {
+      const id = ++auraId
+      const finish = (value) => {
+        clearTimeout(timer)
+        pendingAura = null
+        resolve(value)
+      }
+      const timer = setTimeout(() => finish(null), 650)
+      pendingAura = { id, finish }
+      ws.send(JSON.stringify({ type: 'aura', id, icon }))
+    })
+  }
   let pc = null
   let dataChannel = null
   let pointerLocked = false
@@ -282,7 +298,7 @@ export function useLightraysStreaming({
     target = startupRate()
     scaleIndex = 0
     targetFps = quality?.value.fps
-    let url = resolveWebSocketUrl(websocketUrl, sid)
+    let url = resolveWebSocketUrl(websocketUrl, sid, android)
     if (android && ticket && (instance || codecs.length)) {
       const endpoint = new URL(url)
       endpoint.searchParams.set('motion', 'true')
@@ -385,34 +401,12 @@ export function useLightraysStreaming({
     }
   }
 
-  function resolveWebSocketUrl(websocketUrl, sid) {
-    const fallbackPath = `/api/lightrays-ws/${sid}`
-    let value = websocketUrl || fallbackPath
-    if (android && getServerUrl() && /^(https?|wss?):/.test(value)) {
-      const endpoint = new URL(value)
-      if (endpoint.pathname === fallbackPath) value = endpoint.pathname + endpoint.search
-    }
-    if (value.startsWith('ws://') || value.startsWith('wss://')) {
-      return value
-    }
-    if (value.startsWith('http://') || value.startsWith('https://')) {
-      return value.replace(/^http:/, 'ws:').replace(/^https:/, 'wss:')
-    }
-    const serverUrl = getServerUrl()
-    if (serverUrl) {
-      const absolute = new URL(value.startsWith('/') ? value : `/${value}`, serverUrl)
-      return absolute
-        .toString()
-        .replace(/^http:/, 'ws:')
-        .replace(/^https:/, 'wss:')
-    }
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    const path = value.startsWith('/') ? value : `/${value}`
-    return `${proto}//${location.host}${path}`
-  }
-
   async function processMessage(event) {
     const msg = JSON.parse(event.data)
+    if (msg.type === 'aura') {
+      if (pendingAura && pendingAura.id === msg.id) pendingAura.finish(msg.present)
+      return
+    }
     if (msg.type === 'detached') {
       if (parkingSocket === ws) {
         closeTransport(true)
@@ -1429,6 +1423,7 @@ export function useLightraysStreaming({
   }
 
   function closeTransport(keepFrame = false, overlap = false) {
+    pendingAura?.finish(null)
     clearTimeout(candidateTimer)
     retireOutgoing()
     if (keepFrame && streaming.value) freezeVideo()
@@ -1901,6 +1896,7 @@ export function useLightraysStreaming({
     controllerName,
     stats,
     launchApp,
+    checkAura,
     connectWebSocket,
     retryConnection,
     keepGameActive,

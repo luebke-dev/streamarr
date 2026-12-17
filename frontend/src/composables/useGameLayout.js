@@ -4,10 +4,17 @@ import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 const controlKeys = [
   'touchMode',
   'touchLayout',
+  'gcdSeconds',
   'lockLeft',
   'lockRight',
+  'leftControl',
+  'movementSpeed',
+  'rightControl',
+  'cameraSpeed',
   'lockRadius',
   'touchScale',
+  'touchFade',
+  'touchLens',
   'touchOpacity',
   'touchInset',
   'mouseSpeed',
@@ -16,7 +23,6 @@ const controlKeys = [
   'reverseScroll',
   'deadzone',
   'swapFace',
-  'padMouse',
 ]
 
 // Only controller settings belong to a profile. Encoder settings and audio stay device-wide.
@@ -28,9 +34,68 @@ export function useGameControlProfile(gameId, auth) {
   const settings = readPreferences()
   const profile = settings.touchProfiles?.[gameId]
   const standard = ref(snapshot(settings))
-  const custom = ref(profile?.controls ? snapshot({ ...settings, ...profile.controls }) : null)
-  const personal = ref(Boolean(gameId && custom.value && profile.active))
-  const controls = computed(() => (personal.value ? custom.value : standard.value))
+  // The selected layout remains in controls for native clients and older profiles.
+  function unpack(record) {
+    if (!record?.controls) return { list: [], index: 0 }
+    const others = Array.isArray(record.others)
+      ? record.others.filter((p) => p?.controls && typeof p.name === 'string')
+      : []
+    const index =
+      Number.isInteger(record.index) && record.index >= 0 && record.index <= others.length
+        ? record.index
+        : 0
+    const list = [...others]
+    list.splice(index, 0, record)
+    return {
+      list: list.map((p) => ({
+        name: typeof p.name === 'string' ? p.name : '',
+        controls: snapshot({ ...standard.value, ...p.controls }),
+      })),
+      index,
+    }
+  }
+  const game = ref(unpack(profile))
+  const selected = computed(() => game.value.list[game.value.index])
+  const personal = ref(Boolean(gameId && selected.value && profile.active))
+  const controls = computed(() =>
+    personal.value && selected.value ? selected.value.controls : standard.value,
+  )
+  function pack() {
+    const { list, index } = game.value
+    return {
+      active: personal.value,
+      ...list[index],
+      index,
+      others: list.filter((_, i) => i !== index),
+    }
+  }
+  function choose(index) {
+    if (personal.value && game.value.list[index]) game.value.index = index
+  }
+  function validName(name) {
+    return (
+      typeof name === 'string' &&
+      name.trim().length > 0 &&
+      name.trim().length <= 40 &&
+      !game.value.list.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())
+    )
+  }
+  function copy(name) {
+    if (!personal.value || !validName(name)) return
+    const list = game.value.list
+    game.value = {
+      list: [...list, { name: name.trim(), controls: JSON.parse(JSON.stringify(controls.value)) }],
+      index: list.length,
+    }
+  }
+  function rename(name) {
+    if (personal.value && validName(name)) selected.value.name = name.trim()
+  }
+  function remove() {
+    if (!personal.value || !game.value.index) return
+    game.value = { list: game.value.list.filter((_, i) => i !== game.value.index), index: 0 }
+  }
+  const layouts = { game, choose, copy, rename, remove, validName }
 
   let cloud,
     saving,
@@ -40,8 +105,7 @@ export function useGameControlProfile(gameId, auth) {
   async function upload() {
     if (!cloud || !changed || saving) return
     const profiles = { ...cloud, default: snapshot(standard.value) }
-    if (gameId && custom.value)
-      profiles[gameId] = { active: personal.value, controls: snapshot(custom.value) }
+    if (gameId && selected.value) profiles[gameId] = pack()
     changed = false
     saving = true
     try {
@@ -62,7 +126,7 @@ export function useGameControlProfile(gameId, auth) {
       if (cloud.default) standard.value = snapshot({ ...settings, ...cloud.default })
       const synced = gameId && cloud[gameId]
       if (synced?.controls) {
-        custom.value = snapshot({ ...standard.value, ...synced.controls })
+        game.value = unpack(synced)
         personal.value = Boolean(synced.active)
       }
     } finally {
@@ -90,19 +154,20 @@ export function useGameControlProfile(gameId, auth) {
   function selectProfile(enabled) {
     if (!gameId || enabled === personal.value) return
     // Read a fresh copy so nested positions never share references with the standard.
-    if (!custom.value) custom.value = snapshot(readPreferences())
+    if (!selected.value)
+      game.value = { list: [{ name: '', controls: snapshot(readPreferences()) }], index: 0 }
     personal.value = enabled
   }
 
   watch(
-    [personal, controls],
+    [personal, controls, game],
     ([active, value]) => {
       const latest = readPreferences()
       if (!active) Object.assign(latest, value)
-      if (gameId && custom.value) {
+      if (gameId && selected.value) {
         latest.touchProfiles = {
           ...latest.touchProfiles,
-          [gameId]: { active, controls: custom.value },
+          [gameId]: pack(),
         }
       }
       writePreferences(latest)
@@ -115,7 +180,7 @@ export function useGameControlProfile(gameId, auth) {
     { deep: true, flush: 'sync' },
   )
 
-  return { controls, personal, selectProfile, flush, applyProfiles }
+  return { controls, personal, selectProfile, flush, applyProfiles, layouts }
 }
 
 // Fractions of the available travel keep even large controls inside their own
@@ -153,12 +218,43 @@ export function useGameLayout(controls) {
   const editing = computed(() => !!draft.value)
   const positions = computed(() => draft.value ?? controls.value.touchLayout ?? {})
   const selected = ref('')
+  const grid = ref(false)
+  const preview = ref(false)
+  const history = ref([])
+  const guide = ref(null)
+  function remember() {
+    // All layout edits replace whole entries, including nested key bindings.
+    history.value.push({ ...draft.value })
+    if (history.value.length > 50) history.value.shift()
+  }
+  function undo() {
+    if (!history.value.length) return
+    draft.value = history.value.pop()
+    select(null)
+  }
+  function action(id, value) {
+    if (!draft.value) return
+    remember()
+    if (!value) delete draft.value[id]
+    else {
+      const n = Object.keys(draft.value).filter((k) => k.startsWith('action-')).length
+      draft.value[id] = {
+        x: 0.32 + (n % 4) * 0.12,
+        y: 0.5 + (Math.floor(n / 4) % 3) * 0.17,
+        ...draft.value[id],
+        ...value,
+      }
+    }
+    select(null)
+  }
   let selectedNode = null
   let anchor = null
   const size = computed({
     get: () => positions.value[selected.value]?.size ?? 100,
     set: (value) => {
       if (!draft.value || !selected.value || !Number.isFinite(value)) return
+      if (!resizing) remember()
+      resizing = true
       const key = selected.value
       draft.value[key] = {
         ...anchor,
@@ -168,7 +264,17 @@ export function useGameLayout(controls) {
     },
   })
   let drag = null
+  let resizing = false
+  function endResize() {
+    resizing = false
+  }
+  function togglePreview() {
+    select(null)
+    preview.value = !preview.value
+  }
   function select(node, point) {
+    guide.value = null
+    endResize()
     selectedNode?.removeAttribute?.('data-selected')
     selectedNode = node
     selected.value = node?.dataset.move || ''
@@ -184,31 +290,71 @@ export function useGameLayout(controls) {
     if (save && editing.value) controls.value.touchLayout = draft.value
     select(null)
     draft.value = null
+    history.value = []
+    preview.value = false
   }
   function resetLayout() {
+    remember()
     draft.value = {}
     select(null)
   }
   function intercept(e) {
-    if (!editing.value || e.target.closest('.layout-tools')) return
+    if (
+      !editing.value ||
+      e.target.closest('.layout-tools') ||
+      e.target.closest('[data-layout-tool]')
+    )
+      return
+    if (preview.value && e.target.closest('.touch-pad')) return
     e.stopPropagation()
     e.preventDefault()
+    if (preview.value) return
     if (e.type === 'pointerdown') {
       const node = e.target.closest('[data-move]')
       if (drag || !node) return
       const point = gameDrag(node, e)
       select(node, point(e))
-      drag = { id: e.pointerId, key: node.dataset.move, point }
+      const box = node.getBoundingClientRect()
+      const host = node.offsetParent.getBoundingClientRect()
+      const outer = e.currentTarget.getBoundingClientRect?.() || host
+      drag = { id: e.pointerId, key: node.dataset.move, point, box, host, outer }
       e.currentTarget.setPointerCapture(e.pointerId)
     } else if (drag && drag.id === e.pointerId) {
       if (e.type === 'pointermove') {
-        draft.value[drag.key] = { ...draft.value[drag.key], ...drag.point(e) }
-      } else drag = null
+        if (!drag.changed) remember()
+        drag.changed = true
+        const point = drag.point(e)
+        if (grid.value) {
+          const { box, host, outer } = drag
+          const snap = (axis, dimension, edge) => {
+            const travel = Math.max(1, host[dimension] - box[dimension])
+            const offset = host[edge] - outer[edge] + box[dimension] / 2
+            const middle = outer[dimension] / 2
+            const delta = offset + travel * point[axis] - middle
+            const target = middle + Math.round(delta / 24) * 24
+            point[axis] = Math.min(1, Math.max(0, (target - offset) / travel))
+            return offset + point[axis] * travel
+          }
+          guide.value = { x: snap('x', 'width', 'left'), y: snap('y', 'height', 'top') }
+        }
+        draft.value[drag.key] = { ...draft.value[drag.key], ...point }
+      } else {
+        guide.value = null
+        drag = null
+      }
     }
   }
 
   return {
     editing,
+    grid,
+    guide,
+    preview,
+    togglePreview,
+    undo,
+    canUndo: computed(() => history.value.length > 0),
+    action,
+    endResize,
     positions,
     selected,
     size,

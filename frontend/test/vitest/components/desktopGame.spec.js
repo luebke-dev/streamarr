@@ -178,6 +178,37 @@ it('restores a playing episode on the first desktop frame and keeps PiP through 
   }
 })
 
+it('switches controller mouse mode from the toolbar only for the current session', async () => {
+  localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ padMouse: true }))
+  const desktopState = (connected) => ({
+    running: true,
+    phase: 'streaming',
+    stats: { embedded: true, controller_connected: connected },
+  })
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'native', gameId: 'wow', desktopState: desktopState(true) },
+    global: { mocks: { $t: (key) => key }, stubs: { QIcon: true, QTooltip: true } },
+  })
+  try {
+    await flushPromises()
+    const toggle = '[aria-label="playPage.inputpadMouse"]'
+    const active = () =>
+      bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.inputProfile.padMouse
+    expect(active()).toBe(false)
+    await view.get(toggle).trigger('click')
+    await flushPromises()
+    expect(active()).toBe(true)
+    expect(view.get(toggle).attributes('aria-pressed')).toBe('true')
+    await view.setProps({ desktopState: desktopState(false) })
+    await flushPromises()
+    expect(view.find(toggle).exists()).toBe(false)
+    expect(active()).toBe(false)
+  } finally {
+    view.unmount()
+    localStorage.clear()
+  }
+})
+
 it('keeps desktop controls over the native underlay and maps mouse input to the video', async () => {
   localStorage.setItem('streamarr.desktop.game.v1', JSON.stringify({ relative: false }))
   const view = mount(GameStreamView, {

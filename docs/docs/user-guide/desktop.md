@@ -302,7 +302,7 @@ showing a black rectangle.
 
 The native game window uses SDL2 controller mappings. Focus the window to send input. If A/B and X/Y are reversed, toggle the face-button swap in settings.
 
-With gamepad mouse emulation enabled, hold **Start** for at least 750 ms and release it. The left stick now moves the pointer. Repeat the gesture to return to game controls. A short press sends Start to the game in normal mode.
+With a controller connected, open the game toolbar with **Ctrl+Alt+Shift+M** or the **Guide** button. Select the pointer icon (**Controller mouse mode**) to move the pointer with the left stick. Select it again to return to game controls. **Start** (Xbox Menu) always goes to the game during gameplay, including long presses. Each session starts with mouse mode off.
 
 ## Couch mode (desktop only)
 

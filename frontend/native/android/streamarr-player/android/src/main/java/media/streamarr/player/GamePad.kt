@@ -115,6 +115,12 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
         }
         val charge = phone.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER)
             .takeIf { it > 0 }
+        // Charging can pause at a battery protection threshold while still plugged in.
+        val plugged = phone.isCharging || runCatching {
+            val filter = android.content.IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED)
+            (activity.registerReceiver(null, filter)
+                ?.getIntExtra(android.os.BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        }.getOrDefault(false)
         val controller = batteryPercent()
         val caps = runCatching { network.getNetworkCapabilities(network.activeNetwork) }.getOrNull()
         val transport = when {
@@ -130,7 +136,7 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
             .put("downstreamKbps", caps?.linkDownstreamBandwidthKbps?.takeIf { it > 0 })
             .put("frequency", if (transport == "wifi") wifiFrequency(activity, caps) else null)
             .put("chargeUah", charge)
-            .put("network", transport).put("cellular", transport == "cellular").put("phone", phoneLevel).put("charging", phone.isCharging).put("battery",controller)
+            .put("network", transport).put("cellular", transport == "cellular").put("phone", phoneLevel).put("charging", plugged).put("battery",controller)
             .put("needsAccess", device != null && controller == null && bluetooth.needsAccess)
     }
 

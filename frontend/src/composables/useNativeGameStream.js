@@ -156,7 +156,6 @@ export function useNativeGameStream({ onEnded } = {}) {
         'reverseScroll',
         'deadzone',
         'swapFace',
-        'padMouse',
       ]) {
         if (profile.controls[field] != null) prefs[field] = profile.controls[field]
       }

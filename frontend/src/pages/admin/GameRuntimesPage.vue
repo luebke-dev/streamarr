@@ -14,6 +14,7 @@
       />
     </div>
 
+    <RunnerInventory @use-image="createFromImage" />
     <q-card v-if="idle" flat bordered dark class="q-mb-md">
       <q-card-section class="row items-center q-col-gutter-md">
         <div class="col-12 col-md">
@@ -126,6 +127,16 @@
 
       <template v-slot:body-cell-actions="props">
         <q-td :props="props">
+          <q-btn
+            flat
+            dense
+            round
+            icon="mdi-content-copy"
+            :aria-label="t('runner.clone')"
+            @click="clone(props.row)"
+          >
+            <q-tooltip>{{ t('runner.clone') }}</q-tooltip>
+          </q-btn>
           <q-btn flat dense round icon="mdi-pencil" color="primary" @click="openEdit(props.row)">
             <q-tooltip>{{ $t('common.edit') }}</q-tooltip>
           </q-btn>
@@ -148,7 +159,7 @@
 
     <!-- Create / Edit Dialog -->
     <q-dialog v-model="showFormDialog" persistent>
-      <q-card dark style="min-width: 560px; max-width: 90vw">
+      <q-card dark style="width: 760px; max-width: 96vw">
         <q-card-section>
           <div class="text-h6">
             {{ editing ? $t('adminRuntimes.editRuntime') : $t('adminRuntimes.createRuntime') }}
@@ -214,6 +225,9 @@
               />
             </div>
 
+            <q-separator dark />
+            <RunnerSettings v-model="settings" :kind="form.kind" :profile="form.runtime_profile" />
+            <q-separator dark />
             <!-- Env key-value editor -->
             <div>
               <div class="row items-center justify-between q-mb-xs">
@@ -234,6 +248,7 @@
               </div>
               <div
                 v-for="(row, i) in envRows"
+                v-show="!managed.has(row.key)"
                 :key="i"
                 class="row q-col-gutter-sm items-center q-mb-xs"
               >
@@ -307,6 +322,9 @@
 </template>
 
 <script setup>
+import RunnerInventory from 'src/components/admin/RunnerInventory.vue'
+import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
+import { runnerFields, validLimits } from 'src/components/admin/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -426,6 +444,28 @@ function collectEnv() {
   return out
 }
 
+const managed = computed(() =>
+  runnerFields(form.value.kind, form.value.runtime_profile, collectEnv()),
+)
+const settings = computed({
+  get: collectEnv,
+  set(next) {
+    // Keep unsaved rows in the advanced editor when editing a typed option.
+    envRows.value = envRows.value.filter((row) => !managed.value.has(row.key))
+    for (const [key, value] of Object.entries(next)) {
+      if (!envRows.value.some((row) => row.key === key)) envRows.value.push({ key, value })
+    }
+  },
+})
+
+function clone(row) {
+  openEdit(row)
+  editing.value = false
+  editGuid.value = null
+  form.value.name = ''
+  form.value.is_builtin = false
+}
+
 const load = async () => {
   loading.value = true
   try {
@@ -436,6 +476,11 @@ const load = async () => {
   } finally {
     loading.value = false
   }
+}
+
+function createFromImage(image) {
+  openCreate()
+  form.value.docker_image = image
 }
 
 function openCreate() {
@@ -463,6 +508,8 @@ function openEdit(row) {
 
 async function save() {
   if (validateDockerImage(form.value.docker_image)) return
+  if (!validLimits(settings.value))
+    return $q.notify({ type: 'negative', message: t('runner.invalid') })
   saving.value = true
   try {
     const payload = {
