@@ -2287,6 +2287,8 @@ export default {
       intervals: 'Time intervals',
       transfer: 'Transfer playback',
       receive: 'Continue here',
+      transferOffline: 'Connect to the server to transfer playback.',
+      transferParty: 'Leave the watch party before transferring playback.',
       transferFailed: 'Transfer unconfirmed. Playback continues here.',
       retry: 'Reconnecting',
       interrupted: 'Playback interrupted',

@@ -1,6 +1,17 @@
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { logger } from 'src/utils/logger'
 
+// Warm the same scoped cache used at startup. Never create a playback token here.
+export function playbackMetadata(id, prepare = false) {
+  return getMediaItem(id, {
+    playback: true,
+    preparePlayback: prepare,
+    load_files: true,
+    load_releases: false,
+    load_external_ids: false,
+  })
+}
+
 export function usePlaybackBootstrap({
   uuid,
   contentType,
@@ -16,6 +27,7 @@ export function usePlaybackBootstrap({
   checkPlaylistNavigation,
   loadFavoriteStatus,
   loadViewingHistory,
+  loadSavedTrackPreferences,
   startPlayback,
   resetDownloadProgress,
   startDownloadPolling,
@@ -75,15 +87,17 @@ export function usePlaybackBootstrap({
         return
       }
 
-      const mediaData = await getMediaItem(uuid.value, {
-        load_files: true,
-        load_releases: false,
-        load_external_ids: false,
-      })
+      const id = uuid.value
+      const [mediaData] = await Promise.all([
+        playbackMetadata(id),
+        loadViewingHistory(),
+        loadSavedTrackPreferences?.(),
+      ])
+      if (id !== uuid.value) return
       contentInfo.value = mediaData
       checkEpisodeNavigation()
       checkPlaylistNavigation()
-      await Promise.all([loadFavoriteStatus(), loadViewingHistory()])
+      void loadFavoriteStatus()
 
       const hasFiles = mediaData.files && mediaData.files.length > 0
 

@@ -86,6 +86,8 @@ export async function getMediaItem(itemGuid, options = {}) {
           ...metadataPolicy,
           preview: mediaPreview,
           previewGuid: itemGuid,
+          playback: options.playback === true,
+          preparePlayback: options.preparePlayback === true && !params.load_releases,
           onPreview: options.onPreview,
         }
       : metadataPolicy,

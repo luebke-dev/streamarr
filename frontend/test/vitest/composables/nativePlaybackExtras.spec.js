@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
   previewManifest,
   serverQualities,
+  recoveryQuality,
   playbackExtras,
 } from 'src/composables/nativePlaybackExtras'
 import { transcodeResolution } from 'src/composables/usePlayerControls'
@@ -39,4 +40,13 @@ describe('Android playback options', () => {
     expect(options(next).nextTitle).toBe('S2E3 · Preview')
     expect(options(null).nextTitle).toBe('')
   })
+})
+
+it('only steps down to a lower available quality in auto mode', () => {
+  const options = [{ height: 480 }, { height: 1080 }, { height: 720 }]
+  expect(recoveryQuality(options, 0, 1080)).toEqual({ height: 720 })
+  expect(recoveryQuality(options, 0, 720)).toEqual({ height: 480 })
+  expect(recoveryQuality(options, 0, 480)).toBeNull()
+  expect(recoveryQuality(options, 0, 0)).toBeNull()
+  expect(recoveryQuality(options, 2, 1080)).toBeNull()
 })

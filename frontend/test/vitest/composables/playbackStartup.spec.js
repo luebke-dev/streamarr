@@ -1,0 +1,42 @@
+import { expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { playbackMetadata, usePlaybackBootstrap } from 'src/composables/usePlaybackBootstrap'
+import { getMediaItem } from 'src/composables/useUnifiedMedia'
+vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: vi.fn() }))
+
+it('loads resume and track data in parallel and does not wait for favorites', async () => {
+  const metadata = Promise.withResolvers()
+  const tracks = Promise.withResolvers()
+  const favorite = Promise.withResolvers()
+  getMediaItem.mockReturnValue(metadata.promise)
+  const startPlayback = vi.fn()
+  const loadViewingHistory = vi.fn()
+  const loadSavedTrackPreferences = vi.fn(() => tracks.promise)
+  const { checkContent } = usePlaybackBootstrap({
+    uuid: ref('a'),
+    contentType: ref('episode'),
+    contentInfo: ref(),
+    videoDuration: ref(),
+    status: ref(),
+    loading: ref(),
+    errorMessage: ref(),
+    checkEpisodeNavigation: vi.fn(),
+    checkPlaylistNavigation: vi.fn(),
+    loadFavoriteStatus: () => favorite.promise,
+    loadViewingHistory,
+    loadSavedTrackPreferences,
+    startPlayback,
+  })
+  const ready = checkContent()
+  expect(loadViewingHistory).toHaveBeenCalledOnce()
+  expect(loadSavedTrackPreferences).toHaveBeenCalledOnce()
+  metadata.resolve({ files: [{}] })
+  await Promise.resolve()
+  expect(startPlayback).not.toHaveBeenCalled()
+  tracks.resolve()
+  await ready
+  expect(startPlayback).toHaveBeenCalledOnce()
+  favorite.resolve()
+  await playbackMetadata('b')
+  expect(getMediaItem.mock.calls[1]).toEqual(['b', getMediaItem.mock.calls[0][1]])
+})

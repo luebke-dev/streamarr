@@ -75,7 +75,8 @@ async function cachedApiRequest(
   const persist = options.persist !== false
   const ttlMs = options.ttlMs ?? 60_000
   const staleTtlMs = options.staleTtlMs ?? 10 * 60_000
-  const current = () => scope === userScope() && server === (getConfiguredServerUrl() || 'same-origin')
+  const current = () =>
+    scope === userScope() && server === (getConfiguredServerUrl() || 'same-origin')
   let cached = memoryCache.get(key)
   if (!cached && persist) {
     const generation = invalidation
@@ -85,6 +86,13 @@ async function cachedApiRequest(
     if (cached?.staleAt > Date.now()) remember(key, cached)
   }
   const now = Date.now()
+  // One-shot, memory-only handover from prefetch to the next player.
+  // Never reuse a persistent preview as a playback response.
+  if (options.playback && cached?.prepared) {
+    const { prepared } = cached
+    if (!options.preparePlayback || prepared.until <= now) delete cached.prepared
+    if (prepared.until > now) return { data: prepared.data, cached: true, stale: false }
+  }
   if (cached?.expiresAt > now && !options.preview && !options.revalidate) {
     return { data: cached.data, cached: true, stale: false }
   }
@@ -107,7 +115,11 @@ async function cachedApiRequest(
           const time = Date.now()
           const data = options.preview ? options.preview(response.data) : response.data
           const entry = { data, expiresAt: time + ttlMs, staleAt: time + staleTtlMs }
-          remember(key, entry)
+          const prepared =
+            options.preparePlayback && response.data?.files?.length
+              ? { data: response.data, until: time + 40000 }
+              : null
+          remember(key, prepared ? { ...entry, prepared } : entry)
           if (persist) void writePersistentEntry(key, entry)
         }
         return response
@@ -124,7 +136,9 @@ async function cachedApiRequest(
   // For detailed playback requests only a safe display preview is stored.
   // Never use it to answer file, release or availability queries.
   if (stale && !options.preview) {
-    request.then(refresh).catch((error) => logger.debug('API cache background refresh failed', error))
+    request
+      .then(refresh)
+      .catch((error) => logger.debug('API cache background refresh failed', error))
     return { data: cached.data, cached: true, stale: true }
   }
   const response = await request
