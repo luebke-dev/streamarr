@@ -46,7 +46,7 @@ async function toggle() {
     const data = await setRecommendationPreference(props.guid, !hidden.value)
     hidden.value = data.hidden
     invalidateMediaCache(props.guid)
-    invalidateApiCache('/api/lists')
+    invalidateApiCache(['/api/lists', '/api/page-layouts/'])
   } catch {
     q.notify({ type: 'negative', message: t('common.error') })
   } finally {

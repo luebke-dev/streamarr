@@ -34,6 +34,7 @@
           <div v-else-if="genre.items?.length" class="media-scrollable-row">
             <div v-for="item in genre.items" :key="item.guid" class="media-item">
               <PosterCard
+                :media="item"
                 style="margin-bottom: 0"
                 :type="getItemType(item)"
                 :title="item.title"

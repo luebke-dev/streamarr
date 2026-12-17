@@ -2052,6 +2052,8 @@ export default {
 
   // Common
   common: {
+    onServer: 'Available on the server',
+    posterProgress: 'Playback progress',
     add: 'Add',
     cancel: 'Cancel',
     create: 'Create',

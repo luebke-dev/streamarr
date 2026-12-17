@@ -136,7 +136,7 @@ import {
   fetchPageLayoutViaApi,
   searchGamesIgdb,
 } from 'src/services/userMediaService'
-import { cachedApiGet } from 'src/composables/useApiResponseCache'
+import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { MediaTypes, getMediaItemChildren } from 'src/composables/useUnifiedMedia'
 import { useAuthStore } from 'src/stores/auth'
 import {
@@ -144,7 +144,7 @@ import {
   provideLayoutEditor,
   layoutExists as sharedLayoutExists,
 } from 'src/composables/useLayoutEditor'
-import { arrangeHome, readHomePreferences } from 'src/services/homeSections'
+import { arrangeHome, loadHome } from 'src/services/homeSections'
 import LocalMediaSection from 'src/components/sections/LocalMediaSection.vue'
 import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
@@ -251,48 +251,40 @@ async function playItem(item) {
   router.push(`/play/${item.guid}?type=${playType}`)
 }
 
-// Load page layout from API
+let layoutGeneration = 0
+
 async function loadLayout() {
-  loadingLayout.value = true
+  const generation = ++layoutGeneration
+  const current = () => generation === layoutGeneration && !editor.editMode.value
+  loadingLayout.value = !layoutSections.value.length
   editor.editMode.value = false
+  function applyLayout(layout) {
+    if (!current()) return
+    layoutExists.value = true
+    const expectedSlug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
+    isFallbackLayout.value = !!mediaType.value && layout.slug !== expectedSlug
+    const allSections = [...(layout.sections || [])].sort((a, b) => a.order_index - b.order_index)
+    layoutSections.value = allSections.filter((s) => s.is_enabled)
+    if (!isFallbackLayout.value) editor.init(layout.guid, allSections)
+    loadingLayout.value = false
+  }
   try {
-    let response
-    const fetchLayout = authStore.isAdmin ? fetchPageLayoutViaApi : cachedApiGet
-    const renderedSuffix = authStore.isAdmin ? '' : '/rendered'
-    if (mediaType.value) {
-      response = await fetchLayout(
-        `/api/page-layouts/media-type/${mediaType.value.toLowerCase()}${renderedSuffix}`,
+    if (!mediaType.value) {
+      await loadHome(authStore.isAdmin, applyLayout, (prefs) => {
+        if (current()) homePrefs.value = prefs
+      })
+    } else {
+      const fetchLayout = authStore.isAdmin ? fetchPageLayoutViaApi : cachedApiGet
+      const suffix = authStore.isAdmin ? '' : '/rendered'
+      const response = await fetchLayout(
+        `/api/page-layouts/media-type/${mediaType.value.toLowerCase()}${suffix}`,
         {},
         { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
       )
-    } else {
-      const [layout, preferences] = await Promise.all([
-        fetchLayout(
-          `/api/page-layouts/slug/home${renderedSuffix}`,
-          {},
-          { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
-        ),
-        readHomePreferences().catch(() => ({})),
-      ])
-      response = layout
-      homePrefs.value = preferences
-    }
-    const layout = response.data
-    layoutExists.value = true
-
-    // Check if this is a fallback layout (slug doesn't match current page)
-    const expectedSlug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
-    const isFallback = mediaType.value && layout.slug !== expectedSlug
-    isFallbackLayout.value = isFallback
-
-    const allSections = (layout.sections || []).sort((a, b) => a.order_index - b.order_index)
-    layoutSections.value = allSections.filter((s) => s.is_enabled)
-
-    // Initialize editor — but not with fallback layout guid
-    if (!isFallback) {
-      editor.init(layout.guid, allSections)
+      applyLayout(response.data)
     }
   } catch (error) {
+    if (!current()) return
     if (error.response?.status === 404) {
       layoutExists.value = false
       layoutSections.value = []
@@ -352,7 +344,7 @@ async function loadLayout() {
       layoutExists.value = true
     }
   } finally {
-    loadingLayout.value = false
+    if (generation === layoutGeneration) loadingLayout.value = false
   }
 }
 
@@ -395,6 +387,15 @@ function enterEditAndAddSection() {
 watch(
   () => editor.editMode.value,
   async (active) => {
+    if (active) {
+      layoutGeneration++
+      invalidateApiCache('/api/page-layouts/')
+      loadingLayout.value = false
+      // Only edit section definitions. A changed filter must not reuse rendered results.
+      editor.allSections.value = editor.allSections.value.map((section) =>
+        Object.fromEntries(Object.entries(section).filter(([key]) => !key.startsWith('rendered_'))),
+      )
+    }
     if (active && isFallbackLayout.value) {
       const slug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
       const name = mediaType.value
@@ -443,18 +444,21 @@ onMounted(() => {
 
 // Watch for route changes
 watch(
-  () => route.params.mediaType,
+  [() => route.params.mediaType, () => authStore.user?.guid, () => authStore.isAdmin, () => authStore.uiLanguage],
   () => {
     if (igdbRefreshTimer) {
       clearTimeout(igdbRefreshTimer)
       igdbRefreshTimer = null
     }
+    layoutGeneration++
     layoutSections.value = []
-    loadLayout()
+    homePrefs.value = {}
+    if (authStore.user && !route.meta.localOnly) loadLayout()
   },
 )
 
 onUnmounted(() => {
+  layoutGeneration++
   if (igdbRefreshTimer) {
     clearTimeout(igdbRefreshTimer)
     igdbRefreshTimer = null

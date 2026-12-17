@@ -289,6 +289,9 @@ class FavoriteService:
                     else media.media_type
                 ),
                 poster_url=resolved_poster,
+                content_rating=media.content_rating,
+                min_age=media.min_age,
+                updated_at=media.updated_at,
             )
             for list_item, media, resolved_poster in rows
         ]

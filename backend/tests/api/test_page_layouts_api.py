@@ -401,3 +401,49 @@ class TestAddSectionLayoutNotFound:
             },
         )
         assert resp.status_code == 404
+
+
+async def test_home_posters_preserve_ratings_for_favorites_and_for_you(
+    client, db_session, test_user, user_headers
+):
+    from types import SimpleNamespace
+
+    from streamarr.api.v1.page_layouts import (
+        _render_favorite_items,
+        _render_list_section,
+    )
+    from streamarr.models.list import ListItemType
+    from streamarr.models.media import MediaItem, MediaType
+    from streamarr.services.list import ListService
+
+    movie = MediaItem(
+        title="Poster",
+        media_type=MediaType.MOVIES,
+        poster_path="/poster.jpg",
+        content_rating="FSK 0",
+        min_age=0,
+    )
+    db_session.add(movie)
+    await db_session.commit()
+    lists = ListService(db_session)
+    recs = await lists.get_or_create_system_list(test_user.guid, update_source="rec:for_you:movies")
+    await lists.replace_items(recs.guid, [(movie.guid, ListItemType.MOVIE, 0)])
+    fav = await client.post(f"/api/favorites/movies/{movie.guid}", headers=user_headers)
+    assert fav.status_code == 200
+    favorites = await _render_favorite_items(db_session, SimpleNamespace(config={}), None, test_user)
+    section = SimpleNamespace(config={"list_update_source_prefix": "rec:for_you:"})
+    rendered = await _render_list_section(db_session, section, test_user)
+    url = f"/api/lists/{recs.guid}/items"
+    direct = (await client.get(url, headers=user_headers)).json()
+    optimized = (await client.get(url + "/optimized", headers=user_headers)).json()
+    for item in [
+        favorites[0],
+        rendered["rendered_prefix_lists"][0]["items"][0],
+        direct["items"][0]["item_data"],
+        optimized[0],
+        (await client.get("/api/favorites", headers=user_headers)).json()["items"][0],
+    ]:
+        assert (item.get("media_item_guid") or item["guid"]) == str(movie.guid)
+        assert item["content_rating"] == "FSK 0"
+        assert item["min_age"] == 0
+        assert item["updated_at"]

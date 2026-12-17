@@ -2732,6 +2732,8 @@ export default {
 
   // Common actions
   common: {
+    onServer: 'Auf dem Server verfügbar',
+    posterProgress: 'Wiedergabefortschritt',
     add: 'Hinzufügen',
     cancel: 'Abbrechen',
     create: 'Erstellen',

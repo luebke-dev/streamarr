@@ -1,4 +1,5 @@
 import uuid
+from datetime import datetime
 
 from pydantic import BaseModel
 
@@ -15,6 +16,9 @@ class FavoriteListItem(BaseModel):
     title: str
     media_type: str
     poster_url: str | None = None
+    content_rating: str | None = None
+    min_age: int | None = None
+    updated_at: datetime | None = None
 
 
 class FavoriteListResponse(BaseModel):

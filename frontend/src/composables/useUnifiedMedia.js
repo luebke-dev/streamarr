@@ -28,7 +28,9 @@ const previewFields = [
 ]
 
 function mediaPreview(item) {
-  return Object.fromEntries(previewFields.map((field) => [field, item[field]]))
+  const preview = Object.fromEntries(previewFields.map((field) => [field, item[field]]))
+  if (item.extra_data?.logo_path) preview.extra_data = { logo_path: item.extra_data.logo_path }
+  return preview
 }
 
 export function invalidateMediaCache(guid) {

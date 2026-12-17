@@ -132,6 +132,7 @@
           <div class="credits-grid">
             <div v-for="credit in movieCredits" :key="credit.media_item?.guid" class="credit-item">
               <PosterCard
+                :media="credit.media_item"
                 type="movie"
                 :title="credit.media_item?.title || '—'"
                 :image-url="
@@ -159,6 +160,7 @@
           <div class="credits-grid">
             <div v-for="credit in showCredits" :key="credit.media_item?.guid" class="credit-item">
               <PosterCard
+                :media="credit.media_item"
                 type="show"
                 :title="credit.media_item?.title || '—'"
                 :image-url="

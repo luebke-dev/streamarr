@@ -604,6 +604,8 @@ class ListService:
                     "updated_at": media_data.updated_at.isoformat() if media_data.updated_at else None,
                     "title": t.title if t and t.title else media_data.title,
                     "poster_path": media_data.poster_path,
+                    "content_rating": media_data.content_rating,
+                    "min_age": media_data.min_age,
                     "backdrop_path": media_data.backdrop_path,
                     "release_date": media_data.release_date.isoformat()
                     if media_data.release_date
@@ -775,6 +777,8 @@ class ListService:
                 "tagline": item.tagline,
                 "release_date": item.release_date,
                 "poster_path": item.poster_path,
+                "content_rating": item.content_rating,
+                "min_age": item.min_age,
                 "backdrop_path": item.backdrop_path,
                 "parent_guid": item.parent_guid,
                 "sequence_number": item.sequence_number,

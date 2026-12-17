@@ -32,6 +32,7 @@
         <div v-for="item in items" :key="item.guid || item.id" class="media-item">
           <slot name="item" :item="item">
             <PosterCard
+              :media="item"
               :type="getItemType(item)"
               :title="item.title"
               :couch-id="String(item.guid || item.id || item.title)"

@@ -1,11 +1,37 @@
+import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { api } from 'boot/axios'
 const path = '/api/users/me/display-preferences/home'
 export async function readHomePreferences() {
   const { data } = await api.get(path)
   return data?.custom || {}
 }
-export function saveHomePreferences(custom) {
-  return api.put(path, { custom, preference_id: 'home' })
+export async function saveHomePreferences(custom) {
+  const result = await api.put(path, { custom, preference_id: 'home' })
+  invalidateApiCache(path)
+  return result
+}
+
+// The editor needs disabled and empty sections. Keep that variant in its own cache entry.
+export async function loadHome(admin, applyLayout, applyPreferences) {
+  const options = { revalidate: true, staleTtlMs: 30 * 60_000 }
+  async function load(url, config, apply) {
+    let refreshed = false
+    const response = await cachedApiGet(url, config, {
+      ...options,
+      onRefresh(data) {
+        refreshed = true
+        apply(data)
+      },
+    })
+    // An immediate network response may already have won the race with IndexedDB.
+    if (!refreshed) apply(response.data)
+  }
+  void load(path, {}, (data) => applyPreferences(data?.custom || {})).catch(() => {})
+  await load(
+    '/api/page-layouts/slug/home/rendered',
+    admin ? { params: { include_empty: true } } : {},
+    applyLayout,
+  )
 }
 // Only rearrange the authorized layout. New rows appear after explicitly sorted ones.
 export function arrangeHome(sections, custom = {}, includeHidden = false) {

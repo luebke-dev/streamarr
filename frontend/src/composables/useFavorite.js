@@ -52,7 +52,7 @@ export function useFavorite(targetSource) {
       const response = await api.post(`/api/favorites/${target.typePrefix}/${target.guid}`)
       isFavorited.value = response.data.is_favorited
       monitored.value = response.data.monitored ?? false
-      invalidateApiCache(['/api/favorites', `/api/media/${target.guid}`])
+      invalidateApiCache(['/api/favorites', '/api/page-layouts/', `/api/media/${target.guid}`])
     } catch (err) {
       logger.error('Error toggling favorite:', err)
     } finally {

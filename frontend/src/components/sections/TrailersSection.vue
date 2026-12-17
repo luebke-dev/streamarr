@@ -8,6 +8,7 @@
   >
     <template #item="{ item: entry }">
       <PosterCard
+        :media="entry.media_item"
         :type="getItemType(entry.media_item)"
         :title="entry.media_item.title"
         :image-url="getPosterUrl(entry.media_item)"
