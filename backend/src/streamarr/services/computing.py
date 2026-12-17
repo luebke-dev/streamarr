@@ -1,9 +1,11 @@
 """Computing service for executing compute-intensive tasks."""
 
+import asyncio
 import json
 import logging
 import os
 import shutil
+import subprocess
 from functools import lru_cache
 from typing import Any
 
@@ -255,6 +257,34 @@ def build_media_volumes(
         except Exception as exc:  # pragma: no cover - best effort
             logger.warning("Failed to create temp dir: %s", exc)
     return volumes
+
+
+def _encoder_load() -> int | None:
+    """Only trust a single visible GPU. Remote workers may expose none."""
+    if not shutil.which("nvidia-smi"):
+        return None
+    try:
+        sample = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=utilization.encoder", "--format=csv,noheader,nounits"],
+            timeout=0.25, stderr=subprocess.DEVNULL,
+        )
+        return int(sample.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+async def _nvenc_busy(sessions) -> bool:
+    load = await asyncio.to_thread(_encoder_load)
+    if load is not None:
+        return load >= 80
+    # The API container often has no GPU access. Use concurrent video
+    # encodes as a conservative proxy, excluding audio and remux sessions.
+    try:
+        active = await asyncio.wait_for(sessions.get_all_sessions(active_only=True), 0.1)
+        return sum(s.video_codec not in (None, "copy") for s in active) >= 2
+    except Exception:
+        logger.debug("Encoder load unavailable", exc_info=True)
+        return False
 
 
 def detect_hardware_acceleration() -> dict[str, Any]:
@@ -809,6 +839,11 @@ class ComputingService:
         else:
             hw_accel = {"type": None, "devices": [], "encoder_suffix": ""}
         logger.info("Hardware acceleration: %s", hw_accel)
+
+        if (hw_accel.get("type") == "nvenc" and not audio_only
+                and video_codec not in (None, "copy", "vp9")):
+            if await _nvenc_busy(get_transcoding_session_service()):
+                hw_accel = {**hw_accel, "fast_preset": True}
 
         # Apply thread count from settings
         thread_count = transcoding_settings.get("thread_count", 0)

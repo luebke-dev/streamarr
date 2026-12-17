@@ -41,6 +41,7 @@ from streamarr.services.playback_decision import (
     PlaybackDecisionError,
     PlaybackDecisionService,
     PlaybackSourceDecision,
+    capped_video_bitrate,
     direct_file_play_container,
     parse_probe_data,
 )
@@ -81,6 +82,7 @@ class PlayMediaRequest:
     media_source_id: UUID | None
     audio_track: int | None
     requested_subtitle_stream_index: int | None
+    direct_file_seek: bool = False
 
 
 @dataclass(frozen=True)
@@ -529,6 +531,15 @@ class PlaybackSessionService:
             decision=decision,
             needs_transcode=needs_transcode,
         )
+        video_bitrate = context.video_bitrate
+        if _require_codecs(decision).video_codec not in (None, "copy"):
+            try:
+                video_bitrate = capped_video_bitrate(
+                    context.client_context.max_bitrate, video_bitrate,
+                    decision.effective_audio_bitrate or context.audio_bitrate,
+                )
+            except PlaybackDecisionError as exc:
+                raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
         return await self._start_stream_session_response(
             StreamSessionRequest(
                 current_user=current_user,
@@ -540,7 +551,7 @@ class PlaybackSessionService:
                 decision=decision,
                 video_codec=request.video_codec,
                 audio_codec=decision.effective_audio_codec or request.audio_codec,
-                video_bitrate=context.video_bitrate,
+                video_bitrate=video_bitrate,
                 audio_bitrate=decision.effective_audio_bitrate or context.audio_bitrate,
                 needs_transcode=needs_transcode,
                 start_position=request.start_position,
@@ -759,7 +770,7 @@ class PlaybackSessionService:
                 requested_audio_codec=request.audio_codec,
                 requested_audio_bitrate=context.audio_bitrate,
                 requested_resolution=request.resolution,
-                start_position=request.start_position,
+                start_position=None if request.direct_file_seek else request.start_position,
                 raise_on_transcoding_disallowed=True,
             )
         except PlaybackDecisionError as exc:
@@ -783,7 +794,7 @@ class PlaybackSessionService:
         )
         if not quarantine_reason:
             return True
-        if is_direct_playable(
+        if not decision.client_bitrate_exceeded and not decision.effective_resolution and is_direct_playable(
             decision.source_info,
             context.client_context.supported_video_codecs,
             context.client_context.supported_audio_codecs,
@@ -815,7 +826,7 @@ class PlaybackSessionService:
             and context.client_context.supports_direct_play
             and direct_file_play_container(decision.file, context.client_context.capabilities)
             and not decision.client_bitrate_exceeded
-            and request.start_position in (None, 0)
+            and (request.direct_file_seek or request.start_position in (None, 0))
         )
 
     async def _direct_file_play_response(

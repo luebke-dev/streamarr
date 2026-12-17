@@ -192,6 +192,7 @@ class TestPlayMedia:
     @patch("streamarr.services.playback_session.resolve_play_action")
     @patch("streamarr.services.playback_session.start_transcode_container", new_callable=AsyncMock)
     @patch("streamarr.services.playback_session.get_play_token_service")
+    @pytest.mark.parametrize("constrained", [False, True])
     async def test_status_ready(
         self,
         mock_token_svc,
@@ -200,6 +201,7 @@ class TestPlayMedia:
         client: AsyncClient,
         db_session: AsyncSession,
         test_user: User,
+        constrained,
         user_headers,
     ):
         """When a file is ready, endpoint starts transcoding and returns token."""
@@ -221,7 +223,14 @@ class TestPlayMedia:
         token_service.update_session_id = AsyncMock()
         mock_token_svc.return_value = token_service
 
-        resp = await client.post(f"/api/play/{item.guid}", headers=user_headers)
+        params = {
+            "supported_video_codecs": "h264",
+            "supported_audio_codecs": "opus",
+            "client_max_bitrate": 4_000_000,
+            "direct_file_seek": True,
+            "start_position": 60,
+        } if constrained else {}
+        resp = await client.post(f"/api/play/{item.guid}", headers=user_headers, params=params)
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ready"
@@ -232,11 +241,17 @@ class TestPlayMedia:
         assert data["width"] == file.width
         assert data["height"] == file.height
         mock_transcode.assert_called_once()
+        if constrained:
+            encoder = mock_transcode.await_args.kwargs
+            assert encoder["start_position"] == 60
+            assert encoder["video_codec"] == "h264"
+            assert encoder["video_bitrate"] == "3472k"
         assert mock_transcode.await_args.kwargs["audio_stream_index"] == 0
 
     @patch("streamarr.services.playback_session.resolve_play_action")
     @patch("streamarr.services.playback_session.start_transcode_container", new_callable=AsyncMock)
     @patch("streamarr.services.playback_session.get_play_token_service")
+    @pytest.mark.parametrize("seek", [False, True])
     async def test_direct_file_play_when_source_is_browser_compatible(
         self,
         mock_token_svc,
@@ -245,6 +260,7 @@ class TestPlayMedia:
         client: AsyncClient,
         db_session: AsyncSession,
         test_user: User,
+        seek,
         user_headers,
     ):
         item = await _create_media_item(db_session)
@@ -273,6 +289,8 @@ class TestPlayMedia:
             f"/api/play/{item.guid}",
             headers=user_headers,
             params={
+                "direct_file_seek": seek,
+                "start_position": 60 if seek else 0,
                 "supported_video_codecs": "h264",
                 "supported_audio_codecs": "aac",
             },
