@@ -98,3 +98,30 @@ def _round_trip(tmp_path):
     assert (video["codec_name"], video["width"], video["height"]) == ("h264", 320, 180)
     assert audio["codec_name"] == "aac" and audio["channels"] == 2
     run("ffmpeg", "-v", "error", "-xerror", "-i", "out.m3u8", "-f", "null", "-")
+
+
+@pytest.mark.asyncio
+async def test_nvenc_pressure_uses_encoder_then_active_jobs(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from streamarr.services import computing
+
+    service = AsyncMock()
+    service.get_all_sessions.return_value = [
+        SimpleNamespace(video_codec=name) for name in ("copy", None, "h264")
+    ]
+    monkeypatch.setattr(computing, "_encoder_load", lambda: 81)
+    assert await computing._nvenc_busy(service)
+    monkeypatch.setattr(computing, "_encoder_load", lambda: 20)
+    assert not await computing._nvenc_busy(service)
+    service.get_all_sessions.assert_not_called()
+    monkeypatch.setattr(computing, "_encoder_load", lambda: None)
+    assert not await computing._nvenc_busy(service)
+    service.get_all_sessions.return_value.append(SimpleNamespace(video_codec="hevc"))
+    assert await computing._nvenc_busy(service)
+    hw = {"type": "nvenc", "encoder_suffix": "_nvenc", "fast_preset": True}
+    args = command(hw_accel=hw, video_bitrate="3000k")
+    assert args[args.index("-preset") + 1] == "p2"
+    assert args[args.index("-maxrate") + 1] == "3000k"
+    assert "-preset" not in command(hw_accel=hw, video_codec="copy", resolution=None)

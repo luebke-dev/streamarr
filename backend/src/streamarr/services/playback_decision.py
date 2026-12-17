@@ -33,6 +33,8 @@ QUALITY_TO_RESOLUTION: dict[str, str] = {
     "uhd": "4k",
 }
 
+RESOLUTION_HEIGHTS = {"4k": 2160, "1080p": 1080, "720p": 720, "480p": 480}
+
 RESOLUTION_ORDER: dict[str, int] = {
     "480p": 1,
     "720p": 2,
@@ -161,7 +163,7 @@ def _bitrate_to_kbps(bitrate: str | None) -> int | None:
             return int(float(s[:-1]) * 1000)
         # plain bps
         return max(1, int(float(s)) // 1000)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, OverflowError):
         return None
 
 
@@ -222,6 +224,26 @@ def apply_audio_quality_restrictions(
 # Codec negotiation
 # ---------------------------------------------------------------------------
 
+def _video_name(codec: str) -> str:
+    name = codec.strip().lower()
+    return {"hevc": "h265", "avc": "h264"}.get(name, name)
+
+
+def _video_codec_names(codecs: str) -> list[str]:
+    return [_video_name(name) for name in codecs.split(",")]
+
+
+def capped_video_bitrate(limit_bps: int | None, video: str | None, audio: str | None) -> str | None:
+    """Budget for audio and 10% container/network overhead at session start."""
+    if not limit_bps:
+        return video
+    available = limit_bps * 9 // 10000 - (_bitrate_to_kbps(audio) or 128)
+    if available < 1:
+        raise PlaybackDecisionError(422, "Client bitrate is too low for video and audio")
+    configured = _bitrate_to_kbps(video)
+    return f"{min(configured or available, available)}k"
+
+
 def is_direct_playable(
     source_info: dict,
     supported_video_codecs: str | None,
@@ -244,13 +266,10 @@ def is_direct_playable(
 
     if not supported_video_codecs or not supported_audio_codecs:
         return False
-    client_v = {c.strip().lower() for c in supported_video_codecs.split(",")}
+    client_v = _video_codec_names(supported_video_codecs)
     client_a = {c.strip().lower() for c in supported_audio_codecs.split(",")}
 
-    # Map source codec aliases to client-codec labels.
-    src_v_mapped = {"hevc": "h265", "h265": "h265", "h264": "h264", "avc": "h264",
-                    "vp9": "vp9", "av1": "av1"}.get(src_v, src_v)
-    return src_v_mapped in client_v and src_a in client_a
+    return _video_name(src_v) in client_v and src_a in client_a
 
 
 def negotiate_codecs(
@@ -357,7 +376,7 @@ def negotiate_codecs(
 
     # --- Video codec negotiation ---
     if supported_video_codecs:
-        client_video_codecs = [c.strip().lower() for c in supported_video_codecs.split(",")]
+        client_video_codecs = _video_codec_names(supported_video_codecs)
 
         codec_priority = ["hevc", "h265", "h264", "vp9", "av1"]
         source_to_client_map = {
@@ -368,12 +387,11 @@ def negotiate_codecs(
         source_mapped = source_to_client_map.get(source_video_codec)
 
         if source_mapped and source_mapped in client_video_codecs:
-            can_copy = True
+            can_copy = not requested_resolution
 
             if client_max_resolution:
                 source_height = source_info.get("height") or (file.height if file else None)
-                resolution_heights = {"4k": 2160, "1080p": 1080, "720p": 720, "480p": 480}
-                max_height = resolution_heights.get(client_max_resolution, 9999)
+                max_height = RESOLUTION_HEIGHTS.get(client_max_resolution, 9999)
 
                 if source_height and source_height > max_height:
                     can_copy = False
@@ -446,7 +464,9 @@ def negotiate_codecs(
         client_limits: dict[str, str | None] = {
             "4k": None, "1080p": "1920x1080", "720p": "1280x720", "480p": "854x480",
         }
-        effective_resolution = client_limits.get(client_max_resolution, requested_resolution)
+        height = source_info.get("height") or (file.height if file else None)
+        if not height or height >= RESOLUTION_HEIGHTS.get(client_max_resolution, 0):
+            effective_resolution = client_limits.get(client_max_resolution, requested_resolution)
 
     logger.info(
         "Final codec selection: video=%s, audio=%s, resolution=%s",
@@ -996,6 +1016,9 @@ class PlaybackDecisionService:
         effective_audio_bitrate = audio_quality_result.audio_bitrate
         effective_client_max_resolution = quality_result.client_max_resolution
 
+        source_height = source_info.get("height") or media_file.height
+        limit = RESOLUTION_HEIGHTS.get(effective_client_max_resolution)
+        exceeds_height = bool(limit and source_height and source_height > limit)
         direct_reasons: list[str] = []
         direct_stream_reasons: list[str] = []
         codec_compatible = is_direct_playable(
@@ -1052,6 +1075,7 @@ class PlaybackDecisionService:
                 )
                 and direct_file_play_container(media_file, context.capabilities)
                 and not client_bitrate_exceeded
+                and not exceeds_height
                 and start_position in (None, 0)
             ):
                 codec_result = CodecNegotiationResult(
@@ -1064,7 +1088,14 @@ class PlaybackDecisionService:
                 raise PlaybackDecisionError(403, str(exc)) from exc
 
         should_transcode = needs_transcode(codec_result)
-        if client_bitrate_exceeded and codec_result is not None and not should_transcode:
+        if client_bitrate_exceeded and codec_result is not None and source_info.get("video_codec"):
+            if not transcoding_settings.get("enabled") and raise_on_transcoding_disallowed:
+                raise PlaybackDecisionError(422, "Source exceeds client bitrate and transcoding is disabled")
+            if codec_result.video_codec == "copy":
+                codec_result.video_codec = _video_name(source_info["video_codec"])
+            should_transcode = True
+            transcode_reasons.append("source bitrate exceeds client maximum")
+        elif client_bitrate_exceeded and codec_result is not None and not should_transcode:
             if not context.supports_transcoding:
                 raise PlaybackDecisionError(
                     422,
@@ -1079,6 +1110,11 @@ class PlaybackDecisionService:
             codec_result.audio_codec = effective_audio_codec
             codec_result.resolution = requested_resolution
             should_transcode = True
+
+        if should_transcode and codec_result is not None:
+            can_direct_play = False
+            direct_reasons.append("stream requires encoding or scaling")
+            direct_stream_reasons.append("stream requires encoding or scaling")
 
         if not context.supports_direct_stream:
             direct_stream_reasons.append("device does not support direct stream")
@@ -1122,7 +1158,7 @@ class PlaybackDecisionService:
             and codec_result is not None
             and not transcoding_settings.get("enabled", False)
         ):
-            if is_direct_playable(
+            if not exceeds_height and is_direct_playable(
                 source_info,
                 context.supported_video_codecs,
                 context.supported_audio_codecs,

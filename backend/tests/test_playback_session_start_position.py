@@ -86,3 +86,27 @@ async def test_seek_preserves_initial_transcode_parameters():
         "rel_output": f"/temp/{session}.m3u8",
         "segment_pattern": f"/temp/{session}_%03d.ts",
     }
+
+
+def test_client_budget_and_hevc_aliases():
+    from streamarr.services.playback_decision import (
+        PlaybackDecisionError,
+        capped_video_bitrate,
+        is_direct_playable,
+        negotiate_codecs,
+    )
+
+    assert capped_video_bitrate(4_000_000, "5M", "128k") == "3472k"
+    assert capped_video_bitrate(4_000_000, "2M", "128k") == "2000k"
+    assert capped_video_bitrate(None, None, "128k") is None
+    with pytest.raises(PlaybackDecisionError):
+        capped_video_bitrate(100_000, None, "128k")
+    source = {"video_codec": "hevc", "audio_codec": "aac", "height": 1080}
+    assert is_direct_playable(source, "hevc", "aac")
+    options = dict(
+        source_info=source, file=SimpleNamespace(codec="hevc", height=1080),
+        probe_data=source, supported_video_codecs="hevc", supported_audio_codecs="aac",
+        client_max_resolution=None,
+    )
+    assert negotiate_codecs(**options).video_codec == "copy"
+    assert negotiate_codecs(**options, requested_resolution="1280x720").video_codec == "h265"

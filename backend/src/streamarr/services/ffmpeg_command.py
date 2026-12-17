@@ -102,6 +102,8 @@ def _video_encoder(cmd, codec, hw, bitrate, crf):
         cmd.extend(["-c:v", codec + suffix])
         if hw.get("type") == "qsv":
             cmd.extend(["-preset", "medium"])
+        elif hw.get("type") == "nvenc" and hw.get("fast_preset"):
+            cmd.extend(["-preset", "p2"])
         default = 23 if codec == "h264" else 25
         _append_hw_rate_control(
             cmd,
