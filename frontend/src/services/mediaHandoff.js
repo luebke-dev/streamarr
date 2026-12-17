@@ -17,15 +17,18 @@ export async function sendPlayback(remote, device, guid, position, signal, queue
     if (queue.ids[queue.index] !== guid || queue.ids.length > 500) return false
     Object.assign(options, { startIndex: queue.index, mediaType: 'audio' })
   }
+  const sentAt = Date.now()
   if (!(await remote.sendPlayCommand(queue?.ids || [guid], options))) return false
   for (let i = 0; i < 20 && !signal.aborted; i++) {
     await new Promise((resolve) => setTimeout(resolve, 750))
     if (signal.aborted) return false
-    const now = await nowPlaying(device)
+    const now = await nowPlaying(device).catch(() => null)
+    const elapsed = (Date.now() - sentAt) / 1000
+    if (elapsed > 20) return false
     if (
       now?.media_guid === guid &&
       now.is_playing &&
-      Math.abs(now.position_seconds - start) <= 5 &&
+      now.position_seconds <= start + elapsed + 3 &&
       now.position_seconds > start &&
       (!before?.is_playing ||
         before.media_guid !== guid ||
@@ -88,7 +91,14 @@ export async function confirmPlayback(guid, position) {
   }
   if (position <= old.start || position > old.start + elapsed + 5) return
   old.checking = true
-  const playing = await nowPlaying(old.device)
+  let playing
+  try {
+    playing = await nowPlaying(old.device)
+  } catch {
+    // A transient session read failure must not latch the transfer forever.
+    old.checking = false
+    return
+  }
   if (pending !== old) return
   pending = null
   if (

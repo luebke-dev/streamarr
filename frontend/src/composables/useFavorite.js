@@ -35,6 +35,8 @@ export function useFavorite(targetSource) {
     if (!target?.guid || !target?.typePrefix) return
     try {
       const response = await api.get(`/api/favorites/${target.typePrefix}/${target.guid}/status`)
+      const current = resolveTarget(targetSource)
+      if (current?.guid !== target.guid || current?.typePrefix !== target.typePrefix) return
       isFavorited.value = response.data.is_favorited
       monitored.value = response.data.monitored ?? false
     } catch (err) {

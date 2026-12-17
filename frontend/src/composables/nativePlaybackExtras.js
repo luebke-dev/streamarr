@@ -8,6 +8,17 @@ export function serverQualities(options, maxResolution) {
   )
 }
 
+// Only reduce quality during recovery. Never interrupt healthy playback to
+// probe a higher resolution or replace an explicit user selection.
+export function recoveryQuality(options, selected, currentHeight) {
+  if (selected || !currentHeight) return null
+  return options.reduce(
+    (best, option) =>
+      option.height < currentHeight && option.height > (best?.height || 0) ? option : best,
+    null,
+  )
+}
+
 export function previewManifest(manifest, session, server) {
   if (!session || !manifest?.ready || manifest.session_id !== session) return null
   const { columns, rows, interval_seconds } = manifest

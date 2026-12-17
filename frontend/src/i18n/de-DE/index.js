@@ -1904,6 +1904,8 @@ export default {
       intervals: 'Zeitabschnitte',
       transfer: 'Wiedergabe übergeben',
       receive: 'Hier weiterschauen',
+      transferOffline: 'Für die Übergabe ist eine Verbindung erforderlich.',
+      transferParty: 'Verlasse zuerst die Gruppensitzung.',
       transferFailed: 'Übergabe nicht bestätigt. Wiedergabe läuft hier weiter.',
       retry: 'Verbindung wird wiederhergestellt',
       interrupted: 'Wiedergabe unterbrochen',

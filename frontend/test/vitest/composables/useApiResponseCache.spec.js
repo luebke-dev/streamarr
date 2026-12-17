@@ -157,3 +157,29 @@ it('ignores a delayed response for an invalidated artist and keeps unrelated alb
   expect(await getMediaItemChildren('album')).toEqual([{ guid: 'track' }])
   expect(mocks.get).toHaveBeenCalledTimes(3)
 })
+
+it('reuses prepared episode details once within the same playback scope', async () => {
+  const { playbackMetadata } = await import('src/composables/usePlaybackBootstrap')
+  mocks.get.mockResolvedValue({ data: { guid: 'b', files: [{ guid: 'file' }] } })
+  await playbackMetadata('b', true)
+  expect((await playbackMetadata('b')).files).toHaveLength(1)
+  expect(mocks.get).toHaveBeenCalledOnce()
+  await playbackMetadata('b')
+  expect(mocks.get).toHaveBeenCalledTimes(2)
+  await playbackMetadata('b', true)
+  mocks.user.guid = 'other'
+  await playbackMetadata('b')
+  expect(mocks.get).toHaveBeenCalledTimes(4)
+})
+
+it('expires preparation and rechecks missing files', async () => {
+  const { playbackMetadata } = await import('src/composables/usePlaybackBootstrap')
+  vi.useFakeTimers()
+  mocks.get.mockResolvedValueOnce({ data: { guid: 'b', files: [1] } })
+  await playbackMetadata('b', true)
+  vi.advanceTimersByTime(41000)
+  await playbackMetadata('b')
+  await playbackMetadata('c', true)
+  await playbackMetadata('c')
+  expect(mocks.get).toHaveBeenCalledTimes(4)
+})

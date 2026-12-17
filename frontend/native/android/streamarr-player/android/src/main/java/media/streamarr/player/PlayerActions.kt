@@ -26,7 +26,7 @@ import androidx.media3.ui.TrackSelectionDialogBuilder
 
 /** Extend the Media3 controller without replacing its timeline or transport controls. */
 @androidx.annotation.OptIn(UnstableApi::class)
-internal fun GesturePlayerView.installActions(onParty: () -> Unit, transcoding: () -> Boolean) {
+internal fun GesturePlayerView.installActions(onParty: () -> Unit, onTransfer: () -> Unit, transcoding: () -> Boolean) {
     val density = resources.displayMetrics.density
     fun dp(value: Int) = (value * density).toInt()
     // A soft edge behind the controls leaves the middle of the picture visible.
@@ -78,6 +78,7 @@ internal fun GesturePlayerView.installActions(onParty: () -> Unit, transcoding: 
         bar.addView(control, bar.indexOfChild(settings), LinearLayout.LayoutParams(size, size))
     }
 
+    button("Wiedergabe übertragen", R.drawable.sa_devices, onTransfer)
     button("Gruppensitzung", R.drawable.sa_party, onParty)
     button("Ton & Untertitel", R.drawable.sa_tracks) { player?.let { TrackMenu.show(host, it) } }
     button("Bildformat", R.drawable.sa_aspect) {

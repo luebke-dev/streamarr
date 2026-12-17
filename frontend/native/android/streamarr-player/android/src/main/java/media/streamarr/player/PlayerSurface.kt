@@ -181,7 +181,7 @@ class PlayerSurface(private val activity: Activity, private val web: android.web
             })
         }
         created.extras = PlaybackExtras(created, action)
-        created.installActions({ action("player:party", 0) }) { this.transcoding }
+        created.installActions({ action("player:party", 0) }, { action("handoff", 0) }) { this.transcoding }
         created.installHeading { action("player:back", 0) }
         created.setHeading(request)
         applySystemBarInsets(created)

@@ -228,21 +228,6 @@ pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
     }
 }
 
-fn direct_source(info: &serde_json::Value) -> bool {
-    info["status"] == "ready"
-        && info["selected_media_source_id"].is_string()
-        && info["media_sources"].as_array().is_some_and(|list| {
-            list.iter().any(|entry| {
-                entry["id"] == info["selected_media_source_id"]
-                    && entry["playback_method"] == "direct_play"
-                    // Codec compatibility alone does not exclude server-side scaling.
-                    && entry["stream_info"]["transcoding"]["video_codec"]=="copy"
-                    && entry["stream_info"]["transcoding"]["audio_codec"]=="copy"
-                    && entry["stream_info"]["transcoding"]["resolution"].is_null()
-                    && entry["transcode_reasons"].as_array().is_some_and(Vec::is_empty)
-            })
-        })
-}
 
 /// Starts native playback for a media item.
 ///
@@ -387,10 +372,8 @@ pub async fn play_media(
     let body = if let Some(cached) = cached {
         cached
     } else {
-        if preparing || (!game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0.)
-        {
-            // Probe without creating a session. A positive server offset forces HLS
-            // even for seekable originals. Let mpv range-seek those locally.
+        if preparing {
+            // Preloading must never trigger acquisition of a missing episode.
             let info = client
                 .raw_request(&RawRequest {
                     method: "GET".into(),
@@ -407,13 +390,12 @@ pub async fn play_media(
                     RawBody::Text(t) => serde_json::from_str::<serde_json::Value>(&t).ok(),
                     _ => None,
                 });
-            if preparing {
-                if owner.is_none() || info.as_ref().map_or(true, |v| v["status"] != "ready") {
-                    return Err("Nicht verfügbar".into());
-                }
-            } else if quality_height.is_some() || !info.as_ref().is_some_and(direct_source) {
-                path.push_str(&format!("&start_position={requested:.3}"));
+            if owner.is_none() || info.as_ref().map_or(true, |v| v["status"] != "ready") {
+                return Err("Nicht verfügbar".into());
             }
+        } else if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0. {
+            // The server keeps this offset for HLS. mpv seeks direct files locally.
+            path.push_str(&format!("&start_position={requested:.3}&direct_file_seek=true"));
         }
         let response = client
             .raw_request(&RawRequest {
@@ -1661,20 +1643,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_probe_selected_direct_file_for_local_resume() {
-        let mut info = serde_json::json!({"status":"ready","selected_media_source_id":"b","media_sources":[{"id":"a","playback_method":"direct_play"},{"id":"b","playback_method":"transcode"}]});
-        assert!(!direct_source(&info));
-        info["selected_media_source_id"] = "a".into();
-        assert!(!direct_source(&info));
-        info["media_sources"][0]["stream_info"] = serde_json::json!({"transcoding":{"video_codec":"copy","audio_codec":"copy","resolution":null}});
-        info["media_sources"][0]["transcode_reasons"] = serde_json::json!([]);
-        assert!(direct_source(&info));
-        info["media_sources"][0]["stream_info"]["transcoding"]["resolution"] = "1920x1080".into();
-        assert!(!direct_source(&info));
-        info["media_sources"][0]["stream_info"]["transcoding"]["resolution"] =
-            serde_json::Value::Null;
-        info["status"] = "unsupported".into();
-        assert!(!direct_source(&info));
+    fn playback_controls() {
         for key in [
             "sub-delay",
             "sub-color",

@@ -491,6 +491,7 @@ export async function startPlayback(mediaId, options = {}) {
   if (options.audio_language) params.audio_language = options.audio_language
   if (options.subtitle_language) params.subtitle_language = options.subtitle_language
   if (options.start_position) params.start_position = options.start_position
+  if (options.direct_file_seek) params.direct_file_seek = true
   if (options.media_source_id) params.media_source_id = options.media_source_id
   if (options.audio_track !== undefined && options.audio_track !== null) {
     params.audio_track = options.audio_track

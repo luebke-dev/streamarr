@@ -10,7 +10,17 @@ export function preloadWindow(duration, position, markers, rate = 1) {
     (start) => start > 0 && start <= duration && position >= start - lead && position <= start + 5,
   )
 }
-export function useDesktopContinuity({ player, guid, next, enabled, release, fail, markers, downloaded }) {
+export function useDesktopContinuity({
+  player,
+  guid,
+  next,
+  enabled,
+  release,
+  fail,
+  markers,
+  downloaded,
+  recoveryHeight,
+}) {
   const retry = ref(0)
   let pending,
     timer,
@@ -33,7 +43,7 @@ export function useDesktopContinuity({ player, guid, next, enabled, release, fai
       })
       .catch(() => {})
   }
-  function recover() {
+  function recover(stalled = false) {
     const state = player.state.value
     if (!enabled() || disposed || state.ended || state.itemGuid !== guid.value) return false
     if (recovering || timer) return true
@@ -56,7 +66,10 @@ export function useDesktopContinuity({ player, guid, next, enabled, release, fai
         if (disposed || id !== guid.value || !enabled() || player.state.value.ended) return
         recovering = true
         try {
-          await player.restartAt(target)
+          const height =
+            stalled && state.loaded && state.bufferedSeconds < 0.5 ? recoveryHeight?.() : null
+          if (height) await player.restartAt(target, height)
+          else await player.restartAt(target)
           if (paused && id === guid.value) await player.setPaused(true)
         } catch {
           /* retry below after the command has settled */
@@ -92,7 +105,7 @@ export function useDesktopContinuity({ player, guid, next, enabled, release, fai
         timer = null
         retry.value = 0
       }
-    } else if (now - lastTime > (s.loaded ? 15000 : 35000)) return recover()
+    } else if (now - lastTime > (s.loaded ? 15000 : 35000)) return recover(true)
     prepare()
   }
   function prepare(force = false) {

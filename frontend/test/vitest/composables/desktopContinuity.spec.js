@@ -20,13 +20,14 @@ afterEach(() => {
   scope.stop()
   vi.useRealTimers()
 })
-function playback() {
+function playback(recoveryHeight) {
   const state = ref({ itemGuid: 'a', active: false, duration: 1500, position: 0, loaded: true })
   const player = { state, summary: ref(null), restartAt: vi.fn() }
   const release = vi.fn(),
     fail = vi.fn()
   const result = scope.run(() =>
     useDesktopContinuity({
+      recoveryHeight,
       guid: ref('a'),
       markers: ref({ credits_start: 1350 }),
       next: () => 'b',
@@ -129,4 +130,49 @@ describe('handoff', () => {
     expect(await result).toBe(false)
     expect(remote.sendPlayCommand).toHaveBeenCalledWith(['a'], { startPositionSeconds: 65 })
   })
+})
+
+describe('handoff recovery', () => {
+  const device = { device_id: 'tv' }
+  const status = (position) => ({
+    data: {
+      now_playing: {
+        media_type: 'movie',
+        media_guid: 'film',
+        position_seconds: position,
+        is_playing: true,
+      },
+    },
+  })
+  it('rechecks after a failed source read without pausing early', async () => {
+    mocks.get
+      .mockResolvedValueOnce(status(20))
+      .mockRejectedValueOnce(Error('offline'))
+      .mockResolvedValueOnce(status(22))
+    await receivePlayback(device, { push: vi.fn() })
+    await confirmPlayback('film', 21)
+    expect(mocks.post).not.toHaveBeenCalled()
+    await confirmPlayback('film', 22)
+    expect(mocks.post).toHaveBeenCalledTimes(1)
+  })
+  it('accepts a delayed progress report after transient errors', async () => {
+    mocks.get.mockResolvedValueOnce({ data: {} })
+    for (let i = 0; i < 8; i++) mocks.get.mockRejectedValueOnce(Error('offline'))
+    mocks.get.mockResolvedValueOnce(status(27))
+    const remote = { setTargetDevice: vi.fn(), sendPlayCommand: vi.fn().mockResolvedValue(true) }
+    const result = sendPlayback(remote, device, 'film', 20, new AbortController().signal)
+    await vi.advanceTimersByTimeAsync(8000)
+    expect(await result).toBe(true)
+  })
+})
+
+it('reduces quality only on a stalled empty buffer', async () => {
+  const reduce = vi.fn(() => 720)
+  const p = playback(reduce)
+  p.state.position = 120
+  p.state.bufferedSeconds = 0
+  await nextTick()
+  await vi.advanceTimersByTimeAsync(18500)
+  expect(reduce).toHaveBeenCalledOnce()
+  expect(p.player.restartAt).toHaveBeenCalledWith(120, 720)
 })
