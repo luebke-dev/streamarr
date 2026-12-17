@@ -58,7 +58,19 @@
               <slot name="pre-title"></slot>
 
               <!-- Main Title -->
-              <h1 class="text-white text-h5 q-mt-none q-mb-sm">{{ title }}</h1>
+              <h1 class="text-white text-h5 q-mt-none q-mb-sm">
+                <ArtworkImage
+                  v-if="logoPath && failedLogo !== logoPath"
+                  :src="getTmdbImageUrl(logoPath, 'w500')"
+                  :alt="title"
+                  class="title-logo"
+                  fit="contain"
+                  position="left center"
+                  no-spinner
+                  @error="failedLogo = logoPath"
+                />
+                <template v-else>{{ title }}</template>
+              </h1>
 
               <!-- Original Title -->
               <div
@@ -93,7 +105,9 @@ import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, ref } from 'vue'
 import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
 
+const failedLogo = ref(null)
 const props = defineProps({
+  logoPath: String,
   seasonShow: Object,
   /**
    * URL for the backdrop image
@@ -189,6 +203,12 @@ const posterStyle = computed(() => ({
 </script>
 
 <style lang="scss" scoped>
+.title-logo {
+  width: min(100%, 340px);
+  height: clamp(60px, 10vw, 106px);
+  filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.6));
+}
+
 .media-hero {
   position: relative;
   max-width: var(--library-width);

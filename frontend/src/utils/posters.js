@@ -9,6 +9,13 @@
  * in via the ``fallback`` argument.
  */
 
+export function localMediaGuid(item) {
+  if (!item) return null
+  return (
+    item.media_item_guid || item.guid || ((item.source === 'local' || item.in_library) && item.id)
+  )
+}
+
 /**
  * @param {object|null|undefined} item — media item with optional ``guid`` and ``media_type``.
  * @returns {string|null} serve URL when applicable, else null.
@@ -17,10 +24,7 @@ export function overlayServeUrl(item, target = 'POSTER') {
   if (process.env.STREAMARR_DEMO || !item) return null
   const type = (item.media_type || item.type || '').toUpperCase()
   if (!['MOVIES', 'MOVIE', 'SHOWS', 'SHOW'].includes(type)) return null
-  // Favorites have their own row GUID. Search hits carry a local ID only
-  // when matched to our library, never use a provider ID for this endpoint.
-  const guid =
-    item.media_item_guid || item.guid || ((item.source === 'local' || item.in_library) && item.id)
+  const guid = localMediaGuid(item)
   if (!guid) return null
   const revision = item.updated_at || item.last_metadata_updated_at
   const version = revision ? '&v=' + encodeURIComponent(revision) : ''

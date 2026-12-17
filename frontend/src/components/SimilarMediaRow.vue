@@ -11,6 +11,7 @@
     <div v-else class="media-scrollable-row">
       <div v-for="item in items" :key="item.guid" class="media-item">
         <PosterCard
+          :media="item"
           style="margin-bottom: 0"
           :type="getItemType(item)"
           :title="item.title"

@@ -10,6 +10,7 @@
     <div v-else class="local-posters">
       <div v-for="item in items" :key="item.guid">
         <PosterCard
+          :media="item"
           :image-url="item.cover"
           :type="item.type === 'movie' ? 'movie' : 'show'"
           :title="item.show_title || item.title"

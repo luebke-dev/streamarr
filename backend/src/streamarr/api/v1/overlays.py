@@ -7,7 +7,7 @@ import time
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Body, HTTPException, Query
 from fastapi.responses import FileResponse, RedirectResponse, Response
 from sqlalchemy import select
 
@@ -15,6 +15,7 @@ from streamarr.api.dependencies import (
     CurrentSuperuser,
     CurrentUser,
     DatabaseSession,
+    UserPermissionsDep,
 )
 from streamarr.api.v1._media_artwork import artwork_cache_url
 from streamarr.models.media import MediaItem
@@ -102,6 +103,20 @@ async def _has_renderable_template(
 # ---------------------------------------------------------------------------
 # Template CRUD
 # ---------------------------------------------------------------------------
+
+
+@router.post("/badges")
+async def get_poster_badges(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    response: Response,
+    guids: list[uuid.UUID] = Body(min_length=1, max_length=64),
+):
+    from streamarr.overlays.badges import poster_badges
+
+    response.headers["Cache-Control"] = "private, no-store"
+    return await poster_badges(db, current_user, permissions, guids)
 
 
 @router.get("", response_model=list[OverlayTemplateRead])

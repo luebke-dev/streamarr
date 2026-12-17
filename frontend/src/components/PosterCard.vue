@@ -1,5 +1,6 @@
 <template>
   <q-card
+    ref="card"
     :class="[cardClass, { 'couch-focused': couchFocused }]"
     :role="clickable ? 'button' : undefined"
     :tabindex="clickable ? 0 : undefined"
@@ -18,9 +19,6 @@
     >
       <q-icon :name="placeholderIcon" size="2.25em" />
       <span>{{ title }}</span>
-      <q-badge v-if="ageBadge" :color="ageBadgeColor" class="age-badge absolute">{{
-        ageBadge
-      }}</q-badge>
     </div>
     <ArtworkImage
       v-else
@@ -31,11 +29,6 @@
       spinner
       spinner-color="primary"
     >
-      <!-- Parental-control badge (top-right) -->
-      <q-badge v-if="ageBadge" :color="ageBadgeColor" text-color="white" floating class="age-badge">
-        {{ ageBadge }}
-      </q-badge>
-
       <div class="absolute-bottom poster-overlay">
         <div class="text-subtitle2 text-weight-bold">{{ title }}</div>
         <div class="text-caption">{{ subtitle }}</div>
@@ -76,10 +69,28 @@
         </div>
       </div>
     </ArtworkImage>
+    <q-badge v-if="ageBadge" :color="ageBadgeColor" text-color="white" class="age-badge absolute">
+      {{ ageBadge }}
+    </q-badge>
+    <div v-if="badges?.local" class="file-badges">
+      <q-icon name="mdi-check-circle" color="green-4" size="14px" :aria-label="$t('common.onServer')" />
+      <span v-if="badges.resolution">{{ badges.resolution }}</span>
+      <span v-if="badges.hdr">HDR</span>
+      <q-tooltip>{{ $t('common.onServer') }}</q-tooltip>
+    </div>
+    <q-linear-progress
+      v-if="badges?.progress"
+      class="absolute-bottom"
+      color="primary"
+      size="4px"
+      :value="badges.progress / 100"
+      :aria-label="$t('common.posterProgress')"
+    />
   </q-card>
 </template>
 
 <script>
+import { usePosterBadges } from 'src/composables/usePosterBadges'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
@@ -88,6 +99,7 @@ export default {
   name: 'PosterCard',
   components: { ArtworkImage },
   props: {
+    media: Object,
     /**
      * Identity for couch mode, so a controller can focus this card.
      *
@@ -180,14 +192,16 @@ export default {
     // Computed properties for dynamic styling
     const isMusic = computed(() => ['music', 'artist', 'album', 'song'].includes(props.type))
 
+    const card = ref(null)
+    const badges = usePosterBadges(card, () => props.media)
+    const minimum = computed(() => badges.value?.min_age ?? props.minAge ?? props.media?.min_age)
     const ageBadge = computed(() => {
-      if (props.contentRating) return props.contentRating
-      if (props.minAge != null) return `${props.minAge}+`
-      return null
+      const rating = badges.value?.content_rating || props.contentRating || props.media?.content_rating
+      return rating || (minimum.value != null ? `${minimum.value}+` : null)
     })
 
     const ageBadgeColor = computed(() => {
-      const age = props.minAge
+      const age = minimum.value
       if (age == null) return 'grey-8'
       if (age >= 18) return 'red-9'
       if (age >= 16) return 'deep-orange-8'
@@ -280,6 +294,8 @@ export default {
     }
 
     return {
+      card,
+      badges,
       failedUrl,
       coverHue,
       cardClass,
@@ -310,6 +326,28 @@ export default {
   outline: 3px solid var(--q-primary, #1976d2);
   outline-offset: 3px;
   border-radius: 4px;
+}
+.file-badges {
+  position: absolute;
+  left: 7px;
+  bottom: 9px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  background: rgba(8, 11, 16, 0.86);
+  color: white;
+  line-height: 1.2;
+  font-size: 11px;
+  font-weight: 600;
+}
+.poster-card:is(:hover, :focus-visible, [data-tv-focus]) .file-badges {
+  bottom: auto;
+  top: 8px;
+  max-width: 62%;
+  flex-wrap: wrap;
+  row-gap: 2px;
 }
 .age-badge {
   top: 8px;

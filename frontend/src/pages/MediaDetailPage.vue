@@ -33,6 +33,7 @@
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
         :title="heroTitle"
+        :logo-path="!isSeason && !isEpisode ? mediaItem.extra_data?.logo_path : null"
         :original-title="isEpisode || isSong ? mediaItem.title : mediaItem.original_title"
         :tagline="mediaItem.tagline"
         :placeholder-icon="placeholderIcon"

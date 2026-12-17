@@ -154,6 +154,7 @@
             >
               <div :key="resultKey(item, idx)" class="search-item">
                 <PosterCard
+                  :media="item"
                   :type="getCardType(item)"
                   :title="item.title"
                   :image-url="getPosterUrl(item)"

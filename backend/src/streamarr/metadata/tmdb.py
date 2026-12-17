@@ -157,6 +157,36 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint="trending/movie/day")
         return result
 
+    async def poster_metadata(self, external_id: str, show: bool) -> dict:
+        kind = "tv" if show else "movie"
+        language = self.language.split("-")[0].lower()
+        languages = list(dict.fromkeys([language, "en", None]))
+        ratings = "content_ratings" if show else "release_dates"
+        raw = await self._request(
+            f"{kind}/{external_id}",
+            params={
+                "append_to_response": f"{ratings},images",
+                "include_image_language": ",".join(lang or "null" for lang in languages),
+            },
+        )
+        if not raw or str(raw.get("id")) != str(external_id):
+            return {}
+        images = raw.get("images") or {}
+
+        def best(key):
+            entries = images.get(key) or []
+            return next((
+                image["file_path"] for lang in languages for image in entries
+                if image.get("iso_639_1") == lang and image.get("file_path")
+            ), None)
+
+        return {
+            "poster_path": raw.get("poster_path") or best("posters"),
+            "backdrop_path": raw.get("backdrop_path") or best("backdrops"),
+            "logo_path": best("logos"),
+            "content_rating": self.extract_certification(raw, kind, _country_of(self.language)),
+        }
+
     async def get_movie_details(self, id: str | int, include_external_ids: bool = True):
         logger.info(f"Fetching details for movie {id}")
         params = {}

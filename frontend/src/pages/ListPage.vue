@@ -165,6 +165,7 @@
           <div v-for="item in gridItems" :key="item.guid" class="col-6 col-sm-4 col-md-3 col-lg-2">
             <div class="relative-position">
               <PosterCard
+                :media="item.item_data"
                 style="margin-bottom: 0"
                 :title="getItemTitle(item)"
                 :image-url="getItemPoster(item)"
