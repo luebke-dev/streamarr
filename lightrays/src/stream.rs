@@ -416,10 +416,13 @@ impl StreamSession {
 
     /// Snapshot the sink's most recent frame without competing with the
     /// encoder callbacks. Never hold the game lock during scaling or JPEG work.
-    pub fn preview(&self) -> Option<String> {
+    pub fn latest_frame(&self) -> Option<gst::Sample> {
         let sink = self.inner.lock().compositor.as_ref()?.sink.clone()?;
-        let sample = sink.property::<Option<gst::Sample>>("last-sample")?;
-        preview_jpeg(&sample)
+        sink.property::<Option<gst::Sample>>("last-sample")
+    }
+
+    pub fn preview(&self, width: u32) -> Option<Vec<u8>> {
+        preview_jpeg(&self.latest_frame()?, width)
     }
 
     // ── WebRTC ──────────────────────────────────────────────────────────
@@ -1417,7 +1420,7 @@ mod tests {
     }
 }
 
-fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
+fn preview_jpeg(sample: &gst::Sample, width: u32) -> Option<Vec<u8>> {
     let info = gstreamer_video::VideoInfo::from_caps(sample.caps()?).ok()?;
     // convert_sample expects system-memory caps. Map the buffer only for a requested JPEG.
     let mapped;
@@ -1431,8 +1434,8 @@ fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
     } else {
         sample
     };
-    let scale = (640.0 / info.width() as f64)
-        .min(360.0 / info.height() as f64)
+    let scale = (width as f64 / info.width() as f64)
+        .min(width as f64 * 9.0 / 16.0 / info.height() as f64)
         .min(1.0);
     let dimension = |n: u32| ((n as f64 * scale).round() as i32).max(2) & !1;
     let caps = gst::Caps::builder("image/jpeg")
@@ -1443,7 +1446,7 @@ fn preview_jpeg(sample: &gst::Sample) -> Option<String> {
     let jpeg =
         gstreamer_video::convert_sample(sample, &caps, gst::ClockTime::from_seconds(1)).ok()?;
     let bytes = jpeg.buffer()?.map_readable().ok()?;
-    (bytes.len() <= 256 * 1024).then(|| glib::base64_encode(&bytes).to_string())
+    (bytes.len() <= 256 * 1024).then(|| bytes.to_vec())
 }
 
 #[test]
@@ -1467,6 +1470,13 @@ fn check_preview_format(format: gstreamer_video::VideoFormat) {
         .caps(&info.to_caps().unwrap())
         .buffer(&gst::Buffer::from_slice(vec![64u8; info.size()]))
         .build();
-    let bytes = glib::base64_decode(preview_jpeg(&sample).unwrap().as_str());
+    let bytes = preview_jpeg(&sample, 384).unwrap();
     assert!(bytes.starts_with(&[0xff, 0xd8]));
+    // JPEG start of frame contains the big-endian height followed by width.
+    let sof = bytes
+        .windows(9)
+        .find(|b| b.starts_with(&[0xff, 0xc0]))
+        .unwrap();
+    assert_eq!(u16::from_be_bytes([sof[5], sof[6]]), 108);
+    assert_eq!(u16::from_be_bytes([sof[7], sof[8]]), 384);
 }

@@ -117,9 +117,11 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .route("/api/relay/:session_id", post(handle_relay))
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
+        .route("/api/runner-inventory", get(handle_runner_inventory))
         .route("/api/stats/:session_id", get(handle_container_stats))
         .route("/api/twitch/:session_id", post(crate::twitch::control))
         .route("/api/lightrays-ws/:session_id", get(handle_ws_upgrade))
+        .route("/api/lightrays-ws/:session_id/preview", get(handle_preview))
         .route("/health", get(handle_health))
         .route("/ready", get(handle_ready))
         .layer(cors.clone())
@@ -129,6 +131,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let streaming_cors = build_cors_layer(&state.config.cors_origins);
     let streaming_app = Router::new()
         .route("/api/lightrays-ws/:session_id", get(handle_ws_upgrade))
+        .route("/api/lightrays-ws/:session_id/preview", get(handle_preview))
         .layer(streaming_cors)
         .with_state(state.clone());
 
@@ -464,6 +467,13 @@ async fn handle_launch(
         Ok(launch) => launch,
         Err(e) => return e.into_response(),
     };
+
+    if req.runner_limits.is_some()
+        && !principal.has_scope("lightrays:image")
+        && !principal.has_scope("lightrays:admin")
+    {
+        return forbidden("Runner limits require a trusted launch").into_response();
+    }
 
     // S-C1: a `docker_image` runs inside a privileged container, so it is a
     // trusted capability and must additionally pass the registry allowlist.
@@ -901,6 +911,41 @@ fn monitoring_is_read_only_and_normal_lists_remain_private() {
     assert!(!viewer.can_access("other"));
 }
 
+async fn handle_runner_inventory(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let cfg = &state.config;
+    if cfg.jwt_secret.is_empty() {
+        return forbidden("Runner inventory requires authentication").into_response();
+    }
+    match auth::verify_bearer(&headers, &cfg.jwt_secret, &cfg.jwt_audience) {
+        Ok(p) if p.has_scope("lightrays:inventory") => (),
+        Ok(_) => return forbidden("Missing inventory scope").into_response(),
+        Err(e) => return e.into_response(),
+    }
+    let apps = if cfg.runtime_backend == RuntimeBackend::Docker {
+        match tokio::task::spawn_blocking(crate::local_apps::inventory).await {
+            Ok(Ok(rows)) => rows,
+            _ => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+        }
+    } else {
+        vec![]
+    };
+    let (memory, cpu, _) = crate::docker::resource_limits();
+    Json(serde_json::json!({
+        "runtime": format!("{:?}", cfg.runtime_backend),
+        "compositor": cfg.gow_compositor,
+        "memory_mb": memory.map(|n| n / 1048576),
+        "cpu_millis": cpu.map(|n| n / 1000000),
+        "max_sessions": cfg.max_sessions_global,
+        "per_user": cfg.max_sessions_per_user,
+        "grace_seconds": cfg.reconnect_grace_secs,
+        "apps": apps
+    }))
+    .into_response()
+}
+
 async fn handle_sessions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -934,18 +979,8 @@ async fn handle_sessions(
             row["user_id"] = s.owner_sub.clone().into();
             row["target_kbps"] = s.bitrate_kbps.into();
         } else if owner.has_scope("lightrays:preview") {
-            let mut cached = s.preview.lock().await;
-            if !matches!(cached.as_ref(), Some((when, _)) if when.elapsed() < Duration::from_secs(8))
-            {
-                let stream = s.stream.clone();
-                let image = tokio::task::spawn_blocking(move || stream.preview())
-                    .await
-                    .ok()
-                    .flatten();
-                *cached = Some((Instant::now(), image));
-            }
-            if let Some((_, Some(image))) = cached.as_ref() {
-                row["preview"] = serde_json::Value::String(image.clone());
+            if let Some(image) = preview_frame(&s, false).await {
+                row["preview"] = serde_json::Value::String(glib::base64_encode(&image).to_string());
             }
         }
         sessions.push(row);
@@ -1116,6 +1151,90 @@ async fn handle_container_stats(
 // ─────────────────────────────────────────────────────────────────────────────
 // WebSocket signaling
 // ─────────────────────────────────────────────────────────────────────────────
+
+const PREVIEW_INTERVAL: Duration = Duration::from_millis(167);
+
+// Share the latest JPEG between concurrent cards and notification snapshots.
+// Never touch the player, input, or inactivity lifecycle from a preview.
+async fn preview_frame(session: &Session, live: bool) -> Option<Vec<u8>> {
+    let ttl = if live {
+        Duration::from_millis(150)
+    } else {
+        Duration::from_secs(8)
+    };
+    let width = if live { 384 } else { 640 };
+    let mut cached = session.preview.lock().await;
+    if let Some((at, cached_width, frame)) = cached.as_ref() {
+        if *cached_width <= width && at.elapsed() < ttl {
+            return frame.clone();
+        }
+    }
+    let stream = session.stream.clone();
+    let at = Instant::now();
+    let image = tokio::task::spawn_blocking(move || stream.preview(width))
+        .await
+        .ok()
+        .flatten();
+    *cached = Some((at, width, image.clone()));
+    image
+}
+
+async fn handle_preview(
+    ws: WebSocketUpgrade,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    State(state): State<Arc<AppState>>,
+) -> impl IntoResponse {
+    let cfg = &state.config;
+    let principal = match auth::verify_ws_token(
+        &headers,
+        &cfg.jwt_secret,
+        &cfg.jwt_audience,
+        &format!("preview:{id}"),
+    ) {
+        Ok(p) if p.has_scope("lightrays:ws") => p,
+        Ok(_) => return forbidden("Preview ticket required").into_response(),
+        Err(e) => return e.into_response(),
+    };
+    let session = state.sessions.lock().await.get(&id).cloned();
+    let Some(session) = session.filter(|s| s.owner_sub == principal.subject) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let weak = Arc::downgrade(&session);
+    ws.protocols(["lightrays"])
+        .max_message_size(128)
+        .max_frame_size(128)
+        .on_upgrade(move |mut socket| async move {
+            let mut tick = tokio::time::interval(PREVIEW_INTERVAL);
+            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let deadline = tokio::time::sleep(Duration::from_secs(60));
+            tokio::pin!(deadline);
+            let mut last = None;
+            loop {
+                tokio::select! {
+                    _ = &mut deadline => break,
+                    msg = socket.recv() => {
+                        if !matches!(msg, Some(Ok(Message::Ping(_) | Message::Pong(_)))) {
+                            break;
+                        }
+                    }
+                    _ = tick.tick() => {
+                        let Some(session) = weak.upgrade() else { break };
+                        let Some(frame) = preview_frame(&session, true).await else { continue };
+                        if last.as_ref() == Some(&frame) {
+                            continue;
+                        }
+                        last = Some(frame.clone());
+                        let send = socket.send(Message::Binary(frame));
+                        if !matches!(tokio::time::timeout(Duration::from_secs(2), send).await, Ok(Ok(()))) {
+                            break;
+                        }
+                    }
+                }
+            }
+        })
+        .into_response()
+}
 
 async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
@@ -1327,6 +1446,10 @@ async fn handle_websocket(
     let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(ready_timeout);
     let mut waiting = shared || handoff;
+    let (aura_tx, mut aura_rx) = tokio::sync::mpsc::channel::<String>(1);
+    let mut last_aura = None::<Instant>;
+    let mut aura_busy = false;
+    let mut aura_pts = None;
     // Message loop: multiplex between browser→server, GStreamer→browser, and container death
     loop {
         tokio::select! {
@@ -1341,6 +1464,30 @@ async fn handle_websocket(
             msg = ws_rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
+                        if text.starts_with(r#"{"type":"aura","#) {
+                            if !waiting && !aura_busy && text.len() <= 1024
+                                && !last_aura.is_some_and(|t| t.elapsed() < Duration::from_millis(190))
+                            {
+                                if let Ok(req) = serde_json::from_str::<crate::aura::Request>(&text) {
+                                    if req.icon.len() == 144 {
+                                        last_aura = Some(Instant::now());
+                                        if let Some(frame) = session.stream.latest_frame() {
+                                            let pts = frame.buffer().and_then(|b| b.pts());
+                                            if pts.is_some() && pts != aura_pts {
+                                                aura_pts = pts;
+                                                aura_busy = true;
+                                                let tx = aura_tx.clone();
+                                                tokio::task::spawn_blocking(move || {
+                                                    let present = crate::aura::inspect(&frame, &req.icon);
+                                                    let _ = tx.try_send(serde_json::json!({"type":"aura","id":req.id,"present":present}).to_string());
+                                                });
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            continue;
+                        }
                         *session.last_activity_at.lock().await = Instant::now();
                         if text.starts_with(r#"{"type":"idle_limits","#) {
                             if let Ok(value) = serde_json::from_str::<IdleLimits>(&text) {
@@ -1392,6 +1539,10 @@ async fn handle_websocket(
                 for msg in session.stream.feedback() {
                     if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
                 }
+            }
+            Some(result) = aura_rx.recv() => {
+                aura_busy = false;
+                if ws_tx.send(Message::Text(result)).await.is_err() { break; }
             }
             sig = sig_rx.recv() => {
                 match sig {

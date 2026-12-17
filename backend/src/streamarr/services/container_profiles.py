@@ -690,3 +690,40 @@ def compute_app_id(
         slug = "".join(ch for ch in (profile_name or "") if ch in _APP_ID_NAME_ALLOWED)
         return f"{user_guid}-{slug or 'app'}"
     return f"{user_guid}-{game_guid}"
+
+
+# Stored in the existing profile/game overlay. These keys are consumed by
+# Streamarr before launch and never sent to the game environment.
+RUNNER_LIMITS = {
+    "STREAMARR_CPU_MILLIS": ("cpu_millis", 250, 256000),
+    "STREAMARR_MEMORY_MB": ("memory_mb", 512, 1048576),
+    "STREAMARR_MAX_FPS": ("fps", 15, 120),
+    "STREAMARR_MAX_KBPS": ("bitrate_kbps", 500, 150000),
+}
+
+
+def runner_limits(env: dict[str, str]) -> dict[str, int]:
+    limits = {}
+    for key, (name, low, high) in RUNNER_LIMITS.items():
+        if key not in env:
+            continue
+        value = env[key]
+        if not isinstance(value, str) or not value.isascii() or not value.isdigit() or len(value) > 7 or not low <= int(value) <= high:
+            raise ValueError(f"{key} must be an integer between {low} and {high}")
+        limits[name] = int(value)
+    return limits
+
+
+async def referenced_games(db: AsyncSession, profile: ContainerProfile) -> int:
+    from sqlalchemy import func
+
+    from streamarr.models.media import MediaItem, MediaType
+
+    return await db.scalar(
+        select(func.count()).select_from(MediaItem).where(
+            MediaItem.media_type == MediaType.GAMES,
+            MediaItem.extra_data["lightrays"]["profile"].as_string().in_(
+                [str(profile.guid), profile.name]
+            ),
+        )
+    ) or 0

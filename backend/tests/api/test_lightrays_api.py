@@ -706,6 +706,20 @@ class TestLightraysReconnect:
             assert result.status_code == 403
             stop.assert_not_called()
 
+    async def test_live_preview_ticket_is_bound_to_owner_and_preview(self, client, user_headers, test_user):
+        with (
+            patch("streamarr.api.v1.lightrays.session_cards", return_value=[{"session_id": "s1"}]),
+            patch("streamarr.api.v1.lightrays.create_lightrays_token", return_value="preview") as mint,
+        ):
+            url = "/api/lightrays/sessions?previews=true"
+            assert (await client.get(url, headers=user_headers)).json() == [{"session_id": "s1"}]
+            mint.assert_not_called()
+            result = await client.get(url + "&live_preview=true", headers=user_headers)
+            assert result.json() == [{"session_id": "s1", "preview_ticket": "preview"}]
+            mint.assert_called_once_with(
+                str(test_user.guid), expires_minutes=1, scope="lightrays:ws", session_id="preview:s1",
+            )
+
     async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
         with patch("streamarr.api.v1.game_push.owned_sessions", return_value=([], [])) as owned:
             result = await client.get("/api/lightrays/sessions?previews=true", headers=user_headers)
@@ -858,3 +872,61 @@ async def test_game_monitor_only_admin(client, user_headers, admin_headers, test
     assert live["duration_seconds"] >= 70
     assert "stats" not in stale and "stats" not in parked
     assert parked["devices"] == 0
+
+
+@pytest.mark.asyncio
+async def test_runner_inventory_matches_shared_home(
+    client, admin_headers, user_headers, game_media, db_session
+):
+    from streamarr.services import container_profiles as cp
+
+    profile = await cp.create(
+        db_session,
+        name="my-runner",
+        kind="steam",
+        docker_image="example/test",
+        state_scope="user",
+    )
+    game_media.extra_data = {"lightrays": {"profile": str(profile.guid)}}
+    await db_session.commit()
+    url = "/api/game-runtimes"
+    snapshot = {
+        "runtime": "Docker",
+        "compositor": "sway",
+        "max_sessions": 2,
+        "per_user": 1,
+        "grace_seconds": 60,
+        "memory_mb": None,
+        "cpu_millis": 4000,
+        "apps": [
+            {
+                "key": "my-runner",
+                "group": "private",
+                "image": "example/test",
+                "mount_count": 1,
+                "read_only": 1,
+                "home": "/secret",
+            }
+        ],
+    }
+    with patch(
+        "streamarr.api.v1.game_runtimes.runner_inventory", return_value=snapshot
+    ) as read:
+        assert (
+            await client.get(url + "/inventory", headers=user_headers)
+        ).status_code == 403
+        read.assert_not_called()
+        result = await client.get(url + "/inventory", headers=admin_headers)
+        assert result.status_code == 200
+        assert "/secret" not in result.text
+        assert result.json()["apps"][0]["games"][0]["guid"] == str(game_media.guid)
+    path = f"{url}/{profile.guid}"
+    assert (
+        await client.put(path, headers=admin_headers, json={"name": "renamed"})
+    ).status_code == 409
+    assert (await client.delete(path, headers=admin_headers)).status_code == 409
+    assert (
+        await client.put(
+            path, headers=admin_headers, json={"env": {"STREAMARR_MAX_FPS": "0"}}
+        )
+    ).status_code == 422

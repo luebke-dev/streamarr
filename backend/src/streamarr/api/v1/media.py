@@ -991,6 +991,17 @@ async def update_media_item(
     # Build update dict from non-None fields
     update_data = update.model_dump(exclude_unset=True)
 
+    extra = update_data.get("extra_data")
+    if isinstance(extra, dict) and isinstance(extra.get("lightrays"), dict):
+        from streamarr.services.container_profiles import runner_limits
+
+        env = extra["lightrays"].get("env")
+        if isinstance(env, dict):
+            try:
+                runner_limits(env)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
     media_item = await service.update_media_item(item_guid, **update_data)
 
     if not media_item:

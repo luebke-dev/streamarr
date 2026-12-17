@@ -1,5 +1,6 @@
 //! Lightrays — WebRTC desktop streaming server.
 
+mod aura;
 mod auth;
 mod clipboard;
 mod config;
