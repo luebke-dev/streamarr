@@ -206,7 +206,22 @@ impl KubernetesRunner {
             ..Default::default()
         };
 
+        let (memory, cpu, _) = crate::docker::session_limits(app.runner_limits);
+        let mut limits = BTreeMap::new();
+        use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
+        if let Some(bytes) = memory {
+            limits.insert("memory".to_string(), Quantity(bytes.to_string()));
+        }
+        if let Some(nanos) = cpu {
+            limits.insert("cpu".to_string(), Quantity(format!("{nanos}n")));
+        }
         let container = Container {
+            resources: (!limits.is_empty()).then_some(
+                k8s_openapi::api::core::v1::ResourceRequirements {
+                    limits: Some(limits),
+                    ..Default::default()
+                },
+            ),
             name: "app".into(),
             image: Some(app.image.clone()),
             env: Some(env),

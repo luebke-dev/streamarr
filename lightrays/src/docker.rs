@@ -38,6 +38,7 @@ pub struct DockerRunner {
 /// Server-side container configuration resolved from an allowlisted runtime
 /// profile. This must not contain raw host config supplied by a browser.
 pub struct ContainerConfig {
+    pub runner_limits: crate::launch::RunnerLimits,
     pub title: String,
     pub image: String,
     pub env: Vec<String>,
@@ -297,7 +298,7 @@ impl DockerRunner {
 
         // Per-session resource limits (S-H4). All opt-in via env; unset
         // leaves the field at Docker's default (unlimited).
-        let (memory, nano_cpus, pids_limit) = resource_limits();
+        let (memory, nano_cpus, pids_limit) = session_limits(app.runner_limits);
 
         // Attach the session container to the same Docker network Lightrays
         // itself runs on, so the remote-gamepad UDP packets (see gamepad.rs)
@@ -690,7 +691,9 @@ impl Runtime for DockerRunner {
         }
         // stop_container is best effort. Never snapshot a still-running container.
         match self.docker.inspect_container(name, None).await {
-            Err(bollard::errors::Error::DockerResponseServerError { status_code: 404, .. }) => {}
+            Err(bollard::errors::Error::DockerResponseServerError {
+                status_code: 404, ..
+            }) => {}
             Ok(_) => anyhow::bail!("workload still present, save backup skipped"),
             Err(e) => return Err(e.into()),
         }
@@ -959,10 +962,33 @@ fn build_device_mappings(user_devices: &[String]) -> Vec<DeviceMapping> {
     devices
 }
 
+fn stricter(server: Option<i64>, profile: Option<i64>) -> Option<i64> {
+    server.into_iter().chain(profile).min()
+}
+
+pub(crate) fn session_limits(
+    limits: crate::launch::RunnerLimits,
+) -> (Option<i64>, Option<i64>, Option<i64>) {
+    let (memory, cpu, pids) = resource_limits();
+    (
+        stricter(memory, limits.memory_mb.map(|v| i64::from(v) * 1024 * 1024)),
+        stricter(cpu, limits.cpu_millis.map(|v| i64::from(v) * 1_000_000)),
+        pids,
+    )
+}
+
+#[test]
+fn runner_cannot_raise_host_limits() {
+    assert_eq!(stricter(Some(2), Some(4)), Some(2));
+    assert_eq!(stricter(Some(4), Some(2)), Some(2));
+    assert_eq!(stricter(None, Some(4)), Some(4));
+    assert_eq!(stricter(None, None), None);
+}
+
 /// Resolve optional per-session resource limits from the environment.
 /// Returns `(memory_bytes, nano_cpus, pids_limit)` where a `None` leaves
 /// Docker's default (unlimited). (S-H4)
-fn resource_limits() -> (Option<i64>, Option<i64>, Option<i64>) {
+pub(crate) fn resource_limits() -> (Option<i64>, Option<i64>, Option<i64>) {
     let memory = std::env::var("LIGHTRAYS_SESSION_MEMORY_MB")
         .ok()
         .and_then(|v| v.trim().parse::<i64>().ok())

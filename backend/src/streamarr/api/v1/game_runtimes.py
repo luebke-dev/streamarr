@@ -16,11 +16,15 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+import httpx
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.models.media import MediaItem, MediaType
 from streamarr.services import container_profiles as profiles
+from streamarr.services.lightrays import runner_inventory
 
 logger = logging.getLogger(__name__)
 
@@ -123,6 +127,78 @@ def _validate_state_scope(value: str) -> str:
 # ── Endpoints ───────────────────────────────────────────────────────────────
 
 
+class RunnerGame(BaseModel):
+    guid: UUID
+    title: str
+
+
+class Binding(BaseModel):
+    key: str
+    group: str
+    image: str
+    mount_count: int
+    read_only: int
+    games: list[RunnerGame] = Field(default_factory=list)
+
+
+class Inventory(BaseModel):
+    runtime: str
+    compositor: str
+    memory_mb: int | None
+    cpu_millis: int | None
+    max_sessions: int
+    per_user: int
+    grace_seconds: int
+    apps: list[Binding]
+
+
+@router.get("/inventory", response_model=Inventory)
+async def inventory(db: DatabaseSession, admin: CurrentSuperuser):
+    """Match private state keys without copying host paths into shared profiles."""
+    try:
+        result = Inventory.model_validate(await runner_inventory(str(admin.guid)))
+    except (httpx.HTTPError, RuntimeError, ValidationError, ValueError) as exc:
+        raise HTTPException(503, "Runner inventory unavailable") from exc
+    if not result.apps:
+        return result
+    bindings = {a.key: a for a in result.apps}
+    for app in result.apps:
+        app.games = []
+    by_ref = {}
+    for profile in await profiles.list_profiles(db):
+        by_ref[profile.name] = profile
+        by_ref[str(profile.guid)] = profile
+    guids = []
+    for key in bindings:
+        try:
+            guids.append(UUID(key))
+        except ValueError:
+            continue
+    ref = MediaItem.extra_data["lightrays"]["profile"].as_string()
+    rows = await db.execute(select(MediaItem.guid, MediaItem.title, ref).where(
+        MediaItem.media_type == MediaType.GAMES,
+        MediaItem.guid.in_(guids) | ref.is_not(None),
+    ).order_by(MediaItem.title))
+    for guid, title, name in rows:
+        profile = by_ref.get(name)
+        key = profiles.compute_app_id(
+            user_guid="inventory", game_guid=str(guid),
+            state_scope=profile.state_scope if profile else "game",
+            profile_name=profile.name if profile else None,
+        ).removeprefix("inventory-")
+        if key in bindings:
+            bindings[key].games.append(RunnerGame(guid=guid, title=title or str(guid)))
+    return result
+
+
+def validated_env(env: dict[str, str]) -> dict[str, str]:
+    try:
+        profiles.runner_limits(env)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    return env
+
+
 @router.get("", response_model=list[RuntimeResponse])
 async def list_runtimes(db: DatabaseSession, _admin: CurrentSuperuser):
     """List all game runtimes (container profiles), ordered by name."""
@@ -150,7 +226,7 @@ async def create_runtime(
         kind=body.kind.strip(),
         docker_image=docker_image,
         runtime_profile=runtime_profile,
-        env=dict(body.env or {}),
+        env=validated_env(body.env),
         state_scope=state_scope,
     )
     return _serialize(profile)
@@ -203,8 +279,10 @@ async def update_runtime(
     if body.state_scope is not None:
         fields["state_scope"] = _validate_state_scope(body.state_scope)
     if body.env is not None:
-        fields["env"] = dict(body.env)
+        fields["env"] = validated_env(body.env)
 
+    if ("name" in fields or fields.get("state_scope", profile.state_scope) != profile.state_scope) and await profiles.referenced_games(db, profile):
+        raise HTTPException(409, "Runner in use. Clone it before changing its name or storage scope.")
     updated = await profiles.update(db, profile, **fields)
     return _serialize(updated)
 
@@ -215,6 +293,8 @@ async def delete_runtime(guid: UUID, db: DatabaseSession, _admin: CurrentSuperus
     profile = await profiles.get_by_guid(db, guid)
     if profile is None:
         raise HTTPException(status_code=404, detail="Runtime not found")
+    if await profiles.referenced_games(db, profile):
+        raise HTTPException(409, "Runner in use. Reassign its games first.")
     try:
         await profiles.delete(db, profile)
     except ValueError as exc:

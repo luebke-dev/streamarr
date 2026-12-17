@@ -37,8 +37,16 @@ pub struct AppMount {
     pub ro: bool,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RunnerLimits {
+    pub cpu_millis: Option<u32>,
+    pub memory_mb: Option<u32>,
+}
+
 #[derive(Deserialize)]
 pub struct LaunchRequest {
+    pub runner_limits: Option<RunnerLimits>,
     // Stream settings
     pub width: Option<u32>,
     pub height: Option<u32>,
@@ -88,6 +96,7 @@ pub struct LaunchRequest {
 }
 
 pub struct ValidatedLaunch {
+    pub runner_limits: RunnerLimits,
     pub width: u32,
     pub height: u32,
     pub fps: u32,
@@ -232,7 +241,18 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     // mounts were requested at all.
     let app_mounts = req.app_mounts.clone().unwrap_or_default();
 
+    let runner_limits = req.runner_limits.unwrap_or_default();
+    if runner_limits
+        .cpu_millis
+        .is_some_and(|n| !(250..=256000).contains(&n))
+        || runner_limits
+            .memory_mb
+            .is_some_and(|n| !(512..=1048576).contains(&n))
+    {
+        return Err(bad_request("Runner resource limit out of range"));
+    }
     Ok(ValidatedLaunch {
+        runner_limits,
         width,
         height,
         fps,
@@ -565,6 +585,7 @@ fn build_gow_container_config(
     env_set(&mut env, compositor_key, "1");
 
     ContainerConfig {
+        runner_limits: launch.runner_limits,
         title: launch.title.clone(),
         image: launch
             .docker_image
@@ -679,6 +700,7 @@ mod tests {
 
     fn base_launch() -> LaunchRequest {
         LaunchRequest {
+            runner_limits: None,
             width: Some(1920),
             height: Some(1080),
             fps: Some(60),
@@ -1104,6 +1126,12 @@ fn desktop_limits() {
     for (fields, valid) in [
         (
             r#"{"controllers":4,"audio_channels":6,"bitrate_kbps":72000,"packet_size":1200}"#,
+            true,
+        ),
+        (r#"{"runner_limits":{"cpu_millis":0}}"#, false),
+        (r#"{"runner_limits":{"memory_mb":128}}"#, false),
+        (
+            r#"{"runner_limits":{"cpu_millis":1500,"memory_mb":2048}}"#,
             true,
         ),
         (r#"{"controllers":5}"#, false),

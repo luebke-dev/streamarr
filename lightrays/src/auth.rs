@@ -385,6 +385,24 @@ mod tests {
     }
 
     #[test]
+    fn preview_ticket_cannot_join_or_view_another_session() {
+        let ticket = mint("k", "alice", Some("lightrays:ws"), Some("preview:s1"));
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "sec-websocket-protocol",
+            format!("lightrays, {ticket}").parse().unwrap(),
+        );
+        assert!(verify_ws_token(&headers, "k", "", "s1").is_err());
+        assert!(verify_ws_token(&headers, "k", "", "preview:s2").is_err());
+        assert_eq!(
+            verify_ws_token(&headers, "k", "", "preview:s1")
+                .unwrap()
+                .subject,
+            "alice"
+        );
+    }
+
+    #[test]
     fn ws_ticket_accepts_matched_subprotocol() {
         let ticket = mint("k", "alice", Some("lightrays:ws"), Some("s1"));
         let mut headers = HeaderMap::new();

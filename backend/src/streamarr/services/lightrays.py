@@ -185,7 +185,12 @@ async def launch_session(
     # host could then drive container image/mount selection. Refuse rather than
     # send an unauthenticated image/mount-bearing request. (A default-profile
     # launch without image/mounts still works in local dev without a secret.)
-    if (docker_image or app_mounts) and not LIGHTRAYS_JWT_SECRET:
+    from streamarr.services.container_profiles import RUNNER_LIMITS, runner_limits
+
+    limits = runner_limits(app_env or {})
+    fps = min(fps, limits.pop("fps", fps))
+    bitrate_kbps = min(bitrate_kbps, limits.pop("bitrate_kbps", bitrate_kbps))
+    if (docker_image or app_mounts or limits) and not LIGHTRAYS_JWT_SECRET:
         raise RuntimeError(
             "Refusing to launch a container with a custom docker_image/app_mounts "
             "while LIGHTRAYS_JWT_SECRET is unset: the request would be "
@@ -223,8 +228,11 @@ async def launch_session(
     # Merged profile + per-game container env (admin-controlled). Sent as the
     # new ``app_env`` field only when non-empty; the deprecated raw ``env``
     # field is intentionally not used. System-level env is set by Lightrays.
-    if app_env:
-        payload["app_env"] = app_env
+    if limits:
+        payload["runner_limits"] = limits
+    environment = {key: value for key, value in (app_env or {}).items() if key not in RUNNER_LIMITS}
+    if environment:
+        payload["app_env"] = environment
     # Sanctioned per-game/profile host→container bind mounts (e.g. a Wine game
     # folder), resolved from the container profile + extra_data.lightrays.mounts.
     # Sent as the new ``app_mounts`` field only when non-empty; the deprecated
@@ -714,3 +722,16 @@ def _browser_websocket_url(ws_url: str) -> str:
     parsed = urlparse(absolute)
     scheme = "wss" if parsed.scheme == "https" else "ws"
     return urlunparse(parsed._replace(scheme=scheme))
+
+
+async def runner_inventory(admin_id: str) -> dict:
+    """Read live runner bindings without exposing the signing secret to the UI."""
+    if not LIGHTRAYS_JWT_SECRET:
+        raise RuntimeError("Runner inventory requires signed requests")
+    async with httpx.AsyncClient(timeout=5.0) as client:
+        response = await client.get(
+            f"{LIGHTRAYS_URL}/api/runner-inventory",
+            headers=_auth_headers(admin_id, scope="lightrays:inventory"),
+        )
+        response.raise_for_status()
+        return response.json()

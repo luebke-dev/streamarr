@@ -72,3 +72,33 @@ mod tests {
         assert!(select(profiles(), "alice", "alice-game", "other").is_err());
     }
 }
+
+/// Only expose binding identifiers and diagnostics. The runner is the sole
+/// authority for private host directories, owners and mount definitions.
+pub fn inventory() -> Result<Vec<serde_json::Value>> {
+    let Some(path) = std::env::var_os("LIGHTRAYS_LOCAL_APPS") else {
+        return Ok(Vec::new());
+    };
+    let apps: std::collections::BTreeMap<String, LocalApp> =
+        serde_json::from_slice(&std::fs::read(path)?)?;
+    Ok(apps
+        .into_iter()
+        .map(|(key, app)| summary(&key, &app))
+        .collect())
+}
+
+fn summary(key: &str, app: &LocalApp) -> serde_json::Value {
+    serde_json::json!({
+        "key": key, "group": app.group, "image": app.image,
+        "mount_count": app.binds.len(),
+        "read_only": app.binds.iter().filter(|bind| bind.ends_with(":ro")).count()
+    })
+}
+
+#[test]
+fn inventory_hides_private_paths_and_owner() {
+    let app: LocalApp = serde_json::from_str(r#"{"owner":"private","image":"steam","home":"/private","binds":["/private:/games:ro"],"group":"games"}"#).unwrap();
+    let data = summary("steam", &app);
+    assert_eq!(data["read_only"], 1);
+    assert!(!data.to_string().contains("private"));
+}

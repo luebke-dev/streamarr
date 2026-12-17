@@ -318,3 +318,20 @@ class TestSessionTimeoutAlignment:
 
         with patch.dict(os.environ, {"LIGHTRAYS_SESSION_TIMEOUT_SECS": "-1"}):
             assert lr_module._load_session_max_seconds() == 0 + 60
+
+
+@pytest.mark.asyncio
+async def test_launch_runner_limits():
+    env = {"STREAMARR_CPU_MILLIS": "3500", "STREAMARR_MEMORY_MB": "4096",
+           "STREAMARR_MAX_FPS": "60", "STREAMARR_MAX_KBPS": "25000", "GAME_ARGS": "-windowed"}
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.post.return_value = MagicMock(status_code=200)
+    client.post.return_value.json.return_value = {"session_id":"x", "ws_url":"ws://host"}
+    with patch("streamarr.services.lightrays.httpx.AsyncClient", return_value=client):
+        await launch_session(app_env=env, fps=120, bitrate_kbps=14000)
+    payload = client.post.await_args.kwargs["json"]
+    assert payload["app_env"] == {"GAME_ARGS": "-windowed"}
+    assert payload["runner_limits"] == {"cpu_millis": 3500, "memory_mb": 4096}
+    assert (payload["fps"], payload["bitrate_kbps"]) == (60, 14000)
+    assert len(env) == 5

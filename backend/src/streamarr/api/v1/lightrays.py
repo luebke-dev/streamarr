@@ -459,11 +459,24 @@ async def active_sessions(
     permissions: UserPermissionsDep,
     response: Response,
     previews: bool = False,
+    live_preview: bool = False,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     if not permissions or permissions.max_game_streams <= 0:
         return []
-    return await session_cards(str(current_user.guid), session, previews)
+    owner = str(current_user.guid)
+    cards = await session_cards(owner, session, previews)
+    if live_preview and previews:
+        for card in cards:
+            # The preview endpoint uses a separate ticket namespace. Never
+            # issue a playable session ticket to a library card.
+            ticket = create_lightrays_token(
+                owner, expires_minutes=1, scope="lightrays:ws",
+                session_id=f"preview:{card['session_id']}",
+            )
+            if ticket:
+                card["preview_ticket"] = ticket
+    return cards
 
 
 
