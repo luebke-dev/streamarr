@@ -107,38 +107,43 @@ async def find_next_episode(
     if not episodes:
         return None, None, 0
 
-    episode_guids = [ep.guid for ep in episodes]
-    ep_index = {ep.guid: i for i, ep in enumerate(episodes)}
-
-    # Get viewing history ordered by most recently watched
+    by_guid = {ep.guid: ep for ep in episodes}
     history_result = await db.execute(
         select(ViewingHistory)
         .where(
             ViewingHistory.user_guid == user_guid,
-            ViewingHistory.media_item_guid.in_(episode_guids),
+            ViewingHistory.media_item_guid.in_(by_guid),
         )
         .order_by(ViewingHistory.last_watched_at.desc())
     )
-    history_items = history_result.scalars().all()
+    guid, action, progress = select_next_episode(
+        list(by_guid), history_result.scalars()
+    )
+    return by_guid[guid], action, progress
 
-    # 1. In-progress episode (>5% watched, not completed)
-    for h in history_items:
-        if not h.is_completed and h.progress_percentage > 5:
-            idx = ep_index.get(h.media_item_guid)
-            if idx is not None:
-                return episodes[idx], "resume", h.progress_seconds
 
-    # 2. Last completed episode → next in sequence
-    for h in history_items:
-        if h.is_completed:
-            idx = ep_index.get(h.media_item_guid)
-            if idx is not None:
-                next_idx = idx + 1
-                if next_idx < len(episodes):
-                    return episodes[next_idx], "next", 0
-                else:
-                    # All watched — replay from first
-                    return episodes[0], "replay", 0
+def select_next_episode(
+    episode_guids: list[UUID], newest_first, *, furthest_completed=False
+):
+    """Choose from a nonempty ordered episode list and the viewer's history.
 
-    # 3. No history — start from first
-    return episodes[0], "start", 0
+    Next Up follows the furthest completed episode even after a rewatch.
+    Direct playback follows the most recently completed episode instead.
+    """
+    positions = {guid: index for index, guid in enumerate(episode_guids)}
+    completed = None
+    for history in newest_first:
+        index = positions.get(history.media_item_guid)
+        if index is None:
+            continue
+        if not history.is_completed and history.progress_percentage > 5:
+            return episode_guids[index], "resume", history.progress_seconds
+        if history.is_completed and (
+            completed is None or (furthest_completed and index > completed)
+        ):
+            completed = index
+    if completed is None:
+        return episode_guids[0], "start", 0
+    if completed + 1 == len(episode_guids):
+        return episode_guids[0], "replay", 0
+    return episode_guids[completed + 1], "next", 0

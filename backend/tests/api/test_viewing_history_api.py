@@ -1490,3 +1490,63 @@ class TestViewingHistoryAccessPolicy:
             json={"content_guid": str(movie.guid), "progress_seconds": 100},
         )
         assert resp.status_code == 403
+
+
+async def test_next_up_queries_are_bounded_and_progress_is_user_scoped(db_session, test_user, test_user2):
+    from sqlalchemy import event
+
+    from streamarr.services.permission import PermissionService
+    from streamarr.services.viewing_history import ViewingHistoryService
+
+    permissions = await PermissionService(db_session).resolve_user_permissions(test_user.guid)
+    for index in range(20):
+        show = MediaItem(guid=uuid.uuid4(), title=f"Series {index:02}", media_type=MediaType.SHOWS)
+        season = MediaItem(
+            guid=uuid.uuid4(), parent_guid=show.guid, title="Staffel 2",
+            media_type=MediaType.SEASONS if index % 2 else MediaType.SHOWS,
+        )
+        episode = MediaItem(
+            guid=uuid.uuid4(), parent_guid=season.guid, title="Pilot", sequence_number=1,
+            media_type=MediaType.EPISODES if index % 2 else MediaType.SHOWS,
+        )
+        db_session.add_all([show, season, episode])
+        db_session.add(ViewingHistory(
+            user_guid=test_user2.guid, media_item_guid=episode.guid,
+            progress_percentage=50, progress_seconds=60,
+        ))
+    await db_session.flush()
+    service = ViewingHistoryService(db_session)
+    connection = (await db_session.connection()).sync_connection
+    queries = []
+
+    def count(conn, cursor, statement, params, context, many):
+        queries.append(statement)
+
+    event.listen(connection, "before_cursor_execute", count)
+    try:
+        shows = await service.list_top_level_shows(test_user, permissions)
+        choices = await service.next_up_for_shows(test_user, permissions, shows, include_unwatched=True)
+        assert len(choices) == 20
+        assert all(choice[2:] == (2, "start", 0) for choice in choices)
+        assert len(queries) == 3
+        queries.clear()
+        sessions = await service.list_recent_sessions(test_user2.guid, 20)
+        assert [row.media_item.title for row in sessions] == ["Pilot"] * 20
+        assert len(queries) == 1
+    finally:
+        event.remove(connection, "before_cursor_execute", count)
+
+@pytest.mark.parametrize("blocked", ["library", "show", "season", "episodes"])
+async def test_next_up_respects_access_at_every_level(
+    blocked, client, db_session, test_user, user_headers, show_hierarchy
+):
+    test_user.parental_max_age = 12
+    if blocked == "library":
+        test_user.allowed_libraries = []
+    elif blocked == "episodes":
+        show_hierarchy["ep1"].min_age = show_hierarchy["ep2"].min_age = 18
+    else:
+        show_hierarchy[blocked].min_age = 18
+    await db_session.commit()
+    response = await client.get("/api/viewing-history/next-up", headers=user_headers)
+    assert response.status_code == 200 and response.json() == []

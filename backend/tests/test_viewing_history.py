@@ -206,3 +206,22 @@ class TestClampProgress:
         from streamarr.services.viewing_history import _clamp_progress
 
         assert _clamp_progress("nonsense", 2752) == 0
+
+
+def test_next_up_does_not_move_back_after_rewatching_an_old_episode():
+    import uuid
+
+    from streamarr.services.show_resume import select_next_episode
+
+    first, second, third = [uuid.uuid4() for _ in range(3)]
+    episodes = [first, second, third]
+    history = [
+        ViewingHistory(media_item_guid=guid, is_completed=True)
+        for guid in (first, second)
+    ]
+    assert select_next_episode(episodes, history) == (second, "next", 0)
+    assert select_next_episode(episodes, history, furthest_completed=True) == (
+        third,
+        "next",
+        0,
+    )

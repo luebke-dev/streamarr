@@ -19,21 +19,9 @@ from streamarr.models.media_watch import MediaCase
 from streamarr.models.user import User
 from streamarr.services import acquisition as ac
 from streamarr.services.auto_download import AutoDownloadService
-from streamarr.services.media_access import (
-    allowed_media_types_for_permissions,
-    can_read_media,
-    max_age_for_user,
-)
+from streamarr.services.media_access import can_read_media, visible_items
 from streamarr.services.monitoring import MonitoringService
 from streamarr.services.quality_profile import QualityProfileService
-from streamarr.utils.age_rating import age_filter_clause
-
-
-def visible_items(query, user, permissions):
-    types = allowed_media_types_for_permissions(user, permissions)
-    if types is not None:
-        query = query.where(MediaItem.media_type.in_(types))
-    return query.where(age_filter_clause(max_age_for_user(user)))
 
 
 async def episode_titles(db, items, user, permissions):
