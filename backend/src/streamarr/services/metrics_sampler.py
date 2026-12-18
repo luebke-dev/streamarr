@@ -107,11 +107,17 @@ def _bool(value: object) -> str:
 
 def _configured_storage_paths() -> dict[str, Path]:
     paths = {
-        "cache": Path(os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")).parent,
+        "cache": Path(
+            os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")
+        ).parent,
         "downloads": Path("/downloads"),
         "usenet_downloads": Path("/usenet-downloads"),
         "torrent_downloads": Path("/torrent-downloads"),
         "spotdl_downloads": Path("/spotdl-downloads"),
+        "temp": Path("/temp"),
+        "library_games": Path("/library/games"),
+        "library_photos": Path("/library/photos"),
+        "library_audiobooks": Path("/library/audiobooks"),
         "library_movies": Path("/library/movies"),
         "library_shows": Path("/library/shows"),
         "library_music": Path("/library/music"),
@@ -147,7 +153,8 @@ async def _sample_service_health(db) -> None:
     set_service_health("elasticsearch", healthy)
 
 
-async def _sample_downloader_clients(db) -> None:
+async def _sample_downloader_clients(db):
+    clients = []
     clear_downloader_client_stats()
     result = await db.execute(select(Downloader))
     downloaders = result.scalars().all()
@@ -161,6 +168,7 @@ async def _sample_downloader_clients(db) -> None:
             client = service.get_client(downloader)
             jobs = await client.get_downloads()
         except Exception:
+            clients.append({"name": downloader_label, "ok": False})
             record_downloader_client_poll(
                 downloader_type=downloader_type,
                 downloader_label=downloader_label,
@@ -178,9 +186,12 @@ async def _sample_downloader_clients(db) -> None:
                 exc_info=True,
             )
         else:
+            clients.append({"name": downloader_label, "ok": True})
             status_counts: dict[str, int] = defaultdict(int)
             for job in jobs:
-                status_counts[download_status_value(job.get("status")) or "unknown"] += 1
+                status_counts[
+                    download_status_value(job.get("status")) or "unknown"
+                ] += 1
             set_downloader_client_health(
                 downloader_type=downloader_type,
                 downloader_label=downloader_label,
@@ -205,13 +216,17 @@ async def _sample_downloader_clients(db) -> None:
                 except Exception:
                     logger.debug("Failed to close downloader client", exc_info=True)
 
+    return clients
 
-def _sample_storage() -> None:
+
+def _sample_storage():
+    storage = {}
     for name, path in _configured_storage_paths().items():
         try:
             usage = shutil.disk_usage(path)
         except OSError:
             continue
+        storage[name] = {"total": usage.total, "used": usage.used}
         set_storage_stats(
             name,
             total=usage.total,
@@ -219,8 +234,10 @@ def _sample_storage() -> None:
             free=usage.free,
         )
 
+    return storage
 
-async def sample_inventory_metrics() -> None:
+
+async def sample_inventory_metrics():
     """Refresh database-backed Prometheus gauges."""
     async with sessionmanager.session() as db:
         await _sample_service_health(db)
@@ -233,7 +250,9 @@ async def sample_inventory_metrics() -> None:
             ).group_by(MediaItem.media_type, MediaItem.availability_status)
         )
         for media_type, availability_status, count in result.all():
-            media_items[(_string(media_type), _string(availability_status))] = int(count)
+            media_items[(_string(media_type), _string(availability_status))] = int(
+                count
+            )
 
         media_files: dict[str, int] = {}
         result = await db.execute(
@@ -278,7 +297,9 @@ async def sample_inventory_metrics() -> None:
         progress_sum: dict[str, float] = defaultdict(float)
         progress_count: dict[str, int] = defaultdict(int)
         result = await db.execute(
-            select(Download.status, Download.progress).where(Download.progress.is_not(None))
+            select(Download.status, Download.progress).where(
+                Download.progress.is_not(None)
+            )
         )
         for status, progress in result.all():
             normalized_status = download_status_value(status) or "unknown"
@@ -292,7 +313,9 @@ async def sample_inventory_metrics() -> None:
 
         downloaders: dict[str, int] = {}
         result = await db.execute(
-            select(Downloader.type, func.count(Downloader.guid)).group_by(Downloader.type)
+            select(Downloader.type, func.count(Downloader.guid)).group_by(
+                Downloader.type
+            )
         )
         for downloader_type, count in result.all():
             downloaders[_string(downloader_type)] = int(count)
@@ -417,8 +440,8 @@ async def sample_inventory_metrics() -> None:
             lists=lists,
             missing_artwork=missing_artwork,
         )
-        await _sample_downloader_clients(db)
-        _sample_storage()
+        clients = await _sample_downloader_clients(db)
+    return await asyncio.to_thread(_sample_storage), clients
 
 
 async def metrics_sampler_loop(stop_event: asyncio.Event) -> None:
@@ -438,7 +461,10 @@ async def metrics_sampler_loop(stop_event: asyncio.Event) -> None:
         else:
             started = time.perf_counter()
             try:
-                await sample_inventory_metrics()
+                from streamarr.services.system_monitor import sample_resources
+
+                storage, clients = await sample_inventory_metrics()
+                await sample_resources(rds, storage, clients, interval)
             except Exception:
                 record_metrics_sampler("error", time.perf_counter() - started)
                 logger.warning("Metrics sampler run failed", exc_info=True)

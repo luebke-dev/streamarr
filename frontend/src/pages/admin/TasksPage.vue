@@ -3,6 +3,55 @@
     <div class="text-h4 q-mb-sm">{{ $t('adminTasks.title') }}</div>
     <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminTasks.subtitle') }}</div>
 
+    <section class="admin-card q-pa-md q-mb-lg">
+      <div class="row items-center justify-between">
+        <h2 class="text-h6 q-ma-none">{{ t('adminTasks.live') }} · {{ live.length }}</h2>
+        <q-btn
+          flat
+          round
+          dense
+          icon="mdi-refresh"
+          :aria-label="t('sessionsPage.refresh')"
+          :loading="liveLoading"
+          @click="loadLive"
+        />
+      </div>
+      <div v-if="liveFailed" role="alert" class="text-warning">{{ t('adminTasks.loadError') }}</div>
+      <div v-else-if="!live.length && !liveLoading" class="text-grey-5">
+        {{ t('adminTasks.idle') }}
+      </div>
+      <div v-for="row in live" :key="row.run_id" class="live-row">
+        <div class="row items-center q-col-gutter-sm">
+          <div class="col" style="overflow-wrap: anywhere">
+            <strong>{{ knownTask(row) ? taskName(knownTask(row)) : row.task_id }}</strong>
+            <div class="text-grey-5">
+              {{ shortRunId(row.run_id) }} · {{ formatTime(row.elapsed) }}
+              <template v-if="row.done != null">
+                · {{ row.done }}<template v-if="row.total"> / {{ row.total }}</template>
+                {{ t(row.total ? 'adminTasks.units' : 'adminTasks.documents') }}</template
+              >
+            </div>
+          </div>
+          <q-btn
+            v-if="row.cancellable"
+            flat
+            no-caps
+            icon="mdi-stop"
+            color="warning"
+            :disable="row.stopping"
+            :label="t(row.stopping ? 'adminTasks.stopping' : 'adminTasks.stop')"
+            @click="confirmStop(row)"
+          />
+        </div>
+        <q-linear-progress
+          class="q-mt-sm"
+          rounded
+          color="teal-4"
+          :indeterminate="!row.total"
+          :value="row.total ? row.done / row.total : 0"
+        />
+      </div>
+    </section>
     <AsyncState :loading="loading" :error="error" :retry="refresh">
       <div v-for="category in categories" :key="category.id" class="q-mb-lg">
         <div class="text-overline text-grey-6 q-mb-sm">{{ categoryLabel(category.id) }}</div>
@@ -35,7 +84,7 @@
                   runningTask === task.id ? $t('adminTasks.running') : $t('adminTasks.runTask')
                 "
                 :loading="runningTask === task.id"
-                :disable="!!runningTask"
+                :disable="!!runningTask || isRunning(task)"
                 icon="mdi-play"
                 no-caps
                 @click="runTask(task)"
@@ -73,6 +122,22 @@
         dark
         :pagination="{ rowsPerPage: 10 }"
       >
+        <template #body-cell-message="props">
+          <q-td :props="props" style="white-space: normal; overflow-wrap: anywhere">
+            <div>{{ props.row.message }}</div>
+            <div class="text-negative">{{ taskEventExtra(props.row).error }}</div>
+            <q-btn
+              v-if="props.row.event_type === 'task.failed' && retryTask(props.row)"
+              flat
+              no-caps
+              dense
+              icon="mdi-replay"
+              :disable="!!runningTask || isRunning(retryTask(props.row))"
+              :label="t('adminTasks.retry')"
+              @click="runTask(retryTask(props.row))"
+            />
+          </q-td>
+        </template>
         <template v-slot:body-cell-status="props">
           <q-td :props="props">
             <q-chip
@@ -102,7 +167,7 @@
     </q-card>
 
     <q-dialog v-model="showRunDialog">
-      <q-card style="min-width: 520px">
+      <q-card style="width: 540px; max-width: 94vw">
         <q-card-section>
           <div class="text-h6">{{ $t('adminTasks.runDetails') }}</div>
           <div class="text-caption text-grey-6">{{ selectedRun?.run_id }}</div>
@@ -129,10 +194,15 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
+import { Dialog, Notify } from 'quasar'
+import { useInterval } from 'src/composables/useInterval'
+import { formatTime } from 'src/composables/useMediaFormatters'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
 import {
   getTasks,
+  getRunningTasks,
+  stopRunningTask,
   runTask as runTaskApi,
   getTaskHistory,
   getTaskRun,
@@ -152,6 +222,45 @@ const {
   immediate: true,
 })
 
+const live = ref([])
+const liveLoading = ref(false)
+const liveFailed = ref(false)
+const knownTask = (row) => tasks.value?.find((task) => task.id === row.task_id)
+const isRunning = (task) => live.value.some((row) => row.task_id === task.id)
+const retryTask = (entry) => knownTask(taskEventExtra(entry))
+async function loadLive() {
+  if (liveLoading.value || document.hidden) return
+  liveLoading.value = true
+  try {
+    const rows = await getRunningTasks()
+    const ended = live.value.some((prev) => !rows.some((row) => row.run_id === prev.run_id))
+    live.value = rows
+    liveFailed.value = false
+    if (ended) await loadTaskHistory()
+  } catch {
+    liveFailed.value = true
+    live.value = []
+  } finally {
+    liveLoading.value = false
+  }
+}
+function confirmStop(row) {
+  Dialog.create({
+    title: t('adminTasks.stop'),
+    message: t('adminTasks.stopHint', {
+      name: taskName(knownTask(row) || { id: row.task_id, name: row.task_id }),
+    }),
+    cancel: true,
+  }).onOk(async () => {
+    try {
+      await stopRunningTask(row.run_id)
+    } catch {
+      Notify.create({ type: 'negative', message: t('adminTasks.stopError') })
+    }
+    await loadLive()
+  })
+}
+useInterval(loadLive, 5000, { immediate: true, runImmediately: true })
 const runningTask = ref(null)
 const taskHistory = ref([])
 const historyLoading = ref(false)
@@ -163,6 +272,7 @@ const historyStatusOptions = computed(() => [
   { value: 'all', label: t('adminTasks.historyAll') },
   { value: 'queued', label: t('adminTasks.historyQueued') },
   { value: 'completed', label: t('adminTasks.historyCompleted') },
+  { value: 'cancelled', label: t('adminTasks.cancelled') },
   { value: 'failed', label: t('adminTasks.historyFailed') },
 ])
 
@@ -183,6 +293,13 @@ const historyColumns = computed(() => [
     name: 'run_id',
     label: t('adminTasks.runId'),
     field: 'extra_data',
+    align: 'left',
+  },
+  {
+    name: 'duration',
+    label: t('adminTasks.duration'),
+    field: (entry) => taskEventExtra(entry).duration_seconds,
+    format: (v) => (v == null ? '–' : v < 1 ? '< 1 s' : formatTime(Math.floor(v))),
     align: 'left',
   },
   {
@@ -255,8 +372,10 @@ async function runTask(task) {
   runningTask.value = task.id
   try {
     await runTaskApi(task.id)
-    await loadTaskHistory()
+    Notify.create({ type: 'positive', message: t('adminTasks.successMessage') })
+    await Promise.all([loadLive(), loadTaskHistory()])
   } catch (err) {
+    Notify.create({ type: 'negative', message: t('adminTasks.errorMessage') })
     logger.error('Failed to run task:', err)
   } finally {
     runningTask.value = null
@@ -317,8 +436,12 @@ onMounted(() => {
 
 <style scoped>
 .task-card {
-  min-width: 320px;
+  min-width: min(320px, 100%);
   max-width: 420px;
   flex: 1;
+}
+.live-row {
+  border-top: 1px solid #ffffff16;
+  padding: 14px 0;
 }
 </style>

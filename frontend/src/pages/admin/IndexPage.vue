@@ -162,6 +162,7 @@
         <section class="admin-card">
           <div class="panel-head">
             <h2>{{ tr('systemInfo') }}</h2>
+            <router-link to="/admin/monitor">{{ t('adminMenu.monitor') }}</router-link>
             <router-link to="/admin/settings">{{ t('adminMenu.settings') }}</router-link>
           </div>
           <router-link

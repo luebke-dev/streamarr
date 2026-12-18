@@ -208,6 +208,10 @@ const routes = [
         component: () => import('src/pages/admin/LogsPage.vue'),
       },
       {
+        path: 'monitor',
+        component: () => import('src/pages/admin/SystemMonitorPage.vue'),
+      },
+      {
         path: 'tasks',
         component: () => import('src/pages/admin/TasksPage.vue'),
       },

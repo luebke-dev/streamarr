@@ -15,6 +15,7 @@ from streamarr.services.activity_log import ActivityLogService
 from streamarr.services.observability import (
     record_worker_task_event as record_task_metric,
 )
+from streamarr.services.task_progress import finish_run, start_run
 
 logger = logging.getLogger(__name__)
 
@@ -92,13 +93,30 @@ class WorkerTaskEventMiddleware(TaskiqMiddleware):
         )
         return message
 
+    async def pre_execute(self, message):
+        labels = _message_labels(message)
+        task_id = _message_task_id(message, labels)
+        await start_run(
+            _message_run_id(message, labels),
+            task_id,
+            _message_category(task_id, labels),
+        )
+        return message
+
     async def post_execute(self, message, result) -> None:
         labels = _message_labels(message)
         task_id = _message_task_id(message, labels)
         category = _message_category(task_id, labels)
         run_id = _message_run_id(message, labels)
         error = _result_error(result)
-        status = "failed" if error else "completed"
+        summary = await finish_run(run_id)
+        status = (
+            "failed"
+            if error
+            else "cancelled"
+            if summary.get("cancelled")
+            else "completed"
+        )
         await record_worker_task_event(
             task_id=task_id,
             category=category,
@@ -106,6 +124,7 @@ class WorkerTaskEventMiddleware(TaskiqMiddleware):
             run_id=run_id,
             message=f"{status.title()} worker task {task_id}",
             error=error,
+            duration_seconds=summary.get("duration_seconds"),
             actor_guid=labels.get("streamarr_actor_guid"),
         )
 
@@ -118,10 +137,11 @@ async def record_worker_task_event(
     message: str,
     run_id: str | None = None,
     error: str | None = None,
+    duration_seconds: float | None = None,
     actor_guid: str | None = None,
 ) -> str:
     """Record a worker task event and return the run id used."""
-    if status not in {"queued", "completed", "failed"}:
+    if status not in {"queued", "completed", "failed", "cancelled"}:
         raise ValueError(f"Unsupported task status: {status}")
 
     run_id = run_id or str(uuid.uuid4())
@@ -131,6 +151,8 @@ async def record_worker_task_event(
         "run_id": run_id,
         "status": status,
     }
+    if duration_seconds is not None:
+        extra_data["duration_seconds"] = round(duration_seconds, 2)
     if error:
         extra_data["error"] = error
 

@@ -105,6 +105,7 @@ const groups = [
       { to: '/admin/', label: 'adminMenu.dashboard', icon: 'mdi-speedometer' },
       { to: '/admin/active-sessions', label: 'adminMenu.activeSessions', icon: 'mdi-monitor-eye' },
       { to: '/admin/downloads', label: 'adminMenu.downloads', icon: 'mdi-download' },
+      { to: '/admin/monitor', label: 'adminMenu.monitor', icon: 'mdi-chart-timeline-variant' },
       { to: '/admin/tasks', label: 'adminMenu.tasks', icon: 'mdi-cogs' },
       { to: '/admin/logs', label: 'adminMenu.logs', icon: 'mdi-monitor-cellphone' },
     ],

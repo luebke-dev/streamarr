@@ -242,3 +242,17 @@ export async function playbackScene(id, signal) {
 export function messageGame(id, text) {
   return api.post('/api/sessions/active/game/' + encodeURIComponent(id) + '/message', { text })
 }
+
+export async function getSystemMonitor() {
+  const { data } = await api.get('/api/system/monitor', { timeout: 10000 })
+  return data
+}
+
+export async function getRunningTasks() {
+  const { data } = await api.get('/api/tasks/running')
+  return data
+}
+
+export function stopRunningTask(runId) {
+  return api.post('/api/tasks/running/' + encodeURIComponent(runId) + '/stop')
+}

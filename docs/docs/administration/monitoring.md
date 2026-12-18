@@ -4,12 +4,15 @@ description: Monitor your Streamarr server with application metrics, Prometheus 
 
 # Monitoring
 
-streamarr.media can be monitored on two levels: inside the app via the admin UI (dashboard, active sessions, logs, watch parties) and from the outside via Prometheus metrics, a provisioned Grafana dashboard, health probes, and Postgres query statistics.
+Use the admin area to check current activity and recent resource usage. You can also collect metrics with an external Prometheus installation.
 
 ## Monitoring in the admin UI
 
 - The **[Admin Dashboard](dashboard.md)** shows system health, active streams, downloads, user counts, and storage at a glance.
-- **Admin** → **Active Sessions** lists running transcoding sessions (with terminate and cleanup actions) plus connected device sessions and what they are playing. See [Transcoding](transcoding.md) for details.
+- **Admin** → **Active Sessions** lists active media playback and games. Device sign-ins are listed under **Devices** and in each user's details.
+- **Admin** → **System health** (`/admin/monitor`) shows recent CPU, memory, GPU, video memory, network and storage measurements when available. Redis holds up to 120 samples. At a 30-second interval this covers about an hour. Network rates reflect the API container's network interfaces. GPU measurements require access to the device or a compatible Lightrays server.
+- **System health** also shows service checks. Indexer status reflects recent searches and RSS requests. Opening the page does not trigger a new search.
+- **Tasks** shows running jobs and their history. Library scans and supported reindex jobs can stop between work units. Other jobs display progress only when the worker reports it.
 - **Admin** → **Parties** shows all active watch parties: stat cards for **Active Parties**, **Connected Users**, and **Total Members**, and a table with name, owner, media, members, guest control, created/expires times. Admins can end a party, which disconnects all members.
 
 ### Logs
