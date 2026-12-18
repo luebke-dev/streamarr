@@ -71,7 +71,29 @@ async def _resolve_user_from_token(
         if iat_dt < cutoff:
             return None, None
 
+    if not await device_session_valid(session, guid, payload):
+        return None, None
     return user, payload
+
+
+async def device_session_valid(session: AsyncSession, user_id: UUID, claims: dict) -> bool:
+    """Old device-bound tokens are valid only until the first revocation."""
+    from ..models.device import Device
+
+    device_id = claims.get("device_id")
+    if not device_id:
+        return "device_session" not in claims
+    try:
+        generation = UUID(str(claims["device_session"])) if "device_session" in claims else None
+    except ValueError:
+        return False
+    result = await session.scalar(select(Device.guid).where(
+        Device.user_id == user_id,
+        Device.device_id == device_id,
+        Device.is_active.is_(True),
+        Device.session_id == generation,
+    ))
+    return result is not None
 
 
 async def _resolve_user_from_api_key(
@@ -211,7 +233,8 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user, _ = await _resolve_user_from_token(credentials.credentials, "access", session)
+    user, claims = await _resolve_user_from_token(credentials.credentials, "access", session)
+    request.state.login_device = (claims or {}).get("device_id")
     if not user:
         user = await _resolve_user_from_api_key(credentials.credentials, session)
 
@@ -230,7 +253,7 @@ async def get_pairing_session(
     request: Request,
     credentials: HTTPAuthorizationCredentials = Depends(security),
     session: AsyncSession = Depends(get_db_session),
-) -> tuple[User, int]:
+) -> tuple[User, int, dict]:
     """Only interactive access tokens may approve new sessions, never API keys."""
     if not credentials:
         raise HTTPException(401, "Sign in required")
@@ -238,7 +261,11 @@ async def get_pairing_session(
     if not user or not claims or not isinstance(claims.get("iat"), int):
         raise HTTPException(401, "Interactive sign-in required")
     await _enforce_user_policy(user, session, request)
-    return user, claims["iat"]
+    return user, claims["iat"], device_claims(claims)
+
+
+def device_claims(payload: dict) -> dict:
+    return {k: payload[k] for k in ("device_id", "device_session") if k in payload}
 
 
 async def get_mcp_user(
@@ -322,4 +349,5 @@ async def verify_refresh_token(
     # refresh tokens.
     await assert_refresh_usable(user.guid, jti, payload.get("iat"))
 
+    request.state.device_claims = device_claims(payload)
     return user, jti

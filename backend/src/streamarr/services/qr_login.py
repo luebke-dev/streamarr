@@ -1,6 +1,7 @@
 """One-time grants bound to the receiving client's S256 proof."""
 
 import hashlib
+import json
 import secrets
 from datetime import UTC
 from uuid import UUID
@@ -9,7 +10,7 @@ from fastapi import HTTPException, Request
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import _enforce_user_policy
+from ..auth.dependencies import _enforce_user_policy, device_session_valid
 from ..auth.token_revocation import assert_pairing_session_valid
 from ..models.user import User
 from .rate_limiter import get_redis
@@ -21,11 +22,17 @@ def _key(grant: str, challenge: str) -> str:
     return "auth:qr:" + hashlib.sha256(f"{grant}:{challenge}".encode()).hexdigest()
 
 
-async def approve(user: User, challenge: str, issued: int) -> str:
+async def approve(
+    user: User, challenge: str, issued: int, claims: dict | None = None
+) -> str:
     grant = secrets.token_urlsafe(32)
     try:
         store = await get_redis()
-        await store.set(_key(grant, challenge), f"{user.guid}:{issued}", ex=TTL)
+        await store.set(
+            _key(grant, challenge),
+            json.dumps([str(user.guid), issued, claims or {}]),
+            ex=TTL,
+        )
     except RedisError as exc:
         raise HTTPException(503, "Pairing unavailable") from exc
     return grant
@@ -44,7 +51,12 @@ async def redeem(
     denied = HTTPException(401, "Invalid or expired pairing")
     if not value:
         raise denied
-    guid, issued = value.split(":")
+    try:
+        guid, issued, claims = json.loads(value)
+    except ValueError as exc:
+        raise denied from exc
+    if not await device_session_valid(session, UUID(guid), claims):
+        raise denied
     user = await session.get(User, UUID(guid))
     if not user or not user.is_active:
         raise denied

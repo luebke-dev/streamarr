@@ -291,3 +291,22 @@ async def test_media_only_scope_and_transitions(client, user_headers, test_user)
     response = await client.post(PATH, headers=user_headers, json=device)
     auth = {"Authorization": "Push " + response.json()["token"]}
     assert (await client.get(PATH + "/media", headers=auth)).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_device_sign_ins_are_private_and_device_revocation_is_scoped(monkeypatch):
+    from unittest.mock import AsyncMock
+
+    owner, guid = str(uuid4()), str(uuid4())
+    monkeypatch.setattr(push, "_wake_media", AsyncMock())
+    phone = await push.register(
+        owner, str(uuid4()), None, media=True, login_device="phone"
+    )
+    tv = await push.register(owner, str(uuid4()), None, media=True, login_device="tv")
+    await push.device_changed(owner, "tv", guid, False)
+    assert await push.pending_logins(phone) == [guid]
+    assert await push.pending_logins(phone) == []
+    assert await push.pending_logins(tv) == []
+    await push.device_changed(owner, "tv", guid, True)
+    assert await push.resolve(tv) is None
+    assert await push.resolve(phone)

@@ -19,6 +19,7 @@ class Device(Base):
         primary_key=True,
         server_default=text("gen_random_uuid()"),
     )
+    session_id: Mapped[uuid.UUID | None] = mapped_column(types.Uuid, nullable=True)
     created_at: Mapped[datetime] = mapped_column(server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         server_default=func.now(), onupdate=func.now()

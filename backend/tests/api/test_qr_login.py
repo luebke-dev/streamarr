@@ -42,3 +42,52 @@ async def test_qr_requires_session_and_respects_logout(client, user_headers, tes
     data = await grant(client, user_headers)
     await revoke_user_refresh_tokens(test_user.guid)
     assert (await client.post(EXCHANGE, json=data)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_removal_revokes_device_and_pending_grants(
+    client, user_headers, test_user, db_session
+):
+    from streamarr.services.device import DeviceService
+
+    data = await grant(client, user_headers)
+    response = await client.post(EXCHANGE, json=data)
+    headers = {"Authorization": "Bearer " + response.json()["access_token"]}
+    pending = await grant(client, headers)
+    service = DeviceService(db_session)
+    device = await service.get_by_device_id(test_user.guid, "receiver")
+    await service.deactivate_device(device.guid)
+    assert (await client.post(EXCHANGE, json=pending)).status_code == 401
+    from streamarr.auth.dependencies import _resolve_user_from_token
+
+    await service.get_or_create_device(test_user.guid, "receiver")
+    old = response.json()["access_token"]
+    assert await _resolve_user_from_token(old, "access", db_session) == (None, None)
+
+
+@pytest.mark.asyncio
+async def test_refresh_preserves_device_generation(client, test_user, db_session):
+    from streamarr.auth.dependencies import verify_refresh_token
+    from streamarr.services.auth import AuthService
+    from streamarr.services.device import DeviceService
+    from streamarr.web import app
+
+    app.dependency_overrides.pop(verify_refresh_token)
+
+    service = DeviceService(db_session)
+    device = await service.get_or_create_device(test_user.guid, "browser")
+    epoch = str(device.session_id)
+    _, refresh, _ = AuthService(db_session)._create_token_pair(
+        test_user, "browser", epoch
+    )
+    result = await client.post(
+        "/api/auth/refresh", headers={"Authorization": f"Bearer {refresh}"}
+    )
+    assert result.status_code == 200
+    for name in ("refresh_token", "access_token"):
+        claims = jwt_handler.verify_token(result.json()[name])
+        assert claims["device_session"] == epoch
+        assert claims["device_id"] == "browser"
+    await service.deactivate_device(device.guid)
+    headers = {"Authorization": "Bearer " + result.json()["refresh_token"]}
+    assert (await client.post("/api/auth/refresh", headers=headers)).status_code == 401

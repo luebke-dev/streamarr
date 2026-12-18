@@ -11,7 +11,6 @@ from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
 from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.database import get_db_session
 from streamarr.models.device import Device
-from streamarr.models.user import User
 from streamarr.services.admin_playbacks import playback_changed, track_player
 from streamarr.services.game_push import media_changed
 from streamarr.services.permission import PermissionService
@@ -68,16 +67,21 @@ async def update_device_status(
     async for db in get_db_session():
         try:
             device = await db.scalar(select(Device).where(
-                Device.user_id == UUID(user_id), Device.device_id == device_id
+                Device.user_id == UUID(user_id), Device.device_id == device_id, Device.is_active.is_(True)
             ).with_for_update())
             if not device:
                 return
             playing=bool(status_data.get("is_playing",False))
             changed = device.is_playing != playing or device.current_media_guid != media_guid_value
             track_player(db, device, media_guid_value, playing, now)
-            if "volume" in status_data or "queue_state" in status_data:
+            client_info = status_data.get("client_info") or {}
+            if client_info.get("platform"):
+                device.platform = client_info["platform"]
+            if client_info.get("browser"):
+                device.browser = client_info["browser"]
+            if client_info or "volume" in status_data or "queue_state" in status_data:
                 info = device.device_info or {}
-                changes = {}
+                changes = dict(client_info)
                 if "volume" in status_data:
                     changes["playback_volume"] = status_data["volume"]
                 if "queue_state" in status_data:
@@ -191,7 +195,14 @@ async def websocket_endpoint(
     # devices in ``ws:connected_devices``.
     verified_device_id: str | None = None
     async for db in get_db_session():
-        user = await db.get(User, user_id)
+        from streamarr.auth.dependencies import _resolve_user_from_token
+
+        user, _ = await _resolve_user_from_token(token, "access", db)
+        if payload.get("device_id"):
+            if device_id and device_id != payload["device_id"]:
+                await websocket.close(code=4003, reason="Device mismatch")
+                return
+            device_id = payload["device_id"]
         if not user or not user.is_active:
             await websocket.close(code=4003, reason="User not found or inactive")
             return
@@ -213,6 +224,7 @@ async def websocket_endpoint(
                     and_(
                         Device.user_id == UUID(user_id),
                         Device.device_id == device_id,
+                        Device.is_active.is_(True),
                     )
                 )
             )
