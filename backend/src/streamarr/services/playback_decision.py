@@ -86,6 +86,7 @@ class AudioQualityRestrictionResult:
     audio_bitrate: str | None
     audio_permitted: bool
     denial_reason: str | None = None
+    requires_lossy_encode: bool = False
 
 
 class TranscodingDisallowedError(Exception):
@@ -207,16 +208,14 @@ def apply_audio_quality_restrictions(
 
     capped_codec = requested_audio_codec
     src = (source_audio_codec or "").lower()
-    if src in LOSSLESS_AUDIO_CODECS and (
-        requested_audio_codec in (None, "copy")
-        or (requested_audio_codec or "").lower() in LOSSLESS_AUDIO_CODECS
-    ):
+    if src in LOSSLESS_AUDIO_CODECS and (requested_audio_codec or "copy").lower() in LOSSLESS_AUDIO_CODECS | {"copy"}:
         capped_codec = LOSSY_FALLBACK_CODEC
 
     return AudioQualityRestrictionResult(
         audio_codec=capped_codec,
         audio_bitrate=capped_bitrate,
         audio_permitted=True,
+        requires_lossy_encode=src in LOSSLESS_AUDIO_CODECS,
     )
 
 
@@ -254,30 +253,25 @@ def is_direct_playable(
     Used to decide whether playback may proceed when ``transcoding.enabled``
     is false on the server.
     """
-    src_v = (source_info.get("video_codec") or "").lower()
-    src_a = (source_info.get("audio_codec") or "").lower()
-
-    # Audio-only file: only need audio codec match.
-    if not src_v:
-        if not supported_audio_codecs:
-            return False
-        client_a = {c.strip().lower() for c in supported_audio_codecs.split(",")}
-        return src_a in client_a
-
-    if not supported_video_codecs or not supported_audio_codecs:
+    audio = (source_info.get("audio_codec") or "").lower()
+    if audio not in _audio_codec_names(supported_audio_codecs):
         return False
-    client_v = _video_codec_names(supported_video_codecs)
-    client_a = {c.strip().lower() for c in supported_audio_codecs.split(",")}
+    video = source_info.get("video_codec")
+    return not video or _video_name(video) in _video_codec_names(supported_video_codecs or "")
 
-    return _video_name(src_v) in client_v and src_a in client_a
+
+def _audio_codec_names(codecs: str | None) -> set[str]:
+    return {name.lower() for name in capability_values(codecs)}
 
 
 def _negotiate_audio(source_info, supported_audio_codecs, requested_audio_codec):
     codec = (source_info.get("audio_codec") or "").lower()
-    supported = {c.strip().lower() for c in supported_audio_codecs.split(",")}
-    # Direct playback preserves all decodable tracks. HLS applies its own limits.
-    if codec and codec in supported:
-        return "copy"
+    supported = _audio_codec_names(supported_audio_codecs)
+    if codec in supported:
+        if source_info.get("video_codec"):
+            return "copy"
+        if codec in {"aac", "mp3", "opus", "flac"}:
+            return codec
     return "aac" if "aac" in supported else requested_audio_codec
 
 
@@ -289,14 +283,6 @@ def _validate_codec_requests(settings, video, audio):
                 f"{kind.title()} codec '{requested}' is not allowed by the "
                 f"server. Allowed: {', '.join(allowed)}"
             )
-
-
-def _audio_only_codec(source_info, supported, requested):
-    codec = (source_info.get("audio_codec") or "").lower()
-    codecs = {name.strip().lower() for name in supported.split(",")}
-    if codec in {"aac", "mp3", "opus", "flac"} and codec in codecs:
-        return codec
-    return "aac" if "aac" in codecs else requested
 
 
 _VIDEO_SIZES = {
@@ -353,8 +339,7 @@ def negotiate_codecs(
     source = source_info.get("video_codec")
     effective_audio_codec = requested_audio_codec
     if probe_data and supported_audio_codecs:
-        choose_audio = _negotiate_audio if source else _audio_only_codec
-        effective_audio_codec = choose_audio(source_info, supported_audio_codecs, requested_audio_codec)
+        effective_audio_codec = _negotiate_audio(source_info, supported_audio_codecs, requested_audio_codec)
 
     if not source:
         return CodecNegotiationResult(
@@ -453,6 +438,20 @@ def extract_source_info(probe_data: dict | None, file=None) -> dict:
     return info
 
 
+def _video_reasons(source: dict, codec: str | None, resolution: str | None, supported: str | None) -> list[str]:
+    if codec in (None, "copy"):
+        return []
+    reasons = []
+    original = source["video_codec"]
+    if original and supported and _video_name(original) not in _video_codec_names(supported):
+        reasons.append(f"Client does not support {original}")
+    if source["bit_depth"] > 8:
+        reasons.append(f"{source['bit_depth']}-bit → 8-bit conversion")
+    if resolution:
+        reasons.append(f"Resolution: {resolution}")
+    return reasons or [f"Video: {original or 'unknown'} → {codec}"]
+
+
 def build_stream_info(
     file,
     probe_data: dict | None,
@@ -464,6 +463,8 @@ def build_stream_info(
     supported_video_codecs: str | None,
     supported_audio_codecs: str | None,
     client_max_resolution: str | None,
+    *,
+    source_info: dict | None = None,
 ) -> dict:
     """Build stream info dict for admin debug panel.
 
@@ -478,63 +479,19 @@ def build_stream_info(
         supported_video_codecs: Client's supported video codecs (comma-separated)
         supported_audio_codecs: Client's supported audio codecs (comma-separated)
         client_max_resolution: Client's max resolution capability
+        source_info: Previously parsed source data, if available
 
     Returns:
         Dict with source_file, transcoding, transcoding_reasons, client_capabilities
     """
-    from pathlib import Path
-
-    src = extract_source_info(probe_data, file)
-    source_video_codec = src["video_codec"]
-    source_audio_codec = src["audio_codec"]
-    source_bit_depth = src["bit_depth"]
-    source_width = src["width"] or 0
-    source_height = src["height"] or 0
-
-    # Determine transcoding reasons
-    transcoding_reasons = []
-
-    if effective_video_codec != "copy":
-        reason_added = False
-        if source_video_codec and supported_video_codecs:
-            client_codecs = [
-                c.strip().lower() for c in supported_video_codecs.split(",")
-            ]
-            # Map source codec to client codec name
-            codec_map = {"hevc": "h265", "avc": "h264"}
-            mapped_source = codec_map.get(source_video_codec, source_video_codec)
-            if mapped_source not in client_codecs:
-                transcoding_reasons.append(
-                    f"Client does not support {source_video_codec}"
-                )
-                reason_added = True
-        if source_bit_depth > 8:
-            transcoding_reasons.append(f"{source_bit_depth}-bit → 8-bit conversion")
-            reason_added = True
-        if effective_resolution:
-            transcoding_reasons.append(f"Resolution: {effective_resolution}")
-            reason_added = True
-        # Fallback: always show what's being transcoded
-        if not reason_added:
-            src_name = source_video_codec or "unknown"
-            transcoding_reasons.append(f"Video: {src_name} → {effective_video_codec}")
-
+    src = extract_source_info(probe_data, file) if source_info is None else source_info
+    transcoding_reasons = _video_reasons(
+        src, effective_video_codec, effective_resolution, supported_video_codecs
+    )
     if effective_audio_codec != "copy":
-        if source_audio_codec and source_audio_codec in [
-            "ac3",
-            "eac3",
-            "dts",
-            "truehd",
-        ]:
-            transcoding_reasons.append(
-                f"Audio: {source_audio_codec} → {effective_audio_codec}"
-            )
-        elif source_audio_codec:
-            transcoding_reasons.append(
-                f"Audio: {source_audio_codec} → {effective_audio_codec}"
-            )
-        else:
-            transcoding_reasons.append(f"Audio transcoding → {effective_audio_codec}")
+        audio = src["audio_codec"]
+        label = f"Audio: {audio}" if audio else "Audio transcoding"
+        transcoding_reasons.append(f"{label} → {effective_audio_codec}")
 
     # Detect hardware acceleration (from config or environment)
     hw_accel = None
@@ -553,11 +510,11 @@ def build_stream_info(
             "file_name": Path(file.file_path).name if file.file_path else "Unknown",
             "file_size": file.file_size,
             "duration": file.duration,
-            "video_codec": source_video_codec or "unknown",
-            "audio_codec": source_audio_codec or "unknown",
-            "width": source_width,
-            "height": source_height,
-            "bit_depth": source_bit_depth,
+            "video_codec": src["video_codec"] or "unknown",
+            "audio_codec": src["audio_codec"] or "unknown",
+            "width": src["width"] or 0,
+            "height": src["height"] or 0,
+            "bit_depth": src["bit_depth"],
         },
         "transcoding": {
             "video_codec": effective_video_codec,
@@ -635,6 +592,7 @@ class PlaybackSourceDecision:
     effective_audio_codec: str | None
     effective_audio_bitrate: str | None
     effective_resolution: str | None
+    copy_allowed: bool = False
 
     def media_source_payload(
         self,
@@ -821,7 +779,16 @@ def needs_transcode(codec_result: CodecNegotiationResult | None) -> bool:
     )
 
 
-def _direct_play_constraints(context, source_info, media_file):
+def direct_file_eligible(context: PlaybackClientContext, media_file: MediaFile, bitrate_exceeded: bool, start_position: float | None) -> bool:
+    return (
+        context.supports_direct_play
+        and not bitrate_exceeded
+        and start_position in (None, 0)
+        and direct_file_play_container(media_file, context.capabilities)
+    )
+
+
+def _direct_play_constraints(context, source_info, media_file, requires_lossy_encode):
     direct_reasons: list[str] = []
     direct_stream_reasons: list[str] = []
     codec_compatible = is_direct_playable(
@@ -832,6 +799,9 @@ def _direct_play_constraints(context, source_info, media_file):
     if not codec_compatible:
         direct_reasons.append("client codec support does not match source")
         direct_stream_reasons.append("client codec support does not match source")
+    if requires_lossy_encode:
+        direct_reasons.append("audio quality policy requires lossy encoding")
+        direct_stream_reasons.append("audio quality policy requires lossy encoding")
     if not supports_container(media_file, context.capabilities):
         direct_reasons.append("client container support does not match source")
 
@@ -869,6 +839,39 @@ def _apply_bitrate_limit(
         codec_result.video_codec = None
         codec_result.audio_codec = effective_audio_codec
         codec_result.resolution = requested_resolution
+
+
+def _record_unavailable_methods(
+    context: PlaybackClientContext, enabled: bool, can_direct_play: bool,
+    direct_stream_reasons: list[str], transcode_reasons: list[str],
+) -> None:
+    if not context.supports_direct_stream:
+        direct_stream_reasons.append("device does not support direct stream")
+    if can_direct_play:
+        direct_stream_reasons.append("direct play is available")
+    if not context.supports_transcoding:
+        transcode_reasons.append("device does not support transcoding")
+    if not enabled:
+        direct_stream_reasons.append("server transcoding is disabled")
+        transcode_reasons.append("server transcoding is disabled")
+
+
+def _enforce_transcode_policy(context, enabled, codecs, source, copy_allowed) -> bool:
+    """Return whether encoding is still required after applying server policy."""
+    if not context.supports_transcoding:
+        raise PlaybackDecisionError(422, "This device does not support transcoding.")
+    if enabled:
+        return True
+    if not copy_allowed:
+        raise PlaybackDecisionError(
+            422,
+            "This file requires transcoding which is disabled by the "
+            "administrator. Try a client that supports the source codecs.",
+        )
+    codecs.video_codec = "copy" if source.get("video_codec") else None
+    codecs.audio_codec = "copy"
+    codecs.resolution = None
+    return False
 
 
 class PlaybackDecisionService:
@@ -961,8 +964,13 @@ class PlaybackDecisionService:
         exceeds_height = bool(limit and source_height and source_height > limit)
         (
             direct_reasons, direct_stream_reasons, codec_compatible, client_bitrate_exceeded, can_direct_play
-        ) = _direct_play_constraints(context, source_info, media_file)
+        ) = _direct_play_constraints(context, source_info, media_file, audio_quality_result.requires_lossy_encode)
 
+        copy_allowed = (
+            codec_compatible and not exceeds_height and not client_bitrate_exceeded
+            and not audio_quality_result.requires_lossy_encode
+        )
+        file_eligible = direct_file_eligible(context, media_file, client_bitrate_exceeded, start_position)
         codec_result: CodecNegotiationResult | None
         transcode_reasons: list[str]
         stream_info: dict | None
@@ -972,7 +980,8 @@ class PlaybackDecisionService:
                 probe_data=probe_data,
                 file=media_file,
                 supported_video_codecs=context.supported_video_codecs,
-                supported_audio_codecs=context.supported_audio_codecs,
+                # Keep the permitted output codec even when the device can decode the original.
+                supported_audio_codecs=None if audio_quality_result.requires_lossy_encode else context.supported_audio_codecs,
                 client_max_resolution=effective_client_max_resolution,
                 requested_video_codec=requested_video_codec,
                 requested_audio_codec=effective_audio_codec,
@@ -984,14 +993,7 @@ class PlaybackDecisionService:
             if not raise_on_transcoding_disallowed:
                 codec_result = None
                 transcode_reasons = [str(exc)]
-            elif (
-                context.supports_direct_play
-                and codec_compatible
-                and direct_file_play_container(media_file, context.capabilities)
-                and not client_bitrate_exceeded
-                and not exceeds_height
-                and start_position in (None, 0)
-            ):
+            elif copy_allowed and file_eligible:
                 codec_result = CodecNegotiationResult(
                     video_codec="copy" if source_info.get("video_codec") else None,
                     audio_codec="copy",
@@ -1009,79 +1011,31 @@ class PlaybackDecisionService:
             )
             should_transcode = True
 
+        enabled = bool(transcoding_settings.get("enabled"))
+        if raise_on_transcoding_disallowed and should_transcode and codec_result is not None:
+            should_transcode = _enforce_transcode_policy(
+                context, enabled, codec_result, source_info, copy_allowed,
+            )
+
         if should_transcode and codec_result is not None:
             can_direct_play = False
             direct_reasons.append("stream requires encoding or scaling")
             direct_stream_reasons.append("stream requires encoding or scaling")
 
-        if not context.supports_direct_stream:
-            direct_stream_reasons.append("device does not support direct stream")
-        if can_direct_play:
-            direct_stream_reasons.append("direct play is available")
-        if not bool(transcoding_settings.get("enabled", False)):
-            direct_stream_reasons.append("server transcoding is disabled")
-
-        can_direct_stream = (
-            context.supports_direct_stream
-            and codec_compatible
-            and not direct_stream_reasons
-            and not can_direct_play
-            and bool(transcoding_settings.get("enabled", False))
+        _record_unavailable_methods(
+            context, enabled, can_direct_play, direct_stream_reasons, transcode_reasons,
         )
-
+        can_direct_stream = not direct_stream_reasons
         can_transcode = (
-            context.supports_transcoding
-            and bool(transcoding_settings.get("enabled", False))
-            and codec_result is not None
+            context.supports_transcoding and enabled and codec_result is not None
             and (should_transcode or not can_direct_play)
         )
-        if not context.supports_transcoding:
-            transcode_reasons.append("device does not support transcoding")
-        if not transcoding_settings.get("enabled", False):
-            transcode_reasons.append("server transcoding is disabled")
 
-        if (
-            raise_on_transcoding_disallowed
-            and should_transcode
-            and not context.supports_transcoding
-        ):
-            raise PlaybackDecisionError(
-                422,
-                "This device does not support transcoding.",
-            )
-
-        if (
-            raise_on_transcoding_disallowed
-            and should_transcode
-            and codec_result is not None
-            and not transcoding_settings.get("enabled", False)
-        ):
-            if not exceeds_height and codec_compatible:
-                codec_result.video_codec = (
-                    "copy" if source_info.get("video_codec") else None
-                )
-                codec_result.audio_codec = "copy"
-                codec_result.resolution = None
-                should_transcode = False
-            else:
-                raise PlaybackDecisionError(
-                    422,
-                    (
-                        "This file requires transcoding which is disabled by the "
-                        "administrator. Try a client that supports the source codecs."
-                    ),
-                )
-
-        can_direct_file_play = (
-            not should_transcode
-            and context.supports_direct_play
-            and direct_file_play_container(media_file, context.capabilities)
-            and not client_bitrate_exceeded
-            and start_position in (None, 0)
-        )
+        can_direct_file_play = not should_transcode and file_eligible
 
         if codec_result is not None:
             stream_info = build_stream_info(
+                source_info=source_info,
                 file=media_file,
                 probe_data=probe_data,
                 effective_video_codec=codec_result.video_codec,
@@ -1115,6 +1069,7 @@ class PlaybackDecisionService:
             stream_info=stream_info,
             needs_transcode=should_transcode,
             client_bitrate_exceeded=client_bitrate_exceeded,
+            copy_allowed=copy_allowed,
             can_direct_file_play=can_direct_file_play,
             can_direct_play=can_direct_play,
             can_direct_stream=can_direct_stream,

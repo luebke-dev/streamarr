@@ -520,3 +520,41 @@ async def test_drain_handles_failed_close_and_duplicate_disconnect():
         second.close.assert_awaited_once_with(code=1001)
         assert manager.get_connection_count() == 0
         events.publish_device_presence.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_unknown_actions_share_one_metric_label():
+    with patch("streamarr.services.websocket.get_redis_event_service"):
+        manager = WebSocketManager()
+    connection = MagicMock(send_event=AsyncMock())
+    with patch("streamarr.services.websocket.record_websocket_message") as record:
+        for message in ([], {"action": []}, {"action": "custom-value"}):
+            await manager.handle_message(connection, message)
+            record.assert_called_once_with("unknown")
+            record.reset_mock()
+    assert connection.send_event.await_count == 3
+
+
+@pytest.mark.asyncio
+async def test_client_subscriptions_respect_channel_ownership():
+    with patch("streamarr.services.websocket.get_redis_event_service"):
+        manager = WebSocketManager()
+    manager.subscribe = AsyncMock()
+    manager.unsubscribe = AsyncMock()
+    manager._is_party_member = AsyncMock(return_value=False)
+    connection = MagicMock(user_id="me", send_event=AsyncMock())
+
+    async def send(action, kind, identifier):
+        await manager.handle_message(connection, {
+            "action": action, "resource_type": kind, "resource_id": identifier,
+        })
+
+    for kind in ("user", "download", "library", "party", "admin", []):
+        await send("subscribe", kind, "other")
+    await send("subscribe", "media", True)
+    assert connection.send_event.await_count == 7
+    await send("subscribe", "download", "me")
+    manager.subscribe.assert_awaited_once_with(connection, "download", "me")
+    for kind in ("admin", "user", "download"):
+        await send("unsubscribe", kind, "me")
+    manager.unsubscribe.assert_awaited_once_with(connection, "download", "me")

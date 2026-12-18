@@ -20,6 +20,9 @@ from streamarr.services.redis_event import get_redis_event_service
 
 logger = logging.getLogger(__name__)
 
+_PERSONAL_CHANNELS = {"user", "download", "library"}
+_CLIENT_CHANNELS = _PERSONAL_CHANNELS | {"episode", "media", "movie", "show", "party", "transcode"}
+
 # Type for device status update callback
 DeviceStatusCallback = Callable[
     [str, str, dict[str, Any]], Any
@@ -342,140 +345,62 @@ class WebSocketManager:
         self._update_metrics_locked()
         logger.debug("Connection %s unsubscribed from %s", connection.user_id, channel)
 
-    async def handle_message(
-        self,
-        connection: WebSocketConnection,
-        message: dict[str, Any],
-    ):
-        """
-        Handle an incoming message from a WebSocket client.
-
-        Message format:
-        {
-            "action": "subscribe" | "unsubscribe" | "ping",
-            "resource_type": "episode",  // for subscribe/unsubscribe
-            "resource_id": "uuid"         // for subscribe/unsubscribe
-        }
-        """
+    async def handle_message(self, connection: WebSocketConnection, message: dict[str, Any]):
+        """Dispatch client messages without creating arbitrary metric labels."""
         connection.mark_seen()
-        action = message.get("action")
-        record_websocket_message(str(action or "unknown"))
+        action = message.get("action") if isinstance(message, dict) else None
+        handlers = {
+            "subscribe": self._handle_subscription,
+            "unsubscribe": self._handle_subscription,
+            "ping": self._handle_ping,
+            "device_status": self._handle_device_status,
+            "remote_control": self._handle_remote_control,
+            "party_sync": self._handle_party_sync,
+            "party_member_update": self._handle_party_member_update,
+            "party_request_sync": self._handle_party_request_sync,
+        }
+        handler = handlers.get(action) if isinstance(action, str) else None
+        if handler is None:
+            record_websocket_message("unknown")
+            await connection.send_event("error", {"message": "Unknown action"})
+            return
+        record_websocket_message(action)
+        await handler(connection, message)
 
-        if action == "subscribe":
-            resource_type = message.get("resource_type")
-            resource_id = message.get("resource_id")
+    @staticmethod
+    async def _handle_ping(connection: WebSocketConnection, _message: dict) -> None:
+        await connection.send_event("pong", {"timestamp": datetime.now(UTC).isoformat()})
 
-            if not resource_type or not resource_id:
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": "Missing resource_type or resource_id",
-                    },
-                )
-                return
+    async def _handle_subscription(self, connection: WebSocketConnection, message: dict) -> None:
+        kind = message.get("resource_type")
+        identifier = message.get("resource_id")
+        if (
+            not isinstance(kind, str) or not kind
+            or not isinstance(identifier, (str, int, UUID)) or isinstance(identifier, bool) or not identifier
+        ):
+            await connection.send_event("error", {"message": "Missing resource_type or resource_id"})
+            return
+        if message["action"] == "unsubscribe":
+            # The user channel is bound to the connection for its entire lifetime.
+            if kind in _CLIENT_CHANNELS and kind != "user":
+                await self.unsubscribe(connection, kind, identifier)
+            return
 
-            # Restrict subscribable resource types to prevent unauthorized access
-            allowed_types = {
-                "user", "episode", "media", "movie", "show",
-                "download", "library", "party", "transcode",
-            }
-            if resource_type not in allowed_types:
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": f"Invalid resource_type: {resource_type}",
-                    },
-                )
-                return
+        error = await self._subscription_error(connection.user_id, kind, identifier)
+        if error:
+            await connection.send_event("error", {"message": error})
+            return
+        await self.subscribe(connection, kind, identifier)
 
-            # Users can only subscribe to their own user channel
-            if resource_type == "user" and str(resource_id) != str(connection.user_id):
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": "Cannot subscribe to another user's channel",
-                    },
-                )
-                return
-
-            # download/library events are per-user; only allow subscribing to
-            # one's own channel.
-            if resource_type in ("download", "library") and str(resource_id) != str(
-                connection.user_id
-            ):
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": f"Cannot subscribe to another user's {resource_type} channel",
-                    },
-                )
-                return
-
-            # party channels are restricted to members (owner or joined).
-            if resource_type == "party" and not await self._is_party_member(
-                connection.user_id, resource_id
-            ):
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": "Not a member of this watch party",
-                    },
-                )
-                return
-
-            await self.subscribe(connection, resource_type, resource_id)
-
-        elif action == "unsubscribe":
-            resource_type = message.get("resource_type")
-            resource_id = message.get("resource_id")
-
-            if not resource_type or not resource_id:
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": "Missing resource_type or resource_id",
-                    },
-                )
-                return
-
-            if resource_type != "user":
-                await self.unsubscribe(connection, resource_type, resource_id)
-
-        elif action == "ping":
-            await connection.send_event(
-                "pong",
-                {
-                    "timestamp": datetime.now(UTC).isoformat(),
-                },
-            )
-
-        elif action == "device_status":
-            # Handle device status updates (playback status, activity, etc.)
-            await self._handle_device_status(connection, message)
-
-        elif action == "remote_control":
-            # Handle remote control commands (play, pause, seek on other devices)
-            await self._handle_remote_control(connection, message)
-
-        elif action == "party_sync":
-            # Handle watch party playback synchronization
-            await self._handle_party_sync(connection, message)
-
-        elif action == "party_member_update":
-            # Handle watch party member status updates (position, heartbeat)
-            await self._handle_party_member_update(connection, message)
-
-        elif action == "party_request_sync":
-            # Late joiner requests current playback state from host
-            await self._handle_party_request_sync(connection, message)
-
-        else:
-            await connection.send_event(
-                "error",
-                {
-                    "message": f"Unknown action: {action}",
-                },
-            )
+    async def _subscription_error(self, user_id, kind, identifier) -> str | None:
+        if kind not in _CLIENT_CHANNELS:
+            return f"Invalid resource_type: {kind}"
+        if kind in _PERSONAL_CHANNELS and str(identifier) != str(user_id):
+            name = "" if kind == "user" else f" {kind}"
+            return f"Cannot subscribe to another user's{name} channel"
+        if kind == "party" and not await self._is_party_member(user_id, identifier):
+            return "Not a member of this watch party"
+        return None
 
     async def broadcast_to_resource(
         self,
