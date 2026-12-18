@@ -1,10 +1,14 @@
 # Android game push
 
-Both builds use the same Android app ID (`media.streamarr.app`). A user installs one build and enables **Settings → Cloud Gaming → Game session push notifications** per server and account. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.
+Both builds use the same Android app ID (`dev.luebke.streamarr`). A user installs one build and enables **Settings → Cloud Gaming → Game session push notifications** per server and account. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.
 
 The Streamarr API, Taskiq worker and scheduler must run the same code and use the same Redis and Lightrays configuration. The API queues explicit launches and stops immediately. The scheduler checks changes including device count, inactivity and sessions that ended on the game server once per minute. A missing push connection falls back to the existing session checks.
 
 ## Android builds
+
+The Android debug workflow tests and builds the direct APK on pull requests. On `main` it also builds the Firebase APK. Set the GitHub Actions secret `ANDROID_GOOGLE_SERVICES_JSON` to the raw Android client JSON for `dev.luebke.streamarr`. The workflow passes it through a BuildKit secret mount. The resulting app includes the client configuration. Keep the Firebase service account on the bridge host only.
+
+Both workflow artifacts are debug builds. For production, sign both variants with the same Android release key. The debug workflow has no access to a release keystore.
 
 From the repository root, build and extract the direct APK.
 

@@ -4,6 +4,12 @@ set -eu
 assets=$(dirname "$0")
 main=$1/app/src/main
 res=$main/res
+package=$(sed -n 's/^package \([a-zA-Z0-9_.]*\);$/\1/p' "$assets/MainActivity.java")
+activity="$main/java/$(printf '%s' "$package" | tr . /)/MainActivity.java"
+if [ -z "$package" ] || [ ! -f "$activity" ]; then
+  echo "Android package mismatch. Back up the generated platform and regenerate it with cap add android for $package." >&2
+  exit 1
+fi
 cp "$assets/network_security_config.xml" "$res/xml/"
 if ! grep -q 'android:networkSecurityConfig=' "$main/AndroidManifest.xml"; then
   sed -i 's|<application|<application android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="true"|' "$main/AndroidManifest.xml"
@@ -37,7 +43,7 @@ plugin=../../native/android/streamarr-player/android
 test -f "$1/$plugin/build.gradle"
 sed -i "s|../node_modules/@streamarr/capacitor-player/android|$plugin|" "$1/capacitor.settings.gradle"
 grep -Fq "$plugin" "$1/capacitor.settings.gradle"
-cp "$assets/MainActivity.java" "$main/java/media/streamarr/app/MainActivity.java"
+cp "$assets/MainActivity.java" "$activity"
 if ! grep -q 'supportsPictureInPicture' "$main/AndroidManifest.xml"; then
   sed -i 's|android:launchMode="singleTask"|& android:supportsPictureInPicture="true"|' "$main/AndroidManifest.xml"
 fi
