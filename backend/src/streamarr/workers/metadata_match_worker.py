@@ -25,11 +25,15 @@ from __future__ import annotations
 import logging
 import re
 import unicodedata
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict, dataclass, field
 from typing import Any
+from uuid import UUID
 
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import load_only
 
 from streamarr.database import sessionmanager
 from streamarr.metadata.local import provider_ids_from_name
@@ -171,6 +175,14 @@ class MatchReport:
     skipped: int = 0
     outcomes: list[MatchOutcome] = field(default_factory=list)
 
+    def summarize(self) -> None:
+        counts = Counter(outcome.status for outcome in self.outcomes)
+        self.considered = len(self.outcomes)
+        self.matched = counts["matched"]
+        self.ambiguous = counts["ambiguous"]
+        self.not_found = counts["not_found"]
+        self.skipped = self.considered - self.matched - self.ambiguous - self.not_found
+
     def as_dict(self) -> dict[str, Any]:
         return {
             "dry_run": self.dry_run,
@@ -183,43 +195,46 @@ class MatchReport:
         }
 
 
-async def _representative_path(db, item: MediaItem) -> str | None:
-    """One file path belonging to this item, directly or via its children.
-
-    A movie owns its file. A show owns nothing itself — the path lives two
-    levels down on an episode — but the ``[tvdbid-...]`` marker sits in the
-    series folder, which is a prefix of every episode path underneath it.
-    """
-    direct = await db.scalar(
+def _candidates(media_types, limit):
+    """Prefer a direct file, then the path of a show episode, in one query."""
+    direct = (
         select(MediaFile.file_path)
-        .where(MediaFile.media_item_guid == item.guid)
+        .where(MediaFile.media_item_guid == MediaItem.guid, MediaFile.file_path != "")
+        .order_by(MediaFile.guid)
         .limit(1)
+        .scalar_subquery()
     )
-    if direct:
-        return direct
-
-    child = MediaItem.__table__.alias("child")
-    grandchild = MediaItem.__table__.alias("grandchild")
-    return await db.scalar(
+    season = MediaItem.__table__.alias("season")
+    episode = MediaItem.__table__.alias("episode")
+    nested = (
         select(MediaFile.file_path)
-        .select_from(child)
-        .join(grandchild, grandchild.c.parent_guid == child.c.guid)
-        .join(MediaFile, MediaFile.media_item_guid == grandchild.c.guid)
-        .where(child.c.parent_guid == item.guid)
+        .select_from(season)
+        .join(episode, episode.c.parent_guid == season.c.guid)
+        .join(MediaFile, MediaFile.media_item_guid == episode.c.guid)
+        .where(season.c.parent_guid == MediaItem.guid, MediaFile.file_path != "")
+        .order_by(MediaFile.guid)
         .limit(1)
+        .scalar_subquery()
     )
-
-
-async def _tmdb_id_is_free(db, tmdb_id: str) -> bool:
-    """``(provider, external_id)`` is globally unique, so a taken id is fatal."""
-    return not await db.scalar(
-        select(
-            exists().where(
+    return (
+        select(MediaItem, func.coalesce(direct, nested))
+        .options(load_only(MediaItem.guid, MediaItem.title, MediaItem.media_type, MediaItem.release_date))
+        .where(
+            MediaItem.media_type.in_(media_types),
+            MediaItem.parent_guid.is_(None),
+            ~exists().where(
+                MediaExternalId.media_item_guid == MediaItem.guid,
                 MediaExternalId.provider == "tmdb",
-                MediaExternalId.external_id == str(tmdb_id),
-            )
+            ),
         )
+        .order_by(MediaItem.created_at, MediaItem.guid)
+        .limit(limit)
     )
+
+
+def _valid_id(value: object) -> bool:
+    raw = str(value)
+    return raw.isascii() and raw.isdecimal() and not raw.startswith("0")
 
 
 def _find_result_for(payload: dict[str, Any], media_type: MediaType) -> dict | None:
@@ -237,7 +252,7 @@ async def _match_via_path_id(
     ids = provider_ids_from_name(path)
     title, year = _title_and_year(item)
 
-    if tmdb_id := ids.get("tmdb"):
+    if _valid_id(tmdb_id := ids.get("tmdb")):
         return MatchOutcome(
             media_item_guid=str(item.guid), title=title, year=year,
             media_type=media_type.value, status="matched",
@@ -250,7 +265,7 @@ async def _match_via_path_id(
             continue
         payload = await tmdb.find_by_external_id(external_id, external_source)
         entry = _find_result_for(payload, media_type)
-        if entry is None:
+        if entry is None or not _valid_id(entry.get("id")):
             continue
         return MatchOutcome(
             media_item_guid=str(item.guid), title=title, year=year,
@@ -271,7 +286,8 @@ async def _match_via_search(
         media_item_guid=str(item.guid), title=title, year=year,
         media_type=media_type.value, status="not_found", source="search",
     )
-    if not title:
+    wanted = _normalise(title)
+    if not wanted:
         base.status = "no_title"
         return base
     if year is None:
@@ -285,13 +301,12 @@ async def _match_via_search(
         payload = await tmdb.search_shows(query=title, year=year)
 
     results = (payload or {}).get("results") or []
-    wanted = _normalise(title)
     # The year is the cheap discriminator, so narrow on it first and only
     # then argue about spelling.
     right_year = [
         entry
         for entry in results
-        if any(abs(y - year) <= _YEAR_SLACK for y in _candidate_years(entry))
+        if _valid_id(entry.get("id")) and any(abs(y - year) <= _YEAR_SLACK for y in _candidate_years(entry))
     ]
     accepted = [entry for entry in right_year if wanted in _candidate_titles(entry)]
     if not accepted and right_year:
@@ -320,6 +335,69 @@ async def _match_via_search(
     return base
 
 
+async def _resolve(tmdb, item, path, allow_search) -> MatchOutcome:
+    exact = await _match_via_path_id(tmdb, item, path, item.media_type)
+    if exact is not None:
+        return exact
+    if allow_search:
+        return await _match_via_search(tmdb, item, item.media_type)
+    title, year = _title_and_year(item)
+    return MatchOutcome(
+        media_item_guid=str(item.guid), title=title, year=year,
+        media_type=item.media_type.value, status="no_id_on_disk",
+        detail="Keine gültige Provider-ID im Pfad, Titelsuche deaktiviert",
+    )
+
+
+async def _reserve_ids(db, outcomes, dry_run):
+    """Recheck assignments after network calls and reserve each ID once per batch."""
+    candidates = [o for o in outcomes if o.status == "matched"]
+    if not candidates:
+        return
+    rows = await db.execute(
+        select(MediaExternalId.media_item_guid, MediaExternalId.external_id).where(
+            MediaExternalId.provider == "tmdb",
+            or_(
+                MediaExternalId.external_id.in_([o.tmdb_id for o in candidates]),
+                MediaExternalId.media_item_guid.in_([UUID(o.media_item_guid) for o in candidates]),
+            ),
+        )
+    )
+    assigned, taken = set(), set()
+    for guid, external_id in rows:
+        assigned.add(str(guid))
+        taken.add(external_id)
+
+    pending = {}
+    for outcome in candidates:
+        if outcome.media_item_guid in assigned:
+            outcome.status = "taken"
+            outcome.detail = "Dem Titel wurde inzwischen eine TMDB-ID zugeordnet."
+        elif outcome.tmdb_id in taken:
+            outcome.status = "taken"
+            outcome.detail = f"TMDB-ID {outcome.tmdb_id} ist bereits vergeben."
+        else:
+            taken.add(outcome.tmdb_id)
+            pending[outcome.tmdb_id] = outcome
+
+    if dry_run or not pending:
+        return
+    # Another scan can claim the same ID between the check and the write.
+    statement = (
+        pg_insert(MediaExternalId)
+        .on_conflict_do_nothing(index_elements=["provider", "external_id"])
+        .returning(MediaExternalId.external_id)
+    )
+    inserted = set(await db.scalars(statement, [
+        {"media_item_guid": UUID(o.media_item_guid), "external_id": o.tmdb_id, "provider": "tmdb"}
+        # Acquire unique-index entries in a consistent order across scans.
+        for _, o in sorted(pending.items())
+    ]))
+    for external_id in pending.keys() - inserted:
+        pending[external_id].status = "taken"
+        pending[external_id].detail = f"TMDB-ID {external_id} wurde inzwischen vergeben."
+
+
 async def match_media_items_impl(
     *,
     dry_run: bool = True,
@@ -344,74 +422,23 @@ async def match_media_items_impl(
             logger.warning("TMDB API key not configured; skipping match run")
             return {"status": "tmdb_not_configured", **report.as_dict()}
 
-        items = (
-            await db.execute(
-                select(MediaItem)
-                .where(
-                    MediaItem.media_type.in_(media_types),
-                    MediaItem.parent_guid.is_(None),
-                    ~exists().where(
-                        MediaExternalId.media_item_guid == MediaItem.guid,
-                        MediaExternalId.provider == "tmdb",
-                    ),
-                )
-                .order_by(MediaItem.created_at.asc())
-                .limit(limit)
-            )
-        ).scalars().all()
+        items = (await db.execute(_candidates(media_types, limit))).all()
 
-        tmdb = TMDB(api_key=api_key)
-        try:
-            for item in items:
-                report.considered += 1
-                path = await _representative_path(db, item)
-                outcome = await _match_via_path_id(tmdb, item, path, item.media_type)
-                if outcome is None and allow_search:
-                    outcome = await _match_via_search(tmdb, item, item.media_type)
-                if outcome is None:
-                    title, year = _title_and_year(item)
-                    outcome = MatchOutcome(
-                        media_item_guid=str(item.guid), title=title, year=year,
-                        media_type=item.media_type.value, status="no_id_on_disk",
-                        detail="keine Provider-ID im Pfad; Titelsuche ist hier "
-                               "abgeschaltet",
-                    )
+    # Release the database connection while waiting on remote title lookups.
+    tmdb = TMDB(api_key=api_key)
+    try:
+        for item, path in items:
+            report.outcomes.append(await _resolve(tmdb, item, path, allow_search))
+    finally:
+        if hasattr(tmdb, "close"):
+            await tmdb.close()
 
-                if outcome.status == "matched" and not await _tmdb_id_is_free(
-                    db, outcome.tmdb_id
-                ):
-                    outcome.status = "taken"
-                    outcome.detail = (
-                        f"TMDB-ID {outcome.tmdb_id} haengt bereits an einem "
-                        "anderen Item"
-                    )
-
-                report.outcomes.append(outcome)
-                if outcome.status == "matched":
-                    report.matched += 1
-                elif outcome.status == "ambiguous":
-                    report.ambiguous += 1
-                elif outcome.status == "not_found":
-                    report.not_found += 1
-                else:
-                    report.skipped += 1
-
-                if outcome.status == "matched" and not dry_run:
-                    db.add(
-                        MediaExternalId(
-                            media_item_guid=item.guid,
-                            provider="tmdb",
-                            external_id=str(outcome.tmdb_id),
-                        )
-                    )
-                    await db.flush()
-        finally:
-            if hasattr(tmdb, "close"):
-                await tmdb.close()
-
+    async with sessionmanager.session() as db:
+        await _reserve_ids(db, report.outcomes, dry_run)
         if not dry_run:
             await db.commit()
 
+    report.summarize()
     if not dry_run and enqueue_metadata:
         for outcome in report.outcomes:
             if outcome.status == "matched":
