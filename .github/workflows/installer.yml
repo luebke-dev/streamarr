@@ -23,6 +23,20 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: bash deployment/test-installer.sh
+  upgrade:
+    if: github.event_name != 'pull_request'
+    needs: config
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      IMAGE_TAG: ${{ inputs.image_tag || 'main' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify upgrade and rollback with the previous Compose release
+        run: bash deployment/test-upgrade.sh "$IMAGE_TAG"
+
   install:
     if: github.event_name != 'pull_request'
     needs: config

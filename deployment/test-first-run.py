@@ -1,32 +1,46 @@
 """Exercise the setup wizard against an empty, disposable local installation."""
 
+import argparse
 import json
+import os
 import secrets
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-BASE = "http://127.0.0.1:3000"
+BASE = "http://127.0.0.1:" + str(int(os.getenv("FRONTEND_PORT", "3000")))
 
 
-def wizard(path, payload=None):
+def request_api(path, payload=None):
     data = json.dumps(payload).encode() if payload is not None else None
-    request = Request(BASE + "/api/install/" + path, data=data,
+    request = Request(BASE + "/api/" + path, data=data,
                       headers={"Content-Type": "application/json"})
     with urlopen(request, timeout=30) as response:
         assert response.headers.get_content_type() == "application/json"
         return json.load(response)
 
 
+def wizard(path, payload=None):
+    return request_api("install/" + path, payload)
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--verify", action="store_true")
+    args = parser.parse_args()
     with urlopen(BASE + "/install", timeout=10) as response:
         assert b'q-app' in response.read()
-    assert wizard("status")["installed"] is False
     account = {
         "first_name": "Install", "last_name": "Test",
         "email": "setup@example.org", "site_name": "Launch test",
-        "password": secrets.token_hex(18) + "Aa1!",
+        "password": os.getenv("TEST_PASSWORD") or secrets.token_hex(18) + "Aa1!",
     }
-    assert wizard("setup", account)["success"] is True
+    if not args.verify:
+        assert wizard("status")["installed"] is False
+        assert wizard("setup", account)["success"] is True
+    login = request_api("auth/local/login", {
+        "email": account["email"], "password": account["password"],
+    })
+    assert login["access_token"]
     status = wizard("status")
     assert status["installed"] and status["has_users"]
     assert status["site_name"] == account["site_name"]
