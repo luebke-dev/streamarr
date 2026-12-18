@@ -204,6 +204,44 @@ describe('useLightraysStreaming gamepad', () => {
     return { messages, pad, wrapper, tick, channel, stream, socket, peer }
   }
 
+  it('releases the original native key and mapped mouse button when unbinding', () => {
+    const nativeInput = vi.fn()
+    let swapMouse = true
+    const { stream, wrapper } = mountStreaming({ nativeInput, nativeMouse: () => ({ swapMouse }) })
+    stream.bindInput(makeVideo(), null)
+    stream.key('KeyW', true, true)
+    stream.mouseButton(0, true)
+    swapMouse = false
+    stream.unbindInput()
+    expect(nativeInput.mock.calls).toEqual([
+      [{ type: 'key', code: 'KeyW', pressed: true }, true],
+      [{ type: 'mousebutton', button: 2, pressed: true }],
+      [{ type: 'key', code: 'KeyW', pressed: false }, true],
+      [{ type: 'mousebutton', button: 2, pressed: false }],
+    ])
+    wrapper.unmount()
+  })
+
+  it('does not send held controls through a dialog when focus returns', async () => {
+    let blocked = false
+    const { stream, messages, tick, wrapper } = await connect(makePad({ buttons: { 0: true } }), {
+      inputBlocked: () => blocked,
+    })
+    blocked = true
+    stream.suspendGamepad()
+    messages.length = 0
+    window.dispatchEvent(new Event('focus'))
+    stream.key('KeyW', true)
+    stream.mouseButton(0, true)
+    tick()
+    expect(messages).toEqual([])
+    blocked = false
+    stream.resumeGamepad()
+    stream.key('KeyW', true)
+    expect(messages).toContainEqual({ type: 'key', code: 'KeyW', pressed: true })
+    wrapper.unmount()
+  })
+
   it('releases keys and mouse buttons once on focus loss', async () => {
     const { stream, messages, wrapper } = await connect(null)
     stream.key('KeyW', true)

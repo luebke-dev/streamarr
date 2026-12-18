@@ -5,6 +5,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import { ref } from 'vue'
+import { localGameSession } from 'src/services/gameSessions'
 import GameStreamView from 'src/components/GameStreamView.vue'
 
 const account = vi.hoisted(() => ({ user: null }))
@@ -72,6 +73,7 @@ vi.mock('src/composables/useLightraysStreaming', () => ({
       keepGameActive,
       handoff,
       applyQuality: vi.fn(),
+      releaseInputs: vi.fn(),
       suspendGamepad: vi.fn(),
       resumeGamepad: vi.fn(),
       streaming: live,
@@ -492,6 +494,7 @@ it('asks before leaving in a browser and waits for the host to acknowledge the d
   })
   try {
     await flushPromises()
+    expect(localGameSession.value).toBe('web')
     expect(leave.mock.calls.at(-1)[0]()).toBe(false)
     await flushPromises()
     await view.get('.cancel-exit').trigger('click')
@@ -504,6 +507,32 @@ it('asks before leaving in a browser and waits for the host to acknowledge the d
     expect(view.emitted('disconnected')).toBeUndefined()
     onDetached()
     expect(view.emitted('disconnected')).toHaveLength(1)
+  } finally {
+    view.unmount()
+    platform.android = true
+  }
+  expect(localGameSession.value).toBe('')
+})
+
+it('asks before cancelling a browser launch and tracks changes to the local session', async () => {
+  platform.android = false
+  const view = mount(GameStreamView, {
+    props: { sessionId: 'pending' },
+    global: { mocks: { $t: (key) => key }, stubs: { QBtn: true, QSpinnerDots: true } },
+  })
+  try {
+    await flushPromises()
+    live.value = false
+    phase.value = 'pending'
+    await view.setProps({ sessionId: 'new-id' })
+    expect(localGameSession.value).toBe('new-id')
+    await view.get('.loading-container .q-mt-xl').trigger('click')
+    expect(view.find('.exit-card').exists()).toBe(true)
+    expect(view.emitted('back')).toBeUndefined()
+    await view.get('.cancel-exit').trigger('click')
+    phase.value = 'error'
+    await flushPromises()
+    expect(localGameSession.value).toBe('')
   } finally {
     view.unmount()
     platform.android = true

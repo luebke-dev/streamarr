@@ -1455,6 +1455,7 @@ const stream = useLightraysStreaming({
   phoneRumble,
   android,
   onDetached: detached,
+  inputBlocked: () => !!gameDialog.value,
   onInputReset: () => {
     lensArmed.value = false
     lens.reset()
@@ -2135,8 +2136,21 @@ const stopAdminMessages = useWebSocket().on('game_admin_message', (data) => {
 })
 onBeforeUnmount(stopAdminMessages)
 
+// A native session ID may arrive after mount. Keep the notification filter in
+// sync across all players, including browser reconnects and late IDs.
+watch(
+  () => (status.value === 'error' ? '' : props.sessionId),
+  (id, _, cleanup) => {
+    if (!id) return
+    localGameSession.value = id
+    cleanup(() => {
+      if (localGameSession.value === id) localGameSession.value = ''
+    })
+  },
+  { immediate: true, flush: 'sync' },
+)
+
 onMounted(async () => {
-  if (android || desktop) localGameSession.value = props.sessionId
   window.addEventListener('keydown', onKeyDown, true)
   if (desktop) {
     for (const name of ['focus', 'blur', 'resize']) window.addEventListener(name, syncWindow)
@@ -2245,7 +2259,6 @@ onBeforeUnmount(() => {
   clearInterval(contextTimer)
   clearTimeout(exitTimer)
   unlisten?.()
-  if (localGameSession.value === props.sessionId) localGameSession.value = ''
   if (android) setAndroidGameMode(false)
   stream.stopStream()
 })
@@ -2270,7 +2283,6 @@ watch(toolbarVisible, (visible) => {
 watch(status, (next) => {
   if (next === 'error') {
     stream.stopStream(true)
-    if (localGameSession.value === props.sessionId) localGameSession.value = ''
     if (android) setAndroidGameMode(false)
   }
 })
@@ -2402,7 +2414,8 @@ function openGameDialog(kind) {
   gameDialog.value = kind
   nextTick(() => wrapper.value?.querySelector('.cancel-exit')?.focus())
   if (document.pointerLockElement) document.exitPointerLock?.()
-  if (!padMenu.value) stream.suspendGamepad()
+  if (padMenu.value) stream.releaseInputs()
+  else stream.suspendGamepad()
 }
 
 function dismissDialog() {
@@ -2467,7 +2480,7 @@ async function confirmExit(choice, broadcast, remote = false) {
 }
 
 async function onBack() {
-  if ((android || desktop) && status.value !== 'error') return requestExit()
+  if (props.sessionId && status.value !== 'error') return requestExit()
   await stopRemoteSession()
   emit('back')
 }

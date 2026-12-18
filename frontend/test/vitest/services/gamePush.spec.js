@@ -1,8 +1,9 @@
 import { expect, it, vi } from 'vitest'
 import { nextTick, reactive } from 'vue'
-import { watchAndroidGames } from 'src/services/gameSessions'
+import { localGameSession, watchAndroidGames } from 'src/services/gameSessions'
 
-vi.mock('boot/axios', () => ({ api: {} }))
+const api = vi.hoisted(() => ({ get: vi.fn() }))
+vi.mock('boot/axios', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: {} }))
 vi.mock('src/utils/authStorage', () => ({
   getServerUrl: () => 'https://test.local',
@@ -63,3 +64,33 @@ it.each([true, false])(
     }
   },
 )
+
+it('rechecks Android actions and never replaces an active game with another session', async () => {
+  const player = { addListener: vi.fn(), watchGames: vi.fn().mockResolvedValue() }
+  vi.stubGlobal('Capacitor', { Plugins: { StreamarrPlayer: player } })
+  const router = { isReady: vi.fn(), push: vi.fn() }
+  const auth = reactive({ initialized: true, isLoggedIn: true, user: { guid: 'one' } })
+  const stop = watchAndroidGames(router, auth)
+  try {
+    const [, act] = player.addListener.mock.calls.find(([name]) => name === 'gameSession')
+    const row = { session_id: 'parked', media_id: 'game', devices: 0 }
+    const action = { session_id: 'parked', owner: 'one', mode: 'takeover' }
+    api.get.mockResolvedValue({ data: [row] })
+    localGameSession.value = 'playing'
+    await act(action)
+    expect(router.push).not.toHaveBeenCalled()
+    localGameSession.value = ''
+    await act(action)
+    expect(router.push).toHaveBeenCalledWith({
+      path: '/play/game',
+      query: { type: 'game', session: 'parked', mode: 'join' },
+    })
+    row.devices = 2
+    await act(action)
+    expect(router.push).toHaveBeenCalledOnce()
+  } finally {
+    localGameSession.value = ''
+    stop()
+    vi.unstubAllGlobals()
+  }
+})

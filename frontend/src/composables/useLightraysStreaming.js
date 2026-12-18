@@ -25,6 +25,7 @@ export function useLightraysStreaming({
   idleLimits,
   onDetached,
   onInputReset,
+  inputBlocked = () => false,
   onPadMenu,
   quality,
   rumbleEnabled = true,
@@ -778,28 +779,41 @@ export function useLightraysStreaming({
     inputTransport()?.send(JSON.stringify(msg))
   }
 
-  const heldKeys = new Set()
-  const heldButtons = new Set()
+  // Releases must use the original input path and button mapping, even if
+  // settings or focus change between press and release.
+  const heldKeys = new Map()
+  const heldButtons = new Map()
+  function keyboardMouseBlocked() {
+    return suspended || document.hidden || inputBlocked()
+  }
   function key(code, pressed, physical = false) {
-    if (!code || !streaming.value || (pressed && suspended)) return
-    if (pressed) heldKeys.add(code)
-    else if (!heldKeys.delete(code)) return
+    if (!code || !streaming.value || (pressed && keyboardMouseBlocked())) return
+    if (pressed) {
+      if (heldKeys.has(code)) return
+      heldKeys.set(code, physical)
+    } else {
+      physical = heldKeys.get(code)
+      if (!heldKeys.delete(code)) return
+    }
     if (physical && nativeInput) return nativeInput({ type: 'key', code, pressed }, true)
     sendInput({ type: 'key', code, pressed })
   }
   function mouseButton(button, pressed) {
-    if (!streaming.value || (pressed && suspended)) return
-    if (pressed) heldButtons.add(button)
-    else if (!heldButtons.delete(button)) return
-    const mapped = nativeMouse?.().swapMouse && (button === 0 || button === 2) ? 2 - button : button
+    if (!streaming.value || (pressed && keyboardMouseBlocked())) return
+    let mapped = heldButtons.get(button)
+    if (pressed) {
+      if (mapped !== undefined) return
+      mapped = nativeMouse?.().swapMouse && (button === 0 || button === 2) ? 2 - button : button
+      heldButtons.set(button, mapped)
+    } else if (!heldButtons.delete(button)) return
     sendInput({ type: 'mousebutton', button: mapped, pressed })
   }
   function moveMouse(dx, dy) {
-    if (streaming.value && !suspended) sendInput({ type: 'mousemove', dx, dy })
+    if (streaming.value && !keyboardMouseBlocked()) sendInput({ type: 'mousemove', dx, dy })
   }
   function releaseInputs() {
-    for (const code of heldKeys) key(code, false)
-    for (const button of heldButtons) mouseButton(button, false)
+    for (const code of heldKeys.keys()) key(code, false)
+    for (const button of heldButtons.keys()) mouseButton(button, false)
     heldKeys.clear()
     heldButtons.clear()
   }
@@ -813,7 +827,7 @@ export function useLightraysStreaming({
     return e.key === ' ' ? 'Space' : ''
   }
   function onKeydown(e) {
-    if (!streaming.value || e.defaultPrevented || document.hidden) return
+    if (!streaming.value || e.defaultPrevented || document.hidden || inputBlocked()) return
     if (e.target?.closest?.('.video-picker, .exit-card, input, textarea, [contenteditable=true]'))
       return
     if (!nativeInput && e.ctrlKey && e.key === 'm') return
@@ -1202,7 +1216,8 @@ export function useLightraysStreaming({
     suspended = true
   }
   function resumeGamepad() {
-    suspended = false
+    // Refocusing a window must not return control to the game behind a dialog.
+    suspended = document.hidden || (inputBlocked() && !menu)
   }
   function visibilityChanged() {
     if (document.hidden) {
@@ -1237,7 +1252,7 @@ export function useLightraysStreaming({
   }
 
   function onMousemove(e) {
-    if (!videoEl || suspended || !streaming.value) return
+    if (!videoEl || keyboardMouseBlocked() || !streaming.value) return
     const settings = nativeMouse?.()
     // Wayland delivers raw deltas directly to the native stream worker.
     if (settings?.captured === false || settings?.relativeCaptured) return
@@ -1280,8 +1295,9 @@ export function useLightraysStreaming({
   }
 
   function onMousedown(e) {
+    if (inputBlocked() || document.hidden || !streaming.value) return
     if (nativeMouse) {
-      if (document.hidden || videoEl?.closest('[inert]')) return
+      if (videoEl?.closest('[inert]')) return
       videoEl?.focus({ preventScroll: true })
       if (document.hasFocus()) resumeGamepad()
       if (!pointerLocked) onMousemove(e)
@@ -1307,6 +1323,7 @@ export function useLightraysStreaming({
     e.preventDefault()
   }
   function onWheel(e) {
+    if (keyboardMouseBlocked() || !streaming.value) return
     e.preventDefault()
     const settings = nativeMouse?.()
     if (settings?.captured === false) return
@@ -1357,7 +1374,7 @@ export function useLightraysStreaming({
     window.addEventListener('mouseup', onMouseup)
     videoEl?.addEventListener('contextmenu', onContextmenu)
     videoEl?.addEventListener('wheel', onWheel, { passive: false })
-    suspended = document.hidden
+    resumeGamepad()
     if (android) removePadListener = listenAndroidPad(onAndroidPad)
     window.addEventListener('blur', suspendGamepad)
     window.addEventListener('focus', resumeGamepad)
@@ -1379,6 +1396,7 @@ export function useLightraysStreaming({
   }
 
   function unbindInput() {
+    releaseInputs()
     const keyboardTarget = nativeInput ? window : document
     keyboardTarget.removeEventListener('keydown', onKeydown, true)
     keyboardTarget.removeEventListener('keyup', onKeyup, true)
