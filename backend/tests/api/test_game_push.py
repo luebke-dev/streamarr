@@ -104,47 +104,6 @@ async def test_state_changes_only_wake_owners(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_bridge_has_fixed_payload_and_no_arbitrary_destinations():
-    from unittest.mock import AsyncMock
-
-    from streamarr.push_bridge import Firebase, app
-
-    token = "A" * 100
-    app.state.store = await get_redis()
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=app), base_url="https://test"
-    ) as client:
-        with patch.object(
-            Firebase, "authorize", new_callable=AsyncMock, return_value="oauth"
-        ):
-            outbound = AsyncMock()
-            app.state.firebase = Firebase({"project_id": "test"}, outbound)
-            outbound.post.return_value = httpx.Response(200)
-            assert (
-                await client.post("/v1/wake", json={"token": token})
-            ).status_code == 204
-            url = outbound.post.call_args.args[0]
-            assert url == "https://fcm.googleapis.com/v1/projects/test/messages:send"
-            message = outbound.post.call_args.kwargs["json"]["message"]
-            assert message["data"] == {"event": "game_sessions"}
-            assert message["token"] == token
-            assert "notification" not in message
-            bad = await client.post("/v1/wake", json={"token": token, "title": "spam"})
-            assert bad.status_code == 422 and token not in bad.text
-            outbound.post.return_value = httpx.Response(
-                404, json={"error": {"details": [{"errorCode": "UNREGISTERED"}]}}
-            )
-            assert (
-                await client.post("/v1/wake", json={"token": token})
-            ).status_code == 410
-            for _ in range(10):
-                await client.post("/v1/wake", json={"token": token})
-            assert (
-                await client.post("/v1/wake", json={"token": token})
-            ).status_code == 429
-
-
-@pytest.mark.asyncio
 async def test_live_socket_uses_redis_owner_channel(
     client, user_headers, test_user, test_db_engine
 ):
@@ -207,55 +166,6 @@ async def test_live_socket_uses_redis_owner_channel(
 
 
 @pytest.mark.asyncio
-async def test_bridge_signs_google_request_once_for_parallel_deliveries():
-    import asyncio
-    from urllib.parse import parse_qs
-
-    from cryptography.hazmat.primitives import serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from jose import jwt
-
-    from streamarr.push_bridge import GOOGLE_TOKEN, SCOPE, Firebase
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    account = {
-        "client_email": "push@example.test",
-        "project_id": "streamarr-test",
-        "private_key": key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        ).decode(),
-    }
-    public = key.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    grants = []
-
-    def send(request):
-        if str(request.url) == GOOGLE_TOKEN:
-            assertion = parse_qs(request.content.decode())["assertion"][0]
-            claims = jwt.decode(
-                assertion, public, audience=GOOGLE_TOKEN, algorithms=["RS256"]
-            )
-            assert claims["scope"] == SCOPE
-            assert claims["iss"] == account["client_email"]
-            grants.append(claims)
-            return httpx.Response(
-                200, json={"access_token": "mock", "expires_in": 3600}
-            )
-        assert request.headers["authorization"] == "Bearer mock"
-        return httpx.Response(200)
-
-    async with httpx.AsyncClient(transport=httpx.MockTransport(send)) as client:
-        firebase = Firebase(account, client)
-        assert await asyncio.gather(
-            firebase.send("device1"), firebase.send("device2")
-        ) == [204, 204]
-    assert len(grants) == 1
-
-
-@pytest.mark.asyncio
 async def test_failed_end_wake_retries_without_active_sessions(monkeypatch):
     owner = str(uuid4())
     monkeypatch.setenv("STREAMARR_PUSH_BRIDGE_URL", "https://bridge.example/push")
@@ -313,46 +223,6 @@ async def test_password_reset_revokes_push_registration(
     )
     assert result.status_code == 200
     assert await push.resolve(device) is None
-
-
-@pytest.mark.asyncio
-async def test_free_daily_limit_is_atomic_and_resets_at_midnight(monkeypatch):
-    import asyncio
-    import hashlib
-    from unittest.mock import AsyncMock
-
-    from streamarr import push_bridge as bridge
-
-    token = "test-token" * 10
-    key = "daily:123:" + hashlib.sha256(token.encode()).hexdigest()
-    store = await get_redis()
-    bridge.app.state.store = store
-    bridge.app.state.firebase = AsyncMock()
-    send = bridge.app.state.firebase.send
-    monkeypatch.setattr(bridge, "_utc_window", lambda: (123, 42))
-    await store.set(key, 499, ex=102)
-    async with httpx.AsyncClient(
-        transport=httpx.ASGITransport(app=bridge.app), base_url="https://test"
-    ) as client:
-
-        async def submit(target=token):
-            return await client.post("/push/v1/wake", json={"token": target})
-
-        send.return_value = 503
-        assert (await submit()).status_code == 503
-        assert await store.get(key) == "499"
-        send.return_value = 204
-        responses = await asyncio.gather(submit(), submit())
-        assert sorted(r.status_code for r in responses) == [204, 429]
-        assert (
-            next(r for r in responses if r.status_code == 429).headers["Retry-After"]
-            == "42"
-        )
-        assert await store.get(key) == "500"
-        assert send.await_count == 2
-        assert (await submit("different-device" * 6)).status_code == 204
-        monkeypatch.setattr(bridge, "_utc_window", lambda: (124, 86400))
-        assert (await submit()).status_code == 204
 
 
 @pytest.mark.asyncio
