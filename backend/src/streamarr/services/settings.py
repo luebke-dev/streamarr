@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 import redis.asyncio as redis
+from cachetools import TTLCache
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlmodel import col
@@ -42,7 +43,9 @@ _INVALIDATE_CHANNEL = "streamarr:settings:invalidate"
 _BROADCAST_ALL = "*"
 _MISSING = object()  # sentinel: "no DB row for this key" — avoids re-querying
 
-_cache: dict[str, Any] = {}
+_UNCACHED = object()
+# Bound both misses and values. The TTL also covers missed Pub/Sub invalidations.
+_cache: TTLCache[str, Any] = TTLCache(maxsize=2048, ttl=300)
 _invalidator_task: asyncio.Task | None = None
 _invalidator_lock = asyncio.Lock()
 
@@ -145,16 +148,15 @@ class SettingsService:
         """Return a setting value, falling back to ``default`` or ``DEFAULT_SETTINGS``.
 
         Process-global cache hits stay out of Postgres entirely; misses fetch
-        once and store either the value or ``_MISSING`` so we never re-query
-        a key that has no DB row.
+        once and store either the value or ``_MISSING`` until invalidation or expiry.
         """
         await start_settings_invalidator()
 
-        cached = _cache.get(key, _MISSING)
-        if cached is not _MISSING:
-            return cached
-        if key in _cache:
+        cached = _cache.get(key, _UNCACHED)
+        if cached is _MISSING:
             return default if default is not None else DEFAULT_SETTINGS.get(key)
+        if cached is not _UNCACHED:
+            return cached
 
         statement = select(Setting).where(col(Setting.key) == key)
         result = await self.session.execute(statement)
@@ -250,15 +252,12 @@ class SettingsService:
 
         out: dict[str, Any] = {}
         missing: list[str] = []
-        for k in keys:
-            cached = _cache.get(k, _MISSING)
-            if cached is _MISSING:
-                # Either truly absent or known-missing — distinguish via
-                # explicit membership check.
-                if k in _cache:  # cached miss
-                    out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
-                else:
-                    missing.append(k)
+        for k in dict.fromkeys(keys):
+            cached = _cache.get(k, _UNCACHED)
+            if cached is _UNCACHED:
+                missing.append(k)
+            elif cached is _MISSING:
+                out[k] = default if default is not None else DEFAULT_SETTINGS.get(k)
             else:
                 out[k] = cached
 

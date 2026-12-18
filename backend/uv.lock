@@ -2106,6 +2106,7 @@ dependencies = [
     { name = "asyncpg" },
     { name = "audioop-lts" },
     { name = "authlib" },
+    { name = "cachetools" },
     { name = "croniter" },
     { name = "elasticsearch" },
     { name = "email-validator" },
@@ -2144,6 +2145,7 @@ dev = [
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
     { name = "ruff" },
+    { name = "types-cachetools" },
     { name = "types-python-jose" },
 ]
 
@@ -2154,6 +2156,7 @@ requires-dist = [
     { name = "asyncpg", specifier = ">=0.30.0" },
     { name = "audioop-lts", specifier = ">=0.2.2" },
     { name = "authlib", specifier = ">=1.6.5" },
+    { name = "cachetools", specifier = ">=6.2.1,<7" },
     { name = "croniter", specifier = ">=2.0.0" },
     { name = "elasticsearch", specifier = ">=9.2.0" },
     { name = "email-validator", specifier = ">=2.3.0" },
@@ -2192,6 +2195,7 @@ dev = [
     { name = "pytest-asyncio", specifier = ">=0.25.2" },
     { name = "pytest-cov", specifier = ">=7.0.0" },
     { name = "ruff", specifier = ">=0.13.3" },
+    { name = "types-cachetools", specifier = ">=6,<7" },
     { name = "types-python-jose", specifier = ">=3.5.0.20260408" },
 ]
 
@@ -2255,6 +2259,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/59/73/ce7dd796950f792c94ea7e59609ff0ab5205fea72bbb60054be6f8757b1f/taskiq_redis-1.1.0.tar.gz", hash = "sha256:c10bac567cce0b83caa22640da54305d6ddb74ad1324e638367e1b2bd46f682d", size = 15770, upload-time = "2025-07-25T07:38:00.093Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/24/f9/0622ce1c5100b008b34cf7719a576491c1a0f22f50f8db090d797d8de6dc/taskiq_redis-1.1.0-py3-none-any.whl", hash = "sha256:516abe3cd703a7d97a5c0979102082e295d6cf2396a43b1c572382798df221cd", size = 20095, upload-time = "2025-07-25T07:37:58.908Z" },
+]
+
+[[package]]
+name = "types-cachetools"
+version = "6.2.0.20260408"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/ec/61/475b0e8f4a92e5e33affcc6f4e6344c6dee540824021d22f695ea170da63/types_cachetools-6.2.0.20260408.tar.gz", hash = "sha256:0d8ae2dd5ba0b4cfe6a55c34396dd0415f1be07d0033d84781cdc4ed9c2ebc6b", size = 9854, upload-time = "2026-04-08T04:31:49.665Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/bb/7d/579f50f4f004ee93c7d1baa95339591cac1fe02f4e3fb8fc0f900ee4a80f/types_cachetools-6.2.0.20260408-py3-none-any.whl", hash = "sha256:470e0b274737feae74beed3d764885bf4664002ecc393fba3778846b13ce92cb", size = 9350, upload-time = "2026-04-08T04:31:48.826Z" },
 ]
 
 [[package]]
