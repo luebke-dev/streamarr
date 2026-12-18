@@ -125,11 +125,6 @@ export async function getOnlineUsers() {
   return response.data
 }
 
-export async function listSessions() {
-  const response = await api.get('/api/sessions', { params: { active_only: true } })
-  return response.data
-}
-
 export async function listLibraries(params) {
   const response = await api.get('/api/libraries', { params })
   return response.data

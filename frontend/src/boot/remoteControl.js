@@ -8,6 +8,7 @@
 
 import { useAudioPlayerStore } from 'stores/audioPlayer'
 import { syncMusic, controlMusic, playMusicQueue } from 'src/services/musicConnect'
+import { Notify } from 'quasar'
 import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
@@ -59,13 +60,17 @@ export default boot(({ router, app }) => {
   unsubscribe = ws.on('remote_control', async (data) => {
     const { command, payload, from_device_id, from_user_id } = data
 
-    // Only accept commands from same user
-    if (!authStore.user?.guid || from_user_id !== authStore.user.guid) {
+    const adminControl = data.admin_control === true && ['pause','resume','message','stop'].includes(command)
+    if (!authStore.user?.guid || (!adminControl && from_user_id !== authStore.user.guid)) {
       logger.warn('[RemoteControl Boot] Ignoring command from different user')
       return
     }
 
-    logger.debug('[RemoteControl Boot] Command received:', command, payload)
+    if (command === 'message') {
+      if (payload?.text) Notify.create({ message: payload.text, html: false, position: 'top', timeout: 8000, icon: 'mdi-message-text' })
+      return
+    }
+    logger.debug('[RemoteControl Boot] Command received:', command)
 
     if (!payload) return
     if (!/^\/(offline\/)?play\//.test(router.currentRoute?.value?.path || "")) {

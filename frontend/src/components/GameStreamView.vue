@@ -1180,6 +1180,8 @@ import { auraSource } from 'src/composables/useAuraWatch'
 import GameProfilePicker from './GameProfilePicker.vue'
 import TouchActionEditor from './TouchActionEditor.vue'
 import TouchGamepad from './TouchGamepad.vue'
+import { useWebSocket } from 'src/composables/useWebSocket'
+import { Notify } from 'quasar'
 import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick, provide } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
@@ -2257,6 +2259,13 @@ onBeforeRouteLeave(() => {
     return false
   }
 })
+
+const stopAdminMessages = useWebSocket().on('game_admin_message', (data) => {
+  if (data.session_id === props.sessionId && typeof data.text === 'string') {
+    Notify.create({ message: data.text, html: false, position: 'top', timeout: 8000, icon: 'mdi-message-text' })
+  }
+})
+onBeforeUnmount(stopAdminMessages)
 
 onMounted(async () => {
   if (android || desktop) localGameSession.value = props.sessionId

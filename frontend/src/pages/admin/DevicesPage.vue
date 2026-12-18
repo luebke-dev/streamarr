@@ -131,7 +131,7 @@
                 round
                 dense
                 icon="mdi-card-account-details-outline"
-                @click="viewDeviceSession(props.row)"
+                @click="sessionDialog.open(props.row)"
                 class="q-mr-xs"
               >
                 <q-tooltip>{{ $t('adminDevices.viewSession') }}</q-tooltip>
@@ -208,135 +208,7 @@
       </q-card>
     </q-dialog>
 
-    <!-- Native Session Details Dialog -->
-    <q-dialog v-model="showSessionDialog">
-      <q-card dark style="min-width: 520px; max-width: 760px">
-        <q-card-section class="row items-center q-gutter-sm">
-          <q-icon name="mdi-card-account-details-outline" color="secondary" size="sm" />
-          <div class="text-h6">{{ $t('adminDevices.sessionTitle') }}</div>
-          <q-space />
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-refresh"
-            :loading="sessionLoading"
-            @click="loadDeviceSession()"
-          />
-        </q-card-section>
-
-        <q-separator />
-
-        <q-card-section v-if="sessionLoading" class="text-center q-pa-lg">
-          <q-spinner color="primary" size="32px" />
-        </q-card-section>
-
-        <q-card-section v-else-if="!selectedSession" class="text-grey">
-          {{ $t('adminDevices.sessionUnavailable') }}
-        </q-card-section>
-
-        <q-card-section v-else class="q-gutter-md">
-          <q-list dense bordered separator>
-            <q-item>
-              <q-item-section>
-                <q-item-label caption>{{ $t('adminDevices.fieldDeviceId') }}</q-item-label>
-                <q-item-label class="text-mono">{{ sessionDevice.device_id }}</q-item-label>
-              </q-item-section>
-              <q-item-section side>
-                <q-badge
-                  :color="sessionDevice.is_ws_connected ? 'positive' : 'grey'"
-                  :label="
-                    sessionDevice.is_ws_connected
-                      ? $t('adminDevices.onlineShort')
-                      : $t('adminDevices.offlineShort')
-                  "
-                />
-              </q-item-section>
-            </q-item>
-
-            <q-item>
-              <q-item-section>
-                <q-item-label caption>{{ $t('adminDevices.sessionConnection') }}</q-item-label>
-                <q-item-label>{{ sessionConnectionSummary }}</q-item-label>
-              </q-item-section>
-            </q-item>
-
-            <q-item v-if="sessionNowPlaying">
-              <q-item-section>
-                <q-item-label caption>{{ $t('adminDevices.nowPlaying') }}</q-item-label>
-                <q-item-label>{{
-                  sessionNowPlaying.media_title || $t('common.unknown')
-                }}</q-item-label>
-                <q-item-label caption>
-                  {{ formatMediaType(sessionNowPlaying.media_type) }} ·
-                  {{ formatPlaybackTime(sessionNowPlaying.position_seconds) }} /
-                  {{ formatPlaybackTime(sessionNowPlaying.duration_seconds) }}
-                </q-item-label>
-                <q-linear-progress
-                  :value="(sessionNowPlaying.progress_percentage || 0) / 100"
-                  color="primary"
-                  size="5px"
-                  class="q-mt-xs"
-                />
-              </q-item-section>
-              <q-item-section side>
-                <q-badge
-                  :color="sessionNowPlaying.is_playing ? 'positive' : 'warning'"
-                  :label="
-                    sessionNowPlaying.is_playing
-                      ? $t('adminDevices.playing')
-                      : $t('adminDevices.paused')
-                  "
-                />
-              </q-item-section>
-            </q-item>
-
-            <q-item>
-              <q-item-section>
-                <q-item-label caption>{{ $t('adminDevices.capabilities') }}</q-item-label>
-                <q-item-label>{{ sessionCapabilitySummary }}</q-item-label>
-                <div class="q-mt-xs q-gutter-xs">
-                  <q-chip
-                    v-for="command in visibleSessionCommands"
-                    :key="command"
-                    dense
-                    square
-                    color="grey-8"
-                    text-color="white"
-                  >
-                    {{ command }}
-                  </q-chip>
-                </div>
-              </q-item-section>
-            </q-item>
-
-            <q-item>
-              <q-item-section>
-                <q-item-label caption>{{ $t('adminDevices.queueState') }}</q-item-label>
-                <q-item-label>{{ sessionQueueSummary }}</q-item-label>
-              </q-item-section>
-            </q-item>
-          </q-list>
-
-          <div v-if="sessionRecentCommands.length > 0">
-            <div class="text-subtitle2 q-mb-sm">{{ $t('adminDevices.recentCommands') }}</div>
-            <q-list dense bordered separator>
-              <q-item v-for="command in sessionRecentCommands" :key="command.guid">
-                <q-item-section>
-                  <q-item-label>{{ command.message }}</q-item-label>
-                  <q-item-label caption>{{ formatDate(command.created_at) }}</q-item-label>
-                </q-item-section>
-              </q-item>
-            </q-list>
-          </div>
-        </q-card-section>
-
-        <q-card-actions align="right">
-          <q-btn flat :label="$t('common.close')" v-close-popup />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
-
+    <DeviceSessionDialog ref="sessionDialog" />
     <!-- Delete Confirmation Dialog -->
     <ConfirmDeleteDialog
       v-model="showDeleteDialog"
@@ -358,21 +230,22 @@ import {
   listDevices,
   deleteDevice as deleteDeviceRequest,
   updateDevice,
-  getDeviceSession,
 } from 'src/services/deviceService'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
 import { logger } from 'src/utils/logger'
-import { formatTime } from 'src/composables/useMediaFormatters'
+import { useDeviceFormatters } from 'src/composables/useDeviceFormatters'
+import DeviceSessionDialog from 'src/components/admin/DeviceSessionDialog.vue'
+
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
+
+const sessionDialog = ref(null)
+const { formatDate, formatRelativeTime, parseUtcDate, formatPlaybackTime, formatMediaType } =
+  useDeviceFormatters()
 
 const { t } = useI18n()
 const saving = ref(false)
 const showInactive = ref(false)
 const showEditDialog = ref(false)
-const showSessionDialog = ref(false)
-const sessionLoading = ref(false)
-const selectedSessionDevice = ref(null)
-const selectedSession = ref(null)
 const permanentDelete = ref(false)
 
 const {
@@ -411,46 +284,6 @@ const deviceForm = ref({
   platform: '',
   last_ip_address: '',
   last_activity: '',
-})
-
-const sessionDevice = computed(
-  () => selectedSession.value?.device || selectedSessionDevice.value || {},
-)
-const sessionNowPlaying = computed(() => selectedSession.value?.now_playing || null)
-const sessionCapabilities = computed(() => selectedSession.value?.capabilities || {})
-const sessionQueueState = computed(() => selectedSession.value?.queue_state || {})
-const sessionRecentCommands = computed(() => selectedSession.value?.recent_commands || [])
-const visibleSessionCommands = computed(() =>
-  (sessionCapabilities.value.supported_commands || []).slice(0, 8),
-)
-const sessionConnectionSummary = computed(() => {
-  const active = selectedSession.value?.active_session
-  if (!active) return t('adminDevices.noActiveSession')
-  return t('adminDevices.activeSessionSummary', {
-    connections: active.connection_count,
-    subscriptions: active.subscription_count,
-    lastSeen: formatRelativeTime(active.last_seen_at),
-  })
-})
-const sessionCapabilitySummary = computed(() => {
-  const profile = sessionCapabilities.value.profile_id || t('common.unknown')
-  const codecs = [
-    ...(sessionCapabilities.value.supported_video_codecs || []),
-    ...(sessionCapabilities.value.supported_audio_codecs || []),
-  ].slice(0, 5)
-  return codecs.length
-    ? `${profile} · ${codecs.join(', ')}`
-    : t('adminDevices.profileOnly', { profile })
-})
-const sessionQueueSummary = computed(() => {
-  const items = sessionQueueState.value.items || []
-  if (!items.length) return t('adminDevices.queueEmpty')
-  const current =
-    items[sessionQueueState.value.current_index ?? sessionQueueState.value.start_index ?? 0]
-  return t('adminDevices.queueSummary', {
-    count: items.length,
-    current: current?.media_title || current?.title || t('common.unknown'),
-  })
 })
 
 const columns = computed(() => [
@@ -570,26 +403,6 @@ async function saveDevice() {
   }
 }
 
-function viewDeviceSession(device) {
-  selectedSessionDevice.value = device
-  selectedSession.value = null
-  showSessionDialog.value = true
-  loadDeviceSession(device)
-}
-
-async function loadDeviceSession(device = selectedSessionDevice.value) {
-  if (!device?.guid) return
-  sessionLoading.value = true
-  try {
-    selectedSession.value = await getDeviceSession(device.guid)
-  } catch (error) {
-    selectedSession.value = null
-    logger.error('Error loading device session:', error)
-  } finally {
-    sessionLoading.value = false
-  }
-}
-
 function getBrowserIcon(browser) {
   const browserLower = (browser || '').toLowerCase()
   if (browserLower.includes('chrome')) return 'mdi-google-chrome'
@@ -597,52 +410,6 @@ function getBrowserIcon(browser) {
   if (browserLower.includes('safari')) return 'mdi-apple-safari'
   if (browserLower.includes('edge')) return 'mdi-microsoft-edge'
   return 'mdi-web'
-}
-
-function parseUtcDate(dateString) {
-  if (!dateString) return null
-  // Backend returns naive UTC timestamps without 'Z' — force UTC parsing
-  const s = dateString.endsWith('Z') || dateString.includes('+') ? dateString : dateString + 'Z'
-  return new Date(s)
-}
-
-function formatDate(dateString) {
-  if (!dateString) return t('adminDevices.never')
-  return parseUtcDate(dateString).toLocaleString()
-}
-
-function formatRelativeTime(dateString) {
-  if (!dateString) return t('adminDevices.never')
-  const date = parseUtcDate(dateString)
-  const now = new Date()
-  const diffMs = now - date
-  const diffMins = Math.floor(diffMs / 60000)
-  const diffHours = Math.floor(diffMs / 3600000)
-  const diffDays = Math.floor(diffMs / 86400000)
-
-  if (diffMins < 1) return t('adminDevices.justNow')
-  if (diffMins < 60) return t('adminDevices.minutesAgo', { count: diffMins })
-  if (diffHours < 24) return t('adminDevices.hoursAgo', { count: diffHours })
-  if (diffDays < 7) return t('adminDevices.daysAgo', { count: diffDays })
-  return date.toLocaleDateString()
-}
-
-function formatPlaybackTime(seconds) {
-  // Guard non-positive values to '0:00' (matches prior behavior), then delegate
-  // the h:mm:ss / m:ss breakdown to the canonical formatter. For seconds > 0 the
-  // shared formatTime is byte-identical to the previous local implementation.
-  if (!seconds || seconds <= 0) return '0:00'
-  return formatTime(seconds)
-}
-
-function formatMediaType(mediaType) {
-  if (!mediaType) return t('common.unknown')
-  const types = {
-    movie: t('movie.label'),
-    episode: t('show.episode'),
-    music: t('music'),
-  }
-  return types[mediaType] || mediaType
 }
 
 function getPlaybackProgress(device) {

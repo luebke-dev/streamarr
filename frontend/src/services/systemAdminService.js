@@ -105,24 +105,13 @@ export async function getSessions() {
   return response.data
 }
 
-export async function getActiveDeviceSessions() {
-  const response = await api.get('/api/devices/sessions/active')
-  return response.data
+export async function getActivePlaybacks() {
+  const { data } = await api.get('/api/sessions/active')
+  return data
 }
 
-export async function getDeviceSessionContract(deviceGuid) {
-  const response = await api.get(`/api/devices/${deviceGuid}/session`)
-  return response.data
-}
-
-export async function terminateAllSessions() {
-  const response = await api.delete('/api/sessions')
-  return response.data
-}
-
-export async function terminateSession(sessionId) {
-  const response = await api.delete(`/api/sessions/${sessionId}`)
-  return response.data
+export async function stopActivePlayback({ kind, session_id }) {
+  return api.delete(`/api/sessions/active/${kind}/${encodeURIComponent(session_id)}`)
 }
 
 export async function cleanupSessions() {
@@ -236,4 +225,20 @@ export async function restoreDatabaseBackup(payload) {
 export async function restoreSettingsBackup(payload) {
   const response = await api.post('/api/backups/settings/restore', payload)
   return response.data
+}
+
+export function controlPlayer(id, command, text) {
+  return api.post('/api/sessions/active/player/' + encodeURIComponent(id), { command, text })
+}
+
+export async function playbackScene(id, signal) {
+  const { data } = await api.get(
+    '/api/sessions/active/player/' + encodeURIComponent(id) + '/scene',
+    { signal, responseType: 'blob' },
+  )
+  return data?.type === 'image/jpeg' && data.size ? URL.createObjectURL(data) : null
+}
+
+export function messageGame(id, text) {
+  return api.post('/api/sessions/active/game/' + encodeURIComponent(id) + '/message', { text })
 }

@@ -370,6 +370,34 @@ class TestCrossReplicaRouting:
         await mgr.disconnect(conn)
 
     @pytest.mark.asyncio
+    async def test_admin_control_cannot_be_forged_in_client_payload(self):
+        fake = fakeredis.aioredis.FakeRedis(decode_responses=True)
+        mgr, _ = self._manager_with_fakeredis(fake)
+        ws = _make_ws()
+        conn = await mgr.connect(ws, user_id="owner", device_id="player")
+        try:
+            for actor, command, allowed in [
+                ("owner", "pause", False),
+                ("admin", "pause", True),
+                ("admin", "resume", True),
+                ("admin", "stop", True),
+                ("admin", "message", True),
+                ("admin", "next", False),
+            ]:
+                await mgr.send_remote_control_command(
+                    user_id="owner",
+                    target_device_id="player",
+                    command=command,
+                    actor_user_id=actor,
+                    payload={"admin_control": True, "text": "Test"},
+                )
+                envelope = ws.send_json.call_args.args[0]["data"]
+                assert envelope.get("admin_control", False) is allowed
+                assert "admin_control" not in envelope["payload"]
+        finally:
+            await mgr.disconnect(conn)
+
+    @pytest.mark.asyncio
     async def test_presence_mirror_includes_remote_devices(self):
         """A presence event from another replica surfaces in the accessors."""
         fake = fakeredis.aioredis.FakeRedis(decode_responses=True)

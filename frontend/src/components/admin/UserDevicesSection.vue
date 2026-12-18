@@ -26,9 +26,16 @@
       >
         <template #body-cell-name="props">
           <q-td :props="props">
-            <div class="text-weight-medium">
+            <q-btn
+              flat
+              dense
+              no-caps
+              icon="mdi-card-account-details-outline"
+              :aria-label="$t('adminDevices.viewSession')"
+              @click="sessionDialog.open(props.row)"
+            >
               {{ props.row.name || props.row.browser || $t('adminUserPage.unknownDevice') }}
-            </div>
+            </q-btn>
             <div class="text-caption text-grey">{{ props.row.platform }}</div>
           </q-td>
         </template>
@@ -68,11 +75,13 @@
         </template>
       </q-table>
     </q-card-section>
+    <DeviceSessionDialog ref="sessionDialog" />
   </q-card>
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
+import DeviceSessionDialog from './DeviceSessionDialog.vue'
 import { useI18n } from 'vue-i18n'
 import { formatDate as formatDateRaw } from 'src/composables/useMediaFormatters'
 
@@ -81,6 +90,7 @@ defineProps({
   loading: { type: Boolean, default: false },
 })
 
+const sessionDialog = ref(null)
 const { t, locale } = useI18n()
 
 const columns = computed(() => [

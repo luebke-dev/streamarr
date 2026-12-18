@@ -27,6 +27,11 @@ from streamarr.schemas.viewing_history import (
     ViewingHistoryRead,
     ViewingHistoryWithContent,
 )
+from streamarr.services.admin_playbacks import (
+    playback_changed,
+    playback_ref,
+    track_player,
+)
 from streamarr.services.media_access import require_media_read_access
 from streamarr.services.viewing_history import (
     ViewingHistoryService,
@@ -700,6 +705,16 @@ async def _record_playstate(
 
     updated_device_guid = None
     if device:
+        ended = data.event_name in {"stop","finish"}
+        changed = device.is_playing != is_playing or device.current_media_guid != data.content_guid or ended
+        track_player(db, device, None if ended else data.content_guid, is_playing, now, "finished" if data.event_name=="finish" or progress_percentage==100 else "stopped")
+        info = dict(device.device_info or {})
+        if data.client_session_id and not ended:
+            info["playback_ref"] = playback_ref(data.client_session_id)
+        else:
+            info.pop("playback_ref", None)
+        if info != (device.device_info or {}):
+            device.device_info = info
         device.is_playing = is_playing
         device.current_media_guid = data.content_guid
         device.current_media_type = data.media_type or (
@@ -716,6 +731,8 @@ async def _record_playstate(
         await db.commit()
         await db.refresh(device)
         updated_device_guid = device.guid
+        if changed:
+            await playback_changed()
 
     history_data = ViewingHistoryCreate(
         content_type=data.media_type or "media",

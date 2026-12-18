@@ -2,6 +2,7 @@ from fastapi import APIRouter
 
 from streamarr.api.v1.acquisition import router as acquisition_router
 from streamarr.api.v1.activity_logs import router as activity_logs_router
+from streamarr.api.v1.admin_playbacks import router as admin_playbacks_router
 from streamarr.api.v1.api_keys import router as api_keys_router
 from streamarr.api.v1.attachments import router as attachments_router
 from streamarr.api.v1.auth import router as auth_router
@@ -129,6 +130,7 @@ router.include_router(computing_router, prefix="/computing", tags=["computing"])
 router.include_router(metadata_router, prefix="/metadata", tags=["metadata"])
 
 router.include_router(search_router, prefix="/search", tags=["search"])
+router.include_router(admin_playbacks_router, prefix="/sessions", tags=["sessions"])
 router.include_router(sessions_router, prefix="/sessions", tags=["sessions"])
 router.include_router(settings_router, prefix="/settings", tags=["settings"])
 router.include_router(subscriptions_router)

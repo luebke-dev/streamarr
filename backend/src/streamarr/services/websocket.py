@@ -978,6 +978,10 @@ class WebSocketManager:
             "timestamp": now,
         }
 
+        # Only the trusted device API can target a different account. Never take
+        # this flag from a client message or from the command payload.
+        if actor_user_id and actor_user_id != user_id and command in {"message","pause","resume","stop"}:
+            envelope["admin_control"] = True
         # Fast path: the target socket lives on this replica — deliver directly.
         target_connection = None
         async with self._lock:

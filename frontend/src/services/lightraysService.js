@@ -59,11 +59,6 @@ export async function attachGameSession(mediaId, { session_id, mode, width, heig
   ).data
 }
 
-export async function listAdminGames() {
-  const { data } = await api.get('/api/lightrays/admin/sessions')
-  return data
-}
-
 export async function gameContainerStats(sessionId) {
   const { data } = await api.get('/api/lightrays/stats/' + encodeURIComponent(sessionId), {
     timeout: 3000,

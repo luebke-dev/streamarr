@@ -1,35 +1,75 @@
+import { usePlaybackEvents } from './usePlaybackEvents'
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import {
   getDashboardSummary,
   getDownloadOverview,
   getOnlineUsers,
-  listDownloads,
-  listSessions,
-  pauseDownloadQueue,
-  resumeDownloadQueue,
 } from 'src/services/acquisitionAdminService'
-import { listAdminGames } from 'src/services/lightraysService'
+import { getActivePlaybacks } from 'src/services/systemAdminService'
 import { logger } from 'src/utils/logger'
+
+const categories = [
+  { type: 'MOVIES', key: 'movies', path: 'movies', icon: 'movie-outline', color: '#af9afa' },
+  { type: 'SHOWS', key: 'shows', path: 'shows', icon: 'television', color: '#60c6ed' },
+  { type: 'GAMES', key: 'games', path: 'games', icon: 'gamepad-variant-outline', color: '#66daca' },
+  { type: 'SONGS', key: 'tracks', path: 'music', icon: 'music-note-outline', color: '#f793bd' },
+  {
+    type: 'BOOKS',
+    key: 'books',
+    path: 'books',
+    icon: 'book-open-page-variant-outline',
+    color: '#f8be70',
+  },
+  { type: 'PHOTOS', key: 'photos', path: 'photos', icon: 'image-outline', color: '#91bafa' },
+]
 
 const sources = {
   summary: getDashboardSummary,
-  queue: () => getDownloadOverview(5),
-  sessions: listSessions,
-  games: listAdminGames,
+  queue: () => getDownloadOverview(),
+  sessions: getActivePlaybacks,
   online: getOnlineUsers,
-  recent: () => listDownloads(5),
 }
 
 export function useDashboard() {
   const data = reactive({})
+  const indexedTotal = computed(() => {
+    const sizes = data.summary?.catalog_bytes ?? data.summary?.indexed_bytes
+    return sizes ? Object.values(sizes).reduce((sum, size) => sum + size, 0) : null
+  })
+  const catalog = computed(() => {
+    const counts = data.summary?.catalog
+    const present = data.summary?.catalog_with_files
+    const sizes = data.summary?.catalog_bytes ?? data.summary?.indexed_bytes
+    const rows = categories.map((item) => {
+      // Older servers report episode bytes separately and have no file coverage counts.
+      const nested =
+        !data.summary?.catalog_bytes && item.type === 'SHOWS'
+          ? (sizes?.EPISODES ?? 0) + (sizes?.SEASONS ?? 0)
+          : 0
+      return {
+        ...item,
+        count: counts ? (counts[item.type] ?? 0) : null,
+        withFiles: present ? (present[item.type] ?? 0) : null,
+        size: sizes ? (sizes[item.type] ?? 0) + nested : null,
+      }
+    })
+    if (indexedTotal.value != null) {
+      const rest = indexedTotal.value - rows.reduce((sum, row) => sum + row.size, 0)
+      if (rest > 0) {
+        rows.push({ key: 'other', icon: 'file-outline', color: '#8997ac', size: rest, count: null })
+      }
+    }
+    return rows
+  })
   const errors = reactive({})
   const busy = ref(false)
-  const changing = ref(false)
-  const controlFailed = ref(false)
   const pending = new Map()
   const failures = computed(() => Object.keys(errors).filter((key) => errors[key]))
-  const jobs = computed(() => data.queue?.jobs || [])
-  const counts = computed(() => data.queue?.counts)
+  const jobs = computed(() =>
+    (data.queue?.jobs || []).filter((job) =>
+      ['downloading', 'in_progress'].includes(String(job.status).toLowerCase()),
+    ),
+  )
   const offline = computed(
     () => data.queue?.downloaders?.filter((d) => d.error || !d.reachable) || [],
   )
@@ -43,6 +83,7 @@ export function useDashboard() {
           errors[key] = false
         })
         .catch((error) => {
+          if (key === 'sessions' || key === 'queue') delete data[key]
           errors[key] = true
           logger.warn('Admin dashboard request failed', key, error)
         })
@@ -62,34 +103,19 @@ export function useDashboard() {
     }
   }
 
-  async function toggleQueue() {
-    if (changing.value || errors.queue || typeof data.queue?.paused !== 'boolean') return
-    changing.value = true
-    try {
-      const result = await (data.queue.paused ? resumeDownloadQueue() : pauseDownloadQueue())
-      controlFailed.value = !result?.downloaders?.length || result.downloaders.some((d) => !d.ok)
-    } catch (error) {
-      controlFailed.value = true
-      logger.warn('Queue control failed', error)
-    } finally {
-      // A poll started before the action must not overwrite the new state.
-      await pending.get('queue')
-      await load('queue')
-      changing.value = false
-    }
-  }
-
+  const connected = usePlaybackEvents(async () => {
+    await pending.get('sessions')
+    await load('sessions')
+  })
   let timer
   let tick = 0
   function poll() {
     if (document.hidden) return
-    if (!changing.value) load('queue')
-    load('games')
+    load('queue')
     tick++
+    if (!connected.value || tick % 3 === 0) load('sessions')
     if (tick % 3 === 0) {
       load('online')
-      load('sessions')
-      load('recent')
     }
     if (tick % 12 === 0) load('summary')
   }
@@ -107,14 +133,12 @@ export function useDashboard() {
   })
   return {
     data,
+    catalog,
+    indexedTotal,
     errors,
     failures,
     busy,
     refresh,
-    changing,
-    controlFailed,
-    toggleQueue,
-    counts,
     jobs,
     offline,
   }

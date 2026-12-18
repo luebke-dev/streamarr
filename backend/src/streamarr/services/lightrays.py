@@ -534,7 +534,9 @@ async def stop_session(
                 json={"session_id": session_id},
                 headers=_auth_headers(
                     user_id,
-                    scope="lightrays:end"
+                    scope="lightrays:admin lightrays:end"
+                    if admin and end
+                    else "lightrays:end"
                     if end
                     else ("lightrays:admin" if admin else None),
                 ),

@@ -12,6 +12,7 @@ from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.database import get_db_session
 from streamarr.models.device import Device
 from streamarr.models.user import User
+from streamarr.services.admin_playbacks import playback_changed, track_player
 from streamarr.services.game_push import media_changed
 from streamarr.services.permission import PermissionService
 from streamarr.services.websocket import (
@@ -44,10 +45,9 @@ async def update_device_status(
 
     Called by the WebSocket manager once per ``device_status`` message —
     that's once every few seconds during playback per active device. We
-    issue a single ``UPDATE ... WHERE`` instead of SELECT-then-update so
-    each ping costs one round-trip instead of two.
+    lock the device while updating its queue and playback clock.
     """
-    from sqlalchemy import and_, select, update
+    from sqlalchemy import select
 
     # Resolve media_guid up-front; the WS payload may omit it or send
     # a string we must coerce.
@@ -67,56 +67,38 @@ async def update_device_status(
 
     async for db in get_db_session():
         try:
-            extra = {}
+            device = await db.scalar(select(Device).where(
+                Device.user_id == UUID(user_id), Device.device_id == device_id
+            ).with_for_update())
+            if not device:
+                return
+            playing=bool(status_data.get("is_playing",False))
+            changed = device.is_playing != playing or device.current_media_guid != media_guid_value
+            track_player(db, device, media_guid_value, playing, now)
             if "volume" in status_data or "queue_state" in status_data:
-                info = await db.scalar(
-                    select(Device.device_info).where(
-                        Device.user_id == UUID(user_id), Device.device_id == device_id
-                    ).with_for_update()
-                )
-                info = info if isinstance(info, dict) else {}
+                info = device.device_info or {}
                 changes = {}
                 if "volume" in status_data:
                     changes["playback_volume"] = status_data["volume"]
                 if "queue_state" in status_data:
                     changes["queue_state"] = status_data["queue_state"]
                 if any(info.get(k) != v for k, v in changes.items()):
-                    extra["device_info"] = {**info, **changes}
-            stmt = (
-                update(Device)
-                .where(
-                    and_(
-                        Device.user_id == UUID(user_id),
-                        Device.device_id == device_id,
-                    )
-                )
-                .values(
-                    is_playing=status_data.get("is_playing", False),
-                    current_media_type=status_data.get("media_type"),
-                    current_media_title=status_data.get("media_title"),
-                    current_media_guid=media_guid_value,
-                    current_playback_position=status_data.get("position", 0),
-                    current_playback_duration=status_data.get("duration", 0),
-                    playback_updated_at=now,
-                    last_activity=now,
-                    updated_at=now,
-                    **extra,
-                )
-            )
-            result = await db.execute(stmt)
+                    device.device_info = {**info, **changes}
+            device.is_playing=playing
+            device.current_media_type=status_data.get("media_type")
+            device.current_media_title=status_data.get("media_title")
+            device.current_media_guid=media_guid_value
+            device.current_playback_position=status_data.get("position",0)
+            device.current_playback_duration=status_data.get("duration",0)
+            device.playback_updated_at=device.last_activity=device.updated_at=now
             await db.commit()
-            if result.rowcount == 0:
-                logger.warning("Device %s not found for user %s", device_id, user_id)
-            else:
-                logger.debug(
-                    "Updated device status for %s: playing=%s",
-                    device_id, status_data.get("is_playing", False),
-                )
         except Exception as e:
             logger.error("Error updating device status: %s", e)
             await db.rollback()
             return
-        if result.rowcount:
+        if changed:
+            await playback_changed()
+        if device:
             # The user channel is authenticated, private and shared across replicas.
             await get_websocket_manager().broadcast_to_resource(
                 "user", user_id, "device_playback",
@@ -213,6 +195,7 @@ async def websocket_endpoint(
         if not user or not user.is_active:
             await websocket.close(code=4003, reason="User not found or inactive")
             return
+        admin = user.is_superuser
         if not user.is_superuser:
             permissions = await PermissionService(db).resolve_user_permissions(user.guid)
             if not permissions.access_schedule_active:
@@ -247,6 +230,8 @@ async def websocket_endpoint(
     connection = await manager.connect(websocket, user_id, verified_device_id)
 
     try:
+        if admin:
+            await manager.subscribe(connection, "admin", "playbacks")
         while True:
             try:
                 # Receive message from client
@@ -266,5 +251,7 @@ async def websocket_endpoint(
         logger.error("WebSocket error for %s: %s", user_id, e)
     finally:
         await manager.disconnect(connection)
+        if verified_device_id:
+            await playback_changed()
         if verified_device_id and verified_device_id not in manager.get_connected_device_ids_for_user(user_id):
             await media_changed(user_id, verified_device_id)
