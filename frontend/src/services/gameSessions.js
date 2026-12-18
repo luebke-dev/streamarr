@@ -28,6 +28,14 @@ export function canJoinGame(session) {
   return Number.isInteger(session?.devices) && session.devices >= 0 && session.devices < 2
 }
 
+// Revalidate notification actions against the current session, not the
+// device count from the time the notification was posted.
+function notificationRoute(row, mode) {
+  if (localGameSession.value || !canJoinGame(row)) return
+  if (mode !== 'join' && mode !== 'takeover') return
+  return gameRoute(row, row.devices ? mode : 'join')
+}
+
 async function ownGame(id) {
   return (await activeGames(false)).find((session) => session.session_id === id)
 }
@@ -90,12 +98,9 @@ export function watchAndroidGames(router, auth) {
         await endOwnGame(sid)
         // Lightrays sends detached to every live socket. That event also
         // leaves this player, so do not pop the route a second time here.
-      } else if (
-        ['join', 'takeover'].includes(mode) &&
-        localGameSession.value !== sid &&
-        canJoinGame(row)
-      ) {
-        await router.push(gameRoute(row, mode))
+      } else {
+        const route = notificationRoute(row, mode)
+        if (route) await router.push(route)
       }
     } catch {
       Notify.create({
@@ -190,9 +195,9 @@ export function watchDesktopGames(router, auth, reveal, t) {
         try {
           if (!current() || localGameSession.value) return
           const row = await ownGame(id)
-          if (!canJoinGame(row) || !current() || !(await reveal())) return
-          if (current() && !localGameSession.value)
-            await router.push(gameRoute(row, row.devices ? mode : 'join'))
+          const route = notificationRoute(row, mode)
+          if (!route || !current() || !(await reveal())) return
+          if (current() && !localGameSession.value) await router.push(route)
         } catch {
           logger.warn('Game session unavailable')
         }
