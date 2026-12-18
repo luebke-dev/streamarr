@@ -1349,7 +1349,8 @@ class TestUserPasswordValidation:
 
 class TestWorkerTasks:
     @pytest.mark.asyncio
-    async def test_handle_completed_download_success(self):
+    @pytest.mark.parametrize("download_guid", [None, "91eb1ac2-1645-4416-b87f-69af41bfcc45"])
+    async def test_handle_completed_download_success(self, download_guid):
         from streamarr.worker import handle_completed_download
 
         mock_session = AsyncMock()
@@ -1368,10 +1369,13 @@ class TestWorkerTasks:
             mock_sm.session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
             mock_sm.session.return_value.__aexit__ = AsyncMock(return_value=False)
 
-            await handle_completed_download("ext-123", "/downloads/movie")
+            if download_guid is None:
+                await handle_completed_download("ext-123", "/downloads/movie")
+            else:
+                await handle_completed_download("ext-123", "/downloads/movie", None, download_guid)
 
         mock_download_service.handle_completed_download.assert_awaited_once_with(
-            "ext-123", "/downloads/movie", expected_files=None
+            "ext-123", "/downloads/movie", expected_files=None, download_guid=download_guid
         )
 
     @pytest.mark.asyncio
