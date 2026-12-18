@@ -19,16 +19,19 @@ It is idempotent: re-running only adds what is missing.
 from __future__ import annotations
 
 import logging
+from collections import defaultdict
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import load_only, selectinload
 
 from streamarr.models.media import MediaFile, MediaItem, MediaType
 from streamarr.models.platform import Platform
 from streamarr.services.game_platforms import (
     is_non_game_path,
+    normalize_platform,
     platform_from_path,
     platform_label,
 )
@@ -58,34 +61,68 @@ class BackfillResult:
         }
 
 
-async def _platform_row(
-    db: AsyncSession,
-    slug: str,
-    cache: dict[str, Platform],
-    created: list[str],
-) -> Platform:
-    """Get-or-create the ``Platform`` row for a canonical slug.
+_PAGE_SIZE = 400
 
-    Rows are keyed by the human label (``Platform.name`` is unique and is what
-    the UI shows), so an existing IGDB-created "Nintendo 64" row is reused
-    instead of duplicated as "n64".
-    """
-    if slug in cache:
-        return cache[slug]
 
-    name = platform_label(slug)
-    row = (
-        await db.execute(select(Platform).where(Platform.name == name))
-    ).scalars().first()
-    if row is None:
-        row = Platform(name=name)
-        db.add(row)
-        await db.flush()
-        created.append(name)
-        logger.info("Created platform %r", name)
+async def _game_pages(db: AsyncSession):
+    """Keep file lookups and ORM identity sets bounded even for large ROM sets."""
+    query = (
+        select(MediaItem)
+        .options(
+            load_only(MediaItem.guid, MediaItem.extra_data),
+            selectinload(MediaItem.platforms),
+        )
+        .where(MediaItem.media_type == MediaType.GAMES)
+        .order_by(MediaItem.guid)
+        .limit(_PAGE_SIZE)
+    )
+    after = None
+    while True:
+        page = query if after is None else query.where(MediaItem.guid > after)
+        items = (await db.scalars(page)).all()
+        if not items:
+            return
+        after = items[-1].guid
+        paths = defaultdict(list)
+        for guid, path in await db.execute(
+            select(MediaFile.media_item_guid, MediaFile.file_path).where(
+                MediaFile.media_item_guid.in_([item.guid for item in items])
+            )
+        ):
+            if path:
+                paths[guid].append(path)
+        yield items, paths
+        if len(items) < _PAGE_SIZE:
+            return
 
-    cache[slug] = row
-    return row
+
+def _assign_platforms(item, paths, platforms, result, dry_run):
+    data = item.extra_data if isinstance(item.extra_data, dict) else {}
+    hint = normalize_platform(data.get("platform"))
+    slugs = {slug for path in paths if (slug := platform_from_path(path))}
+    if not slugs and hint:
+        slugs.add(hint)
+    if not slugs:
+        result.unresolved += 1
+        return
+
+    existing = {row.name for row in item.platforms}
+    for slug in sorted(slugs):
+        name = platform_label(slug)
+        if name in existing:
+            continue
+        if name not in platforms:
+            platforms[name] = Platform(name=name)
+            result.platforms_created.append(name)
+        if not dry_run:
+            item.platforms.append(platforms[name])
+        existing.add(name)
+        result.platforms_assigned += 1
+
+    primary = hint if hint in slugs else min(slugs)
+    if not dry_run and data.get("platform") != primary:
+        item.extra_data = {**data, "platform": primary}
+    result.items_with_platform += 1
 
 
 async def backfill_game_platforms(
@@ -94,107 +131,31 @@ async def backfill_game_platforms(
     remove_bios: bool = True,
     dry_run: bool = False,
 ) -> BackfillResult:
-    """Assign platforms to every GAMES item from its ROM file path.
+    """Assign ROM platforms and optionally prune firmware-only library items.
 
-    Args:
-        db: Open session; the caller commits unless ``dry_run``.
-        remove_bios: Also delete items whose files are BIOS/firmware images
-            (``roms/bios/…``). These are not playable titles and only exist in
-            the library because the scanner ingested every ROM-extension file.
-        dry_run: Compute and report changes without persisting them.
-
-    Returns:
-        BackfillResult: counts plus the names of newly created platforms.
+    A preview only reads the database. It never flushes, commits or rolls
+    back the caller's pending changes.
     """
     result = BackfillResult()
-    cache: dict[str, Platform] = {}
+    with db.no_autoflush if dry_run else nullcontext():
+        platforms = {row.name: row for row in await db.scalars(select(Platform))}
+        async for items, paths in _game_pages(db):
+            bios = []
+            for item in items:
+                result.scanned += 1
+                files = paths[item.guid]
+                playable = [path for path in files if not is_non_game_path(path)]
+                if remove_bios and files and not playable:
+                    bios.append(item.guid)
+                    continue
+                _assign_platforms(item, playable, platforms, result, dry_run)
+            result.bios_removed += len(bios)
+            if not dry_run:
+                await db.flush()
+                if bios:
+                    await db.execute(delete(MediaItem).where(MediaItem.guid.in_(bios)))
 
-    items = (
-        (
-            await db.execute(
-                select(MediaItem)
-                .options(selectinload(MediaItem.platforms))
-                .where(MediaItem.media_type == MediaType.GAMES)
-            )
-        )
-        .scalars()
-        .all()
-    )
-
-    # One query for all game files instead of a per-item lazy load.
-    file_rows = (
-        await db.execute(
-            select(MediaFile.media_item_guid, MediaFile.file_path).where(
-                MediaFile.media_item_guid.in_([i.guid for i in items])
-            )
-        )
-    ).all() if items else []
-
-    paths_by_item: dict[object, list[str]] = {}
-    for item_guid, file_path in file_rows:
-        if file_path:
-            paths_by_item.setdefault(item_guid, []).append(file_path)
-
-    bios_guids: list[object] = []
-
-    for item in items:
-        result.scanned += 1
-        paths = paths_by_item.get(item.guid, [])
-
-        if remove_bios and paths and all(is_non_game_path(p) for p in paths):
-            bios_guids.append(item.guid)
-            continue
-
-        slugs = {platform_from_path(p) for p in paths} - {None}
-        # Fall back to a platform hint an earlier import already stamped.
-        if not slugs:
-            hinted = (item.extra_data or {}).get("platform") if isinstance(
-                item.extra_data, dict
-            ) else None
-            from streamarr.services.game_platforms import normalize_platform
-
-            hinted_slug = normalize_platform(hinted)
-            if hinted_slug:
-                slugs = {hinted_slug}
-
-        if not slugs:
-            result.unresolved += 1
-            continue
-
-        existing = {p.name for p in item.platforms}
-        added = False
-        for slug in sorted(slugs):
-            row = await _platform_row(db, slug, cache, result.platforms_created)
-            if row.name not in existing:
-                item.platforms.append(row)
-                existing.add(row.name)
-                result.platforms_assigned += 1
-                added = True
-
-        # Keep the free-text hint in sync so the launch resolver and the
-        # platform picker agree on one canonical slug.
-        primary = sorted(slugs)[0]
-        raw = item.extra_data
-        data = dict(raw) if isinstance(raw, dict) else {}
-        if data.get("platform") != primary:
-            data["platform"] = primary
-            item.extra_data = data
-            added = True
-
-        if added or existing:
-            result.items_with_platform += 1
-
-    if bios_guids:
-        result.bios_removed = len(bios_guids)
-        if not dry_run:
-            await db.execute(
-                delete(MediaItem).where(MediaItem.guid.in_(bios_guids))
-            )
-
-    if dry_run:
-        await db.rollback()
-    else:
+    if not dry_run:
         await db.commit()
-
     logger.info("Game platform backfill: %s", result.as_dict())
     return result
