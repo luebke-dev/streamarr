@@ -70,10 +70,71 @@ def test_recent_tracks_have_artist_and_no_episode_code():
 
     artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
     album = MediaItem(title="Album", media_type=MediaType.ALBUMS, parent=artist)
-    song = MediaItem(title="Song", media_type=MediaType.SONGS, parent=album, sequence_number=2)
+    song = MediaItem(
+        title="Song", media_type=MediaType.SONGS, parent=album, sequence_number=2
+    )
     link = SimpleNamespace(release=SimpleNamespace(media_item=song))
     download = SimpleNamespace(title="raw", media_release_link=link)
     meta = DownloadService._build_display_title(download)
     assert meta["display_title"] == "Artist - Song"
     assert meta["episode_number"] is None
     assert meta["show_title"] is None
+
+
+async def test_catalog_distinct_file_owners(client, admin_headers, db_session):
+    def item(kind, parent=None):
+        row = MediaItem(
+            guid=uuid.uuid4(), title=kind.value, media_type=kind, parent=parent
+        )
+        db_session.add(row)
+        return row
+
+    def add_file(row, size):
+        db_session.add(
+            MediaFile(
+                media_item_guid=row.guid,
+                file_path=f"/test/{uuid.uuid4()}",
+                file_size=size,
+            )
+        )
+
+    movie = item(MediaType.MOVIES)
+    item(MediaType.MOVIES)
+    show = item(MediaType.SHOWS)
+    season = item(MediaType.SEASONS, show)
+    first = item(MediaType.EPISODES, season)
+    second = item(MediaType.EPISODES, show)
+    legacy = item(MediaType.SHOWS, item(MediaType.SHOWS, item(MediaType.SHOWS)))
+    item(MediaType.SHOWS)
+    book = item(MediaType.BOOKS)
+    chapter = item(MediaType.AUDIOBOOK_CHAPTERS, book)
+    photo = item(MediaType.PHOTOS)
+    video = item(MediaType.HOME_VIDEOS)
+    item(MediaType.GAMES)
+    await db_session.flush()
+    for row, size in [
+        (movie, 10),
+        (movie, 20),
+        (first, 1),
+        (second, 2),
+        (legacy, 4),
+        (chapter, 8),
+        (photo, None),
+        (video, 16),
+    ]:
+        add_file(row, size)
+    await db_session.commit()
+    response = await client.get("/api/settings/dashboard", headers=admin_headers)
+    assert response.status_code == 200
+    data = response.json()
+    for kind, count, present, size in [
+        ("MOVIES", 2, 1, 30),
+        ("SHOWS", 3, 2, 7),
+        ("BOOKS", 1, 1, 8),
+        ("PHOTOS", 2, 2, 16),
+        ("GAMES", 1, 0, 0),
+    ]:
+        assert data["catalog"][kind] == count
+        assert data["catalog_with_files"][kind] == present
+        assert data["catalog_bytes"].get(kind, 0) == size
+    assert sum(data["catalog_bytes"].values()) == sum(data["indexed_bytes"].values())

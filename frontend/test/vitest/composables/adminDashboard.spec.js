@@ -1,15 +1,21 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { useDashboard } from 'src/pages/admin/useDashboard'
-import { listAdminGames } from 'src/services/lightraysService'
+import { getActivePlaybacks } from 'src/services/systemAdminService'
 import * as api from 'src/services/acquisitionAdminService'
 
-vi.mock('src/services/lightraysService', () => ({ listAdminGames: vi.fn(async () => []) }))
+const events = vi.hoisted(() => ({ on: vi.fn(), off: vi.fn() }))
+vi.mock('src/composables/useWebSocket', async () => {
+  const { ref } = await import('vue')
+  return { useWebSocket: () => ({ on: events.on, isConnected: ref(false) }) }
+})
+vi.mock('src/services/systemAdminService', () => ({
+  getActivePlaybacks: vi.fn(async () => ({ sessions: [] })),
+}))
 vi.mock('src/services/acquisitionAdminService', () => ({
   getDashboardSummary: vi.fn(async () => ({ users: 83 })),
   getOnlineUsers: vi.fn(async () => ({ count: 2 })),
   listDownloads: vi.fn(async () => []),
-  listSessions: vi.fn(async () => ({ sessions: [] })),
   getDownloadOverview: vi.fn(async () => ({ paused: true, jobs: [] })),
   pauseDownloadQueue: vi.fn(),
   resumeDownloadQueue: vi.fn(),
@@ -17,7 +23,7 @@ vi.mock('src/services/acquisitionAdminService', () => ({
 vi.mock('src/utils/logger', () => ({ logger: { warn: vi.fn() } }))
 let wrapper
 async function start() {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] })
   wrapper = mount({ setup: useDashboard, render: () => null })
   await flushPromises()
   return wrapper.vm
@@ -33,8 +39,8 @@ it('loads bounded previews, isolates partial failures and keeps the last good st
   const vm = await start()
   expect(vm.failures).toEqual(['online'])
   expect(vm.data.summary.users).toBe(83)
-  expect(api.getDownloadOverview).toHaveBeenCalledWith(5)
-  expect(api.listDownloads).toHaveBeenCalledWith(5)
+  expect(api.getDownloadOverview).toHaveBeenCalledOnce()
+  expect(api.listDownloads).not.toHaveBeenCalled()
   api.getDashboardSummary.mockRejectedValueOnce(new Error('timeout'))
   await vm.refresh()
   expect(vm.failures).toEqual(['summary'])
@@ -56,28 +62,83 @@ it('pauses polling while hidden, coalesces slow calls and stops on unmount', asy
   vi.spyOn(document, 'hidden', 'get').mockReturnValue(true)
   await vi.advanceTimersByTimeAsync(60000)
   expect(api.getDownloadOverview).toHaveBeenCalledTimes(1)
-  expect(api.listDownloads).toHaveBeenCalledTimes(1)
+  expect(api.listDownloads).not.toHaveBeenCalled()
   wrapper.unmount()
   expect(vi.getTimerCount()).toBe(0)
 })
-it('reports partial control failures and reads back the new queue state', async () => {
+it('keeps only ongoing transfers and drops them if the live query fails', async () => {
+  api.getDownloadOverview.mockResolvedValueOnce({
+    jobs: [
+      'queued',
+      'paused',
+      'completed',
+      'downloading',
+      'in_progress',
+      'failed',
+      'importing',
+    ].map((status) => ({ status })),
+  })
   const vm = await start()
-  api.resumeDownloadQueue.mockResolvedValueOnce({ downloaders: [{ ok: false }] })
-  api.getDownloadOverview.mockResolvedValueOnce({ paused: false, jobs: [] })
-  await vm.toggleQueue()
-  expect(vm.controlFailed).toBe(true)
-  expect(vm.data.queue.paused).toBe(false)
+  expect(vm.jobs.map((job) => job.status)).toEqual(['downloading', 'in_progress'])
+  api.getDownloadOverview.mockRejectedValueOnce(new Error('offline'))
+  await vm.refresh()
+  expect(vm.jobs).toEqual([])
 })
 
-it('refreshes game diagnostics and keeps media sessions available on a gaming outage', async () => {
-  listAdminGames.mockResolvedValueOnce([{ session_id: 'game1' }])
+it('polls one playback list and clears stale rows on failure', async () => {
+  getActivePlaybacks.mockResolvedValueOnce({ sessions: [{ kind: 'game', session_id: 'g' }] })
   const vm = await start()
-  expect(vm.data.games).toHaveLength(1)
-  listAdminGames.mockRejectedValueOnce(new Error('offline'))
+  expect(vm.data.sessions.sessions).toHaveLength(1)
+  getActivePlaybacks.mockRejectedValueOnce(new Error('offline'))
   await vi.advanceTimersByTimeAsync(5000)
-  expect(vm.failures).toEqual(['games'])
+  expect(vm.failures).toEqual(['sessions'])
+  expect(vm.data.sessions).toBeUndefined()
+  await vi.advanceTimersByTimeAsync(5000)
   expect(vm.data.sessions.sessions).toEqual([])
-  await vi.advanceTimersByTimeAsync(5000)
-  expect(vm.data.games).toEqual([])
   expect(vm.failures).toEqual([])
+})
+
+it('combines catalog counts and indexed storage without counting episodes as shows', async () => {
+  api.getDashboardSummary.mockResolvedValueOnce({
+    catalog: { MOVIES: 4, SHOWS: 2, GAMES: 1 },
+    indexed_bytes: { MOVIES: 50, SHOWS: 5, EPISODES: 40, SEASONS: 3, EXTRA: 2 },
+  })
+  const vm = await start()
+  expect(vm.indexedTotal).toBe(100)
+  expect(vm.catalog.map(({ key, count, size }) => [key, count, size])).toEqual([
+    ['movies', 4, 50],
+    ['shows', 2, 48],
+    ['games', 1, 0],
+    ['tracks', 0, 0],
+    ['books', 0, 0],
+    ['photos', 0, 0],
+    ['other', null, 2],
+  ])
+  expect(vm.catalog.at(-1).path).toBeUndefined()
+})
+
+it('distinguishes missing data from an empty catalog', async () => {
+  api.getDashboardSummary.mockRejectedValueOnce(new Error('offline'))
+  const vm = await start()
+  expect(vm.indexedTotal).toBeNull()
+  expect(vm.catalog.every((row) => row.size === null && row.count === null)).toBe(true)
+  api.getDashboardSummary.mockResolvedValueOnce({ catalog: {}, indexed_bytes: {} })
+  await vm.refresh()
+  expect(vm.indexedTotal).toBe(0)
+  expect(vm.catalog).toHaveLength(6)
+  expect(vm.catalog.every((row) => row.size === 0 && row.count === 0)).toBe(true)
+})
+
+it('coalesces live admin events and unsubscribes when leaving the dashboard', async () => {
+  events.on.mockReturnValue(events.off)
+  await start()
+  const [event, callback] = events.on.mock.lastCall
+  expect(event).toBe('admin_playbacks_changed')
+  const count = getActivePlaybacks.mock.calls.length
+  callback()
+  callback()
+  await vi.advanceTimersByTimeAsync(300)
+  expect(getActivePlaybacks).toHaveBeenCalledTimes(count + 1)
+  wrapper.unmount()
+  expect(events.off).toHaveBeenCalledOnce()
 })

@@ -1,13 +1,16 @@
 """Small, read-only aggregates for the administrator overview."""
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
+from streamarr.libraries.categories import category_for
 from streamarr.models.downloader import Downloader
 from streamarr.models.indexer import Indexer
 from streamarr.models.library import Library
 from streamarr.models.media import MediaFile, MediaItem, MediaType
 from streamarr.models.user import User
+from streamarr.services.media_hierarchy import show_tree_types
 
 
 async def dashboard_summary(db: AsyncSession) -> dict:
@@ -18,9 +21,30 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         MediaType.GAMES,
         MediaType.SONGS,
         MediaType.BOOKS,
+        MediaType.PHOTOS,
+        MediaType.HOME_VIDEOS,
+    )
+    # One row per title with files, including legacy SHOWS-only trees.
+    parent = aliased(MediaItem)
+    owner = case(
+        (
+            MediaItem.media_type.in_(show_tree_types()),
+            func.coalesce(parent.parent_guid, MediaItem.parent_guid, MediaItem.guid),
+        ),
+        (MediaItem.media_type == MediaType.AUDIOBOOK_CHAPTERS, MediaItem.parent_guid),
+        else_=MediaItem.guid,
+    )
+    owners = (
+        select(owner.label("guid"))
+        .select_from(MediaFile)
+        .join(MediaItem, MediaItem.guid == MediaFile.media_item_guid)
+        .outerjoin(parent, parent.guid == MediaItem.parent_guid)
+        .distinct()
+        .subquery()
     )
     catalog = await db.execute(
-        select(MediaItem.media_type, func.count())
+        select(MediaItem.media_type, func.count(), func.count(owners.c.guid))
+        .outerjoin(owners, owners.c.guid == MediaItem.guid)
         .where(
             MediaItem.media_type.in_(kinds),
             (MediaItem.media_type != MediaType.SHOWS) | MediaItem.parent_guid.is_(None),
@@ -33,9 +57,24 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
         .group_by(MediaItem.media_type)
     )
+    counts: dict[str, int] = {}
+    with_files: dict[str, int] = {}
+    for kind, count, present in catalog:
+        key = "PHOTOS" if kind == MediaType.HOME_VIDEOS else kind.value
+        counts[key] = counts.get(key, 0) + count
+        with_files[key] = with_files.get(key, 0) + present
+
+    indexed = {kind.value: int(size or 0) for kind, size in sizes}
+    catalog_bytes: dict[str, int] = {}
+    for kind, size in indexed.items():
+        category = category_for(kind)
+        key = "SONGS" if category == "MUSIC" else category or "OTHER"
+        catalog_bytes[key] = catalog_bytes.get(key, 0) + size
     return {
-        "catalog": {kind.value: count for kind, count in catalog},
-        "indexed_bytes": {kind.value: int(size or 0) for kind, size in sizes},
+        "catalog": counts,
+        "catalog_with_files": with_files,
+        "catalog_bytes": catalog_bytes,
+        "indexed_bytes": indexed,
         "users": await db.scalar(select(func.count()).select_from(User)),
         "libraries": await db.scalar(
             select(func.count()).select_from(Library).where(Library.enabled)

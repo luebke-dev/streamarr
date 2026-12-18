@@ -157,6 +157,9 @@ class TranscodingSessionService:
 
         # Add to sessions set
         await r.sadd(REDIS_SESSIONS_SET, session.session_id)
+        from streamarr.services.admin_playbacks import playback_changed
+
+        await playback_changed()
 
         logger.info(
             "Created transcoding session: %s for %s %s",
@@ -349,7 +352,7 @@ class TranscodingSessionService:
         return sessions
 
     async def get_sessions_with_status(
-        self, active_only: bool = False
+        self, active_only: bool = False, *, auto_cleanup: bool = True
     ) -> TranscodingSessionsResponse:
         """Get sessions formatted as API response, enriched with live container status and transcode progress.
 
@@ -364,7 +367,12 @@ class TranscodingSessionService:
         Returns:
             TranscodingSessionsResponse with enriched session data
         """
-        response = await self.get_sessions_response(active_only=active_only)
+        response = await self.get_sessions_response(
+            active_only=active_only, auto_cleanup=auto_cleanup
+        )
+
+        if not response.sessions:
+            return response
 
         # Enrich with live container status
         try:
@@ -372,16 +380,11 @@ class TranscodingSessionService:
                 running_containers = await docker.containers.list(all=True)
                 container_statuses = {}
                 for container in running_containers:
-                    info = await container.show()
-                    container_id = info["Id"]
-                    labels = info.get("Config", {}).get("Labels", {})
-                    session_id_label = labels.get("transcode.session_id")
-                    state = info.get("State", {})
-                    status = (
-                        "running"
-                        if state.get("Running")
-                        else state.get("Status", "exited")
-                    )
+                    # Docker's list response already includes labels and state.
+                    # Avoid inspecting every container on every dashboard refresh.
+                    container_id = container["Id"]
+                    session_id_label = (container["Labels"] or {}).get("transcode.session_id")
+                    status = container["State"]
                     if session_id_label:
                         container_statuses[session_id_label] = status
                     if container_id:
@@ -492,6 +495,9 @@ class TranscodingSessionService:
         await r.delete(session_key)
         await r.srem(REDIS_SESSIONS_SET, session_id)
 
+        from streamarr.services.admin_playbacks import playback_changed
+
+        await playback_changed()
         logger.info("Deleted transcoding session: %s", session_id)
 
         return True
@@ -533,6 +539,15 @@ class TranscodingSessionService:
 
         cleanup_session_temp_files(session_id)
 
+        from streamarr.database import sessionmanager
+        from streamarr.services.admin_playbacks import history_entry, playback_changed
+        try:
+            async with sessionmanager.session() as db:
+                db.add(history_entry(session.user_guid,session.content_title,"encoder_failed",(session.last_accessed_at-session.started_at).total_seconds()))
+                await db.commit()
+        except Exception:
+            logger.warning("Could not record encoder failure")
+        await playback_changed()
         logger.info("Marked session %s as failed", session_id)
         return True
 

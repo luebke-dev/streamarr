@@ -1,6 +1,5 @@
 """Tests for TranscodingSessionService (Redis-backed session management)."""
 
-import json
 import uuid
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,7 +10,6 @@ import pytest_asyncio
 
 from streamarr.schemas.transcoding import TranscodingSession, TranscodingSessionCreate
 from streamarr.services.transcoding_session import TranscodingSessionService
-
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -441,3 +439,21 @@ class TestSessionRuntimeStatus:
         )
 
         assert await service.get_session_runtime_status(session) == {}
+
+
+@pytest.mark.asyncio
+async def test_read_only_live_inventory_uses_docker_summary(service):
+    await service.create_session(_create_session_data())
+    with (
+        patch("streamarr.services.transcoding_session.Docker") as docker,
+        patch.object(service, "cleanup_stale_sessions", new_callable=AsyncMock) as cleanup,
+    ):
+        containers = docker.return_value.__aenter__.return_value.containers
+        containers.list = AsyncMock(return_value=[
+            {"Id": "unrelated", "Labels": None, "State": "running"},
+            {"Id": "worker", "Labels": {"transcode.session_id": "sess_001"}, "State": "running"},
+        ])
+        result = await service.get_sessions_with_status(active_only=True, auto_cleanup=False)
+        cleanup.assert_not_awaited()
+        containers.list.assert_awaited_once_with(all=True)
+        assert result.sessions[0].container_status == "running"

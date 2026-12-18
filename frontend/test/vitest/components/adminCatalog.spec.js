@@ -1,0 +1,70 @@
+import { mount, flushPromises, RouterLinkStub } from '@vue/test-utils'
+import { it, expect, vi } from 'vitest'
+import { createI18n } from 'vue-i18n'
+import { QExpansionItem, QIcon, QLinearProgress, QBtn, QSkeleton } from 'quasar'
+import Dashboard from 'src/pages/admin/IndexPage.vue'
+import { getStorageOverview } from 'src/services/acquisitionAdminService'
+import de from 'src/i18n/de-DE'
+
+vi.mock('src/services/systemAdminService', () => ({
+  getActivePlaybacks: async () => ({ sessions: [] }),
+}))
+vi.mock('src/services/lightraysService', () => ({ gameContainerStats: vi.fn() }))
+vi.mock('src/services/acquisitionAdminService', () => ({
+  getDashboardSummary: async () => ({
+    catalog: { MOVIES: 12345, SHOWS: 35, SONGS: 123456 },
+    catalog_with_files: { MOVIES: 123, SHOWS: 21, SONGS: 0 },
+    catalog_bytes: { MOVIES: 1024 ** 4, SHOWS: 1024 ** 3, OTHER: 1024 },
+    indexed_bytes: { MOVIES: 1024 ** 4, EPISODES: 1024 ** 3, EXTRA: 1024 },
+  }),
+  getOnlineUsers: async () => ({ count: 0 }),
+  listDownloads: async () => [],
+  getDownloadOverview: async () => ({
+    jobs: [
+      { status: 'downloading', name: 'Active file', progress: 12 },
+      { status: 'queued', name: 'Waiting file' },
+    ],
+  }),
+  getStorageOverview: vi.fn(async () => ({ libraries: {}, downloads: {}, temp: {} })),
+}))
+
+it('shows counts and storage together and loads disk details only on demand', async () => {
+  const wrapper = mount(Dashboard, {
+    global: {
+      plugins: [createI18n({ legacy: false, locale: 'de-DE', messages: { 'de-DE': de } })],
+      components: {
+        QExpansionItem,
+        QIcon,
+        QLinearProgress,
+        QBtn,
+        QSkeleton,
+        RouterLink: RouterLinkStub,
+      },
+      stubs: { QPage: { template: '<main><slot /></main>' } },
+    },
+  })
+  try {
+    await flushPromises()
+    expect(wrapper.text().match(/Aktive Downloads/g)).toHaveLength(1)
+    expect(wrapper.text()).toContain('Active file')
+    expect(wrapper.text()).not.toContain('Waiting file')
+    expect(wrapper.text()).not.toContain('Warteschlange')
+    expect(wrapper.text()).not.toContain('Letzte Downloads')
+    const card = wrapper.get('aside section')
+    expect(card.get('h2').text()).toBe('Medienkatalog')
+    expect(card.findAll('.catalog-row.entry')).toHaveLength(7)
+    const shows = card
+      .findAllComponents(RouterLinkStub)
+      .find((row) => row.props('to') === '/admin/libraries/shows')
+    expect(shows.text()).toContain('Serien')
+    expect(shows.text()).toContain('21 von 35 mit Dateien')
+    expect(shows.text()).toContain('1 GB')
+    expect(card.findAll('.storage-bar span')).toHaveLength(3)
+    expect(getStorageOverview).not.toHaveBeenCalled()
+    await card.get('.q-expansion-item .q-item').trigger('click')
+    await flushPromises()
+    expect(getStorageOverview).toHaveBeenCalledOnce()
+  } finally {
+    wrapper.unmount()
+  }
+})

@@ -1,0 +1,241 @@
+"""Combine current player reports, encoder sessions and connected game streams."""
+
+import json
+import logging
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+from uuid import UUID, uuid5
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.models.activity_log import ActivityLog
+from streamarr.models.device import Device
+from streamarr.models.media import MediaFile
+from streamarr.models.user import User
+from streamarr.services.websocket import get_websocket_manager
+
+logger = logging.getLogger(__name__)
+
+
+def playback_ref(client_session_id: str) -> str:
+    # Direct players may use their private play token as the client session ID.
+    return sha256(client_session_id.encode()).hexdigest()
+
+
+def direct_id(device: Device) -> str:
+    ref = (device.device_info or {}).get("playback_ref", "")
+    return str(
+        uuid5(device.guid, f"{device.user_id}/{device.current_media_guid}/{ref}")
+    )
+
+
+async def current_players(db: AsyncSession) -> list[tuple[Device, str]]:
+    online = {
+        (str(row["user_id"]), row["device_id"])
+        for row in get_websocket_manager().get_active_device_sessions()
+    }
+    if not online:
+        return []
+    result = await db.execute(
+        select(Device, User)
+        .join(User, User.guid == Device.user_id)
+        .where(
+            Device.is_active.is_(True),
+            # Player heartbeats normally arrive every five seconds.
+            (
+                Device.playback_updated_at.is_(None)
+                | (
+                    Device.playback_updated_at
+                    >= datetime.now(UTC) - timedelta(minutes=2)
+                )
+            ),
+            Device.current_media_guid.is_not(None),
+            Device.device_id.in_({key for _, key in online}),
+        )
+        .order_by(Device.playback_updated_at.desc())
+    )
+    return [
+        (
+            device,
+            user.preferred_username or f"{user.first_name} {user.last_name}".strip(),
+        )
+        for device, user in result
+        if (str(device.user_id), device.device_id) in online
+        and (device.current_media_type or "").lower() not in {"game", "games"}
+    ]
+
+
+def active_encoder(row) -> bool:
+    return (
+        row.is_active
+        and row.status in (None, "active", "running")
+        and (
+            row.runtime_type != "docker"
+            or row.container_status in (None, "unknown", "running")
+        )
+    )
+
+
+def media_playbacks(players, encoders):
+    """Match one encoder to at most one player. Never expose a device session."""
+    rows = []
+    remaining = list(players)
+    for encoder in encoders:
+        if not active_encoder(encoder):
+            continue
+        candidates = [
+            pair
+            for pair in remaining
+            if str(pair[0].user_id) == encoder.user_guid
+            and str(pair[0].current_media_guid) == encoder.content_id
+        ]
+        ref = playback_ref(encoder.session_id)
+        match = next(
+            (
+                p
+                for p in candidates
+                if (p[0].device_info or {}).get("playback_ref") == ref
+            ),
+            None,
+        )
+        if not match:
+            # Older clients omit the client session ID.
+            match = next(
+                (
+                    p
+                    for p in candidates
+                    if not (p[0].device_info or {}).get("playback_ref")
+                ),
+                None,
+            )
+        if match:
+            remaining.remove(match)
+            if not match[0].is_playing:
+                continue
+        row = encoder.model_dump()
+        row["kind"] = "transcode"
+        row["is_transcoding"] = not (
+            encoder.video_codec == "copy" and encoder.audio_codec == "copy"
+        )
+        if match:
+            if (match[0].device_info or {}).get("playback_ref") == ref:
+                row["player_id"] = direct_id(match[0])
+            row["position"] = match[0].current_playback_position
+            row["duration"] = match[0].current_playback_duration
+        rows.append(row)
+    for device, name in remaining:
+        if not device.is_playing:
+            continue
+        rows.append(
+            {
+                "kind": "direct",
+                "session_id": direct_id(device),
+                "player_id": direct_id(device),
+                "user_guid": str(device.user_id),
+                "user_name": name,
+                "content_title": device.current_media_title,
+                "content_id": str(device.current_media_guid),
+                "content_type": device.current_media_type,
+                "position": device.current_playback_position,
+                "duration": device.current_playback_duration,
+            }
+        )
+    return rows
+
+
+async def playback_changed():
+    """Only invalidate the admin view. No identifying data on the event bus."""
+    try:
+        await get_websocket_manager().broadcast_to_resource(
+            "admin", "playbacks", "admin_playbacks_changed", {}
+        )
+    except Exception:
+        logger.warning("Playback notification deferred to reconciliation")
+
+
+def history_entry(owner, title, reason, seconds):
+    return ActivityLog(
+        event_type="playback.ended",
+        entity_type="playback",
+        actor_guid=UUID(str(owner)) if owner else None,
+        severity="error" if reason == "encoder_failed" else "info",
+        message=(title or "?")[:500],
+        extra_data=json.dumps(
+            {"reason": reason, "duration_seconds": max(0, int(seconds))}
+        ),
+    )
+
+
+def track_player(db, device, media, playing, now, reason="stopped"):
+    """Keep elapsed playing time across pauses, independent of seeks."""
+    info = dict(device.device_info or {})
+    clock = info.get("playback_clock") or {}
+    if (
+        not isinstance(clock, dict)
+        or type(clock.get("seconds", 0)) not in (int, float)
+        or type(clock.get("since")) not in (int, float, type(None))
+        or clock.get("media") != str(device.current_media_guid)
+    ):
+        clock = {}
+    at = now.timestamp()
+    started = clock.get("since")
+    elapsed = clock.get("seconds", 0)
+    changed = str(media) != clock.get("media")
+    if started and (changed or not playing):
+        elapsed += max(0, at - started)
+        started = None
+    if changed:
+        if clock.get("media"):
+            db.add(
+                history_entry(
+                    device.user_id,
+                    device.current_media_title,
+                    "switched" if media else reason,
+                    elapsed,
+                )
+            )
+        elapsed = 0
+        if media != device.current_media_guid:
+            info.pop("playback_ref", None)
+    if media:
+        info["playback_clock"] = {
+            "media": str(media),
+            "since": (started or at) if playing else None,
+            "seconds": elapsed,
+        }
+    else:
+        info.pop("playback_clock", None)
+        info.pop("playback_ref", None)
+    if info != (device.device_info or {}):
+        device.device_info = info
+
+
+async def media_details(db, rows):
+    ids = set()
+    for row in rows:
+        try:
+            ids.add(UUID(str(row["content_id"])))
+        except (ValueError, KeyError):
+            continue
+    if not ids:
+        return
+    files = {}
+    for file in await db.execute(
+        select(
+            MediaFile.media_item_guid,
+            MediaFile.codec,
+            MediaFile.bitrate,
+            MediaFile.width,
+            MediaFile.height,
+        ).where(MediaFile.media_item_guid.in_(ids))
+    ):
+        files.setdefault(str(file.media_item_guid), []).append(file)
+    for row in rows:
+        candidates = files.get(row.get("content_id"), [])
+        if len(candidates) == 1:
+            file = candidates[0]
+            row["source_codec"] = file.codec
+            row["source_bitrate"] = file.bitrate
+            if file.width and file.height:
+                row["source_resolution"] = f"{file.width}×{file.height}"

@@ -2,11 +2,14 @@
   <q-expansion-item v-model="open" class="game-row" dense-toggle>
     <template #header>
       <q-item-section avatar>
-        <q-icon name="mdi-controller" :color="game.devices ? 'teal-4' : 'grey-6'" />
+        <PlaybackPreview :row="game" icon="mdi-controller" />
       </q-item-section>
       <q-item-section>
         <q-item-label class="ellipsis">{{ game.title }}</q-item-label>
         <q-item-label caption class="text-grey-5">
+          <span v-if="stats" :class="quality === 'qualityGood' ? 'text-teal-4' : 'text-warning'"
+            >{{ t('playPage.' + quality) }} ·
+          </span>
           {{ game.user_name || game.user_id }} ·
           {{ game.devices ? tr('gameDevices') + ' ' + game.devices : tr('parked') }}
         </q-item-label>
@@ -43,11 +46,14 @@
       <span v-if="failed" class="text-warning">{{ tr('resourcesUnavailable') }}</span>
       <q-spinner v-else-if="!resources" />
       <code class="text-grey-5">{{ game.session_id }}</code>
+      <slot />
     </div>
   </q-expansion-item>
 </template>
 
 <script setup>
+import PlaybackPreview from './PlaybackPreview.vue'
+import { gameHealth } from 'src/utils/gamePreferences'
 import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { formatFileSize, formatTime } from 'src/composables/useMediaFormatters'
@@ -60,6 +66,7 @@ const open = ref(false)
 const resources = ref(null)
 const failed = ref(false)
 const stats = computed(() => (props.game.devices ? props.game.stats : null))
+const quality = computed(() => gameHealth({ ...stats.value, rtt: stats.value?.ping }))
 const summary = computed(() => {
   const s = stats.value
   return s

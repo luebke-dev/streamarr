@@ -20,6 +20,7 @@ from streamarr.api.v1.game_push import queue_sync, session_cards
 from streamarr.api.v1.game_push import router as push_router
 from streamarr.models.media import MediaType
 from streamarr.models.user import User
+from streamarr.services.admin_playbacks import history_entry, playback_changed
 from streamarr.services.cloud import game_ice
 from streamarr.services.container_profiles import (
     available_platforms,
@@ -405,6 +406,7 @@ async def lightrays_launch(
     except Exception as exc:
         logger.warning("Failed to write game stream history: %s", exc)
 
+    await playback_changed()
     await queue_sync(str(current_user.guid))
     return LaunchResponse(
         session_id=session_id,
@@ -526,6 +528,8 @@ async def report_context(body: SessionContext, current_user: CurrentUser):
     values = body.model_dump(mode="json", exclude_unset=True, exclude={"session_id", "device"})
     device = body.device.model_dump(mode="json") if body.device else None
     state = await update_session_context(body.session_id, values, device)
+    if body.device and body.device.action in {"join", "leave", "disconnect"}:
+        await playback_changed()
     started_at = record.get("started_at")
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
     return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
@@ -600,7 +604,9 @@ async def end_own_session(
     return await _stop_game(body, db, current_user, end=True)
 
 
-async def _stop_game(body, db, current_user, *, end: bool):
+async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | None = None):
+    if admin_owner is not None and not current_user.is_superuser:
+        raise HTTPException(403, "Administrator required")
     try:
         record = await get_session_record(body.session_id)
     except Exception as exc:
@@ -609,7 +615,9 @@ async def _stop_game(body, db, current_user, *, end: bool):
     # Fail closed: an unknown session (no Redis record) is treated as not
     # found rather than proxied to Lightrays, so ownership no longer depends
     # on Lightrays-side auth being active. Superusers may act on any session.
-    if end or not current_user.is_superuser:
+    if admin_owner is not None and record and record.get("user_id") != str(admin_owner):
+        raise HTTPException(409, "Game owner changed")
+    if (end and admin_owner is None) or not current_user.is_superuser:
         if record is None:
             raise HTTPException(status_code=404, detail="Session not found")
         if record.get("user_id") != str(current_user.guid):
@@ -621,7 +629,7 @@ async def _stop_game(body, db, current_user, *, end: bool):
         result = await stop_session(
             body.session_id,
             user_id=str(current_user.guid),
-            admin=current_user.is_superuser and not end,
+            admin=current_user.is_superuser and (not end or admin_owner is not None),
             **({"end": True} if end else {}),
         )
     except Exception as exc:
@@ -630,7 +638,9 @@ async def _stop_game(body, db, current_user, *, end: bool):
             status_code=502, detail="Failed to stop streaming session"
         ) from exc
 
-    await queue_sync(str(current_user.guid))
+    owner = admin_owner or current_user.guid
+    await playback_changed()
+    await queue_sync(str(owner))
     if result.get("status") == "detached":
         return result
 
@@ -645,8 +655,11 @@ async def _stop_game(body, db, current_user, *, end: bool):
     if meta and meta.get("media_id") and meta.get("started_at"):
         try:
             elapsed = max(0.0, time.time() - float(meta["started_at"]))
+            from streamarr.models.media import MediaItem as GameItem
+            title = await db.scalar(select(GameItem.title).where(GameItem.guid==UUID(meta["media_id"])))
+            db.add(history_entry(owner, title,"admin" if admin_owner else "game_ended", elapsed))
             await ViewingHistoryService(db).create_or_update(
-                user_guid=current_user.guid,
+                user_guid=owner,
                 media_item_guid=UUID(meta["media_id"]),
                 progress_seconds=elapsed,
             )
