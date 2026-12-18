@@ -1,0 +1,58 @@
+name: Android debug builds
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        push: ${{ fromJSON(github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '["direct","firebase"]' || '["direct"]') }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test and build WebSocket APK
+        if: matrix.push == 'direct'
+        run: docker build -f frontend/Containerfile.android -t streamarr-direct frontend
+      - name: Test and build Firebase APK
+        if: matrix.push == 'firebase' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SERVICES_JSON" ]; then
+            echo "::error::Set ANDROID_GOOGLE_SERVICES_JSON to the Android client configuration."
+            exit 1
+          fi
+          docker build -f frontend/Containerfile.android -t streamarr-firebase \
+            --build-arg STREAMARR_PUSH=firebase \
+            --secret id=google_services,env=GOOGLE_SERVICES_JSON frontend
+      - name: Extract APK
+        run: |
+          mkdir -p dist
+          docker run --rm --network none -v "$PWD/dist:/out" streamarr-${{ matrix.push }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: streamarr-${{ matrix.push }}-debug
+          path: dist/streamarr-${{ matrix.push }}.apk
+          if-no-files-found: error
+          retention-days: 7
