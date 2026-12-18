@@ -30,6 +30,12 @@ from streamarr.models.media import (
 )
 from streamarr.services.download_status import download_phase
 from streamarr.services.downloader import DownloaderClient, DownloaderService
+from streamarr.services.media_hierarchy import (
+    EPISODE,
+    hierarchy_labels,
+    is_show_tree,
+    show_level,
+)
 from streamarr.services.observability import (
     record_download_retry_event,
     record_download_transition,
@@ -125,15 +131,16 @@ class DownloadService:
 
                     parent = media_item.parent
                     display_title = media_title
-                    if parent and parent.parent:
-                        if media_item.media_type == MediaType.EPISODES:
-                            show_title = parent.parent.title
-                            season_number = parent.sequence_number
-                            episode_number = media_item.sequence_number
+                    if is_show_tree(media_item.media_type):
+                        labels = hierarchy_labels(media_item, parent, parent.parent if parent else None)
+                        show_title = labels["show_title"]
+                        season_number = labels["season_number"]
+                        episode_number = labels["episode_number"]
+                        if show_title and show_level(media_item, parent) == EPISODE:
                             code = f"S{season_number or 0:02d}E{episode_number or 0:02d}"
                             display_title = f"{show_title} - {code} - {media_title}"
-                        elif media_item.media_type == MediaType.SONGS:
-                            display_title = f"{parent.parent.title} - {media_title}"
+                    elif media_item.media_type == MediaType.SONGS and parent and parent.parent:
+                        display_title = f"{parent.parent.title} - {media_title}"
             except Exception as e:
                 logger.warning("Failed to resolve download display title: %s", e)
 
@@ -711,39 +718,20 @@ class DownloadService:
         for "Freedom Day") while scene releases carry the English title, so
         comparing them rejects perfectly good imports.
         """
-        if media_item.media_type not in (MediaType.SHOWS, MediaType.SEASONS,
-                                        MediaType.EPISODES):
-            return media_item.title or ""
-        episode = media_item
-        if episode.media_type != MediaType.EPISODES:
-            return await self._show_title_for(episode) or (episode.title or "")
-        season = (
-            await self.db.get(MediaItem, episode.parent_guid)
-            if episode.parent_guid else None
-        )
-        show = (
-            await self.db.get(MediaItem, season.parent_guid)
-            if season and season.parent_guid else None
-        )
-        if season is None or show is None:
-            return episode.title or ""
-        season_number = season.sequence_number or 0
-        episode_number = episode.sequence_number or 0
-        return f"{show.title} S{season_number:02d}E{episode_number:02d}"
-
-    async def _show_title_for(self, item: MediaItem) -> str | None:
-        node = item
-        visited = set()
-        while node.parent_guid:
-            if node.parent_guid in visited:
-                logger.warning("Cycle in media ancestry for %s", item.guid)
-                return None
-            visited.add(node.parent_guid)
-            parent = await self.db.get(MediaItem, node.parent_guid)
-            if parent is None:
-                return None
-            node = parent
-        return node.title
+        fallback = media_item.title or ""
+        if not is_show_tree(media_item.media_type) or not media_item.parent_guid:
+            return fallback
+        parent = await self.db.get(MediaItem, media_item.parent_guid)
+        if parent is None or parent.guid == media_item.guid:
+            return fallback
+        grandparent = await self.db.get(MediaItem, parent.parent_guid) if parent.parent_guid else None
+        if grandparent and grandparent.parent_guid:
+            return fallback
+        labels = hierarchy_labels(media_item, parent, grandparent)
+        title = labels["show_title"]
+        if not title or show_level(media_item, parent) != EPISODE:
+            return title or fallback
+        return f"{title} S{labels['season_number'] or 0:02d}E{labels['episode_number'] or 0:02d}"
 
     def _detect_content_mismatch(
         self, download_title: str, file_name: str, library_type: str,
