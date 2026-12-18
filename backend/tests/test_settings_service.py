@@ -427,3 +427,26 @@ async def test_cache_missing_key_once_and_use_each_callers_default(db_session, m
     execute.assert_awaited_once()
     await service.set(key, 2)
     assert await service.get(key, 1) == 2
+
+
+@pytest.mark.asyncio
+async def test_missed_invalidation_expires_cached_values_and_misses(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from cachetools import TTLCache
+
+    now = 0
+    cache = TTLCache(maxsize=2, ttl=5, timer=lambda: now)
+    monkeypatch.setattr(settings_module, "_cache", cache)
+    monkeypatch.setattr(settings_module, "start_settings_invalidator", AsyncMock())
+    service = SettingsService(db_session)
+    cache["old"] = "stale"
+    assert await service.get("new", "fallback") == "fallback"
+    db_session.add_all([Setting(key="old", value="updated"), Setting(key="new", value=False)])
+    await db_session.commit()
+    assert await service.get_many(["old", "new"], default=1) == {"old": "stale", "new": 1}
+    now = 6
+    assert await service.get("old") == "updated"
+    assert await service.get_many(["new", "new"]) == {"new": False}
+    await service.get("third")
+    assert len(cache) == 2 and "old" not in cache
