@@ -558,3 +558,40 @@ async def test_client_subscriptions_respect_channel_ownership():
     for kind in ("admin", "user", "download"):
         await send("unsubscribe", kind, "me")
     manager.unsubscribe.assert_awaited_once_with(connection, "download", "me")
+
+
+async def test_media_item_channel_checks_access_and_forwards_availability(db_session, test_superuser):
+    from contextlib import asynccontextmanager
+
+    from streamarr.models.media import MediaItem, MediaType
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    item = MediaItem(title="Test", media_type=MediaType.MOVIES)
+    db_session.add(item)
+    await db_session.flush()
+    redis = AsyncMock()
+    with (
+        patch("streamarr.services.websocket.get_redis_event_service", return_value=redis),
+        patch("streamarr.database.sessionmanager.session", session),
+    ):
+        manager = WebSocketManager()
+        socket = _make_ws()
+        conn = await manager.connect(socket, user_id=str(test_superuser.guid))
+        message = {"action": "subscribe", "resource_type": "media_item", "resource_id": str(item.guid)}
+        channel = f"media_item:{item.guid}"
+        await manager.handle_message(conn, {**message, "resource_id": "bad-id"})
+        assert socket.send_json.await_args.args[0]["event"] == "error"
+        with patch("streamarr.services.media_access.is_allowed", return_value=False):
+            await manager.handle_message(conn, message)
+            assert channel not in conn.subscriptions
+        await manager.handle_message(conn, message)
+        await manager.handle_message(conn, message)
+        assert [c.args[0] for c in redis.subscribe.await_args_list].count(channel) == 1
+        await conn._handlers[channel]({"event": "media_available", "data": {"media_item_id": str(item.guid)}})
+        assert socket.send_json.await_args.args[0]["event"] == "media_available"
+        await manager.handle_message(conn, {**message, "action": "unsubscribe"})
+        assert channel not in conn.subscriptions
+        await manager.disconnect(conn)

@@ -38,18 +38,25 @@ it('routes music additions only to the subscribed parent and stops on navigation
     expect(album).not.toHaveBeenCalled()
     const reconcile = vi.fn()
     ws.onReconnected(reconcile)
+    const previous = socket
     ws.disconnect({ clearHandlers: false })
     ws.connect()
     socket.onopen()
+    previous.onclose({ code: 1006 })
+    previous.onmessage({ data: JSON.stringify({ event: 'children_updated', data }) })
+    expect(ws.isConnected.value).toBe(true)
+    expect(artist).toHaveBeenCalledTimes(1)
     expect(reconcile).toHaveBeenCalledTimes(1)
     expect(socket.send).toHaveBeenCalledWith(
       JSON.stringify({ action: 'subscribe', resource_type: 'media_item', resource_id: 'artist' }),
     )
     emit()
     expect(artist).toHaveBeenCalledTimes(2)
+    socket.onmessage({ data: JSON.stringify({ event: 'download_updated', data }) })
+    expect(artist).toHaveBeenLastCalledWith('download_updated', data)
     ws.unsubscribe('media_item', 'artist', artist)
     emit()
-    expect(artist).toHaveBeenCalledTimes(2)
+    expect(artist).toHaveBeenCalledTimes(3)
   } finally {
     ws.disconnect()
     vi.unstubAllGlobals()

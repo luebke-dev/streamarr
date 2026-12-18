@@ -11,6 +11,9 @@ export function useMediaAdminActions({ mediaItem, files, releases, downloads, lo
   const deletingFileId = ref(null)
   const downloadingReleaseId = ref(null)
   const timers = useTimeoutRegistry()
+  let releaseTimer
+  let releaseSearch = 0
+  const revisions = new Map()
 
   function guid() {
     return mediaItem.value?.guid
@@ -20,66 +23,60 @@ export function useMediaAdminActions({ mediaItem, files, releases, downloads, lo
     return Boolean(guid() && isSuperuser.value)
   }
 
-  async function loadReleases() {
-    if (!guid()) return
-
+  async function refreshList(target, fetchItems) {
+    const id = guid()
+    if (!id) return
+    const revision = Symbol()
+    revisions.set(target, revision)
     try {
-      const data = await mediaService.loadMediaReleases(guid())
-      releases.value = data.releases || []
-    } catch (err) {
-      logger.error('Error loading releases:', err)
+      const items = await fetchItems(id)
+      if (guid() === id && revisions.get(target) === revision) target.value = items || []
+    } catch (error) {
+      logger.error('Failed to refresh media details', error)
     }
   }
 
-  async function loadReleasesData() {
-    if (!guid()) return
-
-    try {
-      const data = await mediaService.loadMediaItem(guid(), {
+  function loadReleasesData() {
+    releaseSearch++
+    searchingReleases.value = false
+    timers.clear(releaseTimer)
+    return refreshList(releases, async (id) => {
+      const data = await mediaService.loadMediaItem(id, {
         load_files: false,
         load_releases: true,
         load_external_ids: false,
       })
-      releases.value = data.releases || []
-    } catch (err) {
-      logger.error('Error reloading releases:', err)
-    }
+      return data.releases
+    })
   }
 
-  async function loadDownloadsData() {
-    if (!guid() || !isSuperuser.value) return
-    try {
-      downloads.value = await mediaService.getMediaDownloads(guid())
-    } catch (err) {
-      logger.error('Error loading downloads:', err)
-    }
+  function loadDownloadsData() {
+    if (isSuperuser.value) return refreshList(downloads, mediaService.getMediaDownloads)
   }
 
-  async function handleFilesUpdated() {
-    if (!guid()) return
-    try {
-      const data = await mediaService.loadMediaItem(guid(), {
+  function handleFilesUpdated() {
+    return refreshList(files, async (id) => {
+      const data = await mediaService.loadMediaItem(id, {
         load_files: true,
         load_releases: false,
         load_external_ids: false,
       })
-      files.value = data.files || []
-    } catch (err) {
-      logger.error('Failed to reload files:', err)
-    }
+      return data.files
+    })
   }
 
   async function searchReleases() {
     if (!canMutateMedia()) return
-
+    const search = ++releaseSearch
+    timers.clear(releaseTimer)
     searchingReleases.value = true
     try {
       await mediaService.searchMediaReleases(guid())
-      timers.schedule(loadReleases, 2000)
+      if (search === releaseSearch) releaseTimer = timers.schedule(loadReleasesData, 2000)
     } catch (err) {
       logger.error('Error searching releases:', err)
     } finally {
-      searchingReleases.value = false
+      if (search === releaseSearch) searchingReleases.value = false
     }
   }
 
@@ -173,6 +170,9 @@ export function useMediaAdminActions({ mediaItem, files, releases, downloads, lo
   }
 
   function clearAdminTimers() {
+    releaseSearch++
+    revisions.clear()
+    searchingReleases.value = false
     timers.clearAll()
   }
 
@@ -183,7 +183,6 @@ export function useMediaAdminActions({ mediaItem, files, releases, downloads, lo
     reprobingFileId,
     deletingFileId,
     downloadingReleaseId,
-    loadReleases,
     loadReleasesData,
     loadDownloadsData,
     handleFilesUpdated,

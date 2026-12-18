@@ -1,8 +1,7 @@
 import { ref, onBeforeUnmount } from 'vue'
-import { api } from 'boot/axios'
 import { useInterval } from 'src/composables/useInterval'
 import { useWebSocket } from 'src/composables/useWebSocket'
-import { getMediaItem } from 'src/composables/useUnifiedMedia'
+import { getMediaAvailability } from 'src/services/mediaService'
 import { logger } from 'src/utils/logger'
 
 /**
@@ -24,21 +23,18 @@ import { logger } from 'src/utils/logger'
  *   - uuid (Ref<string>)            – the current media item id
  *   - status (Ref<string>)          – playback status string ('' to clear)
  *   - loading (Ref<boolean>)        – global loading flag
- *   - videoDuration (Ref<number>)   – set on first availability
  *   - onAvailable (() => Promise)   – called when the file becomes available
  *                                     (typically: startPlayback)
  */
-export function useDownloadPolling({ uuid, status, loading, videoDuration, onAvailable }) {
+export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
   const wsStore = useWebSocket()
   const downloadProgress = ref(0)
   const downloadStatus = ref('')
   const downloadPhase = ref('')
 
-  let subscribedGuid = null
-  let downloadHandler = null
-  let pollerTick = null
+  let active = null
   let lastNonZeroProgress = 0
-  const poller = useInterval(() => pollerTick?.(), 5000)
+  const poller = useInterval(() => active?.poll(), 5000)
 
   function normalizeDownloadStatus(value) {
     return String(value || '')
@@ -91,7 +87,8 @@ export function useDownloadPolling({ uuid, status, loading, videoDuration, onAva
       downloadStatus.value = normalizedStatus
     }
 
-    const derivedPhase = normalizedPhase || deriveDownloadPhase(normalizedStatus, normalizedProgress)
+    const derivedPhase =
+      normalizedPhase || deriveDownloadPhase(normalizedStatus, normalizedProgress)
     if (derivedPhase) {
       downloadPhase.value = derivedPhase
     }
@@ -111,87 +108,65 @@ export function useDownloadPolling({ uuid, status, loading, videoDuration, onAva
     lastNonZeroProgress = 0
   }
 
-  async function resumePlayback() {
-    stop()
-    status.value = ''
-    loading.value = true
-    await onAvailable()
-  }
-
   function start() {
     stop()
+    if (!uuid.value) return
+    const guid = String(uuid.value)
+    const current = () => active === session && String(uuid.value) === guid
+    let pending = false
 
-    subscribedGuid = String(uuid.value)
-    downloadHandler = (event, data) => {
-      if (event === 'media_available' && String(data?.media_item_id) === subscribedGuid) {
-        resumePlayback()
-      }
-    }
-    wsStore.subscribe('media_item', subscribedGuid, downloadHandler)
-
-    pollerTick = async () => {
+    async function resumePlayback() {
+      if (!current()) return
+      stop()
+      status.value = ''
+      loading.value = true
       try {
-        // Poll a read-only endpoint for live download progress. The play
-        // endpoint has side effects (download/transcode starts, rate limits)
-        // and must not be used as a progress probe.
-        try {
-          const availabilityResp = await api.get(`/api/media/${uuid.value}/availability`)
-          const availability = availabilityResp.data || {}
-          const currentDownloadStatus = String(availability.download_status || '').toLowerCase()
-
-          setDownloadState({
-            progress: availability.download_progress,
-            status: availability.download_status,
-            phase: availability.download_phase,
-            availabilityStatus: availability.status,
-          })
-
-          if (currentDownloadStatus === 'completed' || currentDownloadStatus === 'importing') {
-            downloadProgress.value = 100
-            setDownloadState({ progress: 100, status: 'importing' })
-          }
-
-          if (availability.status === 'available') {
-            await resumePlayback()
-            return
-          }
-        } catch (e) {
-          // Progress polling: tolerate transient errors, just log for diagnostics
-          logger.debug('Progress fetch failed', e)
-        }
-
-        const mediaData = await getMediaItem(uuid.value, {
-          load_files: true,
-          load_releases: false,
-          load_external_ids: false,
-        })
-
-        if (mediaData.files && mediaData.files.length > 0) {
-          stop()
-          videoDuration.value = mediaData.duration || 0
-          status.value = ''
-          loading.value = true
-          await onAvailable()
-        }
+        await onAvailable()
       } catch (error) {
-        // A 401 here means token refresh failed (the axios interceptor already
-        // retried) — it is an auth failure, NOT an availability signal, so it
-        // must not resume playback. Let it fall through to the diagnostic log
-        // like any other transient poll error.
-        // Don't spam on every poll tick, but do log so failures are diagnosable
-        logger.debug('Download poll error', error)
+        logger.error('Failed to resume playback after download', error)
       }
     }
+
+    function handleEvent(event, data) {
+      if (event === 'media_available' && String(data?.media_item_id) === guid) {
+        return resumePlayback()
+      }
+    }
+
+    async function poll() {
+      if (pending || !current()) return
+      pending = true
+      try {
+        const availability = await getMediaAvailability(guid)
+        if (!current()) return
+        if (availability.status === 'available') return resumePlayback()
+        const state = normalizeDownloadStatus(availability.download_status)
+        const importing = state === 'completed' || state === 'importing'
+        setDownloadState({
+          progress: importing ? 100 : availability.download_progress,
+          status: importing ? 'importing' : state,
+          phase: availability.download_phase,
+          availabilityStatus: availability.status,
+        })
+      } catch (error) {
+        logger.debug('Download poll error', error)
+      } finally {
+        pending = false
+      }
+    }
+
+    const session = { guid, handleEvent, poll }
+    active = session
+    wsStore.subscribe('media_item', guid, handleEvent)
     poller.start()
   }
 
   function stop() {
     poller.stop()
-    if (downloadHandler) {
-      wsStore.unsubscribe('media_item', subscribedGuid, downloadHandler)
-      downloadHandler = null
-      subscribedGuid = null
-    }
+    if (!active) return
+    const { guid, handleEvent } = active
+    active = null
+    wsStore.unsubscribe('media_item', guid, handleEvent)
   }
 
   // The poller timer is cleared by useInterval's own onBeforeUnmount, but the

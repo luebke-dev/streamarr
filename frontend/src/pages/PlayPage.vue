@@ -551,7 +551,6 @@ const {
   uuid,
   status,
   loading,
-  videoDuration,
   // Games relaunch into the emulator once the ROM lands; everything else
   // resumes video playback. Same download-waiting screen for both.
   onAvailable: () =>

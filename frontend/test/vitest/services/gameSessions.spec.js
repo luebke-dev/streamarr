@@ -2,7 +2,12 @@ import { afterEach, expect, it, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 import { Notify } from 'quasar'
-import { companionForSession, localGameSession, watchDesktopGames } from 'src/services/gameSessions'
+import {
+  canJoinGame,
+  companionForSession,
+  localGameSession,
+  watchDesktopGames,
+} from 'src/services/gameSessions'
 
 vi.mock('boot/axios', () => ({ api }))
 vi.mock('quasar', () => ({ Notify: { create: vi.fn() } }))
@@ -99,4 +104,32 @@ it('dismisses the takeover prompt on joining and stays quiet even if another dev
   row.input_idle_seconds = 2000
   await vi.advanceTimersByTimeAsync(30000)
   expect(Notify.create).toHaveBeenCalledTimes(1)
+})
+
+it('only offers a new connection to parked or single-device games', () => {
+  expect(canJoinGame({ devices: 0 })).toBe(true)
+  expect(canJoinGame({ devices: 1 })).toBe(true)
+  for (const devices of [2, 3, -1, null, undefined]) {
+    expect(canJoinGame({ devices })).toBe(false)
+  }
+  expect(canJoinGame(null)).toBe(false)
+})
+
+it('removes a desktop invitation once the remote game ends', async () => {
+  vi.useFakeTimers()
+  vi.spyOn(document, 'hasFocus').mockReturnValue(true)
+  const auth = reactive({ initialized: true, isLoggedIn: true, user: { guid: 'a' } })
+  const dismiss = vi.fn()
+  Notify.create.mockReturnValueOnce(dismiss)
+  api.get.mockResolvedValueOnce({ data: [{ session_id: 's', media_id: 'g', devices: 1 }] })
+  api.get.mockResolvedValue({ data: [] })
+  stop = watchDesktopGames(
+    {},
+    auth,
+    async () => true,
+    (key) => key,
+  )
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(api.get).toHaveBeenCalledWith('/api/lightrays/sessions', { params: { previews: false } })
+  expect(dismiss).toHaveBeenCalledTimes(1)
 })

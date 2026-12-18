@@ -23,33 +23,21 @@ export default defineBoot(({ app, router }) => {
     await router.replace('/auth/login')
   }
 
-  // Watch for authentication changes
+  // Login often changes both values in the same tick. Open one connection
+  // and preserve the active subscriptions across a token refresh.
   watch(
-    () => authStore.isAuthenticated,
-    (isAuthenticated) => {
-      if (isAuthenticated) {
-        logger.debug('[WebSocket Boot] User authenticated, connecting...')
-        onGlobalEvent('device_revoked', revoked)
-        connect()
-      } else {
-        logger.debug('[WebSocket Boot] User logged out, disconnecting...')
+    [() => authStore.isAuthenticated, () => authStore.accessToken, () => getServerUrl()],
+    ([authenticated], [wasAuthenticated]) => {
+      if (!authenticated) {
         disconnect()
+        return
       }
+      if (wasAuthenticated) disconnect({ clearHandlers: false })
+      onGlobalEvent('device_revoked', revoked)
+      connect()
     },
     { immediate: true },
   )
-
-  // Reconnect after a token refresh. Watching the reactive store ref instead
-  // of polling localStorage means this fires exactly once per rotation.
-  watch([() => authStore.accessToken, () => getServerUrl()], ([newToken]) => {
-    if (newToken && authStore.isAuthenticated) {
-      logger.debug('[WebSocket Boot] Token or route changed, reconnecting...')
-      disconnect({ clearHandlers: false })
-      setTimeout(() => {
-        connect()
-      }, 100)
-    }
-  })
 
   // Make WebSocket available globally via app.config for debugging
   app.config.globalProperties.$websocket = {

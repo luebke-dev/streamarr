@@ -49,7 +49,7 @@
           <q-item-section side
             ><div class="row no-wrap">
               <q-btn
-                v-if="s.devices < 2"
+                v-if="canJoinGame(s)"
                 flat
                 dense
                 round
@@ -96,7 +96,7 @@
               notice ? t('viewingHistory.idleGame', { minutes: notice.minutes }) : detail.message
             }}
             <q-btn
-              v-if="notice?.session && notice.session.devices < 2"
+              v-if="canJoinGame(notice?.session)"
               flat
               color="primary"
               :label="t('viewingHistory.joinGame')"
@@ -129,7 +129,13 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { inbox, gameNotice } from 'src/services/inbox'
-import { activeGames, endOwnGame, gameRoute, localGameSession } from 'src/services/gameSessions'
+import {
+  activeGames,
+  canJoinGame,
+  endOwnGame,
+  gameRoute,
+  localGameSession,
+} from 'src/services/gameSessions'
 const q = useQuasar(),
   router = useRouter(),
   auth = useAuthStore(),
@@ -218,7 +224,7 @@ async function expand(item) {
   })
 }
 function join(session) {
-  if (localGameSession.value) return
+  if (localGameSession.value || !canJoinGame(session)) return
   open.value = false
   void router.push(gameRoute(session))
 }

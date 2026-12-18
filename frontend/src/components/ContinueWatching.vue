@@ -11,7 +11,7 @@
           :aria-label="
             isActive(item) ? getTitle(item) + ' · ' + $t('viewingHistory.liveGame') : getTitle(item)
           "
-          :aria-disabled="item.live?.devices >= 2"
+          :aria-disabled="!!item.live && !canJoinGame(item.live)"
           role="button"
           tabindex="0"
           @keydown.enter.prevent="navigateToDetail(item)"
@@ -38,7 +38,7 @@
 
             <!-- Play button in center -->
             <q-icon
-              v-if="!(item.live?.devices >= 2)"
+              v-if="!item.live || canJoinGame(item.live)"
               name="mdi-play-circle"
               size="48px"
               color="white"
@@ -49,7 +49,7 @@
             <!-- Bottom overlay with title and progress -->
             <div class="absolute-bottom content-overlay q-pa-sm">
               <div class="text-subtitle2 ellipsis-2-lines text-white">{{ getTitle(item) }}</div>
-              <div v-if="item.live?.devices >= 2" class="text-caption">
+              <div v-if="!!item.live && !canJoinGame(item.live)" class="text-caption">
                 {{ $t('viewingHistory.twoDevices') }}
               </div>
               <q-linear-progress
@@ -79,7 +79,7 @@ import { useI18n } from 'vue-i18n'
 import { useViewingHistory } from 'src/composables/useViewingHistory'
 import { getArtworkImageUrl, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
-import { activeGames, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
+import { activeGames, canJoinGame, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
 import { useInterval } from 'src/composables/useInterval'
 import { logger } from 'src/utils/logger'
@@ -150,7 +150,7 @@ export default defineComponent({
     })
     function navigateToPlay(item) {
       if (!item.live) return playHistory(item)
-      if (item.live.devices < 2) return router.push(gameRoute(item.live))
+      if (canJoinGame(item.live)) return router.push(gameRoute(item.live))
       refreshSessions()
     }
     const loading = ref(false)
@@ -254,6 +254,7 @@ export default defineComponent({
 
     return {
       continueWatchingItems,
+      canJoinGame,
       supportsGames,
       loading,
       navigateToPlay,

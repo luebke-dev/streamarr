@@ -1,0 +1,94 @@
+import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
+import { useDownloadPolling } from 'src/composables/useDownloadPolling'
+import { useMediaAvailability } from 'src/composables/useMediaAvailability'
+import { getMediaAvailability } from 'src/services/mediaService'
+
+const socket = vi.hoisted(() => ({ subscribe: vi.fn(), unsubscribe: vi.fn() }))
+vi.mock('src/composables/useWebSocket', () => ({ useWebSocket: () => socket }))
+vi.mock('src/services/mediaService', () => ({ getMediaAvailability: vi.fn() }))
+
+let wrapper
+function setup(factory) {
+  let state
+  wrapper = mount({
+    setup() {
+      state = factory()
+      return () => null
+    },
+  })
+  return state
+}
+
+beforeEach(() => vi.useFakeTimers())
+afterEach(() => {
+  wrapper?.unmount()
+  vi.useRealTimers()
+  vi.resetAllMocks()
+})
+
+function waitingPlayer() {
+  const onAvailable = vi.fn()
+  const uuid = ref('episode')
+  const polling = setup(() =>
+    useDownloadPolling({ uuid, status: ref('downloading'), loading: ref(false), onAvailable }),
+  )
+  polling.start()
+  return { polling, onAvailable, uuid }
+}
+
+it('resumes once when a socket event wins against a slow availability request', async () => {
+  const { onAvailable } = waitingPlayer()
+  const response = Promise.withResolvers()
+  getMediaAvailability.mockReturnValue(response.promise)
+  await vi.advanceTimersByTimeAsync(15000)
+  expect(getMediaAvailability).toHaveBeenCalledTimes(1)
+  const [, id, notify] = socket.subscribe.mock.calls[0]
+  await notify('media_available', { media_item_id: id })
+  response.resolve({ status: 'available' })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(onAvailable).toHaveBeenCalledTimes(1)
+  expect(socket.unsubscribe).toHaveBeenCalledWith('media_item', id, notify)
+})
+
+it('ignores stale requests after restarting polling for the same episode', async () => {
+  const { polling, onAvailable } = waitingPlayer()
+  const response = Promise.withResolvers()
+  getMediaAvailability
+    .mockReturnValueOnce(response.promise)
+    .mockResolvedValueOnce({ status: 'downloading', download_progress: 42 })
+  await vi.advanceTimersByTimeAsync(5000)
+  polling.start()
+  response.resolve({ status: 'available' })
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(onAvailable).not.toHaveBeenCalled()
+  expect(polling.downloadProgress.value).toBe(42)
+})
+
+it('keeps the main subscription, follows the episode and ignores late replies on navigation', async () => {
+  const mediaItem = ref({ guid: 'show' })
+  const handler = vi.fn()
+  const detail = setup(() =>
+    useMediaAvailability({ mediaItem, ...socket, getWebSocketHandler: () => handler }),
+  )
+  getMediaAvailability
+    .mockResolvedValueOnce({ target_guid: 'show' })
+    .mockResolvedValueOnce({ target_guid: 'one' })
+    .mockResolvedValueOnce({ target_guid: 'one' })
+  await detail.refreshAvailability()
+  await detail.refreshAvailability()
+  await detail.refreshAvailability()
+  expect(socket.unsubscribe).not.toHaveBeenCalled()
+  expect(socket.subscribe).toHaveBeenCalledTimes(1)
+  const response = Promise.withResolvers()
+  getMediaAvailability.mockReturnValueOnce(response.promise)
+  const pending = detail.refreshAvailability()
+  detail.clearAvailabilityTimers()
+  detail.unsubscribeAvailabilityTarget()
+  response.resolve({ target_guid: 'two', status: 'downloading' })
+  await pending
+  expect(socket.unsubscribe).toHaveBeenCalledWith('media_item', 'one', handler)
+  expect(socket.subscribe).toHaveBeenCalledTimes(1)
+  expect(vi.getTimerCount()).toBe(0)
+})
