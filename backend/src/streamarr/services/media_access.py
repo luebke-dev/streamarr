@@ -16,7 +16,7 @@ from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.user import User
 from streamarr.schemas.group import EffectivePermissions
 from streamarr.services.permission import MEDIA_TYPE_TO_LIBRARY
-from streamarr.utils.age_rating import is_allowed
+from streamarr.utils.age_rating import age_filter_clause, is_allowed
 
 
 def _media_type_value(media_type: MediaType | str | None) -> str | None:
@@ -55,6 +55,14 @@ def allowed_media_types_for_permissions(
         for media_type in MediaType
         if library_for_media_type(media_type) in allowed_libraries
     ]
+
+
+def visible_items(query, user: User, permissions: EffectivePermissions, *, model=MediaItem):
+    """Apply the same library and parental filters to an item or its SQL alias."""
+    types = allowed_media_types_for_permissions(user, permissions)
+    if types is not None:
+        query = query.where(model.media_type.in_(types))
+    return query.where(age_filter_clause(max_age_for_user(user), model=model))
 
 
 def can_access_library(

@@ -98,7 +98,7 @@ def is_allowed(min_age: int | None, parental_max_age: int | None) -> bool:
     return min_age <= parental_max_age
 
 
-def age_filter_clause(user_max_age: int | None):
+def age_filter_clause(user_max_age: int | None, *, model=None):
     """Return a SQLAlchemy clause that keeps rows a user is allowed to see.
 
     Usage:
@@ -114,4 +114,5 @@ def age_filter_clause(user_max_age: int | None):
 
     if user_max_age is None:
         return true()
-    return or_(MediaItem.min_age.is_(None), MediaItem.min_age <= user_max_age)
+    item = MediaItem if model is None else model
+    return or_(item.min_age.is_(None), item.min_age <= user_max_age)

@@ -1,7 +1,7 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import ForeignKey, UniqueConstraint, func, text, types
+from sqlalchemy import ForeignKey, Index, UniqueConstraint, func, text, types
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import Base
@@ -10,6 +10,8 @@ from . import Base
 class ViewingHistory(Base):
     __tablename__ = "viewing_history"
     __table_args__ = (
+        Index("ix_viewing_history_user_watched", "user_guid", "last_watched_at"),
+        Index("ix_viewing_history_user_updated", "user_guid", "updated_at"),
         UniqueConstraint(
             "user_guid", "media_item_guid", name="uq_viewing_history_user_item"
         ),

@@ -32,7 +32,7 @@ from streamarr.services.admin_playbacks import (
     playback_ref,
     track_player,
 )
-from streamarr.services.media_access import require_media_read_access
+from streamarr.services.media_access import get_visible_media_item
 from streamarr.services.viewing_history import (
     ViewingHistoryService,
     _extract_episode_hierarchy,
@@ -170,25 +170,6 @@ def _item_playstate_extra_data(data: ItemPlaystateReport) -> str | None:
         extra_data["client_session_id"] = session_id
 
     return json.dumps(extra_data, sort_keys=True) if extra_data else None
-
-
-async def _require_readable_media_item(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-    item_guid: uuid.UUID,
-) -> MediaItem:
-    """Load a media item and enforce the central read policy for the user."""
-    media_item = await db.get(MediaItem, item_guid)
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-    require_media_read_access(
-        current_user,
-        permissions,
-        media_item,
-        hide_age_denials=True,
-    )
-    return media_item
 
 
 async def _resolve_item_playstate_device_guid(
@@ -434,8 +415,7 @@ def _history_to_recently_watched(item) -> RecentlyWatchedItem:
     )
 
 
-async def _history_to_playstate_session(
-    db: DatabaseSession,
+def _history_to_playstate_session(
     item: ViewingHistory,
 ) -> PlaystateSessionRead | None:
     extra_data = _load_extra_data(item.extra_data)
@@ -446,7 +426,7 @@ async def _history_to_playstate_session(
     if not isinstance(last_event, dict):
         return None
 
-    media_item = await db.get(MediaItem, item.media_item_guid) if item.media_item_guid else None
+    media_item = item.media_item
 
     event_name = str(last_event.get("event_name") or "progress")
     raw_device_guid = last_event.get("device_guid")
@@ -472,16 +452,10 @@ async def _history_to_playstate_session(
         or str(item.guid)
     )
     playlist_guid, playlist_index = _playlist_context(extra_data)
-    if last_event.get("playlist_guid"):
-        try:
-            playlist_guid = uuid.UUID(str(last_event["playlist_guid"]))
-        except ValueError:
-            pass
-    if last_event.get("playlist_index") is not None:
-        try:
-            playlist_index = int(last_event["playlist_index"])
-        except (TypeError, ValueError):
-            pass
+    event_playlist, event_index = _playlist_context(last_event)
+    playlist_guid = event_playlist or playlist_guid
+    if event_index is not None:
+        playlist_index = event_index
     is_playing = bool(last_event.get("is_playing")) and event_name not in {
         "pause",
         "stop",
@@ -505,95 +479,6 @@ async def _history_to_playstate_session(
         is_paused=event_name == "pause",
         event_name=event_name,
         reported_at=reported_at,
-    )
-
-
-async def _get_show_next_up_item(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    show: MediaItem,
-) -> NextUpItem | None:
-    service = ViewingHistoryService(db)
-    seasons = await service.list_child_items(show.guid)
-    if not seasons:
-        return None
-
-    episodes = await service.list_child_items_of(
-        [season.guid for season in seasons]
-    )
-    if not episodes:
-        return None
-
-    season_number_by_guid = {
-        season.guid: season.sequence_number for season in seasons
-    }
-    ordered_episodes = sorted(
-        episodes,
-        key=lambda episode: (
-            season_number_by_guid.get(episode.parent_guid) or 0,
-            episode.sequence_number or 0,
-            episode.created_at,
-        ),
-    )
-    episode_guids = [episode.guid for episode in ordered_episodes]
-    history_items = await service.get_user_history_for_items(
-        current_user.guid, episode_guids
-    )
-    episode_index_by_guid = {
-        episode.guid: index for index, episode in enumerate(ordered_episodes)
-    }
-
-    for history in history_items:
-        if not history.is_completed and history.progress_percentage > 5:
-            index = episode_index_by_guid.get(history.media_item_guid)
-            if index is None:
-                continue
-            episode = ordered_episodes[index]
-            return NextUpItem(
-                show_guid=show.guid,
-                show_title=show.title,
-                season_number=season_number_by_guid.get(episode.parent_guid),
-                episode_number=episode.sequence_number,
-                action="resume",
-                progress_seconds=history.progress_seconds,
-                episode=_media_item_read_shallow(episode),
-            )
-
-    completed_history_items = sorted(
-        (history for history in history_items if history.is_completed),
-        key=lambda history: episode_index_by_guid.get(history.media_item_guid, -1),
-        reverse=True,
-    )
-    for history in completed_history_items:
-        index = episode_index_by_guid.get(history.media_item_guid)
-        if index is None:
-            continue
-        next_index = index + 1
-        if next_index < len(ordered_episodes):
-            episode = ordered_episodes[next_index]
-            action = "next"
-        else:
-            episode = ordered_episodes[0]
-            action = "replay"
-        return NextUpItem(
-            show_guid=show.guid,
-            show_title=show.title,
-            season_number=season_number_by_guid.get(episode.parent_guid),
-            episode_number=episode.sequence_number,
-            action=action,
-            progress_seconds=0,
-            episode=_media_item_read_shallow(episode),
-        )
-
-    episode = ordered_episodes[0]
-    return NextUpItem(
-        show_guid=show.guid,
-        show_title=show.title,
-        season_number=season_number_by_guid.get(episode.parent_guid),
-        episode_number=episode.sequence_number,
-        action="start",
-        progress_seconds=0,
-        episode=_media_item_read_shallow(episode),
     )
 
 
@@ -624,6 +509,29 @@ async def list_viewing_history(
     )
 
 
+async def _save_history(
+    db: DatabaseSession,
+    user: CurrentUser,
+    item_guid: uuid.UUID,
+    data: ViewingHistoryCreate | PlaystateReport,
+    percentage: float | None,
+    extra_data,
+) -> ViewingHistory:
+    try:
+        return await ViewingHistoryService(db).create_or_update(
+            user_guid=user.guid,
+            media_item_guid=item_guid,
+            progress_seconds=data.progress_seconds,
+            duration_seconds=data.duration_seconds,
+            progress_percentage=percentage,
+            extra_data=extra_data,
+        )
+    except ValueError as exc:
+        if str(exc) == "media_item_not_found":
+            raise HTTPException(status_code=404, detail="Media item not found") from exc
+        raise
+
+
 @router.post("", response_model=ViewingHistoryRead)
 async def create_or_update_viewing_history(
     db: DatabaseSession,
@@ -640,23 +548,11 @@ async def create_or_update_viewing_history(
             detail="A content GUID must be provided (content_guid, movie_guid, episode_guid, or song_guid)",
         )
 
-    await _require_readable_media_item(db, current_user, permissions, media_item_guid)
+    await get_visible_media_item(db, media_item_guid, current_user, permissions)
 
-    service = ViewingHistoryService(db)
-    try:
-        item = await service.create_or_update(
-            user_guid=current_user.guid,
-            media_item_guid=media_item_guid,
-            progress_seconds=data.progress_seconds,
-            duration_seconds=data.duration_seconds,
-            progress_percentage=data.progress_percentage,
-            extra_data=data.extra_data,
-        )
-    except ValueError as e:
-        if str(e) == "media_item_not_found":
-            raise HTTPException(status_code=404, detail="Media item not found")
-        raise
-
+    item = await _save_history(
+        db, current_user, media_item_guid, data, data.progress_percentage, data.extra_data
+    )
     return _history_to_read(item, data)
 
 
@@ -666,21 +562,15 @@ async def _record_playstate(
     permissions: UserPermissionsDep,
     data: PlaystateReport,
 ) -> PlaystateReportResponse:
-    await _require_readable_media_item(db, current_user, permissions, data.content_guid)
+    media_item = await get_visible_media_item(db, data.content_guid, current_user, permissions)
 
     device = None
-    media_item = None
     if data.device_guid:
         device = await db.get(Device, data.device_guid)
         if not device or device.user_id != current_user.guid:
             raise HTTPException(status_code=404, detail="Device not found")
-        media_item = await db.get(MediaItem, data.content_guid)
 
     now = datetime.now(UTC)
-    existing_history = await ViewingHistoryService(db).get_history_entry(
-        current_user.guid, data.content_guid
-    )
-    extra_data = _merge_playstate_extra_data(existing_history, data, now)
     progress_percentage = data.progress_percentage
     is_playing = data.is_playing
     if data.event_name in {"pause", "stop", "finish"}:
@@ -688,26 +578,19 @@ async def _record_playstate(
     if data.event_name == "finish":
         progress_percentage = 100.0
 
-    service = ViewingHistoryService(db)
-    try:
-        item = await service.create_or_update(
-            user_guid=current_user.guid,
-            media_item_guid=data.content_guid,
-            progress_seconds=data.progress_seconds,
-            duration_seconds=data.duration_seconds,
-            progress_percentage=progress_percentage,
-            extra_data=extra_data,
-        )
-    except ValueError as e:
-        if str(e) == "media_item_not_found":
-            raise HTTPException(status_code=404, detail="Media item not found")
-        raise
+    item = await _save_history(
+        db, current_user, data.content_guid, data, progress_percentage,
+        lambda existing: _merge_playstate_extra_data(existing, data, now),
+    )
 
     updated_device_guid = None
     if device:
-        ended = data.event_name in {"stop","finish"}
+        ended = data.event_name in {"stop", "finish"}
         changed = device.is_playing != is_playing or device.current_media_guid != data.content_guid or ended
-        track_player(db, device, None if ended else data.content_guid, is_playing, now, "finished" if data.event_name=="finish" or progress_percentage==100 else "stopped")
+        track_player(
+            db, device, None if ended else data.content_guid, is_playing, now,
+            "finished" if progress_percentage == 100 else "stopped",
+        )
         info = dict(device.device_info or {})
         if data.client_session_id and not ended:
             info["playback_ref"] = playback_ref(data.client_session_id)
@@ -717,20 +600,15 @@ async def _record_playstate(
             device.device_info = info
         device.is_playing = is_playing
         device.current_media_guid = data.content_guid
-        device.current_media_type = data.media_type or (
-            media_item.media_type.value.lower() if media_item else None
-        )
-        device.current_media_title = data.media_title or (
-            media_item.title if media_item else None
-        )
+        device.current_media_type = data.media_type or media_item.media_type.value.lower()
+        device.current_media_title = data.media_title or media_item.title
         device.current_playback_position = data.progress_seconds
         device.current_playback_duration = data.duration_seconds or 0
         device.playback_updated_at = now
         device.last_activity = now
         device.updated_at = now
-        await db.commit()
-        await db.refresh(device)
         updated_device_guid = device.guid
+        await db.commit()
         if changed:
             await playback_changed()
 
@@ -740,7 +618,7 @@ async def _record_playstate(
         progress_seconds=data.progress_seconds,
         duration_seconds=data.duration_seconds,
         progress_percentage=progress_percentage,
-        extra_data=extra_data,
+        extra_data=item.extra_data,
     )
     return PlaystateReportResponse(
         history=_history_to_read(item, history_data),
@@ -819,7 +697,7 @@ async def list_playstate_sessions(
     )
     sessions: dict[str, PlaystateSessionRead] = {}
     for history in rows:
-        session = await _history_to_playstate_session(db, history)
+        session = _history_to_playstate_session(history)
         if session is None:
             continue
         if active_only and not (session.is_playing or session.is_paused):
@@ -872,24 +750,31 @@ async def get_continue_watching(
 async def get_next_up(
     db: DatabaseSession,
     current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     show_guid: uuid.UUID | None = Query(None, description="Optional show GUID"),
     limit: int = Query(20, ge=1, le=100, description="Maximum shows to return"),
     include_unwatched: bool = Query(True),
 ):
     """Return one next actionable episode per show."""
-    shows = await ViewingHistoryService(db).list_top_level_shows(show_guid, limit)
-    next_up_items: list[NextUpItem] = []
-    for show in shows:
-        item = await _get_show_next_up_item(db, current_user, show)
-        if not item:
-            continue
-        if not include_unwatched and item.action == "start":
-            continue
-        next_up_items.append(item)
-
+    service = ViewingHistoryService(db)
+    shows = await service.list_top_level_shows(current_user, permissions, show_guid, limit)
     if show_guid and not shows:
         raise HTTPException(status_code=404, detail="Show not found")
-    return next_up_items
+    choices = await service.next_up_for_shows(
+        current_user, permissions, shows, include_unwatched=include_unwatched
+    )
+    return [
+        NextUpItem(
+            show_guid=show.guid,
+            show_title=show.title,
+            season_number=number,
+            episode_number=episode.sequence_number,
+            action=action,
+            progress_seconds=progress,
+            episode=_media_item_read_shallow(episode),
+        )
+        for show, episode, number, action, progress in choices
+    ]
 
 
 @router.get("/recently-watched", response_model=list[RecentlyWatchedItem])

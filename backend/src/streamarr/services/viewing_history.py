@@ -8,22 +8,27 @@ import json
 import logging
 import math
 import uuid
+from collections import defaultdict
+from collections.abc import Callable
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, joinedload, selectinload
 
 from streamarr.models.device import Device
 from streamarr.models.friendship import Friendship, FriendshipStatus
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.viewing_history import ViewingHistory
 from streamarr.services.library import MEDIA_ITEM_LOAD_OPTIONS
+from streamarr.services.media_access import visible_items
 from streamarr.services.media_hierarchy import (
     SHOW,
     hierarchy_labels,
     is_show_tree,
+    season_number,
     show_level,
 )
+from streamarr.services.show_resume import select_next_episode
 
 
 def _episode_filter():
@@ -159,6 +164,20 @@ def _calculate_progress(progress_seconds: float, duration_seconds: float | None)
     return pct, pct >= COMPLETION_THRESHOLD
 
 
+def _apply_progress(history: ViewingHistory, percentage: float | None, *, is_new: bool) -> None:
+    """Explicit progress (e.g. book pages) takes precedence over elapsed time."""
+    if percentage is not None:
+        history.progress_percentage = percentage
+        history.is_completed = percentage >= COMPLETION_THRESHOLD
+        return
+    if not is_new and not (history.duration_seconds and history.duration_seconds > 0):
+        return
+    pct, completed = _calculate_progress(history.progress_seconds, history.duration_seconds)
+    history.progress_percentage = pct
+    if is_new or completed or pct < UNCOMPLETE_THRESHOLD:
+        history.is_completed = completed
+
+
 def _load_history_extra_data(history: ViewingHistory | None) -> dict:
     """Parse a history row's JSON ``extra_data`` into a dict (empty if absent)."""
     if not history or not history.extra_data:
@@ -225,7 +244,7 @@ class ViewingHistoryService:
         progress_seconds: float,
         duration_seconds: float | None = None,
         progress_percentage: float | None = None,
-        extra_data: str | None = None,
+        extra_data: str | None | Callable[[ViewingHistory | None], str] = None,
     ) -> ViewingHistory:
         """Create or update viewing history for a media item.
 
@@ -239,70 +258,24 @@ class ViewingHistoryService:
             logger.debug("Media item not found for viewing history: media_item_guid=%s", media_item_guid)
             raise ValueError("media_item_not_found")
 
-        query = select(ViewingHistory).where(
-            ViewingHistory.user_guid == user_guid,
-            ViewingHistory.media_item_guid == media_item_guid,
-        )
-        result = await self.db.execute(query)
-        existing = result.scalar_one_or_none()
-
-        # Clamp against whichever duration is known: the caller's, or the one
-        # already stored for this item.
-        progress_seconds = _clamp_progress(
-            progress_seconds,
-            duration_seconds or (existing.duration_seconds if existing else None),
-        )
-
-        if existing:
-            was_completed = existing.is_completed
-            existing.progress_seconds = progress_seconds
-            if duration_seconds:
-                existing.duration_seconds = duration_seconds
-
-            # For books: use direct percentage if provided
-            if progress_percentage is not None:
-                existing.progress_percentage = progress_percentage
-                existing.is_completed = progress_percentage >= COMPLETION_THRESHOLD
-            elif existing.duration_seconds and existing.duration_seconds > 0:
-                pct, completed = _calculate_progress(existing.progress_seconds, existing.duration_seconds)
-                existing.progress_percentage = pct
-                if completed:
-                    existing.is_completed = True
-                elif pct < UNCOMPLETE_THRESHOLD:
-                    existing.is_completed = False
-
-            if extra_data is not None:
-                existing.extra_data = extra_data
-
-            await self.db.commit()
-            await self.db.refresh(existing)
-            logger.debug("Updated viewing history user=%s media=%s progress=%.1f%%", user_guid, media_item_guid, existing.progress_percentage)
-            if existing.is_completed and not was_completed:
-                await _enqueue_rec_rebuilds_for_watcher_and_friends(self.db, user_guid)
-            return existing
-
-        pct, is_completed = _calculate_progress(progress_seconds, duration_seconds)
-        if progress_percentage is not None:
-            pct = progress_percentage
-            is_completed = progress_percentage >= COMPLETION_THRESHOLD
-
-        new_history = ViewingHistory(
-            user_guid=user_guid,
-            media_item_guid=media_item_guid,
-            progress_seconds=progress_seconds,
-            duration_seconds=duration_seconds,
-            progress_percentage=pct,
-            is_completed=is_completed,
-            extra_data=extra_data,
-        )
-
-        self.db.add(new_history)
+        existing = await self.get_history_entry(user_guid, media_item_guid)
+        history = existing or ViewingHistory(user_guid=user_guid, media_item_guid=media_item_guid)
+        was_completed = bool(history.is_completed)
+        if callable(extra_data):
+            extra_data = extra_data(existing)
+        if extra_data is not None:
+            history.extra_data = extra_data
+        if duration_seconds or existing is None:
+            history.duration_seconds = duration_seconds
+        history.progress_seconds = _clamp_progress(progress_seconds, history.duration_seconds)
+        _apply_progress(history, progress_percentage, is_new=existing is None)
+        if existing is None:
+            self.db.add(history)
         await self.db.commit()
-        await self.db.refresh(new_history)
-        logger.debug("Created viewing history user=%s media=%s progress=%.1f%%", user_guid, media_item_guid, pct)
-        if is_completed:
+        await self.db.refresh(history)
+        if history.is_completed and not was_completed:
             await _enqueue_rec_rebuilds_for_watcher_and_friends(self.db, user_guid)
-        return new_history
+        return history
 
     async def update_playback_preferences(
         self,
@@ -537,7 +510,7 @@ class ViewingHistoryService:
         return result.scalar_one_or_none()
 
     async def list_top_level_shows(
-        self, show_guid: uuid.UUID | None = None, limit: int = 20
+        self, user, permissions, show_guid: uuid.UUID | None = None, limit: int = 20
     ) -> list[MediaItem]:
         """Top-level show items (optionally one show), title-ordered."""
         query = select(MediaItem).where(
@@ -546,41 +519,76 @@ class ViewingHistoryService:
         )
         if show_guid:
             query = query.where(MediaItem.guid == show_guid)
-        query = query.order_by(MediaItem.title.asc()).limit(limit)
+        query = visible_items(query, user, permissions).order_by(MediaItem.title, MediaItem.guid).limit(limit)
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
-    async def list_child_items(self, parent_guid: uuid.UUID) -> list[MediaItem]:
-        """Direct children of a media item, sequence/creation ordered."""
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.parent_guid == parent_guid)
-            .order_by(MediaItem.sequence_number.asc(), MediaItem.created_at.asc())
-        )
-        return list(result.scalars().all())
-
-    async def list_child_items_of(
-        self, parent_guids: list[uuid.UUID]
-    ) -> list[MediaItem]:
-        """All children whose parent is in ``parent_guids`` (unordered)."""
-        result = await self.db.execute(
-            select(MediaItem).where(MediaItem.parent_guid.in_(parent_guids))
-        )
-        return list(result.scalars().all())
-
-    async def get_user_history_for_items(
-        self, user_guid: uuid.UUID, item_guids: list[uuid.UUID]
-    ) -> list[ViewingHistory]:
-        """User's history rows for ``item_guids``, newest-watched first."""
-        result = await self.db.execute(
-            select(ViewingHistory)
+    async def next_up_for_shows(
+        self, user, permissions, shows: list[MediaItem], *, include_unwatched: bool
+    ) -> list[tuple[MediaItem, MediaItem, int | None, str, int]]:
+        """Load the sequence and progress in bulk, then only the selected episodes."""
+        if not shows:
+            return []
+        season = aliased(MediaItem)
+        query = (
+            select(
+                season.parent_guid.label("show_guid"),
+                season.sequence_number,
+                season.title,
+                MediaItem.guid.label("episode_guid"),
+                MediaItem.sequence_number.label("episode_number"),
+                MediaItem.created_at,
+                ViewingHistory.media_item_guid,
+                ViewingHistory.progress_percentage,
+                ViewingHistory.progress_seconds,
+                ViewingHistory.is_completed,
+            )
+            .select_from(season)
+            .join(MediaItem, MediaItem.parent_guid == season.guid)
+            .outerjoin(
+                ViewingHistory,
+                and_(
+                    ViewingHistory.user_guid == user.guid,
+                    ViewingHistory.media_item_guid == MediaItem.guid,
+                ),
+            )
             .where(
-                ViewingHistory.user_guid == user_guid,
-                ViewingHistory.media_item_guid.in_(item_guids),
+                season.parent_guid.in_([show.guid for show in shows]),
+                season.media_type.in_((MediaType.SHOWS, MediaType.SEASONS)),
+                MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES)),
             )
             .order_by(ViewingHistory.last_watched_at.desc())
         )
-        return list(result.scalars().all())
+        query = visible_items(query, user, permissions, model=season)
+        rows = await self.db.execute(visible_items(query, user, permissions))
+        grouped = defaultdict(list)
+        numbers = {}
+        for row in rows:
+            grouped[row.show_guid].append(row)
+            numbers[row.episode_guid] = season_number(row)
+        choices = []
+        for show in shows:
+            entries = grouped.get(show.guid)
+            if not entries:
+                continue
+            ordered = sorted(entries, key=lambda row: (
+                numbers[row.episode_guid] or 0, row.episode_number or 0, row.created_at, row.episode_guid,
+            ))
+            target, action, seconds = select_next_episode(
+                [row.episode_guid for row in ordered], entries, furthest_completed=True
+            )
+            if include_unwatched or action != "start":
+                choices.append((show, target, action, seconds))
+        if not choices:
+            return []
+        episodes = await self.db.scalars(
+            select(MediaItem).where(MediaItem.guid.in_([choice[1] for choice in choices]))
+        )
+        by_id = {episode.guid: episode for episode in episodes}
+        return [
+            (show, by_id[target], numbers[target], action, seconds)
+            for show, target, action, seconds in choices if target in by_id
+        ]
 
     async def get_history_entry(
         self, user_guid: uuid.UUID, media_item_guid: uuid.UUID
@@ -601,6 +609,7 @@ class ViewingHistoryService:
         result = await self.db.execute(
             select(ViewingHistory)
             .where(ViewingHistory.user_guid == user_guid)
+            .options(joinedload(ViewingHistory.media_item).load_only(MediaItem.title, MediaItem.media_type))
             .order_by(ViewingHistory.updated_at.desc())
             .limit(limit)
         )
