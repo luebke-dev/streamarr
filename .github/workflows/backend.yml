@@ -54,8 +54,8 @@ jobs:
           src/streamarr/api/v1/ws.py src/streamarr/computing/docker.py
           src/streamarr/libraries/video_scoring.py
           src/streamarr/indexers/nab.py
-          src/streamarr/api/v1/{acquisition,backups,lightrays}.py
-          src/streamarr/services/{recommendation,setup_graphics,media_serializer}.py
+          src/streamarr/api/v1/{acquisition,backups,lightrays,viewing_history,webhooks}.py
+          src/streamarr/services/{recommendation,setup_graphics,media_serializer,viewing_history,media_access}.py
           src/streamarr/smart_collections/resolver.py src/streamarr/overlays/conditions.py
           src/streamarr/config.py src/streamarr/services/{metrics_sampler,observability,group,permission,system_settings,websocket,release_search}.py
       - name: Ruff production sources
