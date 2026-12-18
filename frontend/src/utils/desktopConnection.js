@@ -12,14 +12,48 @@ export async function synchronizeDesktopConnection() {
   if (!isDesktopApp()) return null
   const connection = await invoke('desktop_connection')
   const url = new URL(connection.server_url)
-  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password ||
-      typeof connection.device_id !== 'string' || !connection.device_id || connection.device_id.length > 128) {
+  if (
+    !['http:', 'https:'].includes(url.protocol) ||
+    url.username ||
+    url.password ||
+    typeof connection.device_id !== 'string' ||
+    !connection.device_id ||
+    connection.device_id.length > 128
+  ) {
     throw new Error('Invalid desktop connection metadata')
   }
   offlineIdentity = connection.offline
   setServerUrl(connection.server_url.replace(/\/+$/, ''))
   setLocalStorageItem(DEVICE_ID_KEY, connection.device_id)
   return connection
+}
+
+// A scanned address never changes the server or TLS settings of a saved profile.
+export async function selectPairingProfile(server) {
+  const profiles = await invoke('list_profiles')
+  const previous = profiles.find((p) => p.is_active)
+  const existing = profiles.find((p) => p.server_url.replace(/\/+$/, '') === server)
+  if (existing?.is_active) return
+  const target =
+    existing ||
+    (await invoke('save_profile', {
+      name: new URL(server).host,
+      serverUrl: server,
+    }))
+  async function rollback() {
+    if (previous) await invoke('set_active_profile', { id: previous.id })
+    if (!existing) await invoke('delete_profile', { id: target.id })
+    if (previous) await synchronizeDesktopConnection()
+  }
+  try {
+    await invoke('set_active_profile', { id: target.id })
+    const connection = await synchronizeDesktopConnection()
+    if (connection?.server_url.replace(/\/+$/, '') !== server) throw new Error('Server mismatch')
+    return rollback
+  } catch (error) {
+    await rollback()
+    throw error
+  }
 }
 
 export async function registerDesktopControls(api) {
@@ -34,7 +68,20 @@ export async function registerDesktopControls(api) {
   const measured = await invoke('capabilities')
   return api.put(path, {
     ...current,
-    supported_commands: ['play', 'play_media', 'play_command', 'pause', 'resume', 'stop', 'seek', 'volume', 'next', 'previous', 'skip_forward', 'skip_backward'],
+    supported_commands: [
+      'play',
+      'play_media',
+      'play_command',
+      'pause',
+      'resume',
+      'stop',
+      'seek',
+      'volume',
+      'next',
+      'previous',
+      'skip_forward',
+      'skip_backward',
+    ],
     supported_video_codecs: measured.video_codecs,
     supported_audio_codecs: measured.audio_codecs,
     supported_containers: measured.containers,

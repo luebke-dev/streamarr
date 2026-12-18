@@ -7,7 +7,7 @@
 
 import { ref, computed } from 'vue'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
-import { getStoredDeviceId } from 'src/utils/deviceIdentity'
+import { getDeviceInfo, getStoredDeviceId } from 'src/utils/deviceIdentity'
 import { logger } from 'src/utils/logger'
 
 // Connection states
@@ -317,7 +317,9 @@ function removeResumeListeners() {
  */
 function sendDeviceStatus(queue) {
   const deviceId = getStoredDeviceId()
+  const { platform, app_version, browser } = getDeviceInfo()
   return send({
+    client_info: { platform, app_version, browser },
     action: 'device_status',
     device_id: deviceId,
     is_playing: currentPlayback.value.isPlaying,

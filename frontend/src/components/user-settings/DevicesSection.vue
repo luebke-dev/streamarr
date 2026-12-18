@@ -40,6 +40,7 @@
       <div class="device-list" :class="{ current: group.current }">
         <article v-for="device in group.items" :key="device.guid">
           <button
+            :id="'account-device-' + device.guid"
             class="device-summary"
             type="button"
             :aria-expanded="expanded === device.guid"
@@ -49,8 +50,23 @@
             <span class="device-copy">
               <strong>{{ deviceTitle(device) }}</strong>
               <span v-if="devicePlatform(device)">{{ devicePlatform(device) }}</span>
-              <span v-if="device.is_playing && device.current_media_title" class="playing"
-                ><q-icon name="mdi-play-circle-outline" /> {{ device.current_media_title }}</span
+              <span v-if="device.is_ws_connected && device.current_media_title" class="playing"
+                ><q-icon
+                  :name="device.is_playing ? 'mdi-play-circle-outline' : 'mdi-pause-circle-outline'"
+                />
+                {{ device.current_media_title }}
+                <template v-if="device.current_playback_duration">
+                  ·
+                  {{
+                    Math.min(
+                      100,
+                      Math.round(
+                        (100 * (device.current_playback_position || 0)) /
+                          device.current_playback_duration,
+                      ),
+                    )
+                  }}%</template
+                ></span
               >
             </span>
             <span class="activity" :class="{ online: device.is_ws_connected }">
@@ -68,6 +84,10 @@
             />
           </button>
           <div v-if="expanded === device.guid" class="device-details">
+            <div v-if="device.device_info?.app_version" class="ip">
+              <q-icon name="mdi-information-outline" size="17px" /> Streamarr
+              {{ device.device_info.app_version }}
+            </div>
             <div v-if="device.last_ip_address" class="ip">
               <q-icon name="mdi-ip-network-outline" size="17px" /> {{ device.last_ip_address }}
             </div>
@@ -196,7 +216,8 @@
 
 <script setup>
 import ApproveDevice from './ApproveDevice.vue'
-import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
+import { useWebSocket } from 'src/composables/useWebSocket'
+import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import * as deviceService from 'src/services/deviceService'
@@ -204,6 +225,8 @@ import { logger } from 'src/utils/logger'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
 import { useOfflineStore } from 'src/stores/offline'
 
+const props = defineProps({ review: { type: String, default: '' } })
+const ws = useWebSocket()
 const emit = defineEmits(['current-device-removed'])
 
 const $q = useQuasar()
@@ -217,9 +240,40 @@ const expanded = ref(null)
 let reloadTimer
 function scheduleReload() {
   clearTimeout(reloadTimer)
-  reloadTimer = setTimeout(loadDevices, 5000)
+  reloadTimer = setTimeout(loadDevices, 350)
 }
-onBeforeUnmount(() => clearTimeout(reloadTimer))
+function playback(data) {
+  const d = devices.value.find((row) => row.device_id === data.device_id)
+  if (!d) return
+  Object.assign(d, {
+    is_playing: data.is_playing,
+    current_media_title: data.media_title,
+    current_playback_position: data.position_seconds,
+    current_playback_duration: data.duration_seconds,
+  })
+}
+const events = {
+  devices_changed: scheduleReload,
+  device_revoked: scheduleReload,
+  device_playback: playback,
+}
+watch(ws.isConnected, (online) => {
+  if (online) scheduleReload()
+})
+onBeforeUnmount(() => {
+  clearTimeout(reloadTimer)
+  for (const [name, fn] of Object.entries(events)) ws.offGlobalEvent(name, fn)
+})
+function reviewDevice() {
+  const d = devices.value.find((row) => row.guid === props.review)
+  if (d && expanded.value !== d.guid) {
+    toggle(d)
+    nextTick(() =>
+      document.getElementById('account-device-' + d.guid)?.scrollIntoView?.({ block: 'center' }),
+    )
+  }
+}
+watch(() => props.review, reviewDevice)
 const groups = computed(() => {
   const current = devices.value.filter(isCurrentDevice)
   const rest = devices.value
@@ -260,7 +314,7 @@ const offlineErrors = ref({})
 const offlineStatuses = offlineStore.statusOrder
 
 async function loadDevices() {
-  if (loading.value) return
+  if (loading.value) return scheduleReload()
   failed.value = false
   loading.value = true
   try {
@@ -452,11 +506,8 @@ function confirmRemoveDevice(device) {
 async function removeDevice(device) {
   try {
     await deviceService.removeMyDevice(device.guid)
+    if (isCurrentDevice(device)) return emit('current-device-removed')
     await loadDevices()
-
-    if (isCurrentDevice(device)) {
-      emit('current-device-removed')
-    }
   } catch (error) {
     $q.notify({ type: 'negative', message: t('settings.deviceRemoveError') })
     logger.error('Failed to remove device:', error)
@@ -464,7 +515,8 @@ async function removeDevice(device) {
 }
 
 onMounted(() => {
-  loadDevices()
+  for (const [name, fn] of Object.entries(events)) ws.onGlobalEvent(name, fn)
+  loadDevices().then(reviewDevice)
 })
 </script>
 

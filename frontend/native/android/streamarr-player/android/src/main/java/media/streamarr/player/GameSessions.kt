@@ -248,7 +248,16 @@ internal object GameSessions {
             }.getOrNull()
             main.post {
                 if (version == generation) {
-                    card?.let { RemoteMedia.update(c, it, background = true) }
+                    card?.let {
+                        RemoteMedia.update(c, it, background = true)
+                        val owner = read(c).optString("owner")
+                        val signIns = it.optJSONArray("sign_ins")
+                        if (owner.isNotBlank() && signIns != null && expiredOwner == null) {
+                            for (i in 0 until signIns.length()) {
+                                runCatching { notifyLogin(c, owner, UUID.fromString(signIns.getString(i)).toString()) }
+                            }
+                        }
+                    }
                     expiredOwner?.let { owner ->
                         RemoteMedia.clear(c)
                         PushTransport.stop(c)
@@ -380,11 +389,39 @@ internal object GameSessions {
         edit.apply()
     }
 
+    private const val loginChannel = "device_sign_ins"
+
+    private fun notifyLogin(c: Context, owner: String, sid: String) {
+        val manager = c.getSystemService(NotificationManager::class.java)
+        val de = java.util.Locale.getDefault().language == "de"
+        if (android.os.Build.VERSION.SDK_INT >= 26) {
+            manager.createNotificationChannel(NotificationChannel(loginChannel,
+                if (de) "Anmeldungen" else "Sign-ins", NotificationManager.IMPORTANCE_DEFAULT))
+        }
+        val nonce = "$owner/${UUID.randomUUID()}"
+        val intent = c.packageManager.getLaunchIntentForPackage(c.packageName) ?: return
+        intent.setAction("media.streamarr.review.$sid")
+            .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NEW_TASK)
+            .putExtra("gameSession", sid).putExtra("gameAction", "review-device").putExtra("gameNonce", nonce)
+        val action = PendingIntent.getActivity(c, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val label = if (de) "Gerät prüfen" else "Review device"
+        val notification = NotificationCompat.Builder(c, loginChannel)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle(if (de) "Neues Gerät angemeldet" else "New device signed in")
+            .setContentText(label).setContentIntent(action).addAction(0, label, action)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setAutoCancel(true).build()
+        c.getSharedPreferences(loginChannel, Context.MODE_PRIVATE).edit().putString(sid, nonce).apply()
+        manager.notify(sid, 74831, notification)
+    }
+
     fun consume(c: Context, intent: Intent?): JSObject? {
         val sid = intent?.getStringExtra("gameSession") ?: return null
         val nonce = intent.getStringExtra("gameNonce") ?: return null
         intent.removeExtra("gameNonce")
-        if (c.getSharedPreferences(channel, Context.MODE_PRIVATE).getString(sid, null) != nonce) return null
+        val review = intent.getStringExtra("gameAction") == "review-device"
+        val prefs = c.getSharedPreferences(if (review) loginChannel else channel, Context.MODE_PRIVATE)
+        if (prefs.getString(sid, null) != nonce) return null
+        if (review) prefs.edit().remove(sid).apply()
         return JSObject().apply {
             put("session_id", sid)
             put("owner", nonce.substringBefore('/'))

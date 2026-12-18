@@ -115,7 +115,7 @@ export default defineBoot(async ({ app, router }) => {
       // Get token from localStorage directly to ensure it's always current
       // Don't overwrite if a custom Authorization header is already set (e.g. play tokens for stream API)
       const token = getAccessToken()
-      if (token && !config.headers.Authorization) {
+      if (token && !config.headers.Authorization && !config.url?.includes('/auth/qr/exchange')) {
         config.headers.Authorization = `Bearer ${token}`
       }
       return config

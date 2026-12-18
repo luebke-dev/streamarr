@@ -33,22 +33,32 @@ export function getOrCreateDeviceId() {
 
 export function getDeviceInfo() {
   const userAgent = navigator.userAgent
-  const platform = navigator.platform || 'Unknown'
+  const platform =
+    navigator.userAgentData?.platform ||
+    (/android/i.test(userAgent)
+      ? 'Android'
+      : /iPhone|iPad/.test(userAgent)
+        ? 'iOS'
+        : /Windows/.test(userAgent)
+          ? 'Windows'
+          : /Macintosh/.test(userAgent)
+            ? 'macOS'
+            : navigator.platform || 'Unknown')
   const language = navigator.language || 'Unknown'
 
   let browser = 'Unknown'
-  if (userAgent.includes('Firefox')) {
+  if (/Edge|Edg\//.test(userAgent)) browser = 'Edge'
+  else if (userAgent.includes('Firefox')) {
     browser = 'Firefox'
   } else if (userAgent.includes('Chrome')) {
     browser = 'Chrome'
   } else if (userAgent.includes('Safari')) {
     browser = 'Safari'
-  } else if (userAgent.includes('Edge')) {
-    browser = 'Edge'
   }
 
   return {
     device_id: getOrCreateDeviceId(),
+    app_version: process.env.STREAMARR_VERSION,
     browser,
     platform,
     language,

@@ -91,9 +91,7 @@ export const useAuthStore = defineStore('auth', () => {
       gamingEnabled.value = response.data.gaming_enabled !== false
       oidcEnabled.value = response.data.oidc_enabled === true
       localAuthEnabled.value =
-        response.data.local_auth_enabled ??
-        response.data.auth_methods?.includes('local') ??
-        true
+        response.data.local_auth_enabled ?? response.data.auth_methods?.includes('local') ?? true
 
       return response.data
     } catch (error) {
@@ -136,7 +134,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
 
     const { url: loginUrl, toHref } = buildServerUrl('/api/auth/login')
-    const target = sanitizeRedirect(returnTo || `${window.location.pathname}${window.location.search}`)
+    loginUrl.searchParams.set('device_id', deviceId.value)
+    const target = sanitizeRedirect(
+      returnTo || `${window.location.pathname}${window.location.search}`,
+    )
     if (target !== '/auth/login') {
       loginUrl.searchParams.set('return_to', target)
     }
@@ -155,6 +156,7 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       isLoading.value = true
       const deviceInfo = getDeviceInfo()
+      deviceId.value = deviceInfo.device_id
       const response = await api.post(path, {
         ...credentials,
         device_id: deviceInfo.device_id,
@@ -546,6 +548,7 @@ export const useAuthStore = defineStore('auth', () => {
     login,
     localLogin,
     qrLogin,
+    clearAuthState,
     handleLoginCallback,
     refreshAccessToken,
     logout,

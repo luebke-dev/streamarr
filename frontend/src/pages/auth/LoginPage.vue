@@ -177,6 +177,8 @@ import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import { getConfiguredServerUrl, setServerUrl } from 'src/utils/authStorage'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { selectPairingProfile } from 'src/utils/desktopConnection'
 import PairingCode from 'src/components/PairingCode.vue'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
@@ -201,7 +203,10 @@ export default defineComponent({
     const showServerUrl = ref(!serverUrl.value)
     const email = ref('')
     const password = ref('')
-    const showQr = ref(false)
+    const showQr = ref(
+      (isDesktopApp() && !serverUrl.value) ||
+        /SmartTV|Smart-TV|Android TV|HbbTV|Tizen|webOS/i.test(navigator.userAgent),
+    )
 
     const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
@@ -264,11 +269,14 @@ export default defineComponent({
       if (loading.value || oidcLoading.value) throw new Error('Sign-in in progress')
       loading.value = true
       const previous = getConfiguredServerUrl()
-      setServerUrl(server)
+      let rollback
       try {
+        if (isDesktopApp()) rollback = await selectPairingProfile(server)
+        setServerUrl(server)
         await authStore.qrLogin(grant, verifier)
       } catch (e) {
         setServerUrl(previous)
+        await rollback?.()
         throw e
       } finally {
         loading.value = false

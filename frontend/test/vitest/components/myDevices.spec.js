@@ -5,6 +5,17 @@ import de from 'src/i18n/de-DE'
 import Devices from 'src/components/user-settings/DevicesSection.vue'
 import { getMyDevices } from 'src/services/deviceService'
 
+const events = vi.hoisted(() => new Map())
+vi.mock('src/composables/useWebSocket', async () => {
+  const { ref } = await import('vue')
+  return {
+    useWebSocket: () => ({
+      isConnected: ref(true),
+      onGlobalEvent: (k, f) => events.set(k, f),
+      offGlobalEvent: (k) => events.delete(k),
+    }),
+  }
+})
 const offline = vi.hoisted(() => ({
   fetchDeviceOfflineItems: vi.fn(async () => ({ items: [] })),
   fetchManifest: vi.fn(async () => ({ items: [] })),
@@ -51,4 +62,22 @@ it('keeps pairing available when the device list fails', async () => {
   expect(page.text()).toContain('Fehler beim Laden der Geräte')
   expect(page.find('.scan-button').exists()).toBe(true)
   page.unmount()
+})
+
+it('updates current playback without polling and releases its listeners', async () => {
+  getMyDevices.mockResolvedValue([{ guid: 'b', device_id: 'phone', is_ws_connected: true }])
+  const page = show()
+  await flushPromises()
+  events.get('device_playback')({
+    device_id: 'phone',
+    is_playing: true,
+    media_title: 'Example',
+    position_seconds: 45,
+    duration_seconds: 90,
+  })
+  await flushPromises()
+  expect(page.find('.playing').text()).toContain('Example')
+  expect(page.find('.playing').text()).toContain('50%')
+  page.unmount()
+  expect(events.has('device_playback')).toBe(false)
 })
