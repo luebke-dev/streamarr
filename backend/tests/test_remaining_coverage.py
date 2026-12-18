@@ -816,60 +816,28 @@ class TestWebApp:
         assert any("/api" in r for r in routes) or len(routes) > 0
 
     @pytest.mark.asyncio
-    async def test_lifespan_runs(self):
-        from streamarr.web import lifespan
+    @pytest.mark.parametrize("settings_error", [None, RuntimeError("DB unavailable")])
+    async def test_lifespan_runs(self, settings_error, monkeypatch):
+        from streamarr.web import app, lifespan
 
-        mock_app = MagicMock()
+        monkeypatch.delenv("STREAMARR_CLOUD_URL", raising=False)
         with (
-            patch("streamarr.web.load_settings_from_database", new_callable=AsyncMock),
-            patch("streamarr.web.elasticsearch_service") as mock_es,
-            patch("streamarr.libraries.get_registered_plugins", return_value={}),
-            patch("streamarr.web.Path") as mock_path,
+            patch("streamarr.web.load_settings_from_database", side_effect=settings_error),
+            patch("streamarr.web.elasticsearch_service", new_callable=AsyncMock) as search,
+            patch("streamarr.database.sessionmanager"),
+            patch("streamarr.services.library.LibraryService.initialize_default_libraries", return_value=[]) as provision,
+            patch("streamarr.web.metrics_sampler_loop", new_callable=AsyncMock),
+            patch("streamarr.services.websocket.get_websocket_manager", return_value=AsyncMock()) as manager,
+            patch("streamarr.services.redis_event.shutdown_redis_event_service"),
+            patch("streamarr.services.redis_client.close_redis"),
+            patch("streamarr.utils.http.close_pinned_async_clients"),
         ):
-            mock_es.initialize = AsyncMock()
-            mock_es.close = AsyncMock()
-
-            # Patch sessionmanager to prevent real DB connection
-            with (
-                patch("streamarr.database.sessionmanager") as mock_sm,
-            ):
-                mock_session = AsyncMock()
-                mock_sm.session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
-                mock_sm.session.return_value.__aexit__ = AsyncMock(return_value=False)
-
-                try:
-                    async with lifespan(mock_app):
-                        pass
-                except Exception:
-                    # Some imports inside lifespan may fail in test env
-                    pass
-
-    @pytest.mark.asyncio
-    async def test_lifespan_settings_load_failure(self):
-        import warnings
-
-        from streamarr.web import lifespan
-
-        mock_app = MagicMock()
-        mock_es = MagicMock()
-        mock_es.initialize = AsyncMock()
-        mock_es.close = AsyncMock()
-
-        with (
-            patch(
-                "streamarr.web.load_settings_from_database",
-                new_callable=AsyncMock,
-                side_effect=Exception("DB unavailable"),
-            ),
-            patch("streamarr.web.elasticsearch_service", mock_es),
-            warnings.catch_warnings(),
-        ):
-            warnings.simplefilter("ignore", RuntimeWarning)
-            try:
-                async with lifespan(mock_app):
-                    pass
-            except Exception:
-                pass
+            async with lifespan(app):
+                provision.assert_awaited_once()
+                search.initialize.assert_awaited_once()
+                search.close.assert_not_awaited()
+            manager.return_value.drain.assert_awaited_once()
+            search.close.assert_awaited_once()
 
 
 # ==========================================================================

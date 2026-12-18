@@ -144,6 +144,12 @@ class TestConditionDsl:
             {"not": {"field": "x", "op": "eq", "value": 2}}, ctx
         )
 
+    @pytest.mark.parametrize("pattern", ["[", "(a+)+", "a" * 257, None])
+    def test_invalid_pattern_does_not_match(self, pattern):
+        assert not evaluate_condition(
+            {"field": "label", "op": "matches", "value": pattern}, {"label": "a" * 300}
+        )
+
     def test_unknown_field_yields_false(self):
         # Comparing a missing field should never raise.
         ctx = {}

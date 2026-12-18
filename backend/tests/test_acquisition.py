@@ -484,3 +484,51 @@ async def test_upgrade_page_batches_files_releases_and_links(
         assert len(statements) == 4
     finally:
         event.remove(test_db_engine.sync_engine, "before_cursor_execute", observe)
+
+
+def test_personal_quotas_override_group_and_default_limits():
+    user, team, unlimited = uuid4(), uuid4(), uuid4()
+    policy = ac.Policy(
+        movie_limit=2,
+        show_limit=3,
+        quotas=[
+            ac.Quota(subject=team, movies=8, episodes=20),
+            ac.Quota(subject=unlimited),
+            ac.Quota(subject=user, movies=1, episodes=9),
+        ],
+    )
+    groups = {team, unlimited}
+    assert ac._request_limit(policy, user, groups, "MOVIES") == 1
+    assert ac._request_limit(policy, user, groups, "SHOWS") == 9
+    assert ac._request_limit(policy, uuid4(), groups, "MOVIES") == 0
+    assert ac._request_limit(policy, uuid4(), {team}, "SHOWS") == 20
+    assert ac._request_limit(policy, uuid4(), set(), "MOVIES") == 2
+
+
+async def test_delay_selection_respects_current_blacklist(db_session):
+    from streamarr.services.auto_download import AutoDownloadService
+
+    movie = item()
+    release = MediaRelease(
+        guid=uuid4(),
+        title="Test.Movie.1080p.WEB-DL.AVC",
+        media_item_guid=movie.guid,
+        publish_date=datetime.now(UTC),
+    )
+    torrent, nzb = [
+        MediaReleaseLink(media_release_guid=release.guid, link=kind, link_type=kind)
+        for kind in ("torrent", "nzb")
+    ]
+    db_session.add_all([movie, release, torrent, nzb])
+    await db_session.flush()
+    profile = default_profile("MOVIES")
+    profile.torrent_delay = 30
+    profile.usenet_delay = 0
+    service = AutoDownloadService(db_session)
+    assert await service._get_best_link(release, profile) is nzb
+    nzb.blacklisted_reason = "failed"
+    await db_session.flush()
+    assert await service._get_best_link(release, profile) is torrent
+    torrent.blacklisted_reason = "failed"
+    await db_session.flush()
+    assert await service._get_best_link(release, profile) is None

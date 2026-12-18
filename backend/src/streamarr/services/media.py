@@ -712,16 +712,21 @@ class MediaService:
         media_item.updated_at = datetime.now(UTC)
 
         if commit:
-            await self.db.commit()
+            await self.commit_metadata(media_item)
         else:
             await self.db.flush()
-        await self.db.refresh(media_item)
-
-        # Availability/metadata field changes are reflected in the search doc.
-        if commit:
-            await self._enqueue_reindex(media_item.guid, media_item.media_type)
-
+            await self.db.refresh(media_item)
         return media_item
+
+    async def commit_metadata(self, item: MediaItem) -> None:
+        """Commit the edit and its audit record before scheduling search updates."""
+        await self.db.commit()
+        await self.db.refresh(item)
+        await self.metadata_committed(item)
+
+    async def metadata_committed(self, item: MediaItem) -> None:
+        """Index only committed state, including edits made in a larger transaction."""
+        await self._enqueue_reindex(item.guid, item.media_type)
 
     async def update_availability_status(
         self,

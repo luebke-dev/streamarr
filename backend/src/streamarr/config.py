@@ -9,7 +9,7 @@ This module provides:
 """
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -317,87 +317,51 @@ connection_settings = _base_settings
 settings = AppSettings()
 
 
+def _apply_config_section(values: dict, prefix: str, target) -> None:
+    """Only apply declared fields, never arbitrary object attributes."""
+    for entry in fields(target):
+        key = f"{prefix}.{entry.name}"
+        if key in values:
+            setattr(target, entry.name, values[key])
+
+
+def _apply_database_settings(values: dict) -> None:
+    for name in ("oidc", "invites", "payment", "email", "transcoding"):
+        _apply_config_section(values, name, getattr(settings, name))
+    for name in ("movies", "shows", "music", "books", "games"):
+        _apply_config_section(values, f"plugin.{name}", getattr(settings, name))
+
+    metadata_keys = {
+        "plugin.tmdb.api_key": "tmdb_api_key",
+        "plugin.igdb.client_id": "igdb_client_id",
+        "plugin.igdb.client_secret": "igdb_client_secret",
+        "plugin.spotify.client_id": "spotify_client_id",
+        "plugin.spotify.client_secret": "spotify_client_secret",
+        "system.locale": "locale",
+    }
+    for key, attr in metadata_keys.items():
+        if key in values:
+            setattr(settings.metadata, attr, values[key])
+    if "system.cors_allowed_origins" in values:
+        settings.cors_allowed_origins = values["system.cors_allowed_origins"]
+    app_url = values.get("system.app_url")
+    if isinstance(app_url, str) and app_url.strip():
+        settings.app_url = app_url.strip()
+
+
 async def load_settings_from_database():
-    """
-    Load all application settings from the database KV store.
-    This should be called during application startup.
-    """
+    """Load application settings from the database at startup."""
     from streamarr.database import sessionmanager
     from streamarr.services.settings import SettingsService
 
     async with sessionmanager.session() as session:
-        settings_service = SettingsService(session)
-
-        # Load all settings from database with prefix filtering
-        all_settings = await settings_service.get_all()
-
-        def _apply_prefix(prefix: str, target: object):
-            """Apply settings with the given prefix to the target dataclass."""
-            prefix_dot = f"{prefix}."
-            for k, v in all_settings.items():
-                if k.startswith(prefix_dot):
-                    attr = k[len(prefix_dot):]
-                    if hasattr(target, attr):
-                        setattr(target, attr, v)
-
-        _apply_prefix("oidc", settings.oidc)
-        _apply_prefix("invites", settings.invites)
-        _apply_prefix("payment", settings.payment)
-        _apply_prefix("email", settings.email)
-        _apply_prefix("transcoding", settings.transcoding)
-
-        # Update Metadata settings from plugin settings
-        if "plugin.tmdb.api_key" in all_settings:
-            settings.metadata.tmdb_api_key = all_settings["plugin.tmdb.api_key"]
-        if "plugin.igdb.client_id" in all_settings:
-            settings.metadata.igdb_client_id = all_settings["plugin.igdb.client_id"]
-        if "plugin.igdb.client_secret" in all_settings:
-            settings.metadata.igdb_client_secret = all_settings[
-                "plugin.igdb.client_secret"
-            ]
-        if "plugin.spotify.client_id" in all_settings:
-            settings.metadata.spotify_client_id = all_settings[
-                "plugin.spotify.client_id"
-            ]
-        if "plugin.spotify.client_secret" in all_settings:
-            settings.metadata.spotify_client_secret = all_settings[
-                "plugin.spotify.client_secret"
-            ]
-        if "system.locale" in all_settings:
-            settings.metadata.locale = all_settings["system.locale"]
-
-        # Update Library settings (plugin.movies.*, plugin.shows.*, etc.)
-        for library_name in ["movies", "shows", "music", "books", "games"]:
-            _apply_prefix(f"plugin.{library_name}", getattr(settings, library_name))
-
-        # Update CORS origins if set in database
-        if "system.cors_allowed_origins" in all_settings:
-            settings.cors_allowed_origins = all_settings["system.cors_allowed_origins"]
-
-        # Update public app URL if set in database (overrides env + default)
-        if "system.app_url" in all_settings:
-            db_app_url = all_settings["system.app_url"]
-            if isinstance(db_app_url, str) and db_app_url.strip():
-                settings.app_url = db_app_url.strip()
-
-        # Surface fallback usage — if neither DB nor ``APP_URL`` env is set,
-        # outbound emails / OIDC redirects will point at a CORS origin or the
-        # hardcoded localhost default. Log once at startup so operators notice.
-        effective = (settings.app_url or "").strip()
-        if not effective:
-            import logging as _logging
-            _logger = _logging.getLogger("streamarr.config")
-            if settings.cors_allowed_origins:
-                _logger.warning(
-                    "APP_URL is not configured; outbound links will fall back "
-                    "to CORS origin %s. Set APP_URL env var or system.app_url.",
-                    settings.cors_allowed_origins[0],
-                )
-            else:
-                _logger.warning(
-                    "APP_URL is not configured and no CORS origins set; "
-                    "outbound links fall back to http://localhost:8080.",
-                )
+        values = await SettingsService(session).get_all()
+    _apply_database_settings(values)
+    if not (settings.app_url or "").strip():
+        logging.getLogger(__name__).warning(
+            "APP_URL is not configured. Outbound links fall back to %s. "
+            "Set APP_URL or system.app_url.", get_app_url(),
+        )
 
 
 def get_app_url() -> str:

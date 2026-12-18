@@ -760,12 +760,11 @@ class TestSearchServiceGetRedis:
     @pytest.mark.asyncio
     async def test_get_redis_creates_connection(self):
         svc = _make_search_service()
-        with patch("streamarr.services.search.aioredis") as mock_redis:
-            mock_conn = AsyncMock()
-            mock_redis.from_url.return_value = mock_conn
+        with patch("streamarr.services.search.get_redis", new_callable=AsyncMock) as borrow:
             result = await svc._get_redis()
-            assert result is mock_conn
-            mock_redis.from_url.assert_called_once()
+            assert result is borrow.return_value
+            await svc.close()
+            result.aclose.assert_not_awaited()
 
     @pytest.mark.asyncio
     async def test_get_redis_returns_cached(self):

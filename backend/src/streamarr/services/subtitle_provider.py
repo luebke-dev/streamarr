@@ -17,11 +17,6 @@ class SubtitleProviderError(ValueError):
     """Raised when a subtitle provider request cannot be satisfied."""
 
 
-def load_media_extra_data(media_item: MediaItem) -> dict[str, Any]:
-    """Return parsed media ``extra_data`` as a dictionary."""
-    return load_extra_data(media_item)
-
-
 class SubtitleProviderService:
     """Search configured subtitle provider results for a media item.
 
@@ -401,7 +396,7 @@ class SubtitleProviderService:
         return candidates
 
     def _raw_candidates(self, media_item: MediaItem) -> list[dict[str, Any]]:
-        extra_data = load_media_extra_data(media_item)
+        extra_data = load_extra_data(media_item)
         candidates: list[dict[str, Any]] = []
         for key in self._RESULT_KEYS:
             raw_candidates = extra_data.get(key)
@@ -526,7 +521,7 @@ async def download_best_missing_subtitles(
     languages: list[str],
 ) -> int:
     """Attach the best configured provider result for every missing language."""
-    extra = load_media_extra_data(media_item)
+    extra = load_extra_data(media_item)
     tracks = list(extra.get("subtitles") or extra.get("subtitle_tracks") or [])
     existing_languages = {
         str(track.get("language") or track.get("lang") or "").casefold()

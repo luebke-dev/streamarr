@@ -219,6 +219,75 @@ async def game_preflight(
     return {"ice_servers": await game_ice(user_id, None, ice, via_link=True)}
 
 
+def _input_preferences(gaming_prefs: dict) -> tuple[str | None, float | None]:
+    keyboard_layout = gaming_prefs.get("keyboard_layout")
+    if keyboard_layout is not None:
+        keyboard_layout = str(keyboard_layout)
+        if (
+            not keyboard_layout
+            or len(keyboard_layout) > 32
+            or not all(ch.isalnum() or ch in "-_" for ch in keyboard_layout)
+        ):
+            raise HTTPException(status_code=400, detail="Invalid keyboard layout")
+    mouse_speed = gaming_prefs.get("mouse_speed")
+    if mouse_speed is not None:
+        try:
+            mouse_speed = float(mouse_speed)
+        except (TypeError, ValueError) as exc:
+            raise HTTPException(status_code=400, detail="Invalid mouse speed") from exc
+        if not 0.1 <= mouse_speed <= 5.0:
+            raise HTTPException(status_code=400, detail="Invalid mouse speed")
+    return keyboard_layout, mouse_speed
+
+
+async def _request_rom(db, media_item, current_user, dl_platform):
+    # Acquire a release for the chosen platform specifically (so a
+    # multi-platform title grabs the N64 ROM, not the 3DS remake / PC port).
+    if not dl_platform:
+        retro = [
+            p["platform"]
+            for p in await available_platforms(db, media_item)
+            if p["runtime"] == "retro"
+        ]
+        dl_platform = retro[0] if retro else None
+    try:
+        from streamarr.worker import auto_download_media_item
+
+        await auto_download_media_item.kiq(
+            str(media_item.guid),
+            None,
+            str(current_user.guid),
+            platform=dl_platform,
+        )
+    except Exception as exc:
+        logger.warning("Failed to enqueue game download for %s: %s", media_item.guid, exc)
+    raise HTTPException(
+        status_code=409,
+        detail="Game is being downloaded — try Play again shortly.",
+    )
+
+
+async def _reserve_game_slot(user_id: str, max_game_streams: int) -> str:
+    # Atomically reserve a concurrency slot. ``None`` means the user is
+    # already at the cap. The reservation counts toward the cap until the
+    # real session record replaces it, closing the count→check→launch race.
+    reservation = await reserve_session_slot(user_id, max_game_streams)
+    if reservation is None:
+        try:
+            await owned_sessions(user_id)
+            reservation = await reserve_session_slot(
+                user_id, max_game_streams
+            )
+        except Exception:
+            logger.warning("Cannot reconcile game slots", exc_info=True)
+    if reservation is None:
+        raise HTTPException(
+            status_code=429,
+            detail=f"Maximum concurrent game streams reached ({max_game_streams}). Stop another session first.",
+        )
+    return reservation
+
+
 @router.post("/launch/{media_id}", response_model=LaunchResponse)
 async def lightrays_launch(
     media_id: UUID,
@@ -254,23 +323,7 @@ async def lightrays_launch(
         )
 
     gaming_prefs = current_user.gaming_preferences or {}
-    keyboard_layout = gaming_prefs.get("keyboard_layout")
-    if keyboard_layout is not None:
-        keyboard_layout = str(keyboard_layout)
-        if (
-            not keyboard_layout
-            or len(keyboard_layout) > 32
-            or not all(ch.isalnum() or ch in "-_" for ch in keyboard_layout)
-        ):
-            raise HTTPException(status_code=400, detail="Invalid keyboard layout")
-    mouse_speed = gaming_prefs.get("mouse_speed")
-    if mouse_speed is not None:
-        try:
-            mouse_speed = float(mouse_speed)
-        except (TypeError, ValueError) as exc:
-            raise HTTPException(status_code=400, detail="Invalid mouse speed") from exc
-        if not 0.1 <= mouse_speed <= 5.0:
-            raise HTTPException(status_code=400, detail="Invalid mouse speed")
+    keyboard_layout, mouse_speed = _input_preferences(gaming_prefs)
 
     # Resolve the effective launch config from the game's container profile
     # (extra_data.lightrays.profile) merged with any per-game overrides. When a
@@ -288,31 +341,7 @@ async def lightrays_launch(
     if launch_config.get("profile_name") == "retro" and not (app_env or {}).get(
         "RETRO_ROM"
     ):
-        # Acquire a release for the chosen platform specifically (so a
-        # multi-platform title grabs the N64 ROM, not the 3DS remake / PC port).
-        dl_platform = body.platform
-        if not dl_platform:
-            retro = [
-                p["platform"]
-                for p in await available_platforms(db, media_item)
-                if p["runtime"] == "retro"
-            ]
-            dl_platform = retro[0] if retro else None
-        try:
-            from streamarr.worker import auto_download_media_item
-
-            await auto_download_media_item.kiq(
-                str(media_item.guid),
-                None,
-                str(current_user.guid),
-                platform=dl_platform,
-            )
-        except Exception as exc:
-            logger.warning("Failed to enqueue game download for %s: %s", media_id, exc)
-        raise HTTPException(
-            status_code=409,
-            detail="Game is being downloaded — try Play again shortly.",
-        )
+        await _request_rom(db, media_item, current_user, body.platform)
     # Per-user controller settings (retro container reads RETRO_* to build a
     # RetroArch input override). Harmless to non-retro images, which ignore them.
     controller_env = _controller_env(gaming_prefs)
@@ -334,23 +363,7 @@ async def lightrays_launch(
         profile_name=launch_config.get("profile_name"),
     )
 
-    # Atomically reserve a concurrency slot. ``None`` means the user is
-    # already at the cap. The reservation counts toward the cap until the
-    # real session record replaces it, closing the count→check→launch race.
-    reservation = await reserve_session_slot(str(current_user.guid), max_game_streams)
-    if reservation is None:
-        try:
-            await owned_sessions(str(current_user.guid))
-            reservation = await reserve_session_slot(
-                str(current_user.guid), max_game_streams
-            )
-        except Exception:
-            logger.warning("Cannot reconcile game slots", exc_info=True)
-    if reservation is None:
-        raise HTTPException(
-            status_code=429,
-            detail=f"Maximum concurrent game streams reached ({max_game_streams}). Stop another session first.",
-        )
+    reservation = await _reserve_game_slot(str(current_user.guid), max_game_streams)
 
     try:
         # Passing ``media_id`` makes launch + Redis bookkeeping atomic inside
@@ -382,16 +395,14 @@ async def lightrays_launch(
             media_id=str(media_item.guid),
         )
     except Exception as exc:
-        # Free the reserved slot so a failed launch doesn't hold capacity.
-        await _safe_release_slot(str(current_user.guid), reservation)
         logger.error("Lightrays launch failed: %s", exc)
         raise HTTPException(
             status_code=502,
             detail="Failed to start game streaming session — is Lightrays running?",
         ) from exc
-
-    # The real session record now holds the slot; drop the placeholder.
-    await _safe_release_slot(str(current_user.guid), reservation)
+    finally:
+        # A recorded session replaces the placeholder. Also release on cancellation.
+        await _safe_release_slot(str(current_user.guid), reservation)
 
     session_id = data["session_id"]
 
@@ -604,11 +615,11 @@ async def end_own_session(
     return await _stop_game(body, db, current_user, end=True)
 
 
-async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | None = None):
+async def _check_session_access(session_id, current_user, *, end=False, admin_owner=None):
     if admin_owner is not None and not current_user.is_superuser:
         raise HTTPException(403, "Administrator required")
     try:
-        record = await get_session_record(body.session_id)
+        record = await get_session_record(session_id)
     except Exception as exc:
         logger.warning("Failed to read lightrays session record: %s", exc)
         record = None
@@ -625,6 +636,9 @@ async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | N
                 status_code=403, detail="Not authorized for this stream"
             )
 
+
+async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | None = None):
+    await _check_session_access(body.session_id, current_user, end=end, admin_owner=admin_owner)
     try:
         result = await stop_session(
             body.session_id,
@@ -672,20 +686,7 @@ async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | N
 @router.get("/stats/{session_id}")
 async def lightrays_stats(session_id: str, current_user: CurrentUser):
     """Proxy container stats from Lightrays."""
-    try:
-        record = await get_session_record(session_id)
-    except Exception as exc:
-        logger.warning("Failed to read lightrays session record: %s", exc)
-        record = None
-    # Fail closed on unknown sessions (see stop endpoint). Superusers exempt.
-    if not current_user.is_superuser:
-        if record is None:
-            raise HTTPException(status_code=404, detail="Session not found")
-        if record.get("user_id") != str(current_user.guid):
-            raise HTTPException(
-                status_code=403, detail="Not authorized for this stream"
-            )
-
+    await _check_session_access(session_id, current_user)
     try:
         return await get_stats(
             session_id,

@@ -372,3 +372,28 @@ class TestConvenienceChecks:
         assert await service.check_video_quality(permission_user.guid, "hd") is True
         assert await service.check_video_quality(permission_user.guid, "fhd") is False
         assert await service.check_video_quality(permission_user.guid, "uhd") is False
+
+
+@pytest.mark.asyncio
+async def test_global_network_and_favorite_settings_override_user(db_session, permission_user):
+    service = PermissionService(db_session)
+    permission_user.remote_access_enabled = True
+    permission_user.favorites_permanent = False
+    await service.settings.set_many({"network.remote_access_enabled": False, "favorites.permanent": True})
+    permissions = await service.resolve_user_permissions(permission_user.guid)
+    assert permissions.remote_access_enabled is False
+    assert permissions.favorites_permanent is True
+    assert not await service.check_video_quality(permission_user.guid, "unknown")
+    assert not await service.check_audio_quality(permission_user.guid, "unknown")
+
+
+@pytest.mark.asyncio
+async def test_personal_rate_overrides_group_with_global_cap(db_session, permission_user):
+    group = await _create_group(db_session, "Limited", playback_limit=1, playback_period_minutes=60)
+    await _assign_user_to_group(db_session, permission_user.guid, group.guid)
+    service = PermissionService(db_session)
+    permission_user.playback_limit = 6
+    permission_user.playback_period_minutes = 60
+    await service.settings.set_many({"permissions.playback_limit": 4, "permissions.playback_period_minutes": 60})
+    permissions = await service.resolve_user_permissions(permission_user.guid)
+    assert (permissions.playback_limit, permissions.playback_period_minutes) == (4, 60)

@@ -218,8 +218,21 @@ def _coerce_restore_row(table, row: dict[str, Any]) -> dict[str, Any]:
     return output
 
 
+def _backup_tables():
+    tables = dict(Base.metadata.tables)
+    tables.setdefault(Setting.__tablename__, Setting.__table__)
+    return tables
+
+
 def _pk_identity(primary_keys, values: dict[str, Any]) -> tuple[Any, ...]:
-    return tuple(values[pk.name] for pk in primary_keys)
+    identity = tuple(values[pk.name] for pk in primary_keys)
+    if None in identity:
+        raise ValueError("Null primary key")
+    return identity
+
+
+def _pk_clause(primary_keys, values):
+    return and_(*(pk == values[pk.name] for pk in primary_keys))
 
 
 def _destination_for_manifest_entry(
@@ -280,8 +293,7 @@ async def export_database_backup(
     are redacted by default, and the row-by-row restore has no referential
     transaction guarantee. For DR use ``POST /disaster-recovery/pg-dump``.
     """
-    tables = dict(Base.metadata.tables)
-    tables.setdefault(Setting.__tablename__, Setting.__table__)
+    tables = _backup_tables()
 
     exported_tables: dict[str, list[dict[str, Any]]] = {}
     table_counts: dict[str, int] = {}
@@ -335,6 +347,94 @@ async def export_database_backup(
     )
 
 
+async def _delete_missing_rows(backup_service, table, primary_keys, rows, dry_run, errors) -> int:
+    """Never prune rows if any identity in the backup cannot be established."""
+    restore_identities: set[tuple[Any, ...]] = set()
+    for row in rows:
+        try:
+            values = _coerce_restore_row(table, row)
+            restore_identities.add(_pk_identity(primary_keys, values))
+        except (ValueError, KeyError, TypeError, OverflowError) as exc:
+            errors.append(f"{table.name}: failed to parse restore key ({type(exc).__name__})")
+            return 0
+
+    existing_rows = await backup_service.fetch_table_rows(table)
+    deleted_for_table = 0
+    for existing_row in existing_rows:
+        existing_values = dict(existing_row)
+        identity = _pk_identity(primary_keys, existing_values)
+        if identity in restore_identities:
+            continue
+        try:
+            if not dry_run:
+                await backup_service.delete_where(table, _pk_clause(primary_keys, existing_values))
+            deleted_for_table += 1
+        except Exception as exc:
+            errors.append(f"{table.name}: delete failed ({type(exc).__name__})")
+    return deleted_for_table
+
+
+async def _restore_row(service, table, keys, row, backup, errors) -> bool:
+    if backup.skip_redacted and _row_has_redacted_secret(table.name, row):
+        return False
+    try:
+        values = _coerce_restore_row(table, row)
+        if not all(pk.name in values for pk in keys):
+            errors.append(f"Row missing primary key skipped in {table.name}")
+            return False
+        _pk_identity(keys, values)
+        if not backup.dry_run:
+            clause = _pk_clause(keys, values)
+            if await service.row_exists(table, clause):
+                await service.update_where(table, clause, values)
+            else:
+                await service.insert_row(table, values)
+        return True
+    except Exception as exc:
+        # Database exceptions can include bound parameters, including secrets.
+        errors.append(f"{table.name}: row skipped ({type(exc).__name__})")
+        return False
+
+
+async def _restore_table(service, table, rows, backup, result):
+    keys = list(table.primary_key.columns)
+    if not keys:
+        result.skipped_rows += len(rows)
+        result.errors.append(f"Table has no primary key and was skipped: {table.name}")
+        return
+
+    if backup.delete_missing_rows and table.name in backup.delete_missing_tables:
+        deleted = await _delete_missing_rows(service, table, keys, rows, backup.dry_run, result.errors)
+        if deleted:
+            result.deleted_rows += deleted
+            result.deleted_table_counts[table.name] = deleted
+
+    restored = 0
+    for row in rows:
+        if await _restore_row(service, table, keys, row, backup, result.errors):
+            restored += 1
+    result.skipped_rows += len(rows) - restored
+    if restored:
+        result.restored_rows += restored
+        result.table_counts[table.name] = restored
+
+
+async def _restore_tables(service: BackupService, backup: DatabaseRestoreRequest) -> DatabaseRestoreResponse:
+    result = DatabaseRestoreResponse(dry_run=backup.dry_run, restored_rows=0, skipped_rows=0)
+    tables = _backup_tables()
+    for name in sorted(set(backup.tables) - set(tables)):
+        result.skipped_rows += len(backup.tables[name])
+        result.errors.append(f"Unknown table skipped: {name}")
+
+    ordered = list(Base.metadata.sorted_tables)
+    if Setting.__tablename__ not in {table.name for table in ordered}:
+        ordered.append(Setting.__table__)
+    for table in ordered:
+        if rows := backup.tables.get(table.name):
+            await _restore_table(service, table, rows, backup, result)
+    return result
+
+
 @router.post("/database/restore", response_model=DatabaseRestoreResponse)
 async def restore_database_backup(
     db: DatabaseSession,
@@ -352,98 +452,7 @@ async def restore_database_backup(
             detail="destructive_confirmation must be DELETE_MISSING_ROWS",
         )
 
-    known_tables = dict(Base.metadata.tables)
-    known_tables.setdefault(Setting.__tablename__, Setting.__table__)
-    sorted_tables = [table for table in Base.metadata.sorted_tables if table.name in known_tables]
-    if Setting.__tablename__ not in {table.name for table in sorted_tables}:
-        sorted_tables.append(Setting.__table__)
-
-    restored_rows = 0
-    skipped_rows = 0
-    deleted_rows = 0
-    table_counts: dict[str, int] = {}
-    deleted_table_counts: dict[str, int] = {}
-    errors: list[str] = []
-
-    backup_service = BackupService(db)
-
-    unknown_tables = sorted(set(backup.tables) - set(known_tables))
-    for table_name in unknown_tables:
-        skipped_rows += len(backup.tables.get(table_name, []))
-        errors.append(f"Unknown table skipped: {table_name}")
-
-    for table in sorted_tables:
-        rows = backup.tables.get(table.name)
-        if not rows:
-            continue
-
-        primary_keys = list(table.primary_key.columns)
-        if not primary_keys:
-            skipped_rows += len(rows)
-            errors.append(f"Table has no primary key and was skipped: {table.name}")
-            continue
-
-        restore_identities: set[tuple[Any, ...]] = set()
-        if backup.delete_missing_rows and table.name in backup.delete_missing_tables:
-            for row in rows:
-                try:
-                    values = _coerce_restore_row(table, row)
-                    if all(pk.name in values for pk in primary_keys):
-                        restore_identities.add(_pk_identity(primary_keys, values))
-                except Exception as exc:
-                    errors.append(f"{table.name}: failed to parse restore key: {exc}")
-
-            existing_rows = await backup_service.fetch_table_rows(table)
-            deleted_for_table = 0
-            for existing_row in existing_rows:
-                existing_values = dict(existing_row)
-                identity = tuple(existing_values[pk.name] for pk in primary_keys)
-                if identity in restore_identities:
-                    continue
-                try:
-                    pk_clause = and_(
-                        *[pk == existing_values[pk.name] for pk in primary_keys]
-                    )
-                    if not backup.dry_run:
-                        await backup_service.delete_where(table, pk_clause)
-                    deleted_rows += 1
-                    deleted_for_table += 1
-                except Exception as exc:
-                    errors.append(f"{table.name}: delete failed: {exc}")
-
-            if deleted_for_table:
-                deleted_table_counts[table.name] = deleted_for_table
-
-        table_restored = 0
-        for row in rows:
-            if backup.skip_redacted and _row_has_redacted_secret(table.name, row):
-                skipped_rows += 1
-                continue
-            try:
-                values = _coerce_restore_row(table, row)
-                if not all(pk.name in values for pk in primary_keys):
-                    skipped_rows += 1
-                    errors.append(f"Row missing primary key skipped in {table.name}")
-                    continue
-
-                if not backup.dry_run:
-                    pk_clause = and_(
-                        *[pk == values[pk.name] for pk in primary_keys]
-                    )
-                    if await backup_service.row_exists(table, pk_clause):
-                        await backup_service.update_where(table, pk_clause, values)
-                    else:
-                        await backup_service.insert_row(table, values)
-
-                restored_rows += 1
-                table_restored += 1
-            except Exception as exc:
-                skipped_rows += 1
-                errors.append(f"{table.name}: {exc}")
-
-        if table_restored:
-            table_counts[table.name] = table_restored
-
+    result = await _restore_tables(BackupService(db), backup)
     if not backup.dry_run:
         await db.commit()
         # The settings table is upserted via generic table.insert()/update()
@@ -451,47 +460,25 @@ async def restore_database_backup(
         # process-global settings cache and its Redis invalidation. Flush and
         # broadcast explicitly so web/worker/scheduler processes pick up
         # restored settings instead of serving stale cached values.
-        if (
-            Setting.__tablename__ in table_counts
-            or Setting.__tablename__ in deleted_table_counts
-        ):
+        if Setting.__tablename__ in result.table_counts or Setting.__tablename__ in result.deleted_table_counts:
             await clear_settings_cache()
 
+    summary = result.model_dump(exclude={"errors"})
+    summary.update(delete_missing_rows=backup.delete_missing_rows, error_count=len(result.errors))
     await ActivityLogService(db).create(
         ActivityLogCreate(
             event_type="backup.database_restore",
             message=(
                 "Validated database restore backup"
                 if backup.dry_run
-                else f"Restored {restored_rows} database rows from backup"
+                else f"Restored {result.restored_rows} database rows from backup"
             ),
             entity_type="backup",
-            extra_data=json.dumps(
-                {
-                    "dry_run": backup.dry_run,
-                    "delete_missing_rows": backup.delete_missing_rows,
-                    "restored_rows": restored_rows,
-                    "skipped_rows": skipped_rows,
-                    "deleted_rows": deleted_rows,
-                    "table_counts": table_counts,
-                    "deleted_table_counts": deleted_table_counts,
-                    "error_count": len(errors),
-                },
-                sort_keys=True,
-            ),
+            extra_data=json.dumps(summary, sort_keys=True),
         ),
         actor_guid=current_user.guid,
     )
-
-    return DatabaseRestoreResponse(
-        dry_run=backup.dry_run,
-        restored_rows=restored_rows,
-        skipped_rows=skipped_rows,
-        deleted_rows=deleted_rows,
-        table_counts=table_counts,
-        deleted_table_counts=deleted_table_counts,
-        errors=errors,
-    )
+    return result
 
 
 @router.get("/media-manifest", response_model=MediaManifestBackup)

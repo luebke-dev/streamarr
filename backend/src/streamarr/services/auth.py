@@ -107,15 +107,6 @@ def _get_email_i18n(template_key: str, user: User) -> dict[str, str]:
     return strings.get(lang, strings.get("en", {}))
 
 
-def _get_app_url() -> str:
-    """Get the public-facing app URL for outbound email links.
-
-    Thin wrapper around `config.get_app_url()` — kept as a module-level
-    helper because several places in this file call it.
-    """
-    return get_app_url()
-
-
 class AuthService:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -144,7 +135,7 @@ class AuthService:
         }
         subject = i18n.get("subject", f"Welcome to {app_name}")
 
-        app_url = _get_app_url()
+        app_url = get_app_url()
         context = {
             "user_name": user_name,
             "app_name": app_name,
@@ -173,7 +164,7 @@ class AuthService:
             email=user.email,
         )
 
-        app_url = _get_app_url()
+        app_url = get_app_url()
         i18n_raw = _get_email_i18n("verify_email", user)
         lang = (user.ui_language or "en-US")[:2].lower()
 
@@ -211,7 +202,7 @@ class AuthService:
             password_hash=user.hashed_password,
         )
 
-        app_url = _get_app_url()
+        app_url = get_app_url()
         i18n_raw = _get_email_i18n("password_reset", user)
         lang = (user.ui_language or "en-US")[:2].lower()
 
@@ -290,21 +281,21 @@ class AuthService:
         user.last_login = datetime.now(UTC)
         await self.db.commit()
 
-        # Create/update device if provided
-        if device_id:
-            from streamarr.services.device import DeviceService
+        # Older clients omit the ID. Give each sign-in its own revocable device
+        # rather than grouping all anonymous clients under one shared identity.
+        device_id = device_id or str(uuid_mod.uuid4())
+        from streamarr.services.device import DeviceService
 
-            device = await DeviceService(self.db).get_or_create_device(
-                user_id=user.guid,
-                device_id=device_id,
-                device_info=device_info,
-                ip_address=client_ip,
-            )
+        device = await DeviceService(self.db).get_or_create_device(
+            user_id=user.guid,
+            device_id=device_id,
+            device_info=device_info,
+            ip_address=client_ip,
+        )
 
-            return self._create_token_pair(
-                user, device_id, str(device.session_id) if device.session_id else None
-            )
-        return self._create_token_pair(user)
+        return self._create_token_pair(
+            user, device_id, str(device.session_id) if device.session_id else None
+        )
 
     async def local_login(
         self,

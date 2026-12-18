@@ -14,13 +14,17 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from dataclasses import dataclass, field
+from itertools import batched
 
-from sqlalchemy import extract, func, select
+from sqlalchemy import extract, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.metadata.list_sources import ExternalRef, ListSourceMediaType
 from streamarr.models.media import MediaExternalId, MediaItem
+
+_BATCH_SIZE = 400  # Two bind parameters per key, including on SQLite.
+_ITEM_OPTIONS = (selectinload(MediaItem.genres), selectinload(MediaItem.files))
 
 _MEDIA_TYPE_TOKENS = {
     ListSourceMediaType.MOVIE: "MOVIES",
@@ -34,6 +38,16 @@ class ResolveResult:
 
     resolved: list[tuple[ExternalRef, MediaItem]] = field(default_factory=list)
     unresolved: list[ExternalRef] = field(default_factory=list)
+    _seen: set[uuid.UUID] = field(
+        default_factory=set, init=False, repr=False, compare=False
+    )
+
+    def add_match(self, ref: ExternalRef, item: MediaItem | None) -> bool:
+        if item is None or item.guid in self._seen:
+            return False
+        self._seen.add(item.guid)
+        self.resolved.append((ref, item))
+        return True
 
 
 class RefResolver:
@@ -59,124 +73,92 @@ class RefResolver:
 
         token = _MEDIA_TYPE_TOKENS[media_type]
         result = ResolveResult()
-        seen_guids: set[uuid.UUID] = set()
 
-        # Pass 1: local refs short-circuit.
-        remaining: list[ExternalRef] = []
-        local_guids: list[uuid.UUID] = []
-        local_ref_by_guid: dict[uuid.UUID, ExternalRef] = {}
+        local: dict[uuid.UUID, ExternalRef] = {}
+        by_provider: dict[str, list[ExternalRef]] = defaultdict(list)
         for ref in refs:
-            if ref.provider == "local":
-                try:
-                    guid = uuid.UUID(ref.external_id)
-                except (ValueError, AttributeError):
-                    result.unresolved.append(ref)
-                    continue
-                local_guids.append(guid)
-                local_ref_by_guid[guid] = ref
-            else:
-                remaining.append(ref)
-
-        if local_guids:
-            items = await self._load_items(local_guids, token)
-            for item in items:
-                if item.guid in seen_guids:
-                    continue
-                seen_guids.add(item.guid)
-                ref = local_ref_by_guid.pop(item.guid, None)
-                if ref is not None:
-                    result.resolved.append((ref, item))
-            for ref in local_ref_by_guid.values():
+            if ref.provider != "local":
+                by_provider[ref.provider].append(ref)
+                continue
+            try:
+                local[uuid.UUID(ref.external_id)] = ref
+            except (ValueError, AttributeError):
                 result.unresolved.append(ref)
 
-        # Pass 2: batched MediaExternalId lookup grouped by provider.
-        by_provider: dict[str, list[ExternalRef]] = defaultdict(list)
-        for ref in remaining:
-            by_provider[ref.provider].append(ref)
+        await self._resolve_local(local, token, result)
+        pending = []
+        for provider, group in by_provider.items():
+            items = await self._provider_items(provider, group, token)
+            for ref in group:
+                if not result.add_match(ref, items.get(ref.external_id)):
+                    pending.append(ref)
 
-        unresolved_after_pass2: list[ExternalRef] = []
-        for provider, prov_refs in by_provider.items():
-            external_ids = [r.external_id for r in prov_refs]
+        if self.enable_title_year_fallback:
+            await self._resolve_titles(pending, token, result)
+        else:
+            result.unresolved.extend(pending)
+        return result
+
+    async def _resolve_local(
+        self, local: dict[uuid.UUID, ExternalRef], token: str, result: ResolveResult
+    ) -> None:
+        for guids in batched(local, _BATCH_SIZE, strict=False):
+            stmt = (
+                select(MediaItem)
+                .options(*_ITEM_OPTIONS)
+                .where(MediaItem.guid.in_(guids), MediaItem.media_type == token)
+            )
+            found = {
+                item.guid: item for item in (await self.db.execute(stmt)).scalars()
+            }
+            for guid in guids:
+                if not result.add_match(local[guid], found.get(guid)):
+                    result.unresolved.append(local[guid])
+
+    async def _provider_items(
+        self, provider: str, refs: list[ExternalRef], token: str
+    ) -> dict[str, MediaItem]:
+        items = {}
+        ids = dict.fromkeys(ref.external_id for ref in refs)
+        for batch in batched(ids, _BATCH_SIZE, strict=False):
             stmt = (
                 select(MediaExternalId.external_id, MediaItem)
                 .join(MediaItem, MediaItem.guid == MediaExternalId.media_item_guid)
-                .options(
-                    selectinload(MediaItem.genres),
-                    selectinload(MediaItem.files),
+                .options(*_ITEM_OPTIONS)
+                .where(
+                    MediaExternalId.provider == provider,
+                    MediaExternalId.external_id.in_(batch),
+                    MediaItem.media_type == token,
                 )
-                .where(MediaExternalId.provider == provider)
-                .where(MediaExternalId.external_id.in_(external_ids))
-                .where(MediaItem.media_type == token)
             )
-            rows = (await self.db.execute(stmt)).all()
-            item_by_external_id: dict[str, MediaItem] = {}
-            for external_id, item in rows:
-                # If the same item has multiple external ids of the same
-                # provider (rare but possible), keep the first.
-                item_by_external_id.setdefault(external_id, item)
+            for external_id, item in await self.db.execute(stmt):
+                items.setdefault(external_id, item)
+        return items
 
-            for ref in prov_refs:
-                item = item_by_external_id.get(ref.external_id)
-                if item is None or item.guid in seen_guids:
-                    unresolved_after_pass2.append(ref)
-                    continue
-                seen_guids.add(item.guid)
-                result.resolved.append((ref, item))
-
-        # Pass 3: title+year fallback (cheap LIKE-on-lower with year match).
-        if self.enable_title_year_fallback:
-            for ref in unresolved_after_pass2:
-                item = await self._title_year_lookup(ref, token, seen_guids)
-                if item is None:
-                    result.unresolved.append(ref)
-                    continue
-                seen_guids.add(item.guid)
-                result.resolved.append((ref, item))
-        else:
-            result.unresolved.extend(unresolved_after_pass2)
-
-        return result
-
-    async def _load_items(
-        self, guids: list[uuid.UUID], token: str
-    ) -> list[MediaItem]:
-        stmt = (
-            select(MediaItem)
-            .options(
-                selectinload(MediaItem.genres),
-                selectinload(MediaItem.files),
+    async def _resolve_titles(
+        self, refs: list[ExternalRef], token: str, result: ResolveResult
+    ) -> None:
+        keys = [
+            (ref.title.lower(), int(ref.year))
+            if ref.title and ref.year is not None
+            else None
+            for ref in refs
+        ]
+        matches = {}
+        title = func.lower(MediaItem.title)
+        year = extract("year", MediaItem.release_date)
+        unique = dict.fromkeys(key for key in keys if key is not None)
+        for batch in batched(unique, _BATCH_SIZE, strict=False):
+            stmt = (
+                select(title, year, MediaItem)
+                .options(*_ITEM_OPTIONS)
+                .where(MediaItem.media_type == token, tuple_(title, year).in_(batch))
             )
-            .where(MediaItem.guid.in_(guids))
-            .where(MediaItem.media_type == token)
-        )
-        return list((await self.db.execute(stmt)).scalars().all())
+            for name, released, item in await self.db.execute(stmt):
+                key = (name, released)
+                # Multiple matches remain ambiguous even if one item is already in the list.
+                matches[key] = None if key in matches else item
 
-    async def _title_year_lookup(
-        self,
-        ref: ExternalRef,
-        token: str,
-        seen_guids: set[uuid.UUID],
-    ) -> MediaItem | None:
-        if not ref.title or ref.year is None:
-            return None
-        stmt = (
-            select(MediaItem)
-            .options(
-                selectinload(MediaItem.genres),
-                selectinload(MediaItem.files),
-            )
-            .where(MediaItem.media_type == token)
-            .where(func.lower(MediaItem.title) == ref.title.lower())
-            .where(extract("year", MediaItem.release_date) == int(ref.year))
-            .limit(2)
-        )
-        rows = (await self.db.execute(stmt)).scalars().all()
-        if len(rows) != 1:
-            # Ambiguous title+year (multiple matches) → treat as unresolved
-            # so we don't accidentally add the wrong film. The admin can
-            # always create a manual ListItem.
-            return None
-        item = rows[0]
-        if item.guid in seen_guids:
-            return None
-        return item
+        for ref, key in zip(refs, keys, strict=True):
+            if not result.add_match(ref, matches.get(key)):
+                result.unresolved.append(ref)

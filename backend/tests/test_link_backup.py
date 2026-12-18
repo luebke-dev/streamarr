@@ -49,13 +49,12 @@ async def test_incomplete_or_reordered_dump_never_published(monkeypatch, tmp_pat
 def test_remote_policy_even_behind_local_gateway():
     from types import SimpleNamespace
 
-    from streamarr.api.v1.ws import _is_remote_websocket
     from streamarr.auth.dependencies import _is_remote_request
 
     request = SimpleNamespace(
         headers={"x-streamarr-remote": "1"}, client=SimpleNamespace(host="127.0.0.1")
     )
-    assert _is_remote_request(request) and _is_remote_websocket(request)
+    assert _is_remote_request(request)
 
 
 @pytest.mark.asyncio

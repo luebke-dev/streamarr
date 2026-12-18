@@ -212,5 +212,5 @@ class DownloadControlService:
 async def _close(client: Any) -> None:
     try:
         await client.close()
-    except Exception:  # noqa: BLE001 - best effort
-        pass
+    except Exception as exc:  # noqa: BLE001 - best effort
+        logger.debug("Downloader client close failed (%s)", type(exc).__name__)

@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from streamarr.libraries.base import LibraryBase, extract_naming_metadata
+from streamarr.libraries.base import LibraryBase, extract_naming_metadata, naming_fields
 from streamarr.libraries.video_helpers import (
     VIDEO_EXTENSIONS,
     iter_video_files,
@@ -542,7 +542,7 @@ class MovieLibraryPlugin(LibraryBase):
         Returns:
             str: Suggested file name (without extension)
         """
-        from streamarr.libraries.base import extract_naming_metadata
+        metadata = naming_fields(release_metadata, probe_data)
 
         # Add additional variables to media_info
         enriched_info = {
@@ -550,18 +550,6 @@ class MovieLibraryPlugin(LibraryBase):
             "edition": edition_tags or "",
             "release_group": release_group or "",
         }
-
-        # Derive flat naming metadata from structured probe data
-        if probe_data and "video_streams" in probe_data:
-            naming_meta = extract_naming_metadata(probe_data)
-        elif probe_data:
-            # Legacy flat format (backwards compat)
-            naming_meta = probe_data
-        else:
-            naming_meta = {}
-
-        # Merge with release_metadata as fallback
-        metadata = {**(release_metadata or {}), **naming_meta}
 
         if metadata:
             enriched_info.update(
@@ -589,7 +577,7 @@ class MovieLibraryPlugin(LibraryBase):
                 }
             )
             return await self._apply_template(
-                template, enriched_info, probe_data=probe_data
+                template, enriched_info
             )
 
         # Default Trash Guide format
@@ -611,59 +599,21 @@ class MovieLibraryPlugin(LibraryBase):
         if edition_tags:
             parts.append(f"{{edition-{edition_tags}}}")
 
-        # Custom formats
-        if custom_formats:
-            parts.append(f"[{' '.join(custom_formats)}]")
-
-        # Quality (resolution + source)
-        quality_parts = []
-
-        # Check for 3D
+        quality = "-".join(filter(None, [
+            (metadata.get("source") or "").upper(), metadata.get("resolution")
+        ]))
         if metadata.get("is_3d"):
-            quality_parts.append("3D")
+            quality = f"3D {quality}".strip()
 
-        # Source and resolution
-        source = metadata.get("source", "").upper()
-        resolution = metadata.get("resolution", "")
-
-        if source and resolution:
-            quality_parts.append(f"{source}-{resolution}")
-        elif resolution:
-            quality_parts.append(resolution)
-        elif source:
-            quality_parts.append(source)
-
-        if quality_parts:
-            parts.append(f"[{' '.join(quality_parts)}]")
-
-        # Audio codec and channels
-        audio_codec = metadata.get("audio_codec", "")
-        audio_channels = metadata.get("audio_channels", "")
-
-        if audio_codec:
-            audio_str = audio_codec
-            if audio_channels:
-                audio_str += f" {audio_channels}"
-            parts.append(f"[{audio_str}]")
-
-        # HDR format
-        hdr_format = metadata.get("hdr_format", "")
-        if hdr_format:
-            parts.append(f"[{hdr_format}]")
-
-        # Video codec
-        video_codec = metadata.get("video_codec", "")
-        if video_codec:
-            codec_display = {"h264": "x264", "h265": "x265", "av1": "AV1"}.get(
-                video_codec.lower(), video_codec.upper()
-            )
-            parts.append(f"[{codec_display}]")
-
-        # Release group
-        if release_group:
-            parts.append(f"-{release_group}")
-
-        return " ".join(parts)
+        tags = (
+            self._format_custom_formats_tag(custom_formats),
+            f"[{quality}]" if quality else "",
+            self._format_audio_tag(metadata.get("audio_codec"), metadata.get("audio_channels")),
+            self._format_hdr_tag(metadata.get("hdr_format")),
+            self._format_video_codec_tag(metadata.get("video_codec"), movie=True),
+            self._format_release_group_tag(release_group),
+        )
+        return " ".join([*parts, *filter(None, tags)])
 
     async def handle_completed_download(
         self,

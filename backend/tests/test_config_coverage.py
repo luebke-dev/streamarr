@@ -161,6 +161,22 @@ class TestConnectionSettings:
 # ---------------------------------------------------------------------------
 
 class TestLoadSettingsFromDatabase:
+    @pytest.fixture(autouse=True)
+    def isolated_config(self, monkeypatch):
+        from streamarr import config
+
+        monkeypatch.setattr(config, "settings", config.AppSettings())
+
+    def test_only_declared_fields_and_nonblank_url_override(self):
+        from streamarr.config import _apply_database_settings, settings
+
+        settings.app_url = "https://example.com"
+        _apply_database_settings({"system.app_url": " ", "email.__dict__": {}, "email.enabled": True})
+        assert settings.app_url == "https://example.com"
+        assert settings.email.enabled and "smtp_host" in vars(settings.email)
+        _apply_database_settings({"system.app_url": " https://example.org "})
+        assert settings.app_url == "https://example.org"
+
     @pytest.mark.asyncio
     async def test_load_settings_applies_prefixes(self):
         from streamarr.config import load_settings_from_database, settings

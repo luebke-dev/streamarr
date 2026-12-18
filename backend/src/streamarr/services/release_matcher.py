@@ -155,8 +155,8 @@ class ReleaseMatcher:
                         earliest_allowed = media_date - timedelta(days=14)
                         if pub_date < earliest_allowed:
                             return "release_too_old_for_media"
-                except Exception:
-                    pass  # Don't reject if date parsing fails
+                except (TypeError, ValueError, OverflowError, AttributeError) as exc:
+                    logger.debug("Skipping invalid publication date (%s)", type(exc).__name__)
 
         return None
 

@@ -81,3 +81,22 @@ async def test_episode_analysis_is_deduplicated_and_retries_failed_enqueue(monke
     with pytest.raises(RuntimeError):
         await playback._enqueue_episode_analysis(season, episode)
     redis.delete.assert_awaited_once_with(f"markers:on-demand:{episode}")
+
+
+def test_separate_intro_and_outro():
+    rng = random.Random(123)
+
+    def noise(n):
+        return [rng.getrandbits(32) for _ in range(n)]
+
+    intro, outro = noise(150), noise(130)
+    episodes = {
+        str(i): "FINGERPRINT=" + ",".join(map(str, intro + noise(170) + outro))
+        for i in range(3)
+    }
+    matches = ChromaprintService._find_common_segments(episodes)
+    step = 1365 / 11025
+    for guid in episodes:
+        first, last = matches[guid]
+        assert first[:2] == pytest.approx((0, 150 * step), abs=1)
+        assert last[:2] == pytest.approx((320 * step, 450 * step), abs=1)

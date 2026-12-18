@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.user import User
-from streamarr.services.auth import AuthService, _get_app_url, _get_email_i18n
+from streamarr.services.auth import AuthService, _get_email_i18n
 
 
 # ---------------------------------------------------------------------------

@@ -47,6 +47,22 @@ def aad(uid, index, parts):
     return f"streamarr-pgdump-v1:{uid}:{index}:{parts}".encode()
 
 
+def _open_dump(path):
+    source = open(
+        path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)
+    )
+    try:
+        size = os.fstat(source.fileno()).st_size
+        parts = (size + CHUNK - 1) // CHUNK
+        if not 1 <= parts <= 4096 or source.read(5) != b"PGDMP":
+            raise ValueError("Invalid dump or size")
+        source.seek(0)
+        return source, size, parts
+    except Exception:
+        source.close()
+        raise
+
+
 async def upload(private, key, path):
     aes = cipher(key)
     uid = str(uuid4())
@@ -54,14 +70,8 @@ async def upload(private, key, path):
         r"streamarr-db-[0-9TZ-]+\.dump", path.name
     ):
         raise ValueError("Not a Streamarr dump")
-    with open(
-        path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)
-    ) as source:
-        size = os.fstat(source.fileno()).st_size
-        parts = (size + CHUNK - 1) // CHUNK
-        if not 1 <= parts <= 4096 or source.read(5) != b"PGDMP":
-            raise ValueError("Invalid dump or size")
-        source.seek(0)
+    source, size, parts = await asyncio.to_thread(_open_dump, path)
+    with source:
         async with cloud.client(60) as client:
             await cloud.request(
                 private, "backup-start", f"{uid}.{parts}", transport=client

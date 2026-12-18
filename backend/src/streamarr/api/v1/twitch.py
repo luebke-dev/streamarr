@@ -29,7 +29,7 @@ from streamarr.models.media import MediaItem
 from streamarr.models.user import TwitchCredential
 from streamarr.services import lightrays as lr
 from streamarr.services import twitch as tw
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)

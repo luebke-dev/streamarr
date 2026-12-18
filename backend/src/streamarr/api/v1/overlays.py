@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import time
 import uuid
@@ -36,6 +37,7 @@ from streamarr.schemas.overlay import (
 )
 from streamarr.services.image_cache import ImageCacheError
 
+logger = logging.getLogger(__name__)
 router = APIRouter()
 
 # TTL for the "is there anything to render for this media type?" probe below.
@@ -397,9 +399,9 @@ async def serve_overlay_artwork(
 
             await render_overlay_for_item.kiq(str(media_guid), target.value)
             render_queued = True
-        except Exception:
+        except Exception as exc:
             # Best effort — a queue failure shouldn't break the redirect.
-            pass
+            logger.debug("Overlay render could not be queued (%s)", type(exc).__name__)
 
     fallback_url = artwork_cache_url(source_url)
     return RedirectResponse(

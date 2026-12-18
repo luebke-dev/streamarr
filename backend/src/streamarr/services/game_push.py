@@ -17,7 +17,7 @@ from pydantic import BaseModel, Field
 from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.config import settings
 from streamarr.services.lightrays import _user_set_key, owned_sessions
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)

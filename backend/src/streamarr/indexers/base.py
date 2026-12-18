@@ -48,9 +48,10 @@ class IndexerBase(ABC):
         # Honour the indexer's verify_ssl config (self-signed / self-hosted
         # indexers) when we build the client ourselves. An explicitly supplied
         # client is used as-is.
-        self.client = kwargs.get(
-            "client",
-            make_async_client(verify=kwargs.get("verify_ssl", True)),
+        self._owns_client = kwargs.get("client") is None
+        self.client = (
+            make_async_client(verify=kwargs.get("verify_ssl", True))
+            if self._owns_client else kwargs["client"]
         )
         self.max_retries = kwargs.get("max_retries", 3)
         self.retry_delay = kwargs.get("retry_delay", 2)
@@ -75,7 +76,7 @@ class IndexerBase(ABC):
         try:
             assert_safe_url(url)
         except UnsafeUrlError as exc:
-            raise IndexerError(f"Refusing to contact unsafe indexer URL {self.base_url}: {exc}") from exc
+            raise IndexerError("Refusing to contact unsafe indexer URL") from exc
 
         for attempt in range(1, self.max_retries + 1):
             try:
@@ -94,22 +95,22 @@ class IndexerBase(ABC):
             except httpx.TimeoutException:
                 logger.warning(
                     "Request to %s timed out (attempt %d/%d)",
-                    self.base_url, attempt, self.max_retries,
+                    self.id, attempt, self.max_retries,
                 )
             except httpx.HTTPStatusError as e:
-                logger.error("HTTP error from %s: %s", self.base_url, e)
+                logger.warning("Indexer HTTP failure: %s", e.response.status_code)
                 if e.response.status_code == 429:
-                    logger.warning("Rate limited by %s", self.base_url)
+                    logger.warning("Rate limited by %s", self.id)
                     raise IndexerError(
-                        f"Rate limited by {self.base_url}. Please wait before making more requests."
+                        "Rate limited by indexer. Please wait before making more requests."
                     ) from e
                 raise IndexerError(
-                    f"HTTP error {e.response.status_code} from {self.base_url}: {e}"
+                    f"HTTP error {e.response.status_code} from indexer"
                 ) from e
             except httpx.RequestError as e:
                 logger.error(
                     "Request error for %s: %s (attempt %d/%d)",
-                    self.base_url, e, attempt, self.max_retries,
+                    self.id, type(e).__name__, attempt, self.max_retries,
                 )
 
             if attempt < self.max_retries:
@@ -117,10 +118,10 @@ class IndexerBase(ABC):
 
         logger.error(
             "All %d attempts failed for %s function=%s",
-            self.max_retries, self.base_url, function,
+            self.max_retries, self.id, function,
         )
         raise IndexerError(
-            f"Failed to retrieve data from {self.base_url} after {self.max_retries} attempts."
+            f"Failed to retrieve data from indexer after {self.max_retries} attempts."
         )
 
     @abstractmethod
@@ -159,7 +160,7 @@ class IndexerBase(ABC):
         return []
 
     async def close(self) -> None:
-        if getattr(self, "client", None):
+        if getattr(self, "_owns_client", True) and getattr(self, "client", None):
             await self.client.aclose()
 
     async def validate_config(self, config: dict[str, Any]) -> dict[str, Any]:

@@ -17,6 +17,49 @@ from streamarr.schemas.group import (
 logger = logging.getLogger(__name__)
 
 
+VIDEO_QUALITY_RANKS = {"sd": 1, "hd": 2, "fhd": 3, "uhd": 4}
+AUDIO_QUALITY_RANKS = {"lossy": 1, "lossless": 2}
+
+# Periods used for users without groups. An unlimited group retains the
+# historical 60-minute placeholder period.
+RATE_PERIODS = {
+    "indexer_api_requests": 60,
+    "indexer_downloads": 1440,
+    "playback": 1440,
+    "offline_download": 1440,
+    "prefetch": 1440,
+    "on_demand_fetch": 1440,
+}
+
+
+def quality_allowed(requested: str, maximum: str | None, ranks: dict[str, int]) -> bool:
+    return maximum is not None and requested in ranks and ranks[requested] <= ranks.get(maximum, 0)
+
+
+def _highest_quality(qualities, ranks: dict[str, int]) -> str | None:
+    return max((q for q in qualities if q in ranks), key=ranks.__getitem__, default=None)
+
+
+def _group_rates(groups: list[Group]) -> dict[str, int | None]:
+    """Keep the original limit and period of the lowest per-minute rate."""
+    rates = {}
+    for name, period in RATE_PERIODS.items():
+        limit_key, period_key = f"{name}_limit", f"{name}_period_minutes"
+        candidates = []
+        for group in groups:
+            limit = getattr(group, limit_key)
+            if limit is None:
+                continue
+            minutes = getattr(group, period_key)
+            # Old invalid periods must not turn a restricted action into an unlimited one.
+            candidates.append((limit, minutes) if minutes and minutes > 0 else (0, period))
+        rates[limit_key], rates[period_key] = min(
+            candidates, key=lambda pair: pair[0] / pair[1],
+            default=(None, 60) if groups else (0, period),
+        )
+    return rates
+
+
 class GroupService:
     """Service for managing user groups and permissions"""
 
@@ -189,196 +232,23 @@ class GroupService:
         return list(result.scalars().all())
 
     async def compute_user_permissions(self, user_id: uuid.UUID) -> UserPermissions:
-        """
-        Compute effective permissions for a user by merging all their group permissions.
-
-        Merge strategy:
-        - allowed_libraries: union of all groups
-        - allowed_qualities: union of all groups
-        - max_concurrent_streams: maximum of all groups
-        - max_game_streams: maximum of all groups
-        - offline_download_*, prefetch_*, on_demand_fetch_*: minimum non-None value (most restrictive)
-        - max_concurrent_transcodings: maximum of all groups
-        - indexer_*: minimum non-None value (most restrictive)
-        - playback_*: minimum non-None value (most restrictive)
-        """
+        """Merge active groups before personal overrides and global caps are applied."""
         groups = await self.get_user_groups(user_id)
-
-        if not groups:
-            # No groups = minimal permissions
-            return UserPermissions(
-                user_id=user_id,
-                allowed_libraries=[],
-                max_concurrent_streams=0,
-                max_game_streams=0,
-                offline_download_limit=0,
-                offline_download_period_minutes=1440,
-                prefetch_limit=0,
-                prefetch_period_minutes=1440,
-                on_demand_fetch_limit=0,
-                on_demand_fetch_period_minutes=1440,
-                max_video_quality=None,
-                max_audio_quality=None,
-                indexer_api_requests_limit=0,
-                indexer_api_requests_period_minutes=60,
-                indexer_downloads_limit=0,
-                indexer_downloads_period_minutes=1440,
-                playback_limit=0,
-                playback_period_minutes=1440,
-                max_concurrent_transcodings=0,
-                favorites_permanent=False,
-                remote_access_enabled=True,
-                access_schedules=[],
-                access_schedule_active=True,
-                group_names=[],
-            )
-
-        # Quality level rankings (higher = better quality)
-        video_quality_ranks = {"sd": 1, "hd": 2, "fhd": 3, "uhd": 4}
-        audio_quality_ranks = {"lossy": 1, "lossless": 2}
-
-        # Merge permissions from all groups
-        allowed_libraries = set()
-        max_video_quality = None
-        max_audio_quality = None
-        max_concurrent_streams = 0
-        max_game_streams = 0
-        max_concurrent_transcodings = 0
-        favorites_permanent = False
-
-        # For rate limits: collect all limits and periods
-        api_request_limits = []  # List of (limit, period_minutes) tuples
-        download_limits = []  # List of (limit, period_minutes) tuples
-        playback_limits = []  # List of (limit, period_minutes) tuples
-        offline_download_limits = []  # List of (limit, period_minutes) tuples
-        prefetch_limits = []  # List of (limit, period_minutes) tuples
-        on_demand_fetch_limits = []  # List of (limit, period_minutes) tuples
-
-        group_names = []
-
-        for group in groups:
-            group_names.append(group.name)
-            allowed_libraries.update(group.allowed_libraries or [])
-
-            # For video quality: take highest (least restrictive)
-            if group.max_video_quality:
-                current_rank = video_quality_ranks.get(max_video_quality, 0)
-                new_rank = video_quality_ranks.get(group.max_video_quality, 0)
-                if new_rank > current_rank:
-                    max_video_quality = group.max_video_quality
-
-            # For audio quality: take highest (least restrictive)
-            if group.max_audio_quality:
-                current_rank = audio_quality_ranks.get(max_audio_quality, 0)
-                new_rank = audio_quality_ranks.get(group.max_audio_quality, 0)
-                if new_rank > current_rank:
-                    max_audio_quality = group.max_audio_quality
-
-            max_concurrent_streams = max(
-                max_concurrent_streams, group.max_concurrent_streams
-            )
-            max_game_streams = max(max_game_streams, group.max_game_streams)
-            max_concurrent_transcodings = max(
-                max_concurrent_transcodings, group.max_concurrent_transcodings
-            )
-            # Any group with favorites_permanent=True makes it permanent
-            if group.favorites_permanent:
-                favorites_permanent = True
-
-            if group.indexer_api_requests_limit is not None:
-                api_request_limits.append(
-                    (
-                        group.indexer_api_requests_limit,
-                        group.indexer_api_requests_period_minutes,
-                    )
-                )
-            if group.indexer_downloads_limit is not None:
-                download_limits.append(
-                    (
-                        group.indexer_downloads_limit,
-                        group.indexer_downloads_period_minutes,
-                    )
-                )
-            if group.playback_limit is not None:
-                playback_limits.append(
-                    (group.playback_limit, group.playback_period_minutes)
-                )
-            if group.offline_download_limit is not None:
-                offline_download_limits.append(
-                    (
-                        group.offline_download_limit,
-                        group.offline_download_period_minutes,
-                    )
-                )
-            if group.prefetch_limit is not None:
-                prefetch_limits.append(
-                    (group.prefetch_limit, group.prefetch_period_minutes)
-                )
-            if group.on_demand_fetch_limit is not None:
-                on_demand_fetch_limits.append(
-                    (group.on_demand_fetch_limit, group.on_demand_fetch_period_minutes)
-                )
-
-        # For rate limits: normalize to a common period and take minimum
-        # Convert all to "per minute" rate, then find most restrictive
-        def get_most_restrictive_limit(limits):
-            """
-            Find the most restrictive rate limit.
-            Convert all to rate per minute, find minimum, convert back.
-            """
-            if not limits:
-                return None, 60  # Default period
-
-            # Convert all to per-minute rates
-            per_minute_rates = []
-            for limit, period in limits:
-                rate_per_minute = limit / period
-                per_minute_rates.append((rate_per_minute, limit, period))
-
-            # Find most restrictive (lowest rate per minute)
-            most_restrictive = min(per_minute_rates, key=lambda x: x[0])
-            return most_restrictive[1], most_restrictive[
-                2
-            ]  # Return original limit and period
-
-        indexer_api_limit, api_period = get_most_restrictive_limit(api_request_limits)
-        indexer_download_limit, download_period = get_most_restrictive_limit(
-            download_limits
-        )
-        playback_limit, playback_period = get_most_restrictive_limit(playback_limits)
-        offline_download_limit, offline_download_period = get_most_restrictive_limit(
-            offline_download_limits
-        )
-        prefetch_limit, prefetch_period = get_most_restrictive_limit(prefetch_limits)
-        on_demand_fetch_limit, on_demand_fetch_period = get_most_restrictive_limit(
-            on_demand_fetch_limits
-        )
-
+        libraries = {lib for group in groups for lib in group.allowed_libraries or []}
         return UserPermissions(
             user_id=user_id,
-            allowed_libraries=sorted(allowed_libraries),
-            max_video_quality=max_video_quality,
-            max_audio_quality=max_audio_quality,
-            max_concurrent_streams=max_concurrent_streams,
-            max_game_streams=max_game_streams,
-            offline_download_limit=offline_download_limit,
-            offline_download_period_minutes=offline_download_period,
-            prefetch_limit=prefetch_limit,
-            prefetch_period_minutes=prefetch_period,
-            on_demand_fetch_limit=on_demand_fetch_limit,
-            on_demand_fetch_period_minutes=on_demand_fetch_period,
-            max_concurrent_transcodings=max_concurrent_transcodings,
-            indexer_api_requests_limit=indexer_api_limit,
-            indexer_api_requests_period_minutes=api_period,
-            indexer_downloads_limit=indexer_download_limit,
-            indexer_downloads_period_minutes=download_period,
-            playback_limit=playback_limit,
-            playback_period_minutes=playback_period,
-            favorites_permanent=favorites_permanent,
+            allowed_libraries=sorted(libraries),
+            max_video_quality=_highest_quality((g.max_video_quality for g in groups), VIDEO_QUALITY_RANKS),
+            max_audio_quality=_highest_quality((g.max_audio_quality for g in groups), AUDIO_QUALITY_RANKS),
+            max_concurrent_streams=max((g.max_concurrent_streams for g in groups), default=0),
+            max_game_streams=max((g.max_game_streams for g in groups), default=0),
+            max_concurrent_transcodings=max((g.max_concurrent_transcodings for g in groups), default=0),
+            favorites_permanent=any(g.favorites_permanent for g in groups),
             remote_access_enabled=True,
             access_schedules=[],
             access_schedule_active=True,
-            group_names=group_names,
+            group_names=[g.name for g in groups],
+            **_group_rates(groups),
         )
 
     async def create_group_with_count(self, group_data: GroupCreate) -> GroupRead:
@@ -394,11 +264,18 @@ class GroupService:
         groups = await self.list_groups(
             skip=skip, limit=limit, include_inactive=include_inactive
         )
-        result = []
-        for group in groups:
-            member_count = await self.get_group_member_count(group.guid)
-            result.append(GroupRead(**group.__dict__, member_count=member_count))
-        return result
+        if not groups:
+            return []
+        rows = await self.db.execute(
+            select(UserGroupLink.group_id, func.count(UserGroupLink.guid))
+            .where(UserGroupLink.group_id.in_([group.guid for group in groups]))
+            .group_by(UserGroupLink.group_id)
+        )
+        counts = dict(rows.all())
+        return [
+            GroupRead(**group.__dict__, member_count=counts.get(group.guid, 0))
+            for group in groups
+        ]
 
     async def get_group_read_with_count(self, group_id: uuid.UUID) -> GroupRead | None:
         """Get a group as GroupRead with member count, or None if not found."""
@@ -440,26 +317,14 @@ class GroupService:
     ) -> bool:
         """Check if user can access a specific video quality"""
         permissions = await self.compute_user_permissions(user_id)
-        if not permissions.max_video_quality:
-            return False
-
-        quality_ranks = {"sd": 1, "hd": 2, "fhd": 3, "uhd": 4}
-        max_rank = quality_ranks.get(permissions.max_video_quality, 0)
-        requested_rank = quality_ranks.get(requested_quality, 0)
-        return requested_rank <= max_rank
+        return quality_allowed(requested_quality, permissions.max_video_quality, VIDEO_QUALITY_RANKS)
 
     async def check_audio_quality_access(
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         """Check if user can access a specific audio quality"""
         permissions = await self.compute_user_permissions(user_id)
-        if not permissions.max_audio_quality:
-            return False
-
-        quality_ranks = {"lossy": 1, "lossless": 2}
-        max_rank = quality_ranks.get(permissions.max_audio_quality, 0)
-        requested_rank = quality_ranks.get(requested_quality, 0)
-        return requested_rank <= max_rank
+        return quality_allowed(requested_quality, permissions.max_audio_quality, AUDIO_QUALITY_RANKS)
 
     async def check_transcoding_allowed(
         self, user_id: uuid.UUID, concurrent_count: int = 1

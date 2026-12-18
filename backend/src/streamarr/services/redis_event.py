@@ -10,7 +10,7 @@ from uuid import UUID
 
 import redis.asyncio as redis
 
-from streamarr.config import settings
+from streamarr.services.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -36,14 +36,9 @@ class RedisEventService:
         self._running = False
 
     async def _get_redis(self) -> redis.Redis:
-        """Get or create Redis connection for publishing."""
-        if self._redis is None:
-            self._redis = redis.from_url(
-                settings.redis_url,
-                encoding="utf-8",
-                decode_responses=True,
-            )
-        return self._redis
+        # PubSub reserves a connection until stop(). Do not cache the shared
+        # publishing client across event loops or close it on unsubscribe.
+        return self._redis if self._redis is not None else await get_redis()
 
     def _get_channel_name(self, channel: str) -> str:
         """Get the full Redis channel name with prefix."""

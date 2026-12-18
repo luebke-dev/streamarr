@@ -144,6 +144,83 @@ def structure_probe_data(raw_ffprobe: dict) -> dict:
     return structured
 
 
+def _audio_naming_metadata(audio: dict) -> dict:
+    metadata = {}
+    codec_name = (audio.get("codec_name") or "").lower()
+    metadata["audio_codec"] = AUDIO_CODEC_MAP.get(codec_name, codec_name.upper())
+
+    channels = audio.get("channels", 0)
+    channel_layout = audio.get("channel_layout") or ""
+
+    if "7.1" in channel_layout or channels == 8:
+        metadata["audio_channels"] = "7.1"
+    elif "5.1" in channel_layout or channels == 6:
+        metadata["audio_channels"] = "5.1"
+    elif channels == 2:
+        metadata["audio_channels"] = "2.0"
+    elif channels == 1:
+        metadata["audio_channels"] = "1.0"
+    else:
+        metadata["audio_channels"] = f"{channels}.0" if channels else ""
+
+    # Check for Atmos
+    if "atmos" in str(audio).lower():
+        metadata["audio_codec"] = "TrueHD Atmos"
+    return metadata
+
+
+def _naming_resolution(width: int, height: int) -> str:
+    # Width preserves the standard label for widescreen encodes (1920x800).
+    for w, h in ((3840, 2160), (1920, 1080), (1280, 720)):
+        if width >= w or height >= h:
+            return f"{h}p"
+    if height >= 576:
+        return "576p"
+    return "480p" if height else ""
+
+
+def _video_naming_metadata(video: dict) -> dict[str, Any]:
+    metadata: dict[str, Any] = {}
+    width = video.get("width") or 0
+    height = video.get("height") or 0
+    metadata["width"] = width
+    metadata["height"] = height
+
+    metadata["resolution"] = _naming_resolution(width, height)
+    # Video codec
+    codec_name = (video.get("codec_name") or "").lower()
+    metadata["video_codec"] = VIDEO_CODEC_MAP.get(codec_name, codec_name)
+
+    # HDR metadata
+    color_transfer = (video.get("color_transfer") or "").lower()
+    if "smpte2084" in color_transfer or "pq" in color_transfer:
+        metadata["hdr_format"] = "HDR10"
+    elif "arib-std-b67" in color_transfer or "hlg" in color_transfer:
+        metadata["hdr_format"] = "HLG"
+
+    # Check for Dolby Vision in side data
+    for data in video.get("side_data_list", []):
+        if "DOVI" in str(data) or "Dolby Vision" in str(data):
+            metadata["hdr_format"] = "DV"
+            break
+
+    # Video bitrate
+    if video.get("bit_rate"):
+        metadata["video_bitrate"] = int(video["bit_rate"]) // 1000
+
+    return metadata
+
+
+def naming_fields(release: dict | None, probe: dict | None) -> dict:
+    """Prefer measured fields, retaining release tags absent from the probe."""
+    measured = probe or {}
+    if "video_streams" in measured or "audio_streams" in measured:
+        measured = extract_naming_metadata(measured)
+    merged = dict(release or {})
+    merged.update({k: v for k, v in measured.items() if v is not None and v != ""})
+    return merged
+
+
 def extract_naming_metadata(structured_probe: dict) -> dict[str, Any]:
     """Extract flat naming metadata from structured probe data.
 
@@ -163,75 +240,12 @@ def extract_naming_metadata(structured_probe: dict) -> dict[str, Any]:
 
     video_streams = structured_probe.get("video_streams", [])
     if video_streams:
-        video = video_streams[0]
-        width = video.get("width", 0)
-        height = video.get("height", 0)
-        metadata["width"] = width
-        metadata["height"] = height
-
-        # Resolution label — use width as primary indicator for widescreen content
-        # (e.g. 1920x800 Cinemascope is 1080p, not 720p)
-        if width >= 3840 or height >= 2160:
-            metadata["resolution"] = "2160p"
-        elif width >= 1920 or height >= 1080:
-            metadata["resolution"] = "1080p"
-        elif width >= 1280 or height >= 720:
-            metadata["resolution"] = "720p"
-        elif height >= 576:
-            metadata["resolution"] = "576p"
-        elif height >= 480:
-            metadata["resolution"] = "480p"
-        else:
-            # Stay on the standard ladder. A letterboxed 720x404 encode used to
-            # be named "[404p]", which is not a quality label anyone recognises -
-            # and it disagreed with the row's own quality value.
-            metadata["resolution"] = "480p" if height else ""
-
-        # Video codec
-        codec_name = (video.get("codec_name") or "").lower()
-        metadata["video_codec"] = VIDEO_CODEC_MAP.get(codec_name, codec_name)
-
-        # HDR metadata
-        color_transfer = (video.get("color_transfer") or "").lower()
-        if "smpte2084" in color_transfer or "pq" in color_transfer:
-            metadata["hdr_format"] = "HDR10"
-        elif "arib-std-b67" in color_transfer or "hlg" in color_transfer:
-            metadata["hdr_format"] = "HLG"
-
-        # Check for Dolby Vision in side data
-        for data in video.get("side_data_list", []):
-            if "DOVI" in str(data) or "Dolby Vision" in str(data):
-                metadata["hdr_format"] = "DV"
-                break
-
-        # Video bitrate
-        if video.get("bit_rate"):
-            metadata["video_bitrate"] = int(video["bit_rate"]) // 1000
+        metadata.update(_video_naming_metadata(video_streams[0]))
 
     # Audio
     audio_streams = structured_probe.get("audio_streams", [])
     if audio_streams:
-        audio = audio_streams[0]
-        codec_name = (audio.get("codec_name") or "").lower()
-        metadata["audio_codec"] = AUDIO_CODEC_MAP.get(codec_name, codec_name.upper())
-
-        channels = audio.get("channels", 0)
-        channel_layout = audio.get("channel_layout") or ""
-
-        if "7.1" in channel_layout or channels == 8:
-            metadata["audio_channels"] = "7.1"
-        elif "5.1" in channel_layout or channels == 6:
-            metadata["audio_channels"] = "5.1"
-        elif channels == 2:
-            metadata["audio_channels"] = "2.0"
-        elif channels == 1:
-            metadata["audio_channels"] = "1.0"
-        else:
-            metadata["audio_channels"] = f"{channels}.0" if channels else ""
-
-        # Check for Atmos
-        if "atmos" in str(audio).lower():
-            metadata["audio_codec"] = "TrueHD Atmos"
+        metadata.update(_audio_naming_metadata(audio_streams[0]))
 
     # Format info
     format_info = structured_probe.get("format", {})
@@ -1153,8 +1167,10 @@ class LibraryBase(ABC):
     def _format_hdr_tag(self, hdr_format: str | None = None) -> str:
         return f"[{hdr_format}]" if hdr_format else ""
 
-    def _format_video_codec_tag(self, video_codec: str | None = None) -> str:
+    def _format_video_codec_tag(self, video_codec: str | None = None, *, movie: bool = False) -> str:
         if video_codec:
+            if movie and video_codec.lower() == "hevc":
+                return "[HEVC]"
             display = {"h264": "x264", "h265": "x265", "hevc": "x265", "av1": "AV1"}.get(
                 video_codec.lower(), video_codec.upper()
             )

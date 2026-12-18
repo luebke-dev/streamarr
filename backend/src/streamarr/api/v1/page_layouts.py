@@ -6,7 +6,6 @@ import logging
 import uuid
 from typing import Any
 
-import redis.asyncio as redis_async
 from fastapi import (
     APIRouter,
     BackgroundTasks,
@@ -32,7 +31,6 @@ from streamarr.api.dependencies import (
 from streamarr.api.v1.search import search_local_content
 from streamarr.api.v1.suggestions import _summaries
 from streamarr.api.v1.trailers import browse_trailers
-from streamarr.config import settings
 from streamarr.models.list import List, ListVisibility
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.page_layout import PageLayout, PageSection, SectionType
@@ -65,6 +63,7 @@ from streamarr.services.observability import (
     record_layout_cache_event,
 )
 from streamarr.services.page_layout import PageLayoutService
+from streamarr.services.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -151,38 +150,9 @@ def _payload_etag(payload: dict[str, Any]) -> str:
     return f'"{hashlib.sha256(_json_dump(payload).encode("utf-8")).hexdigest()}"'
 
 
-# The rendered-layout endpoints are the hottest path (home page for every
-# user/media-type). Reuse one connection-pool-backed client across requests
-# rather than opening and tearing down a fresh Redis connection on every cache
-# read/write. On a connection error the client is dropped so the next call
-# rebuilds it.
-_render_redis_client: redis_async.Redis | None = None
-
-
-def _get_render_redis() -> redis_async.Redis:
-    global _render_redis_client
-    if _render_redis_client is None:
-        _render_redis_client = redis_async.from_url(
-            settings.redis_url,
-            encoding="utf-8",
-            decode_responses=True,
-        )
-    return _render_redis_client
-
-
-async def _reset_render_redis() -> None:
-    global _render_redis_client
-    client, _render_redis_client = _render_redis_client, None
-    if client is not None:
-        try:
-            await client.aclose()
-        except Exception:
-            pass
-
-
 async def _read_render_cache(prefix: str, key: str) -> dict[str, Any] | None:
     try:
-        raw = await _get_render_redis().get(f"{prefix}{key}")
+        raw = await (await get_redis()).get(f"{prefix}{key}")
         if not raw:
             return None
         return json.loads(raw)
@@ -191,14 +161,13 @@ async def _read_render_cache(prefix: str, key: str) -> dict[str, Any] | None:
         return None
     except RedisError as exc:
         logger.debug("Failed to read page layout render cache: %s", exc)
-        await _reset_render_redis()
         return None
 
 
 async def _write_render_cache(key: str, payload: dict[str, Any], etag: str) -> None:
     data = _json_dump({"payload": payload, "etag": etag})
     try:
-        client = _get_render_redis()
+        client = await get_redis()
         await client.setex(
             f"{RENDER_CACHE_PREFIX}{key}",
             _RENDER_CACHE_TTL_SECONDS,
@@ -211,7 +180,6 @@ async def _write_render_cache(key: str, payload: dict[str, Any], etag: str) -> N
         )
     except RedisError as exc:
         logger.debug("Failed to write page layout render cache: %s", exc)
-        await _reset_render_redis()
 
 
 def _render_headers(etag: str, status_value: str) -> dict[str, str]:

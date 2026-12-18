@@ -41,7 +41,7 @@ async def test_exclude_and_restore(
                 select(ListItem).where(ListItem.list_guid == recs.guid)
             )
             assert not await service._score_candidates(
-                test_user.guid, UserProfileVector(), [item.guid], "MOVIES"
+                test_user.guid, UserProfileVector(), [item.guid]
             )
 
 
@@ -127,3 +127,41 @@ async def test_episode_history_and_votes_are_distinct_title_signals(
     assert all(0.45 < w < 0.55 for w in profile.genre_weights.values())
     await service.set_excluded(owner, show, True)
     assert not await service._recent_anchors(owner, "SHOWS")
+
+
+async def test_scoring_handles_naive_dates_and_respects_exclusions(
+    db_session, test_user
+):
+    from datetime import datetime
+
+    from streamarr.models.genre import Genre
+
+    genre = Genre(name="Drama")
+    anchor, other, hidden = [
+        MediaItem(
+            title=name,
+            media_type=MediaType.MOVIES,
+            genres=[genre],
+            cast=[],
+            release_date=datetime(2020, 1, 1),
+            extra_data=language,
+        )
+        for name, language in [
+            ("Anchor", "{}"),
+            ("Other", '{"original_language":"de"}'),
+            ("Hidden", "invalid"),
+        ]
+    ]
+    db_session.add_all([anchor, other, hidden])
+    await db_session.commit()
+    service = RecommendationService(db_session)
+    await service.set_excluded(test_user.guid, hidden, True)
+    profile = UserProfileVector(language_weights={"de": 1.0})
+    scored = await service._score_candidates(
+        test_user.guid,
+        profile,
+        [hidden.guid, anchor.guid, other.guid],
+        anchor=anchor,
+        friend_hits={other.guid: 3},
+    )
+    assert [row.guid for row in scored] == [other.guid, anchor.guid]

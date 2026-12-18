@@ -9,6 +9,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.models.setting import DEFAULT_SETTINGS
+from streamarr.schemas.settings import TranscodingSettingsUpdate
 from streamarr.services import trickplay
 from streamarr.services.library import LibraryConfigService
 from streamarr.services.settings import SettingsService
@@ -25,6 +27,11 @@ class SystemSettingsService:
     def __init__(self, session: AsyncSession):
         self.session = session
         self._settings_service = SettingsService(session)
+
+    async def _set_section(self, section: str, **values: Any) -> None:
+        await self._settings_service.set_many({
+            f"{section}.{key}": value for key, value in values.items() if value is not None
+        })
 
     # ==================== Dynamic Library Settings ====================
 
@@ -256,159 +263,41 @@ class SystemSettingsService:
         reply_to: str | None = None,
     ) -> dict[str, Any]:
         """Update email settings."""
-        logger.info("Updating email settings")
-        if enabled is not None:
-            await self._settings_service.set("email.enabled", enabled)
-        if smtp_host is not None:
-            await self._settings_service.set("email.smtp_host", smtp_host)
-        if smtp_port is not None:
-            await self._settings_service.set("email.smtp_port", smtp_port)
-        if smtp_user is not None:
-            await self._settings_service.set("email.smtp_user", smtp_user)
-        if smtp_password is not None:
-            await self._settings_service.set("email.smtp_password", smtp_password)
-        if smtp_use_tls is not None:
-            await self._settings_service.set("email.smtp_use_tls", smtp_use_tls)
-        if smtp_use_ssl is not None:
-            await self._settings_service.set("email.smtp_use_ssl", smtp_use_ssl)
-        if from_email is not None:
-            await self._settings_service.set("email.from_email", from_email)
-        if from_name is not None:
-            await self._settings_service.set("email.from_name", from_name)
-        if reply_to is not None:
-            await self._settings_service.set("email.reply_to", reply_to)
+        await self._set_section(
+            "email", enabled=enabled, smtp_host=smtp_host, smtp_port=smtp_port,
+            smtp_user=smtp_user, smtp_password=smtp_password, smtp_use_tls=smtp_use_tls,
+            smtp_use_ssl=smtp_use_ssl, from_email=from_email, from_name=from_name, reply_to=reply_to,
+        )
         return await self.get_email_settings()
 
     # Transcoding settings helpers
     async def get_transcoding_settings(self) -> dict[str, Any]:
-        """Get transcoding settings."""
+        """Read all exposed fields in one cache-aware query."""
+        defaults = {
+            "ffmpeg_image": "lscr.io/linuxserver/ffmpeg:latest",
+            "allowed_video_codecs": ["h264", "h265", "av1", "vp9"],
+            "allowed_audio_codecs": ["aac", "opus", "mp3"],
+            "default_audio_bitrate": "128k",
+            "default_crf": 23,
+            "hls_segment_duration": 6,
+            "thread_count": 0,
+            "temp_path": "/temp",
+            "max_concurrent_transcodes": 0,
+            "prefer_compatible_codecs": False,
+            "trickplay_cache_max_gb": trickplay.DEFAULT_MAX_CACHE_GB,
+        }
+        keys = {f"transcoding.{name}": name for name in TranscodingSettingsUpdate.model_fields}
+        missing = object()
+        values = await self._settings_service.get_many(list(keys), default=missing)
         return {
-            "enabled": await self._settings_service.get("transcoding.enabled", False),
-            "max_resolution": await self._settings_service.get(
-                "transcoding.max_resolution", "1080p"
-            ),
-            "hardware_acceleration": await self._settings_service.get(
-                "transcoding.hardware_acceleration", False
-            ),
-            "hardware_acceleration_device": await self._settings_service.get(
-                "transcoding.hardware_acceleration_device"
-            ),
-            "ffmpeg_image": await self._settings_service.get(
-                "transcoding.ffmpeg_image", "lscr.io/linuxserver/ffmpeg:latest"
-            ),
-            "allowed_video_codecs": await self._settings_service.get(
-                "transcoding.allowed_video_codecs",
-                ["h264", "h265", "av1", "vp9"],
-            ),
-            "allowed_audio_codecs": await self._settings_service.get(
-                "transcoding.allowed_audio_codecs", ["aac", "opus", "mp3"]
-            ),
-            "default_video_bitrate": await self._settings_service.get(
-                "transcoding.default_video_bitrate"
-            ),
-            "default_audio_bitrate": await self._settings_service.get(
-                "transcoding.default_audio_bitrate", "128k"
-            ),
-            "default_crf": await self._settings_service.get(
-                "transcoding.default_crf", 23
-            ),
-            "hls_segment_duration": await self._settings_service.get(
-                "transcoding.hls_segment_duration", 6
-            ),
-            "thread_count": await self._settings_service.get(
-                "transcoding.thread_count", 0
-            ),
-            "temp_path": await self._settings_service.get(
-                "transcoding.temp_path", "/temp"
-            ),
-            "max_concurrent_transcodes": await self._settings_service.get(
-                "transcoding.max_concurrent_transcodes", 0
-            ),
-            "prefer_compatible_codecs": await self._settings_service.get(
-                "transcoding.prefer_compatible_codecs", False
-            ),
-            "trickplay_cache_max_gb": await self._settings_service.get(
-                "transcoding.trickplay_cache_max_gb", trickplay.DEFAULT_MAX_CACHE_GB
-            ),
+            name: DEFAULT_SETTINGS.get(key, defaults.get(name)) if values[key] is missing else values[key]
+            for key, name in keys.items()
         }
 
-    async def update_transcoding_settings(
-        self,
-        enabled: bool | None = None,
-        max_resolution: str | None = None,
-        hardware_acceleration: bool | None = None,
-        hardware_acceleration_device: str | None = None,
-        ffmpeg_image: str | None = None,
-        allowed_video_codecs: list[str] | None = None,
-        allowed_audio_codecs: list[str] | None = None,
-        default_video_bitrate: str | None = None,
-        default_audio_bitrate: str | None = None,
-        default_crf: int | None = None,
-        hls_segment_duration: int | None = None,
-        thread_count: int | None = None,
-        temp_path: str | None = None,
-        max_concurrent_transcodes: int | None = None,
-        prefer_compatible_codecs: bool | None = None,
-        trickplay_cache_max_gb: float | None = None,
-    ) -> dict[str, Any]:
-        """Update transcoding settings."""
-        logger.info("Updating transcoding settings")
-        if enabled is not None:
-            logger.info("Transcoding enabled=%s", enabled)
-            await self._settings_service.set("transcoding.enabled", enabled)
-        if max_resolution is not None:
-            await self._settings_service.set(
-                "transcoding.max_resolution", max_resolution
-            )
-        if hardware_acceleration is not None:
-            logger.info("Transcoding hardware_acceleration=%s", hardware_acceleration)
-            await self._settings_service.set(
-                "transcoding.hardware_acceleration", hardware_acceleration
-            )
-        if hardware_acceleration_device is not None:
-            await self._settings_service.set(
-                "transcoding.hardware_acceleration_device", hardware_acceleration_device
-            )
-        if ffmpeg_image is not None:
-            await self._settings_service.set("transcoding.ffmpeg_image", ffmpeg_image)
-        if allowed_video_codecs is not None:
-            await self._settings_service.set(
-                "transcoding.allowed_video_codecs", allowed_video_codecs
-            )
-        if allowed_audio_codecs is not None:
-            await self._settings_service.set(
-                "transcoding.allowed_audio_codecs", allowed_audio_codecs
-            )
-        if default_video_bitrate is not None:
-            await self._settings_service.set(
-                "transcoding.default_video_bitrate", default_video_bitrate
-            )
-        if default_audio_bitrate is not None:
-            await self._settings_service.set(
-                "transcoding.default_audio_bitrate", default_audio_bitrate
-            )
-        if default_crf is not None:
-            await self._settings_service.set("transcoding.default_crf", default_crf)
-        if hls_segment_duration is not None:
-            await self._settings_service.set(
-                "transcoding.hls_segment_duration", hls_segment_duration
-            )
-        if thread_count is not None:
-            await self._settings_service.set("transcoding.thread_count", thread_count)
-        if temp_path is not None:
-            await self._settings_service.set("transcoding.temp_path", temp_path)
-        if max_concurrent_transcodes is not None:
-            await self._settings_service.set(
-                "transcoding.max_concurrent_transcodes", max_concurrent_transcodes
-            )
-        if prefer_compatible_codecs is not None:
-            await self._settings_service.set(
-                "transcoding.prefer_compatible_codecs", prefer_compatible_codecs
-            )
-        if trickplay_cache_max_gb is not None:
-            await self._settings_service.set(
-                "transcoding.trickplay_cache_max_gb", trickplay_cache_max_gb
-            )
+    async def update_transcoding_settings(self, **changes: Any) -> dict[str, Any]:
+        """Validate all fields before committing the change as one transaction."""
+        update = TranscodingSettingsUpdate.model_validate(changes)
+        await self._set_section("transcoding", **update.model_dump())
         return await self.get_transcoding_settings()
 
     # Subtitle settings helpers

@@ -164,3 +164,15 @@ class TestMovieNamingTemplates:
 
         assert folder == "Heat (1995) [tmdbid-949]"
         assert name == "Heat (1995) [2160p][av1]"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("plugin", [MovieLibraryPlugin(), ShowLibraryPlugin()])
+async def test_partial_probe_keeps_release_fields(plugin):
+    name = await plugin.suggest_file_name(
+        media_info={"title": "Demo", "show_title": "Demo", "season": 1, "episode": 1},
+        template="{resolution} {audio_codec} {hdr_format}",
+        release_metadata={"audio_codec": "DTS", "hdr_format": "HDR10", "resolution": "720p"},
+        probe_data={"video_streams": [{"width": 1920, "height": None}]},
+    )
+    assert name == "1080p DTS HDR10"

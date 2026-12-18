@@ -196,8 +196,8 @@ class ElasticsearchService:
                 )
                 try:
                     await client.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Search client close failed (%s)", type(exc).__name__)
                 self.client = None
 
         except ConnectionError as e:
@@ -206,8 +206,8 @@ class ElasticsearchService:
             if client is not None:
                 try:
                     await client.close()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("Search client close failed (%s)", type(exc).__name__)
 
     async def close(self) -> None:
         """Close the Elasticsearch connection."""

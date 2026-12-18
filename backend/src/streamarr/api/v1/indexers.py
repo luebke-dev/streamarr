@@ -5,6 +5,8 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from pydantic import BaseModel
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.indexers.base import IndexerError
+from streamarr.indexers.nab import capability_categories
 from streamarr.schemas.indexer import (
     IndexerCategoryCreate,
     IndexerCategoryRead,
@@ -17,7 +19,8 @@ from streamarr.schemas.indexer import (
 from streamarr.services.indexer_config import (
     IndexerService as IndexerConfigService,
 )
-from streamarr.utils.net import UnsafeUrlError, assert_safe_url
+from streamarr.utils.logging import redact_secrets
+from streamarr.utils.net import assert_safe_url
 
 logger = logging.getLogger(__name__)
 
@@ -94,8 +97,8 @@ async def validate_indexer_config(
     try:
         return await plugin_instance.validate_config(config)
     except Exception as e:
-        logger.warning("Indexer validation failed for type=%s: %s", plugin_type, e)
-        return {"valid": False, "errors": [f"Validation error: {str(e)}"]}
+        logger.warning("Indexer validation failed for type=%s: %s", plugin_type, type(e).__name__)
+        return {"valid": False, "errors": ["Validation error"]}
     finally:
         # Make sure the plugin's httpx client is released even if
         # ``validate_config`` raised.
@@ -135,15 +138,14 @@ async def get_indexer_caps(
             data = resp.json()
     except httpx.TimeoutException:
         return NewznabCapsResponse(connected=False, error="Connection timed out")
-    except UnsafeUrlError as e:
-        return NewznabCapsResponse(connected=False, error=str(e))
     except httpx.HTTPStatusError as e:
         return NewznabCapsResponse(
             connected=False,
-            error=f"HTTP {e.response.status_code}: {e.response.text[:200]}",
+            error=f"HTTP {e.response.status_code}",
         )
     except Exception as e:
-        return NewznabCapsResponse(connected=False, error=str(e))
+        detail = str(e).replace(api_key, "***") if api_key else str(e)
+        return NewznabCapsResponse(connected=False, error=redact_secrets(detail))
 
     # Parse categories from caps response
     def parse_categories(cats_data) -> list[NewznabCategory]:
@@ -181,9 +183,10 @@ async def get_indexer_caps(
             )
         return result
 
-    categories_raw = data.get("channel", {}).get("categories", {}) or data.get(
-        "categories", {}
-    )
+    try:
+        categories_raw = capability_categories(data)
+    except IndexerError as exc:
+        return NewznabCapsResponse(connected=False, error=str(exc))
     categories = parse_categories(categories_raw)
 
     return NewznabCapsResponse(connected=True, categories=categories)

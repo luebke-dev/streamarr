@@ -7,9 +7,8 @@ the pure SQL-translation helper.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from sqlalchemy import select
@@ -20,7 +19,6 @@ from streamarr.services.mass_operation import (
     MassOperationService,
 )
 from streamarr.smart_collections.filters import apply_media_filters_to_query
-
 
 # ---------------------------------------------------------------------------
 # Action validation
@@ -154,6 +152,7 @@ class TestFilterTranslation:
 
 def _item(*, genres=(), min_age=None, availability="unknown", description=None):
     return SimpleNamespace(
+        media_type="movie",
         guid="00000000-0000-0000-0000-000000000001",
         genres=[SimpleNamespace(name=g) for g in genres],
         min_age=min_age,
@@ -165,7 +164,7 @@ def _item(*, genres=(), min_age=None, availability="unknown", description=None):
 
 
 @pytest.fixture
-def service():
+def service(monkeypatch):
     """Service with mocked DB for the in-memory action tests."""
     db = AsyncMock()
     db.commit = AsyncMock()
@@ -173,6 +172,7 @@ def service():
     db.add = MagicMock()
 
     svc = MassOperationService(db)
+    monkeypatch.setattr("streamarr.services.media.MediaService.metadata_committed", AsyncMock())
     # Sidestep DB by pre-stubbing the genre-fetch helper. It returns the
     # same list of "Genre" stand-ins as requested.
     svc._get_or_create_genres = AsyncMock(

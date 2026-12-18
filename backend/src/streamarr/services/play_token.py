@@ -7,8 +7,8 @@ from datetime import UTC, datetime
 
 import redis.asyncio as redis
 
-from streamarr.config import settings
 from streamarr.schemas.play_token import PlayToken, PlayTokenCreate
+from streamarr.services.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +33,7 @@ class PlayTokenService:
         self._redis: redis.Redis | None = None
 
     async def _get_redis(self) -> redis.Redis:
-        """Get or create Redis connection."""
-        if self._redis is None:
-            self._redis = redis.from_url(
-                settings.redis_url,
-                encoding="utf-8",
-                decode_responses=True,
-            )
-        return self._redis
+        return self._redis if self._redis is not None else await get_redis()
 
     async def close(self):
         """Close Redis connection."""

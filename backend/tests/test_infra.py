@@ -237,7 +237,7 @@ class TestUpdateDeviceStatus:
     async def test_update_device_status_db_exception(self, db_session, test_user):
         """When db operations fail, rollback should be called."""
         mock_session = AsyncMock(spec=AsyncSession)
-        mock_session.execute = AsyncMock(side_effect=Exception("db error"))
+        mock_session.scalar = AsyncMock(side_effect=Exception("db error"))
         mock_session.rollback = AsyncMock()
 
         async def mock_get_db_session():
@@ -392,6 +392,7 @@ class TestWebSocketEndpoint:
         mock_ws = AsyncMock()
         mock_user = MagicMock()
         mock_user.is_active = True
+        mock_user.token_valid_after = None
         mock_user.is_superuser = False
         mock_db = AsyncMock()
         mock_db.get.return_value = mock_user
@@ -407,7 +408,7 @@ class TestWebSocketEndpoint:
         with (
             patch("streamarr.api.v1.ws.jwt_handler") as mock_jwt,
             patch("streamarr.api.v1.ws.get_db_session", mock_get_db_session),
-            patch("streamarr.api.v1.ws.PermissionService", return_value=permission_service),
+            patch("streamarr.auth.dependencies.PermissionService", return_value=permission_service),
         ):
             mock_jwt.verify_token.return_value = {
                 "type": "access",
@@ -430,6 +431,7 @@ class TestWebSocketEndpoint:
 
         mock_user = MagicMock()
         mock_user.is_active = True
+        mock_user.token_valid_after = None
         mock_db = AsyncMock()
         mock_db.get.return_value = mock_user
         device_lookup = MagicMock()
@@ -437,6 +439,7 @@ class TestWebSocketEndpoint:
         mock_db.execute.return_value = device_lookup
 
         mock_manager = AsyncMock()
+        mock_manager.get_connected_device_ids_for_user = MagicMock(return_value=set())
         mock_connection = AsyncMock()
         mock_manager.connect.return_value = mock_connection
 
@@ -455,6 +458,7 @@ class TestWebSocketEndpoint:
             }
             await websocket_endpoint(mock_ws, token="token", device_id="dev-1")
 
+        mock_jwt.verify_token.assert_called_once_with("token")
         mock_manager.connect.assert_called_once_with(mock_ws, user_id, "dev-1")
         mock_manager.disconnect.assert_called_once_with(mock_connection)
 
@@ -473,11 +477,13 @@ class TestWebSocketEndpoint:
 
         mock_user = MagicMock()
         mock_user.is_active = True
+        mock_user.token_valid_after = None
         mock_db = AsyncMock()
         mock_db.get.return_value = mock_user
 
         mock_connection = AsyncMock()
         mock_manager = AsyncMock()
+        mock_manager.get_connected_device_ids_for_user = MagicMock(return_value=set())
         mock_manager.connect.return_value = mock_connection
 
         async def mock_get_db_session():
@@ -505,11 +511,13 @@ class TestWebSocketEndpoint:
 
         mock_user = MagicMock()
         mock_user.is_active = True
+        mock_user.token_valid_after = None
         mock_db = AsyncMock()
         mock_db.get.return_value = mock_user
 
         mock_connection = AsyncMock()
         mock_manager = AsyncMock()
+        mock_manager.get_connected_device_ids_for_user = MagicMock(return_value=set())
         mock_manager.connect.return_value = mock_connection
 
         async def mock_get_db_session():
@@ -542,11 +550,13 @@ class TestWebSocketEndpoint:
 
         mock_user = MagicMock()
         mock_user.is_active = True
+        mock_user.token_valid_after = None
         mock_db = AsyncMock()
         mock_db.get.return_value = mock_user
 
         mock_connection = AsyncMock()
         mock_manager = AsyncMock()
+        mock_manager.get_connected_device_ids_for_user = MagicMock(return_value=set())
         mock_manager.connect.return_value = mock_connection
 
         async def mock_get_db_session():

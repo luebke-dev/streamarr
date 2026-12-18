@@ -5,7 +5,7 @@ import logging
 import time
 from contextvars import ContextVar
 
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 _LIVE = "admin:tasks:live"

@@ -34,9 +34,7 @@ def _create_session_data(
 
 @pytest_asyncio.fixture
 async def service() -> TranscodingSessionService:
-    svc = TranscodingSessionService()
-    svc._redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-    return svc
+    return TranscodingSessionService(fakeredis.aioredis.FakeRedis(decode_responses=True))
 
 
 # ---------------------------------------------------------------------------

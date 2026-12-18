@@ -114,20 +114,24 @@ def _video_encoder(cmd, codec, hw, bitrate, crf):
             quality=crf if crf is not None else default,
         )
     else:
-        encoder, default = _SOFTWARE[codec]
-        cmd.extend(["-c:v", *encoder])
-        if bitrate:
-            cmd.extend(["-b:v", bitrate])
-            if codec == "h264":
-                cmd.extend(
-                    ["-maxrate", bitrate, "-bufsize", f"{_parse_bitrate(bitrate) * 2}k"]
-                )
-        else:
-            cmd.extend(["-crf", str(crf if crf is not None else default)])
-            if codec == "vp9":
-                cmd.extend(["-b:v", "0"])
+        _software_encoder(cmd, codec, bitrate, crf)
     if codec == "hevc":
         cmd.extend(["-tag:v", "hvc1"])
+
+
+def _software_encoder(cmd, codec, bitrate, crf):
+    encoder, default = _SOFTWARE[codec]
+    cmd.extend(["-c:v", *encoder])
+    if bitrate:
+        cmd.extend(["-b:v", bitrate])
+        if codec == "h264":
+            cmd.extend(
+                ["-maxrate", bitrate, "-bufsize", f"{_parse_bitrate(bitrate) * 2}k"]
+            )
+    else:
+        cmd.extend(["-crf", str(crf if crf is not None else default)])
+        if codec == "vp9":
+            cmd.extend(["-b:v", "0"])
 
 
 def _video_filters(cmd, codec, hw_type, resolution, hdr_source, input_path, subtitle):

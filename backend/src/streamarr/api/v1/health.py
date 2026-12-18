@@ -15,18 +15,10 @@ credentials.
 
 from __future__ import annotations
 
-import logging
-
-import redis.asyncio as redis_async
 from fastapi import APIRouter
-from sqlalchemy import text
 from starlette.responses import JSONResponse
 
-from streamarr.config import settings
-from streamarr.database import sessionmanager
-from streamarr.services.elasticsearch import elasticsearch_service
-
-logger = logging.getLogger(__name__)
+from streamarr.services import readiness
 
 router = APIRouter()
 
@@ -37,46 +29,13 @@ async def healthz() -> dict[str, str]:
     return {"status": "ok"}
 
 
-async def _check_database() -> bool:
-    try:
-        async with sessionmanager.session() as db:
-            await db.execute(text("SELECT 1"))
-    except Exception:
-        logger.warning("Readiness: database check failed", exc_info=True)
-        return False
-    return True
-
-
-async def _check_redis() -> bool:
-    client = redis_async.from_url(settings.redis_url)
-    try:
-        await client.ping()
-    except Exception:
-        logger.warning("Readiness: redis check failed", exc_info=True)
-        return False
-    else:
-        return True
-    finally:
-        await client.aclose()
-
-
-async def _check_elasticsearch() -> bool:
-    try:
-        return bool(
-            elasticsearch_service.client and await elasticsearch_service.client.ping()
-        )
-    except Exception:
-        logger.warning("Readiness: elasticsearch check failed", exc_info=True)
-        return False
-
-
 @router.get("/readyz", include_in_schema=False)
 async def readyz() -> JSONResponse:
     """Readiness probe — verifies DB, Redis and Elasticsearch are reachable."""
     checks = {
-        "database": await _check_database(),
-        "redis": await _check_redis(),
-        "elasticsearch": await _check_elasticsearch(),
+        "database": await readiness.check_database(),
+        "redis": await readiness.check_redis(),
+        "elasticsearch": await readiness.check_elasticsearch(),
     }
     ready = all(checks.values())
     return JSONResponse(

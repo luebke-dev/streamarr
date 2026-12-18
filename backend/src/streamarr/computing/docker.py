@@ -126,80 +126,7 @@ class DockerComputingProvider(ComputingBase):
             }
         }
 
-    async def start_task(
-        self,
-        image: str,
-        command: list[str] | None = None,
-        args: list[str] | None = None,
-        env: dict[str, str] | None = None,
-        volumes: dict[str, str] | None = None,
-        cpu_limit: str | None = None,
-        memory_limit: str | None = None,
-        gpu_limit: int | None = None,
-        timeout_seconds: int | None = None,
-        labels: dict[str, str] | None = None,
-        devices: list[dict[str, str]] | None = None,
-        **kwargs,
-    ) -> str:
-        """
-        Start a new Docker container for the task.
-
-        Args:
-            image: Docker image to use
-            command: Command to execute
-            args: Arguments for the command
-            env: Environment variables
-            volumes: Volume mounts {host_path: container_path}
-            cpu_limit: CPU limit (e.g., "1000m" = 1 CPU)
-            memory_limit: Memory limit (e.g., "2Gi")
-            gpu_limit: Number of GPUs
-            timeout_seconds: Task timeout
-            labels: Container labels
-            devices: Device mounts (e.g., for hardware acceleration)
-            **kwargs: Additional Docker-specific options
-
-        Returns:
-            Task ID (UUID)
-        """
-        if not self.client:
-            raise RuntimeError("Docker client not initialized")
-
-        task_id = str(uuid.uuid4())
-
-        # Build container configuration
-        config: dict[str, Any] = {
-            "Image": image,
-            "Labels": labels or {},
-        }
-
-        # Add task_id to labels
-        config["Labels"][self._task_label] = task_id
-
-        # Entrypoint override (e.g. image ships with ffmpeg entrypoint but we
-        # need ffprobe). Accept list via kwargs; falls back to image default.
-        entrypoint = kwargs.get("entrypoint")
-        if entrypoint:
-            config["Entrypoint"] = list(entrypoint)
-
-        # Run as an explicit user instead of the image default.
-        user = kwargs.get("user")
-        if user:
-            config["User"] = str(user)
-
-        # Build command
-        if command or args:
-            cmd = []
-            if command:
-                cmd.extend(command)
-            if args:
-                cmd.extend(args)
-            config["Cmd"] = cmd
-
-        # Environment variables
-        if env:
-            config["Env"] = [f"{k}={v}" for k, v in env.items()]
-
-        # Host configuration (resources and volumes)
+    async def _resource_limits(self, cpu_limit, memory_limit, labels) -> dict[str, Any]:
         host_config: dict[str, Any] = {}
 
         # CPU limit: "1000m" = 1 CPU = 1000000000 nanoseconds per 100ms period
@@ -237,7 +164,25 @@ class DockerComputingProvider(ComputingBase):
         if memory_limit:
             memory_bytes = self._parse_memory(memory_limit)
             host_config["Memory"] = memory_bytes
+        return host_config
 
+
+    @staticmethod
+    def _container_process(command, args, env, options):
+        process = {}
+        if options.get("entrypoint"):
+            process["Entrypoint"] = list(options["entrypoint"])
+        if options.get("user"):
+            process["User"] = str(options["user"])
+        if command or args:
+            process["Cmd"] = [*(command or []), *(args or [])]
+        if env:
+            process["Env"] = [f"{k}={v}" for k, v in env.items()]
+        return process
+
+    @staticmethod
+    def _container_mounts(volumes, devices, gpu_limit, kwargs):
+        host_config: dict[str, Any] = {}
         # Volume mounts — every host path is resolved + validated so a caller
         # that ever lets user input into `volumes` can't escape via `..` or
         # relative-path tricks.
@@ -282,6 +227,61 @@ class DockerComputingProvider(ComputingBase):
                 }
             ]
 
+        return host_config
+
+    async def start_task(
+        self,
+        image: str,
+        command: list[str] | None = None,
+        args: list[str] | None = None,
+        env: dict[str, str] | None = None,
+        volumes: dict[str, str] | None = None,
+        cpu_limit: str | None = None,
+        memory_limit: str | None = None,
+        gpu_limit: int | None = None,
+        timeout_seconds: int | None = None,
+        labels: dict[str, str] | None = None,
+        devices: list[dict[str, str]] | None = None,
+        **kwargs,
+    ) -> str:
+        """
+        Start a new Docker container for the task.
+
+        Args:
+            image: Docker image to use
+            command: Command to execute
+            args: Arguments for the command
+            env: Environment variables
+            volumes: Volume mounts {host_path: container_path}
+            cpu_limit: CPU limit (e.g., "1000m" = 1 CPU)
+            memory_limit: Memory limit (e.g., "2Gi")
+            gpu_limit: Number of GPUs
+            timeout_seconds: Task timeout
+            labels: Container labels
+            devices: Device mounts (e.g., for hardware acceleration)
+            **kwargs: Additional Docker-specific options
+
+        Returns:
+            Task ID (UUID)
+        """
+        if not self.client:
+            raise RuntimeError("Docker client not initialized")
+
+        task_id = str(uuid.uuid4())
+
+        # Build container configuration
+        config: dict[str, Any] = {
+            "Image": image,
+            "Labels": dict(labels or {}),
+        }
+
+        # Add task_id to labels
+        config["Labels"][self._task_label] = task_id
+
+        config.update(self._container_process(command, args, env, kwargs))
+        host_config = await self._resource_limits(cpu_limit, memory_limit, labels)
+
+        host_config.update(self._container_mounts(volumes, devices, gpu_limit, kwargs))
         config["HostConfig"] = host_config
 
         # Pull image if not present

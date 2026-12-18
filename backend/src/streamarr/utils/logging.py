@@ -9,6 +9,7 @@ Log level is controlled by LOG_LEVEL env var (default: INFO).
 
 import json
 import logging
+import re
 import sys
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ _SENSITIVE_KEY_FRAGMENTS = (
     "session",
     "credential",
     "private_key",
+    "ticket",
     "jwt",
 )
 
@@ -45,6 +47,34 @@ _SENSITIVE_KEY_FRAGMENTS = (
 def _is_sensitive_key(key: str) -> bool:
     k = key.lower()
     return any(fragment in k for fragment in _SENSITIVE_KEY_FRAGMENTS)
+
+
+# Access logs, exceptions and HTTP client errors often embed an entire URL.
+_QUERY_SECRET = re.compile(
+    r"(?i)([?&](?:[a-z0-9_-]*token|api[_-]?key|authorization|password|"
+    r"secret|code|state|ticket|grant|verifier|signature|x-amz-signature)=)[^&\s#\"'<>]*"
+)
+_BEARER = re.compile(r"(?i)(\bBearer\s+)[a-z0-9._~+/-]+=*")
+
+
+def redact_secrets(text: str) -> str:
+    return _BEARER.sub(r"\1***", _QUERY_SECRET.sub(r"\1***", text))
+
+
+def _safe_value(value, depth=0):
+    """Mask nested context before serialization so escaped quotes stay valid JSON."""
+    if depth > 12:
+        return "***"
+    if isinstance(value, dict):
+        return {
+            str(k): "***" if _is_sensitive_key(str(k)) else _safe_value(v, depth + 1)
+            for k, v in value.items()
+        }
+    if isinstance(value, (tuple, list)):
+        return [_safe_value(v, depth + 1) for v in value]
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    return redact_secrets(str(value))
 
 
 class JSONFormatter(logging.Formatter):
@@ -70,12 +100,12 @@ class JSONFormatter(logging.Formatter):
         for key, value in record.__dict__.items():
             if key in _RESERVED or key.startswith("_"):
                 continue
-            entry[key] = "***" if _is_sensitive_key(key) else value
+            entry[key] = value
         if record.exc_info and record.exc_info[0] is not None:
             entry["exception"] = self.formatException(record.exc_info)
         if record.stack_info:
             entry["stack"] = record.stack_info
-        return json.dumps(entry, default=str)
+        return json.dumps(_safe_value(entry))
 
 
 class TextFormatter(logging.Formatter):
@@ -97,7 +127,7 @@ class TextFormatter(logging.Formatter):
         base = f"{level} {record.name}: {msg}"
         if record.exc_info and record.exc_info[0] is not None:
             base += "\n" + self.formatException(record.exc_info)
-        return base
+        return redact_secrets(base)
 
 
 def setup_logging(level: str = "INFO", fmt: str = "text") -> None:

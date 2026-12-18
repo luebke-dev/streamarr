@@ -271,49 +271,6 @@ class Newznab(NabIndexer):
         return await self._search("search", params)
 
 
-    async def validate_config(self, config: dict[str, Any]) -> dict[str, Any]:
-        """
-        Validate Newznab configuration by testing API connection.
-
-        Args:
-            config: Configuration dictionary with base_url and api_key
-
-        Returns:
-            dict: Validation result with 'valid' (bool) and 'errors' (list)
-        """
-        errors = []
-
-        # Check required fields
-        if not config.get("base_url"):
-            errors.append("Base URL is required")
-        if not config.get("api_key"):
-            errors.append("API key is required")
-
-        if errors:
-            return {"valid": False, "errors": errors}
-
-        # Test connection by fetching capabilities
-        try:
-            response = await self._request(function="caps", params={})
-
-            # Check if we got valid capabilities response
-            if "channel" not in response:
-                errors.append("Invalid response from indexer - missing capabilities")
-                return {"valid": False, "errors": errors}
-
-            # Successfully connected
-            logger.info("Newznab config validation successful for %s", self.base_url)
-            return {"valid": True, "errors": []}
-
-        except IndexerError as e:
-            logger.warning("Newznab config validation failed for %s: %s", self.base_url, e)
-            errors.append(f"Connection failed: {str(e)}")
-            return {"valid": False, "errors": errors}
-        except Exception as e:
-            logger.error("Newznab config validation error for %s: %s", self.base_url, e)
-            errors.append(f"Unexpected error: {str(e)}")
-            return {"valid": False, "errors": errors}
-
 
 # Export plugin class for loader
 PLUGIN_CLASS = Newznab

@@ -877,10 +877,9 @@ class TestPlayTokenEdgeCases:
         service = PlayTokenService()
         assert service._redis is None
 
-        # Mock redis.from_url to return fakeredis
         fake = fakeredis.FakeAsyncRedis(decode_responses=True)
         with patch(
-            "streamarr.services.play_token.redis.from_url", return_value=fake
+            "streamarr.services.play_token.get_redis", return_value=fake
         ):
             r = await service._get_redis()
             assert r is not None

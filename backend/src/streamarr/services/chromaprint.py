@@ -5,7 +5,7 @@ import logging
 import os
 import uuid
 from collections import Counter, defaultdict
-from itertools import combinations
+from itertools import accumulate, combinations
 from statistics import median
 
 from sqlalchemy import select
@@ -27,6 +27,73 @@ MIN_CONFIDENCE = 0.7
 CHROMAPRINT_IMAGE = os.getenv(
     "CHROMAPRINT_IMAGE", "ghcr.io/luebke-dev/streamarr-fingerprint:stable"
 )
+
+
+def _parse_fingerprints(fingerprints: dict[str, str]) -> dict[str, list[int]]:
+    parsed = {}
+    for guid, raw in fingerprints.items():
+        line = next(
+            (s for s in raw.splitlines() if s.startswith("FINGERPRINT=")), ""
+        )
+        try:
+            values = [int(n) & 0xFFFFFFFF for n in line[12:].split(",")]
+        except ValueError:
+            continue
+        if len(values) >= 80:
+            parsed[guid] = values
+
+    return parsed
+
+
+def _fingerprint_indices(parsed):
+    # Ignore repetitive hashes (silence) and vote for alignments using rare hashes.
+    indices = {}
+    for guid, values in parsed.items():
+        index = defaultdict(list)
+        for i, value in enumerate(values):
+            for mask in (0x55555555, 0xAAAAAAAA):
+                index[mask, value & mask].append(i)
+        indices[guid] = {v: loc for v, loc in index.items() if len(loc) <= 4}
+
+    return indices
+
+
+def _dense_runs(left, right, x, y, length):
+    """Match contiguous runs without rescanning the 20-sample window for every hash."""
+    hits = ((left[x + i] ^ right[y + i]).bit_count() <= 8 for i in range(length))
+    counts = list(accumulate(hits, initial=0))
+    start = None
+    for i in range(19, length + 1):
+        if i < length and counts[i + 1] - counts[i - 19] >= 15:
+            if start is None:
+                start = i - 14
+        elif start is not None:
+            end = i - 5
+            if end - start >= 80 and counts[end] - counts[start] >= 0.8 * (end - start):
+                yield start, end
+            start = None
+
+
+def _align_fingerprints(parsed):
+    indices = _fingerprint_indices(parsed)
+    matches = defaultdict(list)
+    for a, b in combinations(parsed, 2):
+        left, right = indices[a], indices[b]
+        votes = Counter(
+            i - j
+            for value in left.keys() & right.keys()
+            for i in left[value]
+            for j in right[value]
+        )
+        for offset, count in votes.most_common(4):
+            if count < 14:
+                break
+            x, y = max(offset, 0), max(-offset, 0)
+            length = min(len(parsed[a]) - x, len(parsed[b]) - y)
+            for start, end in _dense_runs(parsed[a], parsed[b], x, y, length):
+                matches[a].append((start + x, end + x, b))
+                matches[b].append((start + y, end + y, a))
+    return matches
 
 
 class ChromaprintService:
@@ -312,60 +379,8 @@ class ChromaprintService:
         fingerprints: dict[str, str],
     ) -> dict[str, list[tuple[float, float, float]]]:
         """Match recurring audio on each episode's own timeline."""
-        parsed = {}
-        for guid, raw in fingerprints.items():
-            line = next(
-                (s for s in raw.splitlines() if s.startswith("FINGERPRINT=")), ""
-            )
-            try:
-                values = [int(n) & 0xFFFFFFFF for n in line[12:].split(",")]
-            except ValueError:
-                continue
-            if len(values) >= 80:
-                parsed[guid] = values
-
-        # Ignore repetitive hashes (silence) and vote for alignments using rare hashes.
-        indices = {}
-        for guid, values in parsed.items():
-            index = defaultdict(list)
-            for i, value in enumerate(values):
-                for mask in (0x55555555, 0xAAAAAAAA):
-                    index[mask, value & mask].append(i)
-            indices[guid] = {v: loc for v, loc in index.items() if len(loc) <= 4}
-
-        matches = defaultdict(list)
-        for a, b in combinations(parsed, 2):
-            left, right = indices[a], indices[b]
-            votes = Counter(
-                i - j
-                for value in left.keys() & right.keys()
-                for i in left[value]
-                for j in right[value]
-            )
-            for offset, count in votes.most_common(4):
-                if count < 14:
-                    break
-                x, y = max(offset, 0), max(-offset, 0)
-                length = min(len(parsed[a]) - x, len(parsed[b]) - y)
-                # Keep contiguous dense runs. Never bridge two themes across dialogue.
-                hits = [
-                    (parsed[a][x + i] ^ parsed[b][y + i]).bit_count() <= 8
-                    for i in range(length)
-                ]
-                start = None
-                for i in range(19, length + 1):
-                    if i < length and sum(hits[i - 19 : i + 1]) >= 15:
-                        if start is None:
-                            start = i - 14
-                    elif start is not None:
-                        end = i - 5
-                        if end - start >= 80 and sum(hits[start:end]) >= 0.8 * (
-                            end - start
-                        ):
-                            matches[a].append((start + x, end + x, b))
-                            matches[b].append((start + y, end + y, a))
-                        start = None
-
+        parsed = _parse_fingerprints(fingerprints)
+        matches = _align_fingerprints(parsed)
         # Chromaprint advances 1365 samples at 11025 Hz per item.
         step = 1365 / 11025
         result = {}

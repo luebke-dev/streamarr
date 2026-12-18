@@ -232,8 +232,8 @@ class GenreService:
             max_age=max_age,
         )
         try:
-            from streamarr.services.rate_limiter import _get_redis
-            r = await _get_redis()
+            from streamarr.services.redis_client import get_redis
+            r = await get_redis()
             cached = await r.get(cache_key)
             if cached:
                 payload = json.loads(cached)
@@ -325,8 +325,8 @@ class GenreService:
             })
 
         try:
-            from streamarr.services.rate_limiter import _get_redis
-            r = await _get_redis()
+            from streamarr.services.redis_client import get_redis
+            r = await get_redis()
             await r.set(
                 cache_key,
                 json.dumps(genres, default=_json_default),

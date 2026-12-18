@@ -10,10 +10,10 @@ from fastapi import HTTPException, Request
 from redis.exceptions import RedisError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ..auth.dependencies import _enforce_user_policy, device_session_valid
-from ..auth.token_revocation import assert_pairing_session_valid
+from ..auth.dependencies import device_session_valid, enforce_user_policy
+from ..auth.token_revocation import assert_not_revoked
 from ..models.user import User
-from .rate_limiter import get_redis
+from .redis_client import get_redis
 
 TTL = 120
 
@@ -22,17 +22,34 @@ def _key(grant: str, challenge: str) -> str:
     return "auth:qr:" + hashlib.sha256(f"{grant}:{challenge}".encode()).hexdigest()
 
 
+def _pending_key(challenge: str) -> str:
+    return "auth:qr:pending:" + challenge
+
+
+async def pending(verifier: str) -> str | None:
+    """Only the browser holding the original verifier can retrieve a local grant."""
+    challenge = hashlib.sha256(verifier.encode()).hexdigest()
+    try:
+        store = await get_redis()
+        return await store.get(_pending_key(challenge))
+    except RedisError as exc:
+        raise HTTPException(503, "Pairing unavailable") from exc
+
+
 async def approve(
     user: User, challenge: str, issued: int, claims: dict | None = None
 ) -> str:
     grant = secrets.token_urlsafe(32)
     try:
         store = await get_redis()
-        await store.set(
+        pipe = store.pipeline()
+        pipe.set(
             _key(grant, challenge),
             json.dumps([str(user.guid), issued, claims or {}]),
             ex=TTL,
         )
+        pipe.set(_pending_key(challenge), grant, ex=TTL, nx=True)
+        await pipe.execute()
     except RedisError as exc:
         raise HTTPException(503, "Pairing unavailable") from exc
     return grant
@@ -46,6 +63,8 @@ async def redeem(
     try:
         store = await get_redis()
         value = await store.getdel(key)
+        if value:
+            await store.delete(_pending_key(challenge))
     except RedisError as exc:
         raise HTTPException(503, "Pairing unavailable") from exc
     denied = HTTPException(401, "Invalid or expired pairing")
@@ -67,6 +86,6 @@ async def redeem(
         < (cutoff if cutoff.tzinfo else cutoff.replace(tzinfo=UTC)).timestamp()
     ):
         raise denied
-    await assert_pairing_session_valid(user.guid, int(issued))
-    await _enforce_user_policy(user, session, request)
+    await assert_not_revoked(user.guid, int(issued), inclusive=True)
+    await enforce_user_policy(user, session, request)
     return user

@@ -90,23 +90,10 @@ async def lifespan(_app: FastAPI):
                 await metrics_task
             except asyncio.CancelledError:
                 pass
-        # Drain active WebSocket connections so clients receive a clean close
-        # frame (going away) instead of a dropped TCP connection during a
-        # rollout. The manager has no bulk-close method, so iterate a snapshot
-        # of its connections and tear each one down individually.
         try:
             from streamarr.services.websocket import get_websocket_manager
 
-            manager = get_websocket_manager()
-            for connection in list(manager._connections.values()):
-                try:
-                    await connection.websocket.close(code=1001)
-                except Exception:
-                    pass
-                try:
-                    await manager.disconnect(connection)
-                except Exception:
-                    pass
+            await get_websocket_manager().drain()
         except Exception:
             logger.warning("Failed to drain WebSocket connections", exc_info=True)
 
@@ -131,6 +118,13 @@ async def lifespan(_app: FastAPI):
             await close_pinned_async_clients()
         except Exception:
             logger.warning("Failed to close pinned HTTP clients", exc_info=True)
+
+        try:
+            from streamarr.services.redis_client import close_redis
+
+            await close_redis()
+        except Exception:
+            logger.warning("Failed to close shared Redis client")
 
 
 app = FastAPI(

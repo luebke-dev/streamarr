@@ -26,12 +26,8 @@ from ...auth.dependencies import (
     require_oidc_enabled,
     verify_refresh_token,
 )
-from ...auth.jwt_handler import jwt_handler
 from ...auth.oidc_client import oidc_client
-from ...auth.token_revocation import (
-    mark_refresh_rotated,
-    revoke_user_refresh_tokens,
-)
+from ...auth.token_revocation import revoke_user_refresh_tokens
 from ...config import get_app_url, settings
 from ...database import get_db_session
 from ...models.user import User
@@ -234,9 +230,9 @@ async def get_background_image(session: AsyncSession = Depends(get_db_session)):
 
 @router.get("/login")
 async def login(return_to: str | None = None, device_id: str | None = None):
+    """Startet den OIDC Login Flow"""
     if device_id and len(device_id) > 128:
         raise HTTPException(422, "Invalid device ID")
-    """Startet den OIDC Login Flow"""
     require_oidc_enabled()
 
     state, nonce = _create_oidc_state(return_to=return_to, device_id=device_id)
@@ -290,13 +286,12 @@ async def auth_callback(
         except ValueError as e:
             _raise_for_value_error(e)
 
-        if state_payload.get("device_id"):
-            access_token, refresh_token, _ = await auth_service.complete_device_login(
-                user, state_payload["device_id"], {"user_agent": request.headers.get("user-agent")},
-                request.client.host if request.client else None,
-            )
-        else:
-            access_token, refresh_token, _ = auth_service._create_token_pair(user)
+        access_token, refresh_token, _ = await auth_service.complete_device_login(
+            user,
+            state_payload.get("device_id"),
+            {"user_agent": request.headers.get("user-agent")},
+            request.client.host if request.client else None,
+        )
 
         # The OIDC callback is a browser redirect (web flow): deliver the
         # long-lived refresh token as an httpOnly cookie instead of in the URL
@@ -323,39 +318,36 @@ async def refresh_token(
     request: Request,
     response: Response,
     user_and_jti: tuple[User, str] = Depends(verify_refresh_token),
+    session: AsyncSession = Depends(get_db_session),
 ):
     """Erneuert einen Access Token mit einem Refresh Token"""
-    user, jti = user_and_jti
-
-    # Single-use rotation: retire the presented refresh token so it can't be
-    # replayed, then issue a fresh pair.
-    await mark_refresh_rotated(jti)
-
-    token_data = {"sub": str(user.guid), **getattr(request.state, "device_claims", {})}
-    access_token = jwt_handler.create_access_token(token_data)
-    new_refresh_token = jwt_handler.create_refresh_token(token_data)
-
-    return _token_response(
-        request,
-        response,
-        access_token,
-        new_refresh_token,
-        settings.oidc.jwt_access_token_expire_minutes * 60,
+    user, _ = user_and_jti
+    claims = getattr(request.state, "device_claims", {})
+    access_token, new_refresh_token, expires_in = AuthService(session)._create_token_pair(
+        user, claims.get("device_id"), claims.get("device_session")
     )
+    return _token_response(request, response, access_token, new_refresh_token, expires_in)
 
 
 @router.post("/logout")
 async def logout(
     request: Request,
     response: Response,
+    session: AsyncSession = Depends(get_db_session),
     current_user: User = Depends(get_current_user),
 ):
     """Loggt den Benutzer aus"""
-    # Revoke the user's outstanding refresh tokens server-side so a leaked one
-    # can't keep minting access tokens after logout, and drop the httpOnly
-    # refresh cookie. Access tokens already held remain valid until their short
-    # natural expiry.
-    await revoke_user_refresh_tokens(current_user.guid)
+    from ...services.device import DeviceService
+
+    device_id = getattr(request.state, "login_device", None)
+    if device_id:
+        service = DeviceService(session)
+        device = await service.get_by_device_id(current_user.guid, device_id)
+        if device and device.is_active:
+            await service.deactivate_device(device.guid)
+    else:
+        # Legacy tokens without a device identity require account-wide revocation.
+        await revoke_user_refresh_tokens(current_user.guid)
     clear_refresh_cookie(response)
 
     if oidc_client.is_enabled():
@@ -369,9 +361,12 @@ class PairApproval(BaseModel):
     challenge: str = Field(pattern=r"^[a-f0-9]{64}$")
 
 
-class PairExchange(BaseModel):
-    grant: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+class PairProof(BaseModel):
     verifier: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PairExchange(PairProof):
+    grant: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
     device_id: str = Field(min_length=1, max_length=128)
     device_info: dict | None = None
 
@@ -385,6 +380,16 @@ async def approve_pairing(
     user, issued, claims = approval
     response.headers["Cache-Control"] = "no-store"
     return {"grant": await qr_login.approve(user, body.challenge, issued, claims)}
+
+
+@router.post(
+    "/qr/pending",
+    dependencies=[Depends(rate_limit(max_calls=120, window_seconds=60, scope="qr-poll"))],
+)
+async def pending_pairing(body: PairProof, response: Response):
+    """Same-origin browsers can collect approval without contacting the public relay."""
+    response.headers["Cache-Control"] = "no-store"
+    return {"grant": await qr_login.pending(body.verifier)}
 
 
 @router.post("/qr/exchange", response_model=TokenResponse, dependencies=[Depends(_auth_rate_limit)])

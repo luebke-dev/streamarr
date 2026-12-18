@@ -265,10 +265,10 @@ class TestLightraysLaunch:
         user_headers,
         game_media: MediaItem,
     ):
-        with patch(
-            "streamarr.api.v1.lightrays.launch_session",
-            new_callable=AsyncMock,
-            side_effect=RuntimeError("Container failed"),
+        with (
+            patch("streamarr.api.v1.lightrays.reserve_session_slot", return_value="placeholder"),
+            patch("streamarr.api.v1.lightrays.release_session_slot") as release,
+            patch("streamarr.api.v1.lightrays.launch_session", side_effect=RuntimeError("Container failed")),
         ):
             resp = await client.post(
                 f"/api/lightrays/launch/{game_media.guid}",
@@ -277,6 +277,7 @@ class TestLightraysLaunch:
             )
             assert resp.status_code == 502
             assert "Lightrays running" in resp.json()["detail"]
+            release.assert_awaited_once_with(str(test_user.guid), "placeholder")
 
     async def test_launch_unauthenticated(self, client: AsyncClient):
         resp = await client.post(
@@ -762,7 +763,7 @@ class TestLightraysReconnect:
 
     async def test_device_audio_and_targeted_disconnect(self, client, user_headers, test_user):
         from streamarr.services.lightrays import _session_key
-        from streamarr.services.rate_limiter import _get_redis
+        from streamarr.services.redis_client import get_redis
 
         sid, pc, phone = (str(uuid.uuid4()) for _ in range(3))
         movie = {"guid": str(uuid.uuid4()), "kind": "movie", "position": 60, "paused": False}
@@ -781,7 +782,7 @@ class TestLightraysReconnect:
             state = await send(phone, "join")
             assert state["owner"] == phone and set(state["clients"]) == {pc, phone}
             assert (await send(pc, "pulse", media=None))["owner"] == phone
-            redis = await _get_redis()
+            redis = await get_redis()
             assert json.loads(await redis.hget(_session_key(sid) + ":context", "media")) == movie
             assert (await send(pc, "listen"))["owner"] == pc
             assert (await send(pc, "disconnect", target=phone))["clients"][phone]["disconnect"]
@@ -791,7 +792,7 @@ class TestLightraysReconnect:
 
     async def test_private_context(self, client, user_headers, test_user):
         from streamarr.services.lightrays import _session_key
-        from streamarr.services.rate_limiter import _get_redis
+        from streamarr.services.redis_client import get_redis
 
         sid = str(uuid.uuid4())
         body = {"session_id": sid, "fps": 60, "ping": 12, "loss": 0.5,
@@ -812,12 +813,12 @@ class TestLightraysReconnect:
             invalid = {**body, "media": {**body["media"], "music_volume": -1}}
             assert (await client.post(path, headers=user_headers, json=invalid)).status_code == 422
             media = body.pop("media")
-            redis = await _get_redis()
+            redis = await get_redis()
             key = _session_key(sid) + ":context"
             updated = await redis.hget(key, "media_updated_at")
             assert updated
             assert (await client.post(path, headers=user_headers, json=body)).status_code == 200
-            redis = await _get_redis()
+            redis = await get_redis()
             key = _session_key(sid) + ":context"
             assert await redis.hget(key, "media_updated_at") == updated
             assert json.loads(await redis.hget(key, "media")) == media
@@ -839,11 +840,11 @@ async def test_game_monitor_only_admin(client, user_headers, admin_headers, test
     from httpx import Request, Response
 
     from streamarr.services.lightrays import _session_key
-    from streamarr.services.rate_limiter import _get_redis
+    from streamarr.services.redis_client import get_redis
 
     path = "/api/lightrays/admin/sessions"
     assert (await client.get(path, headers=user_headers)).status_code == 403
-    redis = await _get_redis()
+    redis = await get_redis()
     rows = []
     for user, devices, age in [(test_user, 2, 1), (test_superuser, 0, 1), (test_user, 1, 60)]:
         sid = uuid.uuid4().hex

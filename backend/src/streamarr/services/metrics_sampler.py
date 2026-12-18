@@ -90,9 +90,13 @@ async def _acquire_leader(
 async def _release_leader(rds: redis_async.Redis, token: str) -> None:
     try:
         await rds.eval(_LEADER_LOCK_RELEASE, 1, _LEADER_LOCK_KEY, token)
-        await rds.aclose()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Metrics leader lock release failed (%s)", type(exc).__name__)
+    finally:
+        try:
+            await rds.aclose()
+        except Exception as exc:
+            logger.debug("Redis close failed (%s)", type(exc).__name__)
 
 
 def _string(value: object | None) -> str:
@@ -237,208 +241,132 @@ def _sample_storage():
     return storage
 
 
+async def _group_counts(db, identity, *columns):
+    """Count by the same columns that supply the Prometheus labels."""
+    rows = await db.execute(select(*columns, func.count(identity)).group_by(*columns))
+    counts = {}
+    for *values, count in rows:
+        labels = tuple(_bool(v) if isinstance(v, bool) else _string(v) for v in values)
+        key = labels[0] if len(labels) == 1 else labels
+        counts[key] = int(count)
+    return counts
+
+
+async def _media_counts(db, model):
+    rows = await db.execute(
+        select(MediaItem.media_type, func.count(model.guid))
+        .join(MediaItem, model.media_item_guid == MediaItem.guid)
+        .group_by(MediaItem.media_type)
+    )
+    return {_string(kind): int(count) for kind, count in rows}
+
+
+async def _missing_artwork(db):
+    rows = await db.execute(
+        select(
+            MediaItem.media_type,
+            func.count().filter(MediaItem.poster_path.is_(None)),
+            func.count().filter(MediaItem.backdrop_path.is_(None)),
+        ).group_by(MediaItem.media_type)
+    )
+    return {
+        (_string(kind), artwork): int(count)
+        for kind, posters, backdrops in rows
+        for artwork, count in (("poster", posters), ("backdrop", backdrops))
+        if count
+    }
+
+
+async def _download_inventory(db):
+    # Aggregate before fetching. Multiple raw statuses may map to the same label,
+    # so retain sums and non-null counts rather than averaging group averages.
+    rows = await db.execute(
+        select(
+            Download.status,
+            Download.type,
+            Downloader.type,
+            func.count(Download.guid),
+            func.sum(Download.progress),
+            func.count(Download.progress),
+        )
+        .join(Downloader, Download.downloader_id == Downloader.guid)
+        .group_by(Download.status, Download.type, Downloader.type)
+    )
+    downloads = defaultdict(int)
+    totals = defaultdict(float)
+    counts = defaultdict(int)
+    for status, media, client, count, total, samples in rows:
+        label = download_status_value(status) or "unknown"
+        phase = download_phase(status) or "unknown"
+        downloads[label, phase, _string(media), _string(client)] += count
+        if samples:
+            totals[label] += float(total)
+            counts[label] += samples
+    return dict(downloads), {key: totals[key] / count for key, count in counts.items()}
+
+
+async def _favorites_by_type(db):
+    rows = await db.execute(
+        select(MediaItem.media_type, func.count(ListItem.guid))
+        .join(MediaItem, ListItem.item_guid == MediaItem.guid)
+        .join(List, List.guid == ListItem.list_guid)
+        .where(List.list_type == ListType.FAVORITES)
+        .group_by(MediaItem.media_type)
+    )
+    return {_string(kind): int(count) for kind, count in rows}
+
+
+async def _history_by_type(db):
+    rows = await db.execute(
+        select(
+            MediaItem.media_type,
+            ViewingHistory.is_completed,
+            func.count(ViewingHistory.guid),
+        )
+        .join(MediaItem, ViewingHistory.media_item_guid == MediaItem.guid)
+        .group_by(MediaItem.media_type, ViewingHistory.is_completed)
+    )
+    return {
+        (_string(kind), _bool(completed)): int(count) for kind, completed, count in rows
+    }
+
+
 async def sample_inventory_metrics():
     """Refresh database-backed Prometheus gauges."""
     async with sessionmanager.session() as db:
         await _sample_service_health(db)
-        media_items: dict[tuple[str, str], int] = {}
-        result = await db.execute(
-            select(
-                MediaItem.media_type,
-                MediaItem.availability_status,
-                func.count(MediaItem.guid),
-            ).group_by(MediaItem.media_type, MediaItem.availability_status)
-        )
-        for media_type, availability_status, count in result.all():
-            media_items[(_string(media_type), _string(availability_status))] = int(
-                count
-            )
-
-        media_files: dict[str, int] = {}
-        result = await db.execute(
-            select(MediaItem.media_type, func.count(MediaFile.guid))
-            .join(MediaItem, MediaFile.media_item_guid == MediaItem.guid)
-            .group_by(MediaItem.media_type)
-        )
-        for media_type, count in result.all():
-            media_files[_string(media_type)] = int(count)
-
-        media_releases: dict[str, int] = {}
-        result = await db.execute(
-            select(MediaItem.media_type, func.count(MediaRelease.guid))
-            .join(MediaItem, MediaRelease.media_item_guid == MediaItem.guid)
-            .group_by(MediaItem.media_type)
-        )
-        for media_type, count in result.all():
-            media_releases[_string(media_type)] = int(count)
-
-        downloads: dict[tuple[str, str, str, str], int] = {}
-        result = await db.execute(
-            select(
-                Download.status,
-                Download.type,
-                Downloader.type,
-                func.count(Download.guid),
-            )
-            .join(Downloader, Download.downloader_id == Downloader.guid)
-            .group_by(Download.status, Download.type, Downloader.type)
-        )
-        for status, media_type, downloader_type, count in result.all():
-            normalized_status = download_status_value(status) or "unknown"
-            downloads[
-                (
-                    normalized_status,
-                    download_phase(status) or "unknown",
-                    _string(media_type),
-                    _string(downloader_type),
-                )
-            ] = int(count)
-
-        progress_sum: dict[str, float] = defaultdict(float)
-        progress_count: dict[str, int] = defaultdict(int)
-        result = await db.execute(
-            select(Download.status, Download.progress).where(
-                Download.progress.is_not(None)
-            )
-        )
-        for status, progress in result.all():
-            normalized_status = download_status_value(status) or "unknown"
-            progress_sum[normalized_status] += float(progress or 0)
-            progress_count[normalized_status] += 1
-        download_progress = {
-            status: progress_sum[status] / progress_count[status]
-            for status in progress_count
-            if progress_count[status]
-        }
-
-        downloaders: dict[str, int] = {}
-        result = await db.execute(
-            select(Downloader.type, func.count(Downloader.guid)).group_by(
-                Downloader.type
-            )
-        )
-        for downloader_type, count in result.all():
-            downloaders[_string(downloader_type)] = int(count)
-
-        indexers: dict[str, int] = {}
-        result = await db.execute(
-            select(Indexer.type, func.count(Indexer.guid)).group_by(Indexer.type)
-        )
-        for indexer_type, count in result.all():
-            indexers[_string(indexer_type)] = int(count)
-
-        libraries: dict[tuple[str, str], int] = {}
-        result = await db.execute(
-            select(Library.type, Library.enabled, func.count(Library.guid)).group_by(
-                Library.type, Library.enabled
-            )
-        )
-        for library_type, enabled, count in result.all():
-            libraries[(_string(library_type), str(bool(enabled)).lower())] = int(count)
-
-        users: dict[tuple[str, str, str], int] = {}
-        result = await db.execute(
-            select(
-                User.is_active,
-                User.is_superuser,
-                User.email_verified,
-                func.count(User.guid),
-            ).group_by(User.is_active, User.is_superuser, User.email_verified)
-        )
-        for active, superuser, email_verified, count in result.all():
-            users[(_bool(active), _bool(superuser), _bool(email_verified))] = int(count)
-
-        devices: dict[tuple[str, str, str], int] = {}
-        result = await db.execute(
-            select(
-                Device.is_active,
-                Device.is_trusted,
-                Device.is_playing,
-                func.count(Device.guid),
-            ).group_by(Device.is_active, Device.is_trusted, Device.is_playing)
-        )
-        for active, trusted, playing, count in result.all():
-            devices[(_bool(active), _bool(trusted), _bool(playing))] = int(count)
-
-        favorites: dict[str, int] = {}
-        result = await db.execute(
-            select(MediaItem.media_type, func.count(ListItem.guid))
-            .join(MediaItem, ListItem.item_guid == MediaItem.guid)
-            .join(List, List.guid == ListItem.list_guid)
-            .where(List.list_type == ListType.FAVORITES)
-            .group_by(MediaItem.media_type)
-        )
-        for media_type, count in result.all():
-            favorites[_string(media_type)] = int(count)
-
-        viewing_history: dict[tuple[str, str], int] = {}
-        result = await db.execute(
-            select(
-                MediaItem.media_type,
-                ViewingHistory.is_completed,
-                func.count(ViewingHistory.guid),
-            )
-            .join(MediaItem, ViewingHistory.media_item_guid == MediaItem.guid)
-            .group_by(MediaItem.media_type, ViewingHistory.is_completed)
-        )
-        for media_type, completed, count in result.all():
-            viewing_history[(_string(media_type), _bool(completed))] = int(count)
-
-        notifications: dict[tuple[str, str], int] = {}
-        result = await db.execute(
-            select(
+        downloads, progress = await _download_inventory(db)
+        set_inventory_stats(
+            media_items=await _group_counts(
+                db, MediaItem.guid, MediaItem.media_type, MediaItem.availability_status
+            ),
+            media_files=await _media_counts(db, MediaFile),
+            media_releases=await _media_counts(db, MediaRelease),
+            downloads=downloads,
+            download_progress=progress,
+            downloaders=await _group_counts(db, Downloader.guid, Downloader.type),
+            indexers=await _group_counts(db, Indexer.guid, Indexer.type),
+            libraries=await _group_counts(
+                db, Library.guid, Library.type, Library.enabled
+            ),
+            users=await _group_counts(
+                db, User.guid, User.is_active, User.is_superuser, User.email_verified
+            ),
+            devices=await _group_counts(
+                db, Device.guid, Device.is_active, Device.is_trusted, Device.is_playing
+            ),
+            favorites=await _favorites_by_type(db),
+            viewing_history=await _history_by_type(db),
+            notifications=await _group_counts(
+                db,
+                Notification.guid,
                 Notification.notification_type,
                 Notification.status,
-                func.count(Notification.guid),
-            ).group_by(Notification.notification_type, Notification.status)
-        )
-        for notification_type, status, count in result.all():
-            notifications[(_string(notification_type), _string(status))] = int(count)
-
-        lists: dict[tuple[str, str, str], int] = {}
-        result = await db.execute(
-            select(
-                List.list_type,
-                List.visibility,
-                List.is_active,
-                func.count(List.guid),
-            ).group_by(List.list_type, List.visibility, List.is_active)
-        )
-        for list_type, visibility, active, count in result.all():
-            lists[(_string(list_type), _string(visibility), _bool(active))] = int(count)
-
-        missing_artwork: dict[tuple[str, str], int] = {}
-        result = await db.execute(
-            select(MediaItem.media_type, func.count(MediaItem.guid))
-            .where(MediaItem.poster_path.is_(None))
-            .group_by(MediaItem.media_type)
-        )
-        for media_type, count in result.all():
-            missing_artwork[(_string(media_type), "poster")] = int(count)
-        result = await db.execute(
-            select(MediaItem.media_type, func.count(MediaItem.guid))
-            .where(MediaItem.backdrop_path.is_(None))
-            .group_by(MediaItem.media_type)
-        )
-        for media_type, count in result.all():
-            missing_artwork[(_string(media_type), "backdrop")] = int(count)
-
-        set_inventory_stats(
-            media_items=media_items,
-            media_files=media_files,
-            media_releases=media_releases,
-            downloads=downloads,
-            download_progress=download_progress,
-            downloaders=downloaders,
-            indexers=indexers,
-            libraries=libraries,
-            users=users,
-            devices=devices,
-            favorites=favorites,
-            viewing_history=viewing_history,
-            notifications=notifications,
-            lists=lists,
-            missing_artwork=missing_artwork,
+            ),
+            lists=await _group_counts(
+                db, List.guid, List.list_type, List.visibility, List.is_active
+            ),
+            missing_artwork=await _missing_artwork(db),
         )
         clients = await _sample_downloader_clients(db)
     return await asyncio.to_thread(_sample_storage), clients
