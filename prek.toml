@@ -90,7 +90,7 @@ stages = ["pre-push"]
 [[repos.hooks]]
 id = "ui-smoke"
 name = "Setup, game sessions and metadata tests"
-entry = "sh -c 'cd frontend && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js test/vitest/services/gameSessions.spec.js test/vitest/services/localMetadata.spec.js'"
+entry = "sh -c 'cd frontend && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js test/vitest/services/gameSessions.spec.js test/vitest/services/localMetadata.spec.js test/vitest/composables/quality.spec.js'"
 language = "system"
 files = '^frontend/'
 pass_filenames = false
@@ -112,3 +112,12 @@ language = "fail"
 entry = "Keep internal reviews local. Remove the listed files from the Git index."
 files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|backend/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
 stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "duplicates"
+name = "Check copied production code"
+entry = "python3 scripts/check_duplicates.py"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
