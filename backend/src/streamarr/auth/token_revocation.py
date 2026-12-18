@@ -110,6 +110,17 @@ async def assert_refresh_usable(user_guid, jti: str | None, iat: int | None) -> 
             )
 
 
+async def assert_pairing_session_valid(user_guid, issued: int) -> None:
+    """Fail closed even when approval and logout share a JWT timestamp second."""
+    redis = await _get_redis()
+    try:
+        cutoff = await redis.get(f"{_REVOKE_BEFORE_PREFIX}{user_guid}")
+        if cutoff is not None and issued <= float(cutoff):
+            raise HTTPException(401, "Pairing session revoked")
+    except (RedisError, ValueError) as exc:
+        raise HTTPException(503, "Authentication store unavailable") from exc
+
+
 async def mark_refresh_rotated(jti: str | None) -> None:
     """Record a refresh ``jti`` as spent so a replay is rejected. Best-effort."""
     if not jti:

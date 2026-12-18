@@ -41,7 +41,14 @@ Afterwards you sign in with the administrator credentials you just created. See 
 
 The web app detects the server automatically when it is served from the same address as the backend. On the desktop and Android apps — or when connecting to a different instance — you can enter the **Server Address** yourself; use **Use another server** to change a saved one.
 
-The login page also shows a **QR code**: scan it from a device that is already signed in to hand the server address over to the new device, so you don't have to type it on a TV or in the desktop app.
+### Sign in with a QR code
+
+1. Choose **Sign in with QR** on the new device. The code expires after two minutes.
+2. On a device already signed in through a local account or OIDC, open **Settings → Devices → Sign in a device with QR**. Allow camera access and scan the code in Streamarr.
+3. Compare the six digits on both screens. Only approve a device in front of you. Never approve a QR code someone sent you.
+4. If Android asks you to confirm a new server, check its HTTPS address. On the web and desktop, select the same server before pairing.
+
+The camera processes frames on the scanning device. Streamarr Link relays a short-lived encrypted approval. The receiving device exchanges it directly with your server using a secret that never leaves that device until redemption. No Link account is required. The relay can see network metadata such as an IP address and browser origin. Sign in normally if Link or HTTPS is unavailable.
 
 !!! tip "Login page background"
     The login screen shows rotating backdrop images from the server's media library, including the title they belong to — a small preview of what's inside.

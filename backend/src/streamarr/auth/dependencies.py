@@ -4,6 +4,7 @@ import hmac
 import ipaddress
 import logging
 from datetime import UTC, datetime
+from uuid import UUID
 
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -50,7 +51,11 @@ async def _resolve_user_from_token(
     if not user_id:
         return None, None
 
-    user = await session.get(User, user_id)
+    try:
+        guid = UUID(str(user_id))
+    except ValueError:
+        return None, None
+    user = await session.get(User, guid)
     if not user or not user.is_active:
         return None, None
 
@@ -219,6 +224,21 @@ async def get_current_user(
 
     await _enforce_user_policy(user, session, request)
     return user
+
+
+async def get_pairing_session(
+    request: Request,
+    credentials: HTTPAuthorizationCredentials = Depends(security),
+    session: AsyncSession = Depends(get_db_session),
+) -> tuple[User, int]:
+    """Only interactive access tokens may approve new sessions, never API keys."""
+    if not credentials:
+        raise HTTPException(401, "Sign in required")
+    user, claims = await _resolve_user_from_token(credentials.credentials, "access", session)
+    if not user or not claims or not isinstance(claims.get("iat"), int):
+        raise HTTPException(401, "Interactive sign-in required")
+    await _enforce_user_policy(user, session, request)
+    return user, claims["iat"]
 
 
 async def get_mcp_user(

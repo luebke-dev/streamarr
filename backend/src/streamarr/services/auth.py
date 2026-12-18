@@ -281,6 +281,26 @@ class AuthService:
 
     # ── Local Login ──────────────────────────────────────────────────────
 
+    async def complete_device_login(
+        self, user: User, device_id: str | None, device_info: dict | None, client_ip: str | None
+    ) -> tuple[str, str, int]:
+        # Update last login
+        user.last_login = datetime.now(UTC)
+        await self.db.commit()
+
+        # Create/update device if provided
+        if device_id:
+            from streamarr.services.device import DeviceService
+
+            await DeviceService(self.db).get_or_create_device(
+                user_id=user.guid,
+                device_id=device_id,
+                device_info=device_info,
+                ip_address=client_ip,
+            )
+
+        return self._create_token_pair(user, device_id)
+
     async def local_login(
         self,
         email: str,
@@ -339,22 +359,9 @@ class AuthService:
             logger.info("Local login refused (email not verified) user=%s", user.guid)
             raise ValueError("email_not_verified")
 
-        # Update last login
-        user.last_login = datetime.now(UTC)
-        await self.db.commit()
-
-        # Create/update device if provided
-        if device_id:
-            from streamarr.services.device import DeviceService
-
-            await DeviceService(self.db).get_or_create_device(
-                user_id=user.guid,
-                device_id=device_id,
-                device_info=device_info,
-                ip_address=client_ip,
-            )
-
-        access_token, refresh_token, expires_in = self._create_token_pair(user, device_id)
+        access_token, refresh_token, expires_in = await self.complete_device_login(
+            user, device_id, device_info, client_ip
+        )
         logger.info(
             "Local login success user=%s email=%s device=%s ip=%s",
             user.guid, user.email, device_id or "-", client_ip or "-",
