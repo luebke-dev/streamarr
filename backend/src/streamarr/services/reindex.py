@@ -26,7 +26,9 @@ class ReindexStats(BaseModel):
 
 async def _reindex(db: AsyncSession, *kinds: MediaType) -> ReindexStats:
     """Index each collection in bounded pages and keep its failure count separate."""
+    from streamarr.services.task_progress import checkpoint
     started = monotonic()
+    processed = 0
     batch_size = 5000
     service = MediaService(db)
     totals = ReindexStats(
@@ -38,7 +40,11 @@ async def _reindex(db: AsyncSession, *kinds: MediaType) -> ReindexStats:
         offset = 0
         try:
             while rows := await service.list_by_type(kind, limit=batch_size, offset=offset):
+                if await checkpoint(processed):
+                    totals.total_time_seconds = monotonic() - started
+                    return totals
                 result = await index(rows)
+                processed += len(rows)
                 if kind == MediaType.MOVIES:
                     totals.movies_indexed += result.get("success", 0)
                     totals.movies_failed += result.get("failed", 0)

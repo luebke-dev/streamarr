@@ -123,7 +123,12 @@ async def scan_libraries_impl(
                 )
             )
             service = LibraryService(db)
-            for library in await service.list_libraries(enabled_only=True):
+            from streamarr.services.task_progress import checkpoint
+
+            libraries = await service.list_libraries(enabled_only=True)
+            for i,library in enumerate(libraries):
+                if await checkpoint(i,len(libraries)):
+                    return {"status":"cancelled",**totals}
                 if not force and not await _scan_is_due(db, library.guid, interval):
                     totals["libraries_skipped"] += 1
                     continue

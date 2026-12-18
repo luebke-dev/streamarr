@@ -118,6 +118,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/runner-inventory", get(handle_runner_inventory))
+        .route("/api/gpu-samples", get(handle_gpu_samples))
         .route("/api/stats/:session_id", get(handle_container_stats))
         .route("/api/twitch/:session_id", post(crate::twitch::control))
         .route("/api/lightrays-ws/:session_id", get(handle_ws_upgrade))
@@ -1041,19 +1042,46 @@ fn gpu_percent(output: &str) -> Option<u8> {
     output.trim().parse::<u8>().ok().filter(|v| *v <= 100)
 }
 
-async fn server_gpu_percent() -> Option<u8> {
-    static CACHE: Mutex<Option<(Instant, Option<u8>)>> = Mutex::const_new(None);
+#[derive(Clone, serde::Serialize)]
+struct GpuSample {
+    name: String,
+    busy: Option<u8>,
+    used: Option<u64>,
+    total: Option<u64>,
+}
+
+fn parse_gpu_samples(text: &str) -> Vec<GpuSample> {
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.rsplitn(4, ',').map(str::trim);
+            let bytes = |s: &str| s.parse::<u64>().ok()?.checked_mul(1024 * 1024);
+            let total = bytes(fields.next()?);
+            let used = bytes(fields.next()?);
+            let busy = gpu_percent(fields.next()?);
+            let name = fields.next()?.to_owned();
+            Some(GpuSample {
+                name,
+                busy,
+                used,
+                total,
+            })
+        })
+        .collect()
+}
+
+async fn gpu_samples() -> Vec<GpuSample> {
+    static CACHE: Mutex<Option<(Instant, Vec<GpuSample>)>> = Mutex::const_new(None);
     let mut cache = CACHE.lock().await;
-    if let Some((at, value)) = *cache {
+    if let Some((at, value)) = cache.as_ref() {
         if at.elapsed() < Duration::from_secs(4) {
-            return value;
+            return value.clone();
         }
     }
     let value = tokio::time::timeout(
         Duration::from_millis(800),
         tokio::process::Command::new("nvidia-smi")
             .args([
-                "--query-gpu=utilization.gpu",
+                "--query-gpu=name,utilization.gpu,memory.used,memory.total",
                 "--format=csv,noheader,nounits",
             ])
             .kill_on_drop(true)
@@ -1062,10 +1090,43 @@ async fn server_gpu_percent() -> Option<u8> {
     .await
     .ok()
     .and_then(Result::ok)
-    .filter(|result| result.status.success())
-    .and_then(|result| gpu_percent(std::str::from_utf8(&result.stdout).ok()?));
-    *cache = Some((Instant::now(), value));
+    .filter(|r| r.status.success())
+    .map(|r| parse_gpu_samples(&String::from_utf8_lossy(&r.stdout)))
+    .unwrap_or_default();
+    *cache = Some((Instant::now(), value.clone()));
     value
+}
+
+async fn server_gpu_percent() -> Option<u8> {
+    match gpu_samples().await.as_slice() {
+        [gpu] => gpu.busy,
+        _ => None,
+    }
+}
+
+async fn handle_gpu_samples(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let cfg = &state.config;
+    if cfg.jwt_secret.is_empty() {
+        return forbidden("Signed request required").into_response();
+    }
+    match auth::verify_bearer(&headers, &cfg.jwt_secret, &cfg.jwt_audience) {
+        Ok(p) if p.has_scope("lightrays:metrics") => Json(gpu_samples().await).into_response(),
+        Ok(_) => forbidden("Missing metrics scope").into_response(),
+        Err(e) => e.into_response(),
+    }
+}
+
+#[test]
+fn gpu_memory_and_load_are_separate_for_each_card() {
+    let rows = parse_gpu_samples("Card A, 74, 512, 2048\nCard B, N/A, 0, 4096\n");
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].busy, Some(74));
+    assert_eq!(rows[0].used, Some(512 * 1024 * 1024));
+    assert_eq!(rows[1].busy, None);
+    assert_eq!(rows[1].total, Some(4096 * 1024 * 1024));
 }
 
 #[test]
@@ -1613,18 +1674,29 @@ impl IdleLimits {
     fn delays(&self, game: Option<u64>, twitch: u64) -> (Option<u64>, u64) {
         let desired = u64::from(self.game_minutes.clamp(1, 60)) * 60;
         let lifetime = desired.min(game.unwrap_or(desired));
-        (Some(lifetime), twitch.min(u64::from(self.twitch_minutes) * 60).min(lifetime))
+        (
+            Some(lifetime),
+            twitch
+                .min(u64::from(self.twitch_minutes) * 60)
+                .min(lifetime),
+        )
     }
 }
 
 #[test]
 fn disconnected_limits_never_extend_the_host_or_game_deadline() {
-    let limits = IdleLimits { game_minutes: 20, twitch_minutes: 10 };
+    let limits = IdleLimits {
+        game_minutes: 20,
+        twitch_minutes: 10,
+    };
     assert_eq!(limits.delays(Some(3600), 3600), (Some(1200), 600));
     assert_eq!(limits.delays(Some(300), 3600), (Some(300), 300));
     assert_eq!(limits.delays(None, 30), (Some(1200), 30));
     assert_eq!(limits.delays(Some(0), 3600), (Some(0), 0));
-    let now = IdleLimits { game_minutes: 60, twitch_minutes: 0 };
+    let now = IdleLimits {
+        game_minutes: 60,
+        twitch_minutes: 0,
+    };
     assert_eq!(now.delays(None, 3600), (Some(3600), 0));
 }
 

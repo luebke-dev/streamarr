@@ -266,3 +266,12 @@ async def homepage_smoke(
         rendered_cache=await rendered_layout_cache_stats(),
         artwork_cache=artwork_cache_stats(),
     )
+
+
+@router.get("/monitor")
+async def system_monitor(db: DatabaseSession,current_user: CurrentSuperuser):
+    """Check current services and read recent metrics without triggering a scan."""
+    from streamarr.services.metrics_sampler import _sampler_interval
+    from streamarr.services.system_monitor import monitor_snapshot
+
+    return await monitor_snapshot(db,_sampler_interval())

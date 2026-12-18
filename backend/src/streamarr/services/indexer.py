@@ -14,6 +14,7 @@ from streamarr.services.indexer_config import (
     IndexerService as IndexerConfigService,
 )
 from streamarr.services.observability import observe_indexer_search
+from streamarr.services.system_monitor import record_indexer
 
 logger = logging.getLogger(__name__)
 
@@ -140,6 +141,7 @@ class IndexerService:
         )
         merged: list[dict[str, Any]] = []
         for i, res in enumerate(results):
+            await record_indexer(indexers[i], not isinstance(res, Exception))
             if isinstance(res, Exception):
                 logger.error(
                     "RSS fetch failed for indexer %s: %s",
@@ -535,9 +537,11 @@ class IndexerService:
                             r["_category_res_hints"] = _category_res_hints
 
                 result_count[0] = len(results or [])
+                await record_indexer(indexer, True)
                 return results
 
         except Exception as e:
+            await record_indexer(indexer, False)
             logger.error("Error searching indexer %s (%s): %s", indexer.label, indexer.host, e)
             return []
 

@@ -7,6 +7,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
+from redis.exceptions import RedisError
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,10 +21,12 @@ from streamarr.schemas.activity_log import (
 )
 from streamarr.services.activity_log import ActivityLogService
 from streamarr.services.observability import record_worker_task_event
+from streamarr.services.task_progress import list_runs, request_stop
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
+
 
 async def _record_task_event(
     db: AsyncSession,
@@ -227,6 +230,26 @@ async def list_tasks(current_user: CurrentSuperuser):
     return AVAILABLE_TASKS
 
 
+@router.get("/running")
+async def running_tasks(current_user: CurrentSuperuser):
+    try:
+        return await list_runs()
+    except RedisError as exc:
+        raise HTTPException(503, "Task tracking unavailable") from exc
+
+
+@router.post("/running/{run_id}/stop")
+async def stop_running_task(run_id: str, current_user: CurrentSuperuser):
+    try:
+        accepted = await request_stop(run_id, current_user.guid)
+    except RedisError as exc:
+        raise HTTPException(503, "Task tracking unavailable") from exc
+    if not accepted:
+        raise HTTPException(409, "Task is not running or cannot be stopped safely")
+    logger.info("Admin %s requested stop of task %s", current_user.guid, run_id)
+    return {"stopping": True}
+
+
 @router.get("/history", response_model=PaginatedActivityLogResponse)
 async def list_task_history(
     current_user: CurrentSuperuser,  # noqa: ARG001
@@ -236,7 +259,7 @@ async def list_task_history(
     status_filter: str = Query("all", alias="status"),
 ):
     """List task status history from the activity log."""
-    allowed_statuses = {"all", "queued", "completed", "failed"}
+    allowed_statuses = {"all", "queued", "completed", "failed", "cancelled"}
     if status_filter not in allowed_statuses:
         raise HTTPException(
             status_code=400,
@@ -245,19 +268,17 @@ async def list_task_history(
 
     skip = (page - 1) * per_page
     if status_filter == "all":
-        # Combine the three task event types in a single ordered, paginated
+        # Combine the task event types in a single ordered, paginated
         # SQL query so ``total``/``total_pages`` stay consistent with what
         # paging returns even past the old 1000-row-per-type window.
         task_filters = (
             ActivityLog.entity_type == "task",
             ActivityLog.event_type.in_(
-                ("task.queued", "task.completed", "task.failed")
+                ("task.queued", "task.completed", "task.failed", "task.cancelled")
             ),
         )
         total = (
-            await db.scalar(
-                select(func.count(ActivityLog.guid)).where(*task_filters)
-            )
+            await db.scalar(select(func.count(ActivityLog.guid)).where(*task_filters))
             or 0
         )
         result = await db.execute(
@@ -319,10 +340,13 @@ async def get_task_run_history(
         .where(
             ActivityLog.entity_type == "task",
             ActivityLog.event_type.in_(
-                ("task.queued", "task.completed", "task.failed")
+                ("task.queued", "task.completed", "task.failed", "task.cancelled")
             ),
             or_(
-                *(ActivityLog.extra_data.like(pattern, escape="\\") for pattern in like_patterns)
+                *(
+                    ActivityLog.extra_data.like(pattern, escape="\\")
+                    for pattern in like_patterns
+                )
             ),
         )
         .order_by(ActivityLog.created_at.asc())
@@ -441,9 +465,7 @@ async def run_task(
                 message=f"Task '{task_info.name}' failed to start",
                 error=str(e),
             )
-        raise HTTPException(
-            status_code=500, detail="Failed to start task"
-        ) from e
+        raise HTTPException(status_code=500, detail="Failed to start task") from e
 
     if isinstance(db, AsyncSession) and not queued_by_middleware:
         await _record_task_event(

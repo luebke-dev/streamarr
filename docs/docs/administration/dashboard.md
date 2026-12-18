@@ -4,60 +4,25 @@ description: Check server activity and view the status of your Streamarr install
 
 # Admin Dashboard
 
-The admin dashboard is the landing page of the admin area and gives you an at-a-glance overview of your streamarr.media instance: system health, active streams, downloads, users, library sizes, and storage.
+Open **User Menu** → **Administration** with a superuser account.
 
-## Access
+## Library overview
 
-The admin area is only accessible to users with **superuser privileges**. Open it via:
+Compare the number of catalog entries with the number that have files on the server. Check storage use per library before adding more content.
 
-- **User Menu** (top right) → **Administration**
-- Or directly at `/admin`
+## Active streams
 
-!!! note
-    The dashboard refreshes automatically while visible. Use Refresh to request new figures immediately.
-
-## Status Cards
-
-Four status cards at the top show key metrics:
-
-| Card | Description | Click Action |
-|------|-------------|--------------|
-| **System Health** | Green (Healthy) or red (Unhealthy) — checks whether the backend API responds | — |
-| **Active Streams** | Number of running streaming sessions | Opens Active Sessions |
-| **Active Downloads** | Downloads currently queued or in progress | Opens Downloads |
-| **Active Users** | Total users / users currently online | Opens [User Management](user-management.md) |
-
-## Library Overview
-
-A compact row of chips showing the item count per library type: Movies, Shows, Music (song count), Games, and Books. Only library types that contain items are displayed. See [Libraries](libraries.md) for enabling and configuring libraries.
-
-## Active Streams
-
-Lists up to five current streaming sessions (the card is hidden when nothing is playing):
-
-- **Media title** and type icon (movie/TV)
-- **User** who is streaming
-- **Codec info**: video/audio codec and, if known, resolution
-- **Duration** the stream has been running
-- **View All** opens the full Active Sessions page
-
-## Game sessions
-
-The dashboard refreshes up to five game rows every five seconds. **View All** shows every user’s sessions, including parked games. Expand a row to inspect input inactivity, packet loss, container CPU and memory, and host GPU usage. GPU usage covers the whole host.
+The dashboard combines direct playback, transcoding and games in one list. Open **Active Sessions** to inspect or end a session. Device sign-ins appear under **Devices** and in the user's details.
 
 For shared games, the latest reporting device supplies the stream measurements. Samples expire after 15 seconds and disappear on disconnect. Monitoring requires the updated Lightrays server. It grants no access to join a game or view its screen.
 
-## Recent Downloads
+## Active downloads
 
-Shows the five most recent downloads, newest first:
+The downloads panel shows transfers in progress. Open the download manager to review queued or completed items.
 
-- **Title** of the release
-- **Started by**: which user triggered the download
-- **Timestamp**: relative start time ("Just now", "5m", "2h", "1d")
-- **Status badge**: downloading (blue), completed (green), failed (red), queued (grey), importing (amber)
-- **Progress bar** while a download is actively downloading
+## System health
 
-**View All** opens the Downloads page. Indexers and download clients are configured under [Indexers](indexers.md) and [Download Clients](downloaders.md).
+Open [System health](monitoring.md) for recent resource usage and service checks. Use **Tasks** to inspect running jobs, their duration and any reported failures.
 
 ## Storage (Sidebar)
 
@@ -69,31 +34,3 @@ Disk usage overview:
 
 !!! tip
     If the transcode directory keeps growing, review your session cleanup settings under [Transcoding](transcoding.md) and the storage-cleanup task in [Maintenance & Backups](maintenance.md).
-
-## System Information (Sidebar)
-
-- **Indexers**: number of configured indexers
-- **Active Downloaders**: number of configured download clients
-- **Libraries**: number of created libraries (including disabled ones)
-
-## Admin Navigation
-
-The sidebar of the admin area links to all management pages, grouped as follows:
-
-=== "Menu"
-
-    Dashboard, Downloads, Active Sessions, and Home (back to the main app).
-
-=== "Libraries"
-
-    Direct links to the per-type library settings: Movies, Shows, Games, Music, Books.
-
-=== "Users"
-
-    Users, Groups, Invites, Devices, Lists, [Smart Collections](smart-collections.md), Poster Overlays, Mass Operations, [Page Layouts](page-layouts.md).
-
-=== "System"
-
-    [Banners](banners.md), Settings, Transcoding, Downloaders, Indexers, Metadata, Game Runtimes, Tasks, Logs, Parties. If subscriptions are enabled in the server settings, **Subscription Packages** and **Vouchers** also appear here — see [Membership & Vouchers](membership.md).
-
-For server-level metrics beyond the dashboard (Prometheus/Grafana), see [Monitoring](monitoring.md).
