@@ -1,8 +1,14 @@
 import { api } from 'boot/axios'
 
+import { getMyDevices as getPage } from './mediaComponentsService'
+
 export async function getMyDevices() {
-  const response = await api.get('/api/devices/me')
-  return response.data.items || []
+  const devices = []
+  for (let page = 1; ; page++) {
+    const { items = [], total } = await getPage({ page, page_size: 100 })
+    devices.push(...items)
+    if (!items.length || !total || devices.length >= total) return devices
+  }
 }
 
 export async function updateMyDevice(guid, payload) {
@@ -49,4 +55,9 @@ export async function updateDevice(guid, payload) {
 export async function getDeviceSession(guid) {
   const response = await api.get(`/api/devices/${guid}/session`)
   return response.data
+}
+
+export async function approveDevicePairing(challenge, signal) {
+  const { data } = await api.post('/api/auth/qr/approve', { challenge }, { signal })
+  return data.grant
 }

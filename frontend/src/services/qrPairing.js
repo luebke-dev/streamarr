@@ -1,0 +1,71 @@
+import { exchangePairingEnvelope as exchange } from 'src/utils/shellTransport'
+
+// Streamarr Link only forwards fixed-size ciphertext. Never use the authenticated
+// axios instance here: cookies, access tokens and device headers must stay local.
+const encode = (s) => new TextEncoder().encode(s)
+const random = (length) => crypto.getRandomValues(new Uint8Array(length))
+const hex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+const hash = async (value) => new Uint8Array(await crypto.subtle.digest('SHA-256', encode(value)))
+const ttl = 120000
+
+export function pairingServer(value) {
+  const url = new URL(value)
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
+    throw new Error('Invalid server')
+  return url.href.replace(/\/+$/, '')
+}
+
+export async function createPairing() {
+  const verifier = hex(random(32))
+  const challenge = hex(await hash(verifier))
+  const qr = 'streamarr:pair:1:' + hex(random(32)) + ':' + challenge + ':' + (Date.now() + ttl)
+  return { ...(await parsePairing(qr)), qr, verifier }
+}
+
+export async function parsePairing(qr) {
+  const match = /^streamarr:pair:1:([a-f0-9]{64}):([a-f0-9]{64}):(\d{13})$/.exec(qr)
+  if (!match) throw new Error('Invalid QR')
+  const expires = Number(match[3])
+  if (expires <= Date.now() || expires > Date.now() + ttl + 15000) throw new Error('Expired QR')
+  const slot = await hash('slot:' + qr)
+  const code = String(new DataView(slot.buffer).getUint32(0) % 1000000).padStart(6, '0')
+  const key = await crypto.subtle.importKey('raw', await hash('key:' + qr), 'AES-GCM', false, [
+    'encrypt',
+    'decrypt',
+  ])
+  return { slot, code, expires, key, challenge: match[2] }
+}
+
+export async function deliverPairing(pair, server, grant, signal) {
+  const message = encode(JSON.stringify({ server: pairingServer(server), grant }))
+  if (message.length > 512 || Date.now() >= pair.expires) throw new Error('Invalid grant')
+  const padded = new Uint8Array(512).fill(32)
+  padded.set(message)
+  const iv = random(12)
+  const sealed = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: pair.slot },
+    pair.key,
+    padded,
+  )
+  const body = new Uint8Array(572)
+  body.set(pair.slot)
+  body.set(iv, 32)
+  body.set(new Uint8Array(sealed), 44)
+  await exchange(body, signal)
+}
+
+export async function pollPairing(pair, signal) {
+  if (Date.now() >= pair.expires) throw new Error('Expired QR')
+  const response = await exchange(pair.slot, signal)
+  if (response.status === 204) return null
+  const body = new Uint8Array(await response.arrayBuffer())
+  if (body.length !== 540) throw new Error('Invalid envelope')
+  const clear = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv: body.slice(0, 12), additionalData: pair.slot },
+    pair.key,
+    body.slice(12),
+  )
+  const { server, grant } = JSON.parse(new TextDecoder().decode(clear))
+  if (!/^[\w-]{43}$/.test(grant) || Date.now() >= pair.expires) throw new Error('Invalid grant')
+  return { server: pairingServer(server), grant, verifier: pair.verifier }
+}

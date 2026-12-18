@@ -30,6 +30,26 @@ import { logger } from 'src/utils/logger'
  */
 const nativeFetch = globalThis.fetch.bind(globalThis)
 
+// Use the original WebView transport for this one fixed, anonymous endpoint.
+// The desktop adapter rewrites hosts and Capacitor HTTP converts binary bodies.
+export async function exchangePairingEnvelope(body, signal) {
+  const send =
+    globalThis.CapacitorWebFetch?.bind(globalThis) ??
+    (isDesktopApp() ? nativeFetch : globalThis.fetch)
+  const result = await send('https://api.streamarr.luebke.dev/v1/qr/exchange', {
+    method: 'POST',
+    credentials: 'omit',
+    cache: 'no-store',
+    redirect: 'error',
+    referrerPolicy: 'no-referrer',
+    body,
+    headers: { 'Content-Type': 'text/plain' },
+    signal,
+  })
+  if (!result.ok) throw new Error('Relay unavailable')
+  return result
+}
+
 /**
  * Whether a URL is Tauri's own IPC transport rather than an application request.
  *
@@ -167,8 +187,12 @@ async function shellFetch(input, init = {}) {
       // would be wrong once the body is rebuilt here — a wrong `content-encoding` makes
       // the browser try to decompress plain JSON.
       const lowered = key.toLowerCase()
-      if (lowered === 'content-length' || lowered === 'content-encoding' ||
-          lowered === 'transfer-encoding' || lowered === 'content-security-policy') {
+      if (
+        lowered === 'content-length' ||
+        lowered === 'content-encoding' ||
+        lowered === 'transfer-encoding' ||
+        lowered === 'content-security-policy'
+      ) {
         continue
       }
       try {

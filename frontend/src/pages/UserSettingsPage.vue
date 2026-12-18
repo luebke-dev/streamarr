@@ -961,19 +961,6 @@ function saveDesktopServerUrl() {
   :deep(.text-negative .q-icon) {
     color: inherit;
   }
-  :deep(.device-card) {
-    background: #18191c;
-  }
-  :deep(.device-card .q-card__section) {
-    padding: 16px;
-  }
-  :deep(.device-card .q-card__actions) {
-    padding: 8px;
-  }
-  :deep(.device-card .text-h6) {
-    font-size: 16px;
-    overflow-wrap: anywhere;
-  }
   .border-negative {
     border-color: #fa707040;
   }

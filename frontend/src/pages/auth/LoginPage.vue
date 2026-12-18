@@ -125,7 +125,6 @@
                 </div>
               </div>
               <q-btn
-                v-if="android"
                 flat
                 no-caps
                 class="full-width q-mt-md"
@@ -142,14 +141,7 @@
 
             <!-- QR Code (right) -->
             <div v-if="showQr" class="qr-column flex flex-center q-pa-xl">
-              <div class="text-center">
-                <div class="qr-container q-mb-lg">
-                  <canvas ref="qrCanvas" />
-                </div>
-                <p class="text-grey-4 text-caption" style="max-width: 220px; margin: 0 auto">
-                  {{ $t('auth.deviceQrSubtitle') }}
-                </p>
-              </div>
+              <PairingCode :login="handleQrLogin" />
             </div>
           </div>
         </q-card-section>
@@ -178,21 +170,21 @@
 </template>
 
 <script>
-import { defineComponent, ref, onMounted, watch } from 'vue'
+import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import { getConfiguredServerUrl, setServerUrl } from 'src/utils/authStorage'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import PairingCode from 'src/components/PairingCode.vue'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
 import FormBanner from 'src/components/FormBanner.vue'
 
 export default defineComponent({
   name: 'LoginPage',
-  components: { FormBanner },
+  components: { FormBanner, PairingCode },
   setup() {
     const router = useRouter()
     const route = useRoute()
@@ -209,11 +201,7 @@ export default defineComponent({
     const showServerUrl = ref(!serverUrl.value)
     const email = ref('')
     const password = ref('')
-    const android = isAndroidApp()
-    const showQr = ref(!android)
-    const qrCanvas = ref(null)
-    const deviceId = ref('')
-    const claimsInterval = ref(null)
+    const showQr = ref(false)
 
     const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
@@ -238,6 +226,7 @@ export default defineComponent({
 
     const handleLocalLogin = async () => {
       try {
+        showQr.value = false
         loading.value = true
         error.value = ''
 
@@ -258,6 +247,7 @@ export default defineComponent({
 
     const handleOidcLogin = async () => {
       try {
+        showQr.value = false
         oidcLoading.value = true
         error.value = ''
 
@@ -270,21 +260,20 @@ export default defineComponent({
       }
     }
 
-    const renderQrCode = async (id) => {
-      if (!qrCanvas.value || !id) return
+    const handleQrLogin = async ({ server, grant, verifier }) => {
+      if (loading.value || oidcLoading.value) throw new Error('Sign-in in progress')
+      loading.value = true
+      const previous = getConfiguredServerUrl()
+      setServerUrl(server)
       try {
-        const { default: QRCode } = await import('qrcode')
-        await QRCode.toCanvas(qrCanvas.value, id, {
-          width: 200,
-          margin: 1,
-          color: {
-            dark: '#ffffff',
-            light: '#1a1a1a',
-          },
-        })
+        await authStore.qrLogin(grant, verifier)
       } catch (e) {
-        logger.error('QR code generation failed:', e)
+        setServerUrl(previous)
+        throw e
+      } finally {
+        loading.value = false
       }
+      await router.push(sanitizeRedirect(route.query.redirect))
     }
 
     onMounted(async () => {
@@ -302,8 +291,6 @@ export default defineComponent({
       if (route.query.error) {
         error.value = route.query.error_description || route.query.error
       }
-
-      deviceId.value = authStore.deviceId
 
       // ── 1. Probe current origin ──────────────────────────────────────────
       // If the page is served from the same host as the backend, detect and
@@ -333,52 +320,6 @@ export default defineComponent({
       probeCurrentOrigin()
     })
 
-    watch(
-      [showQr, deviceId],
-      ([visible, id], _, onCleanup) => {
-        if (!visible || !id) return
-        renderQrCode(id)
-        const controller = new AbortController()
-        onCleanup(() => {
-          controller.abort()
-          clearInterval(claimsInterval.value)
-          claimsInterval.value = null
-        })
-
-        // ── 2. Claims polling (QR-code path) ────────────────────────────────
-        // Polls api.streamarr.media to discover the server URL after a QR scan on
-        // an already-authenticated device. While visible, a claim can
-        // override the origin-probe result (explicit user action via QR).
-        const pollClaims = async () => {
-          try {
-            const res = await axios.get(`https://api.streamarr.media/v1/claims/${id}`, {
-              signal: controller.signal,
-            })
-            if (controller.signal.aborted) return
-            const claimedUrl = res.data?.server_url
-            if (claimedUrl) {
-              // The claims service is an external, untrusted source: only adopt a
-              // valid https origin as the API base. Refusing http:// blocks a
-              // credential downgrade to plaintext and an unvalidated/attacker
-              // host from silently receiving the next email+password POST.
-              if (!isValidUrl(claimedUrl, { requireHttps: true })) {
-                logger.warn('Ignoring invalid server_url from claims poll')
-                return
-              }
-              clearInterval(claimsInterval.value)
-              claimsInterval.value = null
-              lockServerUrl(claimedUrl, 'qr')
-            }
-          } catch {
-            // Server not ready yet – keep polling
-          }
-        }
-
-        claimsInterval.value = setInterval(pollClaims, 5000)
-      },
-      { flush: 'post' },
-    )
-
     return {
       loading,
       oidcLoading,
@@ -389,10 +330,8 @@ export default defineComponent({
       showServerUrl,
       email,
       password,
-      android,
       showQr,
-      qrCanvas,
-      deviceId,
+      handleQrLogin,
       authStore,
       backgroundStyle,
       backgroundTitle,
@@ -467,21 +406,5 @@ export default defineComponent({
   .bottom-links {
     margin-bottom: 48px;
   }
-}
-
-.qr-container canvas {
-  display: block;
-  width: 200px !important;
-  height: 200px !important;
-}
-
-.qr-container {
-  display: inline-block;
-  border-radius: 10px;
-  overflow: hidden;
-  line-height: 0;
-  padding: 12px;
-  background: #1a1a1a;
-  border: 1px solid rgba(255, 255, 255, 0.1);
 }
 </style>

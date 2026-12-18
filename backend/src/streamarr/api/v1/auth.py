@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
 from jose import JWTError, jwt
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...api.rate_limit import rate_limit
@@ -22,6 +22,7 @@ from ...auth.cookies import (
 from ...auth.dependencies import (
     get_current_user,
     get_current_user_optional,
+    get_pairing_session,
     require_oidc_enabled,
     verify_refresh_token,
 )
@@ -45,6 +46,7 @@ from ...schemas.auth import (
 )
 from ...schemas.invite import InviteUse
 from ...schemas.user import LocalLoginRequest
+from ...services import qr_login
 from ...services.auth import AuthService
 
 logger = logging.getLogger(__name__)
@@ -351,6 +353,41 @@ async def logout(
         return {"logout_url": logout_url}
     else:
         return {"message": "Logged out successfully"}
+
+
+class PairApproval(BaseModel):
+    challenge: str = Field(pattern=r"^[a-f0-9]{64}$")
+
+
+class PairExchange(BaseModel):
+    grant: str = Field(pattern=r"^[a-zA-Z0-9_-]{43}$")
+    verifier: str = Field(pattern=r"^[a-f0-9]{64}$")
+    device_id: str = Field(min_length=1, max_length=128)
+    device_info: dict | None = None
+
+
+@router.post("/qr/approve", dependencies=[Depends(_auth_rate_limit)])
+async def approve_pairing(
+    body: PairApproval,
+    response: Response,
+    approval: tuple[User, int] = Depends(get_pairing_session),
+):
+    user, issued = approval
+    response.headers["Cache-Control"] = "no-store"
+    return {"grant": await qr_login.approve(user, body.challenge, issued)}
+
+
+@router.post("/qr/exchange", response_model=TokenResponse, dependencies=[Depends(_auth_rate_limit)])
+async def exchange_pairing(
+    body: PairExchange, request: Request, response: Response,
+    session: AsyncSession = Depends(get_db_session),
+):
+    user = await qr_login.redeem(session, request, body.grant, body.verifier)
+    tokens = await AuthService(session).complete_device_login(
+        user, body.device_id, body.device_info, request.client.host if request.client else None
+    )
+    response.headers["Cache-Control"] = "no-store"
+    return _token_response(request, response, *tokens)
 
 
 @router.post(

@@ -143,13 +143,20 @@ export const useAuthStore = defineStore('auth', () => {
     window.location.href = toHref()
   }
 
-  async function localLogin(email, password) {
+  function localLogin(email, password) {
+    return deviceLogin('/api/auth/local/login', { email, password })
+  }
+
+  function qrLogin(grant, verifier) {
+    return deviceLogin('/api/auth/qr/exchange', { grant, verifier })
+  }
+
+  async function deviceLogin(path, credentials) {
     try {
       isLoading.value = true
       const deviceInfo = getDeviceInfo()
-      const response = await api.post('/api/auth/local/login', {
-        email,
-        password,
+      const response = await api.post(path, {
+        ...credentials,
         device_id: deviceInfo.device_id,
         device_info: deviceInfo,
       })
@@ -163,7 +170,7 @@ export const useAuthStore = defineStore('auth', () => {
 
       return response.data
     } catch (error) {
-      logger.error('Local login failed:', error)
+      logger.error('Device login failed', error.response?.status)
       throw error
     } finally {
       isLoading.value = false
@@ -538,6 +545,7 @@ export const useAuthStore = defineStore('auth', () => {
     fetchUserInfo,
     login,
     localLogin,
+    qrLogin,
     handleLoginCallback,
     refreshAccessToken,
     logout,
