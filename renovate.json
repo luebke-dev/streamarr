@@ -4,81 +4,112 @@
     "config:best-practices",
     ":semanticCommits",
     ":dependencyDashboard",
-    "schedule:weekly",
-    ":automergeMinor",
-    ":automergePatch",
     "docker:enableMajor",
     "group:monorepos"
   ],
   "timezone": "Europe/Berlin",
-  "labels": ["dependencies"],
+  "labels": [
+    "dependencies"
+  ],
   "rangeStrategy": "bump",
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": ["before 5am on monday"]
+    "schedule": [
+      "* 0-4 * * 1"
+    ],
+    "automerge": false
   },
   "ignorePaths": [
     "**/node_modules/**",
-    "docs/site/**",
+    "**/vendor/**",
     "**/target/**",
-    "downloaders/spotify/vendor/**"
+    "docs/site/**",
+    "**/dist/**"
   ],
   "packageRules": [
     {
-      "description": "Group the four Rust crates (lightrays + the three downloaders). They share no workspace, but a bump usually lands in more than one.",
-      "matchManagers": ["cargo"],
-      "groupName": "rust dependencies"
+      "matchManagers": [
+        "cargo"
+      ],
+      "groupName": "Rust dependencies"
     },
     {
-      "description": "Group Docker/Containerfile base images so one PR updates a base across the stack.",
-      "matchManagers": ["dockerfile"],
-      "groupName": "docker base images"
+      "matchManagers": [
+        "pep621"
+      ],
+      "groupName": "Python dependencies"
     },
     {
-      "description": "Group the Python backend (uv) and the docs site, which shares the toolchain.",
-      "matchManagers": ["pep621", "uv"],
-      "groupName": "python dependencies"
-    },
-    {
-      "description": "Group the Vue/Quasar frontend.",
-      "matchManagers": ["npm", "yarn"],
+      "matchManagers": [
+        "npm"
+      ],
       "groupName": "frontend dependencies"
     },
     {
-      "description": "Group GitHub Actions bumps; they are low risk and are pinned by digest via config:best-practices.",
-      "matchManagers": ["github-actions"],
-      "groupName": "github actions"
+      "matchManagers": [
+        "gradle"
+      ],
+      "groupName": "Android dependencies"
     },
     {
-      "description": "Group Helm chart dependencies.",
-      "matchManagers": ["helmv3"],
-      "groupName": "helm dependencies"
+      "matchManagers": [
+        "github-actions"
+      ],
+      "groupName": "GitHub Actions"
     },
     {
-      "description": "Streaming cores and emulator bases are pinned deliberately: the retro and wine images build against specific libretro/pacman state, and a surprise major there costs a long Arch rebuild to debug. Keep them on the dashboard until approved.",
-      "matchDatasources": ["docker"],
+      "matchManagers": [
+        "dockerfile"
+      ],
+      "groupName": "container base images"
+    },
+    {
+      "matchManagers": [
+        "helm-values",
+        "docker-compose",
+        "quadlet"
+      ],
+      "groupName": "service images"
+    },
+    {
+      "description": "Local builds and Streamarr release channels are managed by the project.",
+      "matchDatasources": [
+        "docker"
+      ],
+      "matchPackageNames": [
+        "streamarr-*",
+        "ghcr.io/luebke-dev/streamarr-*",
+        "registry.gitlab.com/streamarr.media/**"
+      ],
+      "enabled": false
+    },
+    {
+      "matchDatasources": [
+        "docker"
+      ],
       "matchPackageNames": [
         "archlinux",
-        "ghcr.io/games-on-whales/steam",
-        "ghcr.io/games-on-whales/xfce"
+        "docker.io/library/archlinux",
+        "ghcr.io/games-on-whales/**"
       ],
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Python 3.13 is pinned via .python-version and must match the backend image; do not let Renovate move it without a deliberate decision.",
-      "matchManagers": ["nvm", "asdf"],
-      "matchPackageNames": ["python"],
+      "matchManagers": [
+        "pyenv"
+      ],
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Require manual approval for major bumps. config:best-practices groups automerge on minor/patch only, so majors would otherwise land unreviewed.",
-      "matchUpdateTypes": ["major"],
-      "dependencyDashboardApproval": true,
-      "automerge": false
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "dependencyDashboardApproval": true
     },
     {
-      "description": "Never automerge the backend lockfile or the frontend lockfile: both carry a build toolchain that CI exercises, and a broken lock is expensive to bisect.",
-      "matchFileNames": ["backend/uv.lock", "frontend/yarn.lock", "frontend/src-capacitor/yarn.lock"],
+      "matchPackageNames": [
+        "*"
+      ],
       "automerge": false
     }
   ],
@@ -90,7 +121,7 @@
         "/lightrays/docker/[Cc]ontainerfile[^/]*$/"
       ],
       "matchStrings": [
-        "ARG GST_WAYLAND_DISPLAY_REV=(?<currentDigest>\\S+)\\s"
+        "ARG GST_WAYLAND_DISPLAY_REV=(?<currentDigest>[a-f0-9]{7,40})\\s"
       ],
       "currentValueTemplate": "master",
       "datasourceTemplate": "git-refs",
@@ -110,5 +141,8 @@
       "depNameTemplate": "doitsujin/dxvk",
       "extractVersionTemplate": "^v?(?<version>.*)$"
     }
-  ]
+  ],
+  "automerge": false,
+  "prConcurrentLimit": 4,
+  "prHourlyLimit": 2
 }
