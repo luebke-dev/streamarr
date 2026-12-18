@@ -8,7 +8,6 @@ from typing import Any
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
-from streamarr.config import settings
 from streamarr.database import sessionmanager
 from streamarr.libraries import get_plugin_instance
 from streamarr.metadata.tmdb import TMDB
@@ -99,24 +98,20 @@ async def tick_media_library_scans() -> dict:
 @broker.task(retry_on_error=True, delay=15)
 async def scan_changed_library(library_guid: str) -> dict:
     """Reconcile one watcher-affected library with a distributed lock."""
-    import redis.asyncio as redis_async
-
     from streamarr.services.library_post_scan import (
         PostScanEnqueuers,
         dispatch_post_scan,
     )
+    from streamarr.workers.tick_lock import tick_lock
 
-    redis_client = redis_async.from_url(settings.redis_url, decode_responses=True)
-    lock_key = f"library_scan:library:{library_guid}:lock"
-    token = uuid.uuid4().hex
-    acquired = bool(await redis_client.set(lock_key, token, nx=True, ex=3600))
-    if not acquired:
-        await redis_client.aclose()
-        return {"status": "already_running"}
-    try:
+    library_id = uuid.UUID(library_guid)
+    lock_key = f"library_scan:library:{library_id}:lock"
+    async with tick_lock(lock_key, ttl=3600, raise_on_error=True) as acquired:
+        if not acquired:
+            return {"status": "already_running"}
         async with sessionmanager.session() as db:
             service = LibraryService(db)
-            library = await service.get_library(uuid.UUID(library_guid))
+            library = await service.get_library(library_id)
             if not library or not library.enabled:
                 return {"status": "skipped"}
             _files, result = await service.scan_library_with_result(library.guid)
@@ -138,14 +133,6 @@ async def scan_changed_library(library_guid: str) -> dict:
                 "updated": result.updated,
                 "removed": result.removed,
             }
-    finally:
-        await redis_client.eval(
-            "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end",
-            1,
-            lock_key,
-            token,
-        )
-        await redis_client.aclose()
 
 
 @broker.task(schedule=[{"cron": "* * * * *"}])

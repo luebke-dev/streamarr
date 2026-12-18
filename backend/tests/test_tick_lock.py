@@ -30,3 +30,16 @@ async def test_expired_holder_cannot_unlock_successor():
             assert first
             await client.set(key, "successor", ex=30)
         assert await client.get(key) == b"successor"
+
+
+@pytest.mark.asyncio
+async def test_redis_outage_skips_ticks_but_propagates_for_retry(monkeypatch):
+    def offline(*args, **kwargs):
+        raise ConnectionError("offline")
+
+    monkeypatch.setattr(redis, "from_url", offline)
+    async with tick_lock("scheduled") as acquired:
+        assert not acquired
+    with pytest.raises(ConnectionError, match="offline"):
+        async with tick_lock("event", raise_on_error=True):
+            pytest.fail("No work without a lease")

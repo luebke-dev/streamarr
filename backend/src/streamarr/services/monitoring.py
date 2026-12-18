@@ -9,6 +9,7 @@ Only the explicit reconciliation job enqueues work.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -21,6 +22,7 @@ from sqlalchemy.orm import aliased, selectinload
 
 from streamarr.models.downloads import Download, DownloadStatus
 from streamarr.models.media import MediaFile, MediaItem, MediaRelease, MediaReleaseLink
+from streamarr.services.settings import SettingsService
 
 
 @dataclass(frozen=True)
@@ -100,33 +102,39 @@ class MonitoringService:
                 yield mi
             return
 
-        last: uuid.UUID | None = None
-        yielded = 0
-        while True:
-            q = base.order_by(MediaItem.guid).limit(batch_size)
+        async for item in self._leaf_pages(base, batch_size, limit):
+            yield item
+
+    async def _leaf_pages(self, base, batch_size: int, remaining: int | None):
+        if batch_size <= 0:
+            return
+        last = None
+        while remaining is None or remaining > 0:
+            size = batch_size if remaining is None else min(batch_size, remaining)
+            q = base.order_by(MediaItem.guid).limit(size)
             if last is not None:
                 q = q.where(MediaItem.guid > last)
-            rows = (await self.db.execute(q)).scalars().all()
-            if not rows:
+            rows = (await self.db.scalars(q)).all()
+            for item in rows:
+                yield item
+            if len(rows) < size:
                 return
-            for mi in rows:
-                yield mi
-                yielded += 1
-                if limit is not None and yielded >= limit:
-                    return
             last = rows[-1].guid
-            if len(rows) < batch_size:
-                return
+            if remaining is not None:
+                remaining -= len(rows)
+
+    @staticmethod
+    def favorite_roots_query():
+        return select(MediaItem).where(
+            MediaItem.monitored.is_(True),
+            MediaItem.monitored_source == "favorite",
+            MediaItem.parent_guid.is_(None),
+        )
 
     async def iter_monitored_roots(self) -> AsyncIterator[MediaItem]:
-        """Favorite-monitored top-level items (for the reconcile sweep)."""
+        """Favorite-monitored top-level items."""
         q = (
-            select(MediaItem)
-            .where(
-                MediaItem.monitored.is_(True),
-                MediaItem.monitored_source == "favorite",
-                MediaItem.parent_guid.is_(None),
-            )
+            self.favorite_roots_query()
             .order_by(
                 MediaItem.monitored_reconciled_at.is_(None).desc(),
                 MediaItem.monitored_reconciled_at.asc(),
@@ -157,7 +165,7 @@ class MonitoringService:
             )
         return list(await self.db.scalars(query.offset(offset).limit(100)))
 
-    def _missing_query(self):
+    def missing_leaf_query(self):
         active_dl = (
             select(MediaRelease.media_item_guid)
             .join(
@@ -168,25 +176,40 @@ class MonitoringService:
                 Download,
                 Download.media_release_link_guid == MediaReleaseLink.guid,
             )
+            .where(MediaRelease.media_item_guid == MediaItem.guid)
             .where(Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS))
         )
         return (
             select(MediaItem)
             .where(
-                MediaItem.monitored.is_(True),
                 self._is_leaf_clause(),
                 MediaItem.media_type.notin_(self._CONTAINER_TYPES),
                 ~exists().where(
                     MediaFile.media_item_guid == MediaItem.guid
                 ),
-                MediaItem.guid.notin_(active_dl),
+                ~active_dl.exists(),
             )
+        )
+
+    def _missing_query(self):
+        return (
+            self.missing_leaf_query()
+            .where(MediaItem.monitored.is_(True))
             .order_by(
                 MediaItem.last_searched_at.is_(None).desc(),
                 MediaItem.last_searched_at.asc(),
                 MediaItem.guid,
             )
         )
+
+    async def missing_guids(self, *, limit: int, source: str) -> list[str]:
+        query = (
+            self._missing_query()
+            .with_only_columns(MediaItem.guid)
+            .where(MediaItem.monitored_source == source)
+            .limit(limit)
+        )
+        return [str(guid) for guid in await self.db.scalars(query)]
 
     async def iter_missing_monitored_leaves(
         self, *, limit: int | None = None, monitored_source: str | None = None
@@ -207,6 +230,61 @@ class MonitoringService:
         res = await self.db.execute(q)
         for mi in res.scalars().all():
             yield mi
+
+
+_BATCH = 25
+_BATCH_SLEEP = 2.0
+
+
+async def favorite_missing_leaves(db: AsyncSession, leaf_guids: list) -> list:
+    """Leaves with no MediaFile AND no active download (bulk)."""
+    if not leaf_guids:
+        return []
+    query = MonitoringService(db).missing_leaf_query().with_only_columns(MediaItem.guid)
+    eligible = set(await db.scalars(query.where(MediaItem.guid.in_(leaf_guids), *favorite_writable())))
+    return [guid for guid in leaf_guids if guid in eligible]
+
+
+def favorite_writable():
+    return (
+        MediaItem.monitored_source.is_distinct_from("manual"),
+        MediaItem.monitored_source.is_distinct_from("managed"),
+    )
+
+
+async def enqueue_backfill(leaf_guids: list, user_guid: str | None) -> int:
+    """Enqueue force-search + backfill-download for each missing leaf,
+    rate-limited so a 10-season show doesn't flood the indexers."""
+    from streamarr.worker import auto_download_media_item, search_media_item_releases
+
+    n = 0
+    for i in range(0, len(leaf_guids), _BATCH):
+        batch = leaf_guids[i : i + _BATCH]
+        for guid in batch:
+            await search_media_item_releases.kiq(
+                str(guid), user_guid, force=True
+            )
+            await auto_download_media_item.kiq(
+                str(guid), None, user_guid, backfill=True
+            )
+            n += 1
+        if i + _BATCH < len(leaf_guids):
+            await asyncio.sleep(_BATCH_SLEEP)
+    return n
+
+
+async def favorite_autodownload_enabled(db: AsyncSession) -> bool:
+    """Master switch. Monitoring/retention always applies, but the actual
+    search + download fan-out only runs once an operator opts in (safe
+    rollout: default OFF)."""
+    try:
+        return bool(
+            await SettingsService(db).get(
+                "automation.favorites_autodownload_enabled", False
+            )
+        )
+    except Exception:
+        return False
 
 
 def selected(mode, number, episode, seasons, existing, released, today, specials):
@@ -283,8 +361,6 @@ async def configure_monitor(db, root, options):
 async def refresh_manual(db):
     from datetime import UTC
 
-    from streamarr.workers.favorites_monitor_worker import _fan_out
-
     roots = (
         await db.scalars(
             select(MediaItem).where(
@@ -311,4 +387,4 @@ async def refresh_manual(db):
         missing.append(item.guid)
         if len(missing) >= 25:
             break
-    return await _fan_out(missing, None)
+    return await enqueue_backfill(missing, None)

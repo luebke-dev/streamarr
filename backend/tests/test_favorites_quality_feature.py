@@ -179,6 +179,12 @@ async def test_monitoring_iter_leaves(db_session, show_tree):
     leaves = [mi async for mi in svc.iter_monitored_leaves()]
     leaf_titles = {mi.title for mi in leaves}
     assert leaf_titles == {"E1", "E2", "E3"}  # show/season are not leaves
+    assert not [mi async for mi in svc.iter_monitored_leaves(limit=0)]
+    page = [mi async for mi in svc.iter_monitored_leaves(batch_size=1, limit=2)]
+    assert [mi.guid for mi in page] == [mi.guid for mi in leaves[:2]]
+    assert set(await svc.missing_guids(limit=3, source="favorite")) == {
+        str(mi.guid) for mi in leaves
+    }
     roots = [mi async for mi in svc.iter_monitored_roots()]
     assert [r.title for r in roots] == [show.title]
 
@@ -235,15 +241,15 @@ async def test_backfill_worker_helpers(db_session, show_tree):
     from streamarr.workers.favorites_monitor_worker import (
         _collect_subtree,
         _leaf_guids,
-        _missing_leaves,
     )
+    from streamarr.services.monitoring import favorite_missing_leaves
 
     show, season, eps = show_tree
     rows = await _collect_subtree(db_session, str(show.guid))
     assert len(rows) == 5  # show + season + 3 eps
     leaves = _leaf_guids(rows)
     assert len(leaves) == 3
-    missing = await _missing_leaves(db_session, leaves)
+    missing = await favorite_missing_leaves(db_session, leaves)
     assert len(missing) == 3  # none have files
 
 
@@ -384,3 +390,62 @@ async def test_missing_leaves_exclude_hierarchy_containers(db_session):
     missing = [mi async for mi in svc.iter_missing_monitored_leaves()]
     assert season.guid not in {mi.guid for mi in missing}
     assert "Staffel 1" not in {mi.title for mi in missing}
+
+
+async def test_reconcile_constant_queries_and_protected_sources(db_session, test_db_engine, show_tree):
+    from sqlalchemy import event
+
+    from streamarr.workers.favorites_monitor_worker import _reconcile_roots
+
+    _, _, episodes = show_tree
+    for ep, source in zip(episodes, ("manual", "managed", None), strict=True):
+        ep.monitored = False
+        ep.monitored_source = source
+    await db_session.commit()
+    queries = []
+
+    def track(conn, cursor, statement, *args):
+        queries.append(statement)
+
+    for count in (1, 21):
+        event.listen(test_db_engine.sync_engine, "before_cursor_execute", track)
+        try:
+            assert await _reconcile_roots(db_session) == count
+        finally:
+            event.remove(test_db_engine.sync_engine, "before_cursor_execute", track)
+        assert len(queries) == 2
+        queries.clear()
+        if count == 1:
+            db_session.add_all([
+                MediaItem(guid=uuid.uuid4(), media_type=MediaType.SHOWS, title=str(n),
+                          monitored=True, monitored_source="favorite")
+                for n in range(20)
+            ])
+            await db_session.commit()
+
+    for ep in episodes:
+        await db_session.refresh(ep)
+    assert [(ep.monitored, ep.monitored_source) for ep in episodes] == [
+        (False, "manual"), (False, "managed"), (True, "favorite")
+    ]
+
+
+async def test_backfill_with_downloads_disabled(db_session, show_tree, monkeypatch):
+    from contextlib import asynccontextmanager
+
+    from streamarr.workers import favorites_monitor_worker as worker
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(worker.sessionmanager, "session", session)
+    monkeypatch.setattr(worker, "enqueue_backfill", AsyncMock())
+    monkeypatch.setattr(worker, "record_worker_task_event", AsyncMock())
+    root = str(show_tree[0].guid)
+    result = await worker.backfill_favorite_monitored_impl(root)
+    assert result == {"root": root, "monitored": 5, "leaves": 3, "searched": 0}
+    assert await worker.tick_favorites_reconcile_impl() == 0
+    worker.enqueue_backfill.assert_not_awaited()
+    assert (await worker.unmonitor_favorite_impl(root))["unmonitored"] == 5
+    assert (await worker.unmonitor_favorite_impl(root))["unmonitored"] == 0

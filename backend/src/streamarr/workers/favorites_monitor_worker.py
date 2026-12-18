@@ -16,103 +16,43 @@ Mirrors the lock/session/event shape of smart_collection_worker.py.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
 
-import redis.asyncio as redis_async
-from sqlalchemy import literal_column, select, update
+from sqlalchemy import Select, func, literal_column, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.config import settings
 from streamarr.database import sessionmanager
-from streamarr.models.downloads import Download, DownloadStatus
-from streamarr.models.media import (
-    MediaFile,
-    MediaItem,
-    MediaRelease,
-    MediaReleaseLink,
+from streamarr.models.media import MediaItem
+from streamarr.services.monitoring import (
+    MonitoringService,
+    enqueue_backfill,
+    favorite_autodownload_enabled,
+    favorite_missing_leaves,
+    favorite_writable,
 )
 from streamarr.services.settings import SettingsService
 from streamarr.services.task_events import record_worker_task_event
+from streamarr.workers.tick_lock import tick_lock
 
 logger = logging.getLogger(__name__)
 
 _RECONCILE_LOCK_KEY = "favorites_monitor:reconcile:lock"
-_RECONCILE_LOCK_TTL = 50
+_RECONCILE_LOCK_TTL = 900
 _BACKFILL_LOCK_TTL = 300  # a big series fan-out takes a while
-_BATCH = 25
-_BATCH_SLEEP = 2.0
 _MAX_DEPTH = 4  # show -> season -> episode (+root); artist -> album -> song
 
 
-async def _redis() -> redis_async.Redis | None:
-    try:
-        return redis_async.from_url(
-            settings.redis_url, encoding="utf-8", decode_responses=True
-        )
-    except Exception as exc:  # pragma: no cover
-        logger.warning("favorites-monitor redis unavailable: %s", exc)
-        return None
-
-
-_RELEASE_LUA = (
-    "if redis.call('get', KEYS[1]) == ARGV[1] "
-    "then return redis.call('del', KEYS[1]) else return 0 end"
-)
-
-
-async def _acquire(rds: redis_async.Redis | None, key: str, ttl: int) -> str | None:
-    """Return a unique lock token on success, ``None`` if the lock is held.
-
-    Degrades open (returns a token) when Redis is unavailable so work runs
-    rather than being silently skipped."""
-    if rds is None:
-        return uuid.uuid4().hex
-    try:
-        token = uuid.uuid4().hex
-        if await rds.set(key, token, ex=ttl, nx=True):
-            return token
-        return None
-    except Exception:
-        return uuid.uuid4().hex
-
-
-async def _release(
-    rds: redis_async.Redis | None, key: str, token: str | None
-) -> None:
-    if rds is None:
-        return
-    try:
-        if token is not None:
-            await rds.eval(_RELEASE_LUA, 1, key, token)
-    except Exception as exc:
-        logger.debug("Favorites lock release failed (%s)", type(exc).__name__)
-    finally:
-        try:
-            await rds.aclose()
-        except Exception as exc:
-            logger.debug("Redis close failed (%s)", type(exc).__name__)
-
-
-async def _collect_subtree(
-    db: AsyncSession, root_guid: str
-) -> list[tuple]:
-    """Return [(guid, parent_guid)] for the root + all descendants
-    (depth-bounded). Recursive CTE so it works on Postgres and the
-    SQLite test DB alike."""
-    try:
-        root_uuid: uuid.UUID | str = uuid.UUID(str(root_guid))
-    except (ValueError, TypeError):
-        root_uuid = root_guid
+def _subtree(root_filter):
+    """Bound recursion for both individual favorites and the whole sweep."""
     anchor = (
         select(
             MediaItem.guid,
             MediaItem.parent_guid,
             literal_column("1").label("depth"),
         )
-        .where(MediaItem.guid == root_uuid)
+        .where(root_filter)
         .cte(name="subtree", recursive=True)
     )
     child = select(
@@ -122,7 +62,15 @@ async def _collect_subtree(
     ).join(anchor, MediaItem.parent_guid == anchor.c.guid).where(
         anchor.c.depth < _MAX_DEPTH
     )
-    cte = anchor.union_all(child)
+    return anchor.union_all(child)
+
+
+async def _collect_subtree(db: AsyncSession, root_guid: str) -> list[tuple]:
+    try:
+        root_uuid = uuid.UUID(str(root_guid))
+    except ValueError:
+        return []
+    cte = _subtree(MediaItem.guid == root_uuid)
     rows = (await db.execute(select(cte.c.guid, cte.c.parent_guid))).all()
     return [(r[0], r[1]) for r in rows]
 
@@ -133,86 +81,13 @@ def _leaf_guids(rows: list[tuple]) -> list:
     return [r[0] for r in rows if r[0] not in parents]
 
 
-async def _missing_leaves(db: AsyncSession, leaf_guids: list) -> list:
-    """Leaves with no MediaFile AND no active download (bulk)."""
-    if not leaf_guids:
-        return []
-    have_file = set(
-        (
-            await db.execute(
-                select(MediaFile.media_item_guid).where(
-                    MediaFile.media_item_guid.in_(leaf_guids)
-                )
-            )
-        ).scalars().all()
-    )
-    active = set(
-        (
-            await db.execute(
-                select(MediaRelease.media_item_guid)
-                .join(
-                    MediaReleaseLink,
-                    MediaReleaseLink.media_release_guid == MediaRelease.guid,
-                )
-                .join(
-                    Download,
-                    Download.media_release_link_guid == MediaReleaseLink.guid,
-                )
-                .where(MediaRelease.media_item_guid.in_(leaf_guids))
-                .where(
-                    Download.status.notin_(DownloadStatus.ACTIVE_EXCLUSIONS)
-                )
-            )
-        ).scalars().all()
-    )
-    protected = set(
-        await db.scalars(
-            select(MediaItem.guid).where(
-                MediaItem.guid.in_(leaf_guids),
-                MediaItem.monitored_source.in_(("managed", "manual")),
-            )
-        )
-    )
-    return [
-        g
-        for g in leaf_guids
-        if g not in have_file and g not in active and g not in protected
-    ]
-
-
-async def _fan_out(leaf_guids: list, user_guid: str | None) -> int:
-    """Enqueue force-search + backfill-download for each missing leaf,
-    rate-limited so a 10-season show doesn't flood the indexers."""
-    from streamarr.worker import auto_download_media_item, search_media_item_releases
-
-    n = 0
-    for i in range(0, len(leaf_guids), _BATCH):
-        batch = leaf_guids[i : i + _BATCH]
-        for guid in batch:
-            await search_media_item_releases.kiq(
-                str(guid), user_guid, force=True
-            )
-            await auto_download_media_item.kiq(
-                str(guid), None, user_guid, backfill=True
-            )
-            n += 1
-        if i + _BATCH < len(leaf_guids):
-            await asyncio.sleep(_BATCH_SLEEP)
-    return n
-
-
-async def _autodownload_enabled(db: AsyncSession) -> bool:
-    """Master switch. Monitoring/retention always applies, but the actual
-    search + download fan-out only runs once an operator opts in (safe
-    rollout: default OFF)."""
-    try:
-        return bool(
-            await SettingsService(db).get(
-                "automation.favorites_autodownload_enabled", False
-            )
-        )
-    except Exception:
-        return False
+async def _reconcile_roots(db: AsyncSession) -> int:
+    roots = MonitoringService.favorite_roots_query()
+    count = await db.scalar(roots.with_only_columns(func.count(MediaItem.guid)))
+    if count:
+        tree = _subtree(MediaItem.guid.in_(roots.with_only_columns(MediaItem.guid)))
+        await _set_monitored(db, select(tree.c.guid), monitored=True)
+    return count or 0
 
 
 async def _backfill_cap(db: AsyncSession) -> int:
@@ -227,10 +102,10 @@ async def _backfill_cap(db: AsyncSession) -> int:
 
 
 async def _set_monitored(
-    db: AsyncSession, guids: list, *, monitored: bool
+    db: AsyncSession, guids: list | Select, *, monitored: bool
 ) -> int:
     """Bulk set/clear monitored for guids, never clobbering manual monitors."""
-    if not guids:
+    if isinstance(guids, list) and not guids:
         return 0
     if monitored:
         values = {
@@ -247,10 +122,12 @@ async def _set_monitored(
     stmt = (
         update(MediaItem)
         .where(MediaItem.guid.in_(guids))
-        .where(MediaItem.monitored_source.is_distinct_from("manual"))
-        .where(MediaItem.monitored_source.is_distinct_from("managed"))
+        .where(*favorite_writable())
+        .execution_options(synchronize_session=False)
         .values(**values)
     )
+    if not monitored:
+        stmt = stmt.where(MediaItem.monitored_source == "favorite")
     res = await db.execute(stmt)
     await db.commit()
     return res.rowcount or 0
@@ -259,33 +136,31 @@ async def _set_monitored(
 async def backfill_favorite_monitored_impl(
     root_guid: str, user_guid: str | None = None
 ) -> dict:
-    rds = await _redis()
     lock_key = f"favorites_monitor:backfill:{root_guid}"
-    token = await _acquire(rds, lock_key, _BACKFILL_LOCK_TTL)
-    if token is None:
-        if rds is not None:
-            await rds.close()
-        return {"skipped": "locked", "root": root_guid}
+    async with tick_lock(lock_key, _BACKFILL_LOCK_TTL, raise_on_error=True) as acquired:
+        if not acquired:
+            return {"skipped": "locked", "root": root_guid}
+        return await _backfill(root_guid, user_guid)
 
+
+async def _backfill(root_guid: str, user_guid: str | None) -> dict:
     try:
         async with sessionmanager.session() as db:
-            root = await db.get(MediaItem, root_guid)
-            if root is None:
-                return {"skipped": "root_gone", "root": root_guid}
-
             rows = await _collect_subtree(db, root_guid)
+            if not rows:
+                return {"skipped": "root_gone", "root": root_guid}
             all_guids = [r[0] for r in rows]
             monitored_n = await _set_monitored(db, all_guids, monitored=True)
 
             leaves = _leaf_guids(rows)
-            missing = await _missing_leaves(db, leaves)
-            fan_out_enabled = await _autodownload_enabled(db)
+            missing = await favorite_missing_leaves(db, leaves)
+            fan_out_enabled = await favorite_autodownload_enabled(db)
 
         searched = (
-            await _fan_out(missing, user_guid) if fan_out_enabled else 0
+            await enqueue_backfill(missing, user_guid) if fan_out_enabled else 0
         )
         await record_worker_task_event(
-            task_id=f"backfill:{root_guid}",
+            task_id="backfill_favorite_monitored",
             category="favorites_monitor",
             status="completed",
             message=(
@@ -307,24 +182,21 @@ async def backfill_favorite_monitored_impl(
     except Exception as exc:
         logger.error("backfill_favorite_monitored failed for %s: %s", root_guid, exc)
         await record_worker_task_event(
-            task_id=f"backfill:{root_guid}",
+            task_id="backfill_favorite_monitored",
             category="favorites_monitor",
             status="failed",
             message=f"Backfill failed for {root_guid}",
             error=str(exc),
         )
         raise
-    finally:
-        await _release(rds, lock_key, token)
 
 
 async def unmonitor_favorite_impl(root_guid: str) -> dict:
     try:
         async with sessionmanager.session() as db:
-            root = await db.get(MediaItem, root_guid)
-            if root is None:
-                return {"skipped": "root_gone", "root": root_guid}
             rows = await _collect_subtree(db, root_guid)
+            if not rows:
+                return {"skipped": "root_gone", "root": root_guid}
             guids = [r[0] for r in rows]
             cleared = await _set_monitored(db, guids, monitored=False)
         logger.info("Unmonitored %d item(s) under root %s", cleared, root_guid)
@@ -337,18 +209,9 @@ async def unmonitor_favorite_impl(root_guid: str) -> dict:
 async def tick_favorites_reconcile_impl() -> int:
     """6h sweep: monitor newly-appeared children of favorited roots and
     re-acquire monitored leaves that lost their file."""
-    rds = await _redis()
-    token = await _acquire(rds, _RECONCILE_LOCK_KEY, _RECONCILE_LOCK_TTL)
-    if token is None:
-        if rds is not None:
-            await rds.close()
-        logger.debug("favorites reconcile skipped (lock held)")
-        return 0
-
-    enqueued = 0
-    try:
-        from streamarr.services.monitoring import MonitoringService
-
+    async with tick_lock(_RECONCILE_LOCK_KEY, _RECONCILE_LOCK_TTL) as acquired:
+        if not acquired:
+            return 0
         async with sessionmanager.session() as db:
             if not await SettingsService(db).get(
                 "favorites.monitor_enabled", True
@@ -359,28 +222,17 @@ async def tick_favorites_reconcile_impl() -> int:
             svc = MonitoringService(db)
 
             # 1) New children of favorited roots become monitored.
-            root_guids: list = []
-            async for root in svc.iter_monitored_roots():
-                root_guids.append(str(root.guid))
-            for rg in root_guids:
-                rows = await _collect_subtree(db, rg)
-                await _set_monitored(
-                    db, [r[0] for r in rows], monitored=True
-                )
+            root_count = await _reconcile_roots(db)
 
             # 2) Re-acquire monitored leaves missing a file (only when
             #    auto-download is enabled — monitoring always reconciles).
             missing: list = []
-            fan_out_enabled = await _autodownload_enabled(db)
+            fan_out_enabled = await favorite_autodownload_enabled(db)
             if fan_out_enabled:
-                async for mi in svc.iter_missing_monitored_leaves(
-                    limit=500, monitored_source="favorite"
-                ):
-                    missing.append(str(mi.guid))
+                missing = await svc.missing_guids(limit=500, source="favorite")
 
                 # Bounded backlog fill for the rest of the library (imported
-                # from Sonarr/Radarr). The favourites pass above is unbounded by
-                # design; everything else only moves when an operator sets a
+                # from Sonarr/Radarr). Other sources only move when an operator sets a
                 # per-run cap, so a single sweep can never queue terabytes
                 # again. The cap counts only this second pass.
                 backfill_cap = await _backfill_cap(db)
@@ -389,20 +241,18 @@ async def tick_favorites_reconcile_impl() -> int:
                     remaining = backfill_cap - backfill_added
                     if remaining <= 0:
                         break
-                    async for mi in svc.iter_missing_monitored_leaves(
-                        limit=remaining, monitored_source=source
-                    ):
-                        missing.append(str(mi.guid))
-                        backfill_added += 1
+                    batch = await svc.missing_guids(limit=remaining, source=source)
+                    missing.extend(batch)
+                    backfill_added += len(batch)
 
-        enqueued = await _fan_out(missing, None) if missing else 0
-        if enqueued or root_guids:
+        enqueued = await enqueue_backfill(missing, None) if missing else 0
+        if enqueued or root_count:
             await record_worker_task_event(
                 task_id="favorites_reconcile",
                 category="favorites_monitor",
                 status="completed",
                 message=(
-                    f"Reconciled {len(root_guids)} root(s); "
+                    f"Reconciled {root_count} root(s); "
                     + (
                         f"re-acquiring {enqueued} missing leaf/leaves"
                         if fan_out_enabled
@@ -410,7 +260,4 @@ async def tick_favorites_reconcile_impl() -> int:
                     )
                 ),
             )
-    finally:
-        await _release(rds, _RECONCILE_LOCK_KEY, token)
-
-    return enqueued
+        return enqueued
