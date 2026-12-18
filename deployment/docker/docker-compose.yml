@@ -53,7 +53,8 @@ x-app: &app
               env.setdefault('LIBRARY_' + name.upper() + '_HOST', str(root/'library'/name))
           env.setdefault('LIGHTRAYS_GAMES_LIBRARY_HOST',str(root/'library/games'))
           env.setdefault('LIGHTRAYS_GAMING_STORAGE_HOST',str(root/'users'))
-      os.execv('/app/.venv/bin/' + sys.argv[1], sys.argv[1:])
+      executable = '/app/.venv/bin/' + sys.argv[1]
+      os.execv(executable, [executable, *sys.argv[2:]])
   volumes: &media
     - ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
     - ${DATA_DIR:-./data}/usenet/provider:/run/streamarr-nntp:rw,z
@@ -181,7 +182,7 @@ services:
 
   worker:
     <<: *app
-    command: ["taskiq","worker","streamarr.worker:broker"]
+    command: ["python","-m","streamarr.taskiq_worker"]
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
     healthcheck: &queue-check

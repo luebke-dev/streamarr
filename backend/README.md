@@ -46,7 +46,7 @@ cp .env.example .env  # configure SECRET_KEY, DATABASE_URL, REDIS_URL
 uv run uvicorn streamarr.web:app --reload --port 8000
 
 # Worker
-uv run taskiq worker streamarr.worker:broker
+uv run python -m streamarr.taskiq_worker
 
 # Migrations
 uv run alembic upgrade head

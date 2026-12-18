@@ -52,9 +52,9 @@ spec:
           command:
             - uv
             - run
-            - taskiq
-            - worker
-            - streamarr.worker:broker
+            - python
+            - -m
+            - streamarr.taskiq_worker
           env:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL

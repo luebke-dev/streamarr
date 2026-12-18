@@ -6,17 +6,14 @@ import asyncio
 import logging
 from pathlib import Path
 
-from taskiq import TaskiqEvents, TaskiqState
 from watchfiles import awatch
 
 from streamarr.database import sessionmanager
 from streamarr.services.library import LibraryService
 from streamarr.services.library_paths import library_root_paths
 from streamarr.services.settings import SettingsService
-from streamarr.workers.runtime import broker
 
 logger = logging.getLogger(__name__)
-_monitor_task: asyncio.Task | None = None
 
 
 async def _configured_roots() -> dict[str, list[str]]:
@@ -35,15 +32,26 @@ async def _configured_roots() -> dict[str, list[str]]:
         }
 
 
+def _affected_libraries(roots_by_library, changes) -> set[str]:
+    paths = [Path(path).resolve(strict=False) for _, path in changes]
+    return {
+        guid
+        for guid, roots in roots_by_library.items()
+        if any(path.is_relative_to(root) for root in roots for path in paths)
+    }
+
+
 async def monitor_library_changes() -> None:
     """Watch roots in batches; errors simply fall back to scheduled scans."""
     while True:
-        roots_by_library = await _configured_roots()
-        watched_roots = sorted({root for roots in roots_by_library.values() for root in roots})
-        if not watched_roots:
-            await asyncio.sleep(30)
-            continue
         try:
+            roots_by_library = await _configured_roots()
+            watched_roots = sorted(
+                {root for roots in roots_by_library.values() for root in roots}
+            )
+            if not watched_roots:
+                await asyncio.sleep(30)
+                continue
             async for changes in awatch(
                 *watched_roots,
                 debounce=1500,
@@ -56,15 +64,7 @@ async def monitor_library_changes() -> None:
                 # take effect without restarting the worker.
                 if not changes:
                     break
-                changed_paths = [Path(path).resolve(strict=False) for _change, path in changes]
-                affected: set[str] = set()
-                for library_guid, roots in roots_by_library.items():
-                    if any(
-                        changed == Path(root) or changed.is_relative_to(Path(root))
-                        for changed in changed_paths
-                        for root in roots
-                    ):
-                        affected.add(library_guid)
+                affected = _affected_libraries(roots_by_library, changes)
                 if affected:
                     from streamarr.worker import scan_changed_library
 
@@ -78,21 +78,3 @@ async def monitor_library_changes() -> None:
                 exc_info=True,
             )
             await asyncio.sleep(10)
-
-
-@broker.on_event(TaskiqEvents.WORKER_STARTUP)
-async def start_library_monitor(_state: TaskiqState) -> None:
-    global _monitor_task
-    if _monitor_task is None or _monitor_task.done():
-        _monitor_task = asyncio.create_task(
-            monitor_library_changes(), name="library-change-monitor"
-        )
-
-
-@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
-async def stop_library_monitor(_state: TaskiqState) -> None:
-    global _monitor_task
-    if _monitor_task:
-        _monitor_task.cancel()
-        await asyncio.gather(_monitor_task, return_exceptions=True)
-        _monitor_task = None

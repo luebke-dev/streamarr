@@ -47,7 +47,7 @@ docker compose up -d --build
     uv run uvicorn streamarr.web:app --reload --port 8000
 
     # Background worker and cron scheduler
-    uv run taskiq worker streamarr.worker:broker
+    uv run python -m streamarr.taskiq_worker
     uv run taskiq scheduler streamarr.worker:scheduler
 
     # Database migrations
