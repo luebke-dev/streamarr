@@ -1,5 +1,5 @@
 import { ref, watch } from 'vue'
-import { activeGames, gameRoute } from 'src/services/gameSessions'
+import { activeGames, canJoinGame, gameRoute } from 'src/services/gameSessions'
 import { logger } from 'src/utils/logger'
 
 export function useGameResume(gameId, router, warn) {
@@ -13,10 +13,7 @@ export function useGameResume(gameId, router, warn) {
       if (current !== version) return
       const matches = rows.filter((s) => s.media_id === id && s.session_id)
       session.value =
-        matches.find((s) => s.devices === 0) ??
-        matches.find((s) => s.devices < 2) ??
-        matches[0] ??
-        null
+        matches.find((s) => s.devices === 0) ?? matches.find(canJoinGame) ?? matches[0] ?? null
       return session.value
     } catch (error) {
       logger.debug('Game sessions unavailable', error)
@@ -44,7 +41,7 @@ export function useGameResume(gameId, router, warn) {
     if (!target) {
       if (!previous) return false
       warn('viewingHistory.gameSessionEnded')
-    } else if (target.devices >= 2) {
+    } else if (!canJoinGame(target)) {
       warn('viewingHistory.twoDevices')
     } else {
       await router.push(gameRoute(target))

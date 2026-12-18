@@ -1174,9 +1174,6 @@ export default {
     function handleReleasesUpdated(data) {
       logger.debug('[MediaDetail] Releases updated:', data)
 
-      // Search finished — stop loading indicator
-      searchingReleases.value = false
-
       // Reload releases
       if (mediaItem.value) {
         loadReleasesData()

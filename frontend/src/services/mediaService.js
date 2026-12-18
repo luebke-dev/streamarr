@@ -4,7 +4,6 @@ import {
   getMediaItem,
   invalidateMediaCache,
   getMediaItemChildren,
-  getMediaItemReleases,
 } from 'src/composables/useUnifiedMedia'
 
 export function loadMediaItem(guid, options = {}) {
@@ -17,10 +16,6 @@ export function invalidateChildren(guid) {
 
 export function loadMediaChildren(guid, orderBySequence = true, onRefresh) {
   return getMediaItemChildren(guid, orderBySequence, onRefresh)
-}
-
-export function loadMediaReleases(guid, params = {}) {
-  return getMediaItemReleases(guid, params)
 }
 
 export async function searchMediaReleases(guid) {
@@ -76,10 +71,13 @@ export async function getItemSubtitles(guid) {
 
 /** The text of one managed subtitle, as SRT/VTT text. */
 export async function getItemSubtitleContent(guid, subtitleId) {
-  const response = await api.get(`/api/media/${guid}/subtitles/${encodeURIComponent(subtitleId)}/content`, {
-    responseType: 'text',
-    transformResponse: [(data) => data],
-  })
+  const response = await api.get(
+    `/api/media/${guid}/subtitles/${encodeURIComponent(subtitleId)}/content`,
+    {
+      responseType: 'text',
+      transformResponse: [(data) => data],
+    },
+  )
   return response.data
 }
 

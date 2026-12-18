@@ -22,6 +22,16 @@ export async function activeGames(previews = true) {
   return data
 }
 
+// The server enforces the limit when issuing a join ticket. Existing
+// devices can still reconnect with their own resume ticket.
+export function canJoinGame(session) {
+  return Number.isInteger(session?.devices) && session.devices >= 0 && session.devices < 2
+}
+
+async function ownGame(id) {
+  return (await activeGames(false)).find((session) => session.session_id === id)
+}
+
 export function mergeLiveGames(history, sessions) {
   const active = new Set(sessions.map((s) => s.media_id))
   const id = (item) => item.media_item?.guid || item.game_guid || item.movie_guid
@@ -74,8 +84,7 @@ export function watchAndroidGames(router, auth) {
         await router.push({ path: '/settings', query: { section: 'devices', device: sid } })
         return
       }
-      const { data } = await api.get('/api/lightrays/sessions')
-      const row = data.find((s) => s.session_id === sid)
+      const row = await ownGame(sid)
       if (!row || owner() !== user) return
       if (mode === 'stop') {
         await endOwnGame(sid)
@@ -84,7 +93,7 @@ export function watchAndroidGames(router, auth) {
       } else if (
         ['join', 'takeover'].includes(mode) &&
         localGameSession.value !== sid &&
-        row.devices < 2
+        canJoinGame(row)
       ) {
         await router.push(gameRoute(row, mode))
       }
@@ -151,8 +160,7 @@ export async function publishGameContext(sessionId, stats, media, device) {
 }
 
 export async function companionForSession(id, takeover = false) {
-  const { data } = await api.get('/api/lightrays/sessions')
-  const context = data.find((row) => row.session_id === id)?.context
+  const context = (await ownGame(id))?.context
   const media = context?.media
   // Only bridge a recent playing heartbeat. A parked game can sit for hours.
   const age = context?.media_age_seconds
@@ -178,12 +186,11 @@ export function watchDesktopGames(router, auth, reveal, t) {
         { flush: 'sync' },
       )
       const current = () => !stopped && auth.isLoggedIn && auth.user?.guid === owner
-      const sessions = async () => (await api.get('/api/lightrays/sessions')).data
       async function act(id, mode) {
         try {
           if (!current() || localGameSession.value) return
-          const row = (await sessions()).find((s) => s.session_id === id)
-          if (!row || row.devices >= 2 || !current() || !(await reveal())) return
+          const row = await ownGame(id)
+          if (!canJoinGame(row) || !current() || !(await reveal())) return
           if (current() && !localGameSession.value)
             await router.push(gameRoute(row, row.devices ? mode : 'join'))
         } catch {
@@ -224,7 +231,7 @@ export function watchDesktopGames(router, auth, reveal, t) {
           icon: 'sports_esports',
           timeout: 9000,
           actions:
-            localGameSession.value || row.devices >= 2
+            localGameSession.value || !canJoinGame(row)
               ? []
               : row.devices
                 ? [action('joinGame', 'join'), action('takeOverGame', 'takeover')]
@@ -234,7 +241,7 @@ export function watchDesktopGames(router, auth, reveal, t) {
       }
       async function poll() {
         try {
-          const rows = await sessions()
+          const rows = await activeGames(false)
           if (!current()) return
           const next = new Map()
           for (const row of rows) {
@@ -247,6 +254,9 @@ export function watchDesktopGames(router, auth, reveal, t) {
             if (local) continue
             if (!prior || (idle && !prior.idle) || (row.devices !== prior.devices && !prior.local))
               void announce(row, idle)
+          }
+          for (const [id, dismiss] of notices) {
+            if (!next.has(id)) dismiss?.()
           }
           seen = next
         } catch {

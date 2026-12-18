@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { onBeforeUnmount, ref } from 'vue'
 import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
 import * as mediaService from 'src/services/mediaService'
 import { logger } from 'src/utils/logger'
@@ -6,6 +6,7 @@ import { logger } from 'src/utils/logger'
 export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWebSocketHandler }) {
   const availability = ref(null)
   const retryTimers = useTimeoutRegistry()
+  let pending = null
 
   function currentGuid() {
     return mediaItem.value?.guid ? String(mediaItem.value.guid) : null
@@ -19,36 +20,46 @@ export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWeb
     }
   }
 
-  async function refreshAvailability() {
+  function refreshAvailability() {
     const guid = currentGuid()
     if (!guid) return
+    if (pending?.guid === guid) {
+      // A file event may arrive while the server is still returning the previous state.
+      pending.again = true
+      return pending.promise
+    }
+    const request = { guid, again: false }
+    pending = request
+    request.promise = loadAvailability(request)
+    return request.promise
+  }
 
+  async function loadAvailability(request) {
+    const { guid } = request
+    retryTimers.clearAll()
     try {
-      const oldTargetGuid = availability.value?.target_guid
       const data = await mediaService.getMediaAvailability(guid)
-
-      if (currentGuid() !== guid) return
-
-      availability.value = data
+      if (pending !== request || currentGuid() !== guid) return
+      const oldTarget = availability.value?.target_guid
+      const target = data?.target_guid
       const handler = getWebSocketHandler?.()
-
-      if (oldTargetGuid && oldTargetGuid !== availability.value?.target_guid && handler) {
-        unsubscribe('media_item', oldTargetGuid, handler)
+      if (oldTarget !== target) {
+        unsubscribeAvailabilityTarget(guid)
+        if (target && target !== guid && handler) subscribe('media_item', target, handler)
       }
-      if (availability.value?.target_guid && availability.value.target_guid !== guid && handler) {
-        subscribe('media_item', availability.value.target_guid, handler)
-      }
-
-      retryTimers.clearAll()
-      if (
-        availability.value?.status === 'searching' ||
-        availability.value?.status === 'downloading'
-      ) {
-        retryTimers.schedule(refreshAvailability, 5000)
-      }
+      availability.value = data
     } catch (err) {
       logger.warn('Failed to refresh availability:', err)
-      availability.value = null
+    } finally {
+      if (pending === request) {
+        pending = null
+        if (currentGuid() === guid) {
+          if (request.again) retryTimers.schedule(refreshAvailability, 0)
+          else if (['searching', 'downloading'].includes(availability.value?.status)) {
+            retryTimers.schedule(refreshAvailability, 5000)
+          }
+        }
+      }
     }
   }
 
@@ -58,7 +69,7 @@ export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWeb
 
     try {
       const data = await mediaService.toggleMediaWatch(guid)
-      if (availability.value) {
+      if (currentGuid() === guid && availability.value) {
         availability.value.is_watched = data.is_watched
       }
     } catch (err) {
@@ -67,8 +78,11 @@ export function useMediaAvailability({ mediaItem, subscribe, unsubscribe, getWeb
   }
 
   function clearAvailabilityTimers() {
+    pending = null
     retryTimers.clearAll()
   }
+
+  onBeforeUnmount(clearAvailabilityTimers)
 
   return {
     availability,

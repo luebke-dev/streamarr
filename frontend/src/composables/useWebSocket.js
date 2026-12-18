@@ -120,15 +120,19 @@ function connect() {
     return
   }
 
+  clearTimeout(reconnectTimeout)
+  reconnectTimeout = null
   globalState.value = ConnectionState.CONNECTING
   const wsUrl = getWebSocketUrl()
 
   logger.debug('[WebSocket] Connecting to:', redactWebSocketUrl(wsUrl))
 
   try {
-    globalSocket = new WebSocket(wsUrl)
+    const socket = new WebSocket(wsUrl)
+    globalSocket = socket
 
-    globalSocket.onopen = () => {
+    socket.onopen = () => {
+      if (socket !== globalSocket) return
       logger.debug('[WebSocket] Connected')
       const wasReconnect = hasEverConnected
       globalState.value = ConnectionState.CONNECTED
@@ -156,7 +160,9 @@ function connect() {
       }
     }
 
-    globalSocket.onclose = (event) => {
+    socket.onclose = (event) => {
+      if (socket !== globalSocket) return
+      globalSocket = null
       logger.debug('[WebSocket] Closed:', event.code, event.reason)
       globalState.value = ConnectionState.DISCONNECTED
       stopHeartbeat()
@@ -168,11 +174,13 @@ function connect() {
       }
     }
 
-    globalSocket.onerror = (error) => {
+    socket.onerror = (error) => {
+      if (socket !== globalSocket) return
       logger.error('[WebSocket] Error:', error)
     }
 
-    globalSocket.onmessage = (event) => {
+    socket.onmessage = (event) => {
+      if (socket !== globalSocket) return
       try {
         const message = JSON.parse(event.data)
         handleMessage(message)
@@ -201,8 +209,9 @@ function disconnect({ clearHandlers = true } = {}) {
   removeResumeListeners()
 
   if (globalSocket) {
-    globalSocket.close(1000, 'Client disconnect')
+    const socket = globalSocket
     globalSocket = null
+    socket.close(1000, 'Client disconnect')
   }
 
   if (clearHandlers) {
@@ -438,75 +447,49 @@ function send(message) {
   return false
 }
 
-/**
- * Handle an incoming message from the server.
- */
-function handleMessage(message) {
-  const { event, data } = message
+const mediaEvents = new Set([
+  'releases_updated',
+  'files_updated',
+  'media_available',
+  'children_updated',
+  'download_updated',
+])
+const partyEvents = new Set([
+  'party_sync',
+  'party_member_update',
+  'party_member_kicked',
+  'party_sync_requested',
+  'party_media_changed',
+])
 
-  logger.debug('[WebSocket] Received:', event, data)
+function eventChannel(event, data) {
+  if (partyEvents.has(event) && data?.party_id) return `party:${data.party_id}`
+  if (!mediaEvents.has(event)) return null
+  if (data?.media_item_id) return `media_item:${data.media_item_id}`
+  if (data?.episode_id) return `episode:${data.episode_id}`
+  if (data?.movie_id) return `movie:${data.movie_id}`
+  return null
+}
 
-  // Trigger global handlers for this event type
-  const globalHandlersForEvent = globalEventHandlers.get(event)
-  if (globalHandlersForEvent) {
-    globalHandlersForEvent.forEach((handler) => {
-      try {
-        handler(data)
-      } catch (e) {
-        logger.error('[WebSocket] Global handler error:', e)
-      }
-    })
-  }
-
-  // For subscribed events, route to channel handlers
-  if (['releases_updated', 'files_updated', 'media_available', 'children_updated'].includes(event)) {
-    let channelKey = null
-
-    // New unified media system - check for media_item_id first
-    if (data.media_item_id) {
-      channelKey = `media_item:${data.media_item_id}`
-    }
-    // Legacy: Check for episode_id or movie_id for backwards compatibility
-    else if (data.episode_id) {
-      channelKey = `episode:${data.episode_id}`
-    } else if (data.movie_id) {
-      channelKey = `movie:${data.movie_id}`
-    }
-
-    if (channelKey) {
-      const handlers = eventHandlers.get(channelKey)
-      if (handlers) {
-        handlers.forEach((handler) => {
-          try {
-            handler(event, data)
-          } catch (e) {
-            logger.error('[WebSocket] Channel handler error:', e)
-          }
-        })
-      }
+function notifyHandlers(handlers, ...args) {
+  if (!handlers) return
+  const report = (error) => logger.error('[WebSocket] Handler error:', error)
+  // A handler may replace its subscription while processing this event.
+  for (const handler of [...handlers]) {
+    try {
+      const result = handler(...args)
+      if (result?.catch) result.catch(report)
+    } catch (error) {
+      report(error)
     }
   }
+}
 
-  // Handle watch party events
-  if (
-    event === 'party_sync' ||
-    event === 'party_member_update' ||
-    event === 'party_member_kicked' ||
-    event === 'party_sync_requested' ||
-    event === 'party_media_changed'
-  ) {
-    const channelKey = `party:${data.party_id}`
-    const handlers = eventHandlers.get(channelKey)
-    if (handlers) {
-      handlers.forEach((handler) => {
-        try {
-          handler(event, data)
-        } catch (e) {
-          logger.error('[WebSocket] Watch party handler error:', e)
-        }
-      })
-    }
-  }
+function handleMessage({ event, data }) {
+  logger.debug('[WebSocket] Received:', event)
+  notifyHandlers(globalEventHandlers.get(event), data)
+  const channel = eventChannel(event, data)
+  if (channel) notifyHandlers(eventHandlers.get(channel), event, data)
 }
 
 /**

@@ -21,7 +21,7 @@ from streamarr.services.redis_event import get_redis_event_service
 logger = logging.getLogger(__name__)
 
 _PERSONAL_CHANNELS = {"user", "download", "library"}
-_CLIENT_CHANNELS = _PERSONAL_CHANNELS | {"episode", "media", "movie", "show", "party", "transcode"}
+_CLIENT_CHANNELS = _PERSONAL_CHANNELS | {"episode", "media", "media_item", "movie", "show", "party", "transcode"}
 
 # Type for device status update callback
 DeviceStatusCallback = Callable[
@@ -398,6 +398,8 @@ class WebSocketManager:
         if kind in _PERSONAL_CHANNELS and str(identifier) != str(user_id):
             name = "" if kind == "user" else f" {kind}"
             return f"Cannot subscribe to another user's{name} channel"
+        if kind == "media_item" and not await self._can_read_item(user_id, identifier):
+            return "Media item unavailable"
         if kind == "party" and not await self._is_party_member(user_id, identifier):
             return "Not a member of this watch party"
         return None
@@ -1028,6 +1030,30 @@ class WebSocketManager:
 
         await connection.send_event("remote_control_ack", result)
 
+
+    @staticmethod
+    async def _can_read_item(user_id: str, identifier: str | UUID) -> bool:
+        from fastapi import HTTPException
+
+        from streamarr.database import sessionmanager
+        from streamarr.models.user import User
+        from streamarr.services.media_access import get_visible_media_item
+        from streamarr.services.permission import PermissionService
+
+        try:
+            item_guid, user_guid = UUID(str(identifier)), UUID(str(user_id))
+        except ValueError:
+            return False
+        async with sessionmanager.session() as db:
+            user = await db.get(User, user_guid)
+            if not user or not user.is_active:
+                return False
+            permissions = await PermissionService(db).resolve_user_permissions(user_guid)
+            try:
+                await get_visible_media_item(db, item_guid, user, permissions)
+            except HTTPException:
+                return False
+            return True
 
     async def _is_party_member(
         self, user_id: str, party_id: str | UUID
