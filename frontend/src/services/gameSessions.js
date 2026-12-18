@@ -7,6 +7,13 @@ import { logger } from 'src/utils/logger'
 export const localGameSession = ref('')
 export const gamePushEnabled = ref(false)
 let preference = ''
+export const mediaPushEnabled = ref(false)
+let mediaPreference = ''
+
+export function setMediaPush(enabled) {
+  mediaPushEnabled.value = enabled
+  if (mediaPreference) localStorage.setItem(mediaPreference, enabled ? '1' : '0')
+}
 
 export function setGamePush(enabled) {
   gamePushEnabled.value = enabled
@@ -57,13 +64,17 @@ export function watchAndroidGames(router, auth) {
     const server = getServerUrl().replace(/\/+$/, '')
     return player
       .watchGames(
-        auth.gamingEnabled !== false && owner() && server && auth.accessToken
+        owner() && server && auth.accessToken
           ? {
               url: server + '/api/lightrays/sessions',
               token: auth.accessToken,
               owner: owner(),
               local: localGameSession.value,
-              push: gamePushEnabled.value,
+              localDevice: auth.deviceId,
+              games: auth.gamingEnabled !== false,
+              gamePush: auth.gamingEnabled !== false && gamePushEnabled.value,
+              mediaPush: mediaPushEnabled.value,
+              push: mediaPushEnabled.value || (auth.gamingEnabled !== false && gamePushEnabled.value),
             }
           : {},
       )
@@ -106,7 +117,9 @@ export function watchAndroidGames(router, auth) {
       () => auth.accessToken,
       () => auth.gamingEnabled,
       localGameSession,
+      () => auth.deviceId,
       gamePushEnabled,
+      mediaPushEnabled,
       () => getServerUrl(),
     ],
     () => {
@@ -114,8 +127,11 @@ export function watchAndroidGames(router, auth) {
       const key = owner() ? JSON.stringify(['gamePush', getConfiguredServerUrl() || getServerUrl(), owner()]) : ''
       if (key !== preference) {
         preference = key
+        mediaPreference = key ? JSON.stringify(['mediaPush', getConfiguredServerUrl() || getServerUrl(), owner()]) : ''
+        const media = !!mediaPreference && localStorage.getItem(mediaPreference) === '1'
         const enabled = !!key && localStorage.getItem(key) === '1'
-        if (gamePushEnabled.value !== enabled) {
+        if (gamePushEnabled.value !== enabled || mediaPushEnabled.value !== media) {
+          mediaPushEnabled.value = media
           gamePushEnabled.value = enabled
           return
         }

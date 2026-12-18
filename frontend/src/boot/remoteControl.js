@@ -13,6 +13,7 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
+import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
 import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 
@@ -41,13 +42,17 @@ export default boot(({ router, app }) => {
 
   const ws = useWebSocket()
   const authStore = useAuthStore()
-  if (isAndroidApp()) watchAndroidGames(router, authStore)
   if (isDesktopApp()) {
     const stop = watchDesktopGames(router, authStore, revealDesktop, app.config.globalProperties.$t)
     if (import.meta.hot) import.meta.hot.dispose(stop)
   }
   const remoteControlStore = useRemoteControlStore()
   const audio = useAudioPlayerStore()
+  if (isAndroidApp()) {
+    const stopGames = watchAndroidGames(router, authStore)
+    const stopRemote = watchAndroidRemote(authStore, ws, audio)
+    if (import.meta.hot) import.meta.hot.dispose(() => { stopGames(); stopRemote() })
+  }
   const stopMusicSync = syncMusic(audio, ws, router.currentRoute)
   if (import.meta.hot) import.meta.hot.dispose(stopMusicSync)
 

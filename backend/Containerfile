@@ -10,6 +10,7 @@ RUN apt-get update && \
 # Create a non-root user
 RUN groupadd -r --gid 1001 appgroup && \
     useradd -r --uid 1001 --gid appgroup --shell /bin/bash --create-home appuser && \
+    install -d -o appuser -g appgroup -m 700 /run/streamarr-nntp && \
     mkdir -p /backups && chown appuser:appgroup /backups
 
 # Install uv.

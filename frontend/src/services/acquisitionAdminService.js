@@ -46,6 +46,11 @@ export async function listDownloaders() {
   return response.data
 }
 
+export async function discoverInternalDownloaders() {
+  const response = await api.get('/api/downloaders/internal')
+  return response.data
+}
+
 export async function getDownloaderTypes() {
   const response = await api.get('/api/downloaders/types')
   return response.data
@@ -132,4 +137,12 @@ export async function listLibraries(params) {
 
 export async function savePublicUrl(app_url) {
   return (await api.put('/api/settings/system', { app_url })).data
+}
+
+export async function getUsenetProvider() {
+  return (await api.get('/api/downloaders/internal/usenet')).data
+}
+
+export async function saveUsenetProvider(payload) {
+  return (await api.put('/api/downloaders/internal/usenet', payload)).data
 }

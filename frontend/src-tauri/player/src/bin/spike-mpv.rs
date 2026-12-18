@@ -102,7 +102,7 @@ impl Mpv {
     /// Window handling: on Wayland a client cannot position its toplevel and
     /// `--wid` does not work at all (confirmed in spike 0.2), so no window
     /// handle is passed here. mpv opens its own toplevel, which the shell then
-    /// puts into fullscreen — the architecture from docs/plans/spike-02-fenster.md.
+    /// puts into fullscreen — the architecture from docs/plans/adr-001-desktop-shell.md.
     fn start(url: &str, extra_args: &[&str]) -> std::io::Result<Self> {
         let sock = socket_path();
         let _ = std::fs::remove_file(&sock);

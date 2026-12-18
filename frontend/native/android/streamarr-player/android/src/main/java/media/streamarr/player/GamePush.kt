@@ -20,8 +20,11 @@ internal object GamePush {
     // Runs on the serial session worker. Never follow a redirect with credentials.
     fun configure(c: Context, old: JSONObject?, next: JSONObject?) {
         val same = next != null && sameAccount(old, next)
+        val unchanged = same && old != null && next != null &&
+            old.optBoolean("gamePush", true) == next.optBoolean("gamePush", true) &&
+            old.optBoolean("mediaPush") == next.optBoolean("mediaPush")
         if (old != null && old.optString("pushToken").isNotBlank() &&
-            (!same || next?.optBoolean("push") != true)) {
+            (!unchanged || next?.optBoolean("push") != true)) {
             runCatching {
                 request(old, "DELETE", "Push " + old.getString("pushToken"), null)
             }
@@ -30,11 +33,13 @@ internal object GamePush {
         val device = if (same) old?.optString("device").orEmpty() else ""
         next.put("device", device.ifBlank { UUID.randomUUID().toString() })
         next.put("transport", PushTransport.name)
-        if (same && old != null && active(old)) {
+        if (unchanged && old != null && active(old)) {
             next.put("pushToken", old.getString("pushToken"))
             if (next.optString("token") == old.optString("token") && !next.optBoolean("renew")) return
         }
         val payload = JSONObject().put("device", next.getString("device"))
+        payload.put("games", next.optBoolean("gamePush", true))
+        payload.put("media", next.optBoolean("mediaPush"))
         PushTransport.firebaseToken(c)?.let { payload.put("firebase", it) }
         val response = request(next, "POST", "Bearer " + next.getString("token"), payload)
         next.put("pushToken", JSONObject(response).getString("token"))

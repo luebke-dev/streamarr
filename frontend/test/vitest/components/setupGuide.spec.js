@@ -15,6 +15,9 @@ const svc = vi.hoisted(() =>
       'localLogin',
       'listLibraries',
       'getSystemSettings',
+      'getTranscodingSettings',
+      'saveLibraryConfig',
+      'saveTranscodingSettings',
       'runTask',
       'getTaskRun',
       'listMediaItems',
@@ -57,12 +60,24 @@ beforeEach(() => {
   svc.getInstallWizard.mockResolvedValue({ steps: [], completed: false })
   svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'MOVIES', enabled: true }])
   svc.getSystemSettings.mockResolvedValue({})
+  svc.getTranscodingSettings.mockResolvedValue({ enabled: false })
 })
 afterEach(() => {
   wrapper?.unmount()
   vi.useRealTimers()
 })
 describe('first run', () => {
+  it('continues the same progress after login and saves only the playback toggle', async () => {
+    route.query = { step: 'playback' }
+    const vm = await render(Setup)
+    expect(wrapper.findAll('nav li')).toHaveLength(10)
+    expect(wrapper.find('header button').exists()).toBe(false)
+    expect(wrapper.find('nav [aria-current]').text()).toContain('7setupGuide.playback')
+    svc.saveTranscodingSettings.mockResolvedValue({ enabled: true })
+    await vm.toggleTranscoding(true)
+    expect(svc.saveTranscodingSettings).toHaveBeenCalledWith({ enabled: true })
+    expect(vm.transcoding).toBe(true)
+  })
   it('lets an offline server retry before showing the installation form', async () => {
     svc.getInstallStatus.mockRejectedValueOnce(new Error('offline'))
     const vm = await render(Install)
@@ -98,7 +113,28 @@ describe('first run', () => {
     expect(vm.libraries).toEqual([])
     expect(vm.scan).toBe(false)
     expect(wrapper.text()).toContain('adminLibrary.disabled')
-    expect(wrapper.find('[data-target="/admin/libraries/photos"]').exists()).toBe(true)
+    expect(wrapper.find('[data-target="/admin/libraries/photos"]').exists()).toBe(false)
+    vm.editLibrary(vm.choices[0])
+    vm.draft.enabled = true
+    vm.draft.path = '/library/../private'
+    await vm.saveLibrary()
+    expect(svc.saveLibraryConfig).not.toHaveBeenCalled()
+    vm.draft.path = '/library/photos'
+    svc.saveLibraryConfig
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce({ enable_library: true, library_path: '/library/photos' })
+    await vm.saveLibrary()
+    expect(vm.editorOpen).toBe(true)
+    expect(vm.libraries).toHaveLength(0)
+    await vm.saveLibrary()
+    expect(svc.saveLibraryConfig).toHaveBeenLastCalledWith('photos', {
+      enable_library: true,
+      library_path: '/library/photos',
+    })
+    expect(vm.editorOpen).toBe(false)
+    expect(vm.libraries).toHaveLength(1)
+    expect(vm.scan).toBe(true)
+    expect(svc.replace).not.toHaveBeenCalled()
   })
   it('will not queue a second scan when retrying completion', async () => {
     route.query = { step: 'finish' }

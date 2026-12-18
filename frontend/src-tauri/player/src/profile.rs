@@ -14,11 +14,8 @@
 //!
 //! # Why the server address is a first-class field
 //!
-//! Spike 0.1 found that `streamarr.luebke.internal` resolves to a Tailscale
-//! address that does not answer, while the real endpoint is reachable on the
-//! VLAN address — the reason `curl` needs `--resolve`. A desktop app cannot rely
-//! on the system resolver being right, so the address is configurable and can be
-//! pinned to an IP while still sending the correct `Host` and SNI.
+//! For split DNS, profiles can pin the connection to an IP while preserving
+//! the hostname for the HTTP Host header and TLS SNI.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -32,7 +29,7 @@ pub const PROFILES_FILE: &str = "profiles.json";
 pub const MPV_CONFIG_FILE: &str = "mpv.conf";
 
 /// The default server address, used when a profile has none.
-pub const DEFAULT_SERVER_URL: &str = "https://streamarr.luebke.internal";
+pub const DEFAULT_SERVER_URL: &str = "http://localhost:3000";
 
 /// A server address, optionally pinned to an IP address.
 ///
@@ -42,7 +39,7 @@ pub const DEFAULT_SERVER_URL: &str = "https://streamarr.luebke.internal";
 /// into one field would either break TLS or lose the name the server needs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ServerAddress {
-    /// Base URL including scheme, e.g. `https://streamarr.luebke.internal`.
+    /// Base URL including scheme, e.g. `https://streamarr.example.test`.
     pub url: String,
     /// Optional `ip:port` override, mirroring `curl --resolve`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -492,8 +489,8 @@ mod tests {
 
     #[test]
     fn parses_a_plain_https_url() {
-        let addr = ServerAddress::new("https://streamarr.luebke.internal");
-        assert_eq!(addr.host(), Some("streamarr.luebke.internal"));
+        let addr = ServerAddress::new("https://streamarr.example.test");
+        assert_eq!(addr.host(), Some("streamarr.example.test"));
         assert_eq!(addr.port(), Some(443));
         assert!(addr.validate().is_ok());
     }
@@ -529,11 +526,11 @@ mod tests {
     fn invalid_urls_are_rejected() {
         for bad in [
             "",
-            "streamarr.luebke.internal", // no scheme
-            "ftp://host",                // wrong scheme
-            "https://",                  // no host
-            "https://user:pw@host",      // userinfo is not supported
-            "https://host:notaport",     // bad port
+            "streamarr.example.test", // no scheme
+            "ftp://host",             // wrong scheme
+            "https://",               // no host
+            "https://user:pw@host",   // userinfo is not supported
+            "https://host:notaport",  // bad port
         ] {
             let addr = ServerAddress::new(bad);
             assert!(
@@ -547,7 +544,7 @@ mod tests {
 
     #[test]
     fn no_pin_means_normal_dns() {
-        let addr = ServerAddress::new("https://streamarr.luebke.internal");
+        let addr = ServerAddress::new("https://streamarr.example.test");
         assert_eq!(addr.resolve_pair(), None);
     }
 
@@ -555,13 +552,13 @@ mod tests {
     /// hostname, so `Host` and TLS SNI stay correct and the certificate validates.
     #[test]
     fn pin_produces_a_resolve_pair_with_the_original_host() {
-        let mut addr = ServerAddress::new("https://streamarr.luebke.internal");
-        addr.resolve_override = Some("10.10.60.30:443".to_string());
+        let mut addr = ServerAddress::new("https://streamarr.example.test");
+        addr.resolve_override = Some("192.0.2.10:443".to_string());
         assert_eq!(
             addr.resolve_pair(),
-            Some("streamarr.luebke.internal:443:10.10.60.30".to_string())
+            Some("streamarr.example.test:443:192.0.2.10".to_string())
         );
-        assert_eq!(addr.host(), Some("streamarr.luebke.internal"));
+        assert_eq!(addr.host(), Some("streamarr.example.test"));
     }
 
     #[test]
@@ -586,8 +583,8 @@ mod tests {
     fn suggested_ids_are_filesystem_safe() {
         assert_eq!(suggest_id("Mein Server"), "mein-server");
         assert_eq!(
-            suggest_id("streamarr.luebke.internal"),
-            "streamarr-luebke-internal"
+            suggest_id("streamarr.example.test"),
+            "streamarr-example-test"
         );
         assert_eq!(suggest_id("  Test  "), "test");
         assert_eq!(suggest_id("a/b\\c"), "a-b-c");

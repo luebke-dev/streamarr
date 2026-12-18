@@ -128,7 +128,7 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import {
@@ -159,6 +159,9 @@ useI18n()
 const authStore = useAuthStore()
 const editor = useLayoutEditor()
 provideLayoutEditor(editor)
+provide('reloadPosterRows', () => {
+  if (!editor.editMode.value && !route.meta.localOnly) void loadLayout()
+})
 
 // Layout state
 const loadingLayout = ref(false)

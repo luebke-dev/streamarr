@@ -4,7 +4,7 @@
 //! starten -> mpv mit `--http-proxy` starten -> Position beobachten.
 //!
 //! Aufruf:
-//!   PLAY_BASE=https://streamarr.luebke.internal:8443 PLAY_PIN=127.0.0.1 \
+//!   PLAY_BASE=https://streamarr.example.test:8443 PLAY_PIN=127.0.0.1 \
 //!   PLAY_CA=/tmp/rt/c.pem cargo run --example play_probe
 
 use streamarr_desktop_player::mpv::{HdrMode, Mpv, PlayerState};

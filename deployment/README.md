@@ -101,3 +101,25 @@ handshake against an 8.x server, so every model runs Elasticsearch **9.2.0**:
   `ES_IMAGE_TAG` (default `9.2.0`, documented in `docker/.env.example`).
 - Quadlets: pinned in `streamarr-elasticsearch.container`.
 - Helm: pinned via `elasticsearch.image.tag` in `values.yaml`.
+
+### Optional Linux host graphics check
+
+After the first Compose start, run the following from the repository root on the
+same machine that runs the containers. Replace the argument with the cache
+directory inside your Compose data directory.
+
+```sh
+python3 deployment/docker/probe-graphics.py /absolute/path/to/data/cache
+```
+
+The check needs FFmpeg and access to the relevant render nodes. NVIDIA checks
+also use nvidia-smi. It encodes synthetic frames and tests decoding separately
+for H.264, HEVC, AV1 and VP9. The setup wizard reads the resulting
+`graphics-v1.json` for 30 days. Repeat after changing GPUs, drivers or FFmpeg.
+A failed check can also mean the host FFmpeg lacks the relevant codec.
+The test does not validate container permissions, HDR, resolution or throughput.
+
+The setup recommendations only set preferences when the first administrator
+finishes setup. Enable the optional Docker transcoding override or gaming profile
+separately. Local AI device preferences apply to Docker compute jobs labeled
+`streamarr.task_type=ai`. They do not provision a model or control remote services.

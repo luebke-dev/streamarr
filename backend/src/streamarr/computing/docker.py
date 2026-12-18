@@ -2,6 +2,8 @@
 
 import asyncio
 import logging
+import os
+import re
 import uuid
 from datetime import UTC
 from typing import Any
@@ -28,6 +30,11 @@ class DockerComputingProvider(ComputingBase):
     """
 
     def __init__(self, manifest=None, config=None):
+        # A distinct label key also hides these tasks from older global sweepers.
+        instance = os.environ.get("STREAMARR_DOCKER_INSTANCE", "")
+        if instance and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", instance):
+            raise ValueError("Invalid STREAMARR_DOCKER_INSTANCE")
+        self._task_label = f"streamarr.{instance}.task_id" if instance else "streamarr.task_id"
         self.config = config or {}
         self.manifest = manifest
         self.client: aiodocker.Docker | None = None
@@ -166,7 +173,7 @@ class DockerComputingProvider(ComputingBase):
         }
 
         # Add task_id to labels
-        config["Labels"]["streamarr.task_id"] = task_id
+        config["Labels"][self._task_label] = task_id
 
         # Entrypoint override (e.g. image ships with ffmpeg entrypoint but we
         # need ffprobe). Accept list via kwargs; falls back to image default.
@@ -264,10 +271,13 @@ class DockerComputingProvider(ComputingBase):
                     "gpu_limit=%d exceeds cap %d, clamping", gpu_limit, _MAX_GPU_LIMIT
                 )
                 gpu_limit = _MAX_GPU_LIMIT
+            gpu_id = kwargs.get("gpu_id")
+            if gpu_id is not None and not (isinstance(gpu_id, str) and gpu_id.isdecimal()):
+                raise ValueError("Invalid NVIDIA device index")
             host_config["DeviceRequests"] = [
                 {
                     "Driver": "nvidia",
-                    "Count": gpu_limit,
+                    **({"DeviceIDs": [gpu_id]} if gpu_id is not None else {"Count": gpu_limit}),
                     "Capabilities": [["gpu"]],
                 }
             ]
@@ -372,7 +382,7 @@ class DockerComputingProvider(ComputingBase):
                 self._containers.pop(task_id, None)
 
         containers = await self.client.containers.list(
-            all=True, filters={"label": [f"streamarr.task_id={task_id}"]}
+            all=True, filters={"label": [f"{self._task_label}={task_id}"]}
         )
         if not containers:
             return None
@@ -514,7 +524,7 @@ class DockerComputingProvider(ComputingBase):
             raise RuntimeError("Docker client not initialized")
 
         # Build label filter
-        filters = {"label": ["streamarr.task_id"]}
+        filters = {"label": [self._task_label]}
         if labels:
             for key, value in labels.items():
                 filters["label"].append(f"{key}={value}")
@@ -526,7 +536,7 @@ class DockerComputingProvider(ComputingBase):
             for container in containers:
                 info = await container.show()
                 container_labels = info.get("Config", {}).get("Labels", {})
-                task_id = container_labels.get("streamarr.task_id")
+                task_id = container_labels.get(self._task_label)
 
                 if task_id:
                     state = info["State"]
@@ -604,7 +614,7 @@ class DockerComputingProvider(ComputingBase):
 
         try:
             containers = await self.client.containers.list(
-                all=True, filters={"label": ["streamarr.task_id"]}
+                all=True, filters={"label": [self._task_label]}
             )
             for container in containers:
                 info = await container.show()
@@ -616,7 +626,7 @@ class DockerComputingProvider(ComputingBase):
                     finished = datetime.fromisoformat(finished_str)
                     if finished < cutoff:
                         task_id = info.get("Config", {}).get("Labels", {}).get(
-                            "streamarr.task_id"
+                            self._task_label
                         )
                         await container.delete(force=True)
                         if task_id and task_id in self._containers:

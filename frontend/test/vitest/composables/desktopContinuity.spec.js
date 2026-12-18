@@ -80,6 +80,39 @@ describe('desktop episode continuity', () => {
     await vi.advanceTimersByTimeAsync(42000)
     expect(p.player.restartAt).not.toHaveBeenCalled()
   })
+  it('resumes the interrupted episode after the server returns without completing it', async () => {
+    const p = playback()
+    Object.assign(p.state, {
+      position: 356.5,
+      duration: 3026,
+      error: 'network',
+      active: false,
+      loaded: false,
+    })
+    p.player.restartAt
+      .mockImplementationOnce(async () => {
+        p.state.position = 0
+        throw Error('server unavailable')
+      })
+      .mockImplementationOnce(async (target) => {
+        Object.assign(p.state, { active: true, loaded: true, position: target, error: null })
+      })
+    expect(p.recover()).toBe(true)
+    p.recover()
+    await vi.advanceTimersByTimeAsync(3100)
+    expect(p.player.restartAt.mock.calls).toEqual([[356.5], [356.5]])
+    expect(p.state.ended).toBeFalsy()
+    expect(p.fail).not.toHaveBeenCalled()
+  })
+
+  it('cancels a pending reconnect on leaving the player', async () => {
+    const p = playback()
+    p.recover()
+    scope.stop()
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(p.player.restartAt).not.toHaveBeenCalled()
+  })
+
   it('recovers a stall from the current position and caps failed attempts', async () => {
     const p = playback()
     p.state.position = 456
@@ -88,9 +121,9 @@ describe('desktop episode continuity', () => {
       p.state.error = 'network'
       throw Error('network')
     })
-    await vi.advanceTimersByTimeAsync(27000)
+    await vi.advanceTimersByTimeAsync(60000)
     expect(p.player.restartAt).toHaveBeenCalledWith(456)
-    expect(p.player.restartAt).toHaveBeenCalledTimes(3)
+    expect(p.player.restartAt).toHaveBeenCalledTimes(6)
     expect(p.fail).toHaveBeenCalledTimes(1)
   })
 })

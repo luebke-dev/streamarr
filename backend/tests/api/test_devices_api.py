@@ -4,6 +4,7 @@ import json
 import uuid
 from datetime import UTC, datetime
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1462,3 +1463,72 @@ class TestMyDevicesPagination:
             f"/api/devices/me/{uuid.uuid4()}", headers=user_headers
         )
         assert resp.status_code == 404
+
+
+@pytest.mark.parametrize("kind", [MediaType.MOVIES, MediaType.EPISODES])
+async def test_remote_video_scene_uses_own_device_and_actual_position(
+    client, db_session, test_user, test_user2, user_headers, tmp_path, monkeypatch, kind
+):
+    from io import BytesIO
+
+    from PIL import Image
+
+    from streamarr.services import trickplay
+
+    video = await _create_media_item(db_session)
+    video.media_type = kind
+    await _create_media_file(db_session, video)
+    device = await _create_device(db_session, test_user)
+    other = await _create_device(db_session, test_user2, "foreign")
+    for row in (device, other):
+        row.current_media_guid = video.guid
+        row.current_playback_position = 1125
+    await db_session.commit()
+    monkeypatch.setattr(trickplay, "cache_dir", lambda _: tmp_path)
+    url = f"/api/devices/by-id/dev-001/scene/{video.guid}"
+    assert (await client.get(url.replace("dev-001", "foreign"), headers=user_headers)).status_code == 404
+    assert (await client.get(url.replace(str(video.guid), str(uuid.uuid4())), headers=user_headers)).status_code == 404
+    assert (await client.get(url, headers=user_headers)).status_code == 204
+    sheet = Image.new("RGB", (320, 180))
+    sheet.paste("red", (64, 18, 96, 36))
+    sheet.save(tmp_path / "sprite_002.webp", lossless=True)
+    response = await client.get(url, headers=user_headers)
+    assert response.status_code == 200
+    assert "no-store" in response.headers["cache-control"]
+    frame = Image.open(BytesIO(response.content))
+    assert frame.size == (32, 18)
+    assert frame.getpixel((16, 9))[0] > 230
+
+
+async def test_media_push_snapshot_only_connected_owned_non_game(client, db_session, test_user, test_user2, user_headers, monkeypatch):
+    from streamarr.services.websocket import get_websocket_manager
+
+    video = await _create_media_item(db_session)
+    video.media_type = MediaType.EPISODES
+    own = await _create_device(db_session, test_user, "desktop-pc")
+    other = await _create_device(db_session, test_user2, "desktop-other")
+    for row in (own, other):
+        row.current_media_guid = video.guid
+        row.current_media_type = "episode"
+    await db_session.commit()
+    path = "/api/lightrays/sessions/push"
+    response = await client.post(path, headers=user_headers, json={"device": str(uuid.uuid4()), "media": True})
+    auth = {"Authorization": "Push " + response.json()["token"]}
+    online = {"desktop-other"}
+    monkeypatch.setattr(get_websocket_manager(), "get_connected_device_ids_for_user", lambda _: online)
+    assert (await client.get(path + "/media", headers=auth)).json() == {}
+    online.add("desktop-pc")
+    assert (await client.get(path + "/media", headers=auth)).json()["device"] == "desktop-pc"
+    for key in ("browser", "tablet", "phone"):
+        row = await _create_device(db_session, test_user, key)
+        row.current_media_guid = video.guid
+        row.current_media_type = "episode"
+        online.add(key)
+    await db_session.commit()
+    url = path + "/media?local_device=phone"
+    cards = (await client.get(url, headers=auth)).json()["sessions"]
+    assert {card["device"] for card in cards} == {"desktop-pc", "browser", "tablet"}
+    video.media_type = MediaType.GAMES
+    await db_session.commit()
+    assert (await client.get(url, headers=auth)).json() == {"sessions": []}
+    assert (await client.get(path + "/media", headers=auth)).json() == {}

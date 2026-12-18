@@ -1,7 +1,11 @@
-// Beweist die Diagnose gegen den ECHTEN Server, ohne GUI.
+//! Set STREAMARR_CHECK_SERVER to the target URL. Optionally set
+//! STREAMARR_CHECK_RESOLVE to an IP:port override for split DNS.
+
 use streamarr_desktop_player::profile::ServerAddress;
 fn main() {
-    let server = ServerAddress::new("https://streamarr.luebke.internal");
+    let url = std::env::var("STREAMARR_CHECK_SERVER").expect("Set STREAMARR_CHECK_SERVER");
+    let mut server = ServerAddress::new(url);
+    server.resolve_override = std::env::var("STREAMARR_CHECK_RESOLVE").ok();
     let client = streamarr_media_lib::api::ApiClient::new(&server).unwrap();
     let rt = tokio::runtime::Runtime::new().unwrap();
     let started = std::time::Instant::now();

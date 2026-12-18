@@ -1,16 +1,13 @@
-//! Beweist den Proxy-Pfad des WebViews gegen den echten Server — ohne GUI.
-//!
-//! Genau der Weg, den die eingebettete Oberfläche nimmt: Adresse und Pin kommen aus dem
-//! Profil, die Anfrage führt die Shell aus.
+//! Set STREAMARR_CHECK_SERVER to the target URL. Optionally set
+//! STREAMARR_CHECK_RESOLVE to an IP:port override for split DNS.
 
 use streamarr_desktop_player::profile::ServerAddress;
 use streamarr_media_lib::api::{ApiClient, RawBody, RawRequest};
 
 fn main() {
-    let mut server = ServerAddress::new("https://streamarr.luebke.internal");
-    // Der Pin aus dem Profil — ohne ihn hängt die Anfrage 20 Sekunden und scheitert.
-    server.resolve_override = Some("10.10.60.30:443".to_string());
-
+    let url = std::env::var("STREAMARR_CHECK_SERVER").expect("Set STREAMARR_CHECK_SERVER");
+    let mut server = ServerAddress::new(url);
+    server.resolve_override = std::env::var("STREAMARR_CHECK_RESOLVE").ok();
     let client = ApiClient::new(&server).expect("Client");
     let rt = tokio::runtime::Runtime::new().unwrap();
 

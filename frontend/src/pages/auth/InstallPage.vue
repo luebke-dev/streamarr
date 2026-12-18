@@ -1,330 +1,275 @@
 <template>
-  <q-page class="flex flex-center login-page" :style="backgroundStyle">
-    <div v-if="backgroundTitle" class="bg-title-overlay">
-      {{ backgroundTitle }}
+  <SetupFrame :step="installSteps[step - 1]">
+    <!-- Loading -->
+    <div v-if="checkingStatus" class="text-center q-py-xl">
+      <q-spinner-dots size="3rem" color="primary" />
+      <p class="q-mt-md text-grey-4">{{ $t('installPage.checkingStatus') }}</p>
     </div>
 
-    <div class="install-wrapper q-pa-md">
-      <div class="text-center q-mb-lg">
-        <q-icon name="mdi-rocket-launch-outline" size="4rem" color="primary" />
-        <h4 class="q-mt-md q-mb-none text-white">{{ $t('installPage.title') }}</h4>
-        <p class="text-grey-5">{{ $t('installPage.subtitle') }}</p>
-      </div>
+    <q-card v-else-if="statusFailed" dark class="login-card q-pa-lg" role="alert">
+      <FormBanner :message="t('setupGuide.statusFailed')" />
+      <q-btn
+        color="primary"
+        icon="mdi-refresh"
+        :label="t('setupGuide.retry')"
+        @click="checkInstallStatus"
+      />
+    </q-card>
 
-      <!-- Loading -->
-      <div v-if="checkingStatus" class="text-center q-py-xl">
-        <q-spinner-dots size="3rem" color="primary" />
-        <p class="q-mt-md text-grey-4">{{ $t('installPage.checkingStatus') }}</p>
-      </div>
-
-      <q-card v-else-if="statusFailed" dark class="login-card q-pa-lg" role="alert">
-        <FormBanner :message="t('setupGuide.statusFailed')" />
+    <!-- Already installed -->
+    <q-card v-else-if="alreadyInstalled" dark class="login-card q-pa-lg">
+      <q-card-section class="text-center">
+        <q-icon name="mdi-check-circle" size="3rem" color="positive" />
+        <h5 class="q-mt-md q-mb-sm text-positive">{{ $t('installPage.alreadyInstalled') }}</h5>
+        <p class="text-grey-4">{{ $t('installPage.alreadyInstalledHint') }}</p>
         <q-btn
           color="primary"
-          icon="mdi-refresh"
-          :label="t('setupGuide.retry')"
-          @click="checkInstallStatus"
+          :label="$t('installPage.goToLogin')"
+          @click="$router.push('/auth/login')"
+          class="q-mt-md"
+          icon="mdi-login"
+          unelevated
         />
-      </q-card>
+      </q-card-section>
+    </q-card>
 
-      <!-- Already installed -->
-      <q-card v-else-if="alreadyInstalled" dark class="login-card q-pa-lg">
-        <q-card-section class="text-center">
-          <q-icon name="mdi-check-circle" size="3rem" color="positive" />
-          <h5 class="q-mt-md q-mb-sm text-positive">{{ $t('installPage.alreadyInstalled') }}</h5>
-          <p class="text-grey-4">{{ $t('installPage.alreadyInstalledHint') }}</p>
-          <q-btn
-            color="primary"
-            :label="$t('installPage.goToLogin')"
-            @click="$router.push('/auth/login')"
-            class="q-mt-md"
-            icon="mdi-login"
-            unelevated
-          />
-        </q-card-section>
-      </q-card>
-
-      <!-- Install form -->
-      <q-card v-else dark class="login-card q-pa-lg">
-        <q-card-section>
-          <FormBanner v-if="error" :message="error" />
-
-          <q-stepper
-            v-model="step"
-            vertical
-            flat
-            color="primary"
+    <template v-else>
+      <FormBanner v-if="error" :message="error" />
+      <!-- Step 1: Site -->
+      <template v-if="step === 1">
+        <div class="q-gutter-md">
+          <q-input
+            v-model.trim="form.site_name"
+            maxlength="100"
+            :label="$t('installPage.siteName')"
+            outlined
             dark
-            animated
-            class="install-stepper"
+            dense
+            :hint="$t('installPage.siteNameHint')"
           >
-            <!-- Step 1: Site -->
-            <q-step
-              :name="1"
-              :title="$t('installPage.step2Title')"
-              :caption="$t('installPage.step2Caption')"
-              icon="mdi-web"
-              :done="step > 1"
-            >
-              <div class="q-gutter-md">
-                <q-input
-                  v-model.trim="form.site_name"
-                  maxlength="100"
-                  :label="$t('installPage.siteName')"
-                  outlined
-                  dark
-                  dense
-                  :hint="$t('installPage.siteNameHint')"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-web" />
-                  </template>
-                </q-input>
+            <template v-slot:prepend>
+              <q-icon name="mdi-web" />
+            </template>
+          </q-input>
 
-                <q-select
-                  v-model="form.locale"
-                  @update:model-value="changeLocale"
-                  :options="localeOptions"
-                  :label="$t('installPage.language')"
-                  outlined
-                  dark
-                  dense
-                  emit-value
-                  map-options
-                  :hint="$t('installPage.languageHint')"
-                  popup-content-class="bg-grey-10 text-white"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-translate" />
-                  </template>
-                </q-select>
-              </div>
+          <q-select
+            v-model="form.locale"
+            @update:model-value="changeLocale"
+            :options="localeOptions"
+            :label="$t('installPage.language')"
+            outlined
+            dark
+            dense
+            emit-value
+            map-options
+            :hint="$t('installPage.languageHint')"
+            popup-content-class="bg-grey-10 text-white"
+          >
+            <template v-slot:prepend>
+              <q-icon name="mdi-translate" />
+            </template>
+          </q-select>
+        </div>
 
-              <q-stepper-navigation>
-                <q-btn
-                  unelevated
-                  @click="step = 2"
-                  :disable="!form.site_name.trim()"
-                  color="primary"
-                  :label="$t('installPage.continue')"
-                  icon-right="mdi-arrow-right"
-                />
-              </q-stepper-navigation>
-            </q-step>
+        <div class="row items-center q-gutter-sm q-mt-md">
+          <q-btn
+            unelevated
+            @click="step = 2"
+            :disable="!form.site_name.trim()"
+            color="primary"
+            :label="$t('installPage.continue')"
+            icon-right="mdi-arrow-right"
+          />
+        </div>
+      </template>
 
-            <q-step :name="2" :title="$t('setupGuide.checks')" icon="mdi-server" :done="step > 2">
-              <q-list dark>
-                <q-item
-                  v-for="key in ['database', 'writable', 'space_available', 'gpu']"
-                  :key="key"
-                >
-                  <q-item-section avatar>
-                    <q-icon
-                      :name="checks[key] ? 'mdi-check-circle' : 'mdi-information-outline'"
-                      :color="checks[key] ? 'positive' : 'warning'"
-                    />
-                  </q-item-section>
-                  <q-item-section
-                    >{{ $t('setupGuide.' + key) }}
-                    <q-item-label caption v-if="!checks[key]">{{
-                      $t('setupGuide.' + key + 'Hint')
-                    }}</q-item-label>
-                  </q-item-section>
-                </q-item>
-              </q-list>
-              <q-stepper-navigation>
-                <q-btn
-                  unelevated
-                  color="primary"
-                  :label="$t('installPage.continue')"
-                  @click="step = 3"
-                />
-                <q-btn
-                  flat
-                  icon="mdi-refresh"
-                  :label="t('setupGuide.recheck')"
-                  @click="checkInstallStatus"
-                />
-                <q-btn flat :label="$t('installPage.back')" @click="step = 1" />
-              </q-stepper-navigation>
-            </q-step>
+      <template v-if="step === 2">
+        <q-list dark>
+          <q-item v-for="key in ['database', 'writable', 'space_available']" :key="key">
+            <q-item-section avatar>
+              <q-icon
+                :name="checks[key] ? 'mdi-check-circle' : 'mdi-information-outline'"
+                :color="checks[key] ? 'positive' : 'warning'"
+              />
+            </q-item-section>
+            <q-item-section
+              >{{ $t('setupGuide.' + key) }}
+              <q-item-label caption v-if="!checks[key]">{{
+                $t('setupGuide.' + key + 'Hint')
+              }}</q-item-label>
+            </q-item-section>
+          </q-item>
+        </q-list>
+        <SetupGraphics v-model="form.graphics" :checks="checks" />
+        <div class="row items-center q-gutter-sm q-mt-md">
+          <q-btn unelevated color="primary" :label="$t('installPage.continue')" @click="step = 3" />
+          <q-btn
+            flat
+            icon="mdi-refresh"
+            :label="t('setupGuide.recheck')"
+            @click="checkInstallStatus"
+          />
+          <q-btn flat :label="$t('installPage.back')" @click="step = 1" />
+        </div>
+      </template>
 
-            <!-- Step 3: Admin -->
-            <q-step
-              :name="3"
-              :title="$t('installPage.step1Title')"
-              :caption="$t('installPage.step1Caption')"
-              icon="mdi-account-star"
-              :done="step > 3"
-            >
-              <q-form class="q-gutter-md" @submit="step = 4">
-                <div class="row q-col-gutter-md">
-                  <q-input
-                    v-model.trim="form.first_name"
-                    :label="$t('installPage.firstName')"
-                    outlined
-                    dark
-                    dense
-                    :rules="[(val) => !!val || $t('installPage.firstNameRequired')]"
-                    class="col-12 col-sm"
-                  >
-                    <template v-slot:prepend>
-                      <q-icon name="mdi-account" />
-                    </template>
-                  </q-input>
-                  <q-input
-                    v-model.trim="form.last_name"
-                    :label="$t('installPage.lastName')"
-                    outlined
-                    dark
-                    dense
-                    :rules="[(val) => !!val || $t('installPage.lastNameRequired')]"
-                    class="col-12 col-sm"
-                  >
-                    <template v-slot:prepend>
-                      <q-icon name="mdi-account-outline" />
-                    </template>
-                  </q-input>
-                </div>
+      <!-- Step 3: Admin -->
+      <template v-if="step === 3">
+        <q-form class="q-gutter-md" @submit="step = 4">
+          <q-input
+            v-model.trim="form.first_name"
+            :label="$t('installPage.firstName')"
+            outlined
+            dark
+            dense
+            :rules="[(val) => !!val || $t('installPage.firstNameRequired')]"
+          >
+            <template v-slot:prepend>
+              <q-icon name="mdi-account" />
+            </template>
+          </q-input>
 
-                <q-input
-                  v-model.trim="form.email"
-                  type="email"
-                  :label="$t('installPage.email')"
-                  outlined
-                  dark
-                  dense
-                  :rules="[
-                    (val) => !!val || $t('installPage.emailRequired'),
-                    (val) => isValidEmail(val) || $t('installPage.emailInvalid'),
-                  ]"
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-at" />
-                  </template>
-                </q-input>
+          <q-input
+            v-model.trim="form.last_name"
+            :label="$t('installPage.lastName')"
+            outlined
+            dark
+            dense
+            :rules="[(val) => !!val || $t('installPage.lastNameRequired')]"
+          >
+            <template v-slot:prepend>
+              <q-icon name="mdi-account-outline" />
+            </template>
+          </q-input>
 
-                <PasswordPairField
-                  v-model="form.password"
-                  v-model:confirm="form.password_confirm"
-                  :password-label="$t('installPage.password')"
-                  :confirm-label="$t('installPage.confirmPassword')"
-                  :dark="true"
-                  dense
-                  require-complexity
-                  :messages="{
-                    required: $t('installPage.passwordRequired'),
-                    minLength: $t('installPage.passwordMinLength'),
-                    complexity: $t('installPage.passwordComplexity'),
-                    confirmRequired: $t('installPage.confirmPasswordRequired'),
-                    mismatch: $t('installPage.passwordsMustMatch'),
-                  }"
-                />
-                <q-stepper-navigation>
-                  <q-btn
-                    unelevated
-                    type="submit"
-                    color="primary"
-                    :label="$t('installPage.continue')"
-                    icon-right="mdi-arrow-right"
-                  />
-                  <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
-                </q-stepper-navigation>
-              </q-form>
-            </q-step>
+          <q-input
+            v-model.trim="form.email"
+            type="email"
+            :label="$t('installPage.email')"
+            outlined
+            dark
+            dense
+            :rules="[
+              (val) => !!val || $t('installPage.emailRequired'),
+              (val) => isValidEmail(val) || $t('installPage.emailInvalid'),
+            ]"
+          >
+            <template v-slot:prepend>
+              <q-icon name="mdi-at" />
+            </template>
+          </q-input>
 
-            <!-- Step 4: Confirm -->
-            <q-step
-              :name="4"
-              :title="$t('installPage.step3Title')"
-              :caption="$t('installPage.step3Caption')"
-              icon="mdi-check-all"
-            >
-              <div class="q-gutter-md">
-                <FormBanner
-                  type="info"
-                  icon="mdi-information"
-                  :message="$t('installPage.confirmationInfo')"
-                  no-margin
-                />
+          <PasswordPairField
+            v-model="form.password"
+            v-model:confirm="form.password_confirm"
+            :password-label="$t('installPage.password')"
+            :confirm-label="$t('installPage.confirmPassword')"
+            :dark="true"
+            dense
+            require-complexity
+            :messages="{
+              required: $t('installPage.passwordRequired'),
+              minLength: $t('installPage.passwordMinLength'),
+              complexity: $t('installPage.passwordComplexity'),
+              confirmRequired: $t('installPage.confirmPasswordRequired'),
+              mismatch: $t('installPage.passwordsMustMatch'),
+            }"
+          />
+          <div class="row items-center q-gutter-sm q-mt-md">
+            <q-btn
+              unelevated
+              type="submit"
+              color="primary"
+              :label="$t('installPage.continue')"
+              icon-right="mdi-arrow-right"
+            />
+            <q-btn flat :label="$t('installPage.back')" @click="step = 2" />
+          </div>
+        </q-form>
+      </template>
 
-                <q-list dark separator class="summary-list rounded-borders">
-                  <q-item>
-                    <q-item-section avatar>
-                      <q-icon name="mdi-account" color="primary" />
-                    </q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ $t('installPage.adminAccount') }}</q-item-label>
-                      <q-item-label caption class="text-grey-5">
-                        {{ form.first_name }} {{ form.last_name }}
-                      </q-item-label>
-                    </q-item-section>
-                  </q-item>
+      <!-- Step 4: Confirm -->
+      <template v-if="step === 4">
+        <div class="q-gutter-md">
+          <FormBanner
+            type="info"
+            icon="mdi-information"
+            :message="$t('installPage.confirmationInfo')"
+            no-margin
+          />
 
-                  <q-item>
-                    <q-item-section avatar>
-                      <q-icon name="mdi-email" color="primary" />
-                    </q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ $t('installPage.email') }}</q-item-label>
-                      <q-item-label caption class="text-grey-5">{{ form.email }}</q-item-label>
-                    </q-item-section>
-                  </q-item>
+          <q-list dark separator class="summary-list rounded-borders">
+            <q-item>
+              <q-item-section avatar>
+                <q-icon name="mdi-account" color="primary" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t('installPage.adminAccount') }}</q-item-label>
+                <q-item-label caption class="text-grey-5">
+                  {{ form.first_name }} {{ form.last_name }}
+                </q-item-label>
+              </q-item-section>
+            </q-item>
 
-                  <q-item>
-                    <q-item-section avatar>
-                      <q-icon name="mdi-web" color="primary" />
-                    </q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ $t('installPage.siteName') }}</q-item-label>
-                      <q-item-label caption class="text-grey-5">{{ form.site_name }}</q-item-label>
-                    </q-item-section>
-                  </q-item>
+            <q-item>
+              <q-item-section avatar>
+                <q-icon name="mdi-email" color="primary" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t('installPage.email') }}</q-item-label>
+                <q-item-label caption class="text-grey-5">{{ form.email }}</q-item-label>
+              </q-item-section>
+            </q-item>
 
-                  <q-item>
-                    <q-item-section avatar>
-                      <q-icon name="mdi-translate" color="primary" />
-                    </q-item-section>
-                    <q-item-section>
-                      <q-item-label>{{ $t('installPage.language') }}</q-item-label>
-                      <q-item-label caption class="text-grey-5">
-                        {{ getLocaleLabel(form.locale) }}
-                      </q-item-label>
-                    </q-item-section>
-                  </q-item>
-                </q-list>
-              </div>
+            <q-item>
+              <q-item-section avatar>
+                <q-icon name="mdi-web" color="primary" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t('installPage.siteName') }}</q-item-label>
+                <q-item-label caption class="text-grey-5">{{ form.site_name }}</q-item-label>
+              </q-item-section>
+            </q-item>
 
-              <FormBanner v-if="error" :message="error" class="q-mt-md" no-margin />
+            <q-item>
+              <q-item-section avatar>
+                <q-icon name="mdi-translate" color="primary" />
+              </q-item-section>
+              <q-item-section>
+                <q-item-label>{{ $t('installPage.language') }}</q-item-label>
+                <q-item-label caption class="text-grey-5">
+                  {{ getLocaleLabel(form.locale) }}
+                </q-item-label>
+              </q-item-section>
+            </q-item>
+          </q-list>
+        </div>
 
-              <q-stepper-navigation>
-                <q-btn
-                  unelevated
-                  @click="handleInstall"
-                  color="primary"
-                  :label="$t('installPage.completeSetup')"
-                  icon="mdi-check"
-                  :loading="loading"
-                />
-                <q-btn
-                  flat
-                  @click="step = 3"
-                  color="primary"
-                  :label="$t('installPage.back')"
-                  icon="mdi-arrow-left"
-                  class="q-ml-sm"
-                  :disable="loading"
-                />
-              </q-stepper-navigation>
-            </q-step>
-          </q-stepper>
-        </q-card-section>
-      </q-card>
-    </div>
-  </q-page>
+        <div class="row items-center q-gutter-sm q-mt-md">
+          <q-btn
+            unelevated
+            @click="handleInstall"
+            color="primary"
+            :label="$t('installPage.completeSetup')"
+            icon="mdi-check"
+            :loading="loading"
+          />
+          <q-btn
+            flat
+            @click="step = 3"
+            color="primary"
+            :label="$t('installPage.back')"
+            icon="mdi-arrow-left"
+            class="q-ml-sm"
+            :disable="loading"
+          />
+        </div>
+      </template>
+    </template>
+  </SetupFrame>
 </template>
-
 <script>
+import SetupGraphics from 'src/components/SetupGraphics.vue'
 import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -333,20 +278,20 @@ import { useAuthStore } from 'src/stores/auth'
 import { useSettingsStore } from 'src/stores/settings'
 import { loadLocale } from 'src/i18n'
 import { logger } from 'src/utils/logger'
-import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
+import SetupFrame from 'src/components/SetupFrame.vue'
+import { installSteps } from 'src/components/setupSteps'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
 import FormBanner from 'src/components/FormBanner.vue'
 
 export default defineComponent({
   name: 'InstallPage',
-  components: { PasswordPairField, FormBanner },
+  components: { SetupFrame, PasswordPairField, FormBanner, SetupGraphics },
   setup() {
     const router = useRouter()
     const { t, locale, availableLocales, setLocaleMessage } = useI18n({ useScope: 'global' })
     const auth = useAuthStore()
     const settings = useSettingsStore()
     const statusFailed = ref(false)
-    const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
     const checkingStatus = ref(true)
     const alreadyInstalled = ref(false)
@@ -361,6 +306,7 @@ export default defineComponent({
       email: '',
       password: '',
       password_confirm: '',
+      graphics: {},
       site_name: 'Streamarr',
       locale: locale.value,
     })
@@ -420,6 +366,7 @@ export default defineComponent({
           last_name: form.value.last_name,
           site_name: form.value.site_name,
           locale: form.value.locale,
+          graphics: form.value.graphics,
         })
 
         if (!data.success) {
@@ -450,8 +397,7 @@ export default defineComponent({
 
     return {
       checks,
-      backgroundStyle,
-      backgroundTitle,
+      installSteps,
       checkingStatus,
       alreadyInstalled,
       loading,
@@ -471,31 +417,13 @@ export default defineComponent({
 })
 </script>
 
-<style lang="scss" scoped>
-@import 'src/css/auth-layout';
-
-.install-wrapper {
-  width: 100%;
-  max-width: 720px;
-}
-
-.login-card {
-  border-radius: 12px;
-  overflow: hidden;
-}
-
+<style scoped>
 .summary-list {
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: #ffffff08;
+  border: 1px solid #ffffff14;
 }
-
-/* Stepper sits inside the auth card already; strip its own background
-   so it doesn't read as a nested card. */
-.install-stepper {
-  background: transparent !important;
-}
-
-:deep(.install-stepper .q-stepper__step-inner) {
-  padding-left: 32px;
+:deep(.q-select .ellipsis) {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 </style>

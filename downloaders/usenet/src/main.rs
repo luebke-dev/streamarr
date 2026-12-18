@@ -80,20 +80,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
 
-    let worker = Arc::new(DownloadWorker::new(
+    let worker = DownloadWorker::new(
         config.clone(),
         queue.clone(),
         jobs.clone(),
         db.clone(),
         webhook_client,
         control.clone(),
-    ));
-    let worker_handle = worker.clone();
+    );
     tokio::spawn(async move {
-        worker_handle.run().await;
+        worker.run().await;
     });
 
     let state = AppState {
+        provider: config.usenet.clone(),
         jobs,
         queue,
         db,

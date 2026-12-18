@@ -1,3 +1,4 @@
+import asyncio
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -358,7 +359,12 @@ async def test_free_daily_limit_is_atomic_and_resets_at_midnight(monkeypatch):
 async def test_idle_inbox_deduplicates_wake_retries_and_resets_after_input():
     redis = await get_redis()
     owner = str(uuid4())
-    row = {"session_id": "test", "title": "Game", "media_id": str(uuid4()), "input_idle_seconds": 601}
+    row = {
+        "session_id": "test",
+        "title": "Game",
+        "media_id": str(uuid4()),
+        "input_idle_seconds": 601,
+    }
     policy = push.InactivitySettings(enabled=True, minutes=10)
     with (
         patch("streamarr.database.sessionmanager.session") as session,
@@ -374,3 +380,44 @@ async def test_idle_inbox_deduplicates_wake_retries_and_resets_after_input():
         await push._record_idle(owner, [dict(row, input_idle_seconds=0)], policy, redis)
         await push._record_idle(owner, [row], policy, redis)
         assert create.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_media_only_scope_and_transitions(client, user_headers, test_user):
+    device = {
+        "device": str(uuid4()),
+        "games": False,
+        "media": True,
+        "firebase": "media" * 20,
+    }
+    owner = str(test_user.guid)
+    response = await client.post(PATH, headers=user_headers, json=device)
+    auth = {"Authorization": "Push " + response.json()["token"]}
+    assert (await client.get(PATH, headers=auth)).status_code == 403
+    assert (await client.get(PATH + "/media", headers=auth)).json() == {}
+    with patch.object(
+        httpx.AsyncClient, "post", return_value=httpx.Response(204)
+    ) as send:
+        await push._deliver(owner, await get_redis())
+        assert not send.called
+        for guid, kind, playing in [
+            ("game", "game", True),
+            ("a", "episode", True),
+            ("a", "episode", True),
+            ("a", "episode", False),
+            ("a", "episode", True),
+            ("b", "movie", True),
+            (None, None, False),
+            (None, None, False),
+        ]:
+            await push.media_changed(owner, "browser-test", guid, kind, playing)
+        await asyncio.gather(*push._tasks)
+        assert send.await_count == 5
+        assert all(
+            call.kwargs["json"] == {"token": device["firebase"]}
+            for call in send.await_args_list
+        )
+    device.update(games=True, media=False)
+    response = await client.post(PATH, headers=user_headers, json=device)
+    auth = {"Authorization": "Push " + response.json()["token"]}
+    assert (await client.get(PATH + "/media", headers=auth)).status_code == 403

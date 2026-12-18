@@ -427,6 +427,7 @@
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { posterUrl } from 'src/utils/posters'
 import { otherOnlineDevices } from 'src/utils/onlineDevices'
+import { selectAndroidRemote as lockControls } from 'src/services/androidRemoteMedia'
 import { useGameRemote } from 'src/composables/useGameRemote'
 import GameMediaPicker from './GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
@@ -708,15 +709,13 @@ watch(
 )
 const remoteDock = computed(() => !props.editing && remote.targetDevice)
 const remoteMedia = computed(() => remote.targetNowPlaying)
-const lockPlayer = window.Capacitor?.Plugins?.StreamarrPlayer
-function lockControls(data) {
-  if (typeof lockPlayer?.remoteMedia === 'function') lockPlayer.remoteMedia(data).catch(() => {})
-}
 watch([remoteMedia, online, () => auth.user?.guid], ([media, active, owner]) => {
   if (!active || !owner || !media?.media_guid) return lockControls({})
   lockControls({
     owner,
     device: remote.targetDevice.device_id,
+    guid: media.media_guid,
+    kind: media.media_type,
     name: remote.targetDevice.name || remote.targetDevice.browser || 'Streamarr',
     title: media.media_title || 'Streamarr',
     playing: media.is_playing,

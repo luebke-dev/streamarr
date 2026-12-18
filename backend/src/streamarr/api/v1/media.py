@@ -1314,6 +1314,7 @@ async def update_recommendation_preference(
     if item.media_type.value not in ("MOVIES", "SHOWS") or item.parent_guid:
         raise HTTPException(status_code=422, detail="Expected a movie or series")
     await RecommendationService(db).set_excluded(current_user.guid, item, hidden)
+    await clear_rendered_layout_cache("recommendation_changed")
     return {"hidden": hidden}
 
 

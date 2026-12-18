@@ -1,7 +1,8 @@
 <template>
   <q-btn
     v-if="hidden !== null"
-    round
+    :round="!withLabel"
+    no-caps
     flat
     :icon="hidden ? 'mdi-thumb-down' : 'mdi-thumb-down-outline'"
     :aria-label="label"
@@ -9,7 +10,8 @@
     :loading="saving"
     @click="toggle"
   >
-    <q-tooltip>{{ label }}</q-tooltip>
+    <span v-if="withLabel" class="q-ml-sm">{{ label }}</span>
+    <q-tooltip v-else>{{ label }}</q-tooltip>
   </q-btn>
 </template>
 <script setup>
@@ -23,7 +25,8 @@ import {
 import { invalidateMediaCache } from 'src/composables/useUnifiedMedia'
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 
-const props = defineProps({ guid: { type: String, required: true } })
+const emit = defineEmits(['changed'])
+const props = defineProps({ withLabel: Boolean, guid: { type: String, required: true } })
 const { t } = useI18n()
 const q = useQuasar()
 const hidden = ref(null)
@@ -47,6 +50,7 @@ async function toggle() {
     hidden.value = data.hidden
     invalidateMediaCache(props.guid)
     invalidateApiCache(['/api/lists', '/api/page-layouts/'])
+    emit('changed', data.hidden)
   } catch {
     q.notify({ type: 'negative', message: t('common.error') })
   } finally {

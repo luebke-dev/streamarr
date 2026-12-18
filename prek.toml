@@ -1,0 +1,122 @@
+#:schema https://www.schemastore.org/prek.json
+default_install_hook_types = ["pre-commit", "commit-msg", "pre-push"]
+default_stages = ["pre-commit"]
+
+[[repos]]
+repo = "builtin"
+hooks = [
+    { id = "check-merge-conflict" },
+    { id = "detect-private-key" },
+    { id = "check-added-large-files", stages = ["pre-commit"], args = ["--maxkb=5120"] },
+    { id = "check-toml" },
+    { id = "check-yaml", args = ["--allow-multiple-documents"], exclude = '^deployment/helm/.*/templates/' },
+]
+
+[[repos]]
+repo = "local"
+
+[[repos.hooks]]
+id = "conventional-commits"
+name = "Conventional Commits"
+entry = "python3 scripts/check_commits.py"
+language = "system"
+stages = ["commit-msg"]
+always_run = true
+
+[[repos.hooks]]
+id = "gitleaks"
+name = "Gitleaks (staged changes)"
+entry = "gitleaks git --staged --pre-commit --redact --no-banner"
+language = "system"
+pass_filenames = false
+
+[[repos.hooks]]
+id = "versions"
+name = "Check release versions"
+entry = "python3 scripts/version.py check"
+language = "system"
+pass_filenames = false
+always_run = true
+
+[[repos.hooks]]
+id = "ruff"
+name = "Ruff"
+entry = "backend/.venv/bin/ruff check --no-fix"
+language = "system"
+files = '^(backend/src|scripts|deployment/docker)/.*\.py$'
+
+[[repos.hooks]]
+id = "ruff-tests"
+name = "Ruff (test syntax and undefined names)"
+entry = "backend/.venv/bin/ruff check --no-fix --select E9,F63,F7,F82"
+language = "system"
+files = '^backend/tests/.*\.py$'
+
+[[repos.hooks]]
+id = "eslint"
+name = "ESLint"
+entry = "python3 scripts/check_format.py --eslint"
+language = "system"
+files = '^frontend/(src|test)/.*\.(vue|[cm]?js)$'
+require_serial = true
+
+[[repos.hooks]]
+id = "format"
+name = "Ruff format, Prettier and rustfmt"
+entry = "python3 scripts/check_format.py"
+language = "system"
+files = '^((backend/(src|tests)|scripts|deployment/docker)/.*\.py|frontend/(src|test)/.*\.(vue|[cm]?js)|((frontend/src-tauri|lightrays|downloaders/[^/]+)/(src|tests|player)/.*\.rs))$'
+exclude = '/(target|vendor|node_modules)/'
+require_serial = true
+
+[[repos.hooks]]
+id = "core-types"
+name = "Backend core types"
+entry = "sh -c 'cd backend && exec .venv/bin/mypy @mypy-core.txt'"
+language = "system"
+files = '^backend/'
+pass_filenames = false
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "check-scripts"
+name = "Repository unit tests"
+entry = "python3 -m unittest discover -s scripts -p test_*.py"
+language = "system"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "ui-smoke"
+name = "Setup, game sessions and metadata tests"
+entry = "sh -c 'cd frontend && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js test/vitest/services/gameSessions.spec.js test/vitest/services/localMetadata.spec.js'"
+language = "system"
+files = '^frontend/'
+pass_filenames = false
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "compose"
+name = "Validate Compose configurations"
+entry = "bash scripts/check_compose.sh"
+language = "system"
+files = '^(deployment/|docker-compose\.yml$|scripts/check_compose\.sh$|prek\.toml$)'
+pass_filenames = false
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "internal-notes"
+name = "Keep internal working notes out of Git"
+language = "fail"
+entry = "Keep internal reviews local. Remove the listed files from the Git index."
+files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|backend/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
+stages = ["pre-commit"]
+
+[[repos.hooks]]
+id = "network-examples"
+name = "Check private network references"
+entry = "python3 scripts/check_network_examples.py"
+language = "system"
+types = ["text"]
+stages = ["pre-commit"]

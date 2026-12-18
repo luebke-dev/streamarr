@@ -65,9 +65,7 @@ tauri-plugin-log = "2"
 # system dependencies applies to the shell too.
 streamarr-desktop-player = { path = "player", features = ["gamepad"] }
 
-# `native-tls` over rustls for the same reason spike 0.1 chose it: the internal
-# `Luebke Internal CA` lives in the system trust store, and rustls would need the
-# CA bundled or loaded by hand. `resolve` is required for the split-DNS pin.
+# Use the system trust store for private CAs and support split-DNS overrides.
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "native-tls",

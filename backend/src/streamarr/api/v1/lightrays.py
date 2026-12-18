@@ -46,6 +46,7 @@ from streamarr.services.lightrays import (
 from streamarr.services.media import MediaService
 from streamarr.services.media_access import require_media_play_access
 from streamarr.services.settings import SettingsService
+from streamarr.services.setup_graphics import resolve_gpu
 from streamarr.services.steam_import import import_steam_games
 from streamarr.services.steam_library import read_steam_library
 from streamarr.services.viewing_history import ViewingHistoryService
@@ -356,6 +357,7 @@ async def lightrays_launch(
         # launch back if recording fails, so no orphaned GPU session is left
         # behind. This is the single record_session path.
         data = await launch_session(
+            render_node=resolve_gpu(await SettingsService(db).get("lightrays.render_node"), "gaming"),
             title=media_item.title or "Game",
             width=body.width,
             height=body.height,

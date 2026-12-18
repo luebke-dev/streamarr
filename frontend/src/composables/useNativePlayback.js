@@ -96,6 +96,7 @@ export function reducePlayerEvent(state, eventName, payload) {
       // command, because the failure usually happens after `load()` already returned. It
       // still ends the playback: a player in an error state shows nothing.
       next.active = false
+      next.loaded = false
       next.errorCode = payload?.code
       next.httpStatus = payload?.httpStatus
       next.position = payload?.position ?? state.position
@@ -257,7 +258,10 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
     if (stopping) await stopping
     qualityHeight = height
     await subscribe()
-    state.value = { ...initialPlayerState(), active: true, itemGuid }
+    // A failed negotiation has no mpv time-pos yet. Keep the requested
+    // timestamp through all retries instead of reporting a return to zero.
+    state.value = { ...initialPlayerState(), active: true, itemGuid,
+      position: startOverride ?? 0, startPosition: startOverride ?? 0 }
     summary.value = null
     lastReported = 0
     try {

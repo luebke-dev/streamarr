@@ -34,6 +34,9 @@ async fn main() -> Result<()> {
         env!("CARGO_PKG_VERSION")
     );
 
+    docker::configure_instance()?;
+    webrtc::configure_lan_ports()?;
+
     // Initialize GStreamer
     gstreamer::init()?;
     log::info!("GStreamer initialized ({})", gstreamer::version_string());

@@ -14,17 +14,22 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from starlette.requests import HTTPConnection
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
 from streamarr.auth.dependencies import _enforce_user_policy
 from streamarr.auth.token_revocation import assert_refresh_usable
 from streamarr.database import sessionmanager
+from streamarr.models.device import Device
+from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.user import User
 from streamarr.services import game_push
 from streamarr.services.lightrays import owned_sessions
+from streamarr.services.media_access import require_media_read_access
 from streamarr.services.permission import PermissionService
 from streamarr.services.rate_limiter import get_redis
+from streamarr.services.websocket import get_websocket_manager
 
 router = APIRouter(prefix="/sessions/push")
 logger = logging.getLogger(__name__)
@@ -32,6 +37,8 @@ logger = logging.getLogger(__name__)
 
 class Subscription(BaseModel):
     device: UUID
+    games: bool = True
+    media: bool = False
     firebase: str | None = Field(
         default=None, min_length=32, max_length=4096, pattern=r"^[a-zA-Z0-9_:.-]+$"
     )
@@ -45,13 +52,19 @@ async def subscribe(
     response: Response,
 ):
     response.headers["Cache-Control"] = "no-store"
-    if permissions.max_game_streams <= 0:
+    if not body.games and not body.media:
+        raise HTTPException(422, "Select a notification type")
+    if body.games and permissions.max_game_streams <= 0:
         raise HTTPException(403, "Gaming disabled")
     if body.firebase and not game_push.bridge_url():
         raise HTTPException(503, "Firebase bridge not configured")
     try:
         token = await game_push.register(
-            str(current_user.guid), str(body.device), body.firebase
+            str(current_user.guid),
+            str(body.device),
+            body.firebase,
+            games=body.games,
+            media=body.media,
         )
     except ValueError as exc:
         raise HTTPException(429, "Too many push subscriptions") from exc
@@ -65,7 +78,7 @@ def _token(request: HTTPConnection) -> str:
     return value
 
 
-async def _owner(request: HTTPConnection, session) -> str:
+async def _owner(request: HTTPConnection, session, scope: str | None = "games") -> str:
     token = _token(request)
     device = await game_push.resolve(token)
     if not device:
@@ -81,7 +94,12 @@ async def _owner(request: HTTPConnection, session) -> str:
     await assert_refresh_usable(user.guid, game_push.credential_key(token), int(issued))
     await _enforce_user_policy(user, session, request)
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
-    if permissions.max_game_streams <= 0:
+    scopes = await game_push.scopes(token)
+    if scope and not scopes.get(scope):
+        raise HTTPException(403, "Notification type disabled")
+    if permissions.max_game_streams <= 0 and (
+        scope == "games" or not scopes.get("media")
+    ):
         raise HTTPException(403, "Gaming disabled")
     return owner
 
@@ -112,6 +130,71 @@ async def cards(request: Request, session: DatabaseSession, response: Response):
     return await session_cards(owner, session, previews=True)
 
 
+@router.get("/media")
+async def media_card(
+    request: Request,
+    session: DatabaseSession,
+    response: Response,
+    local_device: str | None = None,
+):
+    response.headers["Cache-Control"] = "private, no-store"
+    owner = await _owner(request, session, "media")
+    online = get_websocket_manager().get_connected_device_ids_for_user(owner)
+    # Older clients understand one desktop card and cannot exclude themselves.
+    if local_device:
+        online = set(online) - {local_device}
+    else:
+        online = {key for key in online if key.startswith("desktop-")}
+    if not online:
+        return {"sessions": []} if local_device else {}
+    user = await session.get(User, UUID(owner))
+    permissions = await PermissionService(session).resolve_user_permissions(user.guid)
+    rows = await session.execute(
+        select(Device, MediaItem)
+        .join(MediaItem, MediaItem.guid == Device.current_media_guid)
+        .where(
+            Device.user_id == user.guid,
+            Device.is_active.is_(True),
+            Device.device_id.in_(online),
+            Device.current_media_type.in_(game_push.MEDIA_KINDS),
+            MediaItem.media_type.in_(
+                [
+                    MediaType.MOVIES,
+                    MediaType.EPISODES,
+                    MediaType.SONGS,
+                    MediaType.AUDIOBOOK_CHAPTERS,
+                    MediaType.HOME_VIDEOS,
+                ]
+            ),
+        )
+        .order_by(Device.is_playing.desc(), Device.playback_updated_at.desc())
+    )
+    cards = []
+    for device, item in rows:
+        try:
+            require_media_read_access(user, permissions, item)
+        except HTTPException:
+            continue
+        capabilities = (device.device_info or {}).get("capabilities") or {}
+        cards.append(
+            {
+                "owner": owner,
+                "device": device.device_id,
+                "guid": str(item.guid),
+                "kind": device.current_media_type,
+                "name": device.name or device.platform or "Streamarr",
+                "title": device.current_media_title or item.title,
+                "playing": device.is_playing,
+                "position": device.current_playback_position,
+                "duration": device.current_playback_duration,
+                "commands": capabilities.get("supported_commands", []),
+            }
+        )
+    if local_device:
+        return {"sessions": cards}
+    return cards[0] if cards else {}
+
+
 async def _listen(websocket: WebSocket, owner: str, events):
     while True:
         message = await events.get_message(ignore_subscribe_messages=True, timeout=45)
@@ -119,8 +202,11 @@ async def _listen(websocket: WebSocket, owner: str, events):
             await websocket.close(code=4001)
             return
         if message:
+            scope = "media" if message["data"] in ("media", b"media") else "games"
+            if not (await game_push.scopes(_token(websocket))).get(scope):
+                continue
             async with sessionmanager.session() as db:
-                if await _owner(websocket, db) != owner:
+                if await _owner(websocket, db, scope) != owner:
                     await websocket.close(code=4001)
                     return
         await websocket.send_text("sync" if message else "ping")
@@ -130,7 +216,7 @@ async def _listen(websocket: WebSocket, owner: str, events):
 async def updates(websocket: WebSocket):
     try:
         async with sessionmanager.session() as db:
-            owner = await _owner(websocket, db)
+            owner = await _owner(websocket, db, None)
         redis = await get_redis()
         async with redis.pubsub() as events:
             await events.subscribe(game_push.channel(owner))

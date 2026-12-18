@@ -72,7 +72,7 @@ async def lifespan(_app: FastAPI):
         name="streamarr-metrics-sampler",
     )
     connector = None
-    if os.getenv("STREAMARR_CLOUD_URL") and os.getenv("STREAMARR_LINK_GATEWAY"):
+    if os.getenv("STREAMARR_CLOUD_URL"):
         from streamarr.services.link_remote import supervise
 
         connector = asyncio.create_task(supervise(), name="link-connector")

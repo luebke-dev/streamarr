@@ -30,8 +30,8 @@ describe('toBridgePath', () => {
   it('strips the origin, because the shell decides the host', () => {
     // This is the point of the whole exercise: the page must not have to know the
     // address, and the shell applies the profile's IP pin.
-    expect(toBridgePath('https://streamarr.luebke.internal/api/libraries')).toBe('/api/libraries')
-    expect(toBridgePath('http://10.10.60.30:8000/api/libraries')).toBe('/api/libraries')
+    expect(toBridgePath('https://streamarr.example.test/api/libraries')).toBe('/api/libraries')
+    expect(toBridgePath('http://192.0.2.10:8000/api/libraries')).toBe('/api/libraries')
   })
 
   it('strips the origin but keeps the query string', () => {
@@ -134,7 +134,7 @@ describe('Tauris eigener IPC-Kanal', () => {
 
   it('haelt echte Anfragen fuer keine IPC', async () => {
     const { isTauriIpc } = await import('src/utils/shellTransport')
-    expect(isTauriIpc('https://streamarr.luebke.internal/api/auth/status')).toBe(false)
+    expect(isTauriIpc('https://streamarr.example.test/api/auth/status')).toBe(false)
     expect(isTauriIpc('/api/auth/status')).toBe(false)
     // A host that merely contains the string must not be caught by the rule.
     expect(isTauriIpc('https://ipc.localhost.example.com/x')).toBe(false)

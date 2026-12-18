@@ -287,6 +287,28 @@ async def _nvenc_busy(sessions) -> bool:
         return False
 
 
+def selected_acceleration(device, codec=None):
+    """Use only canonical render nodes, or a Docker NVIDIA device ordinal."""
+    import re
+
+    from streamarr.services.setup_graphics import resolve_gpu
+
+    device = resolve_gpu(device, "video", codec=codec)
+    if device == "software":
+        return {"type": None, "devices": [], "encoder_suffix": ""}
+    config = detect_hardware_acceleration()
+    if not device or os.getenv("ENABLE_HARDWARE_ACCEL", "true").lower() != "true":
+        return config
+    if re.fullmatch(r"nvidia:[0-9]+", device):
+        return {"type":"nvenc","devices":[],"encoder_suffix":"_nvenc","gpu_id":device.split(":")[1]}
+    if re.fullmatch(r"(vaapi|qsv):/dev/dri/renderD[0-9]+", device):
+        kind, node = device.split(":")
+        return {"type": kind, "devices": [node], "encoder_suffix": "_" + kind}
+    if re.fullmatch(r"/dev/dri/renderD[0-9]+", device) and config["type"] in ("qsv", "vaapi"):
+        config["devices"] = [device]
+    return config
+
+
 def detect_hardware_acceleration() -> dict[str, Any]:
     """
     Detect available hardware acceleration devices.
@@ -451,6 +473,16 @@ class ComputingService:
         # Caller-supplied kwargs win over env defaults so a specific task
         # can opt out of (or override) the global pool pinning.
         merged_kwargs = {**_kubernetes_scheduling_kwargs(), **kwargs}
+        if (labels or {}).get("streamarr.task_type") == "ai":
+            from streamarr.services.settings import SettingsService
+
+            device = await SettingsService(self.db).get("computing.ai_device")
+            if device == "cpu":
+                gpu_limit = None
+                env = {**(env or {}), "CUDA_VISIBLE_DEVICES": "", "NVIDIA_VISIBLE_DEVICES": "void"}
+            elif isinstance(device, str) and device.isdecimal():
+                gpu_limit = 1
+                merged_kwargs["gpu_id"] = device
 
         return await provider.start_task(
             image=image,
@@ -831,11 +863,9 @@ class ComputingService:
         # Detect hardware acceleration (only if enabled in settings)
         hw_accel_enabled = transcoding_settings.get("hardware_acceleration", False)
         if hw_accel_enabled:
-            hw_accel = detect_hardware_acceleration()
-            # Override device if configured in settings
-            hw_device = transcoding_settings.get("hardware_acceleration_device")
-            if hw_device and hw_accel.get("type") in ("qsv", "vaapi"):
-                hw_accel["devices"] = [hw_device]
+            hw_accel = selected_acceleration(
+                transcoding_settings.get("hardware_acceleration_device"), video_codec
+            )
         else:
             hw_accel = {"type": None, "devices": [], "encoder_suffix": ""}
         logger.info("Hardware acceleration: %s", hw_accel)
@@ -940,6 +970,7 @@ class ComputingService:
             volumes=volumes,
             devices=devices,
             gpu_limit=1 if use_nvenc else None,
+            gpu_id=hw_accel.get("gpu_id") if use_nvenc else None,
             entrypoint=_FFMPEG_ENTRYPOINT,
             user=_ffmpeg_container_user(),
             group_add=_ffmpeg_device_groups(hw_accel),

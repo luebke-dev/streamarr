@@ -77,6 +77,8 @@ def _append_hw_rate_control(
     if hw_type == "qsv":
         # QSV's global_quality is ICQ - the equivalent of x264's CRF.
         cmd.extend(["-global_quality", str(quality)])
+    elif hw_type == "vaapi":
+        cmd.extend(["-qp", str(quality)])
     elif hw_type == "nvenc":
         cmd.extend(["-rc", "vbr", "-cq", str(quality), "-b:v", "0"])
 
@@ -131,7 +133,9 @@ def _video_encoder(cmd, codec, hw, bitrate, crf):
 def _video_filters(cmd, codec, hw_type, resolution, hdr_source, input_path, subtitle):
     filters = []
     size = _parse_resolution(resolution) if resolution else None
-    tone_map = hdr_source and codec == "h264" and hw_type in (None, "nvenc", "qsv")
+    tone_map = (
+        hdr_source and codec == "h264" and hw_type in (None, "nvenc", "qsv", "vaapi")
+    )
     if size:
         w, h = size
         even = ":force_divisible_by=2" if tone_map else ""
@@ -162,7 +166,7 @@ def _video_filters(cmd, codec, hw_type, resolution, hdr_source, input_path, subt
         )
     if size:
         filters.append(f"pad={w}:{h}:(ow-iw)/2:(oh-ih)/2")
-    upload = hw_type == "qsv" and codec != "copy"
+    upload = hw_type in ("qsv", "vaapi") and codec not in ("copy", "vp9")
     if upload:
         filters.append("format=nv12")
     if subtitle is not None:
@@ -175,14 +179,14 @@ def _video_filters(cmd, codec, hw_type, resolution, hdr_source, input_path, subt
         cmd.extend(["-vf", ",".join(filters)])
 
 
-def _input(cmd, path, threads, hw_type, position, audio_only, audio_index):
+def _input(cmd, path, threads, hw_type, position, audio_only, audio_index, node):
     if threads > 0:
         cmd.extend(["-threads", str(threads)])
     if not audio_only:
         if hw_type == "qsv":
             cmd.extend(["-init_hw_device", "qsv=qsv:hw", "-filter_hw_device", "qsv"])
         elif hw_type == "vaapi":
-            cmd.extend(["-hwaccel", "vaapi", "-hwaccel_device", "/dev/dri/renderD128"])
+            cmd.extend(["-vaapi_device", node or "/dev/dri/renderD128"])
     if position is not None and position > 0:
         cmd.extend(["-ss", str(position)])
     cmd.extend(["-i", str(path)])
@@ -225,6 +229,9 @@ def build_ffmpeg_command(
         start_position,
         audio_only,
         audio_stream_index,
+        next(
+            (d for d in hw.get("devices", []) if d.startswith("/dev/dri/renderD")), None
+        ),
     )
     if not audio_only:
         subtitle = (

@@ -27,6 +27,7 @@ class InstallationService:
         last_name: str,
         site_name: str | None = "Streamarr",
         locale: str | None = DEFAULT_LOCALE,
+        graphics: dict | None = None,
     ) -> User:
         """Create the first admin user and configure basic system settings.
 
@@ -75,6 +76,9 @@ class InstallationService:
 
         # Configure system settings
         settings_service = SettingsService(self.db)
+
+        if graphics:
+            await settings_service.set_many(graphics)
 
         if site_name:
             await settings_service.set("system.site_name", site_name)

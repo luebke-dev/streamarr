@@ -107,7 +107,11 @@ const routes = [
         meta: { requiresAuth: true },
       },
 
-      { path: '/acquisition', component: () => import('pages/AcquisitionPage.vue'), meta: { requiresAuth: true } },
+      {
+        path: '/acquisition',
+        component: () => import('pages/AcquisitionPage.vue'),
+        meta: { requiresAuth: true },
+      },
       // Central media detail page — /media/:guid
       {
         path: '/media/:guid',
@@ -149,6 +153,13 @@ const routes = [
     ],
   },
 
+  // Keep the guided setup outside the admin shell, with the same access checks.
+  {
+    path: '/admin/setup',
+    component: () => import('layouts/EmptyLayout.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true },
+    children: [{ path: '', component: () => import('pages/admin/SetupPage.vue') }],
+  },
   // Admin routes
   {
     path: '/admin',
@@ -158,10 +169,6 @@ const routes = [
       {
         path: '',
         component: () => import('pages/admin/IndexPage.vue'),
-      },
-      {
-        path: 'setup',
-        component: () => import('pages/admin/SetupPage.vue'),
       },
       {
         path: 'active-sessions',

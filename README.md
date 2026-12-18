@@ -94,6 +94,8 @@ docker compose up -d --build
 
 Backend is Python (FastAPI) with background workers, frontend is Vue/Quasar, and the downloader and game-streaming services are Rust. The [developer guide](https://streamarr.luebke.dev/developer-guide/overview/) covers running the parts individually, the monorepo layout, tests, and linting.
 
+Follow the [development setup](docs/docs/developer-guide/overview.md#git-hooks) and run `prek install` once per clone. Use [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(setup): keep library edits in the wizard`.
+
 Secrets are never committed; each subproject ships its own `.env.example` template.
 
 ## License

@@ -13,6 +13,9 @@ pub async fn create_job(
     State(state): State<AppState>,
     Json(request): Json<CreateJobRequest>,
 ) -> Result<(StatusCode, Json<JobResponse>), AppError> {
+    if state.provider.provider().is_none() {
+        return Err(AppError::Config("Configure the NNTP provider first".into()));
+    }
     let nzb_content = if let Some(ref content) = request.nzb_content {
         let decoded = base64::engine::general_purpose::STANDARD
             .decode(content)

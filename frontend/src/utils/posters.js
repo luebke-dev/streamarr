@@ -9,6 +9,10 @@
  * in via the ``fallback`` argument.
  */
 
+export function isMediaGuid(guid) {
+  return typeof guid === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(guid)
+}
+
 export function localMediaGuid(item) {
   if (!item) return null
   return (

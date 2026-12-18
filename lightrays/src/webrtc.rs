@@ -79,8 +79,24 @@ pub fn close_relays(webrtcbin: &gst::Element) -> bool {
 /// [`redact_turn_url`] to avoid leaking them.
 // Docker bridge only. Publish this same UDP range 1:1 on the LAN address.
 // Keep all ICE candidates, including STUN and TURN, for other networks.
-const LAN_MIN: u32 = 48100;
-const LAN_MAX: u32 = 48115;
+static LAN_MIN: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+
+pub fn configure_lan_ports() -> anyhow::Result<()> {
+    let port = std::env::var("LIGHTRAYS_LAN_MIN_PORT")
+        .unwrap_or_else(|_| "48100".into())
+        .parse::<u32>()?;
+    anyhow::ensure!(
+        (1024..=65520).contains(&port),
+        "Invalid LIGHTRAYS_LAN_MIN_PORT"
+    );
+    let _ = LAN_MIN.set(port);
+    Ok(())
+}
+
+fn lan_ports() -> std::ops::RangeInclusive<u32> {
+    let min = LAN_MIN.get().copied().unwrap_or(48100);
+    min..=min + 15
+}
 
 fn lan_address() -> Option<std::net::Ipv4Addr> {
     std::env::var("LIGHTRAYS_LAN_IP")
@@ -95,7 +111,7 @@ fn lan_candidate(candidate: &str, lan: std::net::Ipv4Addr) -> Option<String> {
     if parts.len() < 8
         || !parts[2].eq_ignore_ascii_case("udp")
         || parts[6..8] != ["typ", "host"]
-        || !(LAN_MIN..=LAN_MAX).contains(&parts[5].parse::<u32>().ok()?)
+        || !lan_ports().contains(&parts[5].parse::<u32>().ok()?)
     {
         return None;
     }
@@ -153,8 +169,8 @@ pub fn configure_ice(
             if ice.find_property("min-rtp-port").is_some()
                 && ice.find_property("max-rtp-port").is_some()
             {
-                ice.set_property("max-rtp-port", LAN_MAX);
-                ice.set_property("min-rtp-port", LAN_MIN);
+                ice.set_property("max-rtp-port", *lan_ports().end());
+                ice.set_property("min-rtp-port", *lan_ports().start());
                 if prefer_lan {
                     tune_lan_gathering(&ice);
                 }

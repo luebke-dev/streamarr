@@ -125,8 +125,12 @@ internal object GameSessions {
         val owner = data.optString("owner")
         local = data.optString("local")
         val enabled = owner.isNotBlank() && data.optString("token").isNotBlank()
+        val games = enabled && data.optBoolean("games", true)
+        val media = enabled && data.optBoolean("mediaPush")
+        if (!enabled || (RemoteMedia.subscribed && !media && !RemoteMedia.foreground)) RemoteMedia.clear(c)
+        RemoteMedia.subscribed = media
         // Preserve the alert history across process restarts for the same account.
-        if (!enabled || c.getSharedPreferences(channel, Context.MODE_PRIVATE).all.values.any {
+        if (!games || c.getSharedPreferences(channel, Context.MODE_PRIVATE).all.values.any {
                 !(it as? String).orEmpty().startsWith("$owner/")
             }) render(c, "", JSONArray())
         val version = generation
@@ -143,8 +147,7 @@ internal object GameSessions {
                 }
             }
         }
-        if (!enabled) {
-            RemoteMedia.clear(c)
+        if (!games && !media) {
             scheduler.cancel(job)
             return
         }
@@ -172,10 +175,42 @@ internal object GameSessions {
         val version = generation
         worker.execute {
             var expiredOwner: String? = null
+            var card: JSONObject? = null
             val pictures = mutableMapOf<String, Bitmap>()
             val result = runCatching {
                 val data = read(c)
-                val push = GamePush.active(data)
+                val active = GamePush.active(data)
+                val localDevice = data.optString("localDevice")
+                if (active && data.optBoolean("mediaPush") && localDevice.isNotBlank()) {
+                    runCatching {
+                        val media = URL(GamePush.url(data) + "/media?local_device=" + android.net.Uri.encode(localDevice)).openConnection() as HttpURLConnection
+                        try {
+                            media.instanceFollowRedirects = false
+                            media.connectTimeout = 4000
+                            media.readTimeout = 5000
+                            media.setRequestProperty("Authorization", "Push " + data.getString("pushToken"))
+                            when (media.responseCode) {
+                                200 -> {
+                                    val snapshot = JSONObject(media.inputStream.bufferedReader().use { it.readText() })
+                                    val sessions = snapshot.optJSONArray("sessions") ?: JSONArray()
+                                    if ((0 until sessions.length()).all { index ->
+                                            val row = sessions.getJSONObject(index)
+                                            row.optString("owner") == data.getString("owner") &&
+                                                row.optString("device") != localDevice
+                                        }) card = snapshot
+                                }
+                                401 -> {
+                                    data.remove("pushToken")
+                                    save(c, data)
+                                    expiredOwner = data.getString("owner")
+                                }
+                                403 -> card = JSONObject()
+                            }
+                        } finally { media.disconnect() }
+                    }
+                }
+                if (!data.optBoolean("games", true) || expiredOwner != null) return@runCatching null
+                val push = active && data.optBoolean("gamePush", true)
                 val url = if (push) GamePush.url(data) else data.getString("url") + "?previews=true"
                 val conn = URL(url).openConnection() as HttpURLConnection
                 try {
@@ -213,7 +248,9 @@ internal object GameSessions {
             }.getOrNull()
             main.post {
                 if (version == generation) {
+                    card?.let { RemoteMedia.update(c, it, background = true) }
                     expiredOwner?.let { owner ->
+                        RemoteMedia.clear(c)
                         PushTransport.stop(c)
                         // Hide private cards until reauthenticated, preserving dismissal history.
                         val manager = c.getSystemService(NotificationManager::class.java)
@@ -229,7 +266,7 @@ internal object GameSessions {
         }
     }
 
-    private fun decodePreview(encoded: String): Bitmap? = runCatching {
+    internal fun decodePreview(encoded: String): Bitmap? = runCatching {
         if (encoded.length > 350000) return null
         val bytes = Base64.decode(encoded, Base64.DEFAULT)
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }

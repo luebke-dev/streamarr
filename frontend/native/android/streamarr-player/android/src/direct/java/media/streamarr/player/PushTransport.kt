@@ -46,7 +46,7 @@ class SessionSocketService : Service() {
         }
         val notice = NotificationCompat.Builder(this, id).setSmallIcon(android.R.drawable.stat_notify_sync)
             .setContentTitle("Streamarr · $title")
-            .setContentText(if (de) "Aktualisierungen für Spielsitzungen" else "Game session updates")
+            .setContentText(if (de) "Aktualisierungen für Sitzungen" else "Session updates")
             .setOngoing(true).setSilent(true).setShowWhen(false)
         packageManager.getLaunchIntentForPackage(packageName)?.let {
             notice.setContentIntent(PendingIntent.getActivity(this, 7247, it, PendingIntent.FLAG_IMMUTABLE))

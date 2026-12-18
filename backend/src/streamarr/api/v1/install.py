@@ -76,6 +76,8 @@ class InitialSetupRequest(BaseModel):
     first_name: str = Field(..., min_length=1)
     last_name: str = Field(..., min_length=1)
 
+    graphics: dict[str, str] = Field(default_factory=dict, max_length=3)
+
     # Optional site configuration
     site_name: str | None = Field(default="Streamarr", max_length=100)
     locale: str | None = Field(default="de-DE")
@@ -155,14 +157,18 @@ async def get_installation_status(db: DatabaseSession):
     )
 
 
-def _installation_checks(admin: bool) -> dict:
+def _installation_checks(admin: bool, preferences: dict) -> dict:
+    from streamarr.services.setup_graphics import inventory
+
+    graphics = inventory(preferences)
     cache = Path(os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")).parent
     storage = cache if cache.is_dir() else Path("/tmp")
     details = {
         "database": True,  # The wizard has already queried PostgreSQL.
         "writable": all(os.access(p, os.W_OK | os.X_OK) for p in (cache, "/temp", "/backups")),
         "space_available": shutil.disk_usage(storage).free >= 1024**3,
-        "gpu": Path("/dev/dri").exists() or Path("/dev/nvidia0").exists(),
+        "gpu": any(row["accessible"] for row in graphics["devices"]),
+        "graphics": graphics,
     }
     if admin:
         details.update(
@@ -235,9 +241,17 @@ async def get_install_wizard_status(
             details={"configured_providers": configured_metadata},
         ),
     ]
-    # Before login expose only coarse readiness flags. Absolute host paths,
-    # credentials and device identifiers never belong in the public wizard.
-    checks = await asyncio.to_thread(_installation_checks, bool(current_user and current_user.is_superuser))
+    from streamarr.services.setup_graphics import gaming_ready
+
+    preferences = await settings_service.get_many(
+        ["transcoding.hardware_acceleration", "transcoding.hardware_acceleration_device"]
+    )
+    checks, ready = await asyncio.gather(
+        asyncio.to_thread(_installation_checks, bool(current_user and current_user.is_superuser), preferences),
+        gaming_ready(),
+    )
+    checks["graphics"]["gaming_ready"] = ready
+    checks["graphics"]["docker_ready"] = os.access("/var/run/docker.sock", os.W_OK)
     steps.append(InstallWizardStep(
         id="system", label="Check storage and runtime", required=False,
         complete=checks["writable"], details=checks,
@@ -287,6 +301,13 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
             detail="Email address is already in use",
         )
 
+    from streamarr.services.setup_graphics import assignments
+
+    try:
+        graphics = await asyncio.to_thread(assignments, setup_data.graphics) if setup_data.graphics else {}
+    except ValueError as exc:
+        raise HTTPException(422, "Invalid graphics selection") from exc
+
     try:
         await InstallationService(db).perform_initial_setup(
             email=setup_data.email,
@@ -295,6 +316,7 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
             last_name=setup_data.last_name,
             site_name=setup_data.site_name,
             locale=setup_data.locale,
+            graphics=graphics,
         )
 
         return InitialSetupResponse(

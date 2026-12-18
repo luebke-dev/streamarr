@@ -110,7 +110,7 @@ async def link_route(
     response.headers["Cache-Control"] = "private, no-store"
     if (
         (user.is_superuser or permissions.remote_access_enabled)
-        and link_remote.gateway()
+        and link_remote.gateway_configured()
         and os.getenv("STREAMARR_CLOUD_URL")
         and (private := cloud.key())
         and (data := link_remote.enabled(private))

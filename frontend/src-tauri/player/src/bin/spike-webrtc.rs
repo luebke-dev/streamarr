@@ -299,7 +299,7 @@ fn attach_video_branch(
     let queue = gst::ElementFactory::make("queue").build()?;
 
     // Hardware first, software fallback. Both are verified present by the
-    // environment check in spike-01-gstreamer.md.
+    // local GStreamer environment check.
     let (decoder, used) = match gst::ElementFactory::make(hw_decoder).build() {
         Ok(el) => (el, hw_decoder),
         Err(_) => (
@@ -379,17 +379,8 @@ async fn signalling_loop(
 
     // ── Why the socket is dialled by hand ──
     //
-    // Two environment quirks make the plain `connect_async` path unusable here,
-    // and both are properties of this deployment rather than of the protocol:
-    //
-    // 1. DNS resolves `streamarr.luebke.internal` to a Tailscale address
-    //    (100.64.0.2) that does not answer, while the real endpoint is
-    //    10.10.60.30 — the same reason curl needs `--resolve`. So the target
-    //    address is overridable, defaulting to whatever DNS returns.
-    // 2. nginx offers `h2` and prefers it when the client offers both, and a
-    //    WebSocket upgrade cannot happen over h2. ALPN is therefore pinned to
-    //    http/1.1 (verified with `openssl s_client`: `-alpn h2,http/1.1`
-    //    negotiates h2, `-alpn http/1.1` negotiates http/1.1).
+    // Allow an explicit split-DNS target and negotiate HTTP/1.1 for the
+    // WebSocket upgrade even if the reverse proxy also supports HTTP/2.
     let tls = native_tls::TlsConnector::builder()
         .request_alpns(&["http/1.1"])
         .build()?;
@@ -535,10 +526,7 @@ fn answer_offer(shared: &Arc<Shared>, offer_sdp: &str) -> Result<String, BoxErro
 
 /// Honour `SPIKE_RESOLVE=host:port:ip`, mirroring curl's `--resolve`.
 ///
-/// Exists because `streamarr.luebke.internal` resolves to a Tailscale address
-/// that does not answer on this network, while the real endpoint is reachable
-/// on the VLAN address. Overriding it here keeps the workaround out of the
-/// shared /etc/hosts.
+/// Override the connection target without modifying system DNS.
 fn resolve_override(host: &str, port: u16) -> Option<String> {
     let spec = std::env::var("SPIKE_RESOLVE").ok()?;
     let mut parts = spec.split(':');

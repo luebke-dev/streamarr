@@ -469,11 +469,7 @@ pub struct DialTarget {
 ///
 /// # Why a pin exists at all
 ///
-/// This deployment's DNS answers `streamarr.luebke.internal` with a Tailscale
-/// address that does not respond, while the real endpoint is elsewhere. The
-/// system resolver cannot be fixed from inside an application, and `curl` solves
-/// it with `--resolve`. A native client needs the same escape hatch, and it has
-/// to be explicit: the pin is configuration, not a silent fallback.
+/// A split-DNS override changes the destination without changing TLS identity.
 ///
 /// A pin applies only to the host it names. A pin for a *different* host is
 /// ignored rather than used — otherwise a stale entry would redirect every
@@ -567,10 +563,10 @@ mod dial_tests {
         // for the `Host` header. Using the IP as the name fails certificate
         // verification.
         let target =
-            dial_target("wss://streamarr.luebke.internal/ws", Some("10.10.60.30")).expect("Ziel");
-        assert_eq!(target.connect_to, "10.10.60.30:443");
+            dial_target("wss://streamarr.example.test/ws", Some("192.0.2.10")).expect("Ziel");
+        assert_eq!(target.connect_to, "192.0.2.10:443");
         assert_eq!(
-            target.host_header, "streamarr.luebke.internal",
+            target.host_header, "streamarr.example.test",
             "der Name darf nicht durch die IP ersetzt werden — sonst scheitert TLS"
         );
     }

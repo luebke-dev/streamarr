@@ -1,5 +1,5 @@
 <template>
-  <q-page class="q-pa-md">
+  <component :is="embedded ? 'div' : QPage" class="q-pa-md">
     <div class="row justify-between items-center q-mb-lg">
       <div>
         <h4 class="q-my-none">{{ $t(`${tKey}.title`) }}</h4>
@@ -9,13 +9,13 @@
         flat
         icon="mdi-arrow-left"
         :label="$t(`${tKey}.backToIndexers`)"
-        @click="$router.push('/admin/indexers')"
+        @click="leave()"
         class="q-ml-md"
       />
     </div>
 
-    <q-card class="q-pa-lg" style="max-width: 900px" v-if="!loading">
-      <q-stepper v-model="step" ref="stepper" color="primary" animated>
+    <q-card :class="embedded ? 'q-pa-sm' : 'q-pa-lg'" style="max-width: 900px" v-if="!loading">
+      <q-stepper :vertical="embedded" v-model="step" ref="stepper" color="primary" animated>
         <!-- Step 1: Connection -->
         <q-step :name="1" :title="$t(`${tKey}.connectionStep`)" icon="mdi-cog" :done="step > 1">
           <q-form @submit.prevent="testConnection" ref="stepOneForm" class="q-gutter-md">
@@ -69,14 +69,8 @@
             </div>
 
             <div class="row q-gutter-md items-center q-mt-sm">
-              <q-toggle
-                v-model="indexerForm.enabled"
-                :label="$t(`${tKey}.enabled`)"
-              />
-              <q-toggle
-                v-model="indexerForm.rss_enabled"
-                :label="$t(`${tKey}.rssEnabled`)"
-              />
+              <q-toggle v-model="indexerForm.enabled" :label="$t(`${tKey}.enabled`)" />
+              <q-toggle v-model="indexerForm.rss_enabled" :label="$t(`${tKey}.rssEnabled`)" />
               <q-input
                 v-model.number="indexerForm.priority"
                 type="number"
@@ -137,12 +131,7 @@
                 @click="step = 2"
                 class="q-ml-sm"
               />
-              <q-btn
-                flat
-                :label="$t(`${tKey}.cancel`)"
-                @click="$router.push('/admin/indexers')"
-                class="q-ml-sm"
-              />
+              <q-btn flat :label="$t(`${tKey}.cancel`)" @click="leave()" class="q-ml-sm" />
             </q-stepper-navigation>
           </q-form>
         </q-step>
@@ -358,7 +347,7 @@
               <q-btn
                 flat
                 :label="$t(`${tKey}.cancel`)"
-                @click="$router.push('/admin/indexers')"
+                @click="leave()"
                 class="q-ml-sm"
                 :disable="saving"
               />
@@ -373,7 +362,7 @@
       <q-spinner-dots size="50px" color="primary" />
       <p class="q-ml-md text-grey-6">{{ $t(`${tKey}.loadingData`) }}</p>
     </div>
-  </q-page>
+  </component>
 </template>
 
 <script>
@@ -386,17 +375,21 @@ import {
 } from 'src/services/acquisitionAdminService'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useQuasar } from 'quasar'
+import { QPage, useQuasar } from 'quasar'
 import { logger } from 'src/utils/logger'
 
 export default {
-  setup() {
+  props: { embedded: Boolean, indexerId: String },
+  emits: ['close'],
+  setup(props, { emit }) {
     const router = useRouter()
     const route = useRoute()
     const { t } = useI18n()
     const $q = useQuasar()
 
-    const isEditMode = computed(() => !!route.params.guid)
+    const guid = computed(() => (props.embedded ? props.indexerId : route.params.guid))
+    const isEditMode = computed(() => !!guid.value)
+    const leave = () => (props.embedded ? emit('close') : router.push('/admin/indexers'))
     const tKey = computed(() => (isEditMode.value ? 'editIndexer' : 'createIndexer'))
     // i18n key differences between create/edit trees
     const nameRuleKey = computed(() => (isEditMode.value ? 'nameRequired' : 'name'))
@@ -607,7 +600,7 @@ export default {
 
     const loadIndexer = async () => {
       try {
-        const indexerGuid = route.params.guid
+        const indexerGuid = guid.value
         const indexer = await getIndexer(indexerGuid)
 
         // api_key is never returned from the server; only the "configured" flag.
@@ -629,7 +622,7 @@ export default {
       } catch (e) {
         // Indexer not found or fetch failed; navigate back to list
         logger.error('Failed to load indexer for editing, redirecting', e)
-        router.push('/admin/indexers')
+        leave()
       } finally {
         loading.value = false
       }
@@ -673,15 +666,15 @@ export default {
           if (indexerForm.value.api_key && indexerForm.value.api_key.length > 0) {
             payload.api_key = indexerForm.value.api_key
           }
-          await updateIndexer(route.params.guid, payload)
+          await updateIndexer(guid.value, payload)
         } else {
           payload.api_key = indexerForm.value.api_key
           await createIndexer(payload)
         }
 
-        router.push('/admin/indexers')
+        leave()
       } catch (err) {
-        logger.error('Failed to save indexer', err)
+        logger.error('Failed to save indexer', err.response?.status)
         const detail = err?.response?.data?.detail || t(`${tKey.value}.saveError`)
         $q.notify({ type: 'negative', message: detail })
       } finally {
@@ -696,6 +689,8 @@ export default {
     })
 
     return {
+      QPage,
+      leave,
       isEditMode,
       tKey,
       nameRuleKey,

@@ -1,6 +1,9 @@
 import { onScopeDispose, ref, watch } from 'vue'
 import { getNativePlayer } from 'src/services/nativePlayer'
 
+// Allow a server restart to outlast the first few failed reconnects.
+export const desktopRetryDelays = [1000, 2000, 4000, 8000, 12000, 12000]
+
 // Own exactly one pending episode. Rust removes it on consumption, so an
 // asynchronous cancellation cannot tear down the new active playback.
 export function preloadWindow(duration, position, markers, rate = 1) {
@@ -47,40 +50,37 @@ export function useDesktopContinuity({
     const state = player.state.value
     if (!enabled() || disposed || state.ended || state.itemGuid !== guid.value) return false
     if (recovering || timer) return true
-    if (retry.value >= 3) {
+    if (retry.value >= desktopRetryDelays.length) {
       clearInterval(watchdog)
       watchdog = null
       fail(state.error)
       return true
     }
-    if (!retry.value || state.position > 0) {
+    if (!retry.value || (state.loaded && state.position > 0)) {
       target = state.position || state.startPosition || target
       paused = state.paused
     }
     discard()
     stableSince = 0
     const id = guid.value
-    timer = setTimeout(
-      async () => {
-        timer = null
-        if (disposed || id !== guid.value || !enabled() || player.state.value.ended) return
-        recovering = true
-        try {
-          const height =
-            stalled && state.loaded && state.bufferedSeconds < 0.5 ? recoveryHeight?.() : null
-          if (height) await player.restartAt(target, height)
-          else await player.restartAt(target)
-          if (paused && id === guid.value) await player.setPaused(true)
-        } catch {
-          /* retry below after the command has settled */
-        } finally {
-          recovering = false
-          lastTime = Date.now()
-        }
-        if (!disposed && guid.value === id && player.state.value.error) recover()
-      },
-      1000 * 2 ** retry.value++,
-    )
+    timer = setTimeout(async () => {
+      timer = null
+      if (disposed || id !== guid.value || !enabled() || player.state.value.ended) return
+      recovering = true
+      try {
+        const height =
+          stalled && state.loaded && state.bufferedSeconds < 0.5 ? recoveryHeight?.() : null
+        if (height) await player.restartAt(target, height)
+        else await player.restartAt(target)
+        if (paused && !disposed && id === guid.value) await player.setPaused(true)
+      } catch {
+        /* retry below after the command has settled */
+      } finally {
+        recovering = false
+        lastTime = Date.now()
+      }
+      if (!disposed && guid.value === id && player.state.value.error) recover()
+    }, desktopRetryDelays[retry.value++])
     return true
   }
   function tick() {

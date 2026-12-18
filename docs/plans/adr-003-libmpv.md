@@ -119,22 +119,6 @@ genannte Rückfallebene (eigenes natives Fenster) braucht es nicht.
 | Videofläche (EGL, Subsurface, Swap, Größe) | `src/render.rs` |
 | Wiedergabeweg, zur Kompilierzeit gewählt | `src/commands/playback.rs` |
 
-### Live gemessen gegen den Testserver
-
-```
-2. Server antwortet: HTTP 200   direct_play=true   Dauer 6158s  1480x1080
-6. Wiedergabe gestartet (im App-Prozess)
-   Position: 1.83s / 6158.18s
-mpv-Prozesse während der Wiedergabe: 0
-```
-
-Fortsetzen: `PLAY_START=120` beginnt mit `Position: 120.00s` und läuft von dort weiter — die
-Startposition wird also über `--start` auch im eigenen Prozess angewandt.
-
-Bild im Fenster (Kriterium 2): `NATIVPRUEFUNG 120 Bilder in 3.90 s = 30.8 fps · Größe 2800x1800`
-bei `mpv-Prozesse: 0`, vom Nutzer bestätigt. Die 30,8 statt 60 fps sind kein Rückschritt: die
-Quelle liefert 30 Bilder/s, der Takt kommt jetzt von mpv statt von der Schleife.
-
 ### Bewusst offen
 
 * **Prozessisolation ist verloren.** Ein Absturz in libmpv beendet die App. Das ist der Preis
@@ -144,4 +128,4 @@ Quelle liefert 30 Bilder/s, der Takt kommt jetzt von mpv statt von der Schleife.
 * **HDR** wird bei eingebetteter Wiedergabe unter Linux auf SDR abgebildet.
   Die RGBA8-Oberfläche überträgt keine HDR-Metadaten. Die App meldet diesen
   Renderer deshalb als SDR-fähig. Einzelheiten zur Prüfung stehen im
-  [Leitfaden zur Desktop-Wiedergabe](dolores-remote-playback.md).
+  [Leitfaden zur Desktop-Wiedergabe](../docs/developer-guide/desktop-playback.md).

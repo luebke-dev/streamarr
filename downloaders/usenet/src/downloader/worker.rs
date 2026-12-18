@@ -63,6 +63,7 @@ fn sanitize_destination(root: &Path, requested: Option<&str>, fallback_name: &st
 
 pub type JobStore = Arc<RwLock<HashMap<Uuid, Job>>>;
 
+#[derive(Clone)]
 pub struct DownloadWorker {
     config: Config,
     queue: Arc<PriorityQueue>,
@@ -83,16 +84,7 @@ impl DownloadWorker {
         webhook_client: Arc<WebhookClient>,
         control: Arc<DownloadControl>,
     ) -> Self {
-        let timeout = Duration::from_secs(config.nntp.timeout_secs);
-        let pipeline_depth = config.nntp.pipeline_requests;
-        let nntp_pool = Arc::new(if config.backup_servers.is_empty() {
-            NntpPool::new(config.usenet.clone(), timeout)
-                .with_pipeline_depth(pipeline_depth)
-        } else {
-            info!("Configured {} backup server(s)", config.backup_servers.len());
-            NntpPool::with_backups(config.usenet.clone(), config.backup_servers.clone(), timeout)
-                .with_pipeline_depth(pipeline_depth)
-        });
+        let nntp_pool = Self::pool(&config);
         let article_cache = ArticleCache::new(config.download.article_cache_mb * 1024 * 1024);
         Self {
             config,
@@ -106,26 +98,46 @@ impl DownloadWorker {
         }
     }
 
-    pub async fn run(self: Arc<Self>) {
+    fn pool(config: &Config) -> Arc<NntpPool> {
+        let timeout = Duration::from_secs(config.nntp.timeout_secs);
+        Arc::new(NntpPool::with_backups(config.usenet.clone(), config.backup_servers.clone(), timeout)
+            .with_pipeline_depth(config.nntp.pipeline_requests))
+    }
+
+    pub async fn run(mut self) {
         let semaphore = Arc::new(tokio::sync::Semaphore::new(
             self.config.download.max_concurrent_jobs,
         ));
 
-        self.nntp_pool.prewarm().await;
-
-        let pool = self.nntp_pool.clone();
-        let _keepalive_handle = tokio::spawn(async move {
-            loop {
-                tokio::time::sleep(Duration::from_secs(60)).await;
-                pool.keepalive_all().await;
-            }
-        });
-
+        let defaults = self.config.usenet.clone();
+        if defaults.provider().as_ref() == Some(&defaults) {
+            self.nntp_pool.prewarm().await;
+        }
+        let mut keepalive = tokio::time::interval(Duration::from_secs(60));
+        keepalive.tick().await;
         loop {
             // Don't start new jobs while globally paused (queued jobs wait).
             self.control.wait_if_paused().await;
-            let entry = self.queue.pop_wait().await;
+            let entry = tokio::select! {
+                entry = self.queue.pop_wait() => entry,
+                _ = keepalive.tick() => {
+                    let pool = self.nntp_pool.clone();
+                    tokio::spawn(async move { pool.keepalive_all().await });
+                    continue;
+                }
+            };
             let permit = semaphore.clone().acquire_owned().await.unwrap();
+            // Jobs already in flight retain their own pool until completion.
+            let provider = loop {
+                if let Some(provider) = defaults.provider() {
+                    break provider;
+                }
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            };
+            if self.config.usenet != provider {
+                self.config.usenet = provider;
+                self.nntp_pool = Self::pool(&self.config);
+            }
             let worker = self.clone();
 
             tokio::spawn(async move {

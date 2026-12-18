@@ -152,6 +152,7 @@ class DownloadService:
         return {
             (row.downloader_id, row.external_id): self._build_display_title(row)["display_title"]
             for row in reversed(rows)
+            if row.external_id is not None
         }
 
     async def _with_media(self, query) -> list[Download]:

@@ -120,6 +120,8 @@ nav:
   - Development:
     - Overview: developer-guide/overview.md
     - Versioning & Releases: developer-guide/releases.md
+    - Desktop releases: developer-guide/desktop-release.md
+    - Desktop playback: developer-guide/desktop-playback.md
   - Deployment:
     - Overview: deployment/overview.md
 

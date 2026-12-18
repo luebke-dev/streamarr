@@ -584,6 +584,17 @@ impl Default for PlayerState {
 }
 
 impl PlayerState {
+    /// A truncated HTTP response can produce a clean end-file event. Only
+    /// complete a known-length title when the last timestamp is near its end.
+    /// Both timestamps are absolute, including on a resumed HLS playlist.
+    pub fn finish_file(&mut self, failed: bool) -> bool {
+        let tolerance = (self.duration * 0.02).min(5.0);
+        self.ended = !failed
+            && self.loaded
+            && (self.duration <= 0.0 || self.position + tolerance >= self.duration);
+        self.ended
+    }
+
     /// How far through the file we are, 0.0 to 1.0.
     pub fn progress(&self) -> f64 {
         if self.duration <= 0.0 {
@@ -1659,6 +1670,35 @@ mod tests {
         assert!(!state.apply_event("pause", &json!(true)), "keine Änderung");
         assert!(state.apply_event("pause", &json!(false)));
         assert!(!state.paused);
+    }
+
+    #[test]
+    fn truncated_episode_preserves_resume_position_even_on_clean_eof() {
+        let mut state = PlayerState {
+            loaded: true,
+            duration: 3026.976,
+            position: 356.5,
+            ..Default::default()
+        };
+        assert!(!state.finish_file(false));
+        assert!(!state.ended);
+        assert_eq!(state.position, 356.5);
+        state.position = 3026.1;
+        assert!(!state.finish_file(true));
+        assert!(state.finish_file(false));
+    }
+
+    #[test]
+    fn only_a_loaded_file_can_finish_and_short_clips_keep_their_tail() {
+        let mut state = PlayerState::default();
+        assert!(!state.finish_file(false));
+        state.loaded = true;
+        assert!(state.finish_file(false)); // unknown duration
+        state.duration = 4.0;
+        state.position = 1.0;
+        assert!(!state.finish_file(false));
+        state.position = 3.95;
+        assert!(state.finish_file(false));
     }
 
     #[test]
