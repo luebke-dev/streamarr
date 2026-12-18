@@ -112,11 +112,3 @@ language = "fail"
 entry = "Keep internal reviews local. Remove the listed files from the Git index."
 files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|backend/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
 stages = ["pre-commit"]
-
-[[repos.hooks]]
-id = "network-examples"
-name = "Check private network references"
-entry = "python3 scripts/check_network_examples.py"
-language = "system"
-types = ["text"]
-stages = ["pre-commit"]

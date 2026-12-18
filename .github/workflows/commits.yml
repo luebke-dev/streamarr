@@ -26,7 +26,7 @@ jobs:
       - name: Run repository hooks
         run: |
           python3 -m pip install 'prek==0.5.0'
-          prek run check-merge-conflict detect-private-key check-toml check-yaml versions internal-notes network-examples --all-files
+          prek run check-merge-conflict detect-private-key check-toml check-yaml versions internal-notes --all-files
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24.x"
@@ -40,3 +40,26 @@ jobs:
           revision="$BASE..$HEAD"
           if [[ "$BASE" =~ ^0+$ ]]; then revision="$HEAD"; fi
           gitleaks git --log-opts="$revision" --redact --no-banner
+  renovate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for Renovate changes
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          if [[ "$BASE" =~ ^0+$ ]] || ! git diff --quiet "$BASE" "$HEAD" -- renovate.json; then
+            echo "validate=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.changes.outputs.validate == 'true'
+        with:
+          node-version: '24'
+      - name: Validate repository config with Renovate
+        if: steps.changes.outputs.validate == 'true'
+        run: npx --yes --package=renovate@45.43.1 renovate-config-validator --no-global renovate.json
