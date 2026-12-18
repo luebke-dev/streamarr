@@ -267,7 +267,7 @@ write_env_file() {
     if [[ "$ENABLE_LIGHTRAYS" == true ]]; then profiles+=(gaming); fi
     (umask 077; set -C; cat > "$env_path" <<EOF
 DATA_DIR=$DATA_DIR
-IMAGE_TAG=${IMAGE_TAG:-stable}
+IMAGE_TAG=${IMAGE_TAG:-main}
 PROJECT_ROOT=$INSTALL_DIR
 FRONTEND_PORT=$FRONTEND_PORT
 FRONTEND_BIND=127.0.0.1

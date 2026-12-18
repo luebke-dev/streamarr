@@ -31,7 +31,7 @@ jobs:
       matrix:
         mode: [standalone, installer]
     env:
-      IMAGE_TAG: ${{ inputs.image_tag || 'stable' }}
+      IMAGE_TAG: ${{ inputs.image_tag || 'main' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:

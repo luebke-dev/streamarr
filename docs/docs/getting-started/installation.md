@@ -10,8 +10,7 @@ The preview uses `main` until the first stable release. On a Linux host with Doc
 
 ```bash
 mkdir streamarr && cd streamarr
-curl -fsSLo compose.yaml https://streamarr.luebke.dev/compose.yaml
-echo IMAGE_TAG=main > .env
+curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
 docker compose up -d --wait --wait-timeout 300
 ```
 
@@ -29,7 +28,7 @@ Follow [Quick Start](quick-start.md) to create the administrator, enable a libra
 
 ### Optional services
 
-Create a file named `.env` next to `compose.yaml` and set its permissions to `600`. [Download the example](https://streamarr.luebke.dev/streamarr.env.example) for additional options. A minimal example for an installation on a dedicated disk is
+Create a file named `.env` next to `compose.yaml` and set its permissions to `600`. [Download the example](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/.env.example) for additional options. A minimal example for an installation on a dedicated disk is
 
 ```dotenv
 DATA_DIR=/srv/streamarr/data
@@ -86,13 +85,13 @@ In `.env`, set `DATA_DIR` to the **absolute path of your existing data** and `DO
 
 ### Updates and recovery
 
-Leave `IMAGE_TAG` unset for stable releases. Set one value in `.env` to select the same channel for all Streamarr containers.
+During the preview, leaving `IMAGE_TAG` unset selects the latest tested `main` build. Set one value in `.env` to select the same channel for all Streamarr containers.
 
 | IMAGE_TAG | Updates |
 | --- | --- |
-| `stable` | Default monthly release and fixes. `latest` is an alias. |
+| `stable` | Monthly releases and fixes once published. `latest` is an alias. |
 | `beta` | Previews followed by the final release. |
-| `dev` | Tested development builds from main. |
+| `main` or `dev` | Tested development builds. The preview defaults to `main`. |
 | `2026.12` | Only stable fixes for December 2026. |
 | `2026.12.1` | One specific release. |
 

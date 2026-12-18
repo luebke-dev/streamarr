@@ -26,8 +26,7 @@ For the current preview on Linux with Docker Compose 2.24 or newer, run
 
 ```bash
 mkdir streamarr && cd streamarr
-curl -fsSLo compose.yaml https://streamarr.luebke.dev/compose.yaml
-echo IMAGE_TAG=main > .env
+curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
 docker compose up -d --wait --wait-timeout 300
 ```
 

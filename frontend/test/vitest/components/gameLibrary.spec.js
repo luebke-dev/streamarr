@@ -1,3 +1,4 @@
+import { createPinia } from 'pinia'
 import { mount } from '@vue/test-utils'
 import { describe, expect, it, vi } from 'vitest'
 import { nextTick } from 'vue'
@@ -19,6 +20,7 @@ describe('game library', () => {
     const wrapper = mount(LatestItemsSection, {
       props: { section: { rendered_items: [game, other] }, mediaType: 'GAMES' },
       global: {
+        plugins: [createPinia()],
         mocks: { $t: (key) => key },
         stubs: {
           'q-btn': { template: '<button />' },
@@ -54,6 +56,7 @@ describe('games carousel', () => {
     const wrapper = mount(Hero, {
       props: { section: { rendered_items: [hit] }, mediaType: 'GAMES' },
       global: {
+        plugins: [createPinia()],
         mocks: { $t: (key) => key },
         stubs: {
           HeroCarousel: {

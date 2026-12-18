@@ -21,8 +21,9 @@ for name,svc in services.items():
         assert svc["healthcheck"],name
     if name != "frontend":
         assert not svc.get("ports"),name
-assert services["backend"]["image"].endswith(":stable")
-assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":stable")
+for name in ("backend", "frontend", "worker", "scheduler", "migrate"):
+    assert services[name]["image"].endswith(":main"), name
+assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":main")
 assert services["frontend"]["ports"][0]["host_ip"]=="127.0.0.1"
 assert services["backend"]["depends_on"]["migrate"]["condition"]=="service_completed_successfully"
 assert services["db"]["depends_on"]["init"]["condition"]=="service_completed_successfully"
@@ -40,6 +41,7 @@ ENABLE_LIGHTRAYS=true
 ENABLE_SABNZBD=true
 write_env_file
 test "$(stat -c %a .env)" = 600
+grep -qx "IMAGE_TAG=main" .env
 if (write_env_file) >/dev/null 2>&1; then exit 1; fi
 docker compose config --services | sort >actual
 printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsearch lightrays sabnzbd | sort | diff -u - actual
