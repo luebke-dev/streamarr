@@ -1,6 +1,6 @@
 <template>
   <transition name="slide-up">
-    <div v-if="playerStore.isVisible" class="audio-player" :style="bottomOffsetStyle">
+    <div v-if="playerStore.isVisible" class="audio-player">
       <div
         v-if="playerStore.error || playerStore.statusMessage"
         class="audio-notice row items-center no-wrap q-px-md q-py-xs"
@@ -301,23 +301,6 @@ import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 
-/**
- * Pixels to lift the bar by.
- *
- * On a phone this component no longer owns the bottom edge: the layout's bottom
- * navigation does, and two fixed elements would overlap.
- */
-const props = defineProps({
-  bottomOffset: {
-    type: Number,
-    default: 0,
-  },
-})
-
-const bottomOffsetStyle = computed(() =>
-  props.bottomOffset ? { bottom: `${props.bottomOffset}px` } : null,
-)
-
 const router = useRouter()
 const playerStore = useAudioPlayerStore()
 const noticeKey = computed(() => {
@@ -388,11 +371,6 @@ async function playFromQueue(idx) {
 
 <style lang="scss" scoped>
 .audio-player {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  z-index: 2000;
   background: var(--q-dark, #1d1d1d);
   border-top: 1px solid rgba(255, 255, 255, 0.1);
 }
@@ -413,10 +391,6 @@ async function playFromQueue(idx) {
 }
 
 .audio-notice {
-  position: absolute;
-  bottom: 100%;
-  left: 0;
-  right: 0;
   background: #17191f;
   color: white;
   font-size: 13px;
