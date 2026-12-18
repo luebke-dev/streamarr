@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import NotRequired, TypedDict
 
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.downloads import Download
@@ -50,6 +50,29 @@ class _Cleanup(TypedDict):
     reacquire_enqueued: NotRequired[int]
     items_checked: NotRequired[int]
     duplicates_removed: NotRequired[int]
+
+
+_ORPHAN_PAGE_SIZE = 250
+
+
+def _confirmed_missing(rows):
+    missing = []
+    for guid, name, device in rows:
+        if not name or not Path(name).is_absolute():
+            continue
+        path = Path(name)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            try:
+                parent = path.parent.stat()
+            except OSError:
+                continue
+            if device is None or parent.st_dev == device:
+                missing.append((guid, name))
+        except OSError:
+            continue
+    return missing
 
 
 def cleanup_session_temp_files(
@@ -372,6 +395,24 @@ class StorageCleanupService:
 
         return result
 
+    async def _reacquire_missing(self, guids: set) -> int:
+        from streamarr.services.monitoring import (
+            enqueue_backfill,
+            favorite_autodownload_enabled,
+            favorite_missing_leaves,
+        )
+
+        if self.db is None or not await favorite_autodownload_enabled(self.db):
+            return 0
+        queued = 0
+        while guids:
+            batch = {guids.pop() for _ in range(min(len(guids), _ORPHAN_PAGE_SIZE))}
+            protected = await self._collect_protected_lineage(batch)
+            missing = await favorite_missing_leaves(self.db, list(protected))
+            if missing:
+                queued += await enqueue_backfill(missing, None)
+        return queued
+
     async def cleanup_orphaned_media_files(self) -> _Cleanup:
         """Find and clean up MediaFile records whose files no longer exist on disk.
 
@@ -388,49 +429,48 @@ class StorageCleanupService:
         }
 
         try:
-            files_result = await self.db.execute(select(MediaFile))
-            media_files = files_result.scalars().all()
-            result["files_checked"] = len(media_files)
-
+            # LibraryScanner owns managed paths, including rename detection.
+            # Only inspect legacy files here. A missing mount is not a deletion.
+            cursor = None
             orphaned_item_guids: set = set()
-            for media_file in media_files:
-                if media_file.file_path and not Path(media_file.file_path).exists():
-                    logger.info(
-                        "Orphaned media file record: %s -> %s",
-                        media_file.guid, media_file.file_path,
-                    )
-                    orphaned_item_guids.add(media_file.media_item_guid)
-                    await self.db.delete(media_file)
-                    result["orphaned_records"] += 1
-
-            if result["orphaned_records"] > 0:
-                await self.db.commit()
-
-            # A monitored/favorited item that just lost its file must be
-            # re-acquired (don't wait up to 6h for the reconcile sweep).
-            if orphaned_item_guids:
-                to_reacquire = await self._collect_protected_lineage(
-                    orphaned_item_guids
+            while True:
+                query = (
+                    select(MediaFile.guid, MediaFile.file_path, MediaFile.filesystem_device)
+                    .where(MediaFile.library_root.is_(None), MediaFile.library_guid.is_(None))
+                    .order_by(MediaFile.guid)
+                    .limit(_ORPHAN_PAGE_SIZE)
                 )
-                if to_reacquire:
-                    try:
-                        from streamarr.worker import (
-                            auto_download_media_item,
-                            search_media_item_releases,
+                if cursor is not None:
+                    query = query.where(MediaFile.guid > cursor)
+                rows = (await self.db.execute(query)).all()
+                if not rows:
+                    break
+                cursor = rows[-1].guid
+                result["files_checked"] += len(rows)
+                missing = await asyncio.to_thread(_confirmed_missing, rows)
+                if missing:
+                    # Re-check the binding in case a scan claimed or renamed it.
+                    removed = await self.db.scalars(
+                        delete(MediaFile)
+                        .where(
+                            MediaFile.library_root.is_(None),
+                            MediaFile.library_guid.is_(None),
+                            tuple_(MediaFile.guid, MediaFile.file_path).in_(missing),
                         )
+                        .returning(MediaFile.media_item_guid)
+                    )
+                    ids = removed.all()
+                    result["orphaned_records"] += len(ids)
+                    orphaned_item_guids.update(ids)
+                if len(rows) < _ORPHAN_PAGE_SIZE:
+                    break
 
-                        for g in to_reacquire:
-                            await search_media_item_releases.kiq(
-                                str(g), None, force=True
-                            )
-                            await auto_download_media_item.kiq(
-                                str(g), None, None, backfill=True
-                            )
-                        result["reacquire_enqueued"] = len(to_reacquire)
-                    except Exception as e:
-                        logger.warning(
-                            "Failed to enqueue re-acquisition: %s", e
-                        )
+            if result["orphaned_records"]:
+                await self.db.commit()
+                try:
+                    result["reacquire_enqueued"] = await self._reacquire_missing(orphaned_item_guids)
+                except Exception:
+                    logger.warning("Failed to enqueue re-acquisition", exc_info=True)
 
             logger.info(
                 "Orphaned media files check: %s checked, %s orphaned records removed",

@@ -415,7 +415,7 @@ class TestOrphanedMediaFilesCleanupDB:
         orphan = MediaFile(
             guid=uuid.uuid4(),
             media_item_guid=item.guid,
-            file_path="/nonexistent/path/movie.mkv",
+            file_path=str(tmp_path / "missing.mkv"),
             file_size=1000,
             codec="h264",
             width=1920,
@@ -572,3 +572,30 @@ class TestLibraryDuplicatesCleanupDB:
 
         assert result["items_checked"] == 1
         assert result["duplicates_removed"] == 0
+
+
+@pytest.mark.asyncio
+async def test_orphan_pages_skip_unavailable_and_scanner_owned_paths(db_session, tmp_path, monkeypatch):
+    from streamarr.models.media import MediaFile, MediaItem, MediaType
+    from streamarr.services import storage_cleanup
+
+    monkeypatch.setattr(storage_cleanup, "_ORPHAN_PAGE_SIZE", 1)
+    item = MediaItem(guid=uuid.uuid4(), title="Movie", media_type=MediaType.MOVIES)
+    db_session.add(item)
+    await db_session.flush()
+    for path, data in [
+        ("offline/movie.mkv", {}),
+        ("managed.mkv", {"library_root": str(tmp_path)}),
+        ("unmounted.mkv", {"filesystem_device": tmp_path.stat().st_dev + 1}),
+        ("lost.mkv", {}),
+    ]:
+        db_session.add(MediaFile(
+            guid=uuid.uuid4(), media_item_guid=item.guid,
+            file_path=str(tmp_path / path), file_size=100, **data,
+        ))
+    await db_session.commit()
+    result = await StorageCleanupService(db=db_session).cleanup_orphaned_media_files()
+    assert not result["errors"]
+    assert result["files_checked"] == 3
+    assert result["orphaned_records"] == 1
+    assert result["reacquire_enqueued"] == 0
