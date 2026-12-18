@@ -23,16 +23,6 @@ impl JobStatus {
             Self::Cancelled => "cancelled",
         }
     }
-
-    pub fn from_str(s: &str) -> Self {
-        match s {
-            "downloading" => Self::Downloading,
-            "completed" | "done" => Self::Completed,
-            "failed" => Self::Failed,
-            "cancelled" => Self::Cancelled,
-            _ => Self::Queued,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

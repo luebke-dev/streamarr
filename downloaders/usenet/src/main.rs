@@ -24,7 +24,7 @@ use tracing::info;
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     rustls::crypto::ring::default_provider()
         .install_default()
-        .expect("Failed to install rustls crypto provider");
+        .map_err(|_| "Failed to install rustls crypto provider")?;
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -48,18 +48,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let jobs: JobStore = Arc::new(RwLock::new(HashMap::new()));
     let queue = Arc::new(PriorityQueue::new());
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox()));
+    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
     let control = Arc::new(DownloadControl::new(config.download.speed_limit_kbps));
 
-    // Webhook outbox redelivery: attempt undelivered terminal events on startup
-    // and every 60s thereafter so completions survive backend downtime.
-    let redeliver_client = webhook_client.clone();
-    tokio::spawn(async move {
-        loop {
-            redeliver_client.redeliver_pending().await;
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    });
+    tokio::spawn(webhook_client.clone().redelivery_loop());
 
     // Restore pending jobs from DB
     let pending_jobs = db
@@ -67,7 +59,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|e| format!("Failed to load pending jobs: {}", e))?;
 
     if !pending_jobs.is_empty() {
-        info!("Restoring {} pending jobs from database", pending_jobs.len());
+        info!(
+            "Restoring {} pending jobs from database",
+            pending_jobs.len()
+        );
         let mut job_map = jobs.write().await;
         for job in pending_jobs {
             let entry = QueueEntry {
@@ -101,8 +96,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http_client: reqwest::Client::new(),
     };
 
-    let app = api::router(state)
-        .layer(tower_http::trace::TraceLayer::new_for_http());
+    let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
     info!("Starting server on {}", addr);

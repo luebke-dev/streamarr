@@ -3,6 +3,7 @@ use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
 use std::path::Path;
 use std::sync::Mutex;
+use streamarr_downloader_common::database::{counter, field, optional, sql_counter};
 use uuid::Uuid;
 
 pub struct Database {
@@ -11,13 +12,7 @@ pub struct Database {
 
 impl Database {
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
-        if let Some(parent) = path.parent() {
-            std::fs::create_dir_all(parent).ok();
-        }
-
-        let conn = Connection::open(path)?;
-        conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;")?;
-
+        let conn = streamarr_downloader_common::database::open(path)?;
         conn.execute_batch(
             "CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
@@ -44,6 +39,7 @@ impl Database {
             .prepare("SELECT 1 FROM pragma_table_info('jobs') WHERE name = 'speed_bps'")?
             .query_map([], |_| Ok(()))?
             .next()
+            .transpose()?
             .is_some();
         if !has_speed {
             conn.execute(
@@ -52,27 +48,13 @@ impl Database {
             )?;
         }
 
-        // Outbox for terminal webhook events that could not be delivered live.
-        // Guarantees completion/failure notifications survive backend downtime.
-        conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS pending_webhooks (
-                id          TEXT PRIMARY KEY,
-                url         TEXT NOT NULL,
-                event_type  TEXT NOT NULL,
-                payload     TEXT NOT NULL,
-                job_id      TEXT NOT NULL,
-                created_at  TEXT NOT NULL,
-                attempts    INTEGER NOT NULL DEFAULT 0
-            );",
-        )?;
-
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
     }
 
     pub fn insert_job(&self, job: &Job) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "INSERT INTO jobs (id, name, status, priority, category, destination, webhook_url,
              nzb_content, progress, error, created_at, started_at, completed_at, total_bytes, downloaded_bytes, speed_bps)
@@ -91,9 +73,9 @@ impl Database {
                 job.created_at.to_rfc3339(),
                 job.started_at.map(|t| t.to_rfc3339()),
                 job.completed_at.map(|t| t.to_rfc3339()),
-                job.total_bytes as i64,
-                job.downloaded_bytes as i64,
-                job.speed_bps as i64,
+                sql_counter(job.total_bytes)?,
+                sql_counter(job.downloaded_bytes)?,
+                sql_counter(job.speed_bps)?,
             ],
         )?;
         Ok(())
@@ -107,7 +89,7 @@ impl Database {
         started_at: Option<DateTime<Utc>>,
         completed_at: Option<DateTime<Utc>>,
     ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "UPDATE jobs SET status = ?1, error = ?2, started_at = ?3, completed_at = ?4 WHERE id = ?5",
             params![
@@ -129,14 +111,14 @@ impl Database {
         total_bytes: u64,
         speed_bps: u64,
     ) -> Result<(), rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
             "UPDATE jobs SET progress = ?1, downloaded_bytes = ?2, total_bytes = ?3, speed_bps = ?4 WHERE id = ?5",
             params![
                 progress,
-                downloaded_bytes as i64,
-                total_bytes as i64,
-                speed_bps as i64,
+                sql_counter(downloaded_bytes)?,
+                sql_counter(total_bytes)?,
+                sql_counter(speed_bps)?,
                 id.to_string(),
             ],
         )?;
@@ -144,7 +126,7 @@ impl Database {
     }
 
     pub fn get_all_jobs(&self) -> Result<Vec<Job>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
             "SELECT id, name, status, priority, category, destination, webhook_url,
              nzb_content, progress, error, created_at, started_at, completed_at,
@@ -152,21 +134,21 @@ impl Database {
         )?;
 
         let jobs = stmt
-            .query_map([], |row| row_to_job(row))?
+            .query_map([], row_to_job)?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(jobs)
     }
 
     pub fn get_job(&self, id: &Uuid) -> Result<Option<Job>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
             "SELECT id, name, status, priority, category, destination, webhook_url,
              nzb_content, progress, error, created_at, started_at, completed_at,
              total_bytes, downloaded_bytes, speed_bps FROM jobs WHERE id = ?1",
         )?;
 
-        let mut rows = stmt.query_map(params![id.to_string()], |row| row_to_job(row))?;
+        let mut rows = stmt.query_map(params![id.to_string()], row_to_job)?;
         match rows.next() {
             Some(Ok(job)) => Ok(Some(job)),
             Some(Err(e)) => Err(e),
@@ -177,7 +159,7 @@ impl Database {
     /// Load jobs that need to be re-queued after restart.
     /// Resets `downloading` jobs back to `queued`.
     pub fn load_pending_jobs(&self) -> Result<Vec<Job>, rusqlite::Error> {
-        let conn = self.conn.lock().unwrap();
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
 
         // Reset downloading -> queued
         conn.execute(
@@ -192,7 +174,7 @@ impl Database {
         )?;
 
         let jobs = stmt
-            .query_map([], |row| row_to_job(row))?
+            .query_map([], row_to_job)?
             .collect::<Result<Vec<_>, _>>()?;
 
         Ok(jobs)
@@ -204,19 +186,10 @@ impl Database {
 }
 
 fn row_to_job(row: &rusqlite::Row) -> Result<Job, rusqlite::Error> {
-    let id_str: String = row.get(0)?;
-    let status_str: String = row.get(2)?;
-    let created_at_str: String = row.get(10)?;
-    let started_at_str: Option<String> = row.get(11)?;
-    let completed_at_str: Option<String> = row.get(12)?;
-    let total_bytes: i64 = row.get(13)?;
-    let downloaded_bytes: i64 = row.get(14)?;
-    let speed_bps: i64 = row.get(15)?;
-
     Ok(Job {
-        id: Uuid::parse_str(&id_str).unwrap_or_default(),
+        id: field(row, 0)?,
         name: row.get(1)?,
-        status: str_to_status(&status_str),
+        status: field(row, 2)?,
         priority: row.get::<_, u8>(3)?,
         category: row.get(4)?,
         destination: row.get(5)?,
@@ -224,18 +197,12 @@ fn row_to_job(row: &rusqlite::Row) -> Result<Job, rusqlite::Error> {
         nzb_content: row.get(7)?,
         progress: row.get(8)?,
         error: row.get(9)?,
-        created_at: DateTime::parse_from_rfc3339(&created_at_str)
-            .map(|t| t.with_timezone(&Utc))
-            .unwrap_or_default(),
-        started_at: started_at_str
-            .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-            .map(|t| t.with_timezone(&Utc)),
-        completed_at: completed_at_str
-            .and_then(|s| DateTime::parse_from_rfc3339(&s).ok())
-            .map(|t| t.with_timezone(&Utc)),
-        total_bytes: total_bytes as u64,
-        downloaded_bytes: downloaded_bytes as u64,
-        speed_bps: speed_bps as u64,
+        created_at: field(row, 10)?,
+        started_at: optional(row, 11)?,
+        completed_at: optional(row, 12)?,
+        total_bytes: counter(row, 13)?,
+        downloaded_bytes: counter(row, 14)?,
+        speed_bps: counter(row, 15)?,
     })
 }
 
@@ -247,17 +214,5 @@ fn status_to_str(status: &JobStatus) -> &'static str {
         JobStatus::Completed => "completed",
         JobStatus::Failed => "failed",
         JobStatus::Cancelled => "cancelled",
-    }
-}
-
-fn str_to_status(s: &str) -> JobStatus {
-    match s {
-        "queued" => JobStatus::Queued,
-        "downloading" => JobStatus::Downloading,
-        "paused" => JobStatus::Paused,
-        "completed" => JobStatus::Completed,
-        "failed" => JobStatus::Failed,
-        "cancelled" => JobStatus::Cancelled,
-        _ => JobStatus::Failed,
     }
 }

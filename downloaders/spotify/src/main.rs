@@ -41,23 +41,18 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     info!("Database opened at {}", config.database_path.display());
 
-    let session = spotify::authenticate(&config.spotify).await;
+    let session = spotify::authenticate(&config.spotify).await?;
     let session_lock: Arc<RwLock<Option<librespot_core::session::Session>>> =
         Arc::new(RwLock::new(Some(session)));
 
     let queue = Arc::new(PriorityQueue::new());
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox()));
+    for entry in db.load_pending_jobs()? {
+        queue.push(entry);
+    }
+    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
     let output_dir = Arc::new(PathBuf::from(&config.download_dir));
 
-    // Webhook outbox redelivery: attempt undelivered terminal events on startup
-    // and every 60s thereafter so completions survive backend downtime.
-    let redeliver_client = webhook_client.clone();
-    tokio::spawn(async move {
-        loop {
-            redeliver_client.redeliver_pending().await;
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    });
+    tokio::spawn(webhook_client.clone().redelivery_loop());
 
     let worker = spotify::DownloadWorker::new(
         session_lock.clone(),

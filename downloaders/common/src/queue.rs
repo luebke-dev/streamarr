@@ -17,16 +17,24 @@ impl PriorityQueue {
         }
     }
 
+    fn heap(&self) -> std::sync::MutexGuard<'_, BinaryHeap<QueueEntry>> {
+        self.heap.lock().unwrap_or_else(|poisoned| {
+            tracing::error!("Recovering poisoned downloader queue lock");
+            self.heap.clear_poison();
+            poisoned.into_inner()
+        })
+    }
+
     pub fn push(&self, entry: QueueEntry) {
         {
-            let mut heap = self.heap.lock().unwrap();
+            let mut heap = self.heap();
             heap.push(entry);
         }
         self.notify.notify_one();
     }
 
     pub fn pop(&self) -> Option<QueueEntry> {
-        let mut heap = self.heap.lock().unwrap();
+        let mut heap = self.heap();
         heap.pop()
     }
 
@@ -41,19 +49,17 @@ impl PriorityQueue {
     }
 
     pub fn remove(&self, job_id: &Uuid) -> bool {
-        let mut heap = self.heap.lock().unwrap();
+        let mut heap = self.heap();
         let before = heap.len();
-        let items: Vec<QueueEntry> = heap.drain().filter(|e| e.job_id != *job_id).collect();
-        let removed = before != items.len();
-        *heap = BinaryHeap::from(items);
-        removed
+        heap.retain(|entry| entry.job_id != *job_id);
+        before != heap.len()
     }
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
     pub fn len(&self) -> usize {
-        self.heap.lock().unwrap().len()
+        self.heap().len()
     }
 }
 

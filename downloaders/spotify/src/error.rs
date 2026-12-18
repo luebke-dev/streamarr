@@ -29,3 +29,10 @@ impl IntoResponse for AppError {
         (status, axum::Json(body)).into_response()
     }
 }
+
+impl From<rusqlite::Error> for AppError {
+    fn from(error: rusqlite::Error) -> Self {
+        tracing::error!("Downloader storage unavailable: {error}");
+        Self::Internal("Storage unavailable".into())
+    }
+}
