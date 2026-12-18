@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from streamarr.services import game_push as push
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 
 PATH = "/api/lightrays/sessions/push"
 

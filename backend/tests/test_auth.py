@@ -168,7 +168,7 @@ class TestAuthDependencies:
 
         token = jwt_handler.create_access_token({"sub": str(test_user.guid)})
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-        with patch("streamarr.auth.dependencies._enforce_user_policy", new_callable=AsyncMock):
+        with patch("streamarr.auth.dependencies.enforce_user_policy", new_callable=AsyncMock):
             user = await get_current_user_optional(
                 request=None, credentials=creds, session=mock_session
             )
@@ -245,7 +245,7 @@ class TestAuthDependencies:
 
         token = jwt_handler.create_access_token({"sub": str(test_user.guid)})
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-        with patch("streamarr.auth.dependencies._enforce_user_policy", new_callable=AsyncMock):
+        with patch("streamarr.auth.dependencies.enforce_user_policy", new_callable=AsyncMock):
             user = await get_current_user(
                 request=None, credentials=creds, session=mock_session
             )
@@ -255,7 +255,7 @@ class TestAuthDependencies:
     async def test_enforce_user_policy_blocks_inactive_schedule(self, test_user):
         from fastapi import HTTPException
 
-        from streamarr.auth.dependencies import _enforce_user_policy
+        from streamarr.auth.dependencies import enforce_user_policy
 
         permissions = MagicMock()
         permissions.access_schedule_active = False
@@ -269,7 +269,7 @@ class TestAuthDependencies:
                 return_value=permissions
             )
             with pytest.raises(HTTPException) as exc_info:
-                await _enforce_user_policy(test_user, mock_session, request=None)
+                await enforce_user_policy(test_user, mock_session, request=None)
 
         assert exc_info.value.status_code == 403
         assert "not allowed at this time" in exc_info.value.detail
@@ -278,7 +278,7 @@ class TestAuthDependencies:
     async def test_enforce_user_policy_blocks_remote_request(self, test_user):
         from fastapi import HTTPException
 
-        from streamarr.auth.dependencies import _enforce_user_policy
+        from streamarr.auth.dependencies import enforce_user_policy
 
         permissions = MagicMock()
         permissions.access_schedule_active = True
@@ -294,14 +294,14 @@ class TestAuthDependencies:
                 return_value=permissions
             )
             with pytest.raises(HTTPException) as exc_info:
-                await _enforce_user_policy(test_user, mock_session, request=request)
+                await enforce_user_policy(test_user, mock_session, request=request)
 
         assert exc_info.value.status_code == 403
         assert "Remote access" in exc_info.value.detail
 
     @pytest.mark.asyncio
     async def test_enforce_user_policy_allows_local_request(self, test_user):
-        from streamarr.auth.dependencies import _enforce_user_policy
+        from streamarr.auth.dependencies import enforce_user_policy
 
         permissions = MagicMock()
         permissions.access_schedule_active = True
@@ -316,7 +316,7 @@ class TestAuthDependencies:
             permission_service.return_value.resolve_user_permissions = AsyncMock(
                 return_value=permissions
             )
-            await _enforce_user_policy(test_user, mock_session, request=request)
+            await enforce_user_policy(test_user, mock_session, request=request)
 
     @pytest.mark.asyncio
     async def test_get_current_superuser_not_superuser(self, test_user):
@@ -393,7 +393,7 @@ class TestAuthDependencies:
 
         token = jwt_handler.create_refresh_token({"sub": str(test_user.guid)})
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
-        with patch("streamarr.auth.dependencies._enforce_user_policy", new_callable=AsyncMock):
+        with patch("streamarr.auth.dependencies.enforce_user_policy", new_callable=AsyncMock):
             user, jti = await verify_refresh_token(
                 request=None, credentials=creds, session=mock_session
             )
@@ -441,7 +441,7 @@ class TestAuthDependencies:
         token = jose_jwt.encode(payload, jwt_handler.secret_key, algorithm="HS256")
         creds = HTTPAuthorizationCredentials(scheme="Bearer", credentials=token)
         with (
-            patch("streamarr.auth.dependencies._enforce_user_policy", new_callable=AsyncMock),
+            patch("streamarr.auth.dependencies.enforce_user_policy", new_callable=AsyncMock),
             pytest.raises(HTTPException) as exc_info,
         ):
             await verify_refresh_token(

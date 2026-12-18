@@ -83,8 +83,8 @@ async def _invalidator_loop() -> None:
     finally:
         try:
             await r.aclose()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("Settings client close failed (%s)", type(exc).__name__)
 
 
 async def _ensure_invalidator_running() -> None:

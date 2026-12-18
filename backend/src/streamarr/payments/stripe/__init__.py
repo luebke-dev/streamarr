@@ -378,9 +378,9 @@ class Stripe(PaymentProviderPlugin):
         event_id = event.get("id") if isinstance(event, dict) else getattr(event, "id", None)
         if event_id:
             try:
-                from streamarr.services.rate_limiter import _get_redis
+                from streamarr.services.redis_client import get_redis
 
-                redis = await _get_redis()
+                redis = await get_redis()
                 key = f"streamarr:stripe_event:{event_id}"
                 if await redis.get(key):
                     logger.warning(
@@ -410,9 +410,9 @@ class Stripe(PaymentProviderPlugin):
         if not event_id:
             return
         try:
-            from streamarr.services.rate_limiter import _get_redis
+            from streamarr.services.redis_client import get_redis
 
-            redis = await _get_redis()
+            redis = await get_redis()
             key = f"streamarr:stripe_event:{event_id}"
             await redis.set(
                 key, "1", nx=True, ex=_WEBHOOK_IDEMPOTENCY_TTL_SECONDS,

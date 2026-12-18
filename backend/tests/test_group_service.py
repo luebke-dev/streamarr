@@ -493,3 +493,50 @@ class TestUserPermissions:
         assert (
             await service.check_audio_quality_access(test_user.guid, "lossy") is False
         )
+
+
+@pytest.mark.parametrize("period", [0, -1, None])
+def test_group_rate_period_must_be_positive(period):
+    from pydantic import ValidationError
+
+    with pytest.raises(ValidationError):
+        GroupCreate(name="Invalid", playback_period_minutes=period)
+    with pytest.raises(ValidationError):
+        GroupUpdate(prefetch_period_minutes=period)
+
+
+@pytest.mark.asyncio
+async def test_group_counts_and_permissions(db_session, test_user, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    service = GroupService(db_session)
+    for name, limit, period in [("A", 2, 60), ("B", 12, 1440)]:
+        group = await service.create_group(
+            GroupCreate(
+                name=name, playback_limit=limit, playback_period_minutes=period,
+                max_video_quality="fhd", max_audio_quality="lossy",
+            )
+        )
+        await service.add_user_to_group(test_user.guid, group.guid)
+    await service.create_group(GroupCreate(name="C"))
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    groups = await service.list_groups_with_count()
+    assert [(g.name, g.member_count) for g in groups] == [("A", 1), ("B", 1), ("C", 0)]
+    assert execute.await_count == 2
+    perms = await service.compute_user_permissions(test_user.guid)
+    assert (perms.playback_limit, perms.playback_period_minutes) == (12, 1440)
+    assert not await service.check_video_quality_access(test_user.guid, "unknown")
+    assert not await service.check_audio_quality_access(test_user.guid, "unknown")
+
+
+@pytest.mark.asyncio
+async def test_legacy_invalid_period_does_not_grant_unlimited_access(db_session, test_user):
+    service = GroupService(db_session)
+    group = await service.create_group(GroupCreate(name="Legacy", playback_limit=3))
+    await service.add_user_to_group(test_user.guid, group.guid)
+    group.playback_period_minutes = 0
+    await db_session.flush()
+    perms = await service.compute_user_permissions(test_user.guid)
+    assert perms.playback_limit == 0
+    assert perms.playback_period_minutes > 0

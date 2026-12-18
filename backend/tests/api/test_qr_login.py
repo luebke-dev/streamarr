@@ -67,12 +67,8 @@ async def test_removal_revokes_device_and_pending_grants(
 
 @pytest.mark.asyncio
 async def test_refresh_preserves_device_generation(client, test_user, db_session):
-    from streamarr.auth.dependencies import verify_refresh_token
     from streamarr.services.auth import AuthService
     from streamarr.services.device import DeviceService
-    from streamarr.web import app
-
-    app.dependency_overrides.pop(verify_refresh_token)
 
     service = DeviceService(db_session)
     device = await service.get_or_create_device(test_user.guid, "browser")
@@ -91,3 +87,22 @@ async def test_refresh_preserves_device_generation(client, test_user, db_session
     await service.deactivate_device(device.guid)
     headers = {"Authorization": "Bearer " + result.json()["refresh_token"]}
     assert (await client.post("/api/auth/refresh", headers=headers)).status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_local_pairing_requires_private_proof_and_consumes_same_grant(
+    client, user_headers
+):
+    pending = "/api/auth/qr/pending"
+    data = await grant(client, user_headers)
+    proof = {"verifier": data["verifier"]}
+    challenge = hashlib.sha256(data["verifier"].encode()).hexdigest()
+    other = await client.post(pending, json={"verifier": challenge})
+    assert other.json() == {"grant": None}
+    for _ in range(2):
+        result = await client.post(pending, json=proof)
+        assert result.headers["cache-control"] == "no-store"
+        assert result.json() == {"grant": data["grant"]}
+    assert (await client.post(EXCHANGE, json=data)).status_code == 200
+    assert (await client.post(pending, json=proof)).json() == {"grant": None}
+    assert (await client.post(EXCHANGE, json=data)).status_code == 401

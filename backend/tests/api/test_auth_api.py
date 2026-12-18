@@ -514,7 +514,7 @@ class TestOIDCCallback:
             }
             svc = mock_auth_service.return_value
             svc.get_or_create_oidc_user = AsyncMock(return_value=test_user)
-            svc._create_token_pair.return_value = ("access-token", "refresh-token", 1800)
+            svc.complete_device_login = AsyncMock(return_value=("access-token", "refresh-token", 1800))
 
             resp = await client.get(
                 "/api/auth/callback",

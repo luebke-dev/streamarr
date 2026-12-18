@@ -9,7 +9,7 @@ import httpx
 from streamarr.config import settings
 from streamarr.indexers.base import IndexerBase
 from streamarr.metadata.base import MetadataBase
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 from streamarr.utils.http import make_async_client
 from streamarr.utils.retry import http_with_retries
 

@@ -155,7 +155,8 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
 
     if not playlist_path.exists():
         deadline = asyncio.get_running_loop().time() + _PLAYLIST_STARTUP_WAIT_SECONDS
-        while not playlist_path.exists() and asyncio.get_running_loop().time() < deadline:
+        # FFmpeg runs outside this process and cannot signal an asyncio.Event.
+        while not playlist_path.exists() and asyncio.get_running_loop().time() < deadline:  # noqa: ASYNC110
             await asyncio.sleep(_PLAYLIST_STARTUP_POLL_SECONDS)
 
     if not playlist_path.exists():

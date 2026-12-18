@@ -230,73 +230,51 @@ class MassOperationService:
     ) -> tuple[int, int]:
         """Apply ``action`` to all ``items``. Returns (updated, skipped)."""
         kind = action["type"]
-        updated = 0
-        skipped = 0
-
+        changed = []
         if kind == "set_genre":
-            genre_names = list(action["values"])
-            mode = action.get("mode", "set")
-            genres = await self._get_or_create_genres(genre_names)
+            genres = await self._get_or_create_genres(list(action["values"]))
+            target = {g.name.lower() for g in genres}
+            replace = action.get("mode", "set") == "set"
             for item in items:
                 current = {g.name.lower() for g in (item.genres or [])}
-                new = {g.name.lower() for g in genres}
-                if mode == "set":
-                    if current == new:
-                        skipped += 1
+                if replace:
+                    if current == target:
                         continue
                     item.genres = list(genres)
-                    updated += 1
-                else:  # add
+                else:
                     missing = [g for g in genres if g.name.lower() not in current]
                     if not missing:
-                        skipped += 1
                         continue
                     item.genres = [*(item.genres or []), *missing]
-                    updated += 1
-        elif kind == "set_min_age":
-            value = int(action["value"])
+                changed.append(item)
+        else:
+            field, value = self._field_change(action)
             for item in items:
-                if item.min_age == value:
-                    skipped += 1
+                current = getattr(item, field)
+                if getattr(current, "value", current) == getattr(value, "value", value):
                     continue
-                item.min_age = value
-                updated += 1
-        elif kind == "set_availability":
-            value = AvailabilityStatus(action["value"])
-            for item in items:
-                current = item.availability_status
-                if getattr(current, "value", current) == value.value:
-                    skipped += 1
-                    continue
-                item.availability_status = value
-                updated += 1
-        elif kind == "set_description":
-            value = action["value"]
-            for item in items:
-                if item.description == value:
-                    skipped += 1
-                    continue
-                item.description = value
-                updated += 1
-        elif kind == "set_poster_path":
-            value = action["value"]
-            for item in items:
-                if item.poster_path == value:
-                    skipped += 1
-                    continue
-                item.poster_path = value
-                updated += 1
-        elif kind == "clear":
-            field_name = action["field"]
-            for item in items:
-                if getattr(item, field_name) is None:
-                    skipped += 1
-                    continue
-                setattr(item, field_name, None)
-                updated += 1
+                setattr(item, field, value)
+                changed.append(item)
 
         await self.db.commit()
-        return updated, skipped
+        from streamarr.services.media import MediaService
+
+        media = MediaService(self.db)
+        for item in changed:
+            await media.metadata_committed(item)
+        return len(changed), len(items) - len(changed)
+
+    @staticmethod
+    def _field_change(action):
+        kind = action["type"]
+        if kind == "clear":
+            return action["field"], None
+        value = action["value"]
+        if kind == "set_min_age":
+            return "min_age", int(value)
+        if kind == "set_availability":
+            return "availability_status", AvailabilityStatus(value)
+        return {"set_description": "description", "set_poster_path": "poster_path"}[kind], value
 
     async def _get_or_create_genres(
         self, names: list[str]

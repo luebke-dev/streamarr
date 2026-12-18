@@ -65,8 +65,14 @@ dev = [
 [tool.coverage.run]
 concurrency = ["greenlet"]
 
+[tool.ruff.lint.mccabe]
+max-complexity = 17
+
 [tool.ruff.lint]
 select = [
+    "ASYNC",  # Avoid blocking operations in coroutines
+    "S110",  # No silent exception handlers
+    "C901",  # Bound branching within a function
     "E",  # pycodestyle errors
     "W",  # pycodestyle warnings
     "F",  # pyflakes
@@ -85,6 +91,7 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S110"]
 # FastAPI dependency injection: current_user / db / session are injected for auth
 # enforcement even when not used directly in the function body
 "src/streamarr/api/**/*.py" = ["ARG001"]

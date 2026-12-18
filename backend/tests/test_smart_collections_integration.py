@@ -237,3 +237,75 @@ async def test_unresolved_refs_dont_break_run(db_session, monkeypatch):
     assert result.items_resolved == 0
     assert result.items_unresolved == 1
     assert result.items_added == 0
+
+
+@pytest.mark.asyncio
+async def test_fallback_batches_pairs_and_preserves_ambiguity(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from streamarr.smart_collections import resolver
+
+    movie = ListSourceMediaType.MOVIE
+
+    def film(name, year):
+        return MediaItem(
+            media_type="MOVIES", title=name, release_date=datetime(year, 1, 1, tzinfo=UTC)
+        )
+
+    first, second = film("First", 2021), film("Second", 2023)
+    db_session.add_all([first, second, film("Same", 2020), film("Same", 2020)])
+    await db_session.commit()
+    refs = [
+        ExternalRef("tmdb", str(i), movie, title=title, year=year)
+        for i, (title, year) in enumerate(
+            [("second", 2023), ("Same", 2020), ("FIRST", 2021), ("First", 2023), ("missing", None)]
+        )
+    ]
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    lookup = resolver.RefResolver(db_session)
+    result = await lookup.resolve(refs, media_type=movie)
+    assert result.resolved == [(refs[0], second), (refs[2], first)]
+    assert result.unresolved == [refs[1], refs[3], refs[4]]
+    # One provider query plus one title/year query, independent of the number of misses.
+    assert execute.await_count == 2
+    monkeypatch.setattr(resolver, "_BATCH_SIZE", 2)
+    assert await lookup.resolve(refs, media_type=movie) == result
+
+
+@pytest.mark.asyncio
+async def test_local_and_direct_matches_precede_fallback(db_session):
+    from streamarr.smart_collections.resolver import RefResolver
+
+    movie = ListSourceMediaType.MOVIE
+    item = MediaItem(media_type="MOVIES", title="Example", release_date=datetime(2011, 1, 1, tzinfo=UTC))
+    db_session.add(item)
+    await db_session.flush()
+    db_session.add(MediaExternalId(media_item_guid=item.guid, provider="tmdb", external_id="123"))
+    await db_session.commit()
+    local = ExternalRef("local", str(item.guid), movie)
+    direct = ExternalRef("tmdb", "123", movie)
+    fallback = ExternalRef("tmdb", "unknown", movie, title="Example", year=2011)
+    lookup = RefResolver(db_session)
+    result = await lookup.resolve([fallback, direct], media_type=movie)
+    assert result.resolved == [(direct, item)] and result.unresolved == [fallback]
+    result = await lookup.resolve([direct, local], media_type=movie)
+    assert result.resolved == [(local, item)] and result.unresolved == [direct]
+    strict = RefResolver(db_session, enable_title_year_fallback=False)
+    assert (await strict.resolve([fallback], media_type=movie)).unresolved == [fallback]
+
+
+@pytest.mark.asyncio
+async def test_local_refs_preserve_list_order_across_batches(db_session, monkeypatch):
+    from streamarr.smart_collections import resolver
+
+    monkeypatch.setattr(resolver, "_BATCH_SIZE", 2)
+    items = [MediaItem(media_type="MOVIES", title=str(i)) for i in range(3)]
+    db_session.add_all(items)
+    await db_session.commit()
+    movie = ListSourceMediaType.MOVIE
+    refs = [ExternalRef("local", str(item.guid), movie) for item in reversed(items)]
+    missing = ExternalRef("local", str(uuid.uuid4()), movie)
+    result = await resolver.RefResolver(db_session).resolve([*refs, missing], media_type=movie)
+    assert result.resolved == list(zip(refs, reversed(items), strict=True))
+    assert result.unresolved == [missing]

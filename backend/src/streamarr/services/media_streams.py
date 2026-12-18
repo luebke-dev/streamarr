@@ -9,7 +9,7 @@ from urllib.parse import quote
 
 from streamarr.libraries.base import structure_probe_data
 from streamarr.models.media import MediaFile, MediaItem
-from streamarr.services.media_serializer import load_media_extra_data
+from streamarr.utils.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
@@ -279,11 +279,8 @@ class MediaStreamOptionsService:
 
     @staticmethod
     def _managed_subtitle_streams(media_item: MediaItem) -> list[dict]:
-        raw_subtitles = (
-            load_media_extra_data(media_item).get("subtitles")
-            or load_media_extra_data(media_item).get("subtitle_tracks")
-            or []
-        )
+        extra = load_extra_data(media_item)
+        raw_subtitles = extra.get("subtitles") or extra.get("subtitle_tracks") or []
         if not isinstance(raw_subtitles, list):
             return []
 

@@ -3,7 +3,7 @@ from unittest.mock import AsyncMock
 
 from streamarr.services import system_monitor as monitor
 from streamarr.services import task_events, task_progress
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 
 
 def test_counters(tmp_path):
@@ -30,10 +30,10 @@ async def test_protected_snapshot(client, user_headers, admin_headers, monkeypat
     assert (
         await client.get("/api/system/monitor", headers=user_headers)
     ).status_code == 403
-    from streamarr.api.v1 import health
+    from streamarr.services import readiness
 
-    for name in ("_check_database", "_check_elasticsearch", "_check_redis"):
-        monkeypatch.setattr(health, name, AsyncMock(return_value=True))
+    for name in ("check_database", "check_elasticsearch", "check_redis"):
+        monkeypatch.setattr(readiness, name, AsyncMock(return_value=True))
     monkeypatch.setattr(monitor, "_worker", AsyncMock(side_effect=TimeoutError()))
     monkeypatch.setattr(monitor, "gaming_ready", AsyncMock(return_value=True))
     monkeypatch.setattr(monitor, "_gpu_samples", AsyncMock(return_value=[]))
@@ -83,3 +83,73 @@ async def test_unsupported_stop():
         assert not await task_progress.checkpoint(0)
     finally:
         await task_progress.finish_run("t")
+
+
+async def test_inventory_sampling_aggregates_status_and_artwork(
+    db_session, monkeypatch
+):
+    from contextlib import asynccontextmanager
+    from uuid import uuid4
+
+    from streamarr.models.downloader import Downloader
+    from streamarr.models.downloads import Download
+    from streamarr.models.media import MediaItem, MediaType
+    from streamarr.services import metrics_sampler as sampler
+    from streamarr.services import observability as metrics
+
+    client = Downloader(guid=uuid4(), type="nzb", label="Test", host="localhost")
+    db_session.add(client)
+    await db_session.flush()
+    for status, progress in [
+        ("downloading", 0),
+        ("downloading", 30),
+        ("DOWNLOADING", 90),
+        ("downloading", None),
+    ]:
+        db_session.add(
+            Download(
+                guid=uuid4(),
+                title="Demo",
+                type="movie",
+                downloader_id=client.guid,
+                status=status,
+                progress=progress,
+            )
+        )
+    db_session.add(
+        MediaItem(title="Demo", media_type=MediaType.MOVIES, poster_path="poster.jpg")
+    )
+    await db_session.flush()
+
+    @asynccontextmanager
+    async def session():
+        yield db_session
+
+    monkeypatch.setattr(sampler.sessionmanager, "session", session)
+    monkeypatch.setattr(sampler, "_sample_service_health", AsyncMock())
+    monkeypatch.setattr(sampler, "_sample_downloader_clients", AsyncMock())
+    monkeypatch.setattr(sampler, "_sample_storage", lambda: {})
+    await sampler.sample_inventory_metrics()
+
+    def samples(gauge):
+        return [
+            (s.labels, s.value) for series in gauge.collect() for s in series.samples
+        ]
+
+    assert samples(metrics.DOWNLOAD_PROGRESS_PERCENT) == [
+        ({"status": "downloading"}, 40)
+    ]
+    [(labels, count)] = samples(metrics.DOWNLOADS)
+    assert (
+        count == 4
+        and labels["media_type"] == "movie"
+        and labels["downloader_type"] == "nzb"
+    )
+    [(labels, count)] = samples(metrics.MEDIA_MISSING_ARTWORK)
+    assert count == 1 and labels["artwork_type"] == "backdrop"
+
+    await db_session.rollback()
+    await sampler.sample_inventory_metrics()
+    assert not samples(metrics.DOWNLOADS)
+    assert not samples(metrics.DOWNLOAD_PROGRESS_PERCENT)
+    assert not samples(metrics.MEDIA_MISSING_ARTWORK)

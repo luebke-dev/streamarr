@@ -487,7 +487,9 @@ class TestComputingServiceExtras:
     def test_build_ffmpeg_command_vaapi(self):
         from streamarr.services.computing import ComputingService
         svc = ComputingService.__new__(ComputingService)
-        hw_accel = {"type": "vaapi", "devices": ["/dev/dri/renderD128"], "encoder_suffix": ""}
+        from streamarr.services.computing import selected_acceleration
+
+        hw_accel = selected_acceleration("vaapi:/dev/dri/renderD128")
         cmd = svc._build_ffmpeg_command(
             input_path="/test.mkv",
             rel_output="/out.m3u8",
@@ -504,8 +506,9 @@ class TestComputingServiceExtras:
             burn_subtitles=False,
             hw_accel=hw_accel,
         )
-        assert "-hwaccel" in cmd
-        assert "vaapi" in cmd
+        assert cmd[cmd.index("-vaapi_device") + 1] == "/dev/dri/renderD128"
+        assert cmd[cmd.index("-c:v") + 1] == "h264_vaapi"
+        assert "hwupload" in cmd[cmd.index("-vf") + 1]
 
 
 # ============================================================================

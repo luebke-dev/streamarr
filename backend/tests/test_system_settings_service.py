@@ -463,3 +463,22 @@ class TestSettingsIntegration:
 
         invites = await system_settings.get_invite_settings()
         assert invites["enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_transcoding_batch_preserves_false_zero_and_empty(system_settings, db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    commit = AsyncMock(wraps=db_session.commit)
+    monkeypatch.setattr(db_session, "commit", commit)
+    result = await system_settings.update_transcoding_settings(
+        enabled=False, default_crf=0, allowed_audio_codecs=[], trickplay_cache_max_gb=0
+    )
+    commit.assert_awaited_once()
+    assert result["enabled"] is False
+    assert result["default_crf"] == 0
+    assert result["allowed_audio_codecs"] == []
+    assert result["trickplay_cache_max_gb"] == 0
+    with pytest.raises(ValueError):
+        await system_settings.update_transcoding_settings(enabled=True, trickplay_cache_max_gb=-1)
+    commit.assert_awaited_once()

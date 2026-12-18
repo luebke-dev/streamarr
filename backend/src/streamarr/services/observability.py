@@ -306,83 +306,28 @@ def set_inventory_stats(
     lists: dict[tuple[str, str, str], int],
     missing_artwork: dict[tuple[str, str], int],
 ) -> None:
-    MEDIA_ITEMS.clear()
-    for (media_type, availability_status), count in media_items.items():
-        MEDIA_ITEMS.labels(
-            media_type=media_type,
-            availability_status=availability_status,
-        ).set(count)
-
-    MEDIA_FILES.clear()
-    for media_type, count in media_files.items():
-        MEDIA_FILES.labels(media_type=media_type).set(count)
-
-    MEDIA_RELEASES.clear()
-    for media_type, count in media_releases.items():
-        MEDIA_RELEASES.labels(media_type=media_type).set(count)
-
-    DOWNLOADS.clear()
-    for (status, phase, media_type, downloader_type), count in downloads.items():
-        DOWNLOADS.labels(
-            status=status,
-            phase=phase,
-            media_type=media_type,
-            downloader_type=downloader_type,
-        ).set(count)
-
-    DOWNLOAD_PROGRESS_PERCENT.clear()
-    for status, progress in download_progress.items():
-        DOWNLOAD_PROGRESS_PERCENT.labels(status=status).set(progress)
-
-    DOWNLOADERS_CONFIGURED.clear()
-    for downloader_type, count in downloaders.items():
-        DOWNLOADERS_CONFIGURED.labels(downloader_type=downloader_type).set(count)
-
-    INDEXERS_CONFIGURED.clear()
-    for indexer_type, count in indexers.items():
-        INDEXERS_CONFIGURED.labels(indexer_type=indexer_type).set(count)
-
-    LIBRARIES_CONFIGURED.clear()
-    for (library_type, enabled), count in libraries.items():
-        LIBRARIES_CONFIGURED.labels(library_type=library_type, enabled=enabled).set(count)
-
-    USERS.clear()
-    for (active, superuser, email_verified), count in users.items():
-        USERS.labels(
-            active=active,
-            superuser=superuser,
-            email_verified=email_verified,
-        ).set(count)
-
-    DEVICES.clear()
-    for (active, trusted, playing), count in devices.items():
-        DEVICES.labels(active=active, trusted=trusted, playing=playing).set(count)
-
-    FAVORITES.clear()
-    for media_type, count in favorites.items():
-        FAVORITES.labels(media_type=media_type).set(count)
-
-    VIEWING_HISTORY.clear()
-    for (media_type, completed), count in viewing_history.items():
-        VIEWING_HISTORY.labels(media_type=media_type, completed=completed).set(count)
-
-    NOTIFICATIONS.clear()
-    for (notification_type, status), count in notifications.items():
-        NOTIFICATIONS.labels(
-            notification_type=notification_type,
-            status=status,
-        ).set(count)
-
-    LISTS.clear()
-    for (list_type, visibility, active), count in lists.items():
-        LISTS.labels(list_type=list_type, visibility=visibility, active=active).set(count)
-
-    MEDIA_MISSING_ARTWORK.clear()
-    for (media_type, artwork_type), count in missing_artwork.items():
-        MEDIA_MISSING_ARTWORK.labels(
-            media_type=media_type,
-            artwork_type=artwork_type,
-        ).set(count)
+    # Tuple keys follow the label order declared on each gauge.
+    for gauge, values in (
+        (MEDIA_ITEMS, media_items),
+        (MEDIA_FILES, media_files),
+        (MEDIA_RELEASES, media_releases),
+        (DOWNLOADS, downloads),
+        (DOWNLOAD_PROGRESS_PERCENT, download_progress),
+        (DOWNLOADERS_CONFIGURED, downloaders),
+        (INDEXERS_CONFIGURED, indexers),
+        (LIBRARIES_CONFIGURED, libraries),
+        (USERS, users),
+        (DEVICES, devices),
+        (FAVORITES, favorites),
+        (VIEWING_HISTORY, viewing_history),
+        (NOTIFICATIONS, notifications),
+        (LISTS, lists),
+        (MEDIA_MISSING_ARTWORK, missing_artwork),
+    ):
+        gauge.clear()
+        for key, value in values.items():
+            labels = key if isinstance(key, tuple) else (key,)
+            gauge.labels(*labels).set(value)
 
 
 def set_service_health(component: str, healthy: bool) -> None:

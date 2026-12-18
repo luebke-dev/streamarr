@@ -11,6 +11,7 @@ from urllib.parse import urljoin, urlparse, urlunparse
 import httpx
 from jose import jwt
 
+from streamarr.services.redis_client import get_redis
 from streamarr.utils.http import (
     CONNECT_ONLY_EXCEPTIONS,
     host_key,
@@ -374,9 +375,8 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
     """Atomically select one audio and PiP publisher across backend workers."""
     from redis.exceptions import WatchError
 
-    from streamarr.services.rate_limiter import _get_redis
 
-    redis = await _get_redis()
+    redis = await get_redis()
     key = f"{_session_key(sid)}:context"
     peers = f"{_session_key(sid)}:devices"
     async with redis.pipeline() as pipe:
@@ -421,10 +421,9 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
     if not rows:
         return []
 
-    from streamarr.services.rate_limiter import _get_redis
 
     fields = ("sampled_at", "client_kind", "resolution", "fps", "ping", "loss", "codec", "mbps")
-    redis = await _get_redis()
+    redis = await get_redis()
     async with redis.pipeline(transaction=False) as pipe:
         for row in rows:
             key = _session_key(row["session_id"])
@@ -468,9 +467,8 @@ async def owned_sessions(
         )
         response.raise_for_status()
         data = response.json()
-    from streamarr.services.rate_limiter import _get_redis
 
-    redis = await _get_redis()
+    redis = await get_redis()
     items = []
     for row in data["sessions"]:
         sid = row["session_id"]
@@ -613,9 +611,8 @@ async def reserve_session_slot(user_id: str, max_streams: int) -> str | None:
     already at the cap, so the caller can reject the launch before starting a
     Lightrays session. This closes the count→check→launch TOCTOU gap.
     """
-    from streamarr.services.rate_limiter import _get_redis
 
-    r = await _get_redis()
+    r = await get_redis()
     now = time.time()
     token = f"reserve:{uuid.uuid4().hex}"
     result = await r.eval(
@@ -637,9 +634,8 @@ async def release_session_slot(user_id: str, token: str) -> None:
     """Free a reservation placeholder created by :func:`reserve_session_slot`."""
     if not token:
         return
-    from streamarr.services.rate_limiter import _get_redis
 
-    r = await _get_redis()
+    r = await get_redis()
     await r.zrem(_user_set_key(user_id), token)
 
 
@@ -649,9 +645,8 @@ async def record_session(*, user_id: str, session_id: str, media_id: str) -> flo
     Returns the start timestamp (epoch seconds) so callers can correlate
     it with viewing-history updates.
     """
-    from streamarr.services.rate_limiter import _get_redis
 
-    r = await _get_redis()
+    r = await get_redis()
     started_at = time.time()
     user_key = _user_set_key(user_id)
     sess_key = _session_key(session_id)
@@ -679,9 +674,8 @@ async def release_session(session_id: str) -> dict | None:
     ``started_at``) or ``None`` if no record exists — callers use this
     to update viewing history after the stream ends.
     """
-    from streamarr.services.rate_limiter import _get_redis
 
-    r = await _get_redis()
+    r = await get_redis()
     sess_key = _session_key(session_id)
     data = await r.hgetall(sess_key)
     if not data:
@@ -707,9 +701,8 @@ async def release_session(session_id: str) -> dict | None:
 
 async def get_session_record(session_id: str) -> dict | None:
     """Return Streamarr's Redis metadata for a Lightrays session."""
-    from streamarr.services.rate_limiter import _get_redis
 
-    r = await _get_redis()
+    r = await get_redis()
     data = await r.hgetall(_session_key(session_id))
     return data or None
 

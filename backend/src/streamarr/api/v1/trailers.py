@@ -6,9 +6,10 @@ from sqlalchemy import String, cast, desc, or_, select
 from sqlalchemy.orm import selectinload
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
-from streamarr.api.v1.media import MediaTrailer, _trailer_candidates
+from streamarr.api.v1.media import _trailer_candidates
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.schemas.media import MediaItemSummary
+from streamarr.schemas.media_edit import MediaTrailer
 from streamarr.services.media_access import (
     allowed_media_types_for_permissions,
     max_age_for_user,

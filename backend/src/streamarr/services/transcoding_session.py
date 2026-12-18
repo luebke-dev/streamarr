@@ -9,13 +9,13 @@ from datetime import UTC, datetime
 import redis.asyncio as redis
 from aiodocker import Docker
 
-from streamarr.config import settings
 from streamarr.schemas.transcoding import (
     TranscodingSession,
     TranscodingSessionCreate,
     TranscodingSessionRead,
     TranscodingSessionsResponse,
 )
+from streamarr.services.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
@@ -27,35 +27,11 @@ REDIS_SESSIONS_SET = "streamarr:transcoding:sessions"
 class TranscodingSessionService:
     """Service for managing transcoding sessions in Redis."""
 
-    def __init__(self):
-        self._redis: redis.Redis | None = None
-        self._redis_loop: asyncio.AbstractEventLoop | None = None
+    def __init__(self, client: redis.Redis | None = None):
+        self._redis = client
 
     async def _get_redis(self) -> redis.Redis:
-        """Get or create Redis connection."""
-        current_loop = asyncio.get_running_loop()
-        if self._redis is not None and self._redis_loop is not current_loop:
-            await self.close()
-        if self._redis is None:
-            self._redis = redis.from_url(
-                settings.redis_url,
-                encoding="utf-8",
-                decode_responses=True,
-            )
-            self._redis_loop = current_loop
-        return self._redis
-
-    async def close(self):
-        """Close Redis connection."""
-        redis_client = self._redis
-        redis_loop = self._redis_loop
-        self._redis = None
-        self._redis_loop = None
-        if redis_client and (redis_loop is None or not redis_loop.is_closed()):
-            try:
-                await redis_client.aclose()
-            except RuntimeError as exc:
-                logger.debug("Redis close skipped after loop shutdown: %s", exc)
+        return self._redis if self._redis is not None else await get_redis()
 
     def _get_session_key(self, session_id: str) -> str:
         """Get Redis key for a session."""

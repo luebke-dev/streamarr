@@ -15,12 +15,11 @@ import uuid
 from contextlib import nullcontext
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -52,7 +51,7 @@ from streamarr.api.v1._media_normalizers import (
     _trailer_candidates,
 )
 from streamarr.api.v1.media_filters import MediaListQuery, media_type_for_library
-from streamarr.auth.dependencies import _real_client_ip, get_current_superuser
+from streamarr.auth.dependencies import get_current_superuser
 from streamarr.libraries import get_library_type_for_media_item_type
 from streamarr.models.media import (
     AvailabilityStatus,
@@ -63,7 +62,6 @@ from streamarr.models.media_watch import MediaWatch
 from streamarr.schemas.activity_log import ActivityLogCreate
 from streamarr.schemas.media import (
     AlbumWithTracks,
-    MediaExternalLinkRead,
     MediaItemCreate,
     MediaItemDetail,
     MediaItemRead,
@@ -76,6 +74,27 @@ from streamarr.schemas.media import (
     PaginatedMediaSummaryResponse,
     SeasonWithEpisodes,
     ShowWithHierarchy,
+)
+from streamarr.schemas.media_edit import (
+    ImageFormat,
+    ImageType,
+    ManualMetadataUpdate,
+    MediaExternalLinksResponse,
+    MediaImagesResponse,
+    MediaImagesUpdate,
+    MediaImageTransformResponse,
+    MediaImageUpdate,
+    MediaImageUpload,
+    MediaImageUploadResponse,
+    MediaTrailer,
+    MediaTrailersResponse,
+    MediaTrailersUpdate,
+    MetadataIdentifyApply,
+    MetadataIdentifyResponse,
+    MetadataIdentifyResult,
+    RemoteImageResult,
+    RemoteImageSearchResponse,
+    RemoteImageSelect,
 )
 from streamarr.services import availability as availability_service
 from streamarr.services import image_cache
@@ -129,9 +148,6 @@ from streamarr.services.media_serializer import (
     external_links_for_media as _external_links_for_media,
 )
 from streamarr.services.media_serializer import (
-    load_media_extra_data as _load_media_extra_data,
-)
-from streamarr.services.media_serializer import (
     minimal_media_item_detail as _minimal_media_item_detail,
 )
 from streamarr.services.media_streams import MediaStreamOptionsService
@@ -142,6 +158,8 @@ from streamarr.services.rate_limiter import check_and_record
 from streamarr.services.recommendation import RecommendationService
 from streamarr.services.show_resume import ShowResumeError, ShowResumeService
 from streamarr.services.translation import TranslationService
+from streamarr.utils.client_ip import real_client_ip
+from streamarr.utils.extra_data import load_extra_data
 
 add_download = worker_tasks.add_download
 add_music_download = worker_tasks.add_music_download
@@ -150,138 +168,6 @@ add_show_download = worker_tasks.add_show_download
 logger = logging.getLogger(__name__)
 
 router = APIRouter()
-
-ImageType = Literal["poster", "backdrop"]
-ImageFormat = Literal["jpg", "jpeg", "png", "webp", "avif"]
-
-
-class MediaImagesResponse(BaseModel):
-    poster_path: str | None
-    backdrop_path: str | None
-
-
-class MediaImageUpdate(BaseModel):
-    path: str | None = Field(
-        None,
-        description="Image URL or stored asset path. Null clears the image.",
-        max_length=2048,
-    )
-
-
-class MediaImagesUpdate(BaseModel):
-    poster_path: str | None = Field(default=None, max_length=2048)
-    backdrop_path: str | None = Field(default=None, max_length=2048)
-
-
-class MediaImageUpload(BaseModel):
-    file_name: str | None = Field(default=None, max_length=255)
-    content_type: str = Field(max_length=100)
-    content_base64: str = Field(min_length=1)
-
-
-class MediaImageUploadResponse(MediaImagesResponse):
-    stored_path: str
-    content_type: str
-    size_bytes: int
-
-
-class RemoteImageResult(BaseModel):
-    provider: str
-    provider_id: str
-    image_type: ImageType
-    url: str
-    thumbnail_url: str | None = None
-    width: int | None = None
-    height: int | None = None
-    language: str | None = None
-    score: float | None = None
-
-
-class RemoteImageSearchResponse(BaseModel):
-    items: list[RemoteImageResult]
-    total: int
-
-
-class MediaExternalLinksResponse(BaseModel):
-    items: list[MediaExternalLinkRead]
-    total: int
-
-
-class MediaImageTransformResponse(BaseModel):
-    image_type: ImageType
-    source_url: str
-    transformed_url: str
-    width: int | None = None
-    height: int | None = None
-    max_width: int | None = None
-    max_height: int | None = None
-    quality: int | None = None
-    format: ImageFormat | None = None
-    fill_width: int | None = None
-    fill_height: int | None = None
-
-
-class RemoteImageSelect(BaseModel):
-    provider: str = Field(min_length=1, max_length=100)
-    provider_id: str = Field(min_length=1, max_length=255)
-
-
-class MetadataIdentifyResult(BaseModel):
-    provider: str
-    provider_id: str
-    title: str
-    original_title: str | None = None
-    description: str | None = None
-    tagline: str | None = None
-    release_date: datetime | None = None
-    poster_path: str | None = None
-    backdrop_path: str | None = None
-    score: float | None = None
-
-
-class MetadataIdentifyResponse(BaseModel):
-    items: list[MetadataIdentifyResult]
-    total: int
-
-
-class MetadataIdentifyApply(BaseModel):
-    provider: str = Field(min_length=1, max_length=100)
-    provider_id: str = Field(min_length=1, max_length=255)
-
-
-class MediaTrailer(BaseModel):
-    id: str
-    name: str
-    url: str
-    provider: str = "metadata"
-    provider_id: str | None = None
-    site: str | None = None
-    language: str | None = None
-    official: bool | None = None
-    published_at: datetime | None = None
-
-
-class MediaTrailersResponse(BaseModel):
-    items: list[MediaTrailer]
-    total: int
-
-
-class MediaTrailersUpdate(BaseModel):
-    items: list[MediaTrailer] = Field(default_factory=list, max_length=50)
-
-
-class ManualMetadataUpdate(BaseModel):
-    title: str | None = Field(default=None, max_length=500)
-    original_title: str | None = Field(default=None, max_length=500)
-    description: str | None = None
-    tagline: str | None = Field(default=None, max_length=500)
-    release_date: datetime | None = None
-    content_rating: str | None = Field(default=None, max_length=64)
-    min_age: int | None = Field(default=None, ge=0, le=21)
-    sequence_number: int | None = None
-    poster_path: str | None = Field(default=None, max_length=2048)
-    backdrop_path: str | None = Field(default=None, max_length=2048)
-    custom_metadata: dict | None = None
 
 
 _FALLBACK_DOWNLOAD_ROOTS = (
@@ -549,10 +435,10 @@ async def proxy_artwork_image(
             return FileResponse(cached_path, media_type=media_type, headers=headers)
 
         # Cache miss: this request is about to hit the upstream CDN, so it is the
-        # one worth budgeting. ``_real_client_ip`` walks the trusted-proxy chain —
+        # one worth budgeting. ``real_client_ip`` walks the trusted-proxy chain —
         # using ``request.client.host`` here made every user share the *nginx*
         # container's single bucket.
-        client_host = _real_client_ip(request) or "anonymous"
+        client_host = real_client_ip(request) or "anonymous"
         rate_key = uuid.uuid5(uuid.NAMESPACE_URL, f"artwork-proxy:{client_host}")
         try:
             within_limit = await check_and_record(
@@ -639,7 +525,7 @@ def _normalize_identify_result(raw: dict) -> dict | None:
 
 
 def _identify_candidates(media_item: MediaItem) -> list[dict]:
-    extra_data = _load_media_extra_data(media_item)
+    extra_data = load_extra_data(media_item)
     candidates: list[dict] = []
     for key in ("identify_results", "remote_metadata_results"):
         raw_candidates = extra_data.get(key)
@@ -679,7 +565,7 @@ def _provider_media_type(media_item: MediaItem) -> str:
 
 
 def _provider_id_for_media_item(media_item: MediaItem, provider: str) -> str | None:
-    extra_data = _load_media_extra_data(media_item)
+    extra_data = load_extra_data(media_item)
     external_ids = extra_data.get("external_ids")
     if isinstance(external_ids, dict):
         provider_id = external_ids.get(provider)
@@ -950,7 +836,7 @@ async def update_media_trailers(
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    extra_data = dict(_load_media_extra_data(media_item))
+    extra_data = dict(load_extra_data(media_item))
     extra_data["trailers"] = [
         item.model_dump(mode="json", exclude_none=True) for item in update.items
     ]
@@ -970,8 +856,7 @@ async def update_media_trailers(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(media_item)
+    await service.media.commit_metadata(media_item)
 
     await clear_rendered_layout_cache("media_changed")
     trailers = [MediaTrailer(**candidate) for candidate in _trailer_candidates(media_item)]
@@ -1042,7 +927,7 @@ async def update_media_item_manual_metadata(
             changed_fields.append(field_name)
 
     if custom_metadata is not None:
-        extra_data = dict(_load_media_extra_data(media_item))
+        extra_data = dict(load_extra_data(media_item))
         manual_metadata = extra_data.get("manual_metadata")
         if not isinstance(manual_metadata, dict):
             manual_metadata = {}
@@ -1072,8 +957,7 @@ async def update_media_item_manual_metadata(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(media_item)
+    await service.media.commit_metadata(media_item)
 
     media_item = await service.get_media_item(
         media_item.guid,
@@ -1188,7 +1072,7 @@ async def apply_media_identify_candidate(
             setattr(media_item, field_name, value)
             changed_fields.append(field_name)
 
-    extra_data = dict(_load_media_extra_data(media_item))
+    extra_data = dict(load_extra_data(media_item))
     external_ids = extra_data.get("external_ids")
     if not isinstance(external_ids, dict):
         external_ids = {}
@@ -1220,8 +1104,7 @@ async def apply_media_identify_candidate(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(media_item)
+    await service.media.commit_metadata(media_item)
 
     media_item = await service.get_media_item(
         media_item.guid,
@@ -2495,8 +2378,7 @@ async def upload_media_image(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(updated)
+    await service.media.commit_metadata(updated)
 
     await clear_rendered_layout_cache("media_artwork_changed")
     return MediaImageUploadResponse(
@@ -2618,8 +2500,7 @@ async def set_media_images(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(media_item)
+    await service.media.commit_metadata(media_item)
     await clear_rendered_layout_cache("media_artwork_changed")
     return MediaImagesResponse(
         poster_path=media_item.poster_path,
@@ -2678,8 +2559,7 @@ async def select_media_remote_image(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(updated)
+    await service.media.commit_metadata(updated)
 
     await clear_rendered_layout_cache("media_artwork_changed")
     return MediaImagesResponse(
@@ -2739,8 +2619,7 @@ async def delete_media_images(
         actor_guid=current_user.guid,
         commit=False,
     )
-    await db.commit()
-    await db.refresh(media_item)
+    await service.media.commit_metadata(media_item)
     await clear_rendered_layout_cache("media_artwork_changed")
     return MediaImagesResponse(
         poster_path=media_item.poster_path,

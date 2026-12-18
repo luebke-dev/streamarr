@@ -22,14 +22,12 @@ import uuid
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
 
 import redis.asyncio as redis
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
-from streamarr.config import settings
 from streamarr.metadata.tmdb import TMDB as TmdbClient
 from streamarr.models.friendship import Friendship, FriendshipStatus
 from streamarr.models.list import (
@@ -48,9 +46,8 @@ from streamarr.models.recommendation import UserProfileVector
 from streamarr.models.user import User
 from streamarr.models.viewing_history import ViewingHistory
 from streamarr.services.list import ListService
-
-if TYPE_CHECKING:
-    pass
+from streamarr.services.redis_client import get_redis
+from streamarr.utils.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
@@ -88,6 +85,32 @@ class _Candidate:
 
 def _u(value: str | uuid.UUID) -> uuid.UUID:
     return uuid.UUID(value) if isinstance(value, str) else value
+
+
+def _features(item: MediaItem) -> tuple[set, set[str]]:
+    return {g.id for g in item.genres or []}, {str(c.person_guid) for c in item.cast or []}
+
+
+def _jaccard(left: set, right: set) -> float:
+    union = left | right
+    return len(left & right) / len(union) if union else 0.0
+
+
+def _age_days(timestamp: datetime, now: datetime) -> int:
+    # SQLite may return naive timestamps for UTC columns.
+    if timestamp.tzinfo is None:
+        timestamp = timestamp.replace(tzinfo=UTC)
+    return max(0, (now - timestamp).days)
+
+
+def _time_signals(item: MediaItem, now: datetime) -> tuple[float, float]:
+    popularity = 0.0
+    if item.release_date:
+        popularity = math.exp(-_age_days(item.release_date, now) / 365.25 / 6.0)
+    recency = 0.0
+    if item.created_at:
+        recency = max(0.0, 1.0 - _age_days(item.created_at, now) / 30.0)
+    return popularity, recency
 
 
 class RecommendationService:
@@ -152,15 +175,14 @@ class RecommendationService:
     # Redis + external caching
     # ------------------------------------------------------------------
     async def _get_redis(self) -> redis.Redis:
-        if self._redis is None:
-            self._redis = redis.from_url(
-                settings.redis_url, encoding="utf-8", decode_responses=True
-            )
-        return self._redis
+        return self._redis if self._redis is not None else await get_redis()
 
     async def close(self) -> None:
+        if self._tmdb is not None:
+            await self._tmdb.close()
+            self._tmdb = None
         if self._redis is not None:
-            await self._redis.close()
+            await self._redis.aclose()
             self._redis = None
 
     async def _get_tmdb(self) -> TmdbClient:
@@ -571,7 +593,7 @@ class RecommendationService:
         user_uuid: uuid.UUID,
         upv: UserProfileVector,
         candidates: list[uuid.UUID],
-        mt: str,
+        *,
         anchor: MediaItem | None = None,
         friend_hits: dict[uuid.UUID, int] | None = None,
     ) -> list[_Candidate]:
@@ -595,88 +617,30 @@ class RecommendationService:
         collection_seen: dict[str, int] = defaultdict(int)
         scored: list[_Candidate] = []
 
-        # Anchor features (genre + cast)
-        anchor_genres = set()
-        anchor_cast = set()
-        if anchor is not None:
-            anchor_genres = {g.id for g in (anchor.genres or [])}
-            anchor_cast = {str(c.person_guid) for c in (anchor.cast or [])}
+        anchor_features = _features(anchor) if anchor is not None else None
+        friend_hits = friend_hits or {}
 
         for idx, guid in enumerate(candidates):
             item = items.get(guid)
             if item is None:
                 continue
 
-            # genre_affinity
-            item_genres = {g.id for g in (item.genres or [])}
-            if genre_weights and item_genres:
-                genre_affinity = sum(
-                    genre_weights.get(str(gid), 0.0) for gid in item_genres
-                )
-                genre_affinity = min(1.0, genre_affinity)
-            else:
-                genre_affinity = 0.0
-
-            # content_similarity (Jaccard on anchor genres + cast)
+            genres, cast = _features(item)
+            genre_affinity = min(1.0, sum(genre_weights.get(str(gid), 0.0) for gid in genres))
             content_similarity = 0.0
-            if anchor is not None:
-                item_cast = {str(c.person_guid) for c in (item.cast or [])}
-                union = anchor_genres | item_genres
-                genre_jac = (
-                    len(anchor_genres & item_genres) / len(union) if union else 0.0
-                )
-                cast_union = anchor_cast | item_cast
-                cast_jac = (
-                    len(anchor_cast & item_cast) / len(cast_union) if cast_union else 0.0
-                )
-                content_similarity = (genre_jac + cast_jac) / 2.0
+            if anchor_features:
+                anchor_genres, anchor_cast = anchor_features
+                content_similarity = (
+                    _jaccard(anchor_genres, genres) + _jaccard(anchor_cast, cast)
+                ) / 2.0
 
-            # external_rank (position in the candidate list, normalised)
-            external_rank = max(0.0, 1.0 - idx / max(1, len(candidates)))
-
-            # friend_signal
-            friend_signal_val = 0.0
-            if friend_hits:
-                friend_signal_val = self._friend_signal(friend_hits.get(guid, 0))
-
-            # popularity_decay (release_year)
-            popularity_decay = 0.0
-            if item.release_date:
-                age_years = max(0.0, (now - item.release_date).days / 365.25)
-                popularity_decay = math.exp(-age_years / 6.0)
-
-            # cast_overlap
-            cast_overlap = 0.0
-            if top_cast_set:
-                item_cast_set = {str(c.person_guid) for c in (item.cast or [])}
-                overlap = len(top_cast_set & item_cast_set)
-                cast_overlap = min(1.0, overlap / 3.0)
-
-            # language_match (original_language comes from extra_data JSON)
-            language_match = 0.0
-            orig_lang = None
-            if item.extra_data:
-                try:
-                    ed = json.loads(item.extra_data) if isinstance(item.extra_data, str) else item.extra_data
-                    orig_lang = (ed or {}).get("original_language") if isinstance(ed, dict) else None
-                except (json.JSONDecodeError, TypeError):
-                    orig_lang = None
-            if orig_lang and language_weights.get(orig_lang):
-                language_match = language_weights[orig_lang]
-
-            # quality_match: constant for v1 (no explicit release comparison)
+            external_rank = 1.0 - idx / len(candidates)
+            friend_signal_val = self._friend_signal(friend_hits.get(guid, 0))
+            popularity_decay, recency_bonus = _time_signals(item, now)
+            cast_overlap = min(1.0, len(top_cast_set & cast) / 3.0)
+            language = load_extra_data(item).get("original_language")
+            language_match = language_weights.get(language, 0.0) if isinstance(language, str) else 0.0
             quality_match = 0.5
-
-            # recency_bonus: when the first friend saw it (if within 30 d) — approximate
-            # via item.created_at fallback.
-            recency_bonus = 0.0
-            if item.created_at:
-                created = item.created_at
-                if created.tzinfo is None:
-                    created = created.replace(tzinfo=UTC)
-                age_days = (now - created).days
-                if age_days <= 30:
-                    recency_bonus = 1.0 - age_days / 30.0
 
             score = (
                 w["genre_affinity"] * genre_affinity
@@ -751,7 +715,7 @@ class RecommendationService:
             )
 
         scored = await self._score_candidates(
-            user_uuid, upv, candidates[:200], mt, anchor=None
+            user_uuid, upv, candidates[:200]
         )
         ranked = [(c.guid, c.score) for c in scored][:30]
 
@@ -782,7 +746,7 @@ class RecommendationService:
         watched = await self._watched_guids(user_uuid, mt)
         trending = await self._trending_candidates(mt, exclude=watched, limit=60)
         upv = await self._get_or_build_profile(user_uuid, mt)
-        scored = await self._score_candidates(user_uuid, upv, trending, mt)
+        scored = await self._score_candidates(user_uuid, upv, trending)
         ranked = [(c.guid, c.score) for c in scored][:30]
 
         lst = await self._list_service.get_or_create_system_list(
@@ -815,7 +779,7 @@ class RecommendationService:
             if not candidates:
                 continue
             scored = await self._score_candidates(
-                user_uuid, upv, candidates, mt, anchor=anchor
+                user_uuid, upv, candidates, anchor=anchor
             )
             if not scored:
                 continue
@@ -870,7 +834,7 @@ class RecommendationService:
         friend_hits = {g: len(fs) for g, fs in activity}
         candidates = [g for g, _fs in activity]
         scored = await self._score_candidates(
-            user_uuid, upv, candidates, mt, friend_hits=friend_hits
+            user_uuid, upv, candidates, friend_hits=friend_hits
         )
         ranked = [(c.guid, c.score) for c in scored][:30]
 

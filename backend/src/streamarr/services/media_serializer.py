@@ -8,78 +8,48 @@ from streamarr.models.media import MediaItem, MediaType
 from streamarr.schemas.media import MediaExternalLinkRead
 from streamarr.utils.extra_data import load_extra_data
 
-
-def load_media_extra_data(media_item: MediaItem) -> dict:
-    return load_extra_data(media_item)
+_PROVIDERS = {
+    "imdb": ("IMDb", "https://www.imdb.com/title/{id}/"),
+    "tvdb": ("TheTVDB", "https://thetvdb.com/dereferrer/series/{id}"),
+    "tmdb_movie": ("TMDB", "https://www.themoviedb.org/movie/{id}"),
+    "tmdb_tv": ("TMDB", "https://www.themoviedb.org/tv/{id}"),
+    "igdb": ("IGDB", "https://www.igdb.com/games/{id}"),
+    "spotify": ("Spotify", "https://open.spotify.com/{kind}/{id}"),
+    "musicbrainz_recording": ("MusicBrainz", "https://musicbrainz.org/recording/{id}"),
+    "musicbrainz_artist": ("MusicBrainz", "https://musicbrainz.org/artist/{id}"),
+    "musicbrainz_album": ("MusicBrainz", "https://musicbrainz.org/release-group/{id}"),
+    "openlibrary": ("Open Library", "https://openlibrary.org/works/{id}"),
+    "isbn": ("ISBN", "https://openlibrary.org/isbn/{id}"),
+    "isrc": ("ISRC", "https://isrcsearch.ifpi.org/#!/search?isrcCode={id}"),
+}
+_ALIASES = {
+    "imdb_id": "imdb",
+    "tmdb_id": "tmdb",
+    "tvdb_id": "tvdb",
+    "openlibrary_id": "openlibrary",
+    "musicbrainz": "musicbrainz_recording",
+}
+_SPOTIFY_KINDS = {MediaType.ARTISTS: "artist", MediaType.ALBUMS: "album"}
 
 
 def _provider_key(provider: str) -> str:
     return provider.strip().lower().replace("-", "_")
 
 
-def _provider_display_name(provider: str) -> str:
-    return {
-        "tmdb": "TMDB",
-        "tmdb_movie": "TMDB",
-        "tmdb_tv": "TMDB",
-        "imdb": "IMDb",
-        "imdb_id": "IMDb",
-        "tvdb": "TheTVDB",
-        "tvdb_id": "TheTVDB",
-        "igdb": "IGDB",
-        "spotify": "Spotify",
-        "musicbrainz": "MusicBrainz",
-        "musicbrainz_artist": "MusicBrainz",
-        "musicbrainz_album": "MusicBrainz",
-        "musicbrainz_recording": "MusicBrainz",
-        "openlibrary": "Open Library",
-        "openlibrary_id": "Open Library",
-        "isbn": "ISBN",
-        "isrc": "ISRC",
-    }.get(_provider_key(provider), provider.strip() or "External")
-
-
-def _external_url(provider: str, provider_id: str, media_type: MediaType) -> str | None:
-    provider_key = _provider_key(provider)
-    encoded_id = quote(str(provider_id).strip(), safe="")
-    if not encoded_id:
+def _external_link(provider: str, provider_id: str, media_type: MediaType) -> MediaExternalLinkRead | None:
+    key = _ALIASES.get(provider, provider)
+    if key == "tmdb":
+        key = "tmdb_tv" if media_type == MediaType.SHOWS else "tmdb_movie"
+    if key not in _PROVIDERS:
         return None
-
-    if provider_key in {"imdb", "imdb_id"}:
-        return f"https://www.imdb.com/title/{encoded_id}/"
-    if provider_key in {"tvdb", "tvdb_id"}:
-        return f"https://thetvdb.com/dereferrer/series/{encoded_id}"
-    if provider_key in {"tmdb", "tmdb_id"}:
-        tmdb_kind = "tv" if media_type == MediaType.SHOWS else "movie"
-        return f"https://www.themoviedb.org/{tmdb_kind}/{encoded_id}"
-    if provider_key == "tmdb_movie":
-        return f"https://www.themoviedb.org/movie/{encoded_id}"
-    if provider_key == "tmdb_tv":
-        return f"https://www.themoviedb.org/tv/{encoded_id}"
-    if provider_key == "igdb":
-        return f"https://www.igdb.com/games/{encoded_id}"
-    if provider_key == "spotify":
-        spotify_kind = "track"
-        if media_type == MediaType.ARTISTS:
-            spotify_kind = "artist"
-        elif media_type == MediaType.ALBUMS:
-            spotify_kind = "album"
-        return f"https://open.spotify.com/{spotify_kind}/{encoded_id}"
-    if provider_key in {"musicbrainz", "musicbrainz_recording"}:
-        return f"https://musicbrainz.org/recording/{encoded_id}"
-    if provider_key == "musicbrainz_artist":
-        return f"https://musicbrainz.org/artist/{encoded_id}"
-    if provider_key == "musicbrainz_album":
-        return f"https://musicbrainz.org/release-group/{encoded_id}"
-    if provider_key in {"openlibrary", "openlibrary_id"}:
-        if str(provider_id).startswith("/"):
-            return f"https://openlibrary.org{provider_id}"
-        return f"https://openlibrary.org/works/{encoded_id}"
-    if provider_key == "isbn":
-        return f"https://openlibrary.org/isbn/{encoded_id}"
-    if provider_key == "isrc":
-        return f"https://isrcsearch.ifpi.org/#!/search?isrcCode={encoded_id}"
-    return None
+    display_name, template = _PROVIDERS[key]
+    if key == "openlibrary" and provider_id.startswith("/"):
+        url = f"https://openlibrary.org{provider_id}"
+    else:
+        url = template.format(id=quote(provider_id, safe=""), kind=_SPOTIFY_KINDS.get(media_type, "track"))
+    return MediaExternalLinkRead(
+        provider=provider, provider_id=provider_id, display_name=display_name, url=url
+    )
 
 
 def _external_id_entries(media_item: MediaItem) -> list[tuple[str, str]]:
@@ -88,7 +58,7 @@ def _external_id_entries(media_item: MediaItem) -> list[tuple[str, str]]:
         for external_id in media_item.external_ids
     ]
 
-    raw_external_ids = load_media_extra_data(media_item).get("external_ids")
+    raw_external_ids = load_extra_data(media_item).get("external_ids")
     if isinstance(raw_external_ids, dict):
         for provider, provider_id in raw_external_ids.items():
             if provider_id is not None:
@@ -101,24 +71,16 @@ def _external_id_entries(media_item: MediaItem) -> list[tuple[str, str]]:
         if not key[0] or not key[1] or key in seen:
             continue
         seen.add(key)
-        unique_entries.append((provider, key[1]))
+        unique_entries.append(key)
     return unique_entries
 
 
 def external_links_for_media(media_item: MediaItem) -> list[MediaExternalLinkRead]:
     links = []
     for provider, provider_id in _external_id_entries(media_item):
-        url = _external_url(provider, provider_id, media_item.media_type)
-        if not url:
-            continue
-        links.append(
-            MediaExternalLinkRead(
-                provider=_provider_key(provider),
-                provider_id=provider_id,
-                display_name=_provider_display_name(provider),
-                url=url,
-            )
-        )
+        link = _external_link(provider, provider_id, media_item.media_type)
+        if link:
+            links.append(link)
     return links
 
 

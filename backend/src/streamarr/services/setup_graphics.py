@@ -6,6 +6,7 @@ import os
 import re
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 import httpx
 
@@ -38,57 +39,80 @@ def _report(root):
     return {}
 
 
-def inventory(settings: dict, root: Path = Path("/"), *, private=False) -> dict:
-    report = _report(root)
-    enabled = settings.get("transcoding.hardware_acceleration")
-    config = detect_hardware_acceleration() if enabled else {}
-    encoder = config.get("type") or "cpu"
+def _describe_device(key, row, report):
+    sample = report.get("devices", {}).get(key)
+    if isinstance(sample, dict) and sample.get("model") in (
+        row["name"],
+        row["vendor"],
+    ):
+        codecs = sample.get("codecs")
+        if isinstance(codecs, dict):
+            row["codecs"] = {
+                codec: {
+                    op: value if isinstance(value, bool) else None
+                    for op in ("encode", "decode")
+                    for value in [values.get(op)]
+                }
+                for codec, values in codecs.items()
+                if codec in ("h264", "hevc", "av1", "vp9") and isinstance(values, dict)
+            }
+            row["tested"] = report["tested"]
+        if isinstance(sample.get("memory"), int):
+            row["memory"] = sample["memory"]
+    row["roles"] = []
+    if row.get("render"):
+        row["roles"].append("gaming")
+    if "nvidia" in row:
+        row["roles"].extend(["video", "ai"])
+    elif row.get("render") and row["vendor"] in ("AMD", "Intel"):
+        row["roles"].append("video")
+
+
+class _EncoderSelection(NamedTuple):
+    encoder: str
+    selected: str | None = None
+    nodes: tuple[str, ...] = ()
+
+
+def _encoder_selection(settings, devices) -> _EncoderSelection:
+    if not settings.get("transcoding.hardware_acceleration"):
+        return _EncoderSelection("cpu")
     selected = settings.get("transcoding.hardware_acceleration_device")
     if selected and selected.startswith("gpu:"):
-        selected = resolve_gpu(selected, "video", root)
-    if selected and enabled and selected.startswith(("vaapi:", "qsv:", "nvidia:")):
-        encoder = "nvenc" if selected.startswith("nvidia:") else selected.split(":")[0]
-    nodes = [selected.split(":")[-1]] if selected else config.get("devices", [])
-    devices = {}
-
-    def add(key, name, node, vendor):
-        row = devices.setdefault(
-            key, {"name": name, "accessible": False, "transcoding": False}
+        selected = _resolve_device(selected, "video", devices)
+    if selected == "software":
+        return _EncoderSelection("cpu")
+    if selected and selected.startswith(("vaapi:", "qsv:", "nvidia:")):
+        backend, node = selected.split(":", 1)
+        return _EncoderSelection(
+            "nvenc" if backend == "nvidia" else backend, selected, (node,)
         )
-        row["id"] = hashlib.sha256(f"{vendor}/{key}".encode()).hexdigest()[:16]
-        row["vendor"] = vendor
-        if node.startswith("/dev/dri/renderD"):
-            row["render"] = node
-        if node.startswith("/dev/nvidia"):
-            row["nvidia"] = node[len("/dev/nvidia") :]
-        if os.access(root / node.lstrip("/"), os.R_OK | os.W_OK):
-            row["accessible"] = True
-        if (
-            encoder in ("qsv", "vaapi")
-            and node in nodes
-            and (encoder != "qsv" or vendor == "Intel")
-        ):
-            row["transcoding"] = True
-        if (
-            encoder == "nvenc"
-            and vendor == "NVIDIA"
-            and (not selected or selected == "nvidia:" + row.get("nvidia", "-"))
-        ):
-            row["transcoding"] = True
+    config = detect_hardware_acceleration()
+    nodes = (selected,) if selected else tuple(config.get("devices") or ())
+    return _EncoderSelection(config.get("type") or "cpu", selected, nodes)
 
+
+def _graphics_nodes(root):
     for path in sorted((root / "proc/driver/nvidia/gpus").glob("*/information")):
         fields = dict(
             line.split(":", 1) for line in _read(path).splitlines() if ":" in line
         )
         minor = fields.get("Device Minor", "").strip()
         if minor.isdigit():
-            add(
+            yield (
                 path.parent.name,
                 fields.get("Model", "NVIDIA").strip()[:90],
                 f"/dev/nvidia{minor}",
                 "NVIDIA",
             )
 
+    yield from _drm_nodes(root)
+    for node in sorted((root / "dev").glob("nvidia[0-9]*")):
+        if node.name[6:].isdigit() and not (root / "proc/driver/nvidia/gpus").is_dir():
+            yield node.name, "NVIDIA", f"/dev/{node.name}", "NVIDIA"
+
+
+def _drm_nodes(root):
     drm = root / "sys/class/drm"
     names = {
         p.name
@@ -98,8 +122,9 @@ def inventory(settings: dict, root: Path = Path("/"), *, private=False) -> dict:
     }
     for name in sorted(names):
         device = drm / name / "device"
-        vendor = VENDORS.get(_read(device / "vendor"), "GPU")
-        if vendor == "VirtIO" or _read(device / "vendor") in {
+        vendor_id = _read(device / "vendor")
+        vendor = VENDORS.get(vendor_id, "GPU")
+        if vendor == "VirtIO" or vendor_id in {
             "0x15ad",
             "0x80ee",
             "0x1414",
@@ -112,42 +137,50 @@ def inventory(settings: dict, root: Path = Path("/"), *, private=False) -> dict:
             key = device.resolve(strict=True).name
         except (OSError, RuntimeError):
             key = name
-        add(key, model, f"/dev/dri/{name}", vendor)
-    for node in sorted((root / "dev").glob("nvidia[0-9]*")):
-        if node.name[6:].isdigit() and not (root / "proc/driver/nvidia/gpus").is_dir():
-            add(node.name, "NVIDIA", f"/dev/{node.name}", "NVIDIA")
+        yield key, model, f"/dev/dri/{name}", vendor
+
+
+def _register_device(devices, root, gpu):
+    key, name, node, vendor = gpu
+    row = devices.setdefault(key, {"name": name, "accessible": False})
+    row["id"] = hashlib.sha256(f"{vendor}/{key}".encode()).hexdigest()[:16]
+    row["vendor"] = vendor
+    if node.startswith("/dev/dri/renderD"):
+        row["render"] = node
+    if node.startswith("/dev/nvidia"):
+        row["nvidia"] = node[len("/dev/nvidia") :]
+    if os.access(root / node.lstrip("/"), os.R_OK | os.W_OK):
+        row["accessible"] = True
+
+
+def _uses_encoder(row, selection):
+    encoder, selected, nodes = selection
+    if encoder == "nvenc":
+        return row["vendor"] == "NVIDIA" and (
+            not selected or selected == "nvidia:" + row.get("nvidia", "-")
+        )
+    return (
+        encoder in ("qsv", "vaapi")
+        and row.get("render") in nodes
+        and (encoder != "qsv" or row["vendor"] == "Intel")
+    )
+
+
+def inventory(settings: dict, root: Path = Path("/"), *, private=False) -> dict:
+    report = _report(root)
+    devices = {}
+    for gpu in _graphics_nodes(root):
+        _register_device(devices, root, gpu)
     for key, row in devices.items():
-        sample = report.get("devices", {}).get(key)
-        if isinstance(sample, dict) and sample.get("model") in (
-            row["name"],
-            row["vendor"],
-        ):
-            codecs = sample.get("codecs")
-            if isinstance(codecs, dict):
-                row["codecs"] = {
-                    codec: {
-                        op: value if isinstance(value, bool) else None
-                        for op in ("encode", "decode")
-                        for value in [values.get(op)]
-                    }
-                    for codec, values in codecs.items()
-                    if codec in ("h264", "hevc", "av1", "vp9")
-                    and isinstance(values, dict)
-                }
-                row["tested"] = report["tested"]
-            if isinstance(sample.get("memory"), int):
-                row["memory"] = sample["memory"]
-        row["roles"] = []
-        if row.get("render"):
-            row["roles"].append("gaming")
-        if "nvidia" in row:
-            row["roles"].extend(["video", "ai"])
-        elif row.get("render") and row["vendor"] in ("AMD", "Intel"):
-            row["roles"].append("video")
+        _describe_device(key, row, report)
+
+    selection = _encoder_selection(settings, devices.values())
+    for row in devices.values():
+        row["transcoding"] = _uses_encoder(row, selection)
         if not private:
             row.pop("render", None)
             row.pop("nvidia", None)
-    return {"devices": list(devices.values()), "encoder": encoder}
+    return {"devices": list(devices.values()), "encoder": selection.encoder}
 
 
 async def gaming_ready() -> bool:
@@ -193,7 +226,13 @@ def resolve_gpu(value, role, root=Path("/"), *, codec=None):
     """Resolve at launch because renderD numbers can change after a reboot."""
     if not isinstance(value, str) or not value.startswith("gpu:"):
         return value
-    for row in inventory({}, root, private=True)["devices"]:
+    return _resolve_device(
+        value, role, inventory({}, root, private=True)["devices"], codec
+    )
+
+
+def _resolve_device(value, role, devices, codec=None):
+    for row in devices:
         if row["id"] == value[4:] and role in row["roles"]:
             if role == "gaming":
                 return row["render"]

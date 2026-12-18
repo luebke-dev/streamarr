@@ -34,7 +34,6 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from streamarr.config import settings
 from streamarr.metadata.igdb import IGDB
 from streamarr.metadata.spotify import Spotify
 from streamarr.metadata.tmdb import TMDB
@@ -53,6 +52,7 @@ from streamarr.services.provider_search import (
     TRANSIENT_SEARCH_ERRORS,
     ProviderSearchMixin,
 )
+from streamarr.services.redis_client import get_redis
 from streamarr.services.search_import_queue import (
     IMPORT_LOCK_PREFIX,
     IMPORT_LOCK_TTL_SECONDS,
@@ -90,14 +90,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         self._redis: aioredis.Redis | None = None
 
     async def _get_redis(self) -> aioredis.Redis:
-        """Get or create Redis connection."""
-        if self._redis is None:
-            self._redis = aioredis.from_url(
-                settings.redis_url,
-                encoding="utf-8",
-                decode_responses=True,
-            )
-        return self._redis
+        return self._redis if self._redis is not None else await get_redis()
 
     # ── Generic client helper ────────────────────────────────────────────
 

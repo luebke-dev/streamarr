@@ -33,9 +33,6 @@ from streamarr.services.library import LibraryService
 from streamarr.services.media import MediaService
 from streamarr.services.media_hierarchy import is_show_tree
 from streamarr.services.settings import SettingsService
-from streamarr.services.task_events import (
-    record_worker_task_event,
-)
 from streamarr.services.trending import TrendingService
 
 # Registers the incremental/delta Elasticsearch sync tasks (and their
@@ -1508,175 +1505,25 @@ async def detect_credits_movie(media_item_guid: str) -> dict:
 # ------------------------------------------------------------------
 
 
-REC_MEDIA_TYPES = ("MOVIES", "SHOWS")
-
-
-async def _active_user_guids(db) -> list[str]:
-    res = await db.execute(select(User.guid).where(User.is_active.is_(True)))
-    return [str(u[0]) for u in res.all()]
-
-
-@broker.task(schedule=[{"cron": "0 4 * * *"}])  # Daily 04:00
+@broker.task(schedule=[{"cron": "0 4 * * *"}])
 async def rebuild_user_profiles() -> None:
-    """Refresh UserProfileVector for every active user × {MOVIES, SHOWS}."""
-    from streamarr.services.recommendation import RecommendationService
+    from streamarr.workers.recommendations import rebuild
 
-    run_id = await record_worker_task_event(
-        task_id="rebuild_user_profiles",
-        category="recommendations",
-        status="queued",
-        message="Queued scheduled user profile rebuild",
-    )
-    logger.info("Rebuilding user profile vectors at %s", datetime.now(UTC))
-    try:
-        async with sessionmanager.session() as db:
-            user_guids = await _active_user_guids(db)
-
-        sem = asyncio.Semaphore(10)
-
-        async def _build_one(guid: str, mt: str) -> None:
-            async with sem:
-                try:
-                    async with sessionmanager.session() as db:
-                        svc = RecommendationService(db)
-                        await svc.build_user_profile(guid, mt)
-                        await svc.close()
-                except Exception as e:
-                    logger.warning("profile build failed for %s/%s: %s", guid, mt, e)
-
-        tasks = [_build_one(g, mt) for g in user_guids for mt in REC_MEDIA_TYPES]
-        await asyncio.gather(*tasks, return_exceptions=True)
-        logger.info("Rebuilding user profile vectors done.")
-        await record_worker_task_event(
-            task_id="rebuild_user_profiles",
-            category="recommendations",
-            status="completed",
-            run_id=run_id,
-            message="Completed scheduled user profile rebuild",
-        )
-    except Exception as e:
-        await record_worker_task_event(
-            task_id="rebuild_user_profiles",
-            category="recommendations",
-            status="failed",
-            run_id=run_id,
-            message="Failed scheduled user profile rebuild",
-            error=str(e),
-        )
-        raise
+    await rebuild("rebuild_user_profiles", profiles=True, lists=False)
 
 
-@broker.task(schedule=[{"cron": "30 4 * * *"}])  # Daily 04:30
+@broker.task(schedule=[{"cron": "30 4 * * *"}])
 async def refresh_recommendation_lists() -> None:
-    """Rebuild every recommendation list (for_you, top_picks, because, friends)."""
-    from streamarr.services.recommendation import RecommendationService
+    from streamarr.workers.recommendations import rebuild
 
-    run_id = await record_worker_task_event(
-        task_id="refresh_recommendation_lists",
-        category="recommendations",
-        status="queued",
-        message="Queued scheduled recommendation list refresh",
-    )
-    logger.info("Refreshing recommendation lists at %s", datetime.now(UTC))
-    try:
-        sem = asyncio.Semaphore(5)
-
-        async with sessionmanager.session() as db:
-            user_guids = await _active_user_guids(db)
-
-        async def _rebuild_one(guid: str, mt: str):
-            async with sem:
-                try:
-                    async with sessionmanager.session() as db:
-                        svc = RecommendationService(db)
-                        await svc.rebuild_for_you_list(uuid.UUID(guid), mt)
-                        await svc.rebuild_top_picks_list(uuid.UUID(guid), mt)
-                        await svc.rebuild_because_you_watched_lists(uuid.UUID(guid), mt)
-                        await svc.rebuild_friends_watching_list(uuid.UUID(guid), mt)
-                        await svc.close()
-                except Exception as e:
-                    logger.warning("rec rebuild failed for %s/%s: %s", guid, mt, e)
-
-        tasks = [_rebuild_one(g, mt) for g in user_guids for mt in REC_MEDIA_TYPES]
-        await asyncio.gather(*tasks, return_exceptions=True)
-        logger.info("Recommendation lists refreshed.")
-        await record_worker_task_event(
-            task_id="refresh_recommendation_lists",
-            category="recommendations",
-            status="completed",
-            run_id=run_id,
-            message="Completed scheduled recommendation list refresh",
-        )
-    except Exception as e:
-        await record_worker_task_event(
-            task_id="refresh_recommendation_lists",
-            category="recommendations",
-            status="failed",
-            run_id=run_id,
-            message="Failed scheduled recommendation list refresh",
-            error=str(e),
-        )
-        raise
+    await rebuild("refresh_recommendation_lists", profiles=False, lists=True)
 
 
 @broker.task
 async def rebuild_user_recommendations(user_guid: str) -> None:
-    """On-demand rebuild triggered from viewing_history / favorite / friendship events.
+    from streamarr.workers.recommendations import rebuild
 
-    Redis-debounced so rapid-fire events collapse to one rebuild per user per 5 min.
-    """
-    import redis.asyncio as redis_async
-
-    from streamarr.services.recommendation import RecommendationService
-
-    run_id = await record_worker_task_event(
-        task_id="rebuild_user_recommendations",
-        category="recommendations",
-        status="queued",
-        message=f"Queued recommendation rebuild for user {user_guid}",
-    )
-    try:
-        rds = redis_async.from_url(
-            settings.redis_url, encoding="utf-8", decode_responses=True
-        )
-        try:
-            debounce_key = f"recs:debounce:{user_guid}"
-            if not await rds.set(debounce_key, "1", ex=300, nx=True):
-                logger.debug("Skipping rebuild for %s (debounced)", user_guid)
-                return
-        finally:
-            await rds.close()
-    except Exception as e:
-        logger.warning("Redis debounce lookup failed (%s) — proceeding", e)
-
-    logger.info("On-demand rec rebuild for user %s", user_guid)
-    failed = False
-    for mt in REC_MEDIA_TYPES:
-        try:
-            async with sessionmanager.session() as db:
-                svc = RecommendationService(db)
-                await svc.build_user_profile(user_guid, mt)
-                await svc.rebuild_for_you_list(uuid.UUID(user_guid), mt)
-                await svc.rebuild_top_picks_list(uuid.UUID(user_guid), mt)
-                await svc.rebuild_because_you_watched_lists(uuid.UUID(user_guid), mt)
-                await svc.rebuild_friends_watching_list(uuid.UUID(user_guid), mt)
-                await svc.close()
-        except Exception as e:
-            failed = True
-            logger.warning(
-                "On-demand rebuild failed for %s/%s: %s", user_guid, mt, e
-            )
-    await record_worker_task_event(
-        task_id="rebuild_user_recommendations",
-        category="recommendations",
-        status="failed" if failed else "completed",
-        run_id=run_id,
-        message=(
-            f"Failed recommendation rebuild for user {user_guid}"
-            if failed
-            else f"Completed recommendation rebuild for user {user_guid}"
-        ),
-    )
+    await rebuild("rebuild_user_recommendations", profiles=True, lists=True, user_guid=user_guid)
 
 
 @broker.task(schedule=[{"cron": "0 */12 * * *"}])  # Every 12h

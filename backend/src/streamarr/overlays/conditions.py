@@ -19,8 +19,9 @@ breaking old items.
 
 from __future__ import annotations
 
+import operator
 import re
-from collections import OrderedDict
+from functools import lru_cache
 from typing import Any
 
 # Template ``matches`` patterns are admin-authored but still untrusted input.
@@ -32,38 +33,27 @@ _REGEX_CACHE_MAXSIZE = 256  # LRU bound so distinct patterns can't grow memory
 # the classic catastrophic-backtracking shape, e.g. "(a+)+" / "(a*)*".
 _NESTED_QUANTIFIER_RE = re.compile(r"\([^()]*[+*{][^()]*\)[+*{]")
 
-# Bounded LRU of compiled patterns keyed by the raw pattern string. A value of
-# ``None`` memoises "rejected/invalid" so bad patterns aren't re-screened.
-_RegexCache: OrderedDict[str, re.Pattern | None] = OrderedDict()
+_NUMERIC_OPS = {"gte": operator.ge, "lte": operator.le, "gt": operator.gt, "lt": operator.lt}
 
 
+@lru_cache(maxsize=_REGEX_CACHE_MAXSIZE)
 def _compiled_pattern(expected: str) -> re.Pattern | None:
-    """Return a cached compiled pattern, or ``None`` if unsafe/invalid.
+    if _NESTED_QUANTIFIER_RE.search(expected):
+        return None
+    try:
+        return re.compile(expected, re.IGNORECASE)
+    except re.error:
+        return None
 
-    Screens out over-long patterns and nested-quantifier ReDoS shapes before
-    compiling, and keeps the cache bounded (LRU eviction) so a flood of
-    distinct template patterns can't grow process memory without limit.
-    """
-    if expected in _RegexCache:
-        _RegexCache.move_to_end(expected)
-        return _RegexCache[expected]
 
-    pattern: re.Pattern | None
-    if len(expected) > _MAX_REGEX_PATTERN_LENGTH or _NESTED_QUANTIFIER_RE.search(
-        expected
-    ):
-        pattern = None
-    else:
-        try:
-            pattern = re.compile(expected, re.IGNORECASE)
-        except re.error:
-            pattern = None
-
-    _RegexCache[expected] = pattern
-    _RegexCache.move_to_end(expected)
-    while len(_RegexCache) > _REGEX_CACHE_MAXSIZE:
-        _RegexCache.popitem(last=False)
-    return pattern
+def _matches(actual, expected) -> bool:
+    if not isinstance(actual, str) or not isinstance(expected, str):
+        return False
+    # Reject oversized keys before the cache retains them.
+    if len(expected) > _MAX_REGEX_PATTERN_LENGTH:
+        return False
+    pattern = _compiled_pattern(expected)
+    return bool(pattern and pattern.search(actual[:_MAX_REGEX_INPUT_LENGTH]))
 
 
 def evaluate_condition(
@@ -100,29 +90,14 @@ def _evaluate_leaf(leaf: dict, context: dict[str, Any]) -> bool:
         return actual == expected
     if op == "ne":
         return actual != expected
-    if op == "gte":
-        return _coerce_numeric_compare(actual, expected, lambda a, b: a >= b)
-    if op == "lte":
-        return _coerce_numeric_compare(actual, expected, lambda a, b: a <= b)
-    if op == "gt":
-        return _coerce_numeric_compare(actual, expected, lambda a, b: a > b)
-    if op == "lt":
-        return _coerce_numeric_compare(actual, expected, lambda a, b: a < b)
-    if op == "in":
-        return _coerce_in(actual, expected, invert=False)
-    if op == "not_in":
-        return _coerce_in(actual, expected, invert=True)
-    if op == "contains":
-        return _coerce_contains(actual, expected, invert=False)
-    if op == "not_contains":
-        return _coerce_contains(actual, expected, invert=True)
+    if isinstance(op, str) and op in _NUMERIC_OPS:
+        return _coerce_numeric_compare(actual, expected, _NUMERIC_OPS[op])
+    if op in ("in", "not_in"):
+        return _coerce_in(actual, expected, invert=op == "not_in")
+    if op in ("contains", "not_contains"):
+        return _coerce_contains(actual, expected, invert=op == "not_contains")
     if op == "matches":
-        if not isinstance(actual, str) or not isinstance(expected, str):
-            return False
-        pattern = _compiled_pattern(expected)
-        if pattern is None:
-            return False
-        return bool(pattern.search(actual[:_MAX_REGEX_INPUT_LENGTH]))
+        return _matches(actual, expected)
     return False
 
 

@@ -503,3 +503,20 @@ def test_remote_command_options_are_scoped_to_playlist():
     assert manager._sanitize_remote_control_payload("pause", data) == {}
     with pytest.raises(RemoteControlError):
         manager._sanitize_remote_control_payload("play_command", {**data, "start_index": 1})
+
+
+@pytest.mark.asyncio
+async def test_drain_handles_failed_close_and_duplicate_disconnect():
+    events = AsyncMock()
+    with patch("streamarr.services.websocket.get_redis_event_service", return_value=events):
+        manager = WebSocketManager()
+        first, second = _make_ws(), _make_ws()
+        first.close.side_effect = RuntimeError("already closed")
+        conn = await manager.connect(first, user_id="u1", device_id="d1")
+        await manager.connect(second, user_id="u1", device_id="d1")
+        events.publish_device_presence.reset_mock()
+        await manager.drain()
+        await manager.disconnect(conn)
+        second.close.assert_awaited_once_with(code=1001)
+        assert manager.get_connection_count() == 0
+        events.publish_device_presence.assert_awaited_once()

@@ -18,8 +18,8 @@ from sqlalchemy import select
 from starlette.requests import HTTPConnection
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
-from streamarr.auth.dependencies import _enforce_user_policy
-from streamarr.auth.token_revocation import assert_refresh_usable
+from streamarr.auth.dependencies import enforce_user_policy
+from streamarr.auth.token_revocation import assert_not_revoked
 from streamarr.database import sessionmanager
 from streamarr.models.device import Device
 from streamarr.models.media import MediaItem, MediaType
@@ -28,7 +28,7 @@ from streamarr.services import game_push
 from streamarr.services.lightrays import owned_sessions
 from streamarr.services.media_access import require_media_read_access
 from streamarr.services.permission import PermissionService
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 from streamarr.services.websocket import get_websocket_manager
 
 router = APIRouter(prefix="/sessions/push")
@@ -93,8 +93,8 @@ async def _owner(request: HTTPConnection, session, scope: str | None = "games") 
         tzinfo=UTC
     ) > datetime.fromtimestamp(issued, UTC):
         raise HTTPException(401, "Push registration revoked")
-    await assert_refresh_usable(user.guid, game_push.credential_key(token), int(issued))
-    await _enforce_user_policy(user, session, request)
+    await assert_not_revoked(user.guid, int(issued))
+    await enforce_user_policy(user, session, request)
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     scopes = await game_push.scopes(token)
     if scope and not scopes.get(scope):

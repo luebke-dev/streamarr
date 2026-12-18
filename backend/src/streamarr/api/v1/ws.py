@@ -1,19 +1,19 @@
 """WebSocket API endpoint for real-time updates."""
 
-import ipaddress
 import logging
+from contextlib import aclosing
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 
+from streamarr.auth.dependencies import enforce_user_policy, resolve_verified_user
 from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.database import get_db_session
 from streamarr.models.device import Device
 from streamarr.services.admin_playbacks import playback_changed, track_player
 from streamarr.services.game_push import media_changed
-from streamarr.services.permission import PermissionService
 from streamarr.services.websocket import (
     get_websocket_manager,
     set_device_status_callback,
@@ -24,17 +24,48 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["websocket"])
 
 
-def _is_remote_websocket(websocket: WebSocket) -> bool:
-    if websocket and getattr(websocket, "headers", {}).get("x-streamarr-remote") == "1":
-        return True
-    if websocket.client is None or not websocket.client.host:
-        return False
-    host = websocket.client.host
-    try:
-        address = ipaddress.ip_address(host)
-    except ValueError:
-        return host not in {"localhost"}
-    return not (address.is_loopback or address.is_private or address.is_link_local)
+async def _websocket_identity(websocket, payload, device_id):
+    """Check policy once and release the DB session before the receive loop."""
+    from sqlalchemy import select
+
+    bound_id = payload.get("device_id")
+    if bound_id and device_id and device_id != bound_id:
+        raise HTTPException(403, "Device mismatch")
+    async with aclosing(get_db_session()) as sessions:
+        db = await anext(sessions)
+        user = await resolve_verified_user(payload, db)
+        if not user:
+            raise HTTPException(403, "User not found or inactive")
+        await enforce_user_policy(user, db, websocket)
+        # Bound devices were already checked against their session generation.
+        # Legacy tokens may only track an active device belonging to this user.
+        if device_id and not bound_id:
+            result = await db.execute(
+                select(Device.device_id).where(
+                    Device.user_id == UUID(payload["sub"]),
+                    Device.device_id == device_id,
+                    Device.is_active.is_(True),
+                )
+            )
+            bound_id = result.scalar_one_or_none()
+        return user.is_superuser, bound_id
+
+
+def _update_client_info(device: Device, status_data: dict) -> None:
+    client_info = status_data.get("client_info") or {}
+    if client_info.get("platform"):
+        device.platform = client_info["platform"]
+    if client_info.get("browser"):
+        device.browser = client_info["browser"]
+    if client_info or "volume" in status_data or "queue_state" in status_data:
+        info = device.device_info or {}
+        changes = dict(client_info)
+        if "volume" in status_data:
+            changes["playback_volume"] = status_data["volume"]
+        if "queue_state" in status_data:
+            changes["queue_state"] = status_data["queue_state"]
+        if any(info.get(k) != v for k, v in changes.items()):
+            device.device_info = {**info, **changes}
 
 
 async def update_device_status(
@@ -74,20 +105,7 @@ async def update_device_status(
             playing=bool(status_data.get("is_playing",False))
             changed = device.is_playing != playing or device.current_media_guid != media_guid_value
             track_player(db, device, media_guid_value, playing, now)
-            client_info = status_data.get("client_info") or {}
-            if client_info.get("platform"):
-                device.platform = client_info["platform"]
-            if client_info.get("browser"):
-                device.browser = client_info["browser"]
-            if client_info or "volume" in status_data or "queue_state" in status_data:
-                info = device.device_info or {}
-                changes = dict(client_info)
-                if "volume" in status_data:
-                    changes["playback_volume"] = status_data["volume"]
-                if "queue_state" in status_data:
-                    changes["queue_state"] = status_data["queue_state"]
-                if any(info.get(k) != v for k, v in changes.items()):
-                    device.device_info = {**info, **changes}
+            _update_client_info(device, status_data)
             device.is_playing=playing
             device.current_media_type=status_data.get("media_type")
             device.current_media_title=status_data.get("media_title")
@@ -102,23 +120,22 @@ async def update_device_status(
             return
         if changed:
             await playback_changed()
-        if device:
-            # The user channel is authenticated, private and shared across replicas.
-            await get_websocket_manager().broadcast_to_resource(
-                "user", user_id, "device_playback",
-                {
-                    "device_id": device_id,
-                    "media_guid": str(media_guid_value) if media_guid_value else None,
-                    "media_type": status_data.get("media_type"),
-                    "media_title": status_data.get("media_title"),
-                    "is_playing": status_data.get("is_playing", False),
-                    "position_seconds": status_data.get("position", 0),
-                    "duration_seconds": status_data.get("duration", 0),
-                    "volume": status_data.get("volume"),
-                    "updated_at": now.isoformat(),
-                },
-            )
-            await media_changed(user_id, device_id, media_guid_value, status_data.get("media_type"), status_data.get("is_playing"))
+        # The user channel is authenticated, private and shared across replicas.
+        await get_websocket_manager().broadcast_to_resource(
+            "user", user_id, "device_playback",
+            {
+                "device_id": device_id,
+                "media_guid": str(media_guid_value) if media_guid_value else None,
+                "media_type": status_data.get("media_type"),
+                "media_title": status_data.get("media_title"),
+                "is_playing": status_data.get("is_playing", False),
+                "position_seconds": status_data.get("position", 0),
+                "duration_seconds": status_data.get("duration", 0),
+                "volume": status_data.get("volume"),
+                "updated_at": now.isoformat(),
+            },
+        )
+        await media_changed(user_id, device_id, media_guid_value, status_data.get("media_type"), status_data.get("is_playing"))
         break
 
 
@@ -126,11 +143,21 @@ async def update_device_status(
 set_device_status_callback(update_device_status)
 
 
+async def _receive_messages(manager, connection, websocket: WebSocket) -> None:
+    while True:
+        try:
+            data = await websocket.receive_json()
+        except ValueError as exc:
+            await connection.send_event("error", {"message": f"Invalid JSON: {exc}"})
+            continue
+        await manager.handle_message(connection, data)
+
+
 @router.websocket("/ws")
 async def websocket_endpoint(
     websocket: WebSocket,
     token: str = Query(..., description="JWT access token for authentication"),
-    device_id: str | None = Query(None, description="Device ID for status tracking"),
+    device_id: str | None = None,
 ):
     """
     WebSocket endpoint for real-time updates.
@@ -189,54 +216,11 @@ async def websocket_endpoint(
         await websocket.close(code=4001, reason="Invalid token payload")
         return
 
-    # Verify user exists and is active, and that the claimed device_id
-    # (if any) actually belongs to this user. A stranger-supplied device_id
-    # would otherwise let them toggle device-presence state for arbitrary
-    # devices in ``ws:connected_devices``.
-    verified_device_id: str | None = None
-    async for db in get_db_session():
-        from streamarr.auth.dependencies import _resolve_user_from_token
-
-        user, _ = await _resolve_user_from_token(token, "access", db)
-        if payload.get("device_id"):
-            if device_id and device_id != payload["device_id"]:
-                await websocket.close(code=4003, reason="Device mismatch")
-                return
-            device_id = payload["device_id"]
-        if not user or not user.is_active:
-            await websocket.close(code=4003, reason="User not found or inactive")
-            return
-        admin = user.is_superuser
-        if not user.is_superuser:
-            permissions = await PermissionService(db).resolve_user_permissions(user.guid)
-            if not permissions.access_schedule_active:
-                await websocket.close(code=4003, reason="Access is not allowed at this time")
-                return
-            if _is_remote_websocket(websocket) and not permissions.remote_access_enabled:
-                await websocket.close(code=4003, reason="Remote access is not allowed for this user")
-                return
-
-        if device_id:
-            from sqlalchemy import and_, select
-
-            device_lookup = await db.execute(
-                select(Device.device_id).where(
-                    and_(
-                        Device.user_id == UUID(user_id),
-                        Device.device_id == device_id,
-                        Device.is_active.is_(True),
-                    )
-                )
-            )
-            if device_lookup.scalar_one_or_none() is not None:
-                verified_device_id = device_id
-            else:
-                logger.info(
-                    "WebSocket connect: device_id %s does not belong to user %s, "
-                    "connecting without device tracking",
-                    device_id, user_id,
-                )
-        break
+    try:
+        admin, verified_device_id = await _websocket_identity(websocket, payload, device_id)
+    except HTTPException as exc:
+        await websocket.close(code=4003 if exc.status_code == 403 else 1013, reason=exc.detail)
+        return
 
     manager = get_websocket_manager()
     connection = await manager.connect(websocket, user_id, verified_device_id)
@@ -244,19 +228,7 @@ async def websocket_endpoint(
     try:
         if admin:
             await manager.subscribe(connection, "admin", "playbacks")
-        while True:
-            try:
-                # Receive message from client
-                data = await websocket.receive_json()
-                await manager.handle_message(connection, data)
-            except ValueError as e:
-                # Invalid JSON
-                await connection.send_event(
-                    "error",
-                    {
-                        "message": f"Invalid JSON: {str(e)}",
-                    },
-                )
+        await _receive_messages(manager, connection, websocket)
     except WebSocketDisconnect:
         logger.info("WebSocket client disconnected: %s", user_id)
     except Exception as e:

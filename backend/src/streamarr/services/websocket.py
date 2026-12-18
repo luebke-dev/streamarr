@@ -182,6 +182,17 @@ class WebSocketManager:
 
         return connection
 
+    async def drain(self) -> None:
+        """Close local sockets on shutdown, including peers that have already gone away."""
+        async with self._lock:
+            connections = list(self._connections.values())
+        for connection in connections:
+            try:
+                await connection.websocket.close(code=1001)
+            except Exception as exc:
+                logger.debug("WebSocket close failed during shutdown (%s)", type(exc).__name__)
+            await self.disconnect(connection)
+
     async def disconnect(self, connection: WebSocketConnection):
         """
         Clean up a disconnected WebSocket.
@@ -193,10 +204,15 @@ class WebSocketManager:
 
         # Unsubscribe from all channels
         for channel in list(connection.subscriptions):
-            await self._unsubscribe_from_channel(connection, channel)
+            try:
+                await self._unsubscribe_from_channel(connection, channel)
+            except Exception as exc:
+                logger.warning("WebSocket unsubscribe failed (%s)", type(exc).__name__)
 
         async with self._lock:
-            self._connections.pop(connection_id, None)
+            if self._connections.pop(connection_id, None) is None:
+                # The receive loop and shutdown can observe the same disconnect.
+                return
             # Check if this user still has other connections for this device
             still_connected = any(
                 c.device_id == connection.device_id and c.user_id == connection.user_id

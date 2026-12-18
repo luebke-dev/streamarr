@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from streamarr.libraries.base import LibraryBase, extract_naming_metadata
+from streamarr.libraries.base import LibraryBase, extract_naming_metadata, naming_fields
 from streamarr.libraries.video_helpers import (
     VIDEO_EXTENSIONS,
     iter_video_files,
@@ -592,7 +592,7 @@ class ShowLibraryPlugin(LibraryBase):
         Returns:
             str: Suggested file name (without extension)
         """
-        from streamarr.libraries.base import extract_naming_metadata
+        metadata = naming_fields(release_metadata, probe_data)
 
         show_title = media_info.get("show_title", "Unknown Show")
         season = media_info.get("season", 1)
@@ -603,12 +603,6 @@ class ShowLibraryPlugin(LibraryBase):
             db, "plugin.shows.naming.episode_file"
         )
         if template:
-            naming = (
-                extract_naming_metadata(probe_data)
-                if probe_data and "video_streams" in probe_data
-                else (probe_data or {})
-            )
-            metadata = {**(release_metadata or {}), **naming}
             return await self._apply_template(
                 template,
                 {
@@ -633,7 +627,6 @@ class ShowLibraryPlugin(LibraryBase):
                     "source": metadata.get("source", ""),
                     "release_group": release_group or "",
                 },
-                probe_data=probe_data,
             )
 
         clean_show_title = self._clean_title(show_title)
@@ -646,18 +639,6 @@ class ShowLibraryPlugin(LibraryBase):
             clean_episode_title = self._clean_title(episode_title)
             parts.append(f"- {clean_episode_title}")
 
-        # Derive flat naming metadata from structured probe data
-        if probe_data and "video_streams" in probe_data:
-            naming_meta = extract_naming_metadata(probe_data)
-        elif probe_data:
-            # Legacy flat format (backwards compat)
-            naming_meta = probe_data
-        else:
-            naming_meta = {}
-
-        # Merge with release_metadata as fallback
-        metadata = {**(release_metadata or {}), **naming_meta}
-
         # Extract metadata fields
         source = metadata.get("source", "")
         resolution = metadata.get("resolution", "")
@@ -666,48 +647,24 @@ class ShowLibraryPlugin(LibraryBase):
         hdr_format = metadata.get("hdr_format", "")
         video_codec = metadata.get("video_codec", "")
 
-        # Build quality tag: [SOURCE RESOLUTION] or [SOURCE-RESOLUTION]
         quality_tag = self._format_quality_tag(source, resolution)
-        if quality_tag:
-            # Insert edition before quality if present
-            if edition_tags:
-                parts.append(
-                    f"[{source} {resolution} {edition_tags}]"
-                    if source and resolution
-                    else f"[{edition_tags}]"
-                )
-                quality_tag = ""  # Already added with edition
+        if edition_tags:
+            if source and resolution:
+                quality_tag = f"[{source} {resolution} {edition_tags}]"
+            elif quality_tag:
+                quality_tag = f"[{edition_tags}]"
             else:
-                parts.append(quality_tag)
-        elif edition_tags:
-            parts.append(self._format_edition_tag(edition_tags))
+                quality_tag = self._format_edition_tag(edition_tags)
 
-        # Custom formats
-        custom_format_tag = self._format_custom_formats_tag(custom_formats)
-        if custom_format_tag:
-            parts.append(custom_format_tag)
-
-        # HDR tag
-        hdr_tag = self._format_hdr_tag(hdr_format)
-        if hdr_tag:
-            parts.append(hdr_tag)
-
-        # Audio tag
-        audio_tag = self._format_audio_tag(audio_codec, audio_channels)
-        if audio_tag:
-            parts.append(audio_tag)
-
-        # Video codec tag
-        video_tag = self._format_video_codec_tag(video_codec)
-        if video_tag:
-            parts.append(video_tag)
-
-        # Release group
-        rls_tag = self._format_release_group_tag(release_group)
-        if rls_tag:
-            parts.append(rls_tag)
-
-        return " ".join(parts)
+        tags = (
+            quality_tag,
+            self._format_custom_formats_tag(custom_formats),
+            self._format_hdr_tag(hdr_format),
+            self._format_audio_tag(audio_codec, audio_channels),
+            self._format_video_codec_tag(video_codec),
+            self._format_release_group_tag(release_group),
+        )
+        return " ".join([*parts, *filter(None, tags)])
 
     async def handle_completed_download(
         self,

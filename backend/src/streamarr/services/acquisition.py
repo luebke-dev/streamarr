@@ -113,10 +113,7 @@ def notify(db, case, title):
     )
 
 
-async def submit(db, user, item, kind, text, quality="auto"):
-    # Serialize the quota and duplicate check for this requester.
-    await db.scalar(select(User.guid).where(User.guid == user.guid).with_for_update())
-    request = kind == "request"
+async def _validate_submission(db, item, request, quality):
     if request and (
         await instant(db, item)
         or category(item) not in ("MOVIES", "SHOWS", "MUSIC", "BOOKS", "GAMES")
@@ -137,6 +134,68 @@ async def submit(db, user, item, kind, text, quality="auto"):
                 quality == "auto" or quality == file_quality(file)
             ):
                 raise HTTPException(409, "Already available")
+
+
+def _request_limit(cfg: Policy, user_id: UUID, groups: set[UUID], library: str) -> int:
+    if library not in ("MOVIES", "SHOWS"):
+        return 0
+    # Personal quotas take precedence. Within one tier zero means unlimited.
+    for subjects in ({user_id}, groups):
+        values = [
+            q.movies if library == "MOVIES" else q.episodes
+            for q in cfg.quotas
+            if q.subject in subjects
+        ]
+        if values:
+            return 0 if 0 in values else max(values)
+    return cfg.movie_limit if library == "MOVIES" else cfg.show_limit
+
+
+async def _request_status(db, user, item, quality):
+    status = "pending"
+    cfg = await policy(db)
+    groups = set(
+        await db.scalars(select(UserGroupLink.group_id).filter_by(user_id=user.guid))
+    )
+    if user.is_superuser or groups.intersection(
+        cfg.uhd_groups if quality == "4k" else cfg.approve_groups
+    ):
+        status = "approved"
+    limit = _request_limit(cfg, user.guid, groups, category(item))
+    if limit and not user.is_superuser:
+        count = await db.scalar(
+            select(func.count())
+            .select_from(MediaCase)
+            .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
+            .where(
+                MediaCase.kind == "request",
+                MediaCase.user_guid == user.guid,
+                MediaCase.created_at >= datetime.now(UTC) - timedelta(days=cfg.days),
+                MediaCase.status.notin_(("declined", "cancelled")),
+                MediaItem.media_type == item.media_type,
+            )
+        )
+        if count >= limit:
+            raise HTTPException(429, "Request quota reached")
+    watch = await db.scalar(
+        select(MediaWatch).filter_by(user_guid=user.guid, media_item_guid=item.guid)
+    )
+    if not watch:
+        db.add(
+            MediaWatch(
+                guid=uuid4(),
+                user_guid=user.guid,
+                media_item_guid=item.guid,
+            )
+        )
+    return status
+
+
+async def submit(db, user, item, kind, text, quality="auto"):
+    # Serialize the quota and duplicate check for this requester.
+    await db.scalar(select(User.guid).where(User.guid == user.guid).with_for_update())
+    request = kind == "request"
+    await _validate_submission(db, item, request, quality)
     duplicate = await db.scalar(
         select(MediaCase)
         .filter_by(
@@ -149,60 +208,7 @@ async def submit(db, user, item, kind, text, quality="auto"):
             note(duplicate, user.guid, text)
             await db.commit()
         return duplicate
-    status = "pending"
-    if request:
-        cfg = await policy(db)
-        groups = set(
-            await db.scalars(
-                select(UserGroupLink.group_id).filter_by(user_id=user.guid)
-            )
-        )
-        if user.is_superuser or groups.intersection(
-            cfg.uhd_groups if quality == "4k" else cfg.approve_groups
-        ):
-            status = "approved"
-        limit = {"MOVIES": cfg.movie_limit, "SHOWS": cfg.show_limit}.get(
-            category(item), 0
-        )
-        if category(item) in ("MOVIES", "SHOWS"):
-            for principal in (
-                [q for q in cfg.quotas if q.subject == user.guid],
-                [q for q in cfg.quotas if q.subject in groups],
-            ):
-                if principal:
-                    values = [
-                        q.movies if category(item) == "MOVIES" else q.episodes
-                        for q in principal
-                    ]
-                    limit = 0 if 0 in values else max(values)
-                    break
-        if limit and not user.is_superuser:
-            count = await db.scalar(
-                select(func.count())
-                .select_from(MediaCase)
-                .join(MediaItem, MediaItem.guid == MediaCase.media_item_guid)
-                .where(
-                    MediaCase.kind == "request",
-                    MediaCase.user_guid == user.guid,
-                    MediaCase.created_at
-                    >= datetime.now(UTC) - timedelta(days=cfg.days),
-                    MediaCase.status.notin_(("declined", "cancelled")),
-                    MediaItem.media_type == item.media_type,
-                )
-            )
-            if count >= limit:
-                raise HTTPException(429, "Request quota reached")
-        watch = await db.scalar(
-            select(MediaWatch).filter_by(user_guid=user.guid, media_item_guid=item.guid)
-        )
-        if not watch:
-            db.add(
-                MediaWatch(
-                    guid=uuid4(),
-                    user_guid=user.guid,
-                    media_item_guid=item.guid,
-                )
-            )
+    status = await _request_status(db, user, item, quality) if request else "pending"
     case = MediaCase(
         media_item_guid=item.guid,
         user_guid=user.guid,

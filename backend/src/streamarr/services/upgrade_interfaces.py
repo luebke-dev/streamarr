@@ -26,14 +26,14 @@ def available() -> dict[str, bool]:
         import streamarr.services.quality_profile  # noqa: F401
 
         s1 = True
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Quality profiles unavailable (%s)", type(exc).__name__)
     try:
         import streamarr.services.monitoring  # noqa: F401
 
         s2 = True
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Monitoring unavailable (%s)", type(exc).__name__)
     return {"quality": s1, "monitoring": s2}
 
 

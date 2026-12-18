@@ -70,71 +70,14 @@ class AutoDownloadService:
         if not await self._is_eligible(media_item, upgrade=upgrade, variant=requested_quality):
             return None
 
-        # Filter blacklisted releases
-        releases = self._filter_blacklisted(media_item.releases or [])
-        if requested_quality != "auto":
-            from streamarr.parsers.release_parser import ReleaseParser
-
-            wanted = {"2160p"} if requested_quality == "4k" else {"720p", "1080p"}
-            releases = [
-                r
-                for r in releases
-                if ReleaseParser.extract_resolution(r.title) in wanted
-            ]
+        releases = self._usable_releases(media_item, requested_quality, platform)
         if not releases:
-            # Nothing known yet. Callers that enqueue search and grab together
-            # (RSS sync, backfill) run them as separate tasks, so this one can
-            # start before the search has stored anything - which made every
-            # automated grab a no-op that looked like "all releases blacklisted".
-            # Search here so a grab is self-sufficient.
-            logger.info(
-                "No releases known for media item %s, searching before selecting",
-                media_item.guid,
-            )
-            try:
-                from streamarr.services.release_search import ReleaseSearchService
-
-                await ReleaseSearchService(self.db).search_and_store_releases(
-                    str(media_item.guid), user_guid, force=True
-                )
-                await self.db.commit()
-            except Exception as exc:
-                logger.warning(
-                    "Release search before download failed for %s: %s",
-                    media_item.guid, exc,
-                )
-            media_item = (
-                await self._load_media_item(media_item_guid, refresh=True)
-                or media_item
-            )
-            releases = self._filter_blacklisted(media_item.releases or [])
-
-        if not releases:
-            logger.warning(
-                "No usable release for media item %s (none found or all blacklisted)",
-                media_item.guid,
-            )
-            return None
-
-        if requested_quality != "auto":
-            releases = [
-                r
-                for r in releases
-                if ReleaseParser.extract_resolution(r.title) in wanted
-            ]
-            if not releases:
+            media_item = await self._search_missing(media_item, user_guid)
+            if not media_item:
                 return None
-
-        # Platform-scoped acquisition: when the player asked for a specific
-        # platform (e.g. N64), only download a release for THAT platform so a
-        # multi-platform title (N64 ROM vs 3DS remake vs PC port) doesn't grab
-        # the wrong one — which our retro container couldn't even run.
-        if platform:
-            releases = self._filter_by_platform(releases, platform)
+            releases = self._usable_releases(media_item, requested_quality, platform)
             if not releases:
-                logger.warning(
-                    "No %s release for media item %s", platform, media_item.guid
-                )
+                logger.warning("No usable release for media item %s", media_item_guid)
                 return None
 
         # Resolve user preferences and codec settings
@@ -153,61 +96,10 @@ class AutoDownloadService:
             logger.warning("No suitable release found for media item %s", media_item.guid)
             return None
 
-        # Final upgrade guard: never replace an existing file unless the
-        # chosen release is a genuine profile-allowed improvement.
-        if upgrade:
-            from streamarr.services import upgrade_interfaces as ui
-
-            if not await ui.is_upgrade_wanted(
-                self.db, media_item, best_release
-            ):
-                logger.info(
-                    "Best release for %s is not an upgrade, skipping",
-                    media_item.guid,
-                )
-                return None
-
-        if backfill or upgrade:
-            from streamarr.services.quality_profile import QualityProfileService
-            from streamarr.services.release_rules import ready_at
-
-            profile = await QualityProfileService(self.db).resolve_profile(media_item)
-            due = ready_at(best_release, profile)
-            if due:
-                from streamarr.services.acquisition import record
-
-                record(
-                    self.db,
-                    media_item.guid,
-                    "deferred",
-                    f"{best_release.title} · {due.isoformat()}",
-                )
-                media_item.deferred_until = due
-                await self.db.commit()
-                return None
-
-        # Get download link
-        best_link = await self._get_best_link(best_release)
-        if (
-            best_link
-            and (backfill or upgrade)
-            and (profile.usenet_delay or profile.torrent_delay)
-        ):
-            from streamarr.services.release_rules import delay
-
-            best_link = min(
-                (link for link in best_release.links if not link.blacklisted_reason),
-                key=lambda link: delay(link, profile),
-            )
+        best_link = await self._eligible_link(media_item, best_release, upgrade, backfill)
         if not best_link:
-            logger.warning(
-                "Best release has no download links for media item %s",
-                media_item.guid,
-            )
             return None
 
-        # Get appropriate downloader (depends on link type, not media type —
-        # a movie may have nzb or magnet links and they go to different services)
         downloader = await self._get_downloader(media_item, best_link)
         if not downloader:
             return None
@@ -227,6 +119,79 @@ class AutoDownloadService:
     # ------------------------------------------------------------------ #
     # Internal helpers
     # ------------------------------------------------------------------ #
+
+    def _usable_releases(self, item, quality, platform):
+        releases = self._filter_blacklisted(item.releases or [])
+        if quality != "auto":
+            from streamarr.parsers.release_parser import ReleaseParser
+
+            wanted = {"2160p"} if quality == "4k" else {"720p", "1080p"}
+            releases = [r for r in releases if ReleaseParser.extract_resolution(r.title) in wanted]
+        return self._filter_by_platform(releases, platform) if platform else releases
+
+    async def _search_missing(self, media_item, user_guid):
+        guid = media_item.guid
+        try:
+            from streamarr.services.release_search import ReleaseSearchService
+
+            await ReleaseSearchService(self.db).search_and_store_releases(
+                str(guid), user_guid, force=True
+            )
+            await self.db.commit()
+        except Exception as exc:
+            await self.db.rollback()
+            logger.warning(
+                "Release search before download failed for %s: %s",
+                guid, exc,
+            )
+        return await self._load_media_item(str(guid), refresh=True)
+
+    async def _eligible_link(self, media_item, best_release, upgrade, backfill):
+        # Final upgrade guard: never replace an existing file unless the
+        # chosen release is a genuine profile-allowed improvement.
+        if upgrade:
+            from streamarr.services import upgrade_interfaces as ui
+
+            if not await ui.is_upgrade_wanted(
+                self.db, media_item, best_release
+            ):
+                logger.info(
+                    "Best release for %s is not an upgrade, skipping",
+                    media_item.guid,
+                )
+                return None
+
+        profile = None
+        if backfill or upgrade:
+            from streamarr.services.quality_profile import QualityProfileService
+            from streamarr.services.release_rules import ready_at
+
+            profile = await QualityProfileService(self.db).resolve_profile(media_item)
+            due = ready_at(best_release, profile)
+            if due:
+                from streamarr.services.acquisition import record
+
+                record(
+                    self.db,
+                    media_item.guid,
+                    "deferred",
+                    f"{best_release.title} · {due.isoformat()}",
+                )
+                media_item.deferred_until = due
+                await self.db.commit()
+                return None
+
+        best_link = await self._get_best_link(best_release, profile)
+        if not best_link:
+            logger.warning(
+                "Best release has no download links for media item %s",
+                media_item.guid,
+            )
+            return None
+
+        # Get appropriate downloader (depends on link type, not media type —
+        # a movie may have nzb or magnet links and they go to different services)
+        return best_link
 
     async def explain_selection(self, guid: uuid.UUID):
         """Rank available releases without starting a download."""
@@ -447,8 +412,8 @@ class AutoDownloadService:
             "codec_mismatch_penalty": resolved_codec_mismatch_penalty,
         }
 
-    async def _get_best_link(self, release: MediaRelease) -> MediaReleaseLink | None:
-        """Get the first non-blacklisted download link for a release.
+    async def _get_best_link(self, release: MediaRelease, profile=None) -> MediaReleaseLink | None:
+        """Choose from current non-blacklisted links, preferring the shortest configured delay.
 
         Links marked blacklisted by ``try_alternative_link`` (a known-dead NZB /
         magnet) must be skipped so a later auto-download for the same release
@@ -461,6 +426,10 @@ class AutoDownloadService:
             )
         )
         links = links_result.scalars().all()
+        if profile and (profile.usenet_delay or profile.torrent_delay):
+            from streamarr.services.release_rules import delay
+
+            return min(links, key=lambda link: delay(link, profile), default=None)
         return links[0] if links else None
 
     async def _get_downloader(

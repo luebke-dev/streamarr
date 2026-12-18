@@ -730,23 +730,7 @@ class LibraryService:
         **kwargs: Any,
     ) -> MediaItem | None:
         """Update media item fields."""
-        media_item = await self.get_media_item(item_guid)
-        if not media_item:
-            return None
-
-        for key, value in kwargs.items():
-            if hasattr(media_item, key):
-                setattr(media_item, key, value)
-
-        media_item.updated_at = datetime.now(UTC)
-
-        if commit:
-            await self.db.commit()
-        else:
-            await self.db.flush()
-        await self.db.refresh(media_item)
-
-        return media_item
+        return await self.media.update(item_guid, commit=commit, **kwargs)
 
     async def delete_media_item(
         self,

@@ -78,7 +78,7 @@ def test_virtual_gpu_excluded(tmp_path):
         setup_graphics.assignments({"gaming": "/dev/dri/renderD128"}, tmp_path)
 
 
-def test_amd_render_number_change_and_encoder(tmp_path):
+def test_amd_render_number_change_and_encoder(tmp_path, monkeypatch):
     from streamarr.services.computing import selected_acceleration
     from streamarr.services.ffmpeg_command import build_ffmpeg_command
 
@@ -91,6 +91,24 @@ def test_amd_render_number_change_and_encoder(tmp_path):
     key = setup_graphics.inventory({}, tmp_path)["devices"][0]["id"]
     saved = setup_graphics.assignments({"video": key, "gaming": key}, tmp_path)
     hw.rename(hw.with_name("renderD130"))
+    monkeypatch.setattr(setup_graphics, "detect_hardware_acceleration", lambda: {})
+    scans = []
+    original = setup_graphics._graphics_nodes
+
+    def counted(root):
+        scans.append(root)
+        return original(root)
+
+    monkeypatch.setattr(setup_graphics, "_graphics_nodes", counted)
+    info = setup_graphics.inventory(saved, tmp_path)
+    assert scans == [tmp_path]
+    missing = {**saved, "transcoding.hardware_acceleration_device": "gpu:missing"}
+    monkeypatch.setattr(
+        setup_graphics, "detect_hardware_acceleration", lambda: {"type": "nvenc"}
+    )
+    assert setup_graphics.inventory(missing, tmp_path)["encoder"] == "cpu"
+    assert info["encoder"] == "vaapi" and info["devices"][0]["transcoding"]
+    assert "/dev/" not in str(info)
     assert (
         setup_graphics.resolve_gpu(saved["lightrays.render_node"], "gaming", tmp_path)
         == "/dev/dri/renderD130"

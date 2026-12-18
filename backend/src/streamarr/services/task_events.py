@@ -62,8 +62,8 @@ def _message_run_id(message: Any, labels: dict) -> str:
         labels["streamarr_run_id"] = run_id
         if hasattr(message, "labels"):
             message.labels = labels
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Could not attach task labels (%s)", type(exc).__name__)
     return run_id
 
 

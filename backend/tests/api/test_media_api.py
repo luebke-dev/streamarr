@@ -3801,3 +3801,24 @@ class TestReprobeAllMediaFiles:
         assert "3" in data["message"]
         assert len(data["file_guids"]) == 3
         assert mock_probe.kiq.call_count == 3
+
+
+@pytest.mark.parametrize(
+    ("provider", "media_type", "identifier", "label", "url"),
+    [
+        ("TMDB-ID", MediaType.SHOWS, "42", "TMDB", "https://www.themoviedb.org/tv/42"),
+        ("tmdb_movie", MediaType.SHOWS, "9", "TMDB", "https://www.themoviedb.org/movie/9"),
+        ("spotify", MediaType.ALBUMS, "a/b", "Spotify", "https://open.spotify.com/album/a%2Fb"),
+        ("openlibrary_id", MediaType.BOOKS, "/works/OL1W", "Open Library", "https://openlibrary.org/works/OL1W"),
+    ],
+)
+def test_external_provider_links(provider, media_type, identifier, label, url):
+    from streamarr.services.media_serializer import external_links_for_media
+
+    item = SimpleNamespace(
+        media_type=media_type,
+        external_ids=[SimpleNamespace(provider=provider, external_id=identifier)],
+        extra_data={"external_ids": {provider.lower(): identifier, "unknown": "ignored"}},
+    )
+    [link] = external_links_for_media(item)
+    assert (link.display_name, link.url) == (label, url)

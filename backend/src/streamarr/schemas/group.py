@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from streamarr.schemas.base import BaseSchema
 
@@ -53,13 +53,26 @@ class GroupBase(BaseModel):
     favorites_permanent: bool = False
 
 
-class GroupCreate(GroupBase):
+class _GroupWrite(BaseModel):
+    @field_validator(
+        "offline_download_period_minutes", "prefetch_period_minutes",
+        "on_demand_fetch_period_minutes", "indexer_api_requests_period_minutes",
+        "indexer_downloads_period_minutes", "playback_period_minutes", check_fields=False,
+    )
+    @classmethod
+    def positive_period(cls, value):
+        if value is None or value < 1:
+            raise ValueError("Rate periods must be at least one minute")
+        return value
+
+
+class GroupCreate(GroupBase, _GroupWrite):
     """Schema for creating a new group"""
 
     pass
 
 
-class GroupUpdate(BaseModel):
+class GroupUpdate(_GroupWrite):
     """Schema for updating a group (all fields optional)"""
 
     name: str | None = Field(None, min_length=1, max_length=100)

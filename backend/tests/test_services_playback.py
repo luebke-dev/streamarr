@@ -356,6 +356,17 @@ class TestNegotiateCodecs:
 # ===========================================================================
 
 class TestExtractSourceInfo:
+    def test_partial_raw_and_structured_probe_agree(self):
+        file = _make_file(codec="hevc", width=1920, height=800)
+        video = {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "p010le", "width": None}
+        audio = {"codec_type": "audio", "codec_name": "aac"}
+        raw = {"streams": [audio, video]}
+        structured = {"video_streams": [video], "audio_streams": [audio]}
+        info = extract_source_info(raw, file=file)
+        assert info == extract_source_info(structured, file=file)
+        assert (info["width"], info["height"], info["bit_depth"]) == (1920, 800, 10)
+        assert (info["video_codec"], info["audio_codec"]) == ("hevc", "aac")
+
     def test_no_probe_data_no_file(self):
         info = extract_source_info(None, file=None)
         assert info["video_codec"] is None
@@ -1515,11 +1526,14 @@ class TestBuildFfmpegCommand:
 
     def test_vaapi_hw_accel(self):
         svc = self._make_service()
-        hw_accel = {"type": "vaapi", "devices": ["/dev/dri/renderD128"], "encoder_suffix": ""}
+        from streamarr.services.computing import selected_acceleration
+
+        hw_accel = selected_acceleration("vaapi:/dev/dri/renderD129")
         cmd = svc._build_ffmpeg_command(**self._default_kwargs(hw_accel=hw_accel))
 
-        assert "-hwaccel" in cmd
-        assert "vaapi" in cmd
+        assert cmd[cmd.index("-vaapi_device") + 1] == "/dev/dri/renderD129"
+        assert cmd[cmd.index("-c:v") + 1] == "h264_vaapi"
+        assert "hwupload" in cmd[cmd.index("-vf") + 1]
 
     def test_hls_output_settings(self):
         svc = self._make_service()

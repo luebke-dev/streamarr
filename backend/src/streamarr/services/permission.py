@@ -10,7 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.libraries.categories import MEDIA_TYPE_TO_CATEGORY
 from streamarr.models.user import User
 from streamarr.schemas.group import EffectivePermissions
-from streamarr.services.group import GroupService
+from streamarr.services.group import (
+    AUDIO_QUALITY_RANKS,
+    RATE_PERIODS,
+    VIDEO_QUALITY_RANKS,
+    GroupService,
+    quality_allowed,
+)
 from streamarr.services.settings import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -42,13 +48,6 @@ MEDIA_TYPE_TO_LIBRARY = {
     mt: _CATEGORY_TO_LIBRARY[cat] for mt, cat in MEDIA_TYPE_TO_CATEGORY.items()
 }
 
-VIDEO_QUALITY_RANKS = {"sd": 1, "hd": 2, "fhd": 3, "uhd": 4}
-AUDIO_QUALITY_RANKS = {"lossy": 1, "lossless": 2}
-
-VIDEO_QUALITY_BY_RANK = {v: k for k, v in VIDEO_QUALITY_RANKS.items()}
-AUDIO_QUALITY_BY_RANK = {v: k for k, v in AUDIO_QUALITY_RANKS.items()}
-
-
 class PermissionService:
     """Resolves effective permissions: Global > Group > User-Override."""
 
@@ -60,6 +59,11 @@ class PermissionService:
     async def _get_global_permissions(self) -> dict:
         """Load global permission settings."""
         settings = await self.settings.get_all("permissions.")
+        settings.update(await self.settings.get_many(["network.remote_access_enabled", "favorites.permanent"]))
+        rates = {}
+        for name, period in RATE_PERIODS.items():
+            rates[f"{name}_limit"] = settings.get(f"permissions.{name}_limit")
+            rates[f"{name}_period_minutes"] = settings.get(f"permissions.{name}_period_minutes", period)
         return {
             "allowed_libraries": settings.get(
                 "permissions.allowed_libraries",
@@ -76,38 +80,7 @@ class PermissionService:
             "max_concurrent_transcodings": settings.get(
                 "permissions.max_concurrent_transcodings", 2
             ),
-            "offline_download_limit": settings.get(
-                "permissions.offline_download_limit"
-            ),
-            "offline_download_period_minutes": settings.get(
-                "permissions.offline_download_period_minutes", 1440
-            ),
-            "prefetch_limit": settings.get("permissions.prefetch_limit"),
-            "prefetch_period_minutes": settings.get(
-                "permissions.prefetch_period_minutes", 1440
-            ),
-            "on_demand_fetch_limit": settings.get(
-                "permissions.on_demand_fetch_limit"
-            ),
-            "on_demand_fetch_period_minutes": settings.get(
-                "permissions.on_demand_fetch_period_minutes", 1440
-            ),
-            "indexer_api_requests_limit": settings.get(
-                "permissions.indexer_api_requests_limit"
-            ),
-            "indexer_api_requests_period_minutes": settings.get(
-                "permissions.indexer_api_requests_period_minutes", 60
-            ),
-            "indexer_downloads_limit": settings.get(
-                "permissions.indexer_downloads_limit"
-            ),
-            "indexer_downloads_period_minutes": settings.get(
-                "permissions.indexer_downloads_period_minutes", 1440
-            ),
-            "playback_limit": settings.get("permissions.playback_limit"),
-            "playback_period_minutes": settings.get(
-                "permissions.playback_period_minutes", 1440
-            ),
+            **rates,
             "favorites_permanent": settings.get(
                 "favorites.permanent", False
             ),
@@ -118,11 +91,9 @@ class PermissionService:
 
     async def _get_enabled_libraries(self) -> set[str]:
         """Get set of globally enabled libraries (checking plugin.X.enabled)."""
-        enabled = set()
-        for lib_name, plugin_name in LIBRARY_TO_PLUGIN.items():
-            if await self.settings.is_library_enabled(plugin_name):
-                enabled.add(lib_name)
-        return enabled
+        keys = {name: f"plugin.{plugin}.enabled" for name, plugin in LIBRARY_TO_PLUGIN.items()}
+        values = await self.settings.get_many(list(keys.values()), default=True)
+        return {name for name, key in keys.items() if values[key]}
 
     async def _get_user(self, user_id: uuid.UUID) -> User | None:
         result = await self.db.execute(select(User).where(User.guid == user_id))
@@ -208,65 +179,21 @@ class PermissionService:
             AUDIO_QUALITY_RANKS,
         )
 
-        # Rate limit fields: user-override → group → global, capped by global
-        offline_download_limit, offline_download_period = self._resolve_rate_limit(
-            user.offline_download_limit,
-            user.offline_download_period_minutes,
-            group_perms.offline_download_limit if has_groups else None,
-            group_perms.offline_download_period_minutes if has_groups else None,
-            global_perms["offline_download_limit"],
-            global_perms["offline_download_period_minutes"],
-        )
-        prefetch_limit, prefetch_period = self._resolve_rate_limit(
-            user.prefetch_limit,
-            user.prefetch_period_minutes,
-            group_perms.prefetch_limit if has_groups else None,
-            group_perms.prefetch_period_minutes if has_groups else None,
-            global_perms["prefetch_limit"],
-            global_perms["prefetch_period_minutes"],
-        )
-        on_demand_fetch_limit, on_demand_fetch_period = self._resolve_rate_limit(
-            user.on_demand_fetch_limit,
-            user.on_demand_fetch_period_minutes,
-            group_perms.on_demand_fetch_limit if has_groups else None,
-            group_perms.on_demand_fetch_period_minutes if has_groups else None,
-            global_perms["on_demand_fetch_limit"],
-            global_perms["on_demand_fetch_period_minutes"],
-        )
-        indexer_api_limit, indexer_api_period = self._resolve_rate_limit(
-            user.indexer_api_requests_limit,
-            user.indexer_api_requests_period_minutes,
-            group_perms.indexer_api_requests_limit if has_groups else None,
-            group_perms.indexer_api_requests_period_minutes if has_groups else None,
-            global_perms["indexer_api_requests_limit"],
-            global_perms["indexer_api_requests_period_minutes"],
-        )
-        indexer_dl_limit, indexer_dl_period = self._resolve_rate_limit(
-            user.indexer_downloads_limit,
-            user.indexer_downloads_period_minutes,
-            group_perms.indexer_downloads_limit if has_groups else None,
-            group_perms.indexer_downloads_period_minutes if has_groups else None,
-            global_perms["indexer_downloads_limit"],
-            global_perms["indexer_downloads_period_minutes"],
-        )
-        playback_limit_val, playback_period = self._resolve_rate_limit(
-            user.playback_limit,
-            user.playback_period_minutes,
-            group_perms.playback_limit if has_groups else None,
-            group_perms.playback_period_minutes if has_groups else None,
-            global_perms["playback_limit"],
-            global_perms["playback_period_minutes"],
-        )
+        rates = {}
+        for name in RATE_PERIODS:
+            limit, period = f"{name}_limit", f"{name}_period_minutes"
+            rates[limit], rates[period] = self._resolve_rate_limit(
+                getattr(user, limit), getattr(user, period),
+                getattr(group_perms, limit) if has_groups else None,
+                getattr(group_perms, period) if has_groups else None,
+                global_perms[limit], global_perms[period],
+            )
 
-        # favorites_permanent: True if ANY level says True (OR logic)
-        favorites_permanent = global_perms["favorites_permanent"]
-        if has_groups and group_perms.favorites_permanent:
-            favorites_permanent = True
-        if user.favorites_permanent is not None:
-            favorites_permanent = user.favorites_permanent
-        # Global True always wins (admin override)
-        if global_perms["favorites_permanent"]:
-            favorites_permanent = True
+        # Personal preferences override groups, but cannot disable global permanence.
+        permanent = user.favorites_permanent
+        if permanent is None:
+            permanent = has_groups and group_perms.favorites_permanent
+        favorites_permanent = global_perms["favorites_permanent"] or permanent
 
         remote_access_enabled = bool(global_perms["remote_access_enabled"])
         if user.remote_access_enabled is not None:
@@ -290,18 +217,7 @@ class PermissionService:
             max_video_quality=max_video_quality,
             max_audio_quality=max_audio_quality,
             max_concurrent_transcodings=max_concurrent_transcodings,
-            offline_download_limit=offline_download_limit,
-            offline_download_period_minutes=offline_download_period,
-            prefetch_limit=prefetch_limit,
-            prefetch_period_minutes=prefetch_period,
-            on_demand_fetch_limit=on_demand_fetch_limit,
-            on_demand_fetch_period_minutes=on_demand_fetch_period,
-            indexer_api_requests_limit=indexer_api_limit,
-            indexer_api_requests_period_minutes=indexer_api_period,
-            indexer_downloads_limit=indexer_dl_limit,
-            indexer_downloads_period_minutes=indexer_dl_period,
-            playback_limit=playback_limit_val,
-            playback_period_minutes=playback_period,
+            **rates,
             favorites_permanent=favorites_permanent,
             remote_access_enabled=remote_access_enabled,
             access_schedules=access_schedules,
@@ -475,12 +391,7 @@ class PermissionService:
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         perms = await self.resolve_user_permissions(user_id)
-        if not perms.max_video_quality:
-            logger.warning("Video quality denied (no quality set): user_id=%s requested=%s", user_id, requested_quality)
-            return False
-        max_rank = VIDEO_QUALITY_RANKS.get(perms.max_video_quality, 0)
-        requested_rank = VIDEO_QUALITY_RANKS.get(requested_quality, 0)
-        allowed = requested_rank <= max_rank
+        allowed = quality_allowed(requested_quality, perms.max_video_quality, VIDEO_QUALITY_RANKS)
         if not allowed:
             logger.warning("Video quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_video_quality)
         return allowed
@@ -489,12 +400,7 @@ class PermissionService:
         self, user_id: uuid.UUID, requested_quality: str
     ) -> bool:
         perms = await self.resolve_user_permissions(user_id)
-        if not perms.max_audio_quality:
-            logger.warning("Audio quality denied (no quality set): user_id=%s requested=%s", user_id, requested_quality)
-            return False
-        max_rank = AUDIO_QUALITY_RANKS.get(perms.max_audio_quality, 0)
-        requested_rank = AUDIO_QUALITY_RANKS.get(requested_quality, 0)
-        allowed = requested_rank <= max_rank
+        allowed = quality_allowed(requested_quality, perms.max_audio_quality, AUDIO_QUALITY_RANKS)
         if not allowed:
             logger.warning("Audio quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_audio_quality)
         return allowed

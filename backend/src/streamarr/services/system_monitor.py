@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from streamarr.models.indexer import Indexer
 from streamarr.services import lightrays
-from streamarr.services.rate_limiter import get_redis
+from streamarr.services.redis_client import get_redis
 from streamarr.services.setup_graphics import _read, gaming_ready
 
 logger = logging.getLogger(__name__)
@@ -216,16 +216,12 @@ async def probe(check):
 
 
 async def monitor_snapshot(db, interval):
-    from streamarr.api.v1.health import (
-        _check_database,
-        _check_elasticsearch,
-        _check_redis,
-    )
+    from streamarr.services import readiness
 
     checks = {
-        "database": _check_database,
-        "redis": _check_redis,
-        "elasticsearch": _check_elasticsearch,
+        "database": readiness.check_database,
+        "redis": readiness.check_redis,
+        "elasticsearch": readiness.check_elasticsearch,
         "worker": _worker,
         "lightrays": gaming_ready,
     }

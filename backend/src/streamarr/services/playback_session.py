@@ -45,7 +45,8 @@ from streamarr.services.playback_decision import (
     direct_file_play_container,
     parse_probe_data,
 )
-from streamarr.services.rate_limiter import _get_redis, check_and_record
+from streamarr.services.rate_limiter import check_and_record
+from streamarr.services.redis_client import get_redis as _get_redis
 from streamarr.services.system_settings import SystemSettingsService
 from streamarr.services.transcoding_session import get_transcoding_session_service
 

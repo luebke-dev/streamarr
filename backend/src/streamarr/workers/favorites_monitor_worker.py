@@ -87,9 +87,13 @@ async def _release(
     try:
         if token is not None:
             await rds.eval(_RELEASE_LUA, 1, key, token)
-        await rds.close()
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.debug("Favorites lock release failed (%s)", type(exc).__name__)
+    finally:
+        try:
+            await rds.aclose()
+        except Exception as exc:
+            logger.debug("Redis close failed (%s)", type(exc).__name__)
 
 
 async def _collect_subtree(

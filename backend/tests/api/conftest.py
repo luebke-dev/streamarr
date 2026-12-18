@@ -219,54 +219,10 @@ def _make_auth_overrides(db_dependency):
             )
         return user
 
-    async def override_verify_refresh_token(
-        credentials: HTTPAuthorizationCredentials | None = Depends(_security),
-        session: AsyncSession = Depends(db_dependency),
-    ) -> tuple[User, str]:
-        if not credentials:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Not authenticated",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        token = credentials.credentials
-        payload = jwt_handler.verify_token(token)
-        if not payload or payload.get("type") != "refresh":
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid refresh token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        user_id = payload.get("sub")
-        jti = payload.get("jti")
-        if not user_id or not jti:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token payload",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        try:
-            uid = uuid_mod.UUID(user_id)
-        except (ValueError, AttributeError):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid user id in token",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        user = await session.get(User, uid)
-        if not user or not user.is_active:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="User not found or disabled",
-                headers={"WWW-Authenticate": "Bearer"},
-            )
-        return user, jti
-
     return (
         override_get_current_user_optional,
         override_get_current_user,
         override_get_current_superuser,
-        override_verify_refresh_token,
     )
 
 
@@ -280,7 +236,6 @@ async def client(test_db_engine) -> AsyncGenerator[AsyncClient]:
         get_current_superuser,
         get_current_user,
         get_current_user_optional,
-        verify_refresh_token,
     )
     from streamarr.database import get_db_session
     from streamarr.web import app
@@ -299,12 +254,10 @@ async def client(test_db_engine) -> AsyncGenerator[AsyncClient]:
         override_optional,
         override_user,
         override_superuser,
-        override_refresh,
     ) = _make_auth_overrides(get_db_session)
     app.dependency_overrides[get_current_user_optional] = override_optional
     app.dependency_overrides[get_current_user] = override_user
     app.dependency_overrides[get_current_superuser] = override_superuser
-    app.dependency_overrides[verify_refresh_token] = override_refresh
 
     transport = ASGITransport(
         app=app,
