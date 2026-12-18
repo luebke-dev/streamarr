@@ -1,9 +1,10 @@
 """Taskiq runtime wiring shared by worker task modules."""
 
+import asyncio
 import logging
 import os
 
-from prometheus_client import Gauge, start_http_server
+from prometheus_client import Gauge, multiprocess
 from taskiq import TaskiqEvents, TaskiqScheduler, TaskiqState
 from taskiq.middlewares import SimpleRetryMiddleware
 from taskiq.schedule_sources import LabelScheduleSource
@@ -15,16 +16,11 @@ from streamarr.utils.logging import setup_logging
 
 logger = logging.getLogger(__name__)
 
-# Marks that the worker's Prometheus metrics HTTP server is up. Task
-# throughput / failures are already recorded on the default registry via
-# ``WORKER_TASK_EVENTS`` (see services/observability.py + WorkerTaskEventMiddleware);
-# they were simply never exposed because only the FastAPI app served /metrics.
 WORKER_UP = Gauge(
     "streamarr_worker_up",
-    "1 while the Taskiq worker process is running and exposing metrics.",
+    "1 while at least one Taskiq worker is ready.",
+    multiprocess_mode="livemax",
 )
-
-_metrics_server_started = False
 
 setup_logging(
     level=connection_settings.log_level,
@@ -99,32 +95,49 @@ async def _hydrate_settings_from_database(_state: TaskiqState) -> None:
 
 
 @broker.on_event(TaskiqEvents.WORKER_STARTUP)
-async def _start_worker_metrics_server(_state: TaskiqState) -> None:
-    """Expose the worker's Prometheus default registry over HTTP.
+async def _worker_ready(_state: TaskiqState) -> None:
+    from multiprocessing import current_process
 
-    The worker process records domain metrics (``WORKER_TASK_EVENTS`` task
-    throughput/failures, indexer/download counters, sampler stats, …) on the
-    prometheus_client default registry, but nothing served them — only the
-    FastAPI app exposed ``/metrics``. This starts a minimal metrics HTTP server
-    so Prometheus can scrape task throughput/errors from the worker too.
+    from streamarr.services.settings import start_settings_invalidator
+    from streamarr.workers.library_monitor import monitor_library_changes
 
-    Port comes from ``WORKER_METRICS_PORT`` (default 9100). Guarded so a reload
-    (address already in use) or a bind failure never crashes the worker.
-    """
-    global _metrics_server_started
-    if _metrics_server_started:
-        return
-    port = int(os.getenv("WORKER_METRICS_PORT", "9100"))
-    try:
-        start_http_server(port)
-    except Exception:
-        logger.warning(
-            "Failed to start worker metrics server on port %s", port, exc_info=True
-        )
-        return
-    _metrics_server_started = True
+    await start_settings_invalidator()
     WORKER_UP.set(1)
-    logger.info("Worker metrics server listening on :%s/metrics", port)
+    # Taskiq preserves worker slot names across restarts. A single watcher
+    # per pool avoids enqueueing every changed library once per process.
+    if current_process().name not in ("MainProcess", "worker-0"):
+        return
+    monitor = getattr(_state, "library_monitor", None)
+    if monitor is None or monitor.done():
+        _state.library_monitor = asyncio.create_task(
+            monitor_library_changes(), name="library-change-monitor"
+        )
+
+    # Preserve the endpoint for direct, single-process Taskiq invocations.
+    if os.getenv("PROMETHEUS_MULTIPROC_DIR") or getattr(_state, "metrics_server", None):
+        return
+    from streamarr.taskiq_worker import serve_metrics
+
+    _state.metrics_server = serve_metrics()
+
+
+@broker.on_event(TaskiqEvents.WORKER_SHUTDOWN)
+async def _worker_stopped(_state: TaskiqState) -> None:
+    from streamarr.database import sessionmanager
+    from streamarr.services.redis_client import close_redis
+    from streamarr.services.settings import stop_settings_invalidator
+
+    WORKER_UP.set(0)
+    if monitor := getattr(_state, "library_monitor", None):
+        monitor.cancel()
+        await asyncio.gather(monitor, return_exceptions=True)
+    await stop_settings_invalidator()
+    await asyncio.gather(close_redis(), sessionmanager.close())
+    if os.getenv("PROMETHEUS_MULTIPROC_DIR"):
+        multiprocess.mark_process_dead(os.getpid())
+    elif server := getattr(_state, "metrics_server", None):
+        await asyncio.to_thread(server.shutdown)
+        server.server_close()
 
 
 def create_scheduler():

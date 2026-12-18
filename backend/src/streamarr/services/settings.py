@@ -87,7 +87,7 @@ async def _invalidator_loop() -> None:
             logger.debug("Settings client close failed (%s)", type(exc).__name__)
 
 
-async def _ensure_invalidator_running() -> None:
+async def start_settings_invalidator() -> None:
     global _invalidator_task
     if _invalidator_task is not None and not _invalidator_task.done():
         return
@@ -97,6 +97,17 @@ async def _ensure_invalidator_running() -> None:
         _invalidator_task = asyncio.create_task(
             _invalidator_loop(), name="settings-invalidator"
         )
+
+
+async def stop_settings_invalidator() -> None:
+    """Drain the subscriber before the owning loop and database pool close."""
+    global _invalidator_task
+    async with _invalidator_lock:
+        if _invalidator_task is not None:
+            _invalidator_task.cancel()
+            await asyncio.gather(_invalidator_task, return_exceptions=True)
+            _invalidator_task = None
+        _cache.clear()
 
 
 async def _publish_invalidate(key: str) -> None:
@@ -137,7 +148,7 @@ class SettingsService:
         once and store either the value or ``_MISSING`` so we never re-query
         a key that has no DB row.
         """
-        await _ensure_invalidator_running()
+        await start_settings_invalidator()
 
         cached = _cache.get(key, _MISSING)
         if cached is not _MISSING:
@@ -235,7 +246,7 @@ class SettingsService:
 
     async def get_many(self, keys: list[str], *, default: Any = None) -> dict[str, Any]:
         """Get multiple settings by keys in a single query."""
-        await _ensure_invalidator_running()
+        await start_settings_invalidator()
 
         out: dict[str, Any] = {}
         missing: list[str] = []

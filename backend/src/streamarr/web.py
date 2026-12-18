@@ -121,7 +121,9 @@ async def lifespan(_app: FastAPI):
 
         try:
             from streamarr.services.redis_client import close_redis
+            from streamarr.services.settings import stop_settings_invalidator
 
+            await stop_settings_invalidator()
             await close_redis()
         except Exception:
             logger.warning("Failed to close shared Redis client")

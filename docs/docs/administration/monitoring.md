@@ -42,7 +42,7 @@ The backend serves two unauthenticated probes at the application root (not under
 !!! warning "Metrics are fail-closed"
     `/metrics` returns **404** until you set the `METRICS_TOKEN` environment variable on the backend, and then requires `Authorization: Bearer <token>`. The endpoint reveals route names, user counts, and latency data — keep it off the public internet even with a token.
 
-**Worker** — each Taskiq worker serves its own metrics on port `9100` (`WORKER_METRICS_PORT`): task throughput and failures (`streamarr_worker_task_events_total`), indexer and download counters, and a `streamarr_worker_up` gauge. This port is unauthenticated, so expose it only on the internal container network.
+**Worker** — each worker container uses `python -m streamarr.taskiq_worker` to aggregate Taskiq process metrics on port `9100` (`WORKER_METRICS_PORT`): task throughput and failures (`streamarr_worker_task_events_total`), indexer and download counters, and a `streamarr_worker_up` gauge that reads 1 when any worker is ready. Counter files are private to each run. This port is unauthenticated, so expose it only on the internal container network.
 
 ```yaml
 scrape_configs:

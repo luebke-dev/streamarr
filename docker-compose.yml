@@ -133,7 +133,7 @@ services:
     # in the resulting restart storm, leaving the container "up" while nothing
     # consumes the task stream. --reload also pins the pool to a single worker
     # process. Restart the service to pick up code changes.
-    command: ["uv", "run", "taskiq", "worker", "streamarr.worker:broker"]
+    command: ["uv", "run", "python", "-m", "streamarr.taskiq_worker"]
     restart: unless-stopped
     privileged: true
     user: "0:0"

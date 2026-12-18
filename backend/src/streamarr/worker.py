@@ -1721,9 +1721,6 @@ async def scheduled_database_backup() -> dict:
     return result
 
 
-from streamarr.workers import library_monitor as _library_monitor  # noqa: E402,F401
-
-
 @broker.task(schedule=[{"cron": "* * * * *"}])
 async def dispatch_media_requests():
     from streamarr.services.acquisition import retry_approved
