@@ -24,7 +24,8 @@ let globalState = ref(ConnectionState.DISCONNECTED)
 let reconnectAttempts = 0
 let reconnectTimeout = null
 let heartbeatInterval = null
-let statusUpdateInterval = null
+let statusTimer = null
+let lastStatus = null
 // True while we're parked waiting for a network/visibility event to resume
 // after exhausting the reconnect budget — prevents stacking listeners.
 let resumeListenersRegistered = false
@@ -141,7 +142,7 @@ function connect() {
       removeResumeListeners()
 
       startHeartbeat()
-      startStatusUpdateInterval()
+      scheduleStatusRefresh()
       resubscribeAll()
 
       // Second and later connects: fire lifecycle listeners so components
@@ -166,7 +167,7 @@ function connect() {
       logger.debug('[WebSocket] Closed:', event.code, event.reason)
       globalState.value = ConnectionState.DISCONNECTED
       stopHeartbeat()
-      stopStatusUpdateInterval()
+      stopStatusRefresh()
 
       // Attempt reconnection unless it was a clean close
       if (event.code !== 1000 && event.code !== 4001 && event.code !== 4003) {
@@ -205,7 +206,7 @@ function disconnect({ clearHandlers = true } = {}) {
   }
 
   stopHeartbeat()
-  stopStatusUpdateInterval()
+  stopStatusRefresh()
   removeResumeListeners()
 
   if (globalSocket) {
@@ -324,27 +325,37 @@ function removeResumeListeners() {
 /**
  * Send current device/playback status to the server.
  */
-function sendDeviceStatus(queue) {
-  const deviceId = getStoredDeviceId()
+function sendDeviceStatus(queue, force = true) {
+  if (globalSocket?.readyState !== WebSocket.OPEN) return false
+  const playing = currentPlayback.value
+  const payload = {
+    device_id: getStoredDeviceId(),
+    is_playing: playing.isPlaying,
+    media_type: playing.mediaType,
+    media_guid: playing.mediaGuid,
+    media_title: playing.mediaTitle,
+    position: Math.floor(playing.position),
+    duration: Math.floor(playing.duration),
+    volume: playing.volume,
+  }
+  // The server locks a device row per report. Keep full precision locally,
+  // but send only changes visible on the wire and explicit queue updates.
+  const signature = JSON.stringify(payload)
+  if (!force && !queue && signature === lastStatus) return false
   const { platform, app_version, browser } = getDeviceInfo()
-  return send({
+  const sent = send({
     client_info: { platform, app_version, browser },
     action: 'device_status',
-    device_id: deviceId,
-    is_playing: currentPlayback.value.isPlaying,
-    media_type: currentPlayback.value.mediaType,
-    media_guid: currentPlayback.value.mediaGuid,
-    media_title: currentPlayback.value.mediaTitle,
-    position: Math.floor(currentPlayback.value.position),
-    duration: Math.floor(currentPlayback.value.duration),
-    volume: currentPlayback.value.volume,
+    ...payload,
     ...(queue ? { music_queue: queue } : {}),
   })
+  if (sent) {
+    lastStatus = signature
+    scheduleStatusRefresh()
+  }
+  return sent
 }
 
-/**
- * Update playback status and immediately push it to the server.
- */
 function updatePlaybackStatus(status) {
   currentPlayback.value = {
     isPlaying: status.isPlaying ?? false,
@@ -355,46 +366,24 @@ function updatePlaybackStatus(status) {
     duration: status.duration ?? 0,
     volume: status.volume,
   }
-  if (globalSocket?.readyState === WebSocket.OPEN) {
-    sendDeviceStatus(status.queue)
-  }
+  sendDeviceStatus(status.queue, false)
 }
 
-/**
- * Clear playback status (when playback stops).
- */
 function clearPlaybackStatus() {
-  currentPlayback.value = {
-    isPlaying: false,
-    mediaType: null,
-    mediaGuid: null,
-    mediaTitle: null,
-    position: 0,
-    duration: 0,
-  }
-  if (globalSocket?.readyState === WebSocket.OPEN) {
-    sendDeviceStatus()
-  }
+  updatePlaybackStatus({})
 }
 
-/**
- * Start periodic device status updates.
- */
-function startStatusUpdateInterval() {
-  stopStatusUpdateInterval()
-  statusUpdateInterval = setInterval(() => {
-    sendDeviceStatus()
-  }, STATUS_UPDATE_INTERVAL)
+// A playback change already refreshes presence. Only send another report
+// when five seconds pass without one, including during pause and idle.
+function scheduleStatusRefresh() {
+  clearTimeout(statusTimer)
+  statusTimer = setTimeout(() => sendDeviceStatus(), STATUS_UPDATE_INTERVAL)
 }
 
-/**
- * Stop periodic device status updates.
- */
-function stopStatusUpdateInterval() {
-  if (statusUpdateInterval) {
-    clearInterval(statusUpdateInterval)
-    statusUpdateInterval = null
-  }
+function stopStatusRefresh() {
+  clearTimeout(statusTimer)
+  statusTimer = null
+  lastStatus = null
 }
 
 /**

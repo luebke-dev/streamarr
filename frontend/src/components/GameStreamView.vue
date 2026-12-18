@@ -1194,15 +1194,13 @@ import {
   requestControllerBattery,
 } from 'src/services/nativePlayerCapacitor'
 import { useLightraysStreaming } from 'src/composables/useLightraysStreaming'
-import { useInterval } from 'src/composables/useInterval'
+import { useGameSessionContext } from 'src/composables/useGameSessionContext'
 import TwitchButton from './TwitchButton.vue'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { useAuthStore } from 'src/stores/auth'
 import {
   endOwnGame,
   localGameSession,
-  companionForSession,
-  publishGameContext,
 } from 'src/services/gameSessions'
 import {
   twitchCommand,
@@ -1495,11 +1493,6 @@ const { status, statusText, streaming, controllerConnected, controllerName } = s
 const localPlayer = { id: generateDeviceId(), kind: desktop ? 'desktop' : android ? 'android' : 'browser' }
 const deviceNames = { desktop: 'Desktop', android: 'Android', browser: 'Browser' }
 const deviceIcons = { desktop: 'mdi-monitor', android: 'mdi-cellphone', browser: 'mdi-web' }
-const deviceState = ref(null)
-const devices = computed(() => Object.entries(deviceState.value?.clients || {}).map(([id, row]) => ({ id, ...row })))
-const listening = computed(() => !deviceState.value || deviceState.value.owner === localPlayer.id)
-const deviceBusy = ref(false)
-const deviceError = ref(false)
 let requestedGain = 1
 function setGameVolume(gain) {
   requestedGain = gain
@@ -1685,120 +1678,22 @@ const { warning, gpuPercent } = useGameWarnings({
   stats, streaming, interrupted, showDebug, warningsEnabled, controllerConnected, effective, desktop,
 })
 let disposed = false
-let sessionOrigin
-const sessionTime = ref('')
-const localTime = ref('')
-function tickSession() {
-  const now = new Date()
-  localTime.value = [now.getHours(), now.getMinutes()]
-    .map((n) => String(n).padStart(2, '0'))
-    .join(':')
-  if (sessionOrigin == null) return
-  const seconds = Math.max(0, Math.floor((performance.now() - sessionOrigin) / 1000))
-  sessionTime.value =
-    seconds < 3600 ? '0:' + formatTime(seconds).padStart(5, '0') : formatTime(seconds)
-}
-const sessionClock = useInterval(tickSession, 1000, { runImmediately: true })
-watch(
-  () => props.sessionId,
-  () => {
-    sessionOrigin = null
-    sessionTime.value = ''
+const {
+  deviceState, devices, listening, deviceBusy, deviceError, deviceCommand,
+  sessionTime, localTime, sessionClock, flushContext,
+} = useGameSessionContext({
+  localPlayer, stats, gameVideo, exiting,
+  sessionId: () => props.sessionId,
+  active: () => streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
+  account: () => auth.user?.guid,
+  attached: () => props.attached,
+  onOwnershipChange() {
+    setGameVolume(requestedGain)
+    touchPad.value?.reset()
+    stream.resetControls?.()
   },
-)
-
-let contextTimer,
-  sending = null,
-  shared = false
-async function deviceCommand(action, target) {
-  if (deviceBusy.value) return
-  deviceBusy.value = true
-  deviceError.value = false
-  try {
-    if (sending) await sending.catch(() => {})
-    deviceError.value = !(await publish(false, action, target))
-  } finally {
-    deviceBusy.value = false
-  }
-}
-async function flushContext() {
-  if (sending) await sending.catch(() => {})
-  await publish(true, 'leave')
-}
-async function publish(parked = false, action = 'pulse', target) {
-  if (disposed || sending || !streaming.value || !props.sessionId || !auth.user?.guid) return
-  const media = gameVideo.value?.snapshot?.()
-  const wasListening = listening.value
-  const report = wasListening && media !== undefined
-    ? media ? { ...media, parked: parked === true } : shared ? null : undefined
-    : undefined
-  try {
-    const id = props.sessionId
-    sending = publishGameContext(id, stats.value, report, {
-      ...localPlayer, action: deviceState.value || action !== 'pulse' ? action : 'join', target,
-    })
-    const response = await sending
-    if (disposed || props.sessionId !== id) return
-    const elapsed = response?.elapsed_seconds ?? response
-    if (Number.isFinite(elapsed)) {
-      sessionOrigin = Math.min(sessionOrigin ?? Infinity, performance.now() - elapsed * 1000)
-      tickSession()
-    }
-    if (parked) return true
-    if (media !== undefined && wasListening) shared = Boolean(media)
-    if (!response?.devices) return true
-    deviceState.value = response.devices
-    const remoteLeave = deviceState.value.clients[localPlayer.id]?.disconnect
-    if (wasListening !== listening.value || remoteLeave) {
-      setGameVolume(requestedGain)
-      touchPad.value?.reset()
-      stream.resetControls?.()
-      if (!listening.value) {
-        shared = false
-        gameVideo.value?.close?.()
-      }
-    }
-    if (remoteLeave && !exiting.value) {
-      // Park this peer only. The requester keeps the game and broadcast.
-      void confirmExit('keep', 'keep', true)
-    } else if (!wasListening && listening.value) {
-      await restoreCompanion(id)
-    }
-    return true
-  } catch {
-    return false
-  } finally {
-    sending = null
-  }
-}
-
-async function restoreCompanion(id) {
-  const media = await companionForSession(id, true).catch(() => null)
-  if (media && !disposed && props.sessionId === id && listening.value) {
-    await gameVideo.value?.restore(media)
-  }
-}
-let restored = false
-watch(
-  [
-    () => streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
-    () => props.sessionId,
-  ],
-  async ([active, id]) => {
-    clearInterval(contextTimer)
-    if (!active || !id || !auth.user?.guid) return
-    contextTimer = setInterval(() => {
-      if (!exiting.value) void publish()
-    }, 2500)
-    if (!restored && props.attached) {
-      restored = true
-      await publish()
-      await restoreCompanion(id)
-    }
-    if (!disposed) void publish()
-  },
-  { immediate: true, flush: 'post' },
-)
+  onDisconnect: () => confirmExit('keep', 'keep', true),
+})
 let unlisten
 let desktopOpacity = 1
 let desktopFrame
@@ -2256,7 +2151,6 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown, true)
   disposed = true
   flush()
-  clearInterval(contextTimer)
   clearTimeout(exitTimer)
   unlisten?.()
   if (android) setAndroidGameMode(false)

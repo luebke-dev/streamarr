@@ -64,9 +64,9 @@
       :game-media="contentInfo"
       :game-id="uuid"
       :game-title="contentTitle"
-      @match-resolution="matchGameResolution"
+      @match-resolution="matchResolution"
       @fullscreen="toggleGameFullscreen"
-      @disconnected="disconnectNativeGame(false)"
+      @disconnected="disconnectNativeGame"
     />
     <!-- Game Streaming via Lightrays (web path) -->
     <GameStreamView
@@ -224,6 +224,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
 import { useVideoPlayerStore } from 'stores/videoPlayer'
+import { usePlaybackMarkers } from 'src/composables/usePlaybackMarkers'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useFavorite } from 'src/composables/useFavorite'
 import { useOfflineStore } from 'stores/offline'
@@ -444,7 +445,7 @@ const {
   nativeGame,
   matchResolution,
   stopNativeGameStream,
-  fetchGameStats,
+  toggleGameFullscreen,
 } = useGameLaunch({
   onDetached: leaveGame,
   attachment: () => route.query.session ? { session_id: route.query.session, mode: route.query.mode } : null,
@@ -454,62 +455,6 @@ const {
   errorMessage,
   t,
 })
-
-/**
- * A live reading for the stats panel, once a second.
- *
- * 1 Hz because the figures a user reads are averages: asking more often would
- * spend calls on numbers nobody can see change, and asking less often would make
- * a stutter invisible.
- */
-let gameStatsTimer = null
-onMounted(() => {
-  gameStatsTimer = setInterval(() => {
-    if (nativeGame.value?.running) fetchGameStats()
-  }, 1000)
-})
-onUnmounted(() => {
-  if (gameStatsTimer) clearInterval(gameStatsTimer)
-})
-
-/**
- * Asks the server to rebuild its pipeline at the current window size.
- *
- * Deliberately user-initiated, like the web toolbar's button: a server-side
- * resize tears down the whole WebRTC pipeline and blanks the picture for a few
- * seconds, so it must not happen on every window drag.
- */
-const matchGameResolution = async () => {
-  await matchResolution()
-}
-
-/**
- * Puts the main window into fullscreen for the game.
- *
- * Through the shell, like the couch mode's: the WebView's own API makes an
- * *element* fill the page, and what a game needs is the window leaving the
- * desktop. The stream's picture is in a window of its own, so this is about the
- * control window rather than the picture — which is why it is a separate button
- * from the stream itself.
- */
-const toggleGameFullscreen = async () => {
-  if (!isDesktopApp()) return
-  const { invoke } = await import('@tauri-apps/api/core')
-  await invoke('game_toggle_fullscreen').catch(() => {})
-}
-
-/**
- * Ends the native stream and returns to the previous screen.
- *
- * The shell's `game_stop` joins the game thread, so the socket and the pipeline
- * are released before this returns — which is what makes "start again" work
- * afterwards.
- */
-const disconnectNativeGame = async (release = true) => {
-  await stopNativeGameStream({ release })
-  status.value = 'idle'
-  leaveGame()
-}
 
 const { bookFileUrl, bookFormat, bookFileName, openBookFile } = useBookPlayback({
   status,
@@ -838,6 +783,8 @@ const prefersOfflinePlayback = () => {
   return ['1', 'true', 'yes'].includes(requested) || navigator.onLine === false
 }
 
+const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.meta.localOnly === true || prefersOfflinePlayback())
+
 const tryOfflinePlayback = async (sourceId) => {
   const id = uuid.value
   const native = nativeSurfaceRequested.value || isDesktopApp()
@@ -1007,38 +954,10 @@ watch(() => wsStore.currentPlayback.value, (playing) => {
   if (playing?.isPlaying && playing.mediaGuid === uuid.value)
     void confirmPlayback(uuid.value, playing.position).catch(() => {})
 })
-watch(uuid, () => { markers.value = null }, { flush: 'sync' })
-// Analysis runs in the worker after playback starts. Keep the current episode's
-// skip controls and timeline in sync without blocking the first frame.
-watch([playingDownload, status, uuid, contentType], ([download, state, id, type], _, cleanup) => {
-  if (!['native-streaming', 'streamable'].includes(state) || !id || localOnly()) return
-  const episode = type === 'episode'
-  if (!episode && !download) return
-  const controller = new AbortController()
-  let timer
-  cleanup(() => {
-    clearTimeout(timer)
-    controller.abort()
-  })
-  let attempts = 0
-  const complete = () => markers.value?.intro_start != null && markers.value?.outro_start != null
-  const refresh = async () => {
-    if (controller.signal.aborted || complete() || authStore.serverUnavailable) return
-    try {
-      const { api } = await import('src/boot/axios')
-      const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/markers', {
-        signal: controller.signal,
-        params: download && episode && !attempts ? { analyze: true } : undefined,
-      })
-      if (controller.signal.aborted || uuid.value !== id) return
-      markers.value = data
-    } catch (error) {
-      if (controller.signal.aborted || [401, 403, 404].includes(error.response?.status)) return
-    }
-    if (episode && !complete() && ++attempts < 16)
-      timer = setTimeout(refresh, attempts < 5 ? 8000 : 25000)
-  }
-  timer = setTimeout(refresh, download ? 0 : 6000)
+usePlaybackMarkers({
+  markers, playingDownload, status, uuid, contentType,
+  localOnly,
+  unavailable: () => authStore.serverUnavailable,
 })
 const desktopSession = computed(() => isDesktopApp() ? nativePlayer.summary.value : null)
 watch(desktopSession, (session) => {
@@ -1725,6 +1644,12 @@ const { desktopSprites, desktopNext } = useNativePlaybackExtras({
 })
 
 // Navigation
+async function disconnectNativeGame() {
+  await stopNativeGameStream({ release: false })
+  status.value = 'idle'
+  leaveGame()
+}
+
 function leaveGame() {
   // A direct Android link can have no previous in-app entry. A cancelled
   // system Back can also have already moved the WebView's history cursor.
@@ -1824,7 +1749,6 @@ watch(
 
 // Save progress and stop stream on page unload (handled by useViewingProgress composable above)
 
-const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.meta.localOnly === true || prefersOfflinePlayback())
 
 async function checkContent() {
   if (!localOnly()) {

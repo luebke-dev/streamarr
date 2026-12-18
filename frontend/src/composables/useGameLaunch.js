@@ -14,7 +14,7 @@ import {
   webVideoRate,
 } from 'src/utils/gamePreferences'
 import { onScopeDispose, ref } from 'vue'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import {
   attachGameSession,
   launchGameSession,
@@ -222,9 +222,10 @@ export function useGameLaunch({
     return native.stop(options)
   }
 
-  /** A live statistics reading for the debug panel. */
-  async function fetchGameStats() {
-    return native.fetchStats()
+  async function toggleGameFullscreen() {
+    if (!isDesktopApp()) return
+    const { invoke } = await import('@tauri-apps/api/core')
+    await invoke('game_toggle_fullscreen').catch(() => {})
   }
 
   return {
@@ -242,6 +243,6 @@ export function useGameLaunch({
     nativeGame: native.state,
     matchResolution,
     stopNativeGameStream,
-    fetchGameStats,
+    toggleGameFullscreen,
   }
 }

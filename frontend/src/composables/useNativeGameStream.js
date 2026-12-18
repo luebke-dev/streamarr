@@ -1,30 +1,8 @@
 import { shortcutMap } from 'src/utils/gameShortcuts'
 /**
- * Native game streaming for the desktop app.
- *
- * # Why this exists
- *
- * ADR 001 and the plan's architecture rule are categorical: *the webview is UI
- * chrome, and every video output — media and games — happens natively.* The web
- * client plays games by attaching a WebRTC stream to a `<video>` element, which
- * on the desktop means WebKitGTK decoding and compositing the game inside the
- * webview. That is exactly the path the rule forbids, and it is the path spike
- * 0.2 found unreliable.
- *
- * So on the desktop the game stream is started, decoded and rendered by the
- * **shell**: GStreamer receives the WebRTC stream, draws into its own window, and
- * this composable is the thin part that starts it, forwards input and follows the
- * state.
- *
- * # What it deliberately does not do
- *
- * It does not fall back to the `<video>` path when the shell refuses. A silent
- * fallback would hide the failures that matter most — this build has no
- * `gamestream` feature, GStreamer is missing an element, the server refused the
- * launch — and it would ship the browser path the plan excludes. The error is
- * shown instead, and it says which of those it was.
- *
- * The same reasoning as `useNativePlayback`: one path, no disguise.
+ * The desktop shell renders GStreamer video in the main window. Forward
+ * input and report native launch failures so users can diagnose missing
+ * plugins or unsupported builds without silently switching to WebRTC in Vue.
  */
 
 import {
@@ -224,6 +202,10 @@ export function useNativeGameStream({ onEnded } = {}) {
           // transport or window must honor the server's idle and broadcast policy.
           state.value = { ...state.value, sessionId: null }
           onEnded?.(phase)
+        } else if (checks % 2 === 0) {
+          // Reuse the active stream's timer. A slow stats call must not
+          // delay end detection or overwrite the next session's readings.
+          void fetchStats(timer)
         }
       } catch (error) {
         logger.warn('Spielzustand nicht abrufbar:', error)
@@ -300,15 +282,17 @@ export function useNativeGameStream({ onEnded } = {}) {
    * rather than zeros — "not streaming" and "streaming at 0 fps" are different
    * answers.
    */
-  async function fetchStats() {
-    if (!usesNativeGameStream()) return null
+  let statsTimer
+  async function fetchStats(timer) {
+    if (statsTimer === timer) return
+    statsTimer = timer
     try {
       const stats = await invoke('game_stats')
-      state.value = { ...state.value, stats }
-      return stats
+      if (timer === pollTimer) state.value = { ...state.value, stats }
     } catch (error) {
       logger.debug('Statistik nicht abrufbar:', error)
-      return null
+    } finally {
+      if (timer === statsTimer) statsTimer = undefined
     }
   }
 
@@ -348,5 +332,5 @@ export function useNativeGameStream({ onEnded } = {}) {
     detachInput()
   })
 
-  return { state, start, stop, matchResolution, fetchStats }
+  return { state, start, stop, matchResolution }
 }
