@@ -16,7 +16,7 @@ cd src-capacitor/android
 
 The Capacitor sync hook runs android-resources/prepare.sh. Edit the source templates and the local streamarr-player plugin. Capacitor can regenerate the Android project.
 
-Install the debug APK on a connected test device from src-capacitor/android. Updating media.streamarr.app in place requires a compatible version code and the same signing key.
+Install the debug APK on a connected test device from src-capacitor/android. The Android application ID is `dev.luebke.streamarr`. Earlier previews used a different ID. Android installs this build alongside them and requires a fresh sign-in. Back up any local data before removing an older preview. Future updates require the same signing key and a compatible version code.
 
 ```sh
 adb install -r app/build/outputs/apk/debug/app-debug.apk

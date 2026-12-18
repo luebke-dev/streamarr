@@ -49,6 +49,9 @@ src-cordova/www
 .thumbs.db
 
 # Local secrets and logs
+**/google-services*.json
+**/*.keystore
+**/*.jks
 .env.local*
 npm-debug.log*
 yarn-debug.log*

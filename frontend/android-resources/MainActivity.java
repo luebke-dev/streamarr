@@ -1,4 +1,4 @@
-package media.streamarr.app;
+package dev.luebke.streamarr;
 
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.PluginHandle;

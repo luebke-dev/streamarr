@@ -1,5 +1,5 @@
 {
-  "appId": "media.streamarr.app",
+  "appId": "dev.luebke.streamarr",
   "appName": "Streamarr",
   "webDir": "www",
   "server": {
