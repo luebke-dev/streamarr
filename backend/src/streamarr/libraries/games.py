@@ -39,8 +39,13 @@ def _clean_rom_title(filename: str) -> str:
 TRUSTED_GAME_GROUPS = [
     "CODEX", "PLAZA", "SKIDROW", "GOG", "RELOADED", "HOODLUM",
     "DODI", "FITGIRL", "KAOS", "RUNE", "TENOKE", "RAZOR1911",
-    "PROPHET", "CPY", "EMPRESS", "GOLDBERG", "TiNYiSO",
+    "PROPHET", "CPY", "EMPRESS", "GOLDBERG", "TINYISO",
 ]
+
+_FORMAT_POINTS = {
+    "GOG": 15, "REPACK": 13, "ISO": 12,
+    "NSP": 8, "XCI": 8, "CIA": 8, "PKG": 8,
+}
 
 # Platform patterns
 _PLATFORM_RE = re.compile(
@@ -154,20 +159,8 @@ class GameLibraryPlugin(LibraryBase):
         else:
             score += 8  # modern console we can't emulate here
 
-        # Format scoring (0-15)
-        fmt = (metadata.get("game_format") or "").upper()
-        if fmt == "GOG":
-            score += 15  # DRM-free, best
-        elif fmt == "ISO":
-            score += 12
-        elif fmt == "STEAM":
-            score += 10
-        elif fmt in ("NSP", "XCI", "CIA", "PKG"):
-            score += 8  # Console formats
-        elif fmt == "REPACK":
-            score += 13  # Usually well-tested
-        else:
-            score += 10  # Unknown format, assume OK
+        # Steam and unknown formats share the default.
+        score += _FORMAT_POINTS.get((metadata.get("game_format") or "").upper(), 10)
 
         # Release group trust (0-10)
         group = (metadata.get("release_group") or "").upper()

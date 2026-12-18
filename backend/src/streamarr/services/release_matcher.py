@@ -9,11 +9,12 @@ import logging
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC
+from datetime import timedelta
 from difflib import SequenceMatcher
 from typing import Any
 
 from streamarr.parsers.release_parser import ReleaseParser
+from streamarr.utils.dates import publication_time, release_timestamp
 
 logger = logging.getLogger(__name__)
 
@@ -118,46 +119,12 @@ class ReleaseMatcher:
         if is_single_episode and cls._MULTI_SEASON_RE.search(title):
             return "multi_season_pack"
 
-        # Reject releases published before the media's release date (minus 14 days buffer)
-        if media_release_date:
-            publish_date_str = release.get("publish_date") or release.get("pubDate")
-            if publish_date_str:
-                try:
-                    from datetime import datetime, timedelta
-
-                    # Parse media release date
-                    if isinstance(media_release_date, str):
-                        media_date = datetime.fromisoformat(
-                            media_release_date.replace("Z", "+00:00")
-                        ).replace(tzinfo=UTC)
-                    else:
-                        media_date = media_release_date
-
-                    # Parse publish date (various formats from Newznab)
-                    pub_date = None
-                    if isinstance(publish_date_str, str):
-                        try:
-                            pub_date = datetime.fromisoformat(
-                                publish_date_str.replace("Z", "+00:00")
-                            )
-                        except ValueError:
-                            from email.utils import parsedate_to_datetime
-                            try:
-                                pub_date = parsedate_to_datetime(publish_date_str)
-                            except (ValueError, TypeError):
-                                logger.debug("Could not parse publish date %r", publish_date_str)
-
-                    if pub_date and media_date:
-                        if pub_date.tzinfo is None:
-                            pub_date = pub_date.replace(tzinfo=UTC)
-                        if media_date.tzinfo is None:
-                            media_date = media_date.replace(tzinfo=UTC)
-
-                        earliest_allowed = media_date - timedelta(days=14)
-                        if pub_date < earliest_allowed:
-                            return "release_too_old_for_media"
-                except (TypeError, ValueError, OverflowError, AttributeError) as exc:
-                    logger.debug("Skipping invalid publication date (%s)", type(exc).__name__)
+        # Compare the interval directly to avoid underflow near datetime.min.
+        media_date = release_timestamp(media_release_date)
+        if media_date:
+            published = publication_time(release)
+            if published and media_date - published > timedelta(days=14):
+                return "release_too_old_for_media"
 
         return None
 
@@ -647,53 +614,25 @@ class ReleaseMatcher:
                     },
                 )
 
-        # 2. Exact match (case-insensitive, normalized)
-        if norm_release == norm_media:
-            score = SCORE_EXACT_TITLE
-            # Year match bonus
-            if release_year and media_year and release_year == media_year:
-                score = min(1.0, score + cls.YEAR_MATCH_BONUS)
-            return MatchResult(
-                is_match=True,
-                score=score,
-                match_type="exact",
-                details={
-                    "normalized_release": norm_release,
-                    "normalized_media": norm_media,
-                },
-            )
-
-        # 3. Check if one contains the other (for subtitle variations)
+        year_bonus = cls.YEAR_MATCH_BONUS if release_year and release_year == media_year else 0
+        details = {"normalized_release": norm_release, "normalized_media": norm_media}
         if norm_release in norm_media or norm_media in norm_release:
-            score = SCORE_TITLE_AND_YEAR
-            if release_year and media_year and release_year == media_year:
-                score = min(1.0, score + cls.YEAR_MATCH_BONUS)
+            exact = norm_release == norm_media
+            score = SCORE_EXACT_TITLE if exact else SCORE_TITLE_AND_YEAR
             return MatchResult(
                 is_match=True,
-                score=score,
-                match_type="partial",
-                details={
-                    "normalized_release": norm_release,
-                    "normalized_media": norm_media,
-                },
+                score=min(1.0, score + year_bonus),
+                match_type="exact" if exact else "partial",
+                details=details,
             )
 
-        # 4. Fuzzy match using sequence similarity
         similarity = SequenceMatcher(None, norm_release, norm_media).ratio()
-
         if similarity >= cls.FUZZY_THRESHOLD:
-            score = similarity * 0.9  # Scale down fuzzy matches slightly
-            if release_year and media_year and release_year == media_year:
-                score = min(1.0, score + cls.YEAR_MATCH_BONUS)
             return MatchResult(
                 is_match=True,
-                score=score,
+                score=min(1.0, similarity * 0.9 + year_bonus),
                 match_type="fuzzy",
-                details={
-                    "similarity": similarity,
-                    "normalized_release": norm_release,
-                    "normalized_media": norm_media,
-                },
+                details={**details, "similarity": similarity},
             )
 
         # 5. Try with year appended (some shows include year in title)

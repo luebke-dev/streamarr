@@ -12,6 +12,8 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar
 
+from streamarr.utils.dates import publication_time
+
 logger = logging.getLogger(__name__)
 
 # How a finished download is placed on disk. See get_import_mode().
@@ -621,54 +623,45 @@ class LibraryBase(ABC):
         """
         from datetime import UTC, datetime
 
-        publish_date = metadata.get("publish_date")
-        if not publish_date:
+        published = publication_time(metadata)
+        if published is None:
             return 0.0
+        age_days = (datetime.now(UTC) - published).total_seconds() / 86400
+        retention = (preferences or {}).get("max_retention_days") or 0
+        if retention > 0 and age_days > retention:
+            return -1000.0
 
-        if isinstance(publish_date, str):
-            try:
-                publish_date = datetime.fromisoformat(publish_date.replace("Z", "+00:00"))
-            except (ValueError, TypeError):
-                return 0.0
+        for days, bonus in ((1, 10), (7, 7), (30, 5), (180, 2), (365, 0), (730, -5), (1460, -10)):
+            if age_days < days:
+                return float(bonus)
+        return -15.0
 
-        now = datetime.now(UTC)
-        if publish_date.tzinfo is None:
-            publish_date = publish_date.replace(tzinfo=UTC)
-
-        age_days = (now - publish_date).total_seconds() / 86400
-
-        # Hard retention filter — reject releases older than max_retention_days
-        max_retention = 0
-        if preferences:
-            max_retention = preferences.get("max_retention_days", 0)
-        if max_retention > 0 and age_days > max_retention:
-            return -1000.0  # Hard reject
-
-        # Age scoring like Sonarr:
-        # < 1 day: +10 (very fresh)
-        # 1-7 days: +7
-        # 7-30 days: +5
-        # 30-180 days: +2
-        # 180-365 days: 0
-        # 1-2 years: -5
-        # 2-4 years: -10
-        # > 4 years: -15 (very old, likely DMCA'd)
-        if age_days < 1:
-            return 10.0
-        elif age_days < 7:
-            return 7.0
-        elif age_days < 30:
-            return 5.0
-        elif age_days < 180:
-            return 2.0
-        elif age_days < 365:
+    @staticmethod
+    def _language_bonus(languages: list[str], preferences: dict[str, Any]) -> float | None:
+        """None rejects a known language outside the library's allowed set."""
+        if not languages:
             return 0.0
-        elif age_days < 730:
-            return -5.0
-        elif age_days < 1460:
-            return -10.0
-        else:
-            return -15.0
+        allowed = preferences.get("allowed_languages")
+        multi = "multi" in languages
+        if allowed and not multi and set(languages).isdisjoint(allowed):
+            return None
+        preferred = preferences.get("user_languages") or []
+        if not preferred and preferences.get("user_language"):
+            preferred = [preferences["user_language"]]
+        for priority, language in enumerate(preferred):
+            if multi or language in languages:
+                return max(1, preferences.get("language_match_bonus", 10) - priority * 2)
+        return 0.0
+
+    def _codec_bonus(
+        self, codecs: list[str], supported: list[str], preferences: dict[str, Any]
+    ) -> float:
+        if not codecs or not supported:
+            return 0.0
+        compatible = {self._canon_codec(c) for c in supported}
+        if any(self._canon_codec(c) in compatible for c in codecs):
+            return preferences.get("codec_match_bonus", 0)
+        return -preferences.get("codec_mismatch_penalty", 0)
 
     def _finalize_release_score(
         self,
@@ -685,70 +678,14 @@ class LibraryBase(ABC):
         here so the two can't silently diverge on language handling, the
         allowed-language hard-reject, retention filtering or the final clamp.
         """
-        # Language scoring
-        # user_languages: ordered list of ISO 639-1 codes (e.g. ['de', 'en'])
-        # allowed_languages: list of ISO 639-1 codes permitted by the library admin
-        user_languages: list[str] = (
-            preferences.get("user_languages") or [] if preferences else []
-        )
-        # Backward compat: accept legacy single "user_language" key
-        if not user_languages and preferences:
-            legacy = preferences.get("user_language")
-            if legacy:
-                user_languages = [legacy]
-        allowed_languages: list[str] = (
-            preferences.get("allowed_languages", []) if preferences else []
-        )
-        release_languages: list[str] = metadata.get("languages", [])
-
-        if release_languages:
-            lang_match_bonus = (
-                preferences.get("language_match_bonus", 10) if preferences else 10
-            )
-            matched_priority = False
-            if user_languages:
-                for priority, lang in enumerate(user_languages):
-                    if lang in release_languages or "multi" in release_languages:
-                        # Higher bonus for first preference, slightly less for later ones
-                        bonus = max(1, lang_match_bonus - priority * 2)
-                        score += bonus
-                        matched_priority = True
-                        break
-            if (
-                not matched_priority
-                and allowed_languages
-                and not any(lang in release_languages for lang in allowed_languages)
-                and "multi" not in release_languages
-            ):
-                # Hard reject: release language not in allowed list
-                return 0.0
-
-        # Codec compatibility scoring
-        # supported_video_codecs: list of video codecs the client can play natively
-        # supported_audio_codecs: list of audio codecs the client can play natively
-        # If the release uses a supported codec -> bonus; unsupported -> penalty
-        if preferences:
-            supported_video = {
-                self._canon_codec(c) for c in preferences.get("supported_video_codecs", [])
-            }
-            supported_audio = {
-                self._canon_codec(c) for c in preferences.get("supported_audio_codecs", [])
-            }
-            codec_match_bonus = preferences.get("codec_match_bonus", 0)
-            codec_mismatch_penalty = preferences.get("codec_mismatch_penalty", 0)
-
-            if supported_video and video_codec:
-                if self._canon_codec(video_codec) in supported_video:
-                    score += codec_match_bonus
-                else:
-                    score -= codec_mismatch_penalty
-
-            if supported_audio and audio_codecs:
-                release_audio_canon = {self._canon_codec(a) for a in audio_codecs}
-                if release_audio_canon & supported_audio:
-                    score += codec_match_bonus
-                else:
-                    score -= codec_mismatch_penalty
+        options = preferences or {}
+        language = self._language_bonus(metadata.get("languages") or [], options)
+        if language is None:
+            return 0.0
+        score += language
+        if video_codec:
+            score += self._codec_bonus([video_codec], options.get("supported_video_codecs", []), options)
+        score += self._codec_bonus(audio_codecs, options.get("supported_audio_codecs", []), options)
 
         # Release age scoring — prefer newer releases, penalize old ones
         age_score = self.score_release_age(metadata, preferences)
