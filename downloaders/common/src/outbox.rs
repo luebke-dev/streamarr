@@ -15,7 +15,10 @@ impl Outbox {
     /// Persist a terminal webhook event that could not be delivered live so it
     /// can be redelivered later. Errors are logged, never silently dropped.
     pub fn insert_pending_webhook(&self, url: &str, event_type: &str, payload: &str, job_id: &str) {
-        let conn = self.conn.lock().unwrap();
+        let Ok(conn) = crate::database::lock(&self.conn) else {
+            tracing::error!("Webhook outbox lock unavailable");
+            return;
+        };
         if let Err(e) = conn.execute(
             "INSERT INTO pending_webhooks (id, url, event_type, payload, job_id, created_at, attempts)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)",
@@ -33,7 +36,10 @@ impl Outbox {
     }
 
     pub fn get_pending_webhooks(&self) -> Vec<PendingWebhook> {
-        let conn = self.conn.lock().unwrap();
+        let Ok(conn) = crate::database::lock(&self.conn) else {
+            tracing::error!("Webhook outbox lock unavailable");
+            return Vec::new();
+        };
         let mut stmt = match conn.prepare(
             "SELECT id, url, event_type, payload, job_id, attempts
              FROM pending_webhooks ORDER BY created_at ASC",
@@ -61,18 +67,28 @@ impl Outbox {
                 return Vec::new();
             }
         };
-        rows.filter_map(|r| r.ok()).collect()
+        rows.filter_map(|row| {
+            row.map_err(|error| tracing::error!("Invalid webhook record: {error}"))
+                .ok()
+        })
+        .collect()
     }
 
     pub fn delete_pending_webhook(&self, id: &str) {
-        let conn = self.conn.lock().unwrap();
+        let Ok(conn) = crate::database::lock(&self.conn) else {
+            tracing::error!("Webhook outbox lock unavailable");
+            return;
+        };
         if let Err(e) = conn.execute("DELETE FROM pending_webhooks WHERE id = ?1", params![id]) {
             tracing::error!("Failed to delete pending webhook {}: {}", id, e);
         }
     }
 
     pub fn increment_webhook_attempts(&self, id: &str) {
-        let conn = self.conn.lock().unwrap();
+        let Ok(conn) = crate::database::lock(&self.conn) else {
+            tracing::error!("Webhook outbox lock unavailable");
+            return;
+        };
         if let Err(e) = conn.execute(
             "UPDATE pending_webhooks SET attempts = attempts + 1 WHERE id = ?1",
             params![id],

@@ -57,17 +57,58 @@ pub struct WebhookClient {
 }
 
 impl WebhookClient {
-    pub fn new(config: WebhookConfig, db: Outbox) -> Self {
+    pub async fn redelivery_loop(self: std::sync::Arc<Self>) {
+        loop {
+            self.redeliver_pending().await;
+            tokio::time::sleep(Duration::from_secs(60)).await;
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn send_terminal(
+        &self,
+        url: &str,
+        event: WebhookEvent,
+        job_id: Uuid,
+        name: &str,
+        category: &Option<String>,
+        destination: &Option<String>,
+        path: Option<String>,
+        files: Vec<String>,
+        error: Option<String>,
+    ) {
+        if url.is_empty() {
+            return;
+        }
+
+        self.send(
+            url,
+            &WebhookPayload {
+                id: job_id,
+                status: event.status_str(),
+                name: name.to_string(),
+                category: category.clone(),
+                destination: destination.clone(),
+                path,
+                error,
+                retriable: false,
+                timestamp: Utc::now(),
+                files,
+            },
+        )
+        .await;
+    }
+
+    pub fn new(config: WebhookConfig, db: Outbox) -> Result<Self, reqwest::Error> {
         let http_client = reqwest::Client::builder()
             .timeout(Duration::from_secs(config.timeout_secs))
-            .build()
-            .expect("Failed to create HTTP client");
+            .build()?;
 
-        Self {
+        Ok(Self {
             http_client,
             config,
             db,
-        }
+        })
     }
 
     /// Perform a single POST of an already-serialized JSON body. Returns true on
@@ -86,19 +127,15 @@ impl WebhookClient {
                 if response.status().is_success() {
                     true
                 } else {
-                    warn!(
-                        "Webhook returned {} for job {} to {}",
-                        response.status(),
-                        job_id,
-                        url
-                    );
+                    warn!("Webhook returned {} for job {}", response.status(), job_id);
                     false
                 }
             }
             Err(e) => {
                 warn!(
-                    "Webhook request failed for job {} to {}: {}",
-                    job_id, url, e
+                    "Webhook request failed for job {}: {}",
+                    job_id,
+                    e.without_url()
                 );
                 false
             }
@@ -123,18 +160,18 @@ impl WebhookClient {
 
         for attempt in 0..=self.config.max_retries {
             if self.post_once(url, &body, &job_id).await {
-                info!("Webhook sent successfully to {} for job {}", url, job_id);
+                info!("Webhook sent successfully for job {}", job_id);
                 return;
             }
             if attempt < self.config.max_retries {
-                let delay = Duration::from_secs(1 << attempt); // 1s, 2s, 4s
+                let delay = Duration::from_secs(1 << attempt.min(6)); // 1s, 2s, 4s
                 tokio::time::sleep(delay).await;
             }
         }
 
         error!(
-            "Webhook exhausted all retries for job {} to {}; persisting to outbox",
-            job_id, url
+            "Webhook exhausted all retries for job {}. Persisting to outbox",
+            job_id
         );
         self.db
             .insert_pending_webhook(url, payload.status, &body, &job_id);

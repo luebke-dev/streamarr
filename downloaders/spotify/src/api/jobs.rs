@@ -44,7 +44,7 @@ pub async fn create_job(
             completed_at: Some(now),
             file_size,
         };
-        state.db.insert_job(&job);
+        state.db.insert_job(&job)?;
         return Ok((StatusCode::OK, Json(JobResponse::from(&job))));
     }
 
@@ -65,7 +65,7 @@ pub async fn create_job(
         file_size: None,
     };
 
-    state.db.insert_job(&job);
+    state.db.insert_job(&job)?;
     state.queue.push(QueueEntry {
         job_id: job.id,
         priority: job.priority,
@@ -76,9 +76,9 @@ pub async fn create_job(
 }
 
 /// GET /api/jobs
-pub async fn list_jobs(State(state): State<AppState>) -> Json<Vec<JobResponse>> {
-    let jobs = state.db.get_all_jobs();
-    Json(jobs.iter().map(JobResponse::from).collect())
+pub async fn list_jobs(State(state): State<AppState>) -> Result<Json<Vec<JobResponse>>, AppError> {
+    let jobs = state.db.get_all_jobs()?;
+    Ok(Json(jobs.iter().map(JobResponse::from).collect()))
 }
 
 /// GET /api/jobs/{id}
@@ -88,7 +88,7 @@ pub async fn get_job(
 ) -> Result<Json<JobResponse>, AppError> {
     let job = state
         .db
-        .get_job(id)
+        .get_job(id)?
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
     Ok(Json(JobResponse::from(&job)))
 }
@@ -100,17 +100,17 @@ pub async fn delete_job(
 ) -> Result<StatusCode, AppError> {
     state.queue.remove(&id);
 
-    if let Some(mut job) = state.db.get_job(id) {
+    if let Some(mut job) = state.db.get_job(id)? {
         match job.status {
             JobStatus::Queued | JobStatus::Downloading => {
                 job.status = JobStatus::Cancelled;
-                state.db.update_job(&job);
+                state.db.update_job(&job)?;
             }
             _ => {}
         }
     }
 
-    if state.db.delete_job(id) {
+    if state.db.delete_job(id)? {
         Ok(StatusCode::NO_CONTENT)
     } else {
         Err(AppError::JobNotFound(id.to_string()))

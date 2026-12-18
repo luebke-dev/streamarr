@@ -1,15 +1,11 @@
 use crate::config::SpotifyConfig;
 use crate::db::Database;
-use crate::models::job::{JobStatus, QueueEntry};
+use crate::models::job::JobStatus;
 use crate::queue::priority_queue::PriorityQueue;
-use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
+use crate::webhooks::client::{WebhookClient, WebhookEvent};
 use chrono::Utc;
 use librespot_core::{
-    authentication::Credentials,
-    cache::Cache,
-    config::SessionConfig,
-    session::Session,
-    SpotifyUri,
+    SpotifyUri, authentication::Credentials, cache::Cache, config::SessionConfig, session::Session,
 };
 use librespot_oauth::OAuthClientBuilder;
 use librespot_playback::{
@@ -53,8 +49,8 @@ impl Sink for FileSink {
     }
 }
 
-pub async fn authenticate(config: &SpotifyConfig) -> Session {
-    let cache = build_cache(config);
+pub async fn authenticate(config: &SpotifyConfig) -> Result<Session, String> {
+    let cache = build_cache(config)?;
 
     let credentials = if let Some(cached) = cache.credentials() {
         info!("Using cached credentials");
@@ -64,28 +60,26 @@ pub async fn authenticate(config: &SpotifyConfig) -> Session {
         let token = tokio::task::spawn_blocking(|| {
             OAuthClientBuilder::new(CLIENT_ID, REDIRECT_URI, SCOPES.to_vec())
                 .build()
-                .expect("Failed to build OAuth client")
+                .map_err(|_| "Failed to build OAuth client")?
                 .get_access_token()
-                .expect("OAuth login failed")
+                .map_err(|_| "OAuth login failed")
         })
         .await
-        .expect("OAuth task panicked");
+        .map_err(|_| "OAuth task failed")??;
         Credentials::with_access_token(&token.access_token)
     };
 
-    connect_session(cache, credentials)
-        .await
-        .expect("Failed to connect to Spotify on initial start-up")
+    connect_session(cache, credentials).await
 }
 
-fn build_cache(config: &SpotifyConfig) -> Cache {
+fn build_cache(config: &SpotifyConfig) -> Result<Cache, String> {
     Cache::new(
         Some(&config.config_dir),
         None::<&String>,
         None::<&String>,
         None,
     )
-    .expect("Failed to create Spotify cache")
+    .map_err(|_| "Failed to create Spotify cache".to_string())
 }
 
 async fn connect_session(cache: Cache, credentials: Credentials) -> Result<Session, String> {
@@ -107,7 +101,7 @@ async fn connect_session(cache: Cache, credentials: Credentials) -> Result<Sessi
 /// restart: the in-memory `Session` would die (TLS reset, server kicked us,
 /// long idle), but the cached refresh token was still perfectly valid.
 pub async fn refresh_session(config: &SpotifyConfig) -> Result<Session, String> {
-    let cache = build_cache(config);
+    let cache = build_cache(config)?;
     let credentials = cache
         .credentials()
         .ok_or_else(|| "No cached credentials available for refresh".to_string())?;
@@ -164,7 +158,9 @@ pub async fn download_track(
     let output_path = output_dir.join(format!("{track_id}.ogg"));
 
     if output_path.exists() {
-        let file_size = fs::metadata(&output_path).map(|m| m.len() as i64).unwrap_or(0);
+        let file_size = fs::metadata(&output_path)
+            .map(|m| m.len() as i64)
+            .unwrap_or(0);
         return Ok(DownloadResult {
             path: output_path.to_string_lossy().into_owned(),
             file_size,
@@ -193,7 +189,7 @@ pub async fn download_track(
         match events.recv().await {
             Some(PlayerEvent::EndOfTrack { .. }) => break Ok(()),
             Some(PlayerEvent::Unavailable { .. }) => {
-                break Err(format!("Track {track_id} is unavailable"))
+                break Err(format!("Track {track_id} is unavailable"));
             }
             None => break Ok(()),
             _ => {}
@@ -205,7 +201,9 @@ pub async fn download_track(
     }
 
     result?;
-    let file_size = fs::metadata(&output_path).map(|m| m.len() as i64).unwrap_or(0);
+    let file_size = fs::metadata(&output_path)
+        .map(|m| m.len() as i64)
+        .unwrap_or(0);
     Ok(DownloadResult {
         path: output_path.to_string_lossy().into_owned(),
         file_size,
@@ -263,25 +261,13 @@ impl DownloadWorker {
     }
 
     pub async fn run(&self) {
-        // Re-queue pending jobs from database on startup
-        let pending = self.db.load_pending_jobs();
-        for job in &pending {
-            info!("Re-queuing job {} from database", job.id);
-            self.queue.push(QueueEntry {
-                job_id: job.id,
-                priority: job.priority,
-                created_at: job.created_at,
-            });
-        }
-        if !pending.is_empty() {
-            info!("Re-queued {} pending jobs from database", pending.len());
-        }
-
         info!("Worker ready");
 
         loop {
             let entry = self.queue.pop_wait().await;
-            self.process_job(entry.job_id).await;
+            if let Err(error) = self.process_job(entry.job_id).await {
+                tracing::error!("Job {} storage failure: {error}", entry.job_id);
+            }
         }
     }
 
@@ -301,19 +287,19 @@ impl DownloadWorker {
         download_track(&session, &self.output_dir, uri_str, self.default_bitrate).await
     }
 
-    async fn process_job(&self, job_id: Uuid) {
-        let mut job = match self.db.get_job(job_id) {
+    async fn process_job(&self, job_id: Uuid) -> rusqlite::Result<()> {
+        let mut job = match self.db.get_job(job_id)? {
             Some(j) => j,
-            None => return,
+            None => return Ok(()),
         };
 
         if job.status == JobStatus::Cancelled {
-            return;
+            return Ok(());
         }
 
         job.status = JobStatus::Downloading;
         job.started_at = Some(Utc::now());
-        self.db.update_job(&job);
+        self.db.update_job(&job)?;
 
         let webhook_url = job
             .webhook_url
@@ -336,7 +322,7 @@ impl DownloadWorker {
             result = self.try_download(&uri_str).await;
         }
 
-        if let Some(mut job) = self.db.get_job(job_id) {
+        if let Some(mut job) = self.db.get_job(job_id)? {
             job.completed_at = Some(Utc::now());
             match result {
                 Ok(dl) => {
@@ -344,7 +330,7 @@ impl DownloadWorker {
                     job.progress = 100.0;
                     job.path = Some(dl.path.clone());
                     job.file_size = Some(dl.file_size);
-                    self.db.update_job(&job);
+                    self.db.update_job(&job)?;
                     info!("Job {job_id} completed");
                     // Report the downloader's own output base dir as `path`
                     // and the produced file's basename in `files`; the
@@ -354,74 +340,41 @@ impl DownloadWorker {
                         .map(|n| n.to_string_lossy().into_owned());
                     let files = file_name.into_iter().collect::<Vec<_>>();
                     let output_base = Some(self.output_dir.to_string_lossy().into_owned());
-                    self.send_webhook(
-                        &webhook_url,
-                        WebhookEvent::JobCompleted,
-                        job_id,
-                        &job.track_id,
-                        &job.category,
-                        &job.destination,
-                        output_base,
-                        files,
-                        None,
-                    )
-                    .await;
+                    self.webhook_client
+                        .send_terminal(
+                            &webhook_url,
+                            WebhookEvent::JobCompleted,
+                            job_id,
+                            &job.track_id,
+                            &job.category,
+                            &job.destination,
+                            output_base,
+                            files,
+                            None,
+                        )
+                        .await;
                 }
                 Err(err) => {
                     job.status = JobStatus::Failed;
                     job.error = Some(err.clone());
-                    self.db.update_job(&job);
+                    self.db.update_job(&job)?;
                     info!("Job {job_id} failed: {err}");
-                    self.send_webhook(
-                        &webhook_url,
-                        WebhookEvent::JobFailed,
-                        job_id,
-                        &job.track_id,
-                        &job.category,
-                        &job.destination,
-                        None,
-                        Vec::new(),
-                        Some(err),
-                    )
-                    .await;
+                    self.webhook_client
+                        .send_terminal(
+                            &webhook_url,
+                            WebhookEvent::JobFailed,
+                            job_id,
+                            &job.track_id,
+                            &job.category,
+                            &job.destination,
+                            None,
+                            Vec::new(),
+                            Some(err),
+                        )
+                        .await;
                 }
             }
         }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn send_webhook(
-        &self,
-        url: &str,
-        event: WebhookEvent,
-        job_id: Uuid,
-        name: &str,
-        category: &Option<String>,
-        destination: &Option<String>,
-        path: Option<String>,
-        files: Vec<String>,
-        error: Option<String>,
-    ) {
-        if url.is_empty() {
-            return;
-        }
-
-        self.webhook_client
-            .send(
-                url,
-                &WebhookPayload {
-                    id: job_id,
-                    status: event.status_str(),
-                    name: name.to_string(),
-                    category: category.clone(),
-                    destination: destination.clone(),
-                    path,
-                    error,
-                    retriable: false,
-                    timestamp: Utc::now(),
-                    files,
-                },
-            )
-            .await;
+        Ok(())
     }
 }

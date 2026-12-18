@@ -43,23 +43,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Database opened at {}", config.download.db_path.display());
 
     // Initialize torrent engine
-    let engine = Arc::new(
-        TorrentEngine::new(config.download.directory.clone(), &config.torrent).await?,
+    let engine =
+        Arc::new(TorrentEngine::new(config.download.directory.clone(), &config.torrent).await?);
+    info!(
+        "Torrent engine initialized (DHT: {})",
+        config.torrent.enable_dht
     );
-    info!("Torrent engine initialized (DHT: {})", config.torrent.enable_dht);
 
     let queue = Arc::new(PriorityQueue::new());
-    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox()));
+    for entry in db.load_pending_jobs()? {
+        queue.push(entry);
+    }
+    let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
 
-    // Webhook outbox redelivery: attempt undelivered terminal events on startup
-    // and every 60s thereafter so completions survive backend downtime.
-    let redeliver_client = webhook_client.clone();
-    tokio::spawn(async move {
-        loop {
-            redeliver_client.redeliver_pending().await;
-            tokio::time::sleep(std::time::Duration::from_secs(60)).await;
-        }
-    });
+    tokio::spawn(webhook_client.clone().redelivery_loop());
 
     // Start download worker
     let worker = Arc::new(DownloadWorker::new(
@@ -81,8 +78,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         http_client: reqwest::Client::new(),
     };
 
-    let app = api::router(state)
-        .layer(tower_http::trace::TraceLayer::new_for_http());
+    let app = api::router(state).layer(tower_http::trace::TraceLayer::new_for_http());
 
     let addr = format!("{}:{}", config.server.host, config.server.port);
     info!("Starting server on {}", addr);

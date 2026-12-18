@@ -3,7 +3,7 @@ use crate::db::Database;
 use crate::models::job::JobStatus;
 use crate::queue::priority_queue::PriorityQueue;
 use crate::torrent::engine::{TorrentEngine, TorrentHandle};
-use crate::webhooks::client::{WebhookClient, WebhookEvent, WebhookPayload};
+use crate::webhooks::client::{WebhookClient, WebhookEvent};
 use base64::Engine;
 use chrono::Utc;
 use std::path::{Component, Path, PathBuf};
@@ -16,9 +16,7 @@ use uuid::Uuid;
 /// segments. The downloader API has no auth right now, so this is the only
 /// thing keeping a hostile caller from writing outside the bind mount.
 fn sanitize_destination(root: &Path, requested: Option<&str>) -> Result<PathBuf, String> {
-    let root_canonical = root
-        .canonicalize()
-        .unwrap_or_else(|_| root.to_path_buf());
+    let root_canonical = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
 
     match requested {
         Some(s) if !s.is_empty() => {
@@ -74,20 +72,6 @@ impl DownloadWorker {
     }
 
     pub async fn run(self: Arc<Self>) {
-        // Re-queue pending jobs from database on startup
-        let pending = self.db.load_pending_jobs();
-        for job in &pending {
-            info!("Re-queuing job {} from database", job.id);
-            self.queue.push(crate::models::job::QueueEntry {
-                job_id: job.id,
-                priority: job.priority,
-                created_at: job.created_at,
-            });
-        }
-        if !pending.is_empty() {
-            info!("Re-queued {} pending jobs from database", pending.len());
-        }
-
         let semaphore = Arc::new(tokio::sync::Semaphore::new(
             self.config.download.max_concurrent_jobs,
         ));
@@ -98,48 +82,49 @@ impl DownloadWorker {
             let worker = self.clone();
 
             tokio::spawn(async move {
-                worker.process_job(entry.job_id).await;
+                if let Err(error) = worker.process_job(entry.job_id).await {
+                    tracing::error!("Job {} storage failure: {error}", entry.job_id);
+                }
                 drop(permit);
             });
         }
     }
 
-    async fn process_job(&self, job_id: Uuid) {
+    async fn process_job(&self, job_id: Uuid) -> rusqlite::Result<()> {
         info!("Starting torrent download for job {}", job_id);
 
-        let mut job = match self.db.get_job(job_id) {
+        let mut job = match self.db.get_job(job_id)? {
             Some(j) => j,
             None => {
                 warn!("Job {} not found, skipping", job_id);
-                return;
+                return Ok(());
             }
         };
 
         if job.status == JobStatus::Cancelled {
-            return;
+            return Ok(());
         }
 
         // Mark as downloading
         job.status = JobStatus::Downloading;
         job.started_at = Some(Utc::now());
-        self.db.update_job(&job);
+        self.db.update_job(&job)?;
 
         let webhook_url = job
             .webhook_url
             .clone()
             .unwrap_or_else(|| self.webhook_client.default_url().to_string());
 
-        let dest_dir = match sanitize_destination(
-            &self.config.download.directory,
-            job.destination.as_deref(),
-        ) {
-            Ok(p) => p,
-            Err(e) => {
-                self.fail_job(job_id, &format!("Invalid destination: {}", e), &webhook_url)
-                    .await;
-                return;
-            }
-        };
+        let dest_dir =
+            match sanitize_destination(&self.config.download.directory, job.destination.as_deref())
+            {
+                Ok(p) => p,
+                Err(e) => {
+                    self.fail_job(job_id, &format!("Invalid destination: {}", e), &webhook_url)
+                        .await?;
+                    return Ok(());
+                }
+            };
 
         // Add torrent to engine
         let handle = if let Some(ref magnet) = job.magnet_uri {
@@ -148,63 +133,84 @@ impl DownloadWorker {
             let bytes = match base64::engine::general_purpose::STANDARD.decode(content) {
                 Ok(b) => b,
                 Err(e) => {
-                    self.fail_job(job_id, &format!("Invalid base64 torrent content: {}", e), &webhook_url)
-                        .await;
-                    return;
+                    self.fail_job(
+                        job_id,
+                        &format!("Invalid base64 torrent content: {}", e),
+                        &webhook_url,
+                    )
+                    .await?;
+                    return Ok(());
                 }
             };
             self.engine.add_torrent_bytes(&bytes, Some(dest_dir)).await
         } else {
-            self.fail_job(job_id, "No torrent source (magnet or file) found", &webhook_url)
-                .await;
-            return;
+            self.fail_job(
+                job_id,
+                "No torrent source (magnet or file) found",
+                &webhook_url,
+            )
+            .await?;
+            return Ok(());
         };
 
         let handle = match handle {
             Ok(h) => h,
             Err(e) => {
-                self.fail_job(job_id, &format!("Failed to add torrent: {}", e), &webhook_url)
-                    .await;
-                return;
+                self.fail_job(
+                    job_id,
+                    &format!("Failed to add torrent: {}", e),
+                    &webhook_url,
+                )
+                .await?;
+                return Ok(());
             }
         };
 
         // Poll status until complete
-        self.monitor_torrent(job_id, &handle, &webhook_url).await;
+        let result = self.monitor_torrent(job_id, &handle, &webhook_url).await;
+        if result.is_err() {
+            let _ = self.engine.cancel(&handle).await;
+        }
+        result
     }
 
-    async fn monitor_torrent(&self, job_id: Uuid, handle: &TorrentHandle, webhook_url: &str) {
+    async fn monitor_torrent(
+        &self,
+        job_id: Uuid,
+        handle: &TorrentHandle,
+        webhook_url: &str,
+    ) -> rusqlite::Result<()> {
         loop {
             tokio::time::sleep(tokio::time::Duration::from_secs(1)).await;
 
             // Check if cancelled
-            if let Some(job) = self.db.get_job(job_id) {
+            if let Some(job) = self.db.get_job(job_id)? {
                 if job.status == JobStatus::Cancelled {
                     let _ = self.engine.cancel(handle).await;
-                    return;
+                    return Ok(());
                 }
             } else {
                 let _ = self.engine.cancel(handle).await;
-                return;
+                return Ok(());
             }
 
             let status = match self.engine.get_status(handle) {
                 Ok(s) => s,
                 Err(e) => {
                     self.fail_job(job_id, &format!("Engine status error: {}", e), webhook_url)
-                        .await;
-                    return;
+                        .await?;
+                    return Ok(());
                 }
             };
 
             if let Some(ref err) = status.error {
-                self.fail_job(job_id, err, webhook_url).await;
+                self.fail_job(job_id, err, webhook_url).await?;
                 let _ = self.engine.cancel(handle).await;
-                return;
+                return Ok(());
             }
 
             // Update job in database
-            if let Some(mut job) = self.db.get_job(job_id) {
+            if let Some(mut job) = self.db.get_job(job_id)? {
                 job.progress = status.progress;
                 job.total_bytes = status.total_bytes;
                 job.downloaded_bytes = status.downloaded_bytes;
@@ -227,15 +233,14 @@ impl DownloadWorker {
 
                 // Check seed ratio
                 if job.status == JobStatus::Seeding && status.total_bytes > 0 {
-                    let ratio =
-                        status.uploaded_bytes as f64 / status.total_bytes as f64;
+                    let ratio = status.uploaded_bytes as f64 / status.total_bytes as f64;
                     if ratio >= self.config.torrent.seed_ratio {
                         job.status = JobStatus::Completed;
                         job.completed_at = Some(Utc::now());
                     }
                 }
 
-                self.db.update_job(&job);
+                self.db.update_job(&job)?;
 
                 if job.status == JobStatus::Completed {
                     let _ = self.engine.cancel(handle).await;
@@ -254,9 +259,8 @@ impl DownloadWorker {
                             while let Ok(Some(entry)) = rd.next_entry().await {
                                 if let Ok(ft) = entry.file_type().await {
                                     if ft.is_file() {
-                                        files.push(
-                                            entry.file_name().to_string_lossy().into_owned(),
-                                        );
+                                        files
+                                            .push(entry.file_name().to_string_lossy().into_owned());
                                     }
                                 }
                             }
@@ -267,51 +271,59 @@ impl DownloadWorker {
                     };
 
                     info!("Job {} completed successfully", job_id);
-                    self.send_webhook(
-                        webhook_url,
-                        WebhookEvent::JobCompleted,
-                        job_id,
-                        &job.name,
-                        &job.category,
-                        &job.destination,
-                        output_path,
-                        files,
-                        None,
-                    )
-                    .await;
-                    return;
+                    self.webhook_client
+                        .send_terminal(
+                            webhook_url,
+                            WebhookEvent::JobCompleted,
+                            job_id,
+                            &job.name,
+                            &job.category,
+                            &job.destination,
+                            output_path,
+                            files,
+                            None,
+                        )
+                        .await;
+                    return Ok(());
                 }
             }
         }
     }
 
-    async fn fail_job(&self, job_id: Uuid, error_msg: &str, webhook_url: &str) {
+    async fn fail_job(
+        &self,
+        job_id: Uuid,
+        error_msg: &str,
+        webhook_url: &str,
+    ) -> rusqlite::Result<()> {
         error!("Job {} failed: {}", job_id, error_msg);
 
         let (name, category, destination) = {
-            if let Some(mut job) = self.db.get_job(job_id) {
+            if let Some(mut job) = self.db.get_job(job_id)? {
                 job.status = JobStatus::Failed;
                 job.error = Some(error_msg.to_string());
                 job.completed_at = Some(Utc::now());
-                self.db.update_job(&job);
+                self.db.update_job(&job)?;
                 (job.name, job.category, job.destination)
             } else {
-                return;
+                return Ok(());
             }
         };
 
-        self.send_webhook(
-            webhook_url,
-            WebhookEvent::JobFailed,
-            job_id,
-            &name,
-            &category,
-            &destination,
-            None,
-            Vec::new(),
-            Some(error_msg.to_string()),
-        )
-        .await;
+        self.webhook_client
+            .send_terminal(
+                webhook_url,
+                WebhookEvent::JobFailed,
+                job_id,
+                &name,
+                &category,
+                &destination,
+                None,
+                Vec::new(),
+                Some(error_msg.to_string()),
+            )
+            .await;
+        Ok(())
     }
 
     /// Walk `dir` up to two levels deep and extract any .zip/.rar archives in
@@ -377,41 +389,5 @@ impl DownloadWorker {
             }
         }
         found
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    async fn send_webhook(
-        &self,
-        url: &str,
-        event: WebhookEvent,
-        job_id: Uuid,
-        name: &str,
-        category: &Option<String>,
-        destination: &Option<String>,
-        path: Option<String>,
-        files: Vec<String>,
-        error: Option<String>,
-    ) {
-        if url.is_empty() {
-            return;
-        }
-
-        self.webhook_client
-            .send(
-                url,
-                &WebhookPayload {
-                    id: job_id,
-                    status: event.status_str(),
-                    name: name.to_string(),
-                    category: category.clone(),
-                    destination: destination.clone(),
-                    path,
-                    error,
-                    retriable: false,
-                    timestamp: Utc::now(),
-                    files,
-                },
-            )
-            .await;
     }
 }
