@@ -14,6 +14,57 @@ from streamarr.utils.host_path import sanitize_bind_host_path as _sanitize_host_
 logger = logging.getLogger(__name__)
 
 
+_TASK_LABELS = {"app": "streamarr", "component": "computing"}
+_TASK_SELECTOR = ",".join(f"{key}={value}" for key, value in _TASK_LABELS.items())
+
+
+def _job_name(task_id: str) -> str:
+    return f"streamarr-task-{task_id[:8]}"
+
+
+def _task_status(status: client.V1JobStatus | None) -> TaskStatus:
+    if status is None:
+        return TaskStatus.PENDING
+    if status.failed:
+        return TaskStatus.FAILED
+    if status.succeeded:
+        return TaskStatus.COMPLETED
+    if status.active:
+        return TaskStatus.RUNNING
+    return TaskStatus.PENDING
+
+
+def _resources(cpu: str | None, memory: str | None, gpu: int | None):
+    limits = {}
+    if cpu:
+        limits["cpu"] = cpu
+    if memory:
+        limits["memory"] = memory
+    if gpu and gpu > 0:
+        limits["nvidia.com/gpu"] = str(gpu)
+    if not limits:
+        return client.V1ResourceRequirements()
+    return client.V1ResourceRequirements(limits=limits, requests=limits.copy())
+
+
+def _mounts(volumes: dict[str, str] | None):
+    mounts, sources = [], []
+    for idx, (source, path) in enumerate((volumes or {}).items()):
+        name = f"vol-{idx}"
+        volume = client.V1Volume(name=name)
+        if source.startswith("/"):
+            volume.host_path = client.V1HostPathVolumeSource(
+                path=_sanitize_host_path(source), type="Directory"
+            )
+        else:
+            volume.persistent_volume_claim = client.V1PersistentVolumeClaimVolumeSource(
+                claim_name=source
+            )
+        sources.append(volume)
+        mounts.append(client.V1VolumeMount(name=name, mount_path=path))
+    return mounts or None, sources or None
+
+
 class KubernetesComputingProvider(ComputingBase):
     """
     Kubernetes computing provider for running compute tasks as Kubernetes Jobs.
@@ -28,8 +79,8 @@ class KubernetesComputingProvider(ComputingBase):
         self.api_client: client.ApiClient | None = None
         self.batch_v1: client.BatchV1Api | None = None
         self.core_v1: client.CoreV1Api | None = None
-        self.namespace: str = plugin_config.get("namespace", "default")
-        self.job_ttl: int = plugin_config.get("job_ttl_seconds", 3600)  # 1 hour default
+        self.namespace: str = self.config.get("namespace", "default")
+        self.job_ttl: int = self.config.get("job_ttl_seconds", 3600)  # 1 hour default
 
     async def setup(self):
         """Initialize Kubernetes client."""
@@ -126,107 +177,31 @@ class KubernetesComputingProvider(ComputingBase):
             raise RuntimeError("Kubernetes client not initialized")
 
         task_id = str(uuid.uuid4())
-        job_name = f"streamarr-task-{task_id[:8]}"
+        job_name = _job_name(task_id)
 
-        # Build labels
-        job_labels = {
-            "app": "streamarr",
-            "component": "computing",
-            "streamarr.task_id": task_id,
-        }
-        if labels:
-            job_labels.update(labels)
-
-        # Build environment variables
-        env_vars = []
-        if env:
-            for key, value in env.items():
-                env_vars.append(client.V1EnvVar(name=key, value=value))
-
-        # Build resource requirements
-        resources = client.V1ResourceRequirements()
-
-        if cpu_limit or memory_limit or gpu_limit:
-            limits = {}
-            requests = {}
-
-            if cpu_limit:
-                limits["cpu"] = cpu_limit
-                requests["cpu"] = cpu_limit
-
-            if memory_limit:
-                limits["memory"] = memory_limit
-                requests["memory"] = memory_limit
-
-            if gpu_limit and gpu_limit > 0:
-                limits["nvidia.com/gpu"] = str(gpu_limit)
-                requests["nvidia.com/gpu"] = str(gpu_limit)
-
-            resources.limits = limits
-            resources.requests = requests
-
-        # Build volume mounts
-        volume_mounts = []
-        pod_volumes = []
-
-        if volumes:
-            for idx, (source, mount_path) in enumerate(volumes.items()):
-                volume_name = f"vol-{idx}"
-
-                # Check if source is a PVC or host path
-                if source.startswith("/"):
-                    # Host path volume — canonicalise + reject traversal so a
-                    # caller that ever lets user input into ``volumes`` can't
-                    # mount arbitrary host dirs.
-                    safe_source = _sanitize_host_path(source)
-                    pod_volumes.append(
-                        client.V1Volume(
-                            name=volume_name,
-                            host_path=client.V1HostPathVolumeSource(
-                                path=safe_source, type="Directory"
-                            ),
-                        )
-                    )
-                else:
-                    # PVC volume
-                    pod_volumes.append(
-                        client.V1Volume(
-                            name=volume_name,
-                            persistent_volume_claim=client.V1PersistentVolumeClaimVolumeSource(
-                                claim_name=source
-                            ),
-                        )
-                    )
-
-                volume_mounts.append(
-                    client.V1VolumeMount(name=volume_name, mount_path=mount_path)
-                )
-
-        # Build container spec
+        job_labels = {**(labels or {}), **_TASK_LABELS, "streamarr.task_id": task_id}
+        mounts, sources = _mounts(volumes)
+        # With an explicit entrypoint, ComputingService supplies the program's
+        # arguments in command, as it does for the Docker provider.
+        if entrypoint := kwargs.get("entrypoint"):
+            args = [*(command or []), *(args or [])] or None
+            command = list(entrypoint)
         container = client.V1Container(
             name="task",
             image=image,
             command=command,
             args=args,
-            env=env_vars,
-            resources=resources,
-            volume_mounts=volume_mounts if volume_mounts else None,
+            env=[client.V1EnvVar(name=k, value=v) for k, v in (env or {}).items()],
+            resources=_resources(cpu_limit, memory_limit, gpu_limit),
+            volume_mounts=mounts,
         )
-
-        # Build pod spec
         pod_spec = client.V1PodSpec(
             containers=[container],
             restart_policy="Never",
-            volumes=pod_volumes if pod_volumes else None,
+            volumes=sources,
+            node_selector=kwargs.get("node_selector"),
+            tolerations=kwargs.get("tolerations"),
         )
-
-        # Add node selector if specified
-        if "node_selector" in kwargs:
-            pod_spec.node_selector = kwargs["node_selector"]
-
-        # Add tolerations if specified
-        if "tolerations" in kwargs:
-            pod_spec.tolerations = kwargs["tolerations"]
 
         # Build pod template
         pod_template = client.V1PodTemplateSpec(
@@ -274,27 +249,14 @@ class KubernetesComputingProvider(ComputingBase):
         if not self.batch_v1:
             raise RuntimeError("Kubernetes client not initialized")
 
-        job_name = f"streamarr-task-{task_id[:8]}"
+        job_name = _job_name(task_id)
 
         try:
             job = await self.batch_v1.read_namespaced_job(
                 name=job_name, namespace=self.namespace
             )
 
-            status = job.status
-
-            # Check conditions
-            if status.failed and status.failed > 0:
-                return "failed"
-
-            if status.succeeded and status.succeeded > 0:
-                return "completed"
-
-            if status.active and status.active > 0:
-                return "running"
-
-            # Job exists but no pods started yet
-            return "pending"
+            return _task_status(job.status).value
 
         except ApiException as e:
             if e.status == 404:
@@ -339,7 +301,7 @@ class KubernetesComputingProvider(ComputingBase):
         if not self.batch_v1:
             raise RuntimeError("Kubernetes client not initialized")
 
-        job_name = f"streamarr-task-{task_id[:8]}"
+        job_name = _job_name(task_id)
 
         try:
             # Delete job (this will stop all pods)
@@ -378,7 +340,7 @@ class KubernetesComputingProvider(ComputingBase):
             raise RuntimeError("Kubernetes client not initialized")
 
         # Build label selector
-        label_selector = "app=streamarr,component=computing"
+        label_selector = _TASK_SELECTOR
         if labels:
             for key, value in labels.items():
                 label_selector += f",{key}={value}"
@@ -391,21 +353,12 @@ class KubernetesComputingProvider(ComputingBase):
 
             tasks = []
             for job in jobs.items:
-                job_labels = job.metadata.labels
+                job_labels = job.metadata.labels or {}
                 task_id = job_labels.get("streamarr.task_id")
 
                 if task_id:
-                    status_obj = job.status
-
-                    if status_obj.failed and status_obj.failed > 0:
-                        status = "failed"
-                    elif status_obj.succeeded and status_obj.succeeded > 0:
-                        status = "completed"
-                    elif status_obj.active and status_obj.active > 0:
-                        status = "running"
-                    else:
-                        status = "pending"
-
+                    status_obj = job.status or client.V1JobStatus()
+                    status = _task_status(status_obj).value
                     tasks.append(
                         {
                             "task_id": task_id,
@@ -429,38 +382,18 @@ class KubernetesComputingProvider(ComputingBase):
         if not self.batch_v1 or not self.core_v1:
             raise RuntimeError("Kubernetes client not initialized")
 
-        job_name = f"streamarr-task-{task_id[:8]}"
+        job_name = _job_name(task_id)
 
         try:
             job = await self.batch_v1.read_namespaced_job(
                 name=job_name, namespace=self.namespace
             )
-            status_obj = job.status
-
-            if status_obj.failed and status_obj.failed > 0:
-                status = TaskStatus.FAILED
-            elif status_obj.succeeded and status_obj.succeeded > 0:
-                status = TaskStatus.COMPLETED
-            elif status_obj.active and status_obj.active > 0:
-                status = TaskStatus.RUNNING
-            else:
-                status = TaskStatus.PENDING
-
-            # Get logs from the pod
-            stdout = None
+            status = _task_status(job.status)
             try:
-                pods = await self.core_v1.list_namespaced_pod(
-                    namespace=self.namespace,
-                    label_selector=f"job-name={job_name}",
-                )
-                if pods.items:
-                    pod = pods.items[0]
-                    logs = await self.core_v1.read_namespaced_pod_log(
-                        name=pod.metadata.name, namespace=self.namespace
-                    )
-                    stdout = logs
-            except ApiException:
-                pass
+                stdout = await self.get_task_logs(task_id)
+            except (ApiException, ValueError):
+                logger.debug("Logs unavailable for task %s", task_id)
+                stdout = None
 
             return TaskResult(
                 task_id=task_id,
@@ -484,10 +417,10 @@ class KubernetesComputingProvider(ComputingBase):
         try:
             jobs = await self.batch_v1.list_namespaced_job(
                 namespace=self.namespace,
-                label_selector="app=streamarr,component=computing",
+                label_selector=_TASK_SELECTOR,
             )
             for job in jobs.items:
-                completion_time = job.status.completion_time
+                completion_time = job.status.completion_time if job.status else None
                 if completion_time and completion_time < cutoff:
                     await self.batch_v1.delete_namespaced_job(
                         name=job.metadata.name,
