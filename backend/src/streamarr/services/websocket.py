@@ -252,6 +252,13 @@ class WebSocketManager:
                     event=message.get("event", "unknown"),
                     data=message.get("data", {}),
                 )
+                if (
+                    channel == f"user:{connection.user_id}"
+                    and message.get("event") == "device_revoked"
+                    and connection.device_id
+                    and message.get("data", {}).get("device_id") == connection.device_id
+                ):
+                    await connection.websocket.close(code=4003, reason="Device revoked")
             except Exception as e:
                 # Connection probably closed, will be cleaned up
                 logger.debug("Failed to forward message to WebSocket client: %s", e)
@@ -415,7 +422,8 @@ class WebSocketManager:
                 )
                 return
 
-            await self.unsubscribe(connection, resource_type, resource_id)
+            if resource_type != "user":
+                await self.unsubscribe(connection, resource_type, resource_id)
 
         elif action == "ping":
             await connection.send_event(
@@ -734,7 +742,7 @@ class WebSocketManager:
             "duration": 7200                        // Optional: total duration in seconds
         }
         """
-        device_id = connection.device_id or message.get("device_id")
+        device_id = connection.device_id
 
         if not device_id:
             await connection.send_event(
@@ -745,10 +753,6 @@ class WebSocketManager:
             )
             return
 
-        # Update connection's device_id if provided
-        if not connection.device_id:
-            connection.device_id = device_id
-
         # Extract status data
         status_data = {
             "is_playing": message.get("is_playing", False),
@@ -758,6 +762,13 @@ class WebSocketManager:
             "position": message.get("position", 0),
             "duration": message.get("duration", 0),
         }
+
+        info = message.get("client_info")
+        if isinstance(info, dict):
+            status_data["client_info"] = {
+                k: v for k, v in info.items()
+                if k in {"platform", "app_version", "browser"} and isinstance(v, str) and 0 < len(v) <= 64
+            }
 
         volume = message.get("volume")
         if type(volume) in (float, int) and 0 <= volume <= 1:

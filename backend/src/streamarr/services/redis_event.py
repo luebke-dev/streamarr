@@ -176,6 +176,11 @@ class RedisEventService:
     ) -> int:
         """Broadcast a device connect/disconnect so every replica's presence
         mirror stays consistent across processes."""
+        await self.publish(
+            channel=f"user:{user_id}",
+            event="devices_changed",
+            data={"device_id": device_id, "action": "online" if online else "offline"},
+        )
         return await self.publish(
             channel="ws:presence",
             event="device_online" if online else "device_offline",

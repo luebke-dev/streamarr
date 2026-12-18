@@ -244,12 +244,14 @@ class AuthService:
         return sent
 
     def _create_token_pair(
-        self, user: User, device_id: str | None = None
+        self, user: User, device_id: str | None = None, device_session: str | None = None
     ) -> tuple[str, str, int]:
         """Create access + refresh tokens. Returns (access_token, refresh_token, expires_in)."""
         token_data: dict[str, Any] = {"sub": str(user.guid)}
         if device_id:
             token_data["device_id"] = device_id
+            if device_session:
+                token_data["device_session"] = device_session
 
         access_token = jwt_handler.create_access_token(token_data)
         refresh_token = jwt_handler.create_refresh_token(token_data)
@@ -292,14 +294,17 @@ class AuthService:
         if device_id:
             from streamarr.services.device import DeviceService
 
-            await DeviceService(self.db).get_or_create_device(
+            device = await DeviceService(self.db).get_or_create_device(
                 user_id=user.guid,
                 device_id=device_id,
                 device_info=device_info,
                 ip_address=client_ip,
             )
 
-        return self._create_token_pair(user, device_id)
+            return self._create_token_pair(
+                user, device_id, str(device.session_id) if device.session_id else None
+            )
+        return self._create_token_pair(user)
 
     async def local_login(
         self,

@@ -63,7 +63,7 @@ def _cipher() -> AESGCM:
     )
 
 
-async def register(owner: str, device: str, firebase: str | None, *, games: bool = True, media: bool = False) -> str:
+async def register(owner: str, device: str, firebase: str | None, *, games: bool = True, media: bool = False, login_device: str | None = None) -> str:
     redis = await get_redis()
     ttl = jwt_handler.refresh_token_expire_days * 86400
     now = time.time()
@@ -88,7 +88,7 @@ async def register(owner: str, device: str, firebase: str | None, *, games: bool
         pipe = redis.pipeline()
         if previous:
             pipe.delete(previous)
-        pipe.set(key, json.dumps([owner, device, now, encrypted, {"games": games, "media": media}]), ex=ttl)
+        pipe.set(key, json.dumps([owner, device, now, encrypted, {"games": games, "media": media}, login_device]), ex=ttl)
         pipe.set(ref, key, ex=ttl)
         pipe.zadd(devices, {device: now + ttl})
         pipe.expire(devices, ttl)
@@ -185,6 +185,56 @@ async def _send_media(owner: str, redis, revision: str) -> None:
         logger.warning("Media push will retry during reconciliation")
 
 
+async def device_changed(owner: str, login_device: str, guid: str, removed: bool) -> None:
+    """Queue opaque identifiers for existing installations; FCM only wakes the app."""
+    redis = await get_redis()
+    devices = PREFIX + "devices:" + owner
+    if not await redis.zcard(devices):
+        return
+    wake = False
+    async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
+        for name in await redis.zrangebyscore(devices, time.time(), "+inf"):
+            ref = PREFIX + owner + ":" + name
+            key = await redis.get(ref)
+            raw = await redis.get(key) if key else None
+            if not raw:
+                continue
+            record = json.loads(raw)
+            if len(record) > 5 and record[5] == login_device:
+                if removed:
+                    await redis.delete(key, ref, key + ":logins")
+                    await redis.zrem(devices, name)
+                continue
+            if removed:
+                await redis.lrem(key + ":logins", 0, guid)
+            elif _scopes(record).get("media"):
+                pipe = redis.pipeline()
+                pipe.lpush(key + ":logins", guid)
+                pipe.ltrim(key + ":logins", 0, 7)
+                pipe.expire(key + ":logins", 86400)
+                await pipe.execute()
+                wake = True
+    if wake:
+        await _wake_media(owner, redis)
+
+
+async def pending_logins(token: str) -> list[str]:
+    redis = await get_redis()
+    key = credential_key(token) + ":logins"
+    pipe = redis.pipeline()
+    pipe.lrange(key, 0, -1)
+    pipe.delete(key)
+    return (await pipe.execute())[0]
+
+
+async def _wake_media(owner: str, redis) -> None:
+    revision = secrets.token_hex(8)
+    await redis.set(PREFIX + "pending-media:" + owner, revision, ex=3600)
+    task = asyncio.create_task(_send_media(owner, redis, revision))
+    _tasks.add(task)
+    task.add_done_callback(_tasks.discard)
+
+
 async def media_changed(owner: str, device: str, guid=None, kind=None, playing=False) -> None:
     """Invalidate the owner's snapshot on transitions, never on progress ticks."""
     if not device:
@@ -201,11 +251,7 @@ async def media_changed(owner: str, device: str, guid=None, kind=None, playing=F
                     return
             elif not await redis.delete(key):
                 return
-            revision = secrets.token_hex(8)
-            await redis.set(PREFIX + "pending-media:" + owner, revision, ex=3600)
-            task = asyncio.create_task(_send_media(owner, redis, revision))
-            _tasks.add(task)
-            task.add_done_callback(_tasks.discard)
+            await _wake_media(owner, redis)
     except Exception:
         logger.warning("Media push unavailable")
 

@@ -130,10 +130,11 @@ def _safe_return_to(value: str | None) -> str:
     return value
 
 
-def _create_oidc_state(return_to: str | None = None) -> tuple[str, str]:
+def _create_oidc_state(return_to: str | None = None, device_id: str | None = None) -> tuple[str, str]:
     nonce = secrets.token_urlsafe(32)
     payload = {
         "type": OIDC_STATE_TYPE,
+        "device_id": device_id,
         "nonce": nonce,
         "return_to": _safe_return_to(return_to),
         "jti": secrets.token_urlsafe(16),
@@ -232,17 +233,20 @@ async def get_background_image(session: AsyncSession = Depends(get_db_session)):
 
 
 @router.get("/login")
-async def login(return_to: str | None = None):
+async def login(return_to: str | None = None, device_id: str | None = None):
+    if device_id and len(device_id) > 128:
+        raise HTTPException(422, "Invalid device ID")
     """Startet den OIDC Login Flow"""
     require_oidc_enabled()
 
-    state, nonce = _create_oidc_state(return_to=return_to)
+    state, nonce = _create_oidc_state(return_to=return_to, device_id=device_id)
     auth_url = await oidc_client.get_authorization_url(state, nonce=nonce)
     return RedirectResponse(url=auth_url)
 
 
 @router.get("/callback")
 async def auth_callback(
+    request: Request,
     code: str | None = None,
     state: str | None = None,
     error: str | None = None,
@@ -286,7 +290,13 @@ async def auth_callback(
         except ValueError as e:
             _raise_for_value_error(e)
 
-        access_token, refresh_token, _ = auth_service._create_token_pair(user)
+        if state_payload.get("device_id"):
+            access_token, refresh_token, _ = await auth_service.complete_device_login(
+                user, state_payload["device_id"], {"user_agent": request.headers.get("user-agent")},
+                request.client.host if request.client else None,
+            )
+        else:
+            access_token, refresh_token, _ = auth_service._create_token_pair(user)
 
         # The OIDC callback is a browser redirect (web flow): deliver the
         # long-lived refresh token as an httpOnly cookie instead of in the URL
@@ -321,7 +331,7 @@ async def refresh_token(
     # replayed, then issue a fresh pair.
     await mark_refresh_rotated(jti)
 
-    token_data = {"sub": str(user.guid)}
+    token_data = {"sub": str(user.guid), **getattr(request.state, "device_claims", {})}
     access_token = jwt_handler.create_access_token(token_data)
     new_refresh_token = jwt_handler.create_refresh_token(token_data)
 
@@ -370,11 +380,11 @@ class PairExchange(BaseModel):
 async def approve_pairing(
     body: PairApproval,
     response: Response,
-    approval: tuple[User, int] = Depends(get_pairing_session),
+    approval: tuple[User, int, dict] = Depends(get_pairing_session),
 ):
-    user, issued = approval
+    user, issued, claims = approval
     response.headers["Cache-Control"] = "no-store"
-    return {"grant": await qr_login.approve(user, body.challenge, issued)}
+    return {"grant": await qr_login.approve(user, body.challenge, issued, claims)}
 
 
 @router.post("/qr/exchange", response_model=TokenResponse, dependencies=[Depends(_auth_rate_limit)])

@@ -4,9 +4,10 @@ Device Service
 This service handles all device-related operations for user device management.
 """
 
+import asyncio
 import logging
 from datetime import UTC, datetime
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -16,6 +17,30 @@ from streamarr.models.device import Device
 from streamarr.schemas.device import DeviceRead, DeviceReadWithUser
 
 logger = logging.getLogger(__name__)
+
+
+async def _device_changed(device: Device, action: str) -> None:
+    from .game_push import device_changed
+    from .redis_event import get_redis_event_service
+
+    owner = str(device.user_id)
+    try:
+        async with asyncio.timeout(2):
+            await get_redis_event_service().publish(
+                channel=f"user:{owner}",
+                event="device_revoked" if action == "removed" else "devices_changed",
+                data={"device_id": device.device_id, "action": action},
+            )
+    except Exception:
+        logger.warning("Device event unavailable")
+    if action in ("added", "removed"):
+        try:
+            async with asyncio.timeout(3):
+                await device_changed(
+                    owner, device.device_id, str(device.guid), action == "removed"
+                )
+        except Exception:
+            logger.warning("Device notification unavailable")
 
 
 class DeviceService:
@@ -37,21 +62,27 @@ class DeviceService:
 
         if existing:
             # Update last activity and device info
+            returning = not existing.is_active
+            if returning:
+                existing.session_id = uuid4()
+                existing.is_active = True
             existing.last_activity = datetime.now(UTC)
             if ip_address:
                 existing.last_ip_address = ip_address
             if device_info:
-                existing.device_info = device_info
-                existing.browser = device_info.get("browser")
-                existing.platform = device_info.get("platform")
+                existing.device_info = {**(existing.device_info or {}), **device_info}
+                existing.browser = device_info.get("browser", existing.browser)
+                existing.platform = device_info.get("platform", existing.platform)
                 existing.user_agent = device_info.get("user_agent")
-                existing.language = device_info.get("language")
+                existing.language = device_info.get("language", existing.language)
             await self.db.commit()
             await self.db.refresh(existing)
+            await _device_changed(existing, "added" if returning else "updated")
             return existing
 
         # Create new device
         device = Device(
+            session_id=uuid4(),
             user_id=user_id,
             device_id=device_id,
             device_info=device_info,
@@ -64,6 +95,7 @@ class DeviceService:
         self.db.add(device)
         await self.db.commit()
         await self.db.refresh(device)
+        await _device_changed(device, "added")
         logger.info("Created new device %s for user %s", device.guid, user_id)
         return device
 
@@ -172,7 +204,9 @@ class DeviceService:
             return False
 
         device.is_active = False
+        device.session_id = uuid4()
         await self.db.commit()
+        await _device_changed(device, "removed")
         logger.info("Deactivated device %s", device_guid)
         return True
 
@@ -185,6 +219,7 @@ class DeviceService:
 
         await self.db.delete(device)
         await self.db.commit()
+        await _device_changed(device, "removed")
         logger.info("Deleted device %s", device_guid)
         return True
 
