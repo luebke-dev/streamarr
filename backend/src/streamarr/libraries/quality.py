@@ -232,48 +232,30 @@ def _parse_video(metadata: dict[str, Any], title: str) -> QualityInfo:
         metadata.get("resolution") or metadata.get("quality") or ""
     ).lower().strip()
     resolution = _RES_ALIASES.get(resolution, resolution)
-    is_remux = bool(metadata.get("is_remux")) or source == "remux"
-
-    # Sourceless / low-quality theatrical rips first.
-    if source in ("cam", "telesync", "telecine", "screener"):
-        return _info(QualityKind.VIDEO, source, rev)
-    if source == "dvd" and not resolution:
-        return _info(QualityKind.VIDEO, "dvd", rev)
-
-    if resolution in ("480p", "576p", "") and source in ("dvd", ""):
-        if source == "dvd":
-            return _info(QualityKind.VIDEO, "dvd", rev)
-
-    if not resolution:
-        # No resolution: best-effort by source only.
-        if source in ("bluray",):
-            return _info(QualityKind.VIDEO, "bluray-1080p", rev)
-        if source == "dvd":
-            return _info(QualityKind.VIDEO, "dvd", rev)
-        if source in ("hdtv", "web-dl", "webdl", "web", "webrip"):
-            return _info(QualityKind.VIDEO, "sdtv", rev)
-        return _info(QualityKind.VIDEO, "unknown", rev)
-
-    if resolution in ("480p", "576p"):
-        return _info(QualityKind.VIDEO, "sdtv", rev)
-
-    if resolution not in ("720p", "1080p", "2160p"):
-        return _info(QualityKind.VIDEO, "unknown", rev)
-
-    if is_remux and resolution in ("1080p", "2160p"):
-        return _info(QualityKind.VIDEO, f"remux-{resolution}", rev)
-
-    prefix = _VIDEO_SOURCE_TO_PREFIX.get(source)
-    if prefix is None:
-        # Unknown source but known resolution -> assume webdl tier.
-        prefix = "webdl"
-    rung = f"{prefix}-{resolution}"
-    if rung not in _RANK_BY_ID[QualityKind.VIDEO]:
-        # e.g. remux-720p doesn't exist -> fall back to bluray of that res.
-        rung = f"bluray-{resolution}"
-        if rung not in _RANK_BY_ID[QualityKind.VIDEO]:
-            rung = "unknown"
+    rung = _video_rung(source, resolution, bool(metadata.get("is_remux")))
     return _info(QualityKind.VIDEO, rung, rev)
+
+
+def _video_rung(source: str, resolution: str, is_remux: bool) -> str:
+    if source in ("cam", "telesync", "telecine", "screener"):
+        return source
+    if source == "dvd" and resolution in ("", "480p", "576p"):
+        return "dvd"
+    if not resolution:
+        if source == "bluray":
+            return "bluray-1080p"
+        return "sdtv" if source in ("hdtv", "web-dl", "webdl", "web", "webrip") else "unknown"
+    if resolution in ("480p", "576p"):
+        return "sdtv"
+    if resolution not in ("720p", "1080p", "2160p"):
+        return "unknown"
+    if (is_remux or source == "remux") and resolution != "720p":
+        return f"remux-{resolution}"
+
+    prefix = _VIDEO_SOURCE_TO_PREFIX.get(source, "webdl")
+    rung = f"{prefix}-{resolution}"
+    # A 720p remux has no dedicated rung.
+    return rung if rung in _RANK_BY_ID[QualityKind.VIDEO] else f"bluray-{resolution}"
 
 
 def _parse_audio(metadata: dict[str, Any], title: str) -> QualityInfo:
@@ -292,7 +274,7 @@ def _parse_audio(metadata: dict[str, Any], title: str) -> QualityInfo:
     )
     if lossless:
         hires = any(
-            k in t for k in ("24bit", "24-bit", "24bit", "hi-res", "hires", "96khz", "192khz", "24-96", "24-192")
+            k in t for k in ("24bit", "24-bit", "hi-res", "hires", "96khz", "192khz", "24-96", "24-192")
         )
         return _info(
             QualityKind.AUDIO,

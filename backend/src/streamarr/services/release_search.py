@@ -26,6 +26,7 @@ from streamarr.services.media_hierarchy import (
     show_parents,
 )
 from streamarr.services.release_matcher import ReleaseMatcher
+from streamarr.utils.dates import publication_time
 from streamarr.utils.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
@@ -576,7 +577,7 @@ class ReleaseSearchService:
             )
 
             # Parse publish_date
-            parsed_publish_date = self._parse_publish_date(release_data.get("publish_date"))
+            parsed_publish_date = publication_time(release_data)
 
             # Indexer clients annotate every result with "indexer_id" (already
             # str(indexer.guid)); there is no "indexer_guid" key. Coerce it to a
@@ -698,25 +699,6 @@ class ReleaseSearchService:
             release_metadata["resolution"] = "480p"
             release_metadata["quality"] = "480p"
             release_metadata["resolution_assumed_sd"] = True
-
-    @staticmethod
-    def _parse_publish_date(raw_pub_date: Any) -> datetime | None:
-        """Parse a publish_date value into a datetime."""
-        if not raw_pub_date:
-            return None
-        if isinstance(raw_pub_date, str):
-            try:
-                from email.utils import parsedate_to_datetime
-
-                return parsedate_to_datetime(raw_pub_date)
-            except (ValueError, TypeError):
-                try:
-                    return datetime.fromisoformat(
-                        raw_pub_date.replace("Z", "+00:00")
-                    )
-                except (ValueError, TypeError):
-                    return None
-        return raw_pub_date
 
     def _create_release_links(
         self, release: MediaRelease, release_data: dict[str, Any]

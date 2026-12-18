@@ -3,6 +3,8 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
+from streamarr.utils.dates import release_timestamp
+
 logger = logging.getLogger(__name__)
 
 
@@ -31,10 +33,10 @@ def ready_at(release, profile):
     if not links:
         return None
     minutes = min(delay(x, profile) for x in links)
-    stamp = release.publish_date or release.created_at
+    stamp = release_timestamp(release.publish_date or release.created_at)
     if not stamp or not minutes:
         return None
-    when = stamp.replace(tzinfo=UTC) + timedelta(minutes=minutes)
+    when = stamp + timedelta(minutes=minutes)
     return when if when > datetime.now(UTC) else None
 
 
@@ -94,7 +96,7 @@ async def _base_score(release, plugin, preferences):
         metadata = dict(release.release_metadata or {})
         if not metadata and plugin is not None:
             metadata = dict(await plugin.extract_release_metadata(release.title) or {})
-        if published := getattr(release, "publish_date", None):
+        if published := release_timestamp(getattr(release, "publish_date", None)):
             metadata["publish_date"] = published.isoformat()
         score = (
             await plugin.score_release(metadata, preferences)
