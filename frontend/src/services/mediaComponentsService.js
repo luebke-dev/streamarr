@@ -48,6 +48,14 @@ export async function discoverCastTargets(params = {}) {
   return response.data
 }
 
+export async function playerMarkers(id, signal, analyze = false) {
+  const { data } = await api.get('/api/media/' + encodeURIComponent(id) + '/markers', {
+    signal,
+    params: analyze ? { analyze: true } : undefined,
+  })
+  return data
+}
+
 export async function getAllMarkers(mediaId) {
   const response = await api.get(`/api/media/${mediaId}/markers/all`)
   return response.data

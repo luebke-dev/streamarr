@@ -1,14 +1,17 @@
-import { expect, it, vi } from 'vitest'
+import { beforeEach, expect, it, vi } from 'vitest'
 import { useWebSocket } from 'src/composables/useWebSocket'
 
 vi.mock('src/utils/authStorage', () => ({
   getAccessToken: () => 'test',
   getServerUrl: () => 'https://example.test',
 }))
-vi.mock('src/utils/deviceIdentity', () => ({ getStoredDeviceId: () => 'test' }))
+vi.mock('src/utils/deviceIdentity', () => ({
+  getStoredDeviceId: () => 'test',
+  getDeviceInfo: () => ({}),
+}))
 
-it('routes music additions only to the subscribed parent and stops on navigation', () => {
-  let socket
+let socket
+beforeEach(() => {
   vi.stubGlobal(
     'WebSocket',
     class {
@@ -22,6 +25,9 @@ it('routes music additions only to the subscribed parent and stops on navigation
       close() {}
     },
   )
+})
+
+it('routes music additions only to the subscribed parent and stops on navigation', () => {
   const ws = useWebSocket()
   const artist = vi.fn()
   const album = vi.fn()
@@ -59,6 +65,45 @@ it('routes music additions only to the subscribed parent and stops on navigation
     expect(artist).toHaveBeenCalledTimes(3)
   } finally {
     ws.disconnect()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('coalesces duplicate progress without delaying commands, queues or idle presence', () => {
+  vi.useFakeTimers()
+  const ws = useWebSocket()
+  const reports = () =>
+    socket.send.mock.calls
+      .map(([s]) => JSON.parse(s))
+      .filter((msg) => msg.action === 'device_status')
+  const track = { isPlaying: true, mediaGuid: 'id', mediaType: 'audio' }
+  try {
+    ws.connect()
+    socket.onopen()
+    for (let i = 0; i < 40; i++) {
+      ws.updatePlaybackStatus({ ...track, position: i / 4 })
+      vi.advanceTimersByTime(250)
+    }
+    expect(reports()).toHaveLength(10)
+    expect(ws.currentPlayback.value.position).toBe(9.75)
+    ws.updatePlaybackStatus({ ...track, position: 9.75, queue: { ids: ['id'], index: 0 } })
+    expect(reports().at(-1).music_queue.ids).toEqual(['id'])
+    ws.updatePlaybackStatus({ ...track, position: 9.75, isPlaying: false })
+    expect(reports()).toHaveLength(12)
+    vi.advanceTimersByTime(5000)
+    expect(reports()).toHaveLength(13)
+    ws.clearPlaybackStatus()
+    ws.clearPlaybackStatus()
+    expect(reports()).toHaveLength(14)
+    expect(reports().at(-1).media_guid).toBeNull()
+    ws.disconnect()
+    ws.connect()
+    socket.onopen()
+    ws.clearPlaybackStatus()
+    expect(reports()).toHaveLength(1)
+  } finally {
+    ws.disconnect()
+    vi.useRealTimers()
     vi.unstubAllGlobals()
   }
 })

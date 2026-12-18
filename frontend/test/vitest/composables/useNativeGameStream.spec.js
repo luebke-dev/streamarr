@@ -167,6 +167,40 @@ describe('the stream is started in the shell, not in the webview', () => {
     expect(stopGameSession).toHaveBeenCalledTimes(1)
   })
 
+  it('does not overlap stats calls or apply late stats after disconnecting', async () => {
+    const { useNativeGameStream } = await freshModule()
+    const { mount } = await import('@vue/test-utils')
+    vi.useFakeTimers()
+    let api, finish
+    invoke.mockImplementation(async (command) => {
+      if (command === 'game_start') return { kind: 'started', sessionId: 'live' }
+      if (command === 'game_state') return 'streaming'
+      if (command === 'game_stats')
+        return new Promise((resolve) => {
+          finish = resolve
+        })
+    })
+    const wrapper = mount({
+      setup() {
+        api = useNativeGameStream()
+        return () => null
+      },
+    })
+    try {
+      await api.start('guid')
+      await vi.advanceTimersByTimeAsync(3200)
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === 'game_stats')).toHaveLength(1)
+      expect(invoke.mock.calls.filter(([cmd]) => cmd === 'game_state')).toHaveLength(6)
+      await api.stop({ release: false })
+      finish({ fps: 120 })
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(api.state.value.stats?.fps).toBeUndefined()
+    } finally {
+      wrapper.unmount()
+      vi.useRealTimers()
+    }
+  })
+
   it('refuses in a browser instead of silently using the web player', async () => {
     // A silent fallback would ship the browser path the plan excludes. The
     // composable says so instead.
