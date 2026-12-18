@@ -26,7 +26,7 @@
 <script setup>
 import { onMounted, onBeforeUnmount, ref, nextTick } from 'vue'
 import { createPairing, pollPairing } from 'src/services/qrPairing'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
 const props = defineProps({ login: { type: Function, required: true } })
 const problem = ref(''),
@@ -89,7 +89,8 @@ async function start() {
           failures = 0
           if (answer) {
             const known = getConfiguredServerUrl(window.location.origin).replace(/\/+$/, '')
-            if (answer.server !== known && !isAndroidApp()) return fail('qrMismatch')
+            if (answer.server !== known && !isAndroidApp() && !isDesktopApp())
+              return fail('qrMismatch')
             clearInterval(clock)
             result.value = answer
             if (answer.server === known) await accept()

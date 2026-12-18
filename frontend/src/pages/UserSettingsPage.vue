@@ -486,6 +486,7 @@
           <GamingSection v-if="active === 'gaming'" />
           <DevicesSection
             v-if="active === 'devices'"
+            :review="typeof route.query.device === 'string' ? route.query.device : ''"
             @current-device-removed="onCurrentDeviceRemoved"
           />
         </template>
@@ -497,7 +498,7 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { loadLocale } from 'src/i18n'
@@ -532,6 +533,7 @@ const userInfo = ref({})
 const fetchingProfile = ref(true)
 const profileError = ref(false)
 const route = useRoute()
+const router = useRouter()
 const groups = [
   {
     label: 'myAccount',
@@ -758,9 +760,7 @@ function resetProfileForm() {
 
 // Device management — delegated to DevicesSection component
 function onCurrentDeviceRemoved() {
-  setTimeout(() => {
-    authStore.logout()
-  }, 2000)
+  authStore.clearAuthState().then(() => router.replace('/auth/login'))
 }
 
 function formatDate(dateString) {

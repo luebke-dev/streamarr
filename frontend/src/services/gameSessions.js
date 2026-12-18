@@ -70,6 +70,10 @@ export function watchAndroidGames(router, auth) {
     if (!user || owner() !== user || mode === 'open') return
     try {
       await router.isReady()
+      if (mode === 'review-device' && owner() === user) {
+        await router.push({ path: '/settings', query: { section: 'devices', device: sid } })
+        return
+      }
       const { data } = await api.get('/api/lightrays/sessions')
       const row = data.find((s) => s.session_id === sid)
       if (!row || owner() !== user) return
@@ -135,7 +139,9 @@ export async function publishGameContext(sessionId, stats, media, device) {
       ping: bounded(stats?.rtt, 60000),
       loss: Math.min(100, Math.max(0, Number(stats?.loss) || 0)),
       codec: stats?.codec?.slice(0, 32) || null,
-      mbps: Number.isFinite(Number(stats?.mbps)) ? Math.min(10000, Math.max(0, Number(stats.mbps))) : null,
+      mbps: Number.isFinite(Number(stats?.mbps))
+        ? Math.min(10000, Math.max(0, Number(stats.mbps)))
+        : null,
       media,
       device,
     },

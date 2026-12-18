@@ -3,6 +3,9 @@
 
 import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+
+const { version } = createRequire(import.meta.url)('./package.json')
 
 export default defineConfig((ctx) => {
   const demo = process.env.STREAMARR_DEMO === '1' && ctx.mode.spa
@@ -42,7 +45,7 @@ export default defineConfig((ctx) => {
         node: 'node20',
       },
 
-      env: { STREAMARR_DEMO: Boolean(demo) },
+      env: { STREAMARR_DEMO: Boolean(demo), STREAMARR_VERSION: version },
       ...(demo ? { publicPath: '/demo/', distDir: 'dist/demo' } : {}),
       vueRouterMode: isTauri || demo ? 'hash' : 'history', // available values: 'hash', 'history'
       // vueRouterBase,
