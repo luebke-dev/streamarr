@@ -9,7 +9,6 @@
         <div class="text-body2 text-grey-6 q-mb-lg">
           {{ $t('settings.playbackDescription') }}
         </div>
-        <AndroidGamePush v-if="isAndroidApp()" media />
 
         <div class="q-gutter-md">
           <div v-for="field in skipFields" :key="field.key">
@@ -71,7 +70,6 @@
 </template>
 
 <script setup>
-import AndroidGamePush from './AndroidGamePush.vue'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'src/stores/auth'

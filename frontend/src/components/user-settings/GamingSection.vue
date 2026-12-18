@@ -12,7 +12,6 @@
 
         <DesktopStreamSettings v-if="isDesktopApp()" />
         <GameDeviceSettings v-else />
-        <AndroidGamePush v-if="isAndroidApp()" />
         <TwitchSettings />
         <q-expansion-item
           v-if="touch"
@@ -176,7 +175,6 @@ import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import DesktopStreamSettings from './DesktopStreamSettings.vue'
 import GameDeviceSettings from './GameDeviceSettings.vue'
-import AndroidGamePush from './AndroidGamePush.vue'
 import TwitchSettings from './TwitchSettings.vue'
 import { useGameControlProfile } from 'src/composables/useGameLayout'
 import {
