@@ -121,6 +121,8 @@ def normalize_platform(name: str | None) -> str | None:
     if not name:
         return None
     n = _norm(name)
+    if n in _PLATFORMS:
+        return n
     for alias, slug in _ALIAS_TO_SLUG:
         if n == alias:
             return slug

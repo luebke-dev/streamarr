@@ -58,3 +58,10 @@ def test_retro_core_mapping():
     assert is_retro_platform("n64") is True
     assert is_retro_platform("pc") is False
     assert is_retro_platform("ps5") is False
+
+
+def test_all_canonical_platform_slugs_round_trip():
+    from streamarr.services.game_platforms import _PLATFORMS, normalize_platform
+
+    for slug in _PLATFORMS:
+        assert normalize_platform(slug) == slug

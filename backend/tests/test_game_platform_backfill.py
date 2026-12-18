@@ -53,10 +53,7 @@ async def _game(db: AsyncSession, title: str, *paths: str, **overrides) -> Media
 async def _platform_names(db: AsyncSession, item_guid: uuid.UUID) -> set[str]:
     """Read an item's platform names straight from the association table.
 
-    Takes a GUID (not an instance) and queries rather than reading
-    ``item.platforms``: the relationship is lazy-loaded and a dry run ends in a
-    rollback, which expires every instance — both would emit implicit IO that an
-    async session forbids.
+    Query the persisted links independently of any in-memory relationship.
     """
     rows = await db.execute(
         select(Platform.name)
@@ -273,3 +270,44 @@ class TestSafety:
 
         assert result.scanned == 0
         assert result.platforms_assigned == 0
+
+
+async def test_preview_leaves_callers_transaction_and_objects_untouched(db_session):
+    game = await _game(db_session, "Old", "/roms/n64/game.z64")
+    game.title = "Unsaved"
+    pending = Platform(name="Pending")
+    db_session.add(pending)
+    result = await backfill_game_platforms(db_session, dry_run=True)
+    assert result.platforms_created == ["Nintendo 64"]
+    assert game.title == "Unsaved" and game in db_session.dirty
+    assert pending in db_session.new and pending.id is None
+    assert not game.extra_data and not game.platforms
+
+
+async def test_primary_platform_and_other_metadata_survive_mixed_files(db_session):
+    game = await _game(
+        db_session, "Two versions", "/roms/snes/game.sfc", "/roms/megadrive/game.md",
+        "/roms/bios/psx/firmware.bin", extra_data={"platform": "snes", "region": "EU"},
+    )
+    guid = game.guid
+    result = await backfill_game_platforms(db_session)
+    await db_session.refresh(game)
+    assert result.platforms_assigned == 2
+    assert game.extra_data == {"platform": "snes", "region": "EU"}
+    assert await _platform_names(db_session, guid) == {"Super Nintendo", "Sega Genesis"}
+
+
+async def test_paged_backfill_reuses_platform_and_handles_bios_deletion(db_session, monkeypatch):
+    from streamarr.services import game_platform_backfill
+
+    monkeypatch.setattr(game_platform_backfill, "_PAGE_SIZE", 2)
+    for i in range(5):
+        await _game(db_session, f"Game {i}", f"/roms/n64/{i}.z64")
+    await _game(db_session, "Firmware", "/roms/bios/psx/fw.bin")
+    preview = await backfill_game_platforms(db_session, dry_run=True)
+    result = await backfill_game_platforms(db_session)
+    assert result == preview
+    assert result.scanned == 6 and result.bios_removed == 1
+    assert result.platforms_created == ["Nintendo 64"]
+    assert result.platforms_assigned == 5
+    assert (await backfill_game_platforms(db_session)).platforms_assigned == 0
