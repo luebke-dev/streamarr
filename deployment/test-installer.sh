@@ -48,7 +48,8 @@ printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsea
 docker compose --profile '*' config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-for name in ("torrent-downloader","usenet-downloader","spotdl","grafana","prometheus"):
+assert {"coturn","prometheus","grafana"}.isdisjoint(services)
+for name in ("torrent-downloader","usenet-downloader","spotdl"):
     assert name in services
 for svc in services.values():
     for port in svc.get("ports",[]):

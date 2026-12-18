@@ -8,6 +8,10 @@ For a single Linux host, follow the [Docker Compose installation guide](../getti
 
 Use the Helm chart for Kubernetes or the quadlet units for a Podman deployment managed by systemd.
 
+### Upgrading an existing Compose installation
+
+Remove `monitoring` from `COMPOSE_PROFILES` if you enabled it previously. The updated files no longer manage coturn, Prometheus or Grafana. Existing containers and volumes may remain. Before removing any orphaned containers, verify that remote clients can use an external TURN relay and that any monitoring data you want to keep is backed up.
+
 ## Kubernetes (Helm)
 
 From a repository checkout, prepare a values file with the image repositories and tags available to your cluster. Install the local chart with Helm.
@@ -99,10 +103,10 @@ Production Compose generates keys under `DATA_DIR/secrets` on first start. Back 
 
 ## Service topology and ports
 
-The production frontend listens on `127.0.0.1:3000` and proxies API and WebSocket requests. PostgreSQL, Redis, the backend, worker and scheduler stay on the internal network. Use `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming, monitoring or downloaders. Lightrays uses the host network.
+The production frontend listens on `127.0.0.1:3000` and proxies API and WebSocket requests. PostgreSQL, Redis, the backend, worker and scheduler stay on the internal network. Use `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming or downloaders. Lightrays uses the host network.
 
 ## Observability and disaster recovery
 
-Enable the `monitoring` profile for Prometheus and Grafana. The development stack also includes a provisioned dashboard. See [Monitoring](../administration/monitoring.md) and [Compose updates and recovery](../getting-started/installation.md#updates-and-recovery).
+Use external monitoring services if you need longer retention. Compose ships no monitoring servers or TURN relay. See [Monitoring](../administration/monitoring.md) and [Compose updates and recovery](../getting-started/installation.md#updates-and-recovery).
 
 Disaster recovery is a `pg_dump --format=custom` archive, and Streamarr produces them itself: the backend image ships the Postgres client tools, the nightly `scheduled_database_backup` task writes one into `STREAMARR_BACKUP_DIR` (default `/backups`, mounted from `<data>/backups` in every compose variant and a dedicated PVC in the chart), and `POST /api/backups/disaster-recovery/pg-dump` does it on demand (`GET /api/backups/disaster-recovery/status` reports availability). Restore with `pg_restore`, run the migrations, and reindex — Elasticsearch holds nothing that is not rebuildable from PostgreSQL, so it needs no separate backup. Media files are best handled by whatever your host already does (snapshots, restic, rclone), since they dwarf everything else and change slowly. This is deliberately separate from the in-app settings export described in [Maintenance & Backups](../administration/maintenance.md). For first-time setup, start with [Installation](../getting-started/installation.md).

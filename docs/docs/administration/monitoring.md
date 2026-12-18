@@ -59,7 +59,7 @@ scrape_configs:
 
 ## Grafana dashboard
 
-The development Compose stack ships Prometheus (port 9090) and Grafana (port 3005, default login `admin` / `streamarr`) with an auto-provisioned datasource and the **streamarr.media Overview** dashboard (22 panels). For the other [deployment models](../deployment/overview.md), point your own Prometheus at the endpoints above and import `observability/grafana/dashboards/streamarr-overview.json`.
+Run Prometheus and Grafana separately if you want external monitoring. Use `backend:8000` for production Compose and `backend-python:8000` for the development stack. Import `observability/grafana/dashboards/pyrate-overview.json` into your own Grafana instance.
 
 | Panel group | Panels |
 |-------------|--------|
