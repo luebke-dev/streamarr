@@ -279,10 +279,10 @@ pub fn run() {
                     let state = window.state::<AppState>();
                     state.playback().resize(size.width, size.height);
                 }
-                WindowEvent::CloseRequested { api, .. } if tray::can_hide(window.app_handle()) => {
-                    if window.hide().is_ok() {
-                        api.prevent_close();
-                    }
+                WindowEvent::CloseRequested { api, .. }
+                    if tray::can_hide(window.app_handle()) && window.hide().is_ok() =>
+                {
+                    api.prevent_close();
                 }
                 _ => {}
             }
