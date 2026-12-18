@@ -9,26 +9,31 @@ ROOTS = (
     "backend/src",
     "frontend/src",
     "frontend/src-tauri/src",
+    "frontend/src-tauri/player/src",
     "frontend/native/android",
     "frontend/android-resources",
     "lightrays/src",
     "downloaders",
 )
 SUFFIXES = {".py", ".vue", ".js", ".ts", ".kt", ".java", ".rs"}
-WINDOW = 35
+WINDOW = 24
 
 
 def duplicates(paths):
     seen = {}
     reported = set()
     for path in paths:
-        if path.suffix not in SUFFIXES or {
-            "vendor",
-            "generated",
-            "i18n",
-            "tests",
-            "test",
-        }.intersection(path.parts):
+        if (
+            not path.is_file()
+            or path.suffix not in SUFFIXES
+            or {
+                "vendor",
+                "generated",
+                "i18n",
+                "tests",
+                "test",
+            }.intersection(path.parts)
+        ):
             continue
         lines = [
             (number, line)
@@ -49,7 +54,17 @@ def duplicates(paths):
 if __name__ == "__main__":
     root = Path(__file__).resolve().parents[1]
     files = subprocess.check_output(
-        ["git", "ls-files", "-z", "--", *ROOTS], cwd=root
+        [
+            "git",
+            "ls-files",
+            "-z",
+            "--cached",
+            "--others",
+            "--exclude-standard",
+            "--",
+            *ROOTS,
+        ],
+        cwd=root,
     ).decode()
     issues = list(duplicates(root / name for name in files.split("\0") if name))
     for issue in issues:
