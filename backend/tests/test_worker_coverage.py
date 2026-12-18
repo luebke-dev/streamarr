@@ -34,6 +34,7 @@ def _make_media_item(**overrides):
     mi.poster_path = overrides.get("poster_path", "/poster.jpg")
     mi.backdrop_path = overrides.get("backdrop_path", "/backdrop.jpg")
     mi.parent_guid = overrides.get("parent_guid", None)
+    mi.parent = overrides.get("parent")
     mi.sequence_number = overrides.get("sequence_number", None)
     mi.extra_data = overrides.get("extra_data", None)
     mi.library_guid = overrides.get("library_guid", uuid.uuid4())
@@ -68,6 +69,17 @@ def _make_release_link(link="http://example.com/nzb", link_type="nzb"):
     rl.link = link
     rl.link_type = link_type
     return rl
+
+
+def _mock_episode_search(session, episode, season, show):
+    episode.parent = season
+    session.get.return_value = season
+    item_result = MagicMock()
+    item_result.scalar_one_or_none.return_value = episode
+    show_result = MagicMock()
+    show_result.unique.return_value.scalar_one_or_none.return_value = show
+    results = iter([item_result, show_result])
+    session.execute.side_effect = lambda *args, **kwargs: next(results, session.execute.return_value)
 
 
 def _mock_session():
@@ -475,32 +487,7 @@ class TestSearchMediaItemReleases:
             _make_ext_id("imdb", "tt8888888"),
         ]
 
-        # db.execute calls: first returns episode, then season (parent traversal),
-        # then show (parent traversal ends), then season again for season_number lookup
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                # First query: get the media_item (episode)
-                r.scalar_one_or_none.return_value = episode
-            elif call_count == 2:
-                # Parent traversal: season
-                r.scalar_one_or_none.return_value = season
-            elif call_count == 3:
-                # Parent traversal: show (root)
-                r.scalar_one_or_none.return_value = show
-            elif call_count == 4:
-                # Season lookup for season_number
-                r.scalar_one_or_none.return_value = season
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
+        _mock_episode_search(session, episode, season, show)
 
         mock_indexer_service = AsyncMock()
         releases_data = [
@@ -1511,12 +1498,9 @@ class TestRefreshDownloader:
         mock_downloader.guid = uuid.uuid4()
 
         mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_by_id = AsyncMock(return_value=mock_downloader)
+        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
 
         mock_dl_service = AsyncMock()
-        mock_dl_service.update_downloads_from_client = AsyncMock(
-            return_value={"updated": 1, "completed": 1, "failed": 1}
-        )
 
         # Client mock
         mock_client = AsyncMock()
@@ -1531,22 +1515,13 @@ class TestRefreshDownloader:
         failed_download.user_guid = uuid.uuid4()
 
         mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_client.get_downloads = AsyncMock(return_value=[
-            {"external_id": "ext-1", "path": "/downloads/movie.mkv", "status": "Completed"},
-            {"external_id": "ext-2", "path": None, "status": "Failed"},
-        ])
         mock_client.remove_old = AsyncMock()
 
-        # get_by_external_id is called:
-        # 1. Completed loop, item "ext-1" -> completed_download (status=Completed, gets handled)
-        # 2. Completed loop, item "ext-2" -> failed_download (status=Failed != Completed, skip)
-        # 3. Failed loop, item "ext-2" (only Failed items) -> failed_download
-        mock_dl_service.get_by_external_id = AsyncMock(
-            side_effect=[completed_download, failed_download, failed_download]
-        )
-        mock_dl_service.blacklist_download = AsyncMock()
-        mock_dl_service.get_media_item_guid_for_download = AsyncMock(return_value=str(uuid.uuid4()))
+        mock_dl_service.retry_after_failure = AsyncMock(return_value=uuid.uuid4())
 
+        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
+            updated=2, completed=[(completed_download, "/downloads/movie.mkv")], failed=[failed_download],
+        ))
         with (
             patch("streamarr.worker.sessionmanager") as sm,
             patch("streamarr.worker.DownloaderService", return_value=mock_dlr_service),
@@ -1560,7 +1535,11 @@ class TestRefreshDownloader:
 
             await refresh_downloader(str(mock_downloader.guid))
 
-            # Verify function completed without error
+            mock_handle.kiq.assert_awaited_once_with(
+                "ext-1", "/downloads/movie.mkv", None, str(completed_download.guid)
+            )
+            mock_client.get_downloads.assert_not_called()
+            mock_client.close.assert_awaited_once()
 
 
 # ---------------------------------------------------------------------------
@@ -1708,17 +1687,11 @@ class TestRefreshDownloaderNoPath:
         mock_downloader.guid = uuid.uuid4()
 
         mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_by_id = AsyncMock(return_value=mock_downloader)
+        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
 
         mock_dl_service = AsyncMock()
-        mock_dl_service.update_downloads_from_client = AsyncMock(
-            return_value={"updated": 0, "completed": 1, "failed": 0}
-        )
 
         mock_client = AsyncMock()
-        mock_client.get_downloads = AsyncMock(return_value=[
-            {"external_id": "ext-1", "path": None, "status": "Completed"},
-        ])
         mock_client.get_job = AsyncMock(return_value={"path": "/downloads/movie.mkv"})
         mock_client._map_path = MagicMock(side_effect=lambda p: p)
 
@@ -1727,8 +1700,10 @@ class TestRefreshDownloaderNoPath:
         completed_download.external_id = "ext-1"
 
         mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_dl_service.get_by_external_id = AsyncMock(return_value=completed_download)
 
+        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
+            updated=1, completed=[(completed_download, None)], failed=[],
+        ))
         with (
             patch("streamarr.worker.sessionmanager") as sm,
             patch("streamarr.worker.DownloaderService", return_value=mock_dlr_service),
@@ -1752,17 +1727,11 @@ class TestRefreshDownloaderNoPath:
         mock_downloader.guid = uuid.uuid4()
 
         mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_by_id = AsyncMock(return_value=mock_downloader)
+        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
 
         mock_dl_service = AsyncMock()
-        mock_dl_service.update_downloads_from_client = AsyncMock(
-            return_value={"updated": 0, "completed": 1, "failed": 0}
-        )
 
         mock_client = AsyncMock()
-        mock_client.get_downloads = AsyncMock(return_value=[
-            {"external_id": "ext-1", "path": None, "status": "Completed"},
-        ])
         mock_client.get_job = AsyncMock(side_effect=Exception("job detail error"))
 
         completed_download = MagicMock()
@@ -1770,8 +1739,10 @@ class TestRefreshDownloaderNoPath:
         completed_download.external_id = "ext-1"
 
         mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_dl_service.get_by_external_id = AsyncMock(return_value=completed_download)
 
+        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
+            updated=1, completed=[(completed_download, None)], failed=[],
+        ))
         with (
             patch("streamarr.worker.sessionmanager") as sm,
             patch("streamarr.worker.DownloaderService", return_value=mock_dlr_service),
@@ -1796,17 +1767,11 @@ class TestRefreshDownloaderNoPath:
         mock_downloader.guid = uuid.uuid4()
 
         mock_dlr_service = AsyncMock()
-        mock_dlr_service.get_by_id = AsyncMock(return_value=mock_downloader)
+        mock_dlr_service.get_model_by_id = AsyncMock(return_value=mock_downloader)
 
         mock_dl_service = AsyncMock()
-        mock_dl_service.update_downloads_from_client = AsyncMock(
-            return_value={"updated": 0, "completed": 0, "failed": 1}
-        )
 
         mock_client = AsyncMock()
-        mock_client.get_downloads = AsyncMock(return_value=[
-            {"external_id": "ext-2", "path": None, "status": "Failed"},
-        ])
         mock_client.remove_old = AsyncMock(side_effect=Exception("remove error"))
 
         failed_download = MagicMock()
@@ -1816,11 +1781,10 @@ class TestRefreshDownloaderNoPath:
         failed_download.user_guid = None
 
         mock_dl_service.get_downloader_client = MagicMock(return_value=mock_client)
-        mock_dl_service.get_by_external_id = AsyncMock(return_value=failed_download)
-        mock_dl_service.blacklist_download = AsyncMock()
-        mock_dl_service.get_media_item_guid_for_download = AsyncMock(return_value=None)
-
-        mock_dl_service.handle_failed_download.return_value = None
+        mock_dl_service.retry_after_failure = AsyncMock(return_value=None)
+        mock_dl_service.update_downloads_from_client = AsyncMock(return_value=SimpleNamespace(
+            updated=1, completed=[], failed=[failed_download],
+        ))
         with (
             patch("streamarr.worker.sessionmanager") as sm,
             patch("streamarr.worker.DownloaderService", return_value=mock_dlr_service),
@@ -1829,7 +1793,7 @@ class TestRefreshDownloaderNoPath:
             sm.session.return_value = _fake_session_ctx(session)
             # Should not raise despite remove_old exception
             await refresh_downloader(str(mock_downloader.guid))
-            mock_dl_service.blacklist_download.assert_awaited_once()
+            mock_dl_service.retry_after_failure.assert_awaited_once_with(failed_download)
 
 
 class TestImportTrendingErrors:
@@ -2206,25 +2170,7 @@ class TestSearchReleasesEdgeCases:
         )
         show.external_ids = [_make_ext_id("tvdb", "99999")]
 
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = episode
-            elif call_count == 2:
-                r.scalar_one_or_none.return_value = season
-            elif call_count == 3:
-                r.scalar_one_or_none.return_value = show
-            elif call_count == 4:
-                r.scalar_one_or_none.return_value = season
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.first.return_value = None
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
+        _mock_episode_search(session, episode, season, show)
 
         with patch("streamarr.worker.sessionmanager") as sm:
             sm.session.return_value = _fake_session_ctx(session)
@@ -2267,26 +2213,7 @@ class TestSearchReleasesEdgeCases:
         )
         show.external_ids = [_make_ext_id("tvdb", "99999")]
 
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = episode
-            elif call_count == 2:
-                r.scalar_one_or_none.return_value = season
-            elif call_count == 3:
-                r.scalar_one_or_none.return_value = show
-            elif call_count == 4:
-                r.scalar_one_or_none.return_value = season
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
+        _mock_episode_search(session, episode, season, show)
 
         mock_indexer_service = AsyncMock()
         mock_indexer_service.search_shows = AsyncMock(return_value=[])
@@ -2335,28 +2262,7 @@ class TestSearchReleasesEdgeCases:
         )
         season.external_ids = []
 
-        # show returns None from parent traversal
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = episode
-            elif call_count == 2:
-                r.scalar_one_or_none.return_value = season
-            elif call_count == 3:
-                # Parent traversal: show not found (line 1430)
-                r.scalar_one_or_none.return_value = None
-            elif call_count == 4:
-                r.scalar_one_or_none.return_value = season
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
+        _mock_episode_search(session, episode, season, None)
 
         # No tvdb_id => line 1442 triggered
         mock_indexer_service = AsyncMock()
@@ -2610,26 +2516,7 @@ class TestSearchReleasesEdgeCases:
         )
         show.external_ids = [_make_ext_id("tvdb", "99999")]
 
-        call_count = 0
-        async def mock_execute(stmt, *args, **kwargs):
-            nonlocal call_count
-            call_count += 1
-            r = MagicMock()
-            if call_count == 1:
-                r.scalar_one_or_none.return_value = episode
-            elif call_count == 2:
-                r.scalar_one_or_none.return_value = season
-            elif call_count == 3:
-                r.scalar_one_or_none.return_value = show
-            elif call_count == 4:
-                r.scalar_one_or_none.return_value = season
-            else:
-                r.scalar_one_or_none.return_value = None
-                r.scalars.return_value.first.return_value = None
-                r.scalars.return_value.all.return_value = []
-            return r
-
-        session.execute = AsyncMock(side_effect=mock_execute)
+        _mock_episode_search(session, episode, season, show)
 
         mock_indexer_service = AsyncMock()
         mock_indexer_service.search_shows = AsyncMock(return_value=[])

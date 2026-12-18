@@ -28,6 +28,12 @@ from streamarr.utils.http import call_with_resilience, host_key
 logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
+WEBHOOK_DOWNLOADERS = {
+    "spotdl": "spotdl",
+    "torrent": "torrent_downloader",
+    "usenet": "usenet_downloader",
+}
+
 DownloaderClient = Sabnzbd | Deluge | Spotdl | TorrentDownloader | UsenetDownloader
 
 

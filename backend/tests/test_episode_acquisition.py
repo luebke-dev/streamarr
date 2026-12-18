@@ -315,3 +315,21 @@ async def test_cyclic_episode_does_not_resolve_a_show(db_session):
     season.parent_guid = episode.guid
     context = await ReleaseSearchService(db_session)._resolve_show_context(episode, {})
     assert context["show"] is None
+
+
+async def test_legacy_season_title_is_shared_by_search_and_import(db_session):
+    from pathlib import Path
+
+    from streamarr.services.download import DownloadService
+    from streamarr.services.video_import import episode_plan
+
+    show, season, episode = await _show_tree(db_session)
+    season.media_type = episode.media_type = MediaType.SHOWS
+    season.sequence_number = None
+    show.extra_data = {"monitoring": {"mapping": {"3x5": [1, 3]}}}
+    await db_session.flush()
+    service = DownloadService(db_session)
+    assert await service._expected_release_title(episode) == "Silo S01E03"
+    path = Path("Silo.S03E05.mkv")
+    assert await episode_plan(db_session, episode, [path], service) == {episode: path}
+    assert await episode_plan(db_session, episode, [Path("Silo.S03E06.mkv")], service) == {}

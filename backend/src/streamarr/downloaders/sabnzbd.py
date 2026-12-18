@@ -111,6 +111,7 @@ class Sabnzbd(DownloaderBase):
                 "progress": 100,
                 "timeleft": 0,
                 "path": item["storage"],
+                "error": item.get("fail_message"),
             }
             downloads.append(download)
         return downloads

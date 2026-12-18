@@ -575,6 +575,7 @@ class TestGetMediaItemGuid:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("fast_mount_retries")
 class TestHandleCompletedDownload:
     """Tests for handle_completed_download – path validation edge cases."""
 

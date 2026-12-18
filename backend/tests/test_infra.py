@@ -827,10 +827,9 @@ class TestDownloadService:
         mock_client = AsyncMock()
         mock_client.get_downloads.return_value = []
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result == {"updated": 0, "completed": 0, "failed": 0}
+        assert result.updated == 0 and not result.completed and not result.failed
 
     @pytest.mark.asyncio
     async def test_update_downloads_from_client_with_changes(self):
@@ -854,11 +853,10 @@ class TestDownloadService:
             {"external_id": "ext-1", "status": "Completed", "progress": 100.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["updated"] == 1
-        assert result["completed"] == 1
+        assert result.updated == 1
+        assert len(result.completed) == 1
         assert mock_download.status == "Completed"
 
     @pytest.mark.asyncio
@@ -881,10 +879,9 @@ class TestDownloadService:
             {"external_id": "ext-1", "status": "Completed", "progress": 100.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["updated"] == 0
+        assert result.updated == 0
 
     @pytest.mark.asyncio
     async def test_update_downloads_progress_change_only(self):
@@ -907,11 +904,10 @@ class TestDownloadService:
             {"external_id": "ext-1", "status": "Downloading", "progress": 75.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["updated"] == 1
-        assert result["completed"] == 0
+        assert result.updated == 1
+        assert len(result.completed) == 0
 
     @pytest.mark.asyncio
     async def test_update_downloads_failed(self):
@@ -934,10 +930,9 @@ class TestDownloadService:
             {"external_id": "ext-1", "status": "Failed", "progress": 0.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["failed"] == 1
+        assert len(result.failed) == 1
 
     @pytest.mark.asyncio
     async def test_add_music_download_no_spotdl(self):
@@ -1121,10 +1116,9 @@ class TestDownloadService:
             {"external_id": "ext-1", "status": "Downloading", "progress": 50.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["updated"] == 0
+        assert result.updated == 0
 
     @pytest.mark.asyncio
     async def test_update_downloads_unknown_external_id(self):
@@ -1142,10 +1136,9 @@ class TestDownloadService:
             {"external_id": "unknown-ext", "status": "Completed", "progress": 100.0}
         ]
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            result = await svc.update_downloads_from_client(downloader)
+        result = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert result["updated"] == 0
+        assert result.updated == 0
 
 
 # ===================================================================

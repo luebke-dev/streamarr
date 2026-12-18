@@ -13,6 +13,8 @@ from sqlalchemy import select
 from streamarr.models.media import AvailabilityStatus, MediaFile, MediaItem
 from streamarr.models.media_watch import ArchivedFile
 from streamarr.parsers.release_parser import ReleaseParser
+from streamarr.services.media_hierarchy import season_number, show_parents
+from streamarr.utils.extra_data import load_extra_data
 
 
 def numbered(name, season, episodes, options):
@@ -54,13 +56,11 @@ def numbered(name, season, episodes, options):
 
 
 async def episode_plan(db, target, files, service):
-    season = await db.get(MediaItem, target.parent_guid)
-    if not season or not season.parent_guid:
+    season, show = await show_parents(db, target)
+    if not season or not show:
         return None
-    show = await db.get(MediaItem, season.parent_guid)
-    if not show:
-        return None
-    opts = (show.extra_data or {}).get("monitoring", {})
+    number = season_number(season)
+    opts = load_extra_data(show).get("monitoring", {})
     episodes = (
         await db.scalars(select(MediaItem).filter_by(parent_guid=season.guid))
     ).all()
@@ -69,7 +69,7 @@ async def episode_plan(db, target, files, service):
     recognized = False
     for path in files:
         parsed = ReleaseParser.parse_show_release(path.name)
-        numbers = numbered(path.name, season.sequence_number, episodes, opts)
+        numbers = numbered(path.name, number, episodes, opts)
         recognized |= bool(numbers) or parsed.episode is not None
         if not numbers:
             continue
