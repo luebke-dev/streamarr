@@ -57,21 +57,6 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
-    fun gamePushStatus(call: PluginCall) {
-        activity.runOnUiThread {
-            val c = context.applicationContext
-            GameSessions.readPush(c) { data ->
-                call.resolve(JSObject().apply {
-                    put("transport", PushTransport.name)
-                    put("ready", data != null)
-                    put("connected", PushTransport.connected)
-                    put("allowed", androidx.core.app.NotificationManagerCompat.from(c).areNotificationsEnabled())
-                })
-            }
-        }
-    }
-
-    @PluginMethod
     fun remoteMedia(call: PluginCall) {
         activity.runOnUiThread {
             runCatching { RemoteMedia.update(context.applicationContext, call.data) }

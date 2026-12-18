@@ -1,6 +1,6 @@
 # Android game push
 
-Both builds use the same Android app ID (`dev.luebke.streamarr`). A user installs one build and enables **Settings → Cloud Gaming → Game session push notifications** per server and account. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.
+Both builds use the same Android app ID (`dev.luebke.streamarr`). Android automatically registers for media session updates at sign-in and for game session updates when the account has gaming access. Allow notifications in Android to see session cards. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.
 
 The Streamarr API, Taskiq worker and scheduler must run the same code and use the same Redis and Lightrays configuration. The API queues explicit launches and stops immediately. The scheduler checks changes including device count, inactivity and sessions that ended on the game server once per minute. A missing push connection falls back to the existing session checks.
 

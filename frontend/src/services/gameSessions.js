@@ -1,25 +1,10 @@
 import { ref, watch } from 'vue'
 import { Notify } from 'quasar'
 import { api } from 'boot/axios'
-import { getServerUrl, getConfiguredServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 
 export const localGameSession = ref('')
-export const gamePushEnabled = ref(false)
-let preference = ''
-export const mediaPushEnabled = ref(false)
-let mediaPreference = ''
-
-export function setMediaPush(enabled) {
-  mediaPushEnabled.value = enabled
-  if (mediaPreference) localStorage.setItem(mediaPreference, enabled ? '1' : '0')
-}
-
-export function setGamePush(enabled) {
-  gamePushEnabled.value = enabled
-  if (preference) localStorage.setItem(preference, enabled ? '1' : '0')
-}
-
 export function gameRoute(session, mode = 'join') {
   return {
     path: '/play/' + encodeURIComponent(session.media_id),
@@ -62,6 +47,7 @@ export function watchAndroidGames(router, auth) {
   const owner = () => (auth.isLoggedIn ? auth.user?.guid || '' : '')
   const sync = () => {
     const server = getServerUrl().replace(/\/+$/, '')
+    const games = auth.gamingEnabled !== false
     return player
       .watchGames(
         owner() && server && auth.accessToken
@@ -71,10 +57,10 @@ export function watchAndroidGames(router, auth) {
               owner: owner(),
               local: localGameSession.value,
               localDevice: auth.deviceId,
-              games: auth.gamingEnabled !== false,
-              gamePush: auth.gamingEnabled !== false && gamePushEnabled.value,
-              mediaPush: mediaPushEnabled.value,
-              push: mediaPushEnabled.value || (auth.gamingEnabled !== false && gamePushEnabled.value),
+              games,
+              gamePush: games,
+              mediaPush: true,
+              push: true,
             }
           : {},
       )
@@ -118,24 +104,10 @@ export function watchAndroidGames(router, auth) {
       () => auth.gamingEnabled,
       localGameSession,
       () => auth.deviceId,
-      gamePushEnabled,
-      mediaPushEnabled,
       () => getServerUrl(),
     ],
     () => {
       if (!auth.initialized) return
-      const key = owner() ? JSON.stringify(['gamePush', getConfiguredServerUrl() || getServerUrl(), owner()]) : ''
-      if (key !== preference) {
-        preference = key
-        mediaPreference = key ? JSON.stringify(['mediaPush', getConfiguredServerUrl() || getServerUrl(), owner()]) : ''
-        const media = !!mediaPreference && localStorage.getItem(mediaPreference) === '1'
-        const enabled = !!key && localStorage.getItem(key) === '1'
-        if (gamePushEnabled.value !== enabled || mediaPushEnabled.value !== media) {
-          mediaPushEnabled.value = media
-          gamePushEnabled.value = enabled
-          return
-        }
-      }
       if (!listening) {
         listening = true
         player.addListener('gameSession', act)
