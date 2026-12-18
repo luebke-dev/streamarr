@@ -4,6 +4,7 @@ import {
   parsePairing,
   deliverPairing,
   pollPairing,
+  pollLocalPairing,
   pairingServer,
 } from 'src/services/qrPairing'
 import QRCode from 'qrcode'
@@ -74,4 +75,23 @@ it('rejects expired scans, invalid codes and unsafe destinations', async () => {
   await expect(parsePairing(device.qr)).rejects.toThrow()
   await expect(deliverPairing(device, server, grant)).rejects.toThrow()
   await expect(pollPairing(device)).rejects.toThrow()
+})
+
+it('collects browser approvals from the same origin even when the relay is unavailable', async () => {
+  const pair = await createPairing()
+  const send = vi.fn(async (url, options) => {
+    expect(url).toBe('/api/auth/qr/pending')
+    expect(options.mode).toBe('same-origin')
+    expect(options.credentials).toBe('omit')
+    expect(options.redirect).toBe('error')
+    expect(JSON.parse(options.body)).toEqual({ verifier: pair.verifier })
+    return Response.json({ grant })
+  })
+  vi.stubGlobal('fetch', send)
+  expect(await pollLocalPairing(pair)).toEqual({
+    server: window.location.origin,
+    verifier: pair.verifier,
+    grant,
+  })
+  expect(send).toHaveBeenCalledTimes(1)
 })

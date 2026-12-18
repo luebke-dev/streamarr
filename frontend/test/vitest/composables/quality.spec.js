@@ -1,0 +1,84 @@
+import { describe, it, expect, vi } from 'vitest'
+import { effectScope, nextTick, ref } from 'vue'
+import { getMediaStreams } from 'src/composables/usePlay'
+import { useNativeQuality } from 'src/composables/useNativeQuality'
+import { useGameQuality } from 'src/composables/useGameQuality'
+import { adaptVideo } from 'src/utils/gameAdaptation'
+import { defaults } from 'src/utils/gamePreferences'
+
+vi.mock('src/composables/usePlay', () => ({
+  getMediaStreams: vi.fn(),
+  getCodecCapabilities: async () => ({ max_resolution: '1080p' }),
+}))
+
+describe('playback quality', () => {
+  it('discards late results after a reset even for the same episode', async () => {
+    const player = useNativeQuality({ currentItem: ref('episode'), canRecover: () => true })
+    let finish
+    getMediaStreams.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve
+        }),
+    )
+    const pending = player.loadServerQualities()
+    player.resetQuality()
+    const source = { source: 'file', height: 1080, is_current: true }
+    const level = { source: 'transcode', height: 720, is_available: true }
+    getMediaStreams.mockResolvedValueOnce({ quality_options: [source, level] })
+    await player.loadServerQualities()
+    finish({ quality_options: [] })
+    await pending
+    expect(player.recoveryHeight()).toBe(720)
+    player.selectQuality(1)
+    expect(player.recoveryHeight()).toBeUndefined()
+    expect(player.adaptiveHeight.value).toBe(0)
+  })
+
+  it('clears manual power saving when charging begins', async () => {
+    const scope = effectScope()
+    const applyQuality = vi.fn()
+    const stats = ref(null)
+    const game = scope.run(() => {
+      const q = useGameQuality({
+        saved: defaults,
+        android: true,
+        props: {},
+        player: () => ({ applyQuality }),
+      })
+      q.trackStreamQuality(stats, ref(false))
+      return q
+    })
+    try {
+      game.toggleSaving()
+      expect(game.forceSaving.value).toBe(true)
+      stats.value = { charging: true, network: 'wifi' }
+      await nextTick()
+      expect(game.forceSaving.value).toBe(false)
+      expect(game.batteryTime.value).toBe('')
+    } finally {
+      scope.stop()
+    }
+  })
+
+  it('reduces high frame rates before scaling and ignores hidden-tab pressure', () => {
+    const sample = {
+      report: {},
+      quality: { fps: 120, dynamicResolution: true },
+      loss: 12,
+      target: 20,
+      native: true,
+      progressing: true,
+    }
+    const state = { bad: 0, healthy: 0, pressure: 4, stable: 0, targetFps: 120, scaleIndex: 0 }
+    expect(adaptVideo({ ...sample, hidden: true }, state)).toMatchObject({
+      pressure: 0,
+      targetFps: 120,
+    })
+    expect(adaptVideo(sample, state)).toMatchObject({ pressure: 0, targetFps: 90, scaleIndex: 0 })
+    expect(adaptVideo(sample, { ...state, targetFps: 60 })).toMatchObject({
+      targetFps: 60,
+      scaleIndex: 1,
+    })
+  })
+})

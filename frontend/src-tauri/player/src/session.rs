@@ -8,7 +8,7 @@
 //! # The three rules this module exists to enforce
 //!
 //! 1. **A refresh token may be redeemed exactly once.** The server rotates it on
-//!    every refresh (`POST /api/auth/refresh` calls `mark_refresh_rotated`) and
+//!    every refresh (`POST /api/auth/refresh` atomically consumes the token) and
 //!    rejects a second use with 401. A client that fires two refreshes in parallel
 //!    — or retries a refresh whose response it never saw — destroys its own
 //!    session. [`Session::refresh`] therefore serialises refreshes.

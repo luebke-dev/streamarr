@@ -54,6 +54,28 @@ export async function deliverPairing(pair, server, grant, signal) {
   await exchange(body, signal)
 }
 
+// The browser already knows its server. Keep the private proof on that origin,
+// even when the phone approved through a different Link address.
+export async function pollLocalPairing(pair, signal) {
+  if (Date.now() >= pair.expires) throw new Error('Expired QR')
+  const response = await fetch('/api/auth/qr/pending', {
+    method: 'POST',
+    mode: 'same-origin',
+    credentials: 'omit',
+    redirect: 'error',
+    cache: 'no-store',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ verifier: pair.verifier }),
+    signal,
+  })
+  if (response.status === 404 || response.status === 405) return pollPairing(pair, signal)
+  if (!response.ok) throw new Error('Approval unavailable')
+  const { grant } = await response.json()
+  if (grant === null) return null
+  if (typeof grant !== 'string' || !/^[\w-]{43}$/.test(grant)) throw new Error('Invalid grant')
+  return { server: window.location.origin, grant, verifier: pair.verifier }
+}
+
 export async function pollPairing(pair, signal) {
   if (Date.now() >= pair.expires) throw new Error('Expired QR')
   const response = await exchange(pair.slot, signal)

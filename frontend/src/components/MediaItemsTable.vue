@@ -1,5 +1,5 @@
 <template>
-  <div class="media-files-section q-mt-xl">
+  <div class="media-items-section q-mt-xl">
     <div class="section-header q-mb-md row items-center justify-between">
       <div>
         <h5 class="text-white q-my-none">{{ title }}</h5>
@@ -11,7 +11,8 @@
     <div v-if="rows.length === 0 && !loading && emptyTitle" class="empty-state q-pa-xl text-center">
       <q-icon :name="emptyIcon" size="4em" color="grey-5" class="q-mb-md" />
       <div class="text-h6 text-grey-4 q-mb-sm">{{ emptyTitle }}</div>
-      <div v-if="emptyHint" class="text-grey-5">{{ emptyHint }}</div>
+      <div v-if="emptyHint" class="text-grey-5 q-mb-lg">{{ emptyHint }}</div>
+      <slot name="empty-actions" />
     </div>
 
     <div v-else-if="loading" class="q-pa-xl text-center">
@@ -24,13 +25,14 @@
       :rows="rows"
       :columns="columns"
       :row-key="rowKey"
-      class="file-table bg-transparent"
+      :pagination="pagination"
+      class="media-items-table bg-transparent"
       dark
       flat
       :bordered="bordered"
       :rows-per-page-options="rowsPerPageOptions"
-      :pagination="pagination"
       :no-data-label="noDataLabel"
+      :loading="loading"
       binary-state-sort
     >
       <template #header="props">
@@ -52,7 +54,7 @@
 
       <template #no-data="{ message }">
         <div class="full-width row flex-center text-grey-4 q-gutter-sm">
-          <q-icon size="2em" name="mdi-folder-off" />
+          <q-icon size="2em" :name="noDataIcon" />
           <span>{{ message }}</span>
         </div>
       </template>
@@ -85,12 +87,13 @@ defineProps({
   },
   rowsPerPageOptions: {
     type: Array,
-    default: () => [5, 10, 20],
+    default: () => [5, 10, 25],
   },
   pagination: {
     type: Object,
     default: () => ({ page: 1, rowsPerPage: 5 }),
   },
+  noDataIcon: { type: String, default: 'mdi-magnify-close' },
   noDataLabel: {
     type: String,
     default: '',
@@ -109,7 +112,7 @@ defineProps({
   },
   emptyIcon: {
     type: String,
-    default: 'mdi-folder-open',
+    default: 'mdi-magnify-close',
   },
   bordered: Boolean,
 })
@@ -122,7 +125,9 @@ defineProps({
   @include dark-table-empty-state;
 }
 
-.file-table {
+.media-items-table {
   @include dark-table-theme;
+  border-radius: 8px;
+  overflow: hidden;
 }
 </style>
