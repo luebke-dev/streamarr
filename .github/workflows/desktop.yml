@@ -351,52 +351,31 @@ jobs:
           # The binary must be where the package says, and it must start. A missing mpv
           # is expected on the runner and does not stop the app from reaching its window.
           command -v Streamarr
-          # `xvfb-run` gives it a display; without one, GTK aborts before the app's own
-          # code runs and the test would prove nothing.
-          sudo apt-get install -y xvfb
-          # A runner has no GPU, and WebKitGTK's DMA-BUF renderer aborts without one —
-          # before the app's own code runs, which is why the log held nothing but a
-          # harmless AT-SPI warning. These two variables are WebKit's documented switches
-          # for software rendering; they describe *this runner*, not a requirement of the
-          # app, which has a GPU on a real desktop.
-          export WEBKIT_DISABLE_DMABUF_RENDERER=1
-          export WEBKIT_DISABLE_COMPOSITING_MODE=1
-          set +e
-          # 45 s, not 25: a cold runner spends a while in WebKit startup before the app's
-          # own code runs, and a timeout that fires early would report a hang that is
-          # only slowness.
-          timeout 45 xvfb-run -a Streamarr > /tmp/app.log 2>&1
-          status=$?
-          set -e
-          echo "--- Ausgabe ---"
-          cat /tmp/app.log
-          # The number is printed so a failure says which kind it was: 1 a crash, 139 a
-          # segfault, 124 still running when the timeout hit (which is the good case).
-          echo "Status: $status"
-          # 124 means the timeout killed it, i.e. it was still running - which is what a
-          # working app does. Anything else is a crash.
+          sudo apt-get install -y xvfb dbus-daemon
+          # Give the single-instance plugin a session bus and WebKit a software display.
+          export GDK_BACKEND=x11 NO_AT_BRIDGE=1
+          export WEBKIT_DISABLE_DMABUF_RENDERER=1 WEBKIT_DISABLE_COMPOSITING_MODE=1
+          sandbox=$(mktemp -d)
+          export HOME="$sandbox" XDG_RUNTIME_DIR="$sandbox/runtime"
+          export XDG_CONFIG_HOME="$sandbox/.config" XDG_CACHE_HOME="$sandbox/.cache"
+          export XDG_DATA_HOME="$sandbox/.local/share"
+          mkdir -m 700 "$XDG_RUNTIME_DIR"
+
+          status=0
+          timeout -k 5 45 xvfb-run -a dbus-run-session -- Streamarr > "$sandbox/app.log" 2>&1 || status=$?
+          cat "$sandbox/app.log"
+          applog="$XDG_DATA_HOME/media.streamarr.desktop/logs/streamarr-desktop.log"
+          if [ -f "$applog" ]; then cat "$applog"; fi
+          # A GUI must stay alive until timeout and complete first-run setup.
           if [ "$status" -ne 124 ]; then
-            echo "::error::Die installierte App endete mit Status $status statt zu laufen."
+            echo "::error::Die installierte App endete mit Status $status."
             exit 1
           fi
-          # It must have got as far as reading its configuration. Stdout is checked
-          # together with the app's own log file: stdout can be behind a pipe or lost
-          # when the timeout kills the process, and this file is the artifact the
-          # support report uploads anyway — so if only one of them survives, the honest
-          # one is the file.
-          applog="$HOME/.local/share/media.streamarr.desktop/logs/streamarr-desktop.log"
-          if [ -f "$applog" ]; then echo "--- Logfile ---"; cat "$applog";
-          else echo "(kein Logfile unter $applog)"; fi
-          # Two separate greps, not a pipe into `grep -q`: -q exits at the first match,
-          # the feeding `cat` then dies of SIGPIPE, and `pipefail` turns that into a
-          # failed step — which it did, with the line plainly present in both files.
-          if grep -q 'Konfiguration:' /tmp/app.log 2>/dev/null \
-             || grep -q 'Konfiguration:' "$applog" 2>/dev/null; then
-            echo "Konfiguration gelesen — der Start erreicht eigenen Code."
-          else
+          if ! grep -q 'Konfiguration:' "$sandbox/app.log" "$applog" 2>/dev/null; then
             echo "::error::Die App hat ihre Konfiguration nicht gelesen."
             exit 1
           fi
+          test -s "$XDG_CONFIG_HOME/media.streamarr.desktop/profiles.json"
 
       - uses: actions/upload-artifact@v4
         with:
