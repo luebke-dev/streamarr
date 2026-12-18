@@ -116,11 +116,8 @@ class TestExtractExternalId:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("fast_mount_retries")
 class TestHandleCompletedDownload:
-    @pytest.fixture(autouse=True)
-    def fast_retries(self):
-        with patch("streamarr.services.download.asyncio.sleep", new_callable=AsyncMock):
-            yield
 
     @pytest.mark.asyncio
     async def test_download_not_found(self, db_session: AsyncSession):
@@ -154,7 +151,7 @@ class TestHandleCompletedDownload:
              patch.object(db_session, "get", return_value=downloader), \
              patch.object(svc, "get_downloader_client", return_value=MagicMock()), \
              patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
-             patch.object(svc, "blacklist_download", new_callable=AsyncMock), \
+             patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
              patch.object(svc, "get_media_item_guid_for_download", new_callable=AsyncMock, return_value=uuid.uuid4()), \
              patch("streamarr.services.download.Path") as MockPath:
             MockPath.return_value.exists.return_value = False
@@ -196,7 +193,7 @@ class TestHandleCompletedDownload:
              patch.object(svc, "get_downloader_client", return_value=MagicMock()), \
              patch.object(db_session, "refresh", side_effect=mock_refresh), \
              patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
-             patch.object(svc, "blacklist_download", new_callable=AsyncMock), \
+             patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
              patch("streamarr.services.download.Path", return_value=mock_folder):
             result = await svc.handle_completed_download("ext-123", "/downloads/test")
 
@@ -305,7 +302,7 @@ class TestHandleCompletedDownload:
              patch.object(svc, "get_downloader_client", return_value=MagicMock()), \
              patch.object(db_session, "refresh", side_effect=mock_refresh), \
              patch.object(svc, "mark_as_failed", new_callable=AsyncMock), \
-             patch.object(svc, "blacklist_download", new_callable=AsyncMock), \
+             patch.object(svc, "blacklist_download", new_callable=AsyncMock, return_value=True), \
              patch.object(svc, "get_media_item_guid_for_download", new_callable=AsyncMock, return_value=uuid.uuid4()), \
              patch.object(svc, "is_valid_media_file", return_value=True), \
              patch("streamarr.services.download.Path", return_value=mock_folder), \

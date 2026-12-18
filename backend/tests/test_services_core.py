@@ -942,10 +942,9 @@ class TestUpdateDownloadsFromClient:
             ]
         )
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            stats = await svc.update_downloads_from_client(downloader)
+        stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats["updated"] == 1
+        assert stats.updated == 1
         await db_session.refresh(download_record)
         assert download_record.status == "Downloading"
         assert download_record.progress == 42.5
@@ -974,10 +973,9 @@ class TestUpdateDownloadsFromClient:
             ]
         )
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            stats = await svc.update_downloads_from_client(downloader)
+        stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats["updated"] == 0
+        assert stats.updated == 0
 
     @pytest.mark.asyncio
     async def test_empty_downloads(
@@ -987,10 +985,9 @@ class TestUpdateDownloadsFromClient:
         mock_client = AsyncMock()
         mock_client.get_downloads = AsyncMock(return_value=[])
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            stats = await svc.update_downloads_from_client(downloader)
+        stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats == {"updated": 0, "completed": 0, "failed": 0}
+        assert stats.updated == 0 and not stats.completed and not stats.failed
 
     @pytest.mark.asyncio
     async def test_completed_count(
@@ -1011,10 +1008,9 @@ class TestUpdateDownloadsFromClient:
             ]
         )
 
-        with patch.object(svc, "get_downloader_client", return_value=mock_client):
-            stats = await svc.update_downloads_from_client(downloader)
+        stats = await svc.update_downloads_from_client(downloader, mock_client)
 
-        assert stats["completed"] == 1
+        assert len(stats.completed) == 1
 
 
 # ===========================================================================
@@ -1250,6 +1246,7 @@ class TestGetMediaItemGuidForDownload:
 # ===========================================================================
 
 
+@pytest.mark.usefixtures("fast_mount_retries")
 class TestHandleCompletedDownload:
     @pytest.mark.asyncio
     async def test_not_found_returns_error(self, db_session: AsyncSession):
@@ -1658,3 +1655,59 @@ class TestPaymentWebhookUnpaid:
         provider = AsyncMock()
         svc = PaymentService(db=db_session, payment_provider=provider)
         await svc.handle_subscription_updated({"id": "sub_unknown_xyz"})
+
+
+async def test_poll_scopes_identical_external_ids_to_one_downloader(db_session, downloader, download_record):
+    other = Downloader(
+        guid=uuid.uuid4(), label="Other", type="sabnzbd", host="localhost:8081",
+        api_key="test-key", ssl=False, verify_ssl=False,
+    )
+    duplicate = Download(
+        guid=uuid.uuid4(), title="Other job", type="movie", downloader_id=other.guid,
+        status="queued", external_id=download_record.external_id,
+    )
+    db_session.add_all([other, duplicate])
+    await db_session.commit()
+    service = _download_service(db_session)
+    client = AsyncMock()
+    key = download_record.external_id
+    client.get_downloads.return_value = [
+        {"external_id": key, "status": "Completed", "path": "/downloads/movie"},
+        {"external_id": key, "status": "Downloading", "progress": 85},
+    ]
+    report = await service.update_downloads_from_client(downloader, client)
+    client.get_downloads.assert_awaited_once()
+    assert report.completed == [(download_record, "/downloads/movie")]
+    assert report.updated == 1
+    assert download_record.progress == 100 and download_record.speed_bps == 0
+    assert await service.get_by_external_id(key, download_guid=str(download_record.guid)) is download_record
+    await db_session.refresh(duplicate)
+    assert duplicate.status == "queued"
+    client.get_downloads.return_value = [{"external_id": key, "status": "Downloading"}]
+    assert (await service.update_downloads_from_client(downloader, client)).updated == 0
+    assert download_record.status == "Completed"
+
+
+async def test_bad_progress_does_not_abort_poll_or_lose_progress(db_session, downloader, download_record):
+    service = _download_service(db_session)
+    client = AsyncMock()
+    download_record.progress = 42.5
+    client.get_downloads.return_value = [
+        {}, {"external_id": download_record.external_id, "status": "Downloading",
+             "progress": "NaN", "speed_bps": "unavailable"},
+    ]
+    report = await service.update_downloads_from_client(downloader, client)
+    assert report.updated == 1
+    assert download_record.progress == 42.5 and download_record.speed_bps == 0
+    client.get_downloads.return_value = [
+        {"external_id": download_record.external_id, "status": "Failed", "error": "disk full"},
+    ]
+    report = await service.update_downloads_from_client(downloader, client)
+    assert report.failed == [download_record]
+    assert download_record.error_reason == "disk full"
+    assert await service.retry_after_failure(download_record) is None
+    await db_session.refresh(download_record, ["media_release_link"])
+    link = download_record.media_release_link
+    await db_session.refresh(link, ["release"])
+    assert link.release.blacklisted_reason is None
+    assert not (await service.update_downloads_from_client(downloader, client)).failed

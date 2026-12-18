@@ -329,13 +329,14 @@ async def promote_favorite_to_library(media_item_guid: str) -> None:
 @broker.task(retry_on_error=True, delay=30)
 async def handle_completed_download(
     external_id: str, path: str, expected_files: list[str] | None = None,
+    download_guid: str | None = None,
 ) -> None:
     """Handle a completed download by its external ID."""
     try:
         async with sessionmanager.session() as db:
             download_service = DownloadService(db)
             result = await download_service.handle_completed_download(
-                external_id, path, expected_files=expected_files,
+                external_id, path, expected_files=expected_files, download_guid=download_guid,
             )
 
             if result["success"]:
@@ -356,7 +357,9 @@ async def handle_completed_download(
                 )
 
                 # If the release was blacklisted, automatically try the next best release
-                retry_info = await download_service.handle_failed_download(result, external_id)
+                retry_info = await download_service.handle_failed_download(
+                    result, external_id, download_guid=download_guid
+                )
                 if retry_info:
                     await auto_download_media_item.kiq(
                         retry_info["media_item_guid"], None, retry_info["user_guid"]

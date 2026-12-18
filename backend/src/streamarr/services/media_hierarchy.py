@@ -16,7 +16,12 @@ plugin means the member does not exist at all.
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from streamarr.models.media import MediaItem, MediaType
 
@@ -73,6 +78,52 @@ def show_level(media_item: MediaItem, parent: MediaItem | None) -> str:
     return SEASON
 
 
+async def show_parents(
+    db: AsyncSession, item: MediaItem, *, with_external_ids: bool = False
+) -> tuple[MediaItem | None, MediaItem | None]:
+    """Resolve at most two ancestors. Never follow a cycle or cross into another library type."""
+    if not is_show_tree(item.media_type) or not item.parent_guid:
+        return None, None
+    parent = await db.get(MediaItem, item.parent_guid)
+    if (
+        parent is None
+        or parent.guid == item.guid
+        or not is_show_tree(parent.media_type)
+    ):
+        return None, None
+    if parent.parent_guid in (item.guid, parent.guid):
+        return None, None
+    root_id = parent.parent_guid or parent.guid
+    if with_external_ids:
+        result = await db.execute(
+            select(MediaItem)
+            .where(MediaItem.guid == root_id)
+            .options(joinedload(MediaItem.external_ids))
+        )
+        show = result.unique().scalar_one_or_none()
+    else:
+        show = await db.get(MediaItem, root_id) if parent.parent_guid else parent
+    if not show or show.parent_guid or show.media_type != MediaType.SHOWS:
+        return None, None
+    return (parent, show) if parent.parent_guid else (show, None)
+
+
+def season_number(season: MediaItem) -> int | None:
+    if season.sequence_number is not None:
+        return season.sequence_number
+    match = re.search(r"(?i)\b(?:season\s+|staffel\s+|s)(\d+)\b", season.title or "")
+    return int(match[1]) if match else None
+
+
+def empty_hierarchy() -> dict[str, Any]:
+    return {
+        "show_title": None,
+        "show_guid": None,
+        "season_number": None,
+        "episode_number": None,
+    }
+
+
 def hierarchy_labels(
     media_item: MediaItem,
     parent: MediaItem | None,
@@ -85,30 +136,22 @@ def hierarchy_labels(
     reports neither. ``grandparent`` is only consulted for an episode, where
     it is the show; for a season the parent already is the show.
     """
-    labels: dict[str, Any] = {
-        "show_title": None,
-        "show_guid": None,
-        "season_number": None,
-        "episode_number": None,
-    }
+    labels = empty_hierarchy()
     level = show_level(media_item, parent)
     if level == SHOW:
         return labels
 
     if level == EPISODE:
         labels["episode_number"] = media_item.sequence_number
-        if parent is not None:
-            labels["season_number"] = parent.sequence_number
-        # The parent of an episode is normally its season, which has no title
-        # worth showing; only an episode that hangs directly off the show uses
-        # the parent as the show.
+        # An episode may hang directly off the show, without a season row.
         show = parent
         if parent is not None and (
             parent.parent_guid or parent.media_type == season_type()
         ):
+            labels["season_number"] = season_number(parent)
             show = grandparent
     else:
-        labels["season_number"] = media_item.sequence_number
+        labels["season_number"] = season_number(media_item)
         show = parent
 
     if show is not None:

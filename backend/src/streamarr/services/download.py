@@ -7,11 +7,13 @@ to downloader clients, managing download status, and handling completed download
 
 import asyncio
 import logging
+import math
 import re
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -28,13 +30,15 @@ from streamarr.models.media import (
     MediaReleaseLink,
     MediaType,
 )
-from streamarr.services.download_status import download_phase
+from streamarr.services.download_status import download_phase, poll_snapshot
 from streamarr.services.downloader import DownloaderClient, DownloaderService
 from streamarr.services.media_hierarchy import (
     EPISODE,
     hierarchy_labels,
+    is_episode_candidate,
     is_show_tree,
     show_level,
+    show_parents,
 )
 from streamarr.services.observability import (
     record_download_retry_event,
@@ -89,8 +93,46 @@ def _is_transient_error(reason: str | None) -> bool:
     return any(fragment in lowered for fragment in _TRANSIENT_ERROR_FRAGMENTS)
 
 
+@dataclass
+class DownloadRefresh:
+    """Actions from one client snapshot, scoped to one downloader."""
+
+    updated: int = 0
+    completed: list[tuple[Download, str | None]] = field(default_factory=list)
+    failed: list[Download] = field(default_factory=list)
+
+
+def _poll_number(value, fallback):
+    try:
+        number = float(value)
+    except (ValueError, TypeError, OverflowError):
+        return fallback
+    return number if math.isfinite(number) and number >= 0 else fallback
+
+
+def _apply_poll_item(download: Download, item: dict) -> bool:
+    previous = download.status, download.progress, download.speed_bps
+    status = item["status"]
+    terminal = status in (DownloadStatus.COMPLETED, DownloadStatus.FAILED)
+    progress = _poll_number(item.get("progress"), download.progress)
+    speed = _poll_number(item.get("speed_bps"), 0)
+    download.status = status
+    if status == DownloadStatus.COMPLETED:
+        download.progress = 100.0
+    elif progress is not None:
+        download.progress = min(progress, 100.0)
+    download.speed_bps = 0 if terminal else min(int(speed), 2**63 - 1)
+    if status == DownloadStatus.FAILED:
+        download.error_reason = item.get("error") or "Download failed in downloader client"
+    if previous[0] != status:
+        record_download_transition(previous[0], status, "poll")
+    return previous != (download.status, download.progress, download.speed_bps)
+
+
 class DownloadService:
     """Service for managing downloads."""
+
+    MOUNT_RETRY_DELAYS = (1, 2, 4, 8, 8, 8)
 
     def __init__(self, db: AsyncSession):
         """Initialize the download service.
@@ -552,79 +594,34 @@ class DownloadService:
         )
 
     async def update_downloads_from_client(
-        self, downloader: Downloader
-    ) -> dict[str, int]:
-        """Update download statuses from downloader client.
-
-        Args:
-            downloader: The downloader to refresh
-
-        Returns:
-            Dictionary with statistics: {'updated': count, 'completed': count, 'failed': count}
-        """
-        client = self.get_downloader_client(downloader)
-        try:
-            status = await client.get_downloads()
-        finally:
-            await client.close()
-
-        # Batch fetch all downloads by external IDs
-        external_ids = [item["external_id"] for item in status]
-        if external_ids:
-            result = await self.db.execute(
-                select(Download).where(Download.external_id.in_(external_ids))
-            )
-            downloads_by_external_id = {
-                download.external_id: download for download in result.scalars().all()
-            }
-        else:
-            downloads_by_external_id = {}
-
-        updated_count = 0
-        completed_count = 0
-        failed_count = 0
-
-        # Update download statuses
-        for item in status:
-            download = downloads_by_external_id.get(item["external_id"])
-            if download and download.status not in DownloadStatus.TERMINAL:
-                old_status = download.status
-                old_progress = download.progress
-                old_speed = download.speed_bps
-
-                download.status = item["status"]
-                download.progress = float(item.get("progress", 0.0))
-                download.speed_bps = int(item.get("speed_bps", 0) or 0)
-
-                # Only commit if something actually changed
-                if (
-                    download.status != old_status
-                    or download.progress != old_progress
-                    or download.speed_bps != old_speed
-                ):
-                    self.db.add(download)
-                    updated_count += 1
-
-                    if download.status != old_status:
-                        record_download_transition(old_status, download.status, "poll")
-                        logger.info(
-                            "Updated download %s %s status to %s",
-                            download.title, download.external_id, item['status']
-                        )
-                    elif download.progress != old_progress:
-                        logger.info(
-                            "Updated download %s %s progress to %s%%",
-                            download.title, download.external_id, download.progress
-                        )
-
-                if download.status == DownloadStatus.COMPLETED:
-                    completed_count += 1
-                elif download.status == DownloadStatus.FAILED:
-                    failed_count += 1
-
+        self, downloader: Downloader, client: DownloaderClient
+    ) -> DownloadRefresh:
+        """Use the same snapshot for state, import paths and failure handling."""
+        report = DownloadRefresh()
+        items = poll_snapshot(await client.get_downloads())
+        if not items:
+            return report
+        result = await self.db.execute(
+            select(Download).where(
+                Download.downloader_id == downloader.guid,
+                Download.external_id.in_(items.keys()),
+                Download.status.not_in(DownloadStatus.TERMINAL),
+            ).with_for_update()
+        )
+        for download in result.scalars().all():
+            if download.external_id is None or download.status in DownloadStatus.TERMINAL:
+                continue
+            item = items[download.external_id]
+            if download.status == DownloadStatus.COMPLETED and item["status"] != DownloadStatus.COMPLETED:
+                continue
+            if _apply_poll_item(download, item):
+                report.updated += 1
+            if download.status == DownloadStatus.COMPLETED:
+                report.completed.append((download, item.get("path")))
+            elif download.status == DownloadStatus.FAILED:
+                report.failed.append(download)
         await self.db.commit()
-
-        return {"updated": updated_count, "completed": completed_count, "failed": failed_count}
+        return report
 
     VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
     AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
@@ -719,13 +716,8 @@ class DownloadService:
         comparing them rejects perfectly good imports.
         """
         fallback = media_item.title or ""
-        if not is_show_tree(media_item.media_type) or not media_item.parent_guid:
-            return fallback
-        parent = await self.db.get(MediaItem, media_item.parent_guid)
-        if parent is None or parent.guid == media_item.guid:
-            return fallback
-        grandparent = await self.db.get(MediaItem, parent.parent_guid) if parent.parent_guid else None
-        if grandparent and grandparent.parent_guid:
+        parent, grandparent = await show_parents(self.db, media_item)
+        if parent is None:
             return fallback
         labels = hierarchy_labels(media_item, parent, grandparent)
         title = labels["show_title"]
@@ -780,7 +772,10 @@ class DownloadService:
             )
         return None
 
-    async def get_by_external_id(self, external_id: str, *, lock: bool = False) -> Download | None:
+    async def get_by_external_id(
+        self, external_id: str, *, lock: bool = False,
+        download_guid: str | None = None, downloader_type: str | None = None,
+    ) -> Download | None:
         """Get a download by its external ID.
 
         Args:
@@ -790,6 +785,12 @@ class DownloadService:
             Download object if found, None otherwise
         """
         query = select(Download).where(Download.external_id == external_id)
+        if download_guid:
+            query = query.where(Download.guid == uuid.UUID(download_guid))
+        if downloader_type:
+            query = query.where(Download.downloader_id.in_(
+                select(Downloader.guid).where(func.lower(Downloader.type) == downloader_type)
+            ))
         result = await self.db.execute(query.with_for_update() if lock else query)
         return result.scalar_one_or_none()
 
@@ -1017,8 +1018,22 @@ class DownloadService:
         except Exception:
             return None
 
+    async def retry_after_failure(
+        self, download: Download, retriable: bool | None = None
+    ) -> uuid.UUID | None:
+        """Return a retry target only when the failed release is no longer selectable."""
+        blacklisted = await self.blacklist_download(download, download.error_reason, retriable)
+        media_guid = await self.get_media_item_guid_for_download(download)
+        if media_guid and not blacklisted:
+            from streamarr.services.acquisition import failed
+
+            await failed(self.db, media_guid)
+            await self.db.commit()
+            return None
+        return media_guid
+
     async def handle_failed_download(
-        self, result: dict, external_id: str
+        self, result: dict, external_id: str, *, download_guid: str | None = None
     ) -> dict | None:
         """Extract retry information from a failed/blacklisted download result.
 
@@ -1040,7 +1055,7 @@ class DownloadService:
             return None
 
         media_item_guid = result["media_item_guid"]
-        download = await self.get_by_external_id(external_id)
+        download = await self.get_by_external_id(external_id, download_guid=download_guid)
         user_guid = (
             str(download.user_guid) if download and download.user_guid else None
         )
@@ -1057,6 +1072,7 @@ class DownloadService:
         external_id: str,
         path: str,
         expected_files: list[str] | None = None,
+        download_guid: str | None = None,
     ) -> dict:
         """Handle a completed download by its external ID.
 
@@ -1081,7 +1097,7 @@ class DownloadService:
         # first commits its status transition, then reads the updated status
         # and short-circuits. On engines without row locks (SQLite in tests)
         # with_for_update is a harmless no-op.
-        download = await self.get_by_external_id(external_id, lock=True)
+        download = await self.get_by_external_id(external_id, lock=True, download_guid=download_guid)
 
         if not download:
             logger.error("Download with external ID %s not found.", external_id)
@@ -1114,12 +1130,12 @@ class DownloadService:
                 "Download path does not exist: %s for download %s", path, external_id
             )
             await self.mark_as_failed(download, f"Path does not exist: {path}")
-            await self.blacklist_download(download, f"Path does not exist: {path}")
+            blacklisted = await self.blacklist_download(download, f"Path does not exist: {path}")
             media_item_guid = await self.get_media_item_guid_for_download(download)
             return {
                 "success": False,
                 "error": "Path does not exist",
-                "blacklisted": True,
+                "blacklisted": blacklisted,
                 "media_item_guid": str(media_item_guid) if media_item_guid else None,
             }
 
@@ -1154,13 +1170,13 @@ class DownloadService:
         files = await self._completed_files(folder, media_item.media_type, expected_files)
         return await self._import_completed(download, release, media_item, files, folder)
 
-    @staticmethod
-    async def _wait_for_mount(probe):
+    @classmethod
+    async def _wait_for_mount(cls, probe):
         # Retry folder.exists() a few times: the usenet downloader runs on a
         # remote host and its /downloads dir is rclone-sftp-mounted with a
         # ~30s dir cache. The webhook-triggered TaskIQ handler races ahead of
         # the cache, so the freshly-finished directory may not be visible yet.
-        for delay in (1, 2, 4, 8, 8, 8):
+        for delay in cls.MOUNT_RETRY_DELAYS:
             if value := await asyncio.to_thread(probe):
                 return value
             await asyncio.sleep(delay)
@@ -1189,7 +1205,7 @@ class DownloadService:
         plan = None
         if (
             library_type == "SHOWS"
-            and media_item.media_type == MediaType.EPISODES
+            and is_episode_candidate(media_item)
             and files
         ):
             from streamarr.services.video_import import episode_plan
@@ -1209,11 +1225,11 @@ class DownloadService:
         if not files:
             logger.error("No valid media files found in %s", path)
             await self.mark_as_failed(download, "No valid media files found")
-            await self.blacklist_download(download, "No valid media files found")
+            blacklisted = await self.blacklist_download(download, "No valid media files found")
             return {
                 "success": False,
                 "error": "No valid media files",
-                "blacklisted": True,
+                "blacklisted": blacklisted,
                 "media_item_guid": str(media_item.guid),
             }
 
@@ -1334,13 +1350,11 @@ class DownloadService:
             result["upgrade_failed"] = True
             result["media_item_guid"] = str(media_item.guid)
         else:
-            # Import failed — blacklist the release and signal for retry
+            # Retry a different release only if the failed one was excluded.
             error_msg = result.get("error", "Import failed")
             await self.mark_as_failed(download, error_msg)
-            await self.blacklist_download(download, error_msg)
-            media_item_guid = await self.get_media_item_guid_for_download(download)
-            result["blacklisted"] = True
-            result["media_item_guid"] = str(media_item_guid) if media_item_guid else None
+            result["blacklisted"] = await self.blacklist_download(download, error_msg)
+            result["media_item_guid"] = str(media_item.guid)
 
         return result
 

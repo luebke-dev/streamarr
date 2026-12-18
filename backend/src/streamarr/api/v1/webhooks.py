@@ -36,6 +36,7 @@ from streamarr.api.dependencies import DatabaseSession
 from streamarr.config import settings
 from streamarr.models.downloads import DownloadStatus
 from streamarr.services.download import DownloadService
+from streamarr.services.downloader import WEBHOOK_DOWNLOADERS
 from streamarr.services.observability import (
     record_download_retry_event,
     record_download_transition,
@@ -179,7 +180,9 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
     import asyncio
     download = None
     for attempt in range(5):
-        download = await service.get_by_external_id(job_id, lock=True)
+        download = await service.get_by_external_id(
+            job_id, lock=True, downloader_type=WEBHOOK_DOWNLOADERS[downloader_name]
+        )
         if download:
             break
         if attempt < 4:
@@ -193,6 +196,11 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
     # Never move an imported job back to Completed or Failed.
     if download.status == DownloadStatus.IMPORTED:
         return {"ignored": True, "reason": "already_imported"}
+
+    if download.status == DownloadStatus.FAILED:
+        return {"ignored": True, "reason": "already_failed"}
+    if job_status == "failed" and download.status == DownloadStatus.COMPLETED:
+        return {"ignored": True, "reason": "already_completed"}
 
     if job_status in ("done", "completed"):
         raw_path = payload.get("path") or payload.get("destination") or ""
@@ -225,7 +233,7 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
 
         from streamarr.worker import handle_completed_download
 
-        await handle_completed_download.kiq(job_id, mapped_path, expected_files)
+        await handle_completed_download.kiq(job_id, mapped_path, expected_files, str(download.guid))
         return {"processed": True, "action": "import_queued", "path": mapped_path}
 
     elif job_status == "failed":
@@ -264,8 +272,7 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
 
         # No alternative links — blacklist the release and try the next one
         # (a retriable infra failure is never blacklisted; see blacklist_download).
-        await service.blacklist_download(download, error_msg, retriable)
-        media_item_guid = await service.get_media_item_guid_for_download(download)
+        media_item_guid = await service.retry_after_failure(download, retriable)
         user_guid = str(download.user_guid) if download.user_guid else None
 
         if media_item_guid:
@@ -280,7 +287,7 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
 
         return {
             "processed": True,
-            "action": "failed_blacklisted_retry_queued",
+            "action": "failed_blacklisted_retry_queued" if media_item_guid else "failed_no_retry",
             "error": error_msg,
             "media_item_guid": str(media_item_guid) if media_item_guid else None,
         }

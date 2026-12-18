@@ -9,7 +9,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import selectinload
 
 from streamarr.libraries import get_plugin_instance
 from streamarr.models.media import (
@@ -19,7 +19,12 @@ from streamarr.models.media import (
     MediaType,
 )
 from streamarr.services.indexer import IndexerService
-from streamarr.services.media_hierarchy import hierarchy_labels, is_show_tree
+from streamarr.services.media_hierarchy import (
+    empty_hierarchy,
+    hierarchy_labels,
+    is_show_tree,
+    show_parents,
+)
 from streamarr.services.release_matcher import ReleaseMatcher
 from streamarr.utils.extra_data import load_extra_data
 
@@ -246,34 +251,12 @@ class ReleaseSearchService:
         self, media_item: MediaItem, ids: dict[str, str | None]
     ) -> dict[str, Any]:
         """Resolve the bounded show hierarchy, including legacy SHOWS-only rows."""
-        context: dict[str, Any] = {
-            "show": None, "show_title": None, "season_number": None, "episode_number": None,
-        }
-        if not is_show_tree(media_item.media_type) or not media_item.parent_guid:
-            return context
-
-        # The normal search path has already loaded the parent into the identity map.
-        parent = await self.db.get(MediaItem, media_item.parent_guid)
-        if parent is None or parent.guid == media_item.guid:
-            return context
-        root_id = parent.parent_guid or parent.guid
-        if root_id == media_item.guid or parent.parent_guid == parent.guid:
-            return context
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.guid == root_id, MediaItem.media_type == MediaType.SHOWS)
-            .options(joinedload(MediaItem.external_ids))
-        )
-        show = result.unique().scalar_one_or_none()
-        if show is None or show.parent_guid:
-            return context
-
-        labels = hierarchy_labels(media_item, parent, show if parent.parent_guid else None)
-        context.update(labels, show=show, parent_date=parent.release_date)
-        if labels["episode_number"] is not None and labels["season_number"] is None:
-            match = re.search(r"(?i)\b(?:season\s+|staffel\s+|s)(\d+)\b", parent.title or "")
-            if match:
-                context["season_number"] = int(match[1])
+        parent, grandparent = await show_parents(self.db, media_item, with_external_ids=True)
+        if parent is None:
+            return {**empty_hierarchy(), "show": None}
+        show = grandparent or parent
+        context = hierarchy_labels(media_item, parent, grandparent)
+        context.update(show=show, parent_date=parent.release_date)
         for external in show.external_ids:
             if external.provider in ("tvdb", "imdb"):
                 ids[external.provider] = external.external_id
