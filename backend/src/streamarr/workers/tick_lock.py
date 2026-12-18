@@ -12,8 +12,10 @@ logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
-async def tick_lock(key: str, ttl: int = 50) -> AsyncIterator[bool]:
-    """Skip on contention or Redis outage. Never release a successor's lease."""
+async def tick_lock(
+    key: str, ttl: int = 50, *, raise_on_error: bool = False
+) -> AsyncIterator[bool]:
+    """Skip contention. One-off tasks can propagate acquisition errors for broker retry."""
     client = None
     try:
         try:
@@ -22,6 +24,8 @@ async def tick_lock(key: str, ttl: int = 50) -> AsyncIterator[bool]:
             acquired = await lock.acquire()
         except Exception:
             logger.warning("Unable to acquire %s", key, exc_info=True)
+            if raise_on_error:
+                raise
             acquired = False
         if not acquired:
             yield False

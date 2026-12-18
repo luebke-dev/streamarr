@@ -49,8 +49,8 @@ jobs:
         run: >-
           uv run ruff check --isolated --target-version py313 --select C901,F,B006,B023,ASYNC,S110
           src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,play,library_filters,playback_queries,release_rules}.py
-          src/streamarr/worker.py src/streamarr/taskiq_worker.py src/streamarr/workers/{runtime,library_monitor,metadata_match_worker}.py src/streamarr/services/{metadata_refresh,playback_session,playback_decision,download,ffmpeg_command}.py
-          src/streamarr/services/{acquisition,auto_download,chromaprint,game_platforms,game_platform_backfill}.py
+          src/streamarr/worker.py src/streamarr/taskiq_worker.py src/streamarr/workers/{runtime,library_monitor,metadata_match_worker,favorites_monitor_worker,tick_lock}.py src/streamarr/services/{metadata_refresh,playback_session,playback_decision,download,ffmpeg_command}.py
+          src/streamarr/services/{acquisition,auto_download,monitoring,settings,chromaprint,game_platforms,game_platform_backfill}.py
           src/streamarr/api/v1/ws.py src/streamarr/computing/{docker,kubernetes}.py
           src/streamarr/libraries/{base,games,quality,video_scoring}.py src/streamarr/services/release_matcher.py src/streamarr/utils/dates.py
           src/streamarr/indexers/nab.py

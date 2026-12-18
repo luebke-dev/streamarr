@@ -268,7 +268,7 @@ async def test_monitor_sweep_protects_manual_imports(db_session):
     )
     await db.commit()
     with patch(
-        "streamarr.workers.favorites_monitor_worker._fan_out", new_callable=AsyncMock
+        "streamarr.services.monitoring.enqueue_backfill", new_callable=AsyncMock
     ) as fan:
         await refresh_manual(db)
         fan.assert_awaited_once_with([eligible.guid], None)
