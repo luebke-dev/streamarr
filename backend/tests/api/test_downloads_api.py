@@ -201,12 +201,17 @@ class TestListDownloads:
         assert data[0]["media_title"] == "Test Movie"
         assert data[0]["display_title"] == "Test Movie"
 
+    @pytest.mark.parametrize("legacy", [True, False])
     async def test_list_downloads_with_episode_release_link(
-        self, client: AsyncClient, db_session, admin_headers
+        self, client: AsyncClient, db_session, admin_headers, legacy
     ):
         """Downloads linked to an episode show formatted S01E01 display_title."""
         downloader = await _create_downloader(db_session)
         show, season, episode, link = await _create_episode_with_release_link(db_session)
+        if not legacy:
+            season.media_type = MediaType.SEASONS
+            episode.media_type = MediaType.EPISODES
+            await db_session.flush()
         await _create_download(
             db_session,
             downloader.guid,

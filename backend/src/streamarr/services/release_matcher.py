@@ -7,6 +7,7 @@ similar to how Sonarr and Radarr match releases.
 
 import logging
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC
 from difflib import SequenceMatcher
@@ -766,6 +767,18 @@ class ReleaseMatcher:
             return f"tt{match.group(1).zfill(7)}"
         return imdb_id
 
+    @staticmethod
+    def _matching_candidate(
+        release: dict[str, Any], title_for_match: Callable[[str], str] | None
+    ) -> dict[str, Any]:
+        """Only copy when an alternate episode number changes the matching title."""
+        title = release.get("title")
+        if title and title_for_match:
+            mapped = title_for_match(title)
+            if mapped != title:
+                return {**release, "title": mapped}
+        return release
+
     @classmethod
     def filter_matching_releases(
         cls,
@@ -785,6 +798,7 @@ class ReleaseMatcher:
         is_book: bool = False,
         author: str | None = None,
         game_platforms: set[str] | None = None,
+        title_for_match: Callable[[str], str] | None = None,
     ) -> list[tuple[dict[str, Any], MatchResult]]:
         """
         Filter a list of releases to only include matching ones.
@@ -808,7 +822,8 @@ class ReleaseMatcher:
         is_single_episode = season is not None and episode is not None
 
         for release in releases:
-            release_title = release.get("title", "")
+            candidate = cls._matching_candidate(release, title_for_match)
+            release_title = candidate.get("title", "")
             if not release_title:
                 continue
 
@@ -816,7 +831,8 @@ class ReleaseMatcher:
             # Skip rejection for games (ISOs are valid, no video size minimums)
             if not is_game:
                 rejection = cls.should_reject_release(
-                    release, is_single_episode, media_release_date,
+                    candidate,
+                    is_single_episode, media_release_date,
                     is_book=is_book,
                 )
                 if rejection:

@@ -281,3 +281,37 @@ def test_feed_matches_longest_whole_title():
     roots = {"star": "short", "star trek": "series"}
     assert RssSyncService._match_title("Star.Trek.S02E04.1080p", roots) == "series"
     assert RssSyncService._match_title("Starlight.S02E04", roots) is None
+
+
+async def test_legacy_episode_matches_scene_number_without_renaming_release(db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    show, season, episode = await _show_tree(db_session)
+    season.media_type = episode.media_type = MediaType.SHOWS
+    season.sequence_number = None
+    season.release_date = datetime(2023, 1, 1, tzinfo=UTC)
+    show.extra_data = {"monitoring": {"mapping": {"3x5": [1, 3]}}}
+    await db_session.flush()
+    service = ReleaseSearchService(db_session)
+    ids = {"tvdb": None, "imdb": None}
+    assert service._validate_external_ids(episode, ids)
+    execute = AsyncMock(wraps=db_session.execute)
+    monkeypatch.setattr(db_session, "execute", execute)
+    context = await service._resolve_show_context(episode, ids)
+    assert context["parent_date"].year == 2023
+    indexer = AsyncMock()
+    await service._search_indexers(episode, indexer, ids, context)
+    assert indexer.search_shows.await_args.kwargs["query"] == "Silo S03E05"
+
+    release = {"title": "Silo.S03E05.1080p.WEB-DL.x264-GROUP", "size": 1_500_000_000}
+    original = release.copy()
+    [(result, _)] = await service._match_releases(episode, [release], ids, context)
+    assert result is release and result == original
+    assert execute.await_count == 1
+
+
+async def test_cyclic_episode_does_not_resolve_a_show(db_session):
+    _, season, episode = await _show_tree(db_session)
+    season.parent_guid = episode.guid
+    context = await ReleaseSearchService(db_session)._resolve_show_context(episode, {})
+    assert context["show"] is None

@@ -9,7 +9,7 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 
 from streamarr.libraries import get_plugin_instance
 from streamarr.models.media import (
@@ -19,7 +19,9 @@ from streamarr.models.media import (
     MediaType,
 )
 from streamarr.services.indexer import IndexerService
+from streamarr.services.media_hierarchy import hierarchy_labels, is_show_tree
 from streamarr.services.release_matcher import ReleaseMatcher
+from streamarr.utils.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
@@ -165,23 +167,20 @@ class ReleaseSearchService:
             )
         return False
 
+    def _item_search(self, media_type: MediaType):
+        """Non-series searches share the same indexer arguments."""
+        return {
+            MediaType.MOVIES: self._search_movie_releases,
+            MediaType.SONGS: self._search_music_releases,
+            MediaType.BOOKS: self._search_book_releases,
+            MediaType.GAMES: self._search_game_releases,
+        }.get(media_type)
+
     def _is_searchable(
         self, media_item: MediaItem, *, force: bool = False
     ) -> bool:
         """Check if this media type supports release search."""
-        if media_item.media_type not in [
-            MediaType.MOVIES,
-            MediaType.SHOWS,
-            # Episodes are the leaves a series is actually acquired at. They used
-            # to be stored as SHOWS, so this whitelist never had to name them -
-            # once the hierarchy got its own EPISODES/SEASONS types, every episode
-            # search started to skip itself and no episode could ever be grabbed.
-            MediaType.EPISODES,
-            MediaType.SEASONS,
-            MediaType.SONGS,
-            MediaType.BOOKS,
-            MediaType.GAMES,
-        ]:
+        if not is_show_tree(media_item.media_type) and self._item_search(media_item.media_type) is None:
             logger.info(
                 "Media item %s is type %s, skipping release search",
                 media_item.guid,
@@ -226,7 +225,10 @@ class ReleaseSearchService:
         self, media_item: MediaItem, ids: dict[str, str | None]
     ) -> bool:
         """Validate that required external IDs are present."""
-        if media_item.media_type in [MediaType.MOVIES, MediaType.SHOWS] and not ids["tmdb"]:
+        if not ids.get("tmdb") and (
+            media_item.media_type == MediaType.MOVIES
+            or (media_item.media_type == MediaType.SHOWS and not media_item.parent_guid)
+        ):
             logger.warning(
                 "No TMDB ID found for media item %s, cannot search releases",
                 media_item.title,
@@ -238,93 +240,43 @@ class ReleaseSearchService:
                 media_item.title,
             )
             return False
-        # Books and games always valid — search by title
-        if media_item.media_type in [MediaType.BOOKS, MediaType.GAMES]:
-            return True
         return True
 
     async def _resolve_show_context(
         self, media_item: MediaItem, ids: dict[str, str | None]
     ) -> dict[str, Any]:
-        """For episodes, resolve the parent show, season/episode numbers, and TVDB ID."""
+        """Resolve the bounded show hierarchy, including legacy SHOWS-only rows."""
         context: dict[str, Any] = {
-            "show": None,
-            "show_title": None,
-            "season_number": None,
-            "episode_number": None,
+            "show": None, "show_title": None, "season_number": None, "episode_number": None,
         }
-
-        # Episodes and seasons are the normal case now (they used to be stored
-        # as SHOWS). Bailing out for anything but SHOWS left season/episode
-        # numbers empty, and the caller then refused to search at all.
-        if media_item.media_type not in (
-            MediaType.SHOWS,
-            MediaType.SEASONS,
-            MediaType.EPISODES,
-        ):
-            return context
-        if not media_item.parent_guid:
+        if not is_show_tree(media_item.media_type) or not media_item.parent_guid:
             return context
 
-        # Traverse up the parent chain to the root show
-        show = media_item
-        while show.parent_guid:
-            result = await self.db.execute(
-                select(MediaItem)
-                .where(MediaItem.guid == show.parent_guid)
-                .options(selectinload(MediaItem.external_ids))
-            )
-            show = result.scalar_one_or_none()
-            if not show:
-                break
+        # The normal search path has already loaded the parent into the identity map.
+        parent = await self.db.get(MediaItem, media_item.parent_guid)
+        if parent is None or parent.guid == media_item.guid:
+            return context
+        root_id = parent.parent_guid or parent.guid
+        if root_id == media_item.guid or parent.parent_guid == parent.guid:
+            return context
+        result = await self.db.execute(
+            select(MediaItem)
+            .where(MediaItem.guid == root_id, MediaItem.media_type == MediaType.SHOWS)
+            .options(joinedload(MediaItem.external_ids))
+        )
+        show = result.unique().scalar_one_or_none()
+        if show is None or show.parent_guid:
+            return context
 
-        # Get TVDB/IMDB ID from show
-        if show:
-            context["show"] = show
-            context["show_title"] = show.title
-            for ext_id in show.external_ids:
-                if ext_id.provider == "tvdb":
-                    ids["tvdb"] = ext_id.external_id
-                elif ext_id.provider == "imdb":
-                    ids["imdb"] = ext_id.external_id
-
-            if not ids.get("tvdb"):
-                logger.info(
-                    "No TVDB ID found for show %s, will use title-based search for episode",
-                    show.title,
-                )
-
-        # Episode number from the item itself
-        if media_item.media_type == MediaType.EPISODES:
-            context["episode_number"] = media_item.sequence_number
-
-        # A season item carries the season number itself; only an episode has to
-        # look it up in its parent.
-        if media_item.media_type == MediaType.SEASONS:
-            context["season_number"] = media_item.sequence_number
-
-        # Season number from parent
-        if media_item.media_type == MediaType.EPISODES and media_item.parent_guid:
-            season_result = await self.db.execute(
-                select(MediaItem).where(MediaItem.guid == media_item.parent_guid)
-            )
-            season = season_result.scalar_one_or_none()
-            if season:
-                context["season_number"] = season.sequence_number
-
-                # Fallback: extract season number from title
-                if context["season_number"] is None and season.title:
-                    m = re.search(
-                        r"[Ss]eason\s+(\d+)", season.title
-                    ) or re.search(r"\bS(\d{1,2})\b", season.title)
-                    if m:
-                        context["season_number"] = int(m.group(1))
-                        logger.info(
-                            "Derived season number %s from season title '%s'",
-                            context["season_number"],
-                            season.title,
-                        )
-
+        labels = hierarchy_labels(media_item, parent, show if parent.parent_guid else None)
+        context.update(labels, show=show, parent_date=parent.release_date)
+        if labels["episode_number"] is not None and labels["season_number"] is None:
+            match = re.search(r"(?i)\b(?:season\s+|staffel\s+|s)(\d+)\b", parent.title or "")
+            if match:
+                context["season_number"] = int(match[1])
+        for external in show.external_ids:
+            if external.provider in ("tvdb", "imdb"):
+                ids[external.provider] = external.external_id
         return context
 
     async def _search_indexers(
@@ -335,31 +287,14 @@ class ReleaseSearchService:
         show_context: dict[str, Any],
     ) -> list[dict[str, Any]] | None:
         """Query indexers based on media type. Returns None if search cannot proceed."""
-        if media_item.media_type == MediaType.MOVIES:
-            return await self._search_movie_releases(media_item, indexer_service, ids)
-        elif media_item.media_type in (
-            MediaType.SHOWS,
-            MediaType.SEASONS,
-            MediaType.EPISODES,
-        ):
-            # Episodes and seasons are the leaves a series is acquired at; the
-            # dispatch used to name only SHOWS (episodes were stored as SHOWS
-            # before the hierarchy got its own types).
+        if is_show_tree(media_item.media_type):
             return await self._search_show_releases(
                 media_item, indexer_service, ids, show_context
             )
-        elif media_item.media_type == MediaType.SONGS:
-            return await self._search_music_releases(media_item, indexer_service, ids)
-        elif media_item.media_type == MediaType.BOOKS:
-            return await self._search_book_releases(media_item, indexer_service, ids)
-        elif media_item.media_type == MediaType.GAMES:
-            return await self._search_game_releases(media_item, indexer_service, ids)
-        else:
-            logger.warning(
-                "Unsupported media type for release search: %s",
-                media_item.media_type,
-            )
+        search = self._item_search(media_item.media_type)
+        if search is None:
             return None
+        return await search(media_item, indexer_service, ids)
 
     async def _search_movie_releases(
         self,
@@ -406,7 +341,7 @@ class ReleaseSearchService:
         if not show_title:
             show_title = show.title if show else media_item.title
 
-        options = (getattr(show, "extra_data", None) or {}).get("monitoring", {})
+        options = load_extra_data(show).get("monitoring", {})
         if isinstance(options, dict):
             for source, target in options.get("mapping", {}).items():
                 if target == [season_number, episode_number]:
@@ -418,7 +353,7 @@ class ReleaseSearchService:
                     token = media_item.release_date.strftime("%Y.%m.%d")
                 elif options.get("series_type") == "anime":
                     token = str(
-                        (media_item.extra_data or {}).get(
+                        load_extra_data(media_item).get(
                             "absolute_number", options.get("offset", 0) + episode_number
                         )
                     )
@@ -449,15 +384,7 @@ class ReleaseSearchService:
     ) -> list[dict[str, Any]]:
         artist_name = media_item.description or ""
         song_title = media_item.title
-        album_title = None
-
-        if media_item.parent_guid:
-            parent_result = await self.db.execute(
-                select(MediaItem).where(MediaItem.guid == media_item.parent_guid)
-            )
-            parent = parent_result.scalar_one_or_none()
-            if parent:
-                album_title = parent.title
+        album_title = media_item.parent.title if media_item.parent else None
 
         search_query = f"{artist_name} {album_title or song_title}".strip()
         logger.info(
@@ -563,109 +490,52 @@ class ReleaseSearchService:
         """Apply release matching filter based on media type."""
         logger.info("Found %s raw releases, filtering for matches...", len(releases_data))
 
-        external_ids = {}
-        if ids["imdb"]:
-            external_ids["imdb"] = ids["imdb"]
-        if ids["tvdb"]:
-            external_ids["tvdb"] = ids["tvdb"]
+        show = show_context.get("show")
+        date = media_item.release_date or show_context.get("parent_date") or getattr(show, "release_date", None)
+        year = date.year if date else None
+        if media_item.media_type == MediaType.SONGS:
+            return self._match_music_releases(media_item, releases_data, year)
 
-        # Resolve year / release_date for matching
-        media_year, media_release_date_str = await self._resolve_year(
-            media_item, show_context
+        options: dict[str, Any] = {}
+        title = media_item.title
+        if media_item.media_type == MediaType.GAMES:
+            options.update(is_game=True, game_platforms=await self._game_platform_slugs(media_item))
+        elif media_item.media_type == MediaType.BOOKS:
+            options.update(is_book=True, author=media_item.parent.title if media_item.parent else None)
+        elif is_show_tree(media_item.media_type):
+            title = show_context["show_title"] or title
+            options.update(season=show_context["season_number"], episode=show_context["episode_number"])
+            options["title_for_match"] = self._episode_title_mapper(media_item, show_context)
+
+        return ReleaseMatcher.filter_matching_releases(
+            releases=releases_data,
+            media_title=title,
+            media_year=year,
+            external_ids={key: ids[key] for key in ("imdb", "tvdb") if ids.get(key)},
+            media_release_date=date.isoformat() if date else None,
+            **options,
         )
 
-        if media_year:
-            logger.info("Using year %s for release matching", media_year)
-        else:
-            logger.warning("No year found for release matching of %s", media_item.title)
+    @staticmethod
+    def _episode_title_mapper(media_item, context):
+        from streamarr.services.video_import import numbered
 
-        if media_item.media_type == MediaType.MOVIES:
-            return ReleaseMatcher.filter_matching_releases(
-                releases=releases_data,
-                media_title=media_item.title,
-                media_year=media_year,
-                external_ids=external_ids,
-                min_score=0.0,
-                media_release_date=media_release_date_str,
-            )
-        elif media_item.media_type == MediaType.SONGS:
-            return self._match_music_releases(
-                media_item, releases_data, media_year
-            )
-        elif media_item.media_type == MediaType.GAMES:
-            return ReleaseMatcher.filter_matching_releases(
-                releases=releases_data,
-                media_title=media_item.title,
-                media_year=media_year,
-                external_ids=external_ids,
-                min_score=0.0,
-                media_release_date=media_release_date_str,
-                is_game=True,
-                game_platforms=await self._game_platform_slugs(media_item),
-            )
-        elif media_item.media_type == MediaType.BOOKS:
-            return ReleaseMatcher.filter_matching_releases(
-                releases=releases_data,
-                media_title=media_item.title,
-                media_year=media_year,
-                external_ids=external_ids,
-                min_score=0.0,
-                media_release_date=media_release_date_str,
-                is_book=True,
-                author=media_item.parent.title if media_item.parent else None,
-            )
-        else:
-            # Normalize only for matching. Preserve the real release name for scoring/import.
-            from streamarr.services.video_import import numbered
+        options = load_extra_data(context.get("show")).get("monitoring")
+        season, episode = context["season_number"], context["episode_number"]
+        if not isinstance(options, dict) or not options or season is None or episode is None:
+            return None
 
-            options = (getattr(show_context.get("show"), "extra_data", None) or {}).get(
-                "monitoring", {}
-            )
-            season, episode = (
-                show_context["season_number"],
-                show_context["episode_number"],
-            )
-            if (
-                isinstance(options, dict)
-                and options
-                and season is not None
-                and episode is not None
-            ):
-                normalized = []
-                for release in releases_data:
-                    title = release.get("title", "")
-                    if episode in numbered(title, season, [media_item], options):
-                        import re
-
-                        code = f"S{season:02d}E{episode:02d}"
-                        title = re.sub(
-                            r"(?i)S[0-9]+E[0-9]+|(?:19|20)\d\d[. _-]\d\d[. _-]\d\d|(?<= - )\d{1,4}(?=[ ._\[]|$)",
-                            code,
-                            title,
-                            count=1,
-                        )
-                        release = {
-                            **release,
-                            "_original": release["title"],
-                            "title": title,
-                        }
-                    normalized.append(release)
-                releases_data = normalized
-            matches = ReleaseMatcher.filter_matching_releases(
-                releases=releases_data,
-                media_title=show_context["show_title"] or media_item.title,
-                media_year=media_year,
-                season=show_context["season_number"],
-                episode=show_context["episode_number"],
-                external_ids=external_ids,
-                min_score=0.0,
-                media_release_date=media_release_date_str,
+        def normalize(title):
+            if episode not in numbered(title, season, [media_item], options):
+                return title
+            return re.sub(
+                r"(?i)S[0-9]+E[0-9]+|(?:19|20)\d\d[. _-]\d\d[. _-]\d\d|(?<= - )\d{1,4}(?=[ ._\[]|$)",
+                f"S{season:02d}E{episode:02d}",
+                title,
+                count=1,
             )
 
-            for result in matches:
-                if "_original" in result:
-                    result["title"] = result.pop("_original")
-            return matches
+        return normalize
 
     def _match_music_releases(
         self,
@@ -697,38 +567,6 @@ class ReleaseSearchService:
         ])
 
         return matching_releases
-
-    async def _resolve_year(
-        self, media_item: MediaItem, show_context: dict[str, Any]
-    ) -> tuple[int | None, str | None]:
-        """Resolve year and release date string for matching."""
-        media_year = None
-        media_release_date_str = None
-
-        if media_item.release_date:
-            media_year = media_item.release_date.year
-            media_release_date_str = media_item.release_date.isoformat()
-
-        if not media_year and show_context.get("season_number") is not None and media_item.parent_guid:
-            try:
-                season_result = await self.db.execute(
-                    select(MediaItem.release_date).where(
-                        MediaItem.guid == media_item.parent_guid
-                    )
-                )
-                season_date = season_result.scalar_one_or_none()
-                if season_date:
-                    media_year = season_date.year
-                    media_release_date_str = season_date.isoformat()
-            except Exception as e:
-                logger.debug("Failed to resolve year from season parent: %s", e)
-
-        show = show_context.get("show")
-        if not media_year and show and show.release_date:
-            media_year = show.release_date.year
-            media_release_date_str = show.release_date.isoformat()
-
-        return media_year, media_release_date_str
 
     async def _persist_releases(
         self,
@@ -801,7 +639,7 @@ class ReleaseSearchService:
         """
         if media_type == MediaType.MOVIES:
             return get_plugin_instance("MOVIES")
-        if media_type in (MediaType.SHOWS, MediaType.SEASONS, MediaType.EPISODES):
+        if is_show_tree(media_type):
             return get_plugin_instance("SHOWS")
         if media_type == MediaType.GAMES:
             return get_plugin_instance("GAMES")
