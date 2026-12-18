@@ -27,7 +27,6 @@ from streamarr.services.play import (
     build_stream_info,
     check_transcode_capacity,
     extract_source_info,
-    is_direct_playable,
     prefetch_next_episode,
     resolve_play_action,
     select_streams_for_user,
@@ -42,7 +41,7 @@ from streamarr.services.playback_decision import (
     PlaybackDecisionService,
     PlaybackSourceDecision,
     capped_video_bitrate,
-    direct_file_play_container,
+    direct_file_eligible,
     parse_probe_data,
 )
 from streamarr.services.rate_limiter import check_and_record
@@ -510,13 +509,11 @@ class PlaybackSessionService:
             context=context,
         )
         _enforce_hls_ts_compatibility(decision)
-        needs_transcode = await self._effective_transcode_requirement(
-            media_id=media_id,
-            request=request,
-            context=context,
-            decision=decision,
-        )
-        if self._can_direct_file_play(decision, context, needs_transcode, request):
+        needs_transcode = await self._effective_transcode_requirement(media_id=media_id, decision=decision)
+        if not needs_transcode and direct_file_eligible(
+            context.client_context, decision.file, decision.client_bitrate_exceeded,
+            None if request.direct_file_seek else request.start_position,
+        ):
             return await self._direct_file_play_response(
                 current_user=current_user,
                 permissions=permissions,
@@ -783,8 +780,6 @@ class PlaybackSessionService:
         self,
         *,
         media_id: UUID,
-        request: PlayMediaRequest,
-        context: PlaybackContext,
         decision: PlaybackSourceDecision,
     ) -> bool:
         needs_transcode = decision.needs_transcode
@@ -795,11 +790,7 @@ class PlaybackSessionService:
         )
         if not quarantine_reason:
             return True
-        if not decision.client_bitrate_exceeded and not decision.effective_resolution and is_direct_playable(
-            decision.source_info,
-            context.client_context.supported_video_codecs,
-            context.client_context.supported_audio_codecs,
-        ):
+        if decision.copy_allowed and not decision.effective_resolution:
             codecs = _require_codecs(decision)
             codecs.video_codec = (
                 "copy" if decision.source_info.get("video_codec") else None
@@ -813,21 +804,6 @@ class PlaybackSessionService:
                 "Transcoding for this title is temporarily blocked "
                 f"({quarantine_reason}). Please try again in a few minutes."
             ),
-        )
-
-    @staticmethod
-    def _can_direct_file_play(
-        decision: PlaybackSourceDecision,
-        context: PlaybackContext,
-        needs_transcode: bool,
-        request: PlayMediaRequest,
-    ) -> bool:
-        return (
-            not needs_transcode
-            and context.client_context.supports_direct_play
-            and direct_file_play_container(decision.file, context.client_context.capabilities)
-            and not decision.client_bitrate_exceeded
-            and (request.direct_file_seek or request.start_position in (None, 0))
         )
 
     async def _direct_file_play_response(

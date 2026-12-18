@@ -49,7 +49,7 @@ jobs:
         run: >-
           uv run ruff check --isolated --target-version py313 --select C901,F,B006,B023,ASYNC,S110
           src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,play,library_filters,playback_queries,release_rules}.py
-          src/streamarr/worker.py src/streamarr/services/{metadata_refresh,playback_session,download,ffmpeg_command}.py
+          src/streamarr/worker.py src/streamarr/services/{metadata_refresh,playback_session,playback_decision,download,ffmpeg_command}.py
           src/streamarr/services/{acquisition,auto_download,chromaprint}.py
           src/streamarr/api/v1/ws.py src/streamarr/computing/docker.py
           src/streamarr/libraries/video_scoring.py
@@ -57,7 +57,7 @@ jobs:
           src/streamarr/api/v1/{acquisition,backups,lightrays}.py
           src/streamarr/services/{recommendation,setup_graphics,media_serializer}.py
           src/streamarr/smart_collections/resolver.py src/streamarr/overlays/conditions.py
-          src/streamarr/config.py src/streamarr/services/{metrics_sampler,observability,group,permission,system_settings}.py
+          src/streamarr/config.py src/streamarr/services/{metrics_sampler,observability,group,permission,system_settings,websocket,release_search}.py
       - name: Ruff production sources
         run: uv run ruff check --output-format=github src
       - name: Ruff tests and migrations

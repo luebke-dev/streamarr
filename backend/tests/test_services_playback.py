@@ -2625,3 +2625,70 @@ class TestRedisEventServicePublish:
         payload = json.loads(call_args[0][1])
         assert payload["event"] == "my_event"
         assert payload["data"] == {"key": "val"}
+
+
+def test_audio_only_diagnostics_do_not_report_video_encoding():
+    probe = {"audio_streams": [{"codec_name": "flac"}]}
+    with patch("streamarr.services.computing.detect_hardware_acceleration", return_value={}):
+        info = build_stream_info(
+            _make_file(codec="flac", width=None, height=None), probe,
+            None, "aac", None, "h264", "aac", None, "aac", None,
+        )
+    assert info["transcoding_reasons"] == ["Audio: flac → aac"]
+
+
+def _lossless_source_decision(*, quality, enabled, video=True):
+    from streamarr.models.media import MediaType
+    from streamarr.services.playback_decision import PlaybackDecisionService
+
+    service = PlaybackDecisionService()
+    context = service.client_context(
+        capabilities={}, supported_video_codecs="hevc", supported_audio_codecs="flac,aac",
+        supported_containers="mkv,flac", client_max_resolution=None, client_max_bitrate=None,
+    )
+    file = _make_file(
+        format="mkv" if video else "flac", bitrate=500000,
+        codec="hevc" if video else "flac", width=1920 if video else None, height=1080 if video else None,
+        probe_data={
+            "video_streams": [{"codec_name": "hevc"}] if video else [],
+            "audio_streams": [{"codec_name": "flac"}],
+        },
+    )
+    with patch("streamarr.services.computing.detect_hardware_acceleration", return_value={}):
+        return service.decide_source(
+            media_item=SimpleNamespace(media_type=MediaType.MOVIES if video else MediaType.SONGS),
+            media_file=file, permissions=SimpleNamespace(max_video_quality="uhd", max_audio_quality=quality),
+            context=context, transcoding_settings={"enabled": enabled},
+            requested_video_codec="h264", requested_audio_codec="copy",
+            requested_audio_bitrate=None, requested_resolution=None, raise_on_transcoding_disallowed=True,
+        )
+
+
+@pytest.mark.parametrize("video", [True, False])
+def test_lossy_limit_survives_codec_negotiation(video):
+    from streamarr.services.playback_decision import PlaybackDecisionError
+
+    result = _lossless_source_decision(quality="lossy", enabled=True, video=video)
+    assert result.codec_result.audio_codec == "aac"
+    assert result.needs_transcode and not result.copy_allowed
+    assert not result.can_direct_file_play and not result.can_direct_stream
+    with pytest.raises(PlaybackDecisionError) as error:
+        _lossless_source_decision(quality="lossy", enabled=False, video=video)
+    assert error.value.status_code == 422
+    direct = _lossless_source_decision(quality="lossless", enabled=False, video=video)
+    assert direct.can_direct_file_play and direct.playback_method == "direct_play"
+
+
+@pytest.mark.asyncio
+async def test_quarantine_cannot_override_lossy_limit():
+    from fastapi import HTTPException
+
+    from streamarr.services.playback_session import PlaybackSessionService
+
+    service = PlaybackSessionService(db=None, capability_resolver=None)
+    decision = _lossless_source_decision(quality="lossy", enabled=True)
+    with patch("streamarr.services.playback_session.get_transcoding_session_service") as sessions:
+        sessions.return_value.is_quarantined = AsyncMock(return_value="unavailable")
+        with pytest.raises(HTTPException) as error:
+            await service._effective_transcode_requirement(media_id=uuid.uuid4(), decision=decision)
+    assert error.value.status_code == 503
