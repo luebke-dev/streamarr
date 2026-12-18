@@ -32,7 +32,7 @@ Create a file named `.env` next to `compose.yaml` and set its permissions to `60
 
 ```dotenv
 DATA_DIR=/srv/streamarr/data
-COMPOSE_PROFILES=search,monitoring
+COMPOSE_PROFILES=search
 ```
 
 Set `DATA_DIR` before first start. Changing it later selects another database and key directory. To change profiles run `docker compose up -d --wait`. Stop a service explicitly before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
@@ -44,7 +44,6 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 | `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
 | `spotify`, `torrent`, `usenet` | Individual downloaders. Configure provider credentials where required. |
 | `sabnzbd` | Optional external Usenet client. |
-| `monitoring` | Prometheus on localhost:9090 and Grafana on localhost:3030. The initial Grafana admin password is stored in `data/secrets/monitoring/GRAFANA_PASSWORD`. |
 
 ### Streamarr Link
 

@@ -3,7 +3,7 @@
 set -euo pipefail
 export LIGHTRAYS_HOST_STATE_DIR=/test/state LIGHTRAYS_HOST_XDG_RUNTIME_DIR=/test/runtime
 export LIGHTRAYS_TURN_SERVER=validation
-export LIGHTRAYS_TURN_USERNAME=validation LIGHTRAYS_TURN_PASSWORD=validation TURN_RELAY_IP=127.0.0.1
+export LIGHTRAYS_TURN_USERNAME=validation LIGHTRAYS_TURN_PASSWORD=validation
 export POSTGRES_PASSWORD=validation SECRET_KEY=validation LIGHTRAYS_JWT_SECRET=validation
 export DOWNLOADER_WEBHOOK_SECRET=validation DATA_DIR=/test/data DOCKER_GID=100
 compose_check() {
@@ -12,3 +12,10 @@ compose_check() {
 compose_check -f docker-compose.yml
 compose_check -f deployment/docker/docker-compose.yml
 compose_check -f deployment/docker/docker-compose.yml -f deployment/docker/transcoding.yaml
+for file in docker-compose.yml deployment/docker/docker-compose.yml; do
+  docker compose --env-file /dev/null --profile '*' -f "$file" config --no-env-resolution --services |
+    python3 -c 'import sys
+bundled = {"coturn", "grafana", "prometheus"}.intersection(sys.stdin.read().splitlines())
+if bundled:
+    raise SystemExit(f"Unexpected infrastructure services: {sorted(bundled)}")'
+done

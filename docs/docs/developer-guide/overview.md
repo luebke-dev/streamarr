@@ -16,7 +16,7 @@ streamarr.media is a monorepo: a Python backend, a Quasar/Vue frontend, several 
 | `downloaders/` | `torrent/`, `spotify/`, `usenet/` — standalone Rust downloader services |
 | `deployment/` | Docker Compose, Helm chart, Podman quadlets, installer, backup tooling |
 | `containers/` | Wine and RetroArch game-streaming images |
-| `observability/` | Prometheus config and provisioned Grafana dashboard |
+| `observability/` | Example configuration for external monitoring |
 | `docs/` | This MkDocs Material site |
 
 Each component has its own README with deeper development notes. How the project
@@ -24,7 +24,7 @@ is numbered and released is described in [Versioning and Releases](releases.md).
 
 ## Running the full stack
 
-The root `docker-compose.yml` builds all images locally and starts the complete stack — nginx backend proxy, API, worker, scheduler, frontend, Lightrays, the three downloaders, PostgreSQL, Redis, Elasticsearch, Prometheus, and Grafana. Create a `.env` in the repo root first (at minimum `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`), then:
+The root `docker-compose.yml` builds all images locally and starts the complete stack — nginx backend proxy, API, worker, scheduler, frontend, Lightrays, the three downloaders, PostgreSQL, Redis and Elasticsearch. Create a `.env` in the repo root first (at minimum `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`), then:
 
 ```bash
 docker compose up -d --build
@@ -151,7 +151,6 @@ The Commit checks workflow validates new non-merge commits on pull requests and 
 | Lightrays | 8009 (API), 8099 (stream WS) | |
 | Torrent / usenet / spotify downloader | 3002 / 3003 / 3004 | Each listens on 3000 internally |
 | PostgreSQL / Elasticsearch | 5432 / 9200 | Bound to localhost only |
-| Prometheus / Grafana | 9090 / 3005 | See [Monitoring](../administration/monitoring.md) |
 
 !!! tip
     Trigger background jobs (scans, index sync, refreshes) from the admin **Tasks** page rather than the CLI — see the [Administration Overview](../administration/overview.md) and [Maintenance & Backups](../administration/maintenance.md).
