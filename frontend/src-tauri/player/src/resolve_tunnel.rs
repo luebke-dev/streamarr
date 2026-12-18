@@ -2,14 +2,9 @@
 //!
 //! # The problem
 //!
-//! The app reaches the server through an address pin: the hostname stays in the URL,
-//! because the certificate covers only `*.luebke.internal` (measured — entering the IP
-//! directly fails TLS), but the TCP connection goes to the real address. For the app's
-//! own HTTP client that is a field on the request. **mpv has no equivalent of curl's
-//! `--resolve`** (checked against mpv 0.41), so a URL handed to mpv is resolved by the
-//! system resolver, which for this deployment returns a dead address — and the stream
-//! then never starts, with no error at all. Spike 0.3 worked around that by bind-mounting
-//! a patched `/etc/hosts` into a mount namespace, which needs root.
+//! The HTTP client can override a DNS result while preserving TLS identity.
+//! mpv resolves URLs independently, so it needs a loopback proxy to reach
+//! the same pinned endpoint without changing the system resolver.
 //!
 //! # The solution, and why it is this one
 //!
@@ -17,7 +12,7 @@
 //! (`-http_proxy`), which mpv exposes as `--http-proxy`. Measured: with
 //! `--http-proxy=http://127.0.0.1:8888` mpv connects, receives `Video --vid=1 (h264
 //! 640x360 25 fps)` and exits 0, while the proxy log shows
-//! `CONNECT streamarr.luebke.internal:443`.
+//! `CONNECT streamarr.example.test:443`.
 //!
 //! So a tiny loopback proxy does the job. It is chosen over the alternatives for
 //! concrete reasons:
@@ -25,7 +20,7 @@
 //! * **Not `/etc/hosts`.** That is a system-wide change needing root, and it would
 //!   affect every other program on the machine.
 //! * **Not rewriting the URL to the IP.** That breaks TLS: the certificate has no IP
-//!   subject alternative name (`SAN: DNS:*.luebke.internal, DNS:luebke.internal`).
+//!   subject alternative name (`SAN: DNS:*.example.test, DNS:example.test`).
 //! * **Not disabling certificate verification.** That would turn a name-resolution
 //!   problem into a security hole, and the stream would be unprotected.
 //! * **Not a global proxy for the whole app.** Only mpv is pointed at it, only for the
@@ -435,7 +430,7 @@ mod tests {
     fn a_tunnel_carries_bytes_both_ways() {
         let (upstream_port, _up) = spawn_upstream();
         let tunnel = ResolveTunnel::start(vec![Mapping::to_ip(
-            "streamarr.luebke.internal",
+            "streamarr.example.test",
             upstream_port,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         )])
@@ -443,7 +438,7 @@ mod tests {
 
         let mut stream = connect_through(
             tunnel.port(),
-            &format!("streamarr.luebke.internal:{upstream_port}"),
+            &format!("streamarr.example.test:{upstream_port}"),
         )
         .unwrap();
 
@@ -471,7 +466,7 @@ mod tests {
     fn a_payload_shipped_with_the_connect_request_survives() {
         let (upstream_port, _up) = spawn_upstream();
         let tunnel = ResolveTunnel::start(vec![Mapping::to_ip(
-            "streamarr.luebke.internal",
+            "streamarr.example.test",
             upstream_port,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         )])
@@ -481,7 +476,7 @@ mod tests {
         // before it decides to tunnel.
         let mut stream = connect_through_with_payload(
             tunnel.port(),
-            &format!("streamarr.luebke.internal:{upstream_port}"),
+            &format!("streamarr.example.test:{upstream_port}"),
             b"ping",
         )
         .unwrap();
@@ -605,7 +600,7 @@ mod tests {
         let (upstream_port, _up) = spawn_upstream();
         // Hostnames are case-insensitive; a client may send either spelling.
         let tunnel = ResolveTunnel::start(vec![Mapping::to_ip(
-            "Streamarr.Luebke.Internal",
+            "Streamarr.Example.Test",
             upstream_port,
             IpAddr::V4(Ipv4Addr::LOCALHOST),
         )])
@@ -613,7 +608,7 @@ mod tests {
 
         let stream = connect_through(
             tunnel.port(),
-            &format!("streamarr.luebke.internal:{upstream_port}"),
+            &format!("streamarr.example.test:{upstream_port}"),
         );
         assert!(stream.is_ok(), "the tunnel must be established");
     }
@@ -663,16 +658,13 @@ mod tests {
     #[test]
     fn the_destinations_are_described_for_the_log() {
         let tunnel = ResolveTunnel::start(vec![Mapping::to_ip(
-            "streamarr.luebke.internal",
+            "streamarr.example.test",
             443,
-            "10.10.60.30".parse().unwrap(),
+            "192.0.2.10".parse().unwrap(),
         )])
         .unwrap();
         let described = tunnel.describe();
-        assert_eq!(
-            described,
-            vec!["streamarr.luebke.internal:443 → 10.10.60.30"]
-        );
+        assert_eq!(described, vec!["streamarr.example.test:443 → 192.0.2.10"]);
     }
 
     #[test]
@@ -713,13 +705,13 @@ mod tests {
     #[test]
     fn the_plan_reads_the_pin_with_and_without_a_port() {
         // A bare IP: the URL's port is the destination port.
-        let mapping = tunnel_plan("host", 443, Some("10.10.60.30")).unwrap();
-        assert_eq!(mapping.target, "10.10.60.30".parse::<IpAddr>().unwrap());
+        let mapping = tunnel_plan("host", 443, Some("192.0.2.10")).unwrap();
+        assert_eq!(mapping.target, "192.0.2.10".parse::<IpAddr>().unwrap());
         assert_eq!(mapping.port, 443, "the URL's port wins");
         assert_eq!(mapping.host, "host");
 
         // `ip:port` is accepted too, because that is the shape the profile stores.
-        let mapping = tunnel_plan("host", 443, Some("10.10.60.30:8443")).unwrap();
+        let mapping = tunnel_plan("host", 443, Some("192.0.2.10:8443")).unwrap();
         assert_eq!(mapping.port, 443, "the URL's port still wins");
     }
 
@@ -728,7 +720,7 @@ mod tests {
         // A hostname in the pin field would mean a second DNS lookup, which is exactly
         // what the pin exists to avoid. Refusing is better than resolving.
         assert!(tunnel_plan("host", 443, Some("other.example")).is_none());
-        assert!(tunnel_plan("host", 443, Some("10.10.60.999")).is_none());
+        assert!(tunnel_plan("host", 443, Some("192.0.2.999")).is_none());
     }
 
     #[test]

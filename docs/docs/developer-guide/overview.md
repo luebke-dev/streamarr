@@ -112,7 +112,35 @@ yarn lint             # ESLint
 yarn format           # Prettier
 ```
 
-Backend linting and typing use **ruff** and **mypy** (see `[dependency-groups] dev` in `backend/pyproject.toml`); a pre-commit config is included.
+Backend linting and typing use **ruff** and **mypy** (see `[dependency-groups] dev` in `backend/pyproject.toml`).
+
+## Git hooks
+
+Run these commands at the repository root with Python 3.13, uv, Node, Yarn Classic, Go, rustfmt and Docker Compose v2 or newer. Ensure the Go bin directory is on your PATH. Skip the Gitleaks installation if it is already available.
+
+```bash
+uv sync --directory backend --locked --all-groups
+yarn --cwd frontend install --frozen-lockfile
+go install github.com/zricethezav/gitleaks/v8@v8.24.3
+export PATH="$(go env GOPATH)/bin:$PATH"
+uvx prek==0.5.0 install
+```
+
+Run `prek install` again after changing the installed stages. The hooks read files without rewriting them.
+
+- **Pre-commit** checks staged content for conflicts, private keys, secrets and new files over 5 MiB. It validates TOML, YAML (excluding Helm templates), release versions and applicable Ruff and ESLint rules. Ruff format, Prettier and rustfmt require new and previously formatted files to stay formatted. Files already failing formatting at HEAD can be cleaned up separately.
+- **Pre-push** runs the repository unit tests. Changes to the backend trigger the same mypy scope used by CI. Frontend changes trigger focused Vitest tests. Deployment changes trigger Compose validation without starting containers.
+- Run `prek run --all-files` and `prek run --stage pre-push --all-files` to exercise both stages. Gitleaks checks the staged diff locally and the incoming commit range in CI.
+
+The commit-msg hook expects `type(scope): description`. Scope is optional. Choose `build`, `chore`, `ci`, `docs`, `feat`, `fix`, `perf`, `refactor`, `revert`, `style`, or `test`. Add `!` before the colon for a breaking change and leave a blank line before a body or footer.
+
+```text
+feat(downloaders): detect internal services
+fix(setup): keep library edits in the wizard
+refactor(api)!: remove the legacy endpoint
+```
+
+The Commit checks workflow validates new non-merge commits on pull requests and pushes to main. It uses the same Python checker as the local hook.
 
 ## Key ports
 

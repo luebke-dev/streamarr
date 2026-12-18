@@ -8,7 +8,7 @@ import com.getcapacitor.JSObject
  *
  * The interface resolves the stream (`/api/v1/play/{id}` → direct file or HLS playlist) and
  * passes the result here; this side does not talk to the play endpoint. That is the
- * `negotiation: 'ui'` decision recorded in `docs/plans/adr-003-android-player.md`: the
+ * `negotiation: 'ui'` decision: the
  * device identity, the tokens and the server URL all live in the web layer, and a second
  * implementation of the negotiation in Kotlin would be a third copy of the same rules (
  * the desktop's Rust is the second) with no way to keep them honest.

@@ -63,7 +63,7 @@ def _cipher() -> AESGCM:
     )
 
 
-async def register(owner: str, device: str, firebase: str | None) -> str:
+async def register(owner: str, device: str, firebase: str | None, *, games: bool = True, media: bool = False) -> str:
     redis = await get_redis()
     ttl = jwt_handler.refresh_token_expire_days * 86400
     now = time.time()
@@ -88,7 +88,7 @@ async def register(owner: str, device: str, firebase: str | None) -> str:
         pipe = redis.pipeline()
         if previous:
             pipe.delete(previous)
-        pipe.set(key, json.dumps([owner, device, now, encrypted]), ex=ttl)
+        pipe.set(key, json.dumps([owner, device, now, encrypted, {"games": games, "media": media}]), ex=ttl)
         pipe.set(ref, key, ex=ttl)
         pipe.zadd(devices, {device: now + ttl})
         pipe.expire(devices, ttl)
@@ -102,10 +102,21 @@ async def resolve(token: str) -> tuple[str, float] | None:
     key = credential_key(token)
     raw = await redis.get(key)
     if raw:
-        owner, device, issued, _ = json.loads(raw)
+        owner, device, issued, _ = json.loads(raw)[:4]
         if await redis.get(PREFIX + owner + ":" + device) == key:
             return owner, issued
     return None
+
+
+def _scopes(record: list) -> dict[str, bool]:
+    # Installations registered before media push opted into games only.
+    return record[4] if len(record) > 4 else {"games": True}
+
+
+async def scopes(token: str) -> dict[str, bool]:
+    redis = await get_redis()
+    raw = await redis.get(credential_key(token))
+    return _scopes(json.loads(raw)) if raw else {}
 
 
 async def revoke_owner(owner: str) -> None:
@@ -159,8 +170,48 @@ def fingerprint(rows: list[dict], policy: InactivitySettings) -> str:
     )
 
 
-async def _deliver(owner: str, redis) -> bool:
-    await redis.publish(channel(owner), "sync")
+MEDIA_KINDS = {"movie", "episode", "song", "audio", "music", "audiobook", "audiobook_chapter", "home_video"}
+_tasks: set[asyncio.Task] = set()
+
+
+async def _send_media(owner: str, redis, revision: str) -> None:
+    try:
+        if await _deliver(owner, redis, "media"):
+            await redis.execute_command(
+                "EVAL", "if redis.call('get',KEYS[1]) == ARGV[1] then return redis.call('del',KEYS[1]) end return 0",
+                1, PREFIX + "pending-media:" + owner, revision,
+            )
+    except Exception:
+        logger.warning("Media push will retry during reconciliation")
+
+
+async def media_changed(owner: str, device: str, guid=None, kind=None, playing=False) -> None:
+    """Invalidate the owner's snapshot on transitions, never on progress ticks."""
+    if not device:
+        return
+    try:
+        async with asyncio.timeout(1):
+            redis = await get_redis()
+            if not await redis.zscore(OWNERS, owner):
+                return
+            key = PREFIX + "media:" + owner + ":" + device
+            if guid and str(kind).lower() in MEDIA_KINDS:
+                state = f"{guid}:{kind}:{bool(playing)}"
+                if await redis.set(key, state, ex=86400, get=True) == state:
+                    return
+            elif not await redis.delete(key):
+                return
+            revision = secrets.token_hex(8)
+            await redis.set(PREFIX + "pending-media:" + owner, revision, ex=3600)
+            task = asyncio.create_task(_send_media(owner, redis, revision))
+            _tasks.add(task)
+            task.add_done_callback(_tasks.discard)
+    except Exception:
+        logger.warning("Media push unavailable")
+
+
+async def _deliver(owner: str, redis, scope: str = "games") -> bool:
+    await redis.publish(channel(owner), "media" if scope == "media" else "sync")
     if not bridge_url():
         return True
     devices = await redis.zrangebyscore(
@@ -176,8 +227,9 @@ async def _deliver(owner: str, redis) -> bool:
         calls = []
         for key, raw in zip(keys, await redis.mget(keys), strict=True):
             if raw:
-                user, _, _, ciphertext = json.loads(raw)
-                if owner == user and ciphertext:
+                record = json.loads(raw)
+                user, _, _, ciphertext = record[:4]
+                if owner == user and ciphertext and _scopes(record).get(scope):
                     calls.append(_wake_device(redis, client, key, ciphertext))
         return all(await asyncio.gather(*calls))
 
@@ -271,7 +323,9 @@ async def sync_registered(policy: InactivitySettings) -> None:
     await redis.zremrangebyscore(OWNERS, "-inf", now)
     for offset in range(0, await redis.zcard(OWNERS), 8):
         owners = await redis.zrange(OWNERS, offset, offset + 7)
+        pending = await redis.mget([PREFIX + "pending-media:" + owner for owner in owners]) if owners else []
         results = await asyncio.gather(
+            *(_send_media(owner, redis, rev) for owner, rev in zip(owners, pending, strict=True) if rev),
             *(sync_owner(owner, policy) for owner in owners), return_exceptions=True
         )
         for result in results:

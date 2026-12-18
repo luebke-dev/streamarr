@@ -24,7 +24,41 @@ use std::os::unix::fs::FileTypeExt;
 /// (`lightrays-<session_id>`). The reconciliation sweep only ever touches
 /// containers whose name starts with this prefix, so co-located foreign
 /// containers are never affected.
-pub const CONTAINER_PREFIX: &str = "lightrays-";
+fn instance_prefix(instance: &str) -> anyhow::Result<String> {
+    if instance.is_empty() {
+        return Ok("lightrays-".into());
+    }
+    anyhow::ensure!(
+        instance.len() <= 40
+            && instance
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || c == b'-'),
+        "Invalid LIGHTRAYS_INSTANCE"
+    );
+    // The legacy sweeper matches every name starting with lightrays-.
+    Ok(format!("lr_{instance}_session-"))
+}
+
+static CONTAINER_PREFIX: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+pub fn configure_instance() -> anyhow::Result<()> {
+    let instance = std::env::var("LIGHTRAYS_INSTANCE").unwrap_or_default();
+    let prefix = instance_prefix(&instance)?;
+    let _ = CONTAINER_PREFIX.set(prefix);
+    Ok(())
+}
+
+fn container_prefix() -> &'static str {
+    CONTAINER_PREFIX.get().expect("instance configured")
+}
+
+#[test]
+fn separate_instance_namespaces() {
+    let prefix = instance_prefix("setup").unwrap();
+    assert!(!prefix.starts_with(&instance_prefix("").unwrap()));
+    assert!(!instance_prefix("setup-2").unwrap().starts_with(&prefix));
+    assert!(instance_prefix("bad/name").is_err());
+}
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Docker runner
@@ -156,7 +190,7 @@ impl DockerRunner {
         app: &ContainerConfig,
         session: &ContainerSession,
     ) -> Result<String> {
-        let container_name = format!("{}{}", CONTAINER_PREFIX, session.session_id);
+        let container_name = format!("{}{}", container_prefix(), session.session_id);
 
         log::info!(
             "Starting container: {} (image: {})",
@@ -612,7 +646,7 @@ impl DockerRunner {
             let name = match c.names.as_ref().and_then(|names| {
                 names.iter().find_map(|n| {
                     let n = n.strip_prefix('/').unwrap_or(n);
-                    if n.starts_with(CONTAINER_PREFIX) {
+                    if n.starts_with(container_prefix()) {
                         Some(n.to_string())
                     } else {
                         None

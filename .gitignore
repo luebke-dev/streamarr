@@ -57,5 +57,17 @@ frontend/src-capacitor/ios/
 # --- Docs ---
 docs/site/
 
+# Lokale Arbeitsnotizen und interne Bestandsaufnahmen
+/.local-notes/
+[Bb]estandsaufnahme*.md
+BESTANDSAUFNAHME*.md
+*_REVIEW_FINDINGS.md
+*-review-findings.md
+
 # Lokale Compose-Overrides (Hardware, Pfade dieser Maschine)
 docker-compose.override.yml
+
+# Private experiments and working plans. Keep architecture decisions public.
+/docs/plans/*
+!/docs/plans/adr-*.md
+/backend/SEARCH_BACKEND_EVALUATION.md

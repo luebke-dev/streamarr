@@ -56,7 +56,7 @@ async def status(current_user: CurrentSuperuser, response: Response):
         "relay": cloud.relay_enabled(private),
         "remote_enabled": bool(link_remote.enabled(private)),
         "remote_online": link_remote.online(private),
-        "gateway": bool(link_remote.gateway()),
+        "gateway": link_remote.gateway_configured(),
         "daily": link_backup.schedule_path(private).is_file(),
     }
     start = time.monotonic()
@@ -115,7 +115,7 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
         link_remote.disable(private)
     elif body.action == "remote-enable":
         info = (await remote(private, "status")).get("remote")
-        if not info or not link_remote.gateway():
+        if not info or not link_remote.gateway_configured():
             raise HTTPException(409, "Link gateway not configured")
         try:
             await link_remote.enable(private, info)
@@ -137,7 +137,7 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
 async def permit_certificate(domain: str):
     """Caddy on-demand TLS permission check. Never authorize a wildcard."""
     if (
-        link_remote.gateway()
+        link_remote.gateway_configured()
         and os.getenv("STREAMARR_CLOUD_URL")
         and (private := cloud.key())
     ):

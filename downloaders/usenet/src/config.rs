@@ -18,7 +18,7 @@ pub struct ServerConfig {
     pub port: u16,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct UsenetConfig {
     pub host: String,
     pub port: u16,
@@ -95,11 +95,11 @@ impl Config {
                 port: env_parse("SERVER_PORT", 3000)?,
             },
             usenet: UsenetConfig {
-                host: env_required("USENET_HOST")?,
+                host: env_or("USENET_HOST", ""),
                 port: env_parse("USENET_PORT", 563)?,
                 tls: env_parse("USENET_TLS", true)?,
-                username: env_required("USENET_USERNAME")?,
-                password: env_required("USENET_PASSWORD")?,
+                username: env_or("USENET_USERNAME", ""),
+                password: env_or("USENET_PASSWORD", ""),
                 connections: env_parse("USENET_CONNECTIONS", 20)?,
                 retention_days: env_parse("USENET_RETENTION_DAYS", 0)?,
                 priority: env_parse("USENET_PRIORITY", 0)?,
@@ -134,8 +134,50 @@ fn env_or(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
-fn env_required(key: &str) -> Result<String, String> {
-    env::var(key).map_err(|_| format!("Required env var {} is not set", key))
+#[derive(serde::Deserialize)]
+struct Provider {
+    host: String,
+    port: u16,
+    username: String,
+    password: String,
+    tls: bool,
+    connections: usize,
+}
+
+impl UsenetConfig {
+    // The setup file is atomically replaced by the admin API. Legacy
+    // environment settings remain in force until the first explicit save.
+    pub fn provider(&self) -> Option<Self> {
+        self.provider_at(std::path::Path::new("/run/streamarr-nntp/provider.json"))
+    }
+
+    fn provider_at(&self, path: &std::path::Path) -> Option<Self> {
+        let config = match std::fs::read(path) {
+            Ok(raw) => {
+                let p: Provider = serde_json::from_slice(&raw).ok()?;
+                Self {
+                    host: p.host,
+                    port: p.port,
+                    tls: p.tls,
+                    username: p.username,
+                    password: p.password,
+                    connections: p.connections,
+                    ..self.clone()
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.clone(),
+            Err(_) => return None,
+        };
+        if config.host.is_empty()
+            || config.username.is_empty()
+            || config.password.is_empty()
+            || config.port == 0
+            || config.connections == 0
+        {
+            return None;
+        }
+        Some(config)
+    }
 }
 
 fn env_parse<T: std::str::FromStr>(key: &str, default: T) -> Result<T, String>
@@ -147,5 +189,40 @@ where
             .parse()
             .map_err(|e| format!("Invalid value for {}: {}", key, e)),
         Err(_) => Ok(default),
+    }
+}
+
+#[cfg(test)]
+mod provider_tests {
+    use super::*;
+
+    #[test]
+    fn settings_can_be_added_and_replaced_without_restarting() {
+        let file = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let defaults = UsenetConfig {
+            host: String::new(),
+            port: 563,
+            tls: true,
+            username: String::new(),
+            password: String::new(),
+            connections: 10,
+            retention_days: 0,
+            priority: 0,
+            optional: false,
+        };
+        assert!(defaults.provider_at(&file).is_none());
+        for connections in [5, 12] {
+            let data = serde_json::json!({
+                "host": "news.example.org", "port": 563, "tls": true,
+                "username": "demo", "password": "test", "connections": connections
+            });
+            std::fs::write(&file, data.to_string()).unwrap();
+            let provider = defaults.provider_at(&file).unwrap();
+            assert_eq!(provider.connections, connections);
+            assert!(provider.tls);
+        }
+        std::fs::write(&file, "{}").unwrap();
+        assert!(defaults.provider_at(&file).is_none());
+        std::fs::remove_file(file).unwrap();
     }
 }

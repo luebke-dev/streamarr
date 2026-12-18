@@ -8,13 +8,8 @@
 //!
 //! # Two things this layer exists to get right
 //!
-//! 1. **The split-DNS pin.** Spike 0.1 found that `streamarr.luebke.internal`
-//!    resolves to a Tailscale address that does not answer, while the real endpoint
-//!    is reachable on the VLAN address — the reason `curl` needs `--resolve`.
-//!    [`pinned_client`] reproduces that: it connects to the configured IP while
-//!    keeping the hostname in the `Host` header and TLS SNI, so the certificate
-//!    still validates. Repointing DNS would be the alternative, but an app cannot
-//!    require the user to fix their resolver.
+//! 1. For split DNS, [`pinned_client`] connects to the configured IP while
+//!    keeping the hostname in the HTTP Host header and TLS SNI.
 //! 2. **Sending the platform header.** `X-Client-Platform: native` is what makes
 //!    the server return the refresh token in the body rather than an httpOnly
 //!    cookie. Without it the app receives no refresh token at all and loses the
@@ -151,11 +146,7 @@ impl<T> Authed<T> {
 /// Why a request did not reach the server.
 ///
 /// Structured rather than a string, so the advice can depend on the *kind* of failure.
-/// This exists because of a measured live situation: `streamarr.luebke.internal`
-/// resolves to a Tailscale address that does not answer, so every request hung for
-/// **20 seconds** and then failed with no explanation. The name resolved, TLS was fine,
-/// and the only way through was `curl --resolve` — knowledge the app has to hand the
-/// user rather than expect them to have.
+/// A connection timeout can indicate an unreachable address even when DNS succeeds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FailureKind {
     /// The name could not be resolved at all.
@@ -865,11 +856,11 @@ mod tests {
     #[test]
     fn a_resolve_pair_splits_into_its_three_parts() {
         assert_eq!(
-            split_resolve_pair("streamarr.luebke.internal:443:10.10.60.30"),
+            split_resolve_pair("streamarr.example.test:443:192.0.2.10"),
             Some((
-                "streamarr.luebke.internal".to_string(),
+                "streamarr.example.test".to_string(),
                 443,
-                "10.10.60.30".to_string()
+                "192.0.2.10".to_string()
             ))
         );
     }
@@ -895,14 +886,14 @@ mod tests {
 
     #[test]
     fn a_valid_address_builds_a_client() {
-        let server = ServerAddress::new("https://streamarr.luebke.internal");
+        let server = ServerAddress::new("https://streamarr.example.test");
         assert!(pinned_client(&server).is_ok());
     }
 
     #[test]
     fn a_pinned_address_builds_a_client() {
-        let mut server = ServerAddress::new("https://streamarr.luebke.internal");
-        server.resolve_override = Some("10.10.60.30:443".to_string());
+        let mut server = ServerAddress::new("https://streamarr.example.test");
+        server.resolve_override = Some("192.0.2.10:443".to_string());
         assert!(pinned_client(&server).is_ok());
     }
 
@@ -935,7 +926,7 @@ mod tests {
     /// nobody answers on, and the IP pin as the way through.
     #[test]
     fn a_timeout_on_an_unpinned_address_suggests_the_ip_pin() {
-        let server = ServerAddress::new("https://streamarr.luebke.internal");
+        let server = ServerAddress::new("https://streamarr.example.test");
         let diagnosis = diagnose(&server, FailureKind::Timeout, "");
         assert!(diagnosis.suggests_pin, "der Pin ist hier die Lösung");
         let advice = diagnosis.advice.unwrap();

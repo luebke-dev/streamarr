@@ -33,6 +33,7 @@ from streamarr.models.media import (
     MediaReleaseLink,
     MediaType,
 )
+from streamarr.models.subscription import UserSubscription
 from streamarr.models.user import User
 from streamarr.services.media import MediaService
 from streamarr.services.download import DownloadService
@@ -1545,7 +1546,6 @@ class TestPaymentServiceSyncSubscription:
     async def sub_for_sync(
         self, db_session: AsyncSession, test_user: User
     ) -> "UserSubscription":
-        from streamarr.models.subscription import UserSubscription
 
         sub = UserSubscription(
             user_id=test_user.guid,

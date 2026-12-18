@@ -18,6 +18,12 @@ HTTP API for downloading files from Usenet newsgroups via NZB files using NNTP w
 - Usenet provider account (host, username, password)
 - Docker (recommended) or Rust 1.87+
 
+## Streamarr setup
+
+Enable the `usenet` Compose profile and open **Setup → Extensions → Usenet provider (NNTP)** as an administrator. Enter the news server, port, TLS preference, username, password and connection limit. The indexer API key is separate. When the downloader is detected, select **Use service** and save the connection.
+
+The admin API writes `provider.json` with mode `0600` in the shared configuration directory. The file contains the password in plain text. Protect it and its backups. The downloader mounts this directory read-only. Use the same UID for both services (default 1001). The file takes precedence over the environment for new jobs. Existing jobs keep their connections. An HTTP health check confirms configuration presence, not provider authentication.
+
 ## Quickstart (Docker)
 
 ```bash

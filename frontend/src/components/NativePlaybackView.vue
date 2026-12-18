@@ -24,7 +24,7 @@
       @click="locked = false"
     />
     <div v-if="retry && !loaded" role="status" class="reconnecting">
-      {{ label('retry') }} · {{ retry }}/3
+      {{ label('retry') }} · {{ retry }}/{{ desktopRetryDelays.length }}
     </div>
     <template v-if="desktop && !locked && loaded">
       <SkipOverlay
@@ -447,6 +447,7 @@
 </template>
 
 <script setup>
+import { desktopRetryDelays } from 'src/composables/useDesktopContinuity'
 import SeekMarkers from 'src/components/SeekMarkers.vue'
 import { useSeekTimeline } from 'src/composables/useSeekTimeline'
 import { usePlayerPad } from 'src/composables/usePlayerPad'

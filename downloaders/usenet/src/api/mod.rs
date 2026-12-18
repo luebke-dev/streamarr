@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 #[derive(Clone)]
 pub struct AppState {
+    pub provider: crate::config::UsenetConfig,
     pub jobs: JobStore,
     pub queue: Arc<PriorityQueue>,
     pub db: Arc<Database>,

@@ -127,6 +127,7 @@ def _auth_headers(user_id: str, *, scope: str | None = None) -> dict[str, str]:
 
 async def launch_session(
     *,
+    render_node: str | None = None,
     title: str = "Steam (GOW)",
     width: int = 1920,
     height: int = 1080,
@@ -215,6 +216,8 @@ async def launch_session(
         "start_virtual_compositor": True,
         "start_audio_server": True,
     }
+    if render_node:
+        payload["render_node"] = render_node
     # Per-app state identifier. Defaults to `{user_id}-default` when
     # `app_id` wasn't supplied so each user still gets an isolated
     # `/home/retro` regardless of which game they launch. Callers that want

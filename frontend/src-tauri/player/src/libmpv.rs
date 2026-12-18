@@ -165,7 +165,7 @@ mod tests {
 /// always compiled, the handle needs a system library at link time.
 ///
 /// One measured constraint shapes this API — `mpv_create` returns NULL **after** GTK is
-/// initialised (see `docs/plans/spike-05-libmpv.md`). A handle created before that keeps
+/// initialised (see `docs/plans/adr-003-libmpv.md`). A handle created before that keeps
 /// working, so the shell must call [`Libmpv::create`] in `run()`, before `tauri::Builder`,
 /// and hand the handle on. Nothing in this type can enforce that order, which is why it is
 /// written down here and in the ADR.

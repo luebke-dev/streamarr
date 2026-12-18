@@ -4,13 +4,8 @@
  * # Why this exists
  *
  * The interface is a browser application: it builds URLs and calls the API with axios.
- * In the desktop app that cannot work on its own, for two measured reasons.
- *
- * First, **the webview cannot reach the server.** `streamarr.luebke.internal` resolves
- * to an address that does not answer, so every request hung for 20 seconds (measured).
- * The app copes with an IP pin, which only the shell holds; entering the IP directly
- * instead fails TLS, because the certificate covers `*.luebke.internal` and nothing else
- * (also measured). So the page has no way to reach the server by itself.
+ * First, only the desktop shell can apply a profile's split-DNS override
+ * while preserving the hostname used for TLS certificate validation.
  *
  * Second, **credentials would live in two places.** The page keeps tokens in
  * `localStorage`, where any script on the page can read them; the shell keeps them in the

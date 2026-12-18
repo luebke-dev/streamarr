@@ -237,6 +237,18 @@ class TestInitialSetup:
         assert data["user_email"] == "admin@example.com"
         assert data["site_name"] == "My Media Server"
 
+    async def test_graphics_choices(self, client, db_session):
+        from streamarr.services.settings import SettingsService
+
+        payload = dict(self._VALID_PAYLOAD, graphics={"gaming": "/dev/dri/renderD128"})
+        assert (await client.post("/api/install/setup", json=payload)).status_code == 422
+        payload["graphics"] = {"gaming": "cpu", "video": "cpu", "ai": "cpu"}
+        assert (await client.post("/api/install/setup", json=payload)).status_code == 200
+        service = SettingsService(db_session)
+        assert await service.get("lightrays.render_node") == "software"
+        assert await service.get("computing.ai_device") == "cpu"
+        assert await service.get("transcoding.hardware_acceleration") is False
+
     async def test_setup_success_default_site_name(self, client: AsyncClient):
         """When site_name is omitted, defaults to 'Streamarr'."""
         payload = {

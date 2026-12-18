@@ -15,12 +15,12 @@ Usage:
 
     # Certificates for the name, so TLS is real and not switched off:
     openssl req -x509 -newkey rsa:2048 -keyout k.pem -out c.pem -days 2 -nodes \
-      -subj "/CN=streamarr.luebke.internal" \
-      -addext "subjectAltName=DNS:streamarr.luebke.internal"
+      -subj "/CN=streamarr.example.test" \
+      -addext "subjectAltName=DNS:streamarr.example.test"
     cat k.pem c.pem > b.pem
 
 Then point the app at it:
-    PLAY_BASE=https://streamarr.luebke.internal:8443 PLAY_PIN=127.0.0.1 \
+    PLAY_BASE=https://streamarr.example.test:8443 PLAY_PIN=127.0.0.1 \
     PLAY_CA=c.pem cargo run --example play_probe
 
 Environment:

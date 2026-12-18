@@ -4,8 +4,8 @@
 //! stimmt), die Verbindung geht über den lokalen Tunnel an die echte Adresse.
 //!
 //! Aufruf:
-//!   SPIKE_URL=https://streamarr.luebke.internal/test.mkv \
-//!   SPIKE_PIN=10.10.60.30 SPIKE_MPV=/usr/bin/mpv \
+//!   SPIKE_URL=https://streamarr.example.test/test.mkv \
+//!   SPIKE_PIN=192.0.2.10 SPIKE_MPV=/usr/bin/mpv \
 //!   cargo run --features mpv --bin spike-tunnel
 
 use streamarr_desktop_player::resolve_tunnel::{tunnel_plan, ResolveTunnel};

@@ -1215,7 +1215,9 @@ fn monitor(
                     .get("name")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or_default();
-                if property == "duration" && fixed_duration {
+                // eof-reached precedes end-file and has neither a reason nor an
+                // error code. Publishing it would complete the episode in Vue.
+                if property == "eof-reached" || (property == "duration" && fixed_duration) {
                     continue;
                 }
                 let data = match (property, data.as_f64()) {
@@ -1242,27 +1244,21 @@ fn monitor(
                 let _ = app.emit("player:loaded", &summary);
                 let _ = app.emit("player:state", &state.lock().unwrap().clone());
             } else if name == "end-file" {
-                if event
-                    .get("error")
-                    .and_then(|value| value.as_i64())
-                    .unwrap_or(0)
-                    < 0
-                {
-                    log::error!(
-                        "mpv konnte die Mediendatei nicht laden (Fehler {:?})",
-                        event.get("error")
-                    );
-                    let _ = app.emit("player:error", serde_json::json!({"message":"Wiedergabe unterbrochen","position":state.lock().unwrap().position}));
+                let failed = event.get("error").is_some_and(|error| {
+                    error.as_i64().is_some_and(|code| code < 0) || error.is_string()
+                }) || event.get("reason").and_then(|v| v.as_str()) == Some("error");
+                let mut guard = state.lock().unwrap();
+                let completed = guard.finish_file(failed);
+                let position = guard.position;
+                let duration = guard.duration;
+                drop(guard);
+                if !completed {
+                    log::warn!("Playback interrupted at {position:.1}/{duration:.1}s (mpv error: {failed})");
+                    let _ = app.emit("player:error", serde_json::json!({
+                        "message": "Wiedergabe unterbrochen", "position": position
+                    }));
                     mpv.stop();
                     return;
-                }
-                // The state is marked as ended here; what to *store* for it is decided
-                // by `position_to_store`, where the end-margin rules live and are
-                // tested. Reporting the raw position would resume a film two minutes
-                // before the credits.
-                {
-                    let mut guard = state.lock().unwrap();
-                    guard.ended = true;
                 }
                 let _ = app.emit("player:ended", &summary);
                 mpv.stop();

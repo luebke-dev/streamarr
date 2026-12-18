@@ -65,3 +65,36 @@ export function usePosterSource(source, onError) {
   )
   return src
 }
+
+// A MediaSession needs a bitmap. Reuse the poster fetch and send only a small
+// JPEG over Capacitor, never a server credential or an authenticated URL.
+export async function notificationArtwork(url) {
+  if (!url) return null
+  const base = getServerUrl().replace(/\/+$/, '')
+  const path = base && url.startsWith(base + '/api/') ? url.slice(base.length) : url
+  let entry
+  let bitmap
+  try {
+    let blob
+    if (path.startsWith('/api/')) {
+      entry = acquire(path)
+      blob = await entry.result
+    } else if (path.startsWith('https://')) {
+      const response = await fetch(path, { credentials: 'omit', referrerPolicy: 'no-referrer' })
+      if (response.ok) blob = await response.blob()
+    }
+    if (!blob?.type?.startsWith('image/') || blob.size > 12 * 1024 * 1024) return null
+    bitmap = await createImageBitmap(blob)
+    const scale = Math.min(1, 640 / bitmap.width, 360 / bitmap.height)
+    const canvas = document.createElement('canvas')
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale))
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale))
+    canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+    return canvas.toDataURL('image/jpeg', 0.85).split(',')[1] || null
+  } catch {
+    return null
+  } finally {
+    bitmap?.close()
+    if (entry) entry.readers--
+  }
+}

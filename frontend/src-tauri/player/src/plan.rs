@@ -359,7 +359,7 @@ mod tests {
     use crate::profile::{Profile, ServerAddress};
 
     fn server() -> ServerAddress {
-        ServerAddress::new("https://streamarr.luebke.internal")
+        ServerAddress::new("https://streamarr.example.test")
     }
 
     fn profile() -> Profile {
@@ -685,7 +685,7 @@ mod tests {
     #[test]
     fn the_pin_is_separated_from_the_hostname_so_tls_still_validates_it() {
         let mut srv = server();
-        srv.resolve_override = Some("10.10.60.30:443".to_string());
+        srv.resolve_override = Some("192.0.2.10:443".to_string());
         let plan = plan_playback(
             &response(PlaybackMethod::DirectPlay),
             &srv,
@@ -699,14 +699,14 @@ mod tests {
         .unwrap();
 
         // The hostname stays in the URL, because the certificate covers only
-        // `*.luebke.internal` — putting the IP there would break TLS.
+        // `*.example.test` — putting the IP there would break TLS.
         assert!(
-            plan.url.starts_with("https://streamarr.luebke.internal/"),
+            plan.url.starts_with("https://streamarr.example.test/"),
             "{}",
             plan.url
         );
-        assert_eq!(plan.stream_host, "streamarr.luebke.internal");
-        assert_eq!(plan.resolve_target.as_deref(), Some("10.10.60.30"));
+        assert_eq!(plan.stream_host, "streamarr.example.test");
+        assert_eq!(plan.resolve_target.as_deref(), Some("192.0.2.10"));
         assert!(plan.needs_resolution_help());
     }
 
@@ -797,7 +797,7 @@ mod tests {
     #[test]
     fn the_resolution_trouble_is_reported_as_its_own_case() {
         let mut srv = server();
-        srv.resolve_override = Some("10.10.60.30:443".to_string());
+        srv.resolve_override = Some("192.0.2.10:443".to_string());
         let plan = plan_playback(
             &response(PlaybackMethod::DirectPlay),
             &srv,

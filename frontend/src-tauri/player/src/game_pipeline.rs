@@ -29,8 +29,7 @@
 //!
 //! # The trap that cost spike 0.1 its display
 //!
-//! `glimagesink` aborts when it is handed GDK's `wl_surface` — documented in the plan §5
-//! and in `docs/plans/spike-02-fenster.md`. On Wayland the sink is **`waylandsink`**. The
+//! `glimagesink` aborts when it is handed GDK's `wl_surface`. On Wayland the sink is **`waylandsink`**. The
 //! sink order below therefore puts the platform's own sink first and treats `glimagesink`
 //! as the X11/GL fallback it is.
 

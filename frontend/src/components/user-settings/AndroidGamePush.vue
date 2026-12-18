@@ -2,19 +2,19 @@
   <q-item tag="label" class="q-px-none q-mb-md">
     <q-item-section avatar><q-icon name="mdi-bell-outline" /></q-item-section>
     <q-item-section>
-      <q-item-label>{{ t('settings.gamePush') }}</q-item-label>
+      <q-item-label>{{ t(media ? 'settings.mediaPush' : 'settings.gamePush') }}</q-item-label>
       <q-item-label caption>{{
         t(firebase ? 'settings.pushFirebase' : 'settings.pushDirect')
       }}</q-item-label>
-      <q-item-label v-if="gamePushEnabled" caption aria-live="polite">
+      <q-item-label v-if="media ? mediaPushEnabled : gamePushEnabled" caption aria-live="polite">
         {{ t(status) }}
       </q-item-label>
     </q-item-section>
     <q-item-section side>
       <q-toggle
-        :model-value="gamePushEnabled"
-        :aria-label="t('settings.gamePush')"
-        @update:model-value="setGamePush"
+        :model-value="media ? mediaPushEnabled : gamePushEnabled"
+        :aria-label="t(media ? 'settings.mediaPush' : 'settings.gamePush')"
+        @update:model-value="media ? setMediaPush($event) : setGamePush($event)"
       />
     </q-item-section>
   </q-item>
@@ -23,8 +23,14 @@
 <script setup>
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { gamePushEnabled, setGamePush } from 'src/services/gameSessions'
+import {
+  gamePushEnabled,
+  setGamePush,
+  mediaPushEnabled,
+  setMediaPush,
+} from 'src/services/gameSessions'
 
+defineProps({ media: Boolean })
 const { t } = useI18n()
 const firebase = ref(false)
 const status = ref('settings.pushWaiting')

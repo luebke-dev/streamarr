@@ -1017,7 +1017,7 @@ class PlaybackDecisionService:
         effective_client_max_resolution = quality_result.client_max_resolution
 
         source_height = source_info.get("height") or media_file.height
-        limit = RESOLUTION_HEIGHTS.get(effective_client_max_resolution)
+        limit = RESOLUTION_HEIGHTS.get(effective_client_max_resolution) if effective_client_max_resolution else None
         exceeds_height = bool(limit and source_height and source_height > limit)
         direct_reasons: list[str] = []
         direct_stream_reasons: list[str] = []

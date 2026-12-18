@@ -15,7 +15,7 @@
 //! ```text
 //! set -a; . ~/.config/streamarr/testserver.env; set +a
 //! PLAY_BASE="$STREAMARR_BASE_URL" PLAY_TOKEN="$STREAMARR_API_KEY" \
-//!   PLAY_PIN=10.10.60.30 PLAY_CA=/tmp/luebke-ca.pem \
+//!   PLAY_PIN=192.0.2.10 PLAY_CA=/tmp/test-ca.pem \
 //!   cargo run --example play_live_probe
 //! ```
 //!

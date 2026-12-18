@@ -16,7 +16,7 @@
 //!
 //! ```text
 //! GAME_WS='wss://streamarr.example/api/lightrays-ws/<session>' \
-//!   GAME_TICKET='<ws_ticket>' GAME_PIN=10.10.60.30 \
+//!   GAME_TICKET='<ws_ticket>' GAME_PIN=192.0.2.10 \
 //!   GAME_CA=/path/to/ca.pem GAME_SECONDS=45 \
 //!   cargo run --features gamestream --bin game-live-check
 //! ```

@@ -23,8 +23,17 @@ def address(value):
     return host, int(port)
 
 
-def gateway():
-    return os.getenv("STREAMARR_LINK_GATEWAY", "")
+def gateway() -> str:
+    return os.getenv("STREAMARR_LINK_GATEWAY", "").strip() or "link-gateway:443"
+
+
+def gateway_configured() -> bool:
+    """Check configuration syntax without connecting to a possibly disabled service."""
+    try:
+        address(gateway())
+    except ValueError:
+        return False
+    return True
 
 
 def config(private):

@@ -12,6 +12,7 @@ from streamarr.auth.jwt_handler import jwt_handler
 from streamarr.database import get_db_session
 from streamarr.models.device import Device
 from streamarr.models.user import User
+from streamarr.services.game_push import media_changed
 from streamarr.services.permission import PermissionService
 from streamarr.services.websocket import (
     get_websocket_manager,
@@ -131,6 +132,7 @@ async def update_device_status(
                     "updated_at": now.isoformat(),
                 },
             )
+            await media_changed(user_id, device_id, media_guid_value, status_data.get("media_type"), status_data.get("is_playing"))
         break
 
 
@@ -264,3 +266,5 @@ async def websocket_endpoint(
         logger.error("WebSocket error for %s: %s", user_id, e)
     finally:
         await manager.disconnect(connection)
+        if verified_device_id and verified_device_id not in manager.get_connected_device_ids_for_user(user_id):
+            await media_changed(user_id, verified_device_id)

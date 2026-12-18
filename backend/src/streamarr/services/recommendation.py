@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 import redis.asyncio as redis
 from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import aliased, selectinload
 
 from streamarr.config import settings
 from streamarr.metadata.tmdb import TMDB as TmdbClient
@@ -223,7 +223,7 @@ class RecommendationService:
         language_counts: dict[str, float] = defaultdict(float)
         now = datetime.now(UTC)
 
-        async def _weight_for(when: datetime | None, base: float) -> float:
+        def _weight_for(when: datetime | None, base: float) -> float:
             if when is None:
                 return base
             if when.tzinfo is None:
@@ -232,104 +232,30 @@ class RecommendationService:
             decay = math.exp(-age_days / 180.0)
             return base * decay
 
-        # Resolve episode → parent show for genre lookup. Parents are loaded in
-        # bulk (a couple of queries per hop for the whole batch) rather than a
-        # per-item, per-hop SELECT, which for 200 history rows + favorites would
-        # otherwise fan out into several hundred sequential single-row queries.
-        async def _load_parent_chain(
-            items: list[MediaItem],
-        ) -> dict[uuid.UUID, MediaItem]:
-            by_guid: dict[uuid.UUID, MediaItem] = {it.guid: it for it in items}
-            frontier = {
-                it.parent_guid for it in items if it.parent_guid
-            } - set(by_guid)
-            hops = 0
-            while frontier and hops < 3:
-                res = await self.db.execute(
-                    select(MediaItem)
-                    .where(MediaItem.guid.in_(frontier))
-                    .options(selectinload(MediaItem.genres))
-                )
-                next_frontier: set[uuid.UUID] = set()
-                for parent in res.scalars().unique().all():
-                    by_guid[parent.guid] = parent
-                    if parent.parent_guid and parent.parent_guid not in by_guid:
-                        next_frontier.add(parent.parent_guid)
-                frontier = next_frontier
-                hops += 1
-            return by_guid
-
-        def _resolve_root(
-            item: MediaItem, by_guid: dict[uuid.UUID, MediaItem]
-        ) -> MediaItem:
-            cur = item
-            safety = 0
-            while cur.parent_guid and safety < 3:
-                parent = by_guid.get(cur.parent_guid)
-                if parent is None:
-                    break
-                cur = parent
-                safety += 1
-            return cur
-
-        # Viewing history events
-        vh_res = await self.db.execute(
-            select(ViewingHistory, MediaItem)
-            .join(MediaItem, MediaItem.guid == ViewingHistory.media_item_guid)
-            .where(ViewingHistory.user_guid == user_uuid)
-            .order_by(ViewingHistory.last_watched_at.desc())
-            .limit(200)
-            .options(selectinload(MediaItem.genres))
-        )
-        vh_rows = vh_res.all()
-        vh_parents = await _load_parent_chain([item for _vh, item in vh_rows])
-        for vh, item in vh_rows:
-            root = _resolve_root(item, vh_parents)
-            if root.guid in excluded:
-                continue
-            if mt == "MOVIES" and root.media_type.value != "MOVIES":
-                continue
-            if mt == "SHOWS" and root.media_type.value not in ("SHOWS",):
-                continue
-            w = await _weight_for(vh.last_watched_at, 1.0)
-            for g in root.genres or []:
-                genre_counts[g.id] += w
-
-        # Treat favorites and likes as one positive vote per title.
-        votes = await self.db.execute(
-            select(ListItem, MediaItem)
-            .join(List, List.guid == ListItem.list_guid)
-            .join(MediaItem, MediaItem.guid == ListItem.item_guid)
-            .where(
-                List.owner_guid == user_uuid,
-                or_(List.list_type == ListType.FAVORITES,
-                    List.update_source == ListService.LIKED_MEDIA_UPDATE_SOURCE),
-                List.deleted_at.is_(None),
+        # Count each series once, even when a whole season was watched in one day.
+        history = self._title_signals(user_uuid, mt).subquery()
+        votes = self._title_signals(user_uuid, mt, votes=True).subquery()
+        for source, base in ((history, 1.0), (votes, 1.05)):
+            recent = (
+                select(source.c.guid, source.c.latest)
+                .where(source.c.guid.not_in(excluded))
+                .order_by(source.c.latest.desc(), source.c.guid)
             )
-            .order_by(ListItem.created_at.desc())
-            .options(selectinload(MediaItem.genres))
-        )
-        rows = votes.all()
-        parents = await _load_parent_chain([item for _, item in rows])
-        seen = set(excluded)
-        for vote, item in rows:
-            root = _resolve_root(item, parents)
-            if root.guid in seen or root.media_type.value != mt:
-                continue
-            seen.add(root.guid)
-            weight = await _weight_for(vote.created_at, 0.7 * 1.5)
-            for genre in root.genres or []:
-                genre_counts[genre.id] += weight
+            if source is history:
+                recent = recent.limit(200)
+            recent = recent.subquery()
+            rows = await self.db.execute(
+                select(media_genre_table.c.genre_id, recent.c.latest)
+                .join(recent, recent.c.guid == media_genre_table.c.media_item_guid)
+            )
+            for genre_id, latest in rows:
+                genre_counts[genre_id] += _weight_for(latest, base)
 
-        # Top cast (persons) from viewing history items
         top_media_q = (
             select(MediaCast.person_guid, func.count().label("c"))
-            .join(MediaItem, MediaItem.guid == MediaCast.media_item_guid)
-            .join(ViewingHistory, ViewingHistory.media_item_guid == MediaItem.guid)
+            .join(history, history.c.guid == MediaCast.media_item_guid)
             .where(
-                ViewingHistory.user_guid == user_uuid,
-                MediaItem.media_type == mt,
-                MediaItem.guid.not_in(excluded),
+                history.c.guid.not_in(excluded),
                 or_(MediaCast.cast_order.is_(None), MediaCast.cast_order < 10),
             )
             .group_by(MediaCast.person_guid)
@@ -406,33 +332,72 @@ class RecommendationService:
     # ------------------------------------------------------------------
     # Retrieval
     # ------------------------------------------------------------------
-    async def _watched_guids(
-        self, user_uuid: uuid.UUID, mt: str
-    ) -> set[uuid.UUID]:
-        """Items the user has already watched (at any progress > 0)."""
-        res = await self.db.execute(
-            select(ViewingHistory.media_item_guid)
-            .join(MediaItem, MediaItem.guid == ViewingHistory.media_item_guid)
-            .where(
-                ViewingHistory.user_guid == user_uuid,
-                MediaItem.media_type == mt,
+    def _title_signals(self, owner: uuid.UUID, mt: str, *, votes: bool = False):
+        """One timestamp per title, including episodes under seasons or directly under shows."""
+        if votes:
+            source = (
+                select(ListItem.item_guid.label("item"), ListItem.created_at.label("at"))
+                .join(List, List.guid == ListItem.list_guid)
+                .where(
+                    List.owner_guid == owner,
+                    List.deleted_at.is_(None),
+                    or_(
+                        List.list_type == ListType.FAVORITES,
+                        List.update_source == ListService.LIKED_MEDIA_UPDATE_SOURCE,
+                    ),
+                )
             )
+        else:
+            source = select(
+                ViewingHistory.media_item_guid.label("item"),
+                ViewingHistory.last_watched_at.label("at"),
+            ).where(
+                ViewingHistory.user_guid == owner,
+                or_(
+                    ViewingHistory.is_completed.is_(True),
+                    ViewingHistory.progress_seconds > 0,
+                    ViewingHistory.progress_percentage > 0,
+                ),
+            )
+        signals = source.subquery()
+        query = select(func.max(signals.c.at).label("latest")).select_from(signals)
+        if mt == "SHOWS":
+            child, parent = aliased(MediaItem), aliased(MediaItem)
+            query = (
+                query.join(child, child.guid == signals.c.item)
+                .outerjoin(parent, parent.guid == child.parent_guid)
+                .join(MediaItem, MediaItem.guid == func.coalesce(parent.parent_guid, child.parent_guid, child.guid))
+            )
+        else:
+            query = query.join(MediaItem, MediaItem.guid == signals.c.item)
+        return (
+            query.add_columns(MediaItem.guid.label("guid"))
+            .where(MediaItem.media_type == mt)
+            .group_by(MediaItem.guid)
         )
-        return {row[0] for row in res.all()}
+
+    async def _watched_guids(self, user_uuid: uuid.UUID, mt: str) -> set[uuid.UUID]:
+        history = self._title_signals(user_uuid, mt).subquery()
+        return set(await self.db.scalars(select(history.c.guid)))
 
     async def _recent_anchors(
-        self, user_uuid: uuid.UUID, mt: str, limit: int = 5
+        self, user_uuid: uuid.UUID, mt: str, limit: int = 5, *, include_votes: bool = False
     ) -> list[MediaItem]:
-        """Recent completions + top favorites as anchor seeds for retrieval."""
+        # Keep "Because you watched" literal. Only "For you" can use unwatched likes.
+        signals = self._title_signals(user_uuid, mt)
+        if include_votes:
+            signals = signals.union_all(self._title_signals(user_uuid, mt, votes=True))
+        signals = signals.subquery()
+        latest = (
+            select(signals.c.guid, func.max(signals.c.latest).label("at"))
+            .group_by(signals.c.guid)
+            .subquery()
+        )
         res = await self.db.execute(
             select(MediaItem)
-            .join(ViewingHistory, ViewingHistory.media_item_guid == MediaItem.guid)
-            .where(
-                ViewingHistory.user_guid == user_uuid,
-                MediaItem.media_type == mt,
-                MediaItem.guid.not_in(self.excluded(user_uuid)),
-            )
-            .order_by(ViewingHistory.last_watched_at.desc())
+            .join(latest, latest.c.guid == MediaItem.guid)
+            .where(MediaItem.guid.not_in(self.excluded(user_uuid)))
+            .order_by(latest.c.at.desc(), MediaItem.guid)
             .limit(limit)
             .options(
                 selectinload(MediaItem.external_ids),
@@ -767,7 +732,7 @@ class RecommendationService:
 
         candidates: list[uuid.UUID] = []
         if not is_cold:
-            for anchor in await self._recent_anchors(user_uuid, mt, limit=5):
+            for anchor in await self._recent_anchors(user_uuid, mt, limit=5, include_votes=True):
                 anchor_ids = await self.retrieve_by_anchor(anchor, mt, limit=40)
                 for g in anchor_ids:
                     if g not in watched and g not in candidates:

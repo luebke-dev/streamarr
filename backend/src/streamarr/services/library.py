@@ -12,6 +12,7 @@ from typing import Any, Unpack
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
+from sqlmodel import col
 
 from streamarr.libraries import get_registered_plugins
 from streamarr.models.library import Library
@@ -324,7 +325,7 @@ class LibraryService:
             for kind in self._plugin_classes
             for field in ("library_path", "enable_library", "enabled")
         ]
-        rows = await self.db.scalars(select(Setting).where(Setting.key.in_(keys)))
+        rows = await self.db.scalars(select(Setting).where(col(Setting.key).in_(keys)))
         stored = {item.key: item.value for item in rows}
         changes = {}
         active = {row.type for row in existing if row.enabled}

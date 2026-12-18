@@ -9,6 +9,8 @@
     :data-couch-decorative="couchDecorative ? 'true' : undefined"
     :aria-current="couchFocused ? 'true' : undefined"
     @click="handleClick"
+    @contextmenu="openActions"
+    @keydown.shift.f10="openActions"
     @keydown.enter="handleClick"
     @keydown.space.prevent="handleClick"
   >
@@ -73,7 +75,12 @@
       {{ ageBadge }}
     </q-badge>
     <div v-if="badges?.local" class="file-badges">
-      <q-icon name="mdi-check-circle" color="green-4" size="14px" :aria-label="$t('common.onServer')" />
+      <q-icon
+        name="mdi-check-circle"
+        color="green-4"
+        size="14px"
+        :aria-label="$t('common.onServer')"
+      />
       <span v-if="badges.resolution">{{ badges.resolution }}</span>
       <span v-if="badges.hdr">HDR</span>
       <q-tooltip>{{ $t('common.onServer') }}</q-tooltip>
@@ -86,18 +93,44 @@
       :value="badges.progress / 100"
       :aria-label="$t('common.posterProgress')"
     />
+    <button
+      v-if="actionGuid"
+      type="button"
+      class="poster-actions"
+      aria-haspopup="dialog"
+      :aria-label="$t('common.posterActions', { title })"
+      @click.stop="openActions"
+      @keydown.stop
+    >
+      <q-icon name="mdi-dots-horizontal" size="21px" />
+    </button>
+    <PosterActions
+      v-if="actionsOpen && actionGuid"
+      :key="actionGuid"
+      :guid="actionGuid"
+      :media="media"
+      :title="title"
+      :image-url="imageUrl"
+      :type="type"
+      @details="handleClick"
+      @close="actionsOpen = false"
+    />
   </q-card>
 </template>
 
 <script>
 import { usePosterBadges } from 'src/composables/usePosterBadges'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { computed, ref } from 'vue'
+import { localMediaGuid, isMediaGuid } from 'src/utils/posters'
+import { computed, ref, defineAsyncComponent, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 
 export default {
   name: 'PosterCard',
-  components: { ArtworkImage },
+  components: {
+    ArtworkImage,
+    PosterActions: defineAsyncComponent(() => import('./PosterActions.vue')),
+  },
   props: {
     media: Object,
     /**
@@ -193,10 +226,34 @@ export default {
     const isMusic = computed(() => ['music', 'artist', 'album', 'song'].includes(props.type))
 
     const card = ref(null)
+    const actionsOpen = ref(false)
+    const actionGuid = computed(() => {
+      const item = props.media
+      if (
+        !props.clickable ||
+        props.couchDecorative ||
+        process.env.STREAMARR_DEMO ||
+        item?.parent_guid
+      )
+        return null
+      const kind = (item?.media_type || item?.type || item?.item_type || '').toUpperCase()
+      if (!['SHOWS', 'SHOW', 'MOVIES', 'MOVIE'].includes(kind)) return null
+      const guid = localMediaGuid(item)
+      return isMediaGuid(guid) ? guid : null
+    })
+    watch(actionGuid, () => {
+      actionsOpen.value = false
+    })
+    function openActions(event) {
+      if (!actionGuid.value) return
+      event.preventDefault()
+      actionsOpen.value = true
+    }
     const badges = usePosterBadges(card, () => props.media)
     const minimum = computed(() => badges.value?.min_age ?? props.minAge ?? props.media?.min_age)
     const ageBadge = computed(() => {
-      const rating = badges.value?.content_rating || props.contentRating || props.media?.content_rating
+      const rating =
+        badges.value?.content_rating || props.contentRating || props.media?.content_rating
       return rating || (minimum.value != null ? `${minimum.value}+` : null)
     })
 
@@ -295,6 +352,9 @@ export default {
 
     return {
       card,
+      actionsOpen,
+      actionGuid,
+      openActions,
       badges,
       failedUrl,
       coverHue,
@@ -330,6 +390,8 @@ export default {
 .file-badges {
   position: absolute;
   left: 7px;
+  max-width: calc(100% - 52px);
+  flex-wrap: wrap;
   bottom: 9px;
   display: flex;
   align-items: center;
@@ -348,6 +410,24 @@ export default {
   max-width: 62%;
   flex-wrap: wrap;
   row-gap: 2px;
+}
+.poster-actions {
+  position: absolute;
+  bottom: 7px;
+  right: 6px;
+  width: 36px;
+  height: 36px;
+  border: none;
+  color: white;
+  background: rgba(8, 11, 16, 0.86);
+  border-radius: 50%;
+  cursor: pointer;
+}
+@media (hover: hover) and (pointer: fine) {
+  .poster-card:not(:hover):not(:focus-within) .poster-actions {
+    opacity: 0;
+    pointer-events: none;
+  }
 }
 .age-badge {
   top: 8px;

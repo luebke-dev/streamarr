@@ -19,7 +19,7 @@ license = "proprietary"
 #
 # Building with `--features spike` requires the GStreamer development packages
 # plus a decoder — including the RPM Fusion "freeworld" packages on Fedora, or
-# the app gets no hardware decode (docs/plans/spike-01-gstreamer.md).
+# the app gets no hardware decode.
 
 [dependencies]
 libc = "0.2"
@@ -58,10 +58,7 @@ gstreamer-sdp = { version = "0.23", optional = true }
 gstreamer-webrtc = { version = "0.23", optional = true, features = ["v1_18", "v1_22"] }
 glib = { version = "0.20", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"], optional = true }
-# `native-tls` (not `rustls`) is deliberate: it uses the system trust store,
-# which is where the internal `Luebke Internal CA` is installed. rustls would
-# need the CA bundled or loaded explicitly, and the WebSocket upgrade runs over
-# the same internal TLS endpoint as the REST API.
+# Use system trust anchors for both HTTPS and WebSocket connections.
 #
 # The `default-features = false` + explicit `connect`/`handshake`/`native-tls`
 # combination mirrors what the client needs and nothing more.

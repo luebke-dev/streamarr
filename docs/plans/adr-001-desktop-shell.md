@@ -2,7 +2,7 @@
 
 Status: Angenommen
 Datum: 2026-09-27
-Kontext: Phase 0 des [Desktop-App-Plans](desktop-app.md)
+Kontext: Wahl der Desktop-Shell
 
 ## Fragestellung
 
@@ -104,8 +104,7 @@ sichtbare Folge bleibt.
 
 Zu beachten: **das Gate ist nur auf Linux ein Gate.** Tauri nutzt auf Windows
 WebView2 und damit Chromium, nicht WebKitGTK — die Engine-Schwäche, die diese ADR
-als Risiko benennt, existiert dort nicht. Siehe
-[spike-02-fenster.md](spike-02-fenster.md).
+als Risiko benennt, existiert dort nicht.
 
 ## Nicht gewählte Alternativen — Begründung
 

@@ -1,0 +1,42 @@
+name: Commit checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Check new commit messages
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 scripts/check_commits.py --range "$BASE" "$HEAD"
+      - name: Run repository hooks
+        run: |
+          python3 -m pip install 'prek==0.5.0'
+          prek run check-merge-conflict detect-private-key check-toml check-yaml versions internal-notes network-examples --all-files
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24.x"
+          cache: false
+      - name: Scan incoming commits for secrets
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          go install github.com/zricethezav/gitleaks/v8@v8.24.3
+          revision="$BASE..$HEAD"
+          if [[ "$BASE" =~ ^0+$ ]]; then revision="$HEAD"; fi
+          gitleaks git --log-opts="$revision" --redact --no-banner

@@ -87,10 +87,8 @@ pub fn load_profiles(root: &std::path::Path) -> Result<ProfileStore, String> {
 
 /// Creates the default profile for a fresh installation.
 ///
-/// Seeded with the project's own server so a user of this deployment can log in
-/// without typing an address; anyone else edits it. The profile is written to disk so
-/// the address is visible and editable from the first launch, not hidden in a
-/// default.
+/// Start with the local Compose endpoint. Users can edit the address in the
+/// profile. An existing active profile always takes precedence.
 pub fn seed_default_profile(root: &std::path::Path) -> Result<Profile, String> {
     let mut store = load_profiles(root)?;
     if let Some(active) = store.active() {

@@ -1,4 +1,4 @@
-# Local desktop receiver for Dolores
+# Desktop playback and remote control
 
 The desktop can receive `play_media` and `play_command` while the library is open,
 not only while a player is mounted. A remote start brings its window forward.
@@ -42,7 +42,7 @@ unless an explicit `STREAMARR_RENDER_FRAME_PATH` is supplied for the isolated te
 exercise HTTPS media with `STREAMARR_CHECK_SERVER` set to the server URL. `STREAMARR_CHECK_START` sets its resume position.
 No credentials or stream URL are printed. Property observers use native numeric
 and boolean formats, independent of GTK/MPV locale.
-Generate its clip inside the build environment using:
+Run the local check from `frontend/src-tauri` with FFmpeg and libmpv installed.
 
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=960x540:rate=30 \
@@ -52,10 +52,7 @@ cargo run --release --features libmpv --bin embedded-check
 ```
 
 The diagnostic mutes its audio output. Verify real audio separately with existing
-media before replacing the installed binary. Keep the previous
-working binary as `~/.local/lib/streamarr/Streamarr.standard-backup`, save the current
-media ID/position/play state, and restore that snapshot immediately if the candidate
-does not produce confirmed progress within 20 seconds.
+media before replacing the installed binary.
 
 Validation covers remote starts from the library, native controls, malformed seek
 values, owner checks, connection metadata, capability registration and web token

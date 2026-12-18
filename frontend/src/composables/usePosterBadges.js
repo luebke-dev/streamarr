@@ -2,7 +2,7 @@ import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { api } from 'boot/axios'
 import { useAuthStore } from 'src/stores/auth'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
-import { localMediaGuid } from 'src/utils/posters'
+import { localMediaGuid, isMediaGuid } from 'src/utils/posters'
 
 // Collect intersections across rows in one request. Never store viewing history in artwork.
 const pending = new Set()
@@ -51,7 +51,7 @@ export function usePosterBadges(card, media) {
       [() => auth.user?.guid, getConfiguredServerUrl, () => localMediaGuid(media())],
       ([user, server, guid], _, cleanup) => {
         badges.value = null
-        if (!user || !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(guid)) return
+        if (!user || !isMediaGuid(guid)) return
         let active = true
         const reader = {
           id: guid.toLowerCase(),

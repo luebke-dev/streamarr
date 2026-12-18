@@ -30,7 +30,6 @@ async function mountDialog(props = {}) {
   const { mount } = await import('@vue/test-utils')
   const { default: Dialog } = await import('src/components/DesktopReportDialog.vue')
   const Comp = defineComponent({
-    components: { Dialog },
     setup() {
       return () => h(Dialog, { modelValue: true, ...props })
     },

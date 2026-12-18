@@ -13,7 +13,7 @@ from streamarr.utils.extra_data import load_extra_data
 from ...auth.dependencies import get_current_superuser, get_current_user
 from ...database import get_db_session
 from ...models.device import Device
-from ...models.media import MediaFile, MediaItem
+from ...models.media import MediaFile, MediaItem, MediaType
 from ...models.user import User
 from ...schemas.activity_log import ActivityLogCreate, ActivityLogRead
 from ...schemas.device import (
@@ -1125,6 +1125,68 @@ async def list_active_device_sessions(
 ):
     """List all live client sessions."""
     return await _active_sessions_response(session)
+
+
+def _video_scene(path: str, position: int) -> bytes | None:
+    """Read one cell from the existing 10x10 seek preview, never launch an encoder."""
+    from io import BytesIO
+
+    from PIL import Image
+
+    from streamarr.services import trickplay
+
+    sheet, cell = divmod(max(position, 0) // 10, 100)
+    try:
+        # ffmpeg's image2 sequence starts at one. Use the actual tile size
+        # since the generator preserves the aspect ratio of each video.
+        sprite = trickplay.cache_dir(path) / f"sprite_{sheet + 1:03d}.webp"
+        with Image.open(sprite, formats=["WEBP"]) as image:
+            if image.width > 6400 or image.height > 6400:
+                return None
+            w, h = image.width // 10, image.height // 10
+            if not w or not h or image.width % 10 or image.height % 10:
+                return None
+            y, x = divmod(cell, 10)
+            frame = image.crop((x * w, y * h, (x + 1) * w, (y + 1) * h))
+            out = BytesIO()
+            frame.convert("RGB").save(out, "JPEG", quality=88)
+            return out.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        return None
+
+
+@router.get("/by-id/{device_id}/scene/{media_guid}")
+async def get_device_video_scene(
+    device_id: str,
+    media_guid: UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Only the account's current movie or episode, at the device-reported position."""
+    import asyncio
+
+    from fastapi import Response
+
+    from ...services.media_access import require_media_play_access
+
+    device = await DeviceService(session).get_by_device_id(current_user.guid, device_id)
+    if not device or not device.is_active or device.current_media_guid != media_guid:
+        raise HTTPException(status_code=404, detail="Playback not found")
+    item = await session.get(MediaItem, media_guid)
+    if not item or item.media_type not in (MediaType.MOVIES, MediaType.EPISODES):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    user, permissions = await _get_device_permission_context(session, current_user, device)
+    require_media_play_access(user, permissions, item)
+    paths = (await session.scalars(
+        select(MediaFile.file_path).where(MediaFile.media_item_guid == media_guid).limit(2)
+    )).all()
+    # Do not guess the edition when two different cuts are available.
+    headers = {"Cache-Control": "private, no-store"}
+    if len(paths) == 1:
+        frame = await asyncio.to_thread(_video_scene, paths[0], device.current_playback_position or 0)
+        if frame:
+            return Response(frame, media_type="image/jpeg", headers=headers)
+    return Response(status_code=204, headers=headers)
 
 
 @router.post("/by-id/{device_id}/commands", response_model=DeviceCommandResponse)

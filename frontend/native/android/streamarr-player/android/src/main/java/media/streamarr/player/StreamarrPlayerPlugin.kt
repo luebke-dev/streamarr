@@ -126,6 +126,7 @@ class StreamarrPlayerPlugin : Plugin() {
 
     override fun handleOnResume() {
         super.handleOnResume()
+        RemoteMedia.foreground = true
         pad?.resume()
     }
 
@@ -186,6 +187,7 @@ class StreamarrPlayerPlugin : Plugin() {
     override fun handleOnPause() {
         releaseGameInputs()
         pad?.pause()
+        RemoteMedia.foreground = false
         super.handleOnPause()
     }
 
@@ -701,7 +703,7 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     override fun handleOnDestroy() {
-        RemoteMedia.clear(context.applicationContext)
+        RemoteMedia.detach(context.applicationContext)
         stopNetworkWatch?.invoke()
         stopNetworkWatch = null
         // Released here and not only in `stop()`: an app that is killed from the recents

@@ -18,7 +18,8 @@ RUN apt-get update && \
     rm -rf /var/lib/apt/lists/* && \
     useradd -m -u 1000 app && \
     mkdir -p /data /downloads && \
-    chown -R app:app /data /downloads
+    chown -R app:app /data /downloads && \
+    chgrp 1001 /data && chmod g+w /data
 
 COPY --from=builder /build/target/release/usenet-downloader /usr/local/bin/usenet-downloader
 

@@ -39,6 +39,7 @@ export function useFavorite(targetSource) {
       if (current?.guid !== target.guid || current?.typePrefix !== target.typePrefix) return
       isFavorited.value = response.data.is_favorited
       monitored.value = response.data.monitored ?? false
+      return true
     } catch (err) {
       logger.error('Error checking favorite status:', err)
     }

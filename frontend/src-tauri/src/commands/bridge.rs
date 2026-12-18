@@ -1,15 +1,7 @@
 //! The WebView's transport: authenticated HTTP, executed by the shell.
 //!
-//! This is the piece that makes the embedded web interface work at all, and the reason
-//! is worth stating plainly. The interface is a browser application: it builds URLs
-//! itself and calls the API with axios. On the web that is fine. Here it cannot work,
-//! for two measured reasons:
-//!
-//! 1. **The webview cannot reach the server.** `streamarr.luebke.internal` resolves to
-//!    an address that does not answer, so every request hung for 20 seconds. The app
-//!    works around that with an IP pin, which the *shell* holds — the page has no way
-//!    to apply it. Entering the IP directly instead is not an option either: the
-//!    certificate covers `*.luebke.internal` only, so TLS fails (verified).
+//! 1. Only the shell can apply a profile's split-DNS override while preserving
+//!    the hostname used for TLS certificate validation.
 //! 2. **Two places holding credentials is two places to get it wrong.** The page keeps
 //!    tokens in `localStorage`, where any script on the page can read them, and the
 //!    shell keeps them in the OS keyring. Whichever wins, the other is a stale copy.

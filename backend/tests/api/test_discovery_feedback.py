@@ -74,3 +74,56 @@ async def test_hidden_titles_do_not_train_positive_genre_weights(db_session, tes
     await service.set_excluded(test_user.guid, item, True)
     profile = await service.build_user_profile(test_user.guid, "MOVIES")
     assert profile.genre_weights == {}
+
+
+async def test_episode_history_and_votes_are_distinct_title_signals(
+    db_session, test_user, test_user2
+):
+    from streamarr.models.genre import Genre
+    from streamarr.models.viewing_history import ViewingHistory
+
+    owner = test_user.guid
+    show, liked, untouched = [
+        MediaItem(title=title, media_type=MediaType.SHOWS, genres=[Genre(name=title)])
+        for title in ("Drama", "Comedy", "Western")
+    ]
+    db_session.add_all([show, liked, untouched])
+    await db_session.flush()
+    season = MediaItem(
+        title="Season", media_type=MediaType.SEASONS, parent_guid=show.guid
+    )
+    db_session.add(season)
+    await db_session.flush()
+    for parent in (season, season, show):
+        episode = MediaItem(
+            title="Ep", media_type=MediaType.EPISODES, parent_guid=parent.guid
+        )
+        db_session.add(episode)
+        await db_session.flush()
+        db_session.add(
+            ViewingHistory(
+                user_guid=owner, media_item_guid=episode.guid, progress_seconds=60
+            )
+        )
+    db_session.add(ViewingHistory(user_guid=owner, media_item_guid=untouched.guid))
+    await db_session.commit()
+    await ListService(db_session).set_liked(
+        user_guid=owner, media_item=liked, liked=True
+    )
+    service = RecommendationService(db_session)
+    assert await service._watched_guids(owner, "SHOWS") == {show.guid}
+    assert [a.guid for a in await service._recent_anchors(owner, "SHOWS")] == [
+        show.guid
+    ]
+    assert {
+        a.guid
+        for a in await service._recent_anchors(owner, "SHOWS", include_votes=True)
+    } == {show.guid, liked.guid}
+    assert not await service._recent_anchors(
+        test_user2.guid, "SHOWS", include_votes=True
+    )
+    profile = await service.build_user_profile(owner, "SHOWS")
+    assert len(profile.genre_weights) == 2
+    assert all(0.45 < w < 0.55 for w in profile.genre_weights.values())
+    await service.set_excluded(owner, show, True)
+    assert not await service._recent_anchors(owner, "SHOWS")
