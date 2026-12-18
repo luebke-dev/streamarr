@@ -210,7 +210,7 @@
       </div>
     </q-drawer>
 
-    <q-page-container :style="audioPlayerPadding">
+    <q-page-container class="main-pages">
       <!-- Global Banners -->
       <GlobalBanners />
       <FriendRequestBanner />
@@ -223,15 +223,10 @@
       <router-view v-if="route.name!=='play'" />
     </q-page-container>
 
-    <AudioPlayer :bottom-offset="isMobile ? mobileNavHeight : 0" />
-
-    <!--
-      Bottom navigation, phone only. Four destinations is the Spotify-shaped decision:
-      home, search, library, history are what a viewer reaches for; everything else
-      (settings, account, admin) stays in the header's user menu.
-    -->
-    <q-footer v-if="isMobile" class="mobile-nav bg-dark">
-      <nav class="mobile-nav__bar" :aria-label="$t('mobileNav.label')">
+    <!-- Quasar reserves the measured height of the whole stack, including the safe area. -->
+    <q-footer v-if="isMobile || audioPlayerStore.isVisible" class="app-footer bg-dark">
+      <AudioPlayer />
+      <nav v-if="isMobile" class="mobile-nav__bar" :aria-label="$t('mobileNav.label')">
         <button
           v-for="tab in mobileTabs"
           :key="tab.key"
@@ -516,9 +511,6 @@ onUnmounted(() => document.removeEventListener('streamarr-tv', tvAction))
  */
 const isMobile = computed(() => isAndroidApp() || $q.screen.lt.md)
 
-/** Height of the bottom bar. The audio player sits on top of it, not underneath. */
-const mobileNavHeight = 56
-
 const librarySheetOpen = ref(false)
 
 const activeTab = computed(() =>
@@ -576,13 +568,6 @@ watch(
     librarySheetOpen.value = false
   },
 )
-
-// The player floats above the bottom bar, so the page needs room for both.
-const audioPlayerPadding = computed(() => ({
-  paddingBottom: audioPlayerStore.isVisible
-    ? `${68 + (isMobile.value ? mobileNavHeight : 0)}px`
-    : '0px',
-}))
 
 // Search functions
 function openSearch() {
@@ -886,18 +871,25 @@ onUnmounted(() => {
   }
 }
 
-.mobile-nav {
-  // Below the audio player (2000) and below modals, above page content.
+.app-footer {
   z-index: 1500;
-  border-top: 1px solid rgba(255, 255, 255, 0.12);
-  // Respect the gesture bar at the bottom of a modern Android phone.
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-inline: env(safe-area-inset-left, 0px) env(safe-area-inset-right, 0px);
+
+  // Quasar observes the content box. Inset changes must resize that box too.
+  &::after {
+    content: '';
+    display: block;
+    height: env(safe-area-inset-bottom, 0px);
+  }
 }
 
 .mobile-nav__bar {
+  position: relative;
+  background: var(--q-dark);
+  border-top: 1px solid rgba(255, 255, 255, 0.12);
   display: flex;
   align-items: stretch;
-  height: 56px;
+  min-height: 56px;
 }
 
 .mobile-nav__item {

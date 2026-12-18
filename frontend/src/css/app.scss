@@ -11,8 +11,8 @@ body.cordova {
   .q-drawer {
     padding-top: env(safe-area-inset-top);
   }
-  .q-footer,
-  .q-page-container > :last-child {
+  // MainLayout handles this once on its measured footer. Preserve page spacing.
+  .q-page-container:not(.main-pages) > :last-child {
     padding-bottom: env(safe-area-inset-bottom);
   }
 }
