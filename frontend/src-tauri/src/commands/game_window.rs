@@ -774,7 +774,10 @@ impl Window {
             // Neutralize held buttons and sticks before accepting new input.
             self.wait_release = true;
         }
-        self.options.pad_mouse = hud.input_profile.as_ref().is_some_and(|input| input.pad_mouse);
+        self.options.pad_mouse = hud
+            .input_profile
+            .as_ref()
+            .is_some_and(|input| input.pad_mouse);
         if self.embedded {
             if let Some(input) = hud.input_profile.as_ref() {
                 self.options.relative = input.relative;
@@ -1235,17 +1238,28 @@ mod tests {
             options.pad_mouse = mouse;
             for pressed in [true, false] {
                 // SAFETY: Start is one of the virtual buttons allocated above.
-                assert_eq!(unsafe {
-                    sys::SDL_JoystickSetVirtualButton(joystick, Button::Start as i32, pressed as u8)
-                }, 0);
+                assert_eq!(
+                    unsafe {
+                        sys::SDL_JoystickSetVirtualButton(
+                            joystick,
+                            Button::Start as i32,
+                            pressed as u8,
+                        )
+                    },
+                    0
+                );
                 api.update();
                 let mut events = Vec::new();
                 session.poll(true, &options, &mut HashSet::new(), |m| {
                     events.push(m);
                     true
                 });
-                assert!(events.contains(&json!({"type":"gamepadbutton","index":9,"pressed":pressed})));
-                session.poll(true, &options, &mut HashSet::new(), |_| panic!("duplicate edge"));
+                assert!(
+                    events.contains(&json!({"type":"gamepadbutton","index":9,"pressed":pressed}))
+                );
+                session.poll(true, &options, &mut HashSet::new(), |_| {
+                    panic!("duplicate edge")
+                });
             }
         }
         // SAFETY: all writes use valid axes/buttons of the still-attached device.

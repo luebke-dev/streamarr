@@ -228,7 +228,6 @@ pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
     }
 }
 
-
 /// Starts native playback for a media item.
 ///
 /// `start_override` lets the UI ignore the stored position — the "start over" button next
@@ -395,7 +394,9 @@ pub async fn play_media(
             }
         } else if !game_overlay.unwrap_or(false) && requested.is_finite() && requested > 0. {
             // The server keeps this offset for HLS. mpv seeks direct files locally.
-            path.push_str(&format!("&start_position={requested:.3}&direct_file_seek=true"));
+            path.push_str(&format!(
+                "&start_position={requested:.3}&direct_file_seek=true"
+            ));
         }
         let response = client
             .raw_request(&RawRequest {
@@ -1254,9 +1255,12 @@ fn monitor(
                 drop(guard);
                 if !completed {
                     log::warn!("Playback interrupted at {position:.1}/{duration:.1}s (mpv error: {failed})");
-                    let _ = app.emit("player:error", serde_json::json!({
-                        "message": "Wiedergabe unterbrochen", "position": position
-                    }));
+                    let _ = app.emit(
+                        "player:error",
+                        serde_json::json!({
+                            "message": "Wiedergabe unterbrochen", "position": position
+                        }),
+                    );
                     mpv.stop();
                     return;
                 }
