@@ -416,8 +416,13 @@ fn refresh_rotates_the_token_on_the_server() {
     let Some(source) = read("backend/src/streamarr/api/v1/auth.py") else {
         return;
     };
+    let dependencies = read("backend/src/streamarr/auth/dependencies.py").unwrap();
+    let rotation = read("backend/src/streamarr/auth/token_revocation.py").unwrap();
     assert!(
-        source.contains("mark_refresh_rotated"),
+        source.contains("Depends(verify_refresh_token)")
+            && dependencies.contains("await consume_refresh(")
+            && rotation.contains("redis.eval(")
+            && rotation.contains("'NX'"),
         "der Refresh-Endpunkt rotiert das Token nicht mehr — die Einmal-Annahme \
          des Clients ist dann unnötig streng"
     );

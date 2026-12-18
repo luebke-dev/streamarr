@@ -1,5 +1,8 @@
 <template>
-  <MediaFilesTableBase
+  <MediaItemsTable
+    :rows-per-page-options="[5, 10, 20]"
+    empty-icon="mdi-folder-open"
+    no-data-icon="mdi-folder-off"
     :rows="files"
     :columns="fileColumns"
     :title="$t('common.files')"
@@ -107,14 +110,14 @@
         </q-td>
       </q-tr>
     </template>
-  </MediaFilesTableBase>
+  </MediaItemsTable>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import MediaFilesTableBase from 'src/components/MediaFilesTableBase.vue'
+import MediaItemsTable from 'src/components/MediaItemsTable.vue'
 import { formatFileSize, formatDuration, getFileName } from 'src/composables/useMediaFormatters'
 
 defineProps({

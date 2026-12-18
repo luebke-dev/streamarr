@@ -14,23 +14,11 @@
       @update:filters="config.filters = $event"
     />
   </q-expansion-item>
-  <q-select
-    v-model="config.list_guid"
-    :label="$t('pageLayouts.list')"
-    :options="listOptions"
-    emit-value
-    map-options
-    outlined
-    dense
-    clearable
-  />
-  <q-input
-    v-model="config.list_update_source"
-    :label="options.labels.listUpdateSource"
-    outlined
-    dense
-    clearable
-    :hint="options.labels.listUpdateSourceHint"
+  <ListSourceFields
+    v-model:list-guid="config.list_guid"
+    v-model:update-source="config.list_update_source"
+    :labels="options.labels"
+    :list-options="listOptions"
   />
   <q-input
     v-model="config.list_update_source_prefix"
@@ -61,6 +49,7 @@
 </template>
 
 <script setup>
+import ListSourceFields from './ListSourceFields.vue'
 import { computed } from 'vue'
 import MediaFiltersForm from './MediaFiltersForm.vue'
 

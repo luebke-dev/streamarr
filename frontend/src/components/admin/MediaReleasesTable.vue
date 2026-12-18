@@ -1,5 +1,5 @@
 <template>
-  <MediaReleasesTableBase
+  <MediaItemsTable
     :rows="releases"
     :columns="releaseColumns"
     :title="$t('common.releases')"
@@ -40,7 +40,10 @@
         :class="{ 'blacklisted-row': props.row.blacklisted_reason }"
       >
         <q-td key="title" :props="props" class="release-title-cell">
-          <div class="release-title" :class="props.row.blacklisted_reason ? 'text-grey-6' : 'text-white'">
+          <div
+            class="release-title"
+            :class="props.row.blacklisted_reason ? 'text-grey-6' : 'text-white'"
+          >
             {{ props.row.title }}
             <q-badge v-if="props.row.blacklisted_reason" color="red" class="q-ml-sm">
               <q-icon name="mdi-cancel" size="xs" class="q-mr-xs" />
@@ -159,14 +162,14 @@
         </q-td>
       </q-tr>
     </template>
-  </MediaReleasesTableBase>
+  </MediaItemsTable>
 </template>
 
 <script setup>
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
-import MediaReleasesTableBase from 'src/components/MediaReleasesTableBase.vue'
+import MediaItemsTable from 'src/components/MediaItemsTable.vue'
 import { formatFileSize } from 'src/composables/useMediaFormatters'
 import {
   getScoreColor,

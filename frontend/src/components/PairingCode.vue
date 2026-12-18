@@ -1,7 +1,7 @@
 <template>
-  <div class="text-center column items-center" style="max-width: 230px">
+  <div class="text-center column items-center no-wrap full-width" style="max-width: 220px">
     <template v-if="!problem && !result">
-      <canvas ref="canvas" style="width: 220px; height: 220px; border-radius: 10px" />
+      <canvas ref="canvas" class="full-width" style="border-radius: 10px" />
       <strong class="text-h5 q-mt-sm" style="letter-spacing: 0.15em">{{ code }}</strong>
       <div class="text-caption text-grey-4">{{ $t('auth.deviceQrSubtitle') }}</div>
       <div class="text-caption q-mt-sm">{{ $t('auth.qrRemaining', { seconds }) }}</div>
@@ -25,7 +25,7 @@
 </template>
 <script setup>
 import { onMounted, onBeforeUnmount, ref, nextTick } from 'vue'
-import { createPairing, pollPairing } from 'src/services/qrPairing'
+import { createPairing, pollLocalPairing, pollPairing } from 'src/services/qrPairing'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
 const props = defineProps({ login: { type: Function, required: true } })
@@ -73,24 +73,29 @@ async function start() {
     if (signal.aborted) return
     await QR.toCanvas(canvas.value, pair.qr, { width: 440, margin: 4 })
     if (signal.aborted) return
+    // qrcode also sets inline CSS dimensions. Keep the high-resolution bitmap,
+    // but let the available column width determine its square display size.
+    canvas.value.style.removeProperty('width')
+    canvas.value.style.removeProperty('height')
     code.value = pair.code
     expiry = pair.expires
     clock = setInterval(() => {
       seconds.value = Math.max(0, Math.ceil((expiry - Date.now()) / 1000))
       if (!seconds.value) fail('qrExpired')
     }, 1000)
+    const native = isAndroidApp() || isDesktopApp()
+    const known = getConfiguredServerUrl(window.location.origin).replace(/\/+$/, '')
+    const receive = !native && known === window.location.origin ? pollLocalPairing : pollPairing
     let failures = 0
     async function poll() {
       if (signal.aborted) return
       if (!document.hidden) {
         try {
-          const answer = await pollPairing(pair, signal)
+          const answer = await receive(pair, signal)
           if (signal.aborted) return
           failures = 0
           if (answer) {
-            const known = getConfiguredServerUrl(window.location.origin).replace(/\/+$/, '')
-            if (answer.server !== known && !isAndroidApp() && !isDesktopApp())
-              return fail('qrMismatch')
+            if (answer.server !== known && !native) return fail('qrMismatch')
             clearInterval(clock)
             result.value = answer
             if (answer.server === known) await accept()

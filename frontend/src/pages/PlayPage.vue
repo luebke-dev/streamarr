@@ -234,8 +234,6 @@ import PartyDialog from 'components/PartyDialog.vue'
 import { usePartyStore } from 'stores/party'
 import { usePartyWebSocket } from 'src/composables/usePartyWebSocket'
 import {
-  getMediaStreams,
-  getCodecCapabilities,
   startPlayback as startUnifiedPlayback,
   getDirectFileUrl,
   getPlaylistUrl,
@@ -262,7 +260,7 @@ import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
 import { useBookPlayback } from 'src/composables/useBookPlayback'
 import { usePlaybackTitles } from 'src/composables/usePlaybackTitles'
 import { useNativePlaybackExtras } from 'src/composables/useNativePlaybackExtras'
-import { recoveryQuality, serverQualities } from 'src/composables/nativePlaybackExtras'
+import { useNativeQuality } from 'src/composables/useNativeQuality'
 import { usePlayerControls, DEFAULT_TRANSCODE_OPTIONS, transcodeResolution } from 'src/composables/usePlayerControls'
 import { useGameLaunch } from 'src/composables/useGameLaunch'
 import { useNextDownload } from 'src/composables/useNextDownload'
@@ -1050,27 +1048,24 @@ watch(desktopSession, (session) => {
 async function changeDesktopQuality(index) {
   const height = qualityChoices.value[index - 1]?.height
   if (switchingSurface || (index && !height)) return
+  const generation = nativeGeneration
   switchingSurface = true
   try {
     await nativePlayer.restartAt(nativePlayer.state.value.position, height || null)
-    adaptiveHeight = 0
-    selectedQuality.value = index
+    if (generation === nativeGeneration) selectQuality(index)
   } catch (error) {
-    handleStartPlaybackError(error)
+    if (generation === nativeGeneration) handleStartPlaybackError(error)
   } finally {
-    switchingSurface = false
+    if (generation === nativeGeneration) switchingSurface = false
   }
 }
-const qualityChoices = ref([])
-const selectedQuality = ref(0)
-let sourceHeight = 0
-let adaptiveHeight = 0
-function recoveryHeight() {
-  if (playingDownload.value || localOnly() || partyStore.isInParty) return null
-  const level = recoveryQuality(qualityChoices.value, selectedQuality.value, adaptiveHeight || sourceHeight)
-  if (level) adaptiveHeight = level.height
-  return level?.height
-}
+const {
+  qualityChoices, selectedQuality, adaptiveHeight, selectQuality, resetQuality,
+  recoveryHeight, loadServerQualities,
+} = useNativeQuality({
+  currentItem: uuid,
+  canRecover: () => !playingDownload.value && !localOnly() && !partyStore.isInParty,
+})
 const cancelAdvance = ref(false)
 // Desktop also prepares the stream itself. Only warm metadata here so
 // Android and web benefit without a second encoder or a new download.
@@ -1100,18 +1095,6 @@ const { retry:desktopRetry, recover:recoverDesktop, discard:discardNext, prepare
   },
 })
 
-async function loadServerQualities(item, generation) {
-  try {
-    const [streams, capabilities] = await Promise.all([getMediaStreams(item), getCodecCapabilities()])
-    if (item === uuid.value && generation === nativeGeneration) {
-      sourceHeight = streams.quality_options?.find(o => o.source === 'file' && o.is_current)?.height || 0
-      qualityChoices.value = serverQualities(streams.quality_options || [], capabilities.max_resolution)
-    }
-  } catch (error) {
-    logger.debug('Quality options unavailable', error)
-  }
-}
-
 function handleNativeAction({ action, index, position, paused }) {
   if (!nativeSurfaceRequested.value || switchingSurface) return
   if (action === 'handoff') return openPlayerDialog(true)
@@ -1132,9 +1115,7 @@ function invalidateSurface() {
   nativeGeneration++
   playingDownload.value=bypassDownload=false
   cancelAdvance.value = false
-  sourceHeight = adaptiveHeight = 0
-  selectedQuality.value = 0
-  qualityChoices.value = []
+  resetQuality()
   nativeOptions = null
   fallbackTried = switchingSurface = false
 }
@@ -1146,7 +1127,7 @@ async function restartSurfaceStream(seconds, fallback = false, change = null, pa
   const options = { ...nativeOptions, start_position: seconds }
   options.startPaused = change?.paused ?? paused
   if (change) {
-    const level = change.automatic ? { height: adaptiveHeight } : qualityChoices.value[change.index - 1]
+    const level = change.automatic ? { height: adaptiveHeight.value } : qualityChoices.value[change.index - 1]
     if (level) {
       options.resolution = transcodeResolution(level.height)
       options.client_max_resolution = level.height === 2160 ? '4k' : level.height + 'p'
@@ -1179,8 +1160,7 @@ async function restartSurfaceStream(seconds, fallback = false, change = null, pa
     if (!response.session_id && !response.direct_file_url) throw new Error(t('playPage.failedToStartPlayback'))
     nativeOptions = options
     if (change && !change.automatic) {
-      adaptiveHeight = 0
-      selectedQuality.value = change.index
+      selectQuality(change.index)
     }
     await setupStreamablePlayback(response)
   } catch (error) {
@@ -1459,7 +1439,7 @@ const startPlayback = async (recoveryPosition = null) => {
     if (nativeSurfaceRequested.value) {
       options.direct_file_seek = true
       nativeOptions = options
-      void loadServerQualities(uuid.value, nativeGeneration)
+      void loadServerQualities()
       fallbackTried = false
     }
     const playResponse = await startUnifiedPlayback(uuid.value, options)
@@ -1530,7 +1510,7 @@ const startNativePlayback = async (recoveryPosition) => {
   const override = Number.isFinite(recoveryPosition) ? recoveryPosition : numericRouteQuery('t')
   try {
     nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
-    void loadServerQualities(uuid.value, nativeGeneration)
+    void loadServerQualities()
     void loadPlaybackPreferences()
     const requestedId=uuid.value
     await nextReady(requestedId)

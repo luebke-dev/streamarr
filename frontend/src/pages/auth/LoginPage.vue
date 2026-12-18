@@ -140,7 +140,7 @@
             <q-separator v-if="showQr" dark class="col-divider" />
 
             <!-- QR Code (right) -->
-            <div v-if="showQr" class="qr-column flex flex-center q-pa-xl">
+            <div v-if="showQr" class="qr-column flex flex-center q-px-lg q-py-xl">
               <PairingCode :login="handleQrLogin" />
             </div>
           </div>
