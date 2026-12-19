@@ -4,12 +4,12 @@ from typing import Any
 
 import httpx
 
-from streamarr.metadata.base import MetadataBase, NormalizedMetadata
+from streamarr.metadata.base import NormalizedMetadata, TokenMetadataBase
 
 logger = logging.getLogger(__name__)
 
 
-class IGDB(MetadataBase):
+class IGDB(TokenMetadataBase):
     def __init__(
         self,
         client_id: str,
@@ -104,16 +104,6 @@ class IGDB(MetadataBase):
         except Exception as e:
             logger.error(f"Failed to authenticate with IGDB API: {e}")
             return False
-
-    async def _ensure_authenticated(self) -> bool:
-        """Ensure we have a valid access token"""
-        if (
-            self.access_token is None
-            or self.token_expires_at is None
-            or time.time() >= self.token_expires_at
-        ):
-            return await self._authenticate()
-        return True
 
     async def _request(self, endpoint: str, query: str) -> dict[str, Any]:
         """Make a request to the IGDB API"""

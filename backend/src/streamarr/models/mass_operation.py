@@ -1,26 +1,15 @@
 import uuid
 from datetime import UTC, datetime
-from enum import StrEnum
 
 from sqlalchemy import ForeignKey, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import Base
+from .enums import CaseInsensitiveStrEnum
 
 
-class _CaseInsensitiveStrEnum(StrEnum):
-    @classmethod
-    def _missing_(cls, value):
-        if isinstance(value, str):
-            upper = value.upper()
-            for member in cls:
-                if member.value == upper:
-                    return member
-        return None
-
-
-class MassOperationRunStatus(_CaseInsensitiveStrEnum):
+class MassOperationRunStatus(CaseInsensitiveStrEnum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
     SUCCESS = "SUCCESS"

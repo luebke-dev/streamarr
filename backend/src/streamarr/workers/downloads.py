@@ -31,12 +31,12 @@ class DownloadRefreshWorker:
             async with sessionmanager.session() as db:
                 downloaders = await self.downloader_service_cls(db).get_all()
 
-            # Downloaders that report completion via webhook must NOT also be
-            # polled, or the same completion is enqueued twice (webhook + poll).
+            # Usenet polls only non-terminal states. Its webhook owns imports and retries.
             poll_downloaders = [
                 downloader
                 for downloader in downloaders
-                if downloader.type.lower() not in WEBHOOK_DOWNLOADERS.values()
+                if downloader.type.lower() == WEBHOOK_DOWNLOADERS["usenet"]
+                or downloader.type.lower() not in WEBHOOK_DOWNLOADERS.values()
             ]
 
             from streamarr.services.download_control import DownloadControlService

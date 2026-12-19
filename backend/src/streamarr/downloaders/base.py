@@ -3,6 +3,9 @@
 from abc import ABC, abstractmethod
 from typing import Any
 
+from streamarr.utils.download_paths import map_download_path
+from streamarr.utils.http import make_async_client
+
 
 class DownloaderBase(ABC):
     """Abstract base class for download clients."""
@@ -57,3 +60,73 @@ class DownloaderBase(ABC):
     async def close(self) -> None:  # noqa: B027 - intentional no-op default
         """Clean up resources."""
         pass
+
+
+class HttpDownloader(DownloaderBase):
+    """JSON transport shared by Streamarr's internal downloader services."""
+
+    mount: str
+    statuses = {
+        "queued": "Queued",
+        "downloading": "Downloading",
+        "completed": "Completed",
+        "failed": "Failed",
+    }
+
+    def __init__(
+        self, base_url: str, api_key: str | None = None, verify_ssl: bool = True
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.client = make_async_client(verify=verify_ssl)
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        *,
+        json: dict | None = None,
+        params: dict | None = None,
+    ) -> dict[str, Any] | list[dict[str, Any]]:
+        response = await self.client.request(
+            method=method,
+            url=f"{self.base_url}{path}",
+            json=json,
+            params=params,
+        )
+        response.raise_for_status()
+        return response.json()
+
+    async def close(self) -> None:
+        await self.client.aclose()
+
+    @classmethod
+    def _map_path(cls, path: str) -> str:
+        return map_download_path(cls.mount, path)
+
+    @classmethod
+    def _map_status(cls, status: str) -> str:
+        return cls.statuses.get(status, status)
+
+    async def get_job(self, job_id: str) -> dict[str, Any]:
+        return await self._request("GET", f"/api/jobs/{job_id}")
+
+    async def get_downloads(self) -> list[dict[str, Any]]:
+        jobs = await self._request("GET", "/api/jobs")
+        if not isinstance(jobs, list):
+            return []
+        return [self._download(job) for job in jobs if isinstance(job, dict)]
+
+    def _download(self, job: dict[str, Any]) -> dict[str, Any]:
+        return {
+            "external_id": job.get("id"),
+            "name": job.get("name") or job.get("track_id") or "",
+            "total_bytes": job.get("total_bytes", 0),
+            "downloaded_bytes": job.get("downloaded_bytes", 0),
+            "status": self._map_status(job.get("status", "unknown")),
+            "progress": job.get("progress", 0),
+            "timeleft": 0,
+        }
+
+    async def remove(self, download_id: str | list[str]) -> None:
+        for job_id in download_id if isinstance(download_id, list) else [download_id]:
+            await self._request("DELETE", f"/api/jobs/{job_id}")

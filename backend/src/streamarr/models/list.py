@@ -7,33 +7,21 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import Base
+from .enums import CaseInsensitiveStrEnum
 
 
-class _CaseInsensitiveStrEnum(StrEnum):
-    """StrEnum that accepts values case-insensitively."""
-
-    @classmethod
-    def _missing_(cls, value):
-        if isinstance(value, str):
-            upper = value.upper()
-            for member in cls:
-                if member.value == upper:
-                    return member
-        return None
-
-
-class ListType(_CaseInsensitiveStrEnum):
+class ListType(CaseInsensitiveStrEnum):
     SYSTEM = "SYSTEM"
     USER = "USER"
     FAVORITES = "FAVORITES"
 
 
-class ListVisibility(_CaseInsensitiveStrEnum):
+class ListVisibility(CaseInsensitiveStrEnum):
     PRIVATE = "PRIVATE"
     PUBLIC = "PUBLIC"
 
 
-class ListItemType(_CaseInsensitiveStrEnum):
+class ListItemType(CaseInsensitiveStrEnum):
     MOVIE = "MOVIE"
     SHOW = "SHOW"
     GAME = "GAME"

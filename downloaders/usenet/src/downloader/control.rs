@@ -14,6 +14,7 @@ pub struct DownloadControl {
     pause_change: Mutex<()>,
     /// Wakes parked workers when the global pause is lifted.
     resume: Notify,
+    rate_changed: Notify,
     /// Speed cap in bytes/sec; 0 = unlimited.
     limit_bps: AtomicU64,
     bucket: Mutex<TokenBucket>,
@@ -30,6 +31,7 @@ impl DownloadControl {
             paused: AtomicBool::new(false),
             pause_change: Mutex::new(()),
             resume: Notify::new(),
+            rate_changed: Notify::new(),
             limit_bps: AtomicU64::new(speed_limit_kbps.saturating_mul(1024)),
             bucket: Mutex::new(TokenBucket {
                 tokens: 0.0,
@@ -84,34 +86,40 @@ impl DownloadControl {
     }
 
     pub fn set_speed_limit_kbps(&self, kbps: u64) {
-        self.limit_bps
-            .store(kbps.saturating_mul(1024), Ordering::Relaxed);
+        let mut bucket = self.bucket.lock().unwrap();
+        let limit = kbps.saturating_mul(1024);
+        if self.limit_bps.swap(limit, Ordering::AcqRel) != limit {
+            bucket.tokens = 0.0;
+            bucket.last = Instant::now();
+            self.rate_changed.notify_waiters();
+        }
     }
 
     /// Block long enough to keep the average throughput at or below the
     /// configured limit. No-op when unlimited. The sleep duration is computed
     /// under the lock and the lock dropped before awaiting.
     pub async fn throttle(&self, bytes: u64) {
-        let rate = self.limit_bps.load(Ordering::Relaxed) as f64;
-        if rate <= 0.0 {
-            return;
-        }
-        let sleep_for = {
-            let mut b = self.bucket.lock().unwrap();
-            let now = Instant::now();
-            let elapsed = now.duration_since(b.last).as_secs_f64();
-            b.last = now;
-            // Refill, allowing at most ~1s of burst.
-            b.tokens = (b.tokens + elapsed * rate).min(rate);
-            b.tokens -= bytes as f64;
-            if b.tokens < 0.0 {
+        loop {
+            let changed = self.rate_changed.notified();
+            let delay = {
+                let mut b = self.bucket.lock().unwrap();
+                let rate = self.limit_bps.load(Ordering::Acquire) as f64;
+                if rate == 0.0 {
+                    return;
+                }
+                let now = Instant::now();
+                let elapsed = now.duration_since(b.last).as_secs_f64();
+                b.last = now;
+                b.tokens = (b.tokens + elapsed * rate).min(rate) - bytes as f64;
+                if b.tokens >= 0.0 {
+                    return;
+                }
                 Duration::from_secs_f64(-b.tokens / rate)
-            } else {
-                Duration::ZERO
+            };
+            tokio::select! {
+                _=tokio::time::sleep(delay)=>return,
+                _=changed=>continue,
             }
-        };
-        if sleep_for > Duration::ZERO {
-            tokio::time::sleep(sleep_for).await;
         }
     }
 }
@@ -182,5 +190,19 @@ mod tests {
             "expected ~0.25s throttle, got {:?}",
             waited
         );
+    }
+
+    #[tokio::test]
+    async fn changing_limit_wakes_outstanding_transfers() {
+        let control = std::sync::Arc::new(DownloadControl::new(1));
+        let other = control.clone();
+        let transfer = tokio::spawn(async move { other.throttle(1024 * 1024).await });
+        tokio::time::sleep(Duration::from_millis(25)).await;
+        assert!(!transfer.is_finished());
+        control.set_speed_limit_kbps(0);
+        tokio::time::timeout(Duration::from_secs(1), transfer)
+            .await
+            .unwrap()
+            .unwrap();
     }
 }

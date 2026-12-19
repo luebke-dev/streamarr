@@ -110,7 +110,6 @@ fn classify_error(err: &str) -> Penalty {
     if err.contains("Failed to connect")
         || err.contains("Connection timeout")
         || err.contains("TLS handshake")
-        || err.contains("Connection closed")
         || err.contains("Connection refused")
     {
         return Penalty::Block(PENALTY_TIMEOUT);
@@ -119,7 +118,12 @@ fn classify_error(err: &str) -> Penalty {
         return Penalty::Block(PENALTY_502);
     }
     // Read/write timeout mid-request or other one-off → transient.
-    if err.contains("timeout") || err.contains("Read failed") || err.contains("Write failed") {
+    if err.contains("timeout")
+        || err.contains("Read failed")
+        || err.contains("Write failed")
+        || err.contains("Connection closed")
+        || err.contains("Pipeline write failed")
+    {
         return Penalty::Transient;
     }
     Penalty::Block(PENALTY_UNKNOWN)
@@ -301,8 +305,10 @@ impl NntpClient {
         for mid in message_ids {
             let response = self.read_line_timeout().await?;
             if response.starts_with("222") {
-                let body = self.read_multiline_body().await;
-                results.push((mid.clone(), body));
+                // A truncated response invalidates the rest of this pipeline.
+                // Discard the connection and let the existing fallback retry the batch.
+                let body = self.read_multiline_body().await?;
+                results.push((mid.clone(), Ok(body)));
             } else {
                 results.push((
                     mid.clone(),
@@ -466,6 +472,10 @@ impl NntpClient {
         .await;
 
         match read_result {
+            Ok(Ok(0)) => Err(AppError::Nntp("Connection closed".into())),
+            Ok(Ok(_)) if !line.ends_with('\n') => {
+                Err(AppError::Nntp("Connection closed mid-line".into()))
+            }
             Ok(Ok(_)) => {
                 debug!("NNTP < {}", line.trim());
                 Ok(line)
@@ -537,6 +547,7 @@ async fn read_until_newline<R: AsyncBufReadExt + Unpin>(
 
 /// Single-server connection pool with health/penalty tracking.
 struct SingleServerPool {
+    control: Option<std::sync::Arc<super::control::DownloadControl>>,
     config: UsenetConfig,
     timeout: Duration,
     connections: tokio::sync::Mutex<Vec<NntpClient>>,
@@ -558,6 +569,7 @@ impl SingleServerPool {
         Self {
             config,
             timeout,
+            control: None,
             connections: tokio::sync::Mutex::new(Vec::new()),
             semaphore: tokio::sync::Semaphore::new(max_conns),
             active: AtomicBool::new(true),
@@ -803,6 +815,10 @@ impl SingleServerPool {
             .await
             .map_err(|e| AppError::Nntp(format!("Semaphore error: {}", e)))?;
 
+        // A request may have been queued before pause while every connection was busy.
+        if let Some(control) = &self.control {
+            control.wait_if_paused().await;
+        }
         let client = {
             let mut conns = self.connections.lock().await;
             conns.pop()
@@ -869,6 +885,17 @@ impl NntpPool {
             backups,
             pipeline_depth: 1,
         }
+    }
+
+    pub fn with_control(
+        mut self,
+        control: &std::sync::Arc<super::control::DownloadControl>,
+    ) -> Self {
+        self.primary.control = Some(control.clone());
+        for server in &mut self.backups {
+            server.control = Some(control.clone());
+        }
+        self
     }
 
     /// Set the pipeline depth (number of BODY commands sent before reading responses).

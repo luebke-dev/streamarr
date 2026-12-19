@@ -19,6 +19,10 @@ impl Database {
                 paused INTEGER NOT NULL
             );
             INSERT OR IGNORE INTO queue_control VALUES(1,0);
+            CREATE TABLE IF NOT EXISTS file_prefix (
+                job TEXT NOT NULL, name TEXT NOT NULL, segments INTEGER NOT NULL,
+                bytes INTEGER NOT NULL, crc INTEGER NOT NULL, PRIMARY KEY(job,name)
+            );
             CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
@@ -35,7 +39,10 @@ impl Database {
                 completed_at TEXT,
                 total_bytes INTEGER NOT NULL DEFAULT 0,
                 downloaded_bytes INTEGER NOT NULL DEFAULT 0
-            );",
+            );
+            CREATE TRIGGER IF NOT EXISTS purge_prefix AFTER UPDATE OF status ON jobs
+            WHEN NEW.status IN ('completed','cancelled','failed')
+            BEGIN DELETE FROM file_prefix WHERE job=NEW.id; END;",
         )?;
 
         // Idempotent migrations for columns added after the initial schema.
@@ -56,6 +63,48 @@ impl Database {
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub fn has_prefix(&self, id: Uuid) -> rusqlite::Result<bool> {
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM file_prefix WHERE job=?)",
+            [id.to_string()],
+            |r| r.get(0),
+        )
+    }
+
+    pub fn prefix(&self, id: Uuid, name: &str) -> rusqlite::Result<Option<(usize, u64, u32)>> {
+        use rusqlite::OptionalExtension;
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        conn.query_row(
+            "SELECT segments, bytes, crc FROM file_prefix WHERE job=? AND name=?",
+            params![id.to_string(), name],
+            |r| Ok((r.get::<_, u32>(0)? as usize, counter(r, 1)?, r.get(2)?)),
+        )
+        .optional()
+    }
+
+    pub fn save_prefix(
+        &self,
+        id: Uuid,
+        name: &str,
+        segments: usize,
+        bytes: u64,
+        crc: u32,
+    ) -> rusqlite::Result<()> {
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        conn.execute(
+            "INSERT OR REPLACE INTO file_prefix VALUES(?,?,?,?,?)",
+            params![
+                id.to_string(),
+                name,
+                sql_counter(segments as u64)?,
+                sql_counter(bytes)?,
+                crc
+            ],
+        )?;
+        Ok(())
     }
 
     pub fn queue_paused(&self) -> Result<bool, rusqlite::Error> {
@@ -111,8 +160,8 @@ impl Database {
         completed_at: Option<DateTime<Utc>>,
     ) -> Result<(), rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
-        conn.execute(
-            "UPDATE jobs SET status = ?1, error = ?2, started_at = ?3, completed_at = ?4 WHERE id = ?5",
+        let updated=conn.execute(
+            "UPDATE jobs SET speed_bps = 0, status = ?1, error = ?2, started_at = ?3, completed_at = ?4 WHERE id = ?5",
             params![
                 status_to_str(status),
                 error,
@@ -121,6 +170,9 @@ impl Database {
                 id.to_string(),
             ],
         )?;
+        if updated != 1 {
+            return Err(rusqlite::Error::QueryReturnedNoRows);
+        }
         Ok(())
     }
 
@@ -134,7 +186,7 @@ impl Database {
     ) -> Result<(), rusqlite::Error> {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         conn.execute(
-            "UPDATE jobs SET progress = ?1, downloaded_bytes = ?2, total_bytes = ?3, speed_bps = ?4 WHERE id = ?5",
+            "UPDATE jobs SET progress = ?1, downloaded_bytes = ?2, total_bytes = ?3, speed_bps = ?4 WHERE id = ?5 AND status IN ('downloading','completed')",
             params![
                 progress,
                 sql_counter(downloaded_bytes)?,
@@ -150,7 +202,7 @@ impl Database {
         let conn = streamarr_downloader_common::database::lock(&self.conn)?;
         let mut stmt = conn.prepare(
             "SELECT id, name, status, priority, category, destination, webhook_url,
-             nzb_content, progress, error, created_at, started_at, completed_at,
+             '' AS nzb_content, progress, error, created_at, started_at, completed_at,
              total_bytes, downloaded_bytes, speed_bps FROM jobs ORDER BY created_at DESC",
         )?;
 
@@ -184,7 +236,7 @@ impl Database {
 
         // Reset downloading -> queued
         conn.execute(
-            "UPDATE jobs SET status = 'queued', started_at = NULL, progress = 0, downloaded_bytes = 0 WHERE status = 'downloading'",
+            "UPDATE jobs SET status = 'queued', started_at = NULL, speed_bps = 0 WHERE status = 'downloading'",
             [],
         )?;
 

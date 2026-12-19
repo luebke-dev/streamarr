@@ -63,3 +63,29 @@ async def test_unreachable_downloader_closes_client(monkeypatch):
     worker = downloads.DownloadRefreshWorker(lambda db: source, lambda db: service)
     await worker.refresh_downloader("id", handle_completed_download_task=AsyncMock(), auto_download_media_item_task=AsyncMock())
     client.close.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_usenet_only_syncs_live_progress():
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock, MagicMock
+    from uuid import uuid4
+
+    from streamarr.services.download import DownloadService
+
+    db = AsyncMock()
+    result = MagicMock()
+    db.execute.return_value = result
+    row = SimpleNamespace(external_id="job", status="Queued", progress=0, speed_bps=0)
+    result.scalars.return_value.all.return_value = [row]
+    client = AsyncMock()
+    downloader = SimpleNamespace(guid=uuid4(), type="usenet_downloader")
+    for state in ("Downloading", "Paused", "Completed", "Failed"):
+        client.get_downloads.return_value = [
+            {"external_id": "job", "status": state, "progress": 25, "speed_bps": 0}
+        ]
+        report = await DownloadService(db).update_downloads_from_client(downloader, client)
+        assert not report.completed and not report.failed
+        assert row.status == ("Downloading" if state == "Downloading" else "Paused")
+    assert row.progress == 25
+    assert db.execute.await_count == 2
