@@ -22,25 +22,30 @@ async function checkIndexer(page) {
   await page.getByText('Test indexer',{exact:true}).waitFor()
 }
 
-async function checkController(page) {
-  await page.goto(base + '/')
-  await page.evaluate(() => {
-    window.testPad = null
-    Object.defineProperty(navigator, 'getGamepads', {get: () => () => [window.testPad]})
-  })
-  await page.locator('button:visible:has(.mdi-sofa-outline)').first().click()
-  const focus = page.locator('[data-tv-focus]:visible').first()
-  await focus.waitFor()
-  const prior = await focus.elementHandle()
+async function checkPadFocus(page, move = false) {
+  await page.locator('[data-tv-shell]').first().waitFor()
   await page.evaluate(() => {
     window.testPad = { index: 0, mapping: 'standard', buttons: [], axes: [0,0,0,0] }
-    window.testPad.buttons[15] = true
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [window.testPad] })
+    window.testPad.buttons[13] = true
   })
-  await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
-  await page.evaluate(() => { window.testPad = null })
+  const focus = page.locator('[data-tv-focus]:visible').first()
   await focus.waitFor()
+  if (move) {
+    const prior = await focus.elementHandle()
+    await page.evaluate(() => { window.testPad.buttons = []; window.testPad.buttons[15] = true })
+    await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
+    await focus.waitFor()
+  }
+  await page.evaluate(() => { window.testPad = null })
   await page.keyboard.press('Escape')
   await page.locator('body.tv-mode').waitFor({state:'detached'})
+}
+
+async function checkController(page) {
+  await checkPadFocus(page)
+  await page.goto(base + '/')
+  await checkPadFocus(page, true)
   await page.context().setOffline(true)
   assert.equal(await page.evaluate(() => navigator.onLine), false)
   await page.context().setOffline(false)
@@ -67,6 +72,7 @@ async function main() {
     assert.ok(!('free_bytes' in system))
     await page.goto(base)
     await page.waitForURL('**/install')
+    await checkPadFocus(page)
     await page.locator('input:visible').first().fill('Launch test')
     await next()
     await page.getByText(/Datenbank erreichbar|Database available/i).waitFor()
@@ -78,6 +84,7 @@ async function main() {
     // First-run setup signs the newly created administrator in automatically.
     await page.waitForURL(url => url.pathname === '/admin/setup')
     await page.reload()
+    await checkPadFocus(page)
     const folder = process.env.LIBRARY_TEST_DIR || '/library/movies'
     await page.getByText('/library/movies', {exact:true}).click()
     const editor = page.locator('.library-editor')
