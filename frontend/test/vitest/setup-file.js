@@ -22,6 +22,25 @@ if (typeof localStorage === 'undefined' || typeof localStorage.getItem !== 'func
   })
 }
 
+// happy-dom advertises calc-size but has no Web Animations API. Settle
+// Quasar's slide transitions on the next microtask, respecting cancellation.
+if (!Element.prototype.animate) {
+  Element.prototype.animate = function () {
+    let cancelled = false
+    const animation = {
+      effect: { target: this },
+      cancel() {
+        cancelled = true
+      },
+      reverse() {},
+    }
+    queueMicrotask(() => {
+      if (!cancelled) animation.onfinish?.()
+    })
+    return animation
+  }
+}
+
 // Suppress Vue attr fallthrough warnings in tests
 config.global.config.warnHandler = () => null
 
