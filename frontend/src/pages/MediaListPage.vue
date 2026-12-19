@@ -2,9 +2,7 @@
   <div class="media-list-page">
     <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
-    <div v-else-if="loadingLayout" class="flex flex-center q-pa-xl" style="min-height: 50vh">
-      <q-spinner-dots size="50px" color="primary" />
-    </div>
+    <MediaLoadingState v-else-if="loadingLayout" />
 
     <!-- Render sections from layout config -->
     <template v-else-if="displaySections.length > 0">
@@ -128,6 +126,7 @@
 </template>
 
 <script setup>
+import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'

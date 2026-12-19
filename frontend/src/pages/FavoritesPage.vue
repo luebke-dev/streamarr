@@ -1,10 +1,11 @@
 <template>
   <q-page class="flex flex-center" style="min-height: 70vh">
-    <q-spinner-dots size="50px" color="primary" />
+    <MediaLoadingState />
   </q-page>
 </template>
 
 <script setup>
+import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import { onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
