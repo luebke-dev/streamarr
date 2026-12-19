@@ -33,11 +33,15 @@ export function usePlaybackBootstrap({
   startDownloadPolling,
   t,
 }) {
-  let checkContentInFlight = false
+  let pending
 
   async function checkContent() {
-    if (checkContentInFlight) return
-    checkContentInFlight = true
+    const id = uuid.value
+    if (pending && pending.id === id && pending.type === contentType.value) return
+    const request = { id, type: contentType.value }
+    pending = request
+    const current = () =>
+      pending === request && uuid.value === id && contentType.value === request.type
 
     loading.value = true
     errorMessage.value = ''
@@ -46,12 +50,13 @@ export function usePlaybackBootstrap({
       if (contentType.value === 'music') {
         const { useAudioPlayerStore } = await import('stores/audioPlayer')
         const audioPlayer = useAudioPlayerStore()
-        const mediaData = await getMediaItem(uuid.value, {
+        const mediaData = await getMediaItem(id, {
           load_files: true,
           load_releases: false,
           load_external_ids: false,
         })
-        audioPlayer.play({ guid: uuid.value, title: mediaData.title, ...mediaData })
+        if (!current()) return
+        audioPlayer.play({ guid: id, title: mediaData.title, ...mediaData })
         router.back()
         return
       }
@@ -60,18 +65,21 @@ export function usePlaybackBootstrap({
         // Load the game's metadata so the shared download-waiting screen can
         // show its poster/title (same PlayStatusScreen movies/episodes use).
         try {
-          contentInfo.value = await getMediaItem(uuid.value, {
+          const item = await getMediaItem(id, {
             load_files: false,
             load_releases: false,
             load_external_ids: false,
           })
+          if (current()) contentInfo.value = item
         } catch (e) {
           logger.debug('Failed to load game metadata for play screen', e)
         }
 
         // Let the player pick a platform/version when the game offers more than
         // one (e.g. N64 ROM vs PC port); otherwise launch straight away.
+        if (!current()) return
         const platforms = fetchGamePlatforms ? await fetchGamePlatforms() : []
+        if (!current()) return
         if (Array.isArray(platforms) && platforms.length > 1) {
           status.value = 'game-platform-select'
           loading.value = false
@@ -81,19 +89,18 @@ export function usePlaybackBootstrap({
         // No ROM yet → launchGameStream set status='downloading' and the backend
         // kicked off acquisition. Start the SAME polling as movies; it relaunches
         // the game (onAvailable) once the ROM lands.
-        if (status.value === 'downloading' && startDownloadPolling) {
+        if (current() && status.value === 'downloading' && startDownloadPolling) {
           startDownloadPolling()
         }
         return
       }
 
-      const id = uuid.value
       const [mediaData] = await Promise.all([
         playbackMetadata(id),
         loadViewingHistory(),
         loadSavedTrackPreferences?.(),
       ])
-      if (id !== uuid.value) return
+      if (!current()) return
       contentInfo.value = mediaData
       checkEpisodeNavigation()
       checkPlaylistNavigation()
@@ -113,12 +120,13 @@ export function usePlaybackBootstrap({
         await startPlayback()
       }
     } catch (error) {
+      if (!current()) return
       logger.error('Failed to initialize playback', error)
       status.value = 'error'
       errorMessage.value = error.response?.data?.detail || t('playPage.failedToLoadContent')
       loading.value = false
     } finally {
-      checkContentInFlight = false
+      if (pending === request) pending = null
     }
   }
 

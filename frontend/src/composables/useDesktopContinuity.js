@@ -1,8 +1,8 @@
 import { onScopeDispose, ref, watch } from 'vue'
 import { getNativePlayer } from 'src/services/nativePlayer'
 
-// Allow a server restart to outlast the first few failed reconnects.
-export const desktopRetryDelays = [1000, 2000, 4000, 8000, 12000, 12000]
+import { playbackRetryDelays as desktopRetryDelays } from './usePlaybackRetry'
+export { desktopRetryDelays }
 
 // Own exactly one pending episode. Rust removes it on consumption, so an
 // asynchronous cancellation cannot tear down the new active playback.

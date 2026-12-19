@@ -60,7 +60,7 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
     v.on('xhr-hooks-ready', () => setupXhrAuth('Game'))
     v.on(['timeupdate', 'pause', 'play', 'durationchange'], () => update())
     v.on('ended', () => update({ ended: true }))
-    v.on('error', () => update({ error: true }))
+    v.on('error', () => update({ error: true, errorCode: v.error?.()?.code }))
     v.one('loadedmetadata', () => {
       if (id !== generation) return
       const start = (request.startPosition || 0) - offset

@@ -575,7 +575,7 @@ it.each(['available', 'last', 'closed'])(
     const get = api.get
     const request = vi
       .spyOn(api, 'get')
-      .mockImplementation((path) => (path.endsWith('/first/next-episode') ? next : get(path)))
+      .mockImplementation((path) => (path.endsWith('/first/episode-navigation') ? next : get(path)))
     mocks.getContinueWatching.mockResolvedValue([{ episode_guid: 'first', show_title: 'Series' }])
     player.start = vi.fn(async () => ({}))
     player.stop.mockClear()
@@ -636,4 +636,37 @@ it('attaches to an own player through the game picker without starting another P
   expect(view.find('.now-playing').exists()).toBe(false)
   view.unmount()
   get.mockRestore()
+})
+
+it('resumes interrupted PiP at its last position without advancing the episode', async () => {
+  mocks.getContinueWatching.mockResolvedValue([{ episode_guid: 'first', show_title: 'Series' }])
+  player.start = vi.fn(async () => ({}))
+  player.setTrackProperty = vi.fn()
+  player.state.value = { active: true, loaded: true, position: 47, duration: 100 }
+  const view = mount(GameVideo, {
+    props: { desktop: true },
+    global: { mocks: { $t: (key) => key } },
+  })
+  try {
+    await view.vm.openPicker()
+    await view.get('.q-item').trigger('click')
+    await flushPromises()
+    vi.useFakeTimers()
+    player.state.value = {
+      ...player.state.value,
+      active: false,
+      error: 'network',
+      httpStatus: 503,
+      ended: true,
+    }
+    await view.vm.$nextTick()
+    await vi.advanceTimersByTimeAsync(1100)
+    expect(player.start.mock.calls).toEqual([
+      ['first', 0],
+      ['first', 47],
+    ])
+  } finally {
+    view.unmount()
+    vi.useRealTimers()
+  }
 })

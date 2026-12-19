@@ -2008,19 +2008,30 @@ async def _get_episode_or_raise(db: AsyncSession, episode_guid: uuid.UUID) -> Me
     return item
 
 
-async def _visible_nav_sibling(
+async def _episode_navigation(
     db: AsyncSession,
-    sibling: dict | None,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
-) -> dict | None:
-    """Drop an adjacent-episode nav result the caller may not read."""
-    if not sibling:
-        return None
-    neighbour = await MediaService(db).get_media_item(uuid.UUID(sibling["guid"]))
-    if neighbour is None or not can_read_media(current_user, permissions, neighbour):
-        return None
-    return sibling
+    episode_guid: uuid.UUID,
+    directions: tuple[bool, ...],
+):
+    anchor = await _get_episode_or_raise(db, episode_guid)
+    require_media_read_access(current_user, permissions, anchor, hide_age_denials=True)
+    return await MediaService(db).episode_navigation(
+        anchor,
+        directions=directions,
+        visible=lambda item: can_read_media(current_user, permissions, item),
+    )
+
+
+@router.get("/{episode_guid}/episode-navigation")
+async def get_episode_navigation(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    episode_guid: uuid.UUID,
+):
+    return await _episode_navigation(db, current_user, permissions, episode_guid, (False, True))
 
 
 @router.get("/{episode_guid}/next-episode")
@@ -2030,13 +2041,7 @@ async def get_next_episode(
     permissions: UserPermissionsDep,
     episode_guid: uuid.UUID,
 ):
-    """Get the next episode/track in sequence, crossing season/album boundaries."""
-    anchor = await _get_episode_or_raise(db, episode_guid)
-    require_media_read_access(current_user, permissions, anchor, hide_age_denials=True)
-    service = MediaService(db)
-    result = await service.get_next_sibling(episode_guid)
-    result = await _visible_nav_sibling(db, result, current_user, permissions)
-    return {"next_episode": result}
+    return await _episode_navigation(db, current_user, permissions, episode_guid, (True,))
 
 
 @router.get("/{episode_guid}/previous-episode")
@@ -2046,13 +2051,7 @@ async def get_previous_episode(
     permissions: UserPermissionsDep,
     episode_guid: uuid.UUID,
 ):
-    """Get the previous episode/track in sequence, crossing season/album boundaries."""
-    anchor = await _get_episode_or_raise(db, episode_guid)
-    require_media_read_access(current_user, permissions, anchor, hide_age_denials=True)
-    service = MediaService(db)
-    result = await service.get_previous_sibling(episode_guid)
-    result = await _visible_nav_sibling(db, result, current_user, permissions)
-    return {"previous_episode": result}
+    return await _episode_navigation(db, current_user, permissions, episode_guid, (False,))
 
 
 # ==================== File Operations ====================

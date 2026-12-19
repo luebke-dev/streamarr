@@ -143,6 +143,7 @@
     <!-- Video Player with Custom Controls (when streamable) -->
     <div ref="playerWrapperRef" v-else-if="status === 'streamable'" class="player-wrapper">
       <video-player
+        :key="webSourceVersion"
         class="video-container"
         :src="videoSrc"
         :controls="false"
@@ -154,7 +155,7 @@
         @ready="onPlayerReady"
         @timeupdate="onTimeUpdate"
         @volumechange="onTimeUpdate"
-        @ended="onVideoEnded"
+        @ended="handleBrowserEnd"
         @pause="onVideoPause"
       />
 
@@ -269,6 +270,7 @@ import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { usePlaylistNavigation } from 'src/composables/usePlaylistNavigation'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/composables/usePlaybackBootstrap'
 import { useSongIdentification } from 'src/composables/useSongIdentification'
+import { usePlaybackRetry, transportFailure } from 'src/composables/usePlaybackRetry'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { useMediaSession } from 'src/composables/useMediaSession'
 import { useRemoteControlReceiver } from 'src/composables/useRemoteControlReceiver'
@@ -372,7 +374,7 @@ const {
 const markers = ref(null) // { intro_start, intro_end, outro_start, outro_end, credits_start, credits_end }
 const playbackPrefs = ref(null) // { skip_intro_mode, skip_outro_mode, skip_credits_mode }
 
-const { activeIntroMarker, showSkipIntro, creditsTarget, skipToPosition } =
+const { activeIntroMarker, showSkipIntro, creditsTarget, skipAction, skipToPosition } =
   useSkipMarkers({
     markers,
     playbackPrefs,
@@ -510,6 +512,7 @@ const {
   previousEpisodeData,
   nextEpisodeData,
   checkEpisodeNavigation,
+  navigationReady,
   playPreviousEpisode,
   playNextEpisode,
   resetEpisodeNavigation,
@@ -635,7 +638,8 @@ const resolveDirectStreamUrl = (url, token, directPlay) => {
 }
 
 // Set up state for a streamable response and wait for the stream to be ready.
-const setupStreamablePlayback = async (playResponse) => {
+const setupStreamablePlayback = async (playResponse, webResume = null) => {
+  const opening = nativeGeneration
   videoDuration.value = playResponse.duration || 0
   playToken.value = playResponse.token || ''
   sessionId.value = playResponse.session_id || ''
@@ -661,6 +665,7 @@ const setupStreamablePlayback = async (playResponse) => {
     currentAudioTrackIndex.value = playResponse.audio_track
   }
 
+  if (opening !== nativeGeneration) return
   // Native handover on Android. Placed here, not earlier, because everything above is the
   // page's own bookkeeping (session, token, markers, preferences) and the progress reporter
   // depends on it. Nothing below this point runs for the native path: no HLS readiness wait
@@ -682,17 +687,20 @@ const setupStreamablePlayback = async (playResponse) => {
   const streamReady = directStreamUrl.value
     ? true
     : await waitForHlsStreamReady(sessionId.value, playToken.value)
+  if (opening !== nativeGeneration) return
   if (!streamReady) {
+    if (webResume != null && retryTransport({ code: 2 }, webResume, false)) return
     status.value = 'error'
     errorMessage.value = t('playPage.failedToStartPlayback')
     loading.value = false
     return
   }
 
+  if (webResume != null) webSourceVersion.value++
   videoSrc.value = directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value)
   status.value = 'streamable'
   loading.value = false
-  lastPosition.value = 0
+  lastPosition.value = webResume ?? requestedStartPosition.value
   startProgressUpdates()
 }
 
@@ -761,7 +769,7 @@ const startNativeSurfacePlayback = async (playResponse, url) => {
         : {}),
       title: contentTitle.value,
       episodeTitle: contentSubtitle.value,
-      startPaused: !!nativeOptions?.startPaused,
+      startPaused: !!negotiatedOptions?.startPaused,
       itemGuid: uuid.value,
       isTranscode: Boolean(sessionId.value) && !playResponse.direct_play,
     })
@@ -942,7 +950,7 @@ const nativePlayer = useNativePlayback({
   onParty: openNativeParty,
   onAction: handleNativeAction,
   onBack: () => goBack(),
-  onSeek: (seconds, paused) => restartSurfaceStream(seconds, false, null, paused),
+  onSeek: (seconds, paused) => restartNegotiatedStream(seconds, false, null, paused),
   onProgress: (position, duration) => {
     // `updateProgress` is created further down by `useViewingProgress`; the closure is
     // only called during playback, long after both are set up.
@@ -1020,30 +1028,43 @@ function handleNativeAction({ action, index, position, paused }) {
   if (action === 'next' && hasNextPlaybackItem.value) return onVideoEnded()
   if (action === 'quality' && Number.isInteger(index) && index >= 0 &&
       index <= qualityChoices.value.length && Number.isFinite(position)) {
-    return restartSurfaceStream(position, false, { index, paused })
+    return restartNegotiatedStream(position, false, { index, paused })
   }
 }
 
-let nativeOptions = null
+const recovery = usePlaybackRetry(uuid)
+const webSourceVersion = ref(0)
+let negotiatedOptions = null
 let nativeGeneration = 0
 let fallbackTried = false
 let switchingSurface = false
 
 function invalidateSurface() {
+  recovery.cancel()
   nativeGeneration++
   playingDownload.value=bypassDownload=false
   cancelAdvance.value = false
   resetQuality()
-  nativeOptions = null
+  negotiatedOptions = null
   fallbackTried = switchingSurface = false
 }
 
-async function restartSurfaceStream(seconds, fallback = false, change = null, paused = false) {
-  if (!nativeOptions || switchingSurface) return
+function handleBrowserEnd() {
+  if (!recovery.waiting.value && !switchingSurface && !videoJsPlayer.value?.error?.()) void onVideoEnded()
+}
+
+function retryTransport(error, seconds, paused) {
+  if (!negotiatedOptions || localOnly() || playingDownload.value || !transportFailure(error)) return false
+  return recovery.schedule(() => restartNegotiatedStream(seconds, false, null, paused, true))
+}
+
+async function restartNegotiatedStream(seconds, fallback = false, change = null, paused = false, recovering = false) {
+  if (!negotiatedOptions || switchingSurface) return
+  if (!recovering) recovery.cancel()
   const generation = nativeGeneration
   const item = uuid.value
-  const options = { ...nativeOptions, start_position: seconds }
-  options.startPaused = change?.paused ?? paused
+  const options = { ...negotiatedOptions, start_position: seconds }
+  if (nativeSurfaceRequested.value) options.startPaused = change?.paused ?? paused
   if (change) {
     const level = change.automatic ? { height: adaptiveHeight.value } : qualityChoices.value[change.index - 1]
     if (level) {
@@ -1075,15 +1096,16 @@ async function restartSurfaceStream(seconds, fallback = false, change = null, pa
       if (response.session_id) await stopStreaming(response.session_id, response.token, false)
       return
     }
-    if (!response.session_id && !response.direct_file_url) throw new Error(t('playPage.failedToStartPlayback'))
-    nativeOptions = options
+    if (!response.session_id && !response.direct_file_url && !response.direct_play) throw new Error(t('playPage.failedToStartPlayback'))
+    negotiatedOptions = options
     if (change && !change.automatic) {
       selectQuality(change.index)
     }
-    await setupStreamablePlayback(response)
+    await setupStreamablePlayback(response, nativeSurfaceRequested.value ? null : seconds)
   } catch (error) {
     if (generation !== nativeGeneration) return
-    await nativePlayer.stop()
+    if (recovering && retryTransport(error, seconds, paused)) return
+    if (nativeSurfaceRequested.value) await nativePlayer.stop()
     handleStartPlaybackError(error)
   } finally {
     if (generation === nativeGeneration) switchingSurface = false
@@ -1115,14 +1137,16 @@ watch(() => nativePlayer.state.value.error, (error) => {
   const { errorCode, httpStatus, position } = nativePlayer.state.value
   // Media3 ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT. Do not retry
   // authorization, unsupported media or an offline device at a lower quality.
-  if (errorCode === 2002 && nativeOptions && !switchingSurface &&
+  if (errorCode === 2002 && negotiatedOptions && !switchingSurface &&
       navigator.onLine !== false && !httpStatus && recoveryHeight()) {
-    return restartSurfaceStream(position ?? requestedStartPosition.value, false, {
+    return restartNegotiatedStream(position ?? requestedStartPosition.value, false, {
       automatic: true, paused: nativePlayer.state.value.paused,
     })
   }
-  if (nativeOptions && !switchingSurface && !fallbackTried && errorCode >= 4001 && errorCode <= 4005) {
-    return restartSurfaceStream(position || requestedStartPosition.value, true)
+  if (!switchingSurface && retryTransport({ errorCode, httpStatus },
+    position ?? requestedStartPosition.value, nativePlayer.state.value.paused)) return
+  if (negotiatedOptions && !switchingSurface && !fallbackTried && errorCode >= 4001 && errorCode <= 4005) {
+    return restartNegotiatedStream(position || requestedStartPosition.value, true)
   }
   errorMessage.value = httpStatus ? t('playPage.sourceHttpError', { code: httpStatus }) : error
   loading.value = false
@@ -1144,21 +1168,17 @@ watch(() => nativePlayer.state.value, (state) => {
   streamPosition.value = Math.max(0, state.position - transcodeStartPosition.value)
 })
 watch(() => nativePlayer.state.value.ended, (ended) => {
-  if (ended && usingNativePlayer.value && !switchingSurface && nativePlayer.state.value.itemGuid === uuid.value) {
+  if (ended && !nativePlayer.state.value.error && !recovery.waiting.value && usingNativePlayer.value && !switchingSurface && nativePlayer.state.value.itemGuid === uuid.value) {
     if (localOnly()) goBack()
     else {
-      const advance = !cancelAdvance.value && hasNextPlaybackItem.value
       void onVideoEnded()
-      if (isDesktopApp() && !advance) goBack()
     }
   }
 })
 
 const nativeSkip = computed(() => {
   if (!usingNativePlayer.value || !nativePlayer.state.value.loaded) return null
-  if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
-  if (creditsTarget.value != null) return [t('player.skipCredits'), creditsTarget.value]
-  return ['', 0]
+  return skipAction(t) ?? ['', 0]
 })
 watch(nativeSkip, (action) => {
   if (nativeSurfaceRequested.value && action) getNativePlayer()?.skipAction?.(...action).catch(e => logger.debug('Skip button unavailable', e))
@@ -1272,6 +1292,8 @@ const onSelectSubtitleTrack = async (trackId) => {
 const startPlayback = async (recoveryPosition = null) => {
   if (isStartingPlayback.value) return
   isStartingPlayback.value = true
+  const generation = nativeGeneration
+  const id = uuid.value
 
   try {
     // Keep the server's record of this device honest (codecs, containers, max resolution).
@@ -1304,6 +1326,7 @@ const startPlayback = async (recoveryPosition = null) => {
     }
     requestedStartPosition.value = Number(options.start_position) || 0
     await loadSavedTrackPreferences()
+    if (generation !== nativeGeneration || id !== uuid.value) return
     if (routeAudioTrack !== null && routeAudioTrack >= 0) {
       options.audio_track = routeAudioTrack
       currentAudioTrackIndex.value = routeAudioTrack
@@ -1336,10 +1359,9 @@ const startPlayback = async (recoveryPosition = null) => {
     })
     nativeSurfaceRequested.value = wantsNative && native?.negotiation === 'ui'
 
-    const id = uuid.value
     const offlineResponse = !bypassDownload && (wantsNative || prefersOfflinePlayback()) &&
       await tryOfflinePlayback(routeMediaSourceId).catch(() => null)
-    if (id!==uuid.value) return
+    if (id !== uuid.value || generation !== nativeGeneration) return
     if (offlineResponse?.offlineKey) {
       if(await openDownload(offlineResponse))return
       if (id!==uuid.value || localOnly())return
@@ -1356,11 +1378,15 @@ const startPlayback = async (recoveryPosition = null) => {
 
     if (nativeSurfaceRequested.value) {
       options.direct_file_seek = true
-      nativeOptions = options
       void loadServerQualities()
       fallbackTried = false
     }
-    const playResponse = await startUnifiedPlayback(uuid.value, options)
+    negotiatedOptions = options
+    const playResponse = await startUnifiedPlayback(id, options)
+    if (id !== uuid.value || generation !== nativeGeneration) {
+      if (playResponse.session_id) await stopStreaming(playResponse.session_id, playResponse.token, false)
+      return
+    }
 
     // Book files: open in BookReader directly
     if (playResponse.book_only && playResponse.token) {
@@ -1396,13 +1422,14 @@ const startPlayback = async (recoveryPosition = null) => {
       loading.value = false
     }
   } catch (err) {
-    handleStartPlaybackError(err)
+    if (generation === nativeGeneration) handleStartPlaybackError(err)
   } finally {
-    // Reset guard after a short delay to prevent rapid retries
-    playbackTimers.clear(playbackGuardTimer)
-    playbackGuardTimer = playbackTimers.schedule(() => {
-      isStartingPlayback.value = false
-    }, 1000)
+    if (generation === nativeGeneration) {
+      playbackTimers.clear(playbackGuardTimer)
+      playbackGuardTimer = playbackTimers.schedule(() => {
+        if (generation === nativeGeneration) isStartingPlayback.value = false
+      }, 1000)
+    }
   }
 }
 
@@ -1418,7 +1445,7 @@ const restartNativePlayback = async () => {
   // passing `0` is how the shell is told so.
   if (playingDownload.value) return nativePlayer.seek(0)
   if (nativeSurfaceRequested.value) {
-    if (nativeOptions) return restartSurfaceStream(0)
+    if (negotiatedOptions) return restartNegotiatedStream(0)
     return nativePlayer.seek(0)
   }
   await nativePlayer.restartAt(0)
@@ -1626,12 +1653,14 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause
     reportPlaybackStarted,
     onPlayerError: (error) => {
       if (isSeeking.value) return
+      if (retryTransport(error, transcodeStartPosition.value + streamPosition.value, false)) return
       logger.error('Player error:', error)
       status.value = 'error'
       errorMessage.value = error?.message || t('playPage.failedToStartPlayback')
     },
     setupMediaSession,
-    checkEpisodeNavigation,
+    navigationReady: () => playlistId.value || navigationReady(),
+    onPlaybackFinished: () => { if (isDesktopApp()) goBack() },
     onCompleted: cleanupAutoDownload,
     shouldAutoAdvanceOnEnded: () => !cancelAdvance.value && (contentType.value === 'episode' || !!playlistId.value),
     playNextEpisode: playNextPlaybackItem,
