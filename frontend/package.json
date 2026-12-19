@@ -24,8 +24,8 @@
   "dependencies": {
     "@quasar/extras": "^1.18.0",
     "@stripe/stripe-js": "^9.17.0",
-    "@tauri-apps/api": "^2.13.0",
-    "@tauri-apps/plugin-opener": "^2.7.3",
+    "@tauri-apps/api": "^2.12.0",
+    "@tauri-apps/plugin-opener": "^2.5.4",
     "@videojs-player/vue": "^1.0.0",
     "axios": "^1.22.0",
     "epubjs": "^0.3.93",
