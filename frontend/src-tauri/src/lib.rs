@@ -288,7 +288,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            notify_game_session,
+            notify_native,
             commands::profiles::list_profiles,
             commands::profiles::active_profile,
             commands::profiles::save_profile,
@@ -361,8 +361,56 @@ pub fn run() {
         .expect("error while running streamarr.media desktop app");
 }
 
+// The Tauri notification plugin does not expose freedesktop action buttons.
+#[cfg(target_os = "linux")]
 #[tauri::command]
-fn notify_game_session(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
+async fn notify_native(
+    title: String,
+    body: String,
+    join: Option<String>,
+    takeover: Option<String>,
+) -> Result<Option<String>, String> {
+    use notify_rust::{Notification, NotificationResponse};
+
+    let mut notice = Notification::new();
+    let plain = body
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;");
+    notice
+        .appname("Streamarr")
+        .summary(&title)
+        .body(&plain)
+        .timeout(12000);
+    if let Some(label) = &join {
+        notice.action("join", label);
+    }
+    if let Some(label) = &takeover {
+        notice.action("takeover", label);
+    }
+    let handle = notice.show_async().await.map_err(|e| e.to_string())?;
+    if join.is_none() {
+        return Ok(None);
+    }
+    let mut choice = None;
+    let wait = handle.wait_for_action_async(|response| {
+        if let NotificationResponse::Action(action) = response {
+            choice = Some(action.clone());
+        }
+    });
+    // Some compositors never emit a close event.
+    if tokio::time::timeout(std::time::Duration::from_secs(60), wait)
+        .await
+        .is_err()
+    {
+        handle.close_async().await;
+    }
+    Ok(choice)
+}
+
+#[cfg(not(target_os = "linux"))]
+#[tauri::command]
+fn notify_native(app: tauri::AppHandle, title: String, body: String) -> Result<(), String> {
     use tauri_plugin_notification::NotificationExt;
     app.notification()
         .builder()

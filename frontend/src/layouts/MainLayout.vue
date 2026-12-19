@@ -32,7 +32,7 @@
           <CouchModeButton />
           <RemoteControlButton />
 
-          <NotificationCenter />
+          <NotificationCenter v-if="!nativeApp" />
           <UserMenu />
 
           <q-btn
@@ -312,7 +312,7 @@ import AudioPlayer from 'components/AudioPlayer.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
-import { isAndroidApp } from 'src/utils/desktopPlatform'
+import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 
@@ -504,6 +504,7 @@ onUnmounted(() => document.removeEventListener('streamarr-tv', tvAction))
  * breakpoint alone would bring the drawer back exactly in the orientation people watch
  * films in. The browser keeps the breakpoint, because a resized window should switch.
  */
+const nativeApp = isAndroidApp() || isDesktopApp()
 const isMobile = computed(() => isAndroidApp() || $q.screen.lt.md)
 
 const librarySheetOpen = ref(false)

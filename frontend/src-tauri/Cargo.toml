@@ -71,7 +71,7 @@ reqwest = { version = "0.12", default-features = false, features = [
     "native-tls",
     "gzip",
 ] }
-tokio = { version = "1", features = ["sync"] }
+tokio = { version = "1", features = ["sync", "time"] }
 # Only for the game stream: its websocket, its message pump, and the TLS stack
 # that keeps the server's certificate checking. Versions and the ALPN choice match
 # the core crate's, which the spike proved against the real server.
@@ -190,6 +190,7 @@ required-features = ["gamestream"]
 tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+notify-rust = "4"
 gstreamer-allocators = { version = "0.23", optional = true }
 # Query actual GTK mapping before borrowing a Wayland surface.
 gtk = { version = "0.18", optional = true }

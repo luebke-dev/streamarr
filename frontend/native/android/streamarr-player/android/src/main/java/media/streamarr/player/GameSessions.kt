@@ -138,7 +138,10 @@ internal object GameSessions {
         if (next?.optBoolean("push") != true) PushTransport.stop(c)
         worker.execute {
             val old = runCatching { read(c) }.getOrNull()
-            if (next == null || !GamePush.sameAccount(old, next)) file(c).delete()
+            if (next == null || !GamePush.sameAccount(old, next)) {
+                file(c).delete()
+                runCatching { InboxNotifications.clear(c) }
+            }
             runCatching { GamePush.configure(c, old, next) }
             val ready = next != null && runCatching { save(c, next) }.isSuccess && GamePush.active(next)
             main.post {

@@ -66,6 +66,14 @@ class StreamarrPlayerPlugin : Plugin() {
     }
 
     @PluginMethod
+    fun notifyInbox(call: PluginCall) {
+        val body = call.getString("body") ?: return call.reject("Missing message")
+        runCatching {
+            InboxNotifications.show(context, call.getString("id"), call.getString("title") ?: "Streamarr", body)
+        }.onSuccess { call.resolve() }.onFailure { call.reject("Notification unavailable") }
+    }
+
+    @PluginMethod
     fun watchGames(call: PluginCall) {
         activity.runOnUiThread {
             if (!asked && call.data.optString("owner").isNotEmpty()) {
