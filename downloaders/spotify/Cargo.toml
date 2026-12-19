@@ -9,17 +9,17 @@ streamarr-downloader-common = { path = "../common" }
 librespot-core = { path = "vendor/librespot-core" }
 librespot-oauth = "0.8"
 librespot-playback = { version = "0.8", default-features = false, features = ["passthrough-decoder"] }
-axum = { version = "0.7", features = ["json"] }
+axum = { version = "0.8.9", features = ["json"] }
 tokio = { version = "1.54.2", features = ["full"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 uuid = { version = "1.29.3", features = ["v4", "serde"] }
-rusqlite = { version = "0.38", features = ["bundled"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 chrono = { version = "0.4.46", features = ["serde"] }
-reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
-tower-http = { version = "0.5", features = ["trace"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls-tls"] }
+tower-http = { version = "0.7.1", features = ["trace"] }
 thiserror = "2.0.21"
 
 [patch.crates-io]
