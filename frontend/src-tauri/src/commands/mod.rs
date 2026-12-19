@@ -16,6 +16,7 @@
 //!   would defeat the point of the keyring.
 
 pub mod bridge;
+pub mod controller;
 pub mod couch;
 pub mod deeplink;
 pub mod game;
@@ -38,3 +39,17 @@ pub mod profiles;
 pub mod report;
 pub mod session;
 pub mod update;
+
+/// Percent-encodes a query value.
+pub(super) fn urlencode(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for byte in value.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}

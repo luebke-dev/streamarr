@@ -17,7 +17,6 @@ let elements = new Map(),
   returnFocus = null,
   pending = null
 let invoke,
-  unlisten,
   observer,
   timer,
   resizeTimer,
@@ -97,11 +96,8 @@ function discover() {
   }
   return items
 }
-async function reportLayout() {
-  if (!isSupported.value || blocked()) return
-  const items = discover()
-  if (invoke) await invoke('set_couch_layout', { items, focusId: focusId.value })
-  return items
+function reportLayout() {
+  if (isSupported.value && !blocked()) return discover()
 }
 function refresh() {
   if (!active.value || blocked()) return
@@ -123,26 +119,19 @@ function onRoute(key) {
   clearFocus()
   refresh()
 }
-function effect(value) {
-  if (!active.value || blocked()) return
-  if (value?.kind === 'focus') highlight(value.id)
-  if (value?.kind === 'activate') elements.get(value.id)?.click?.()
-}
 async function move(direction, steps = 1) {
   if (!active.value || blocked()) return
-  const items = await reportLayout()
+  const items = reportLayout()
   if (!items) return
   pending = null
   waitingForContent = false
-  if (invoke) return effect(await invoke('couch_move', { direction, steps }))
   let id = focusId.value
   for (let i = 0; i < steps; i++) id = neighbour(items, id, direction)
   highlight(id)
 }
 async function activate() {
   if (!active.value || blocked()) return
-  await reportLayout()
-  if (invoke) return effect(await invoke('couch_intent', { intent: 'activate' }))
+  reportLayout()
   current?.click?.()
 }
 async function setFullscreen(value) {
@@ -163,10 +152,11 @@ async function setActive(value, expand = true) {
   if (!isSupported.value) return
   const state = await invoke?.('set_couch_mode', { active: value })
   active.value = state?.active ?? value
+  if (!active.value) readPad = padReader()
   document.body.classList.toggle('tv-mode', active.value)
   if (active.value) {
     await nextTick()
-    await reportLayout()
+    reportLayout()
     if (expand) await setFullscreen(true)
   } else {
     if (current === document.activeElement) current.blur()
@@ -229,29 +219,26 @@ async function poll() {
   }
   busy = true
   try {
-    let connected = []
-    try {
-      connected = Array.from(navigator.getGamepads?.() || []).filter(
-        (p) => p?.connected !== false && p?.mapping === 'standard',
-      )
-    } catch {
-      /* restricted iframe */
-    }
-    const actions = readPad(connected, performance.now())
+    const token = generation
     const skip = discardInput
     discardInput = false
-    if (!invoke || connected.length) pads.value = connected.length
+    let connected
     if (invoke) {
-      const intents = await invoke('couch_pad_input', {
-        nowMs: Math.round(performance.now()),
-      }).catch(() => [])
-      // Drain native events even with WebKit gamepads so no stale inputs replay.
-      if (!connected.length && !skip && !blocked())
-        for (const item of intents || []) {
-          if (item.action !== 'nothing')
-            queue(item.action === 'move' ? item.direction : item.action, item.steps)
-        }
+      // SDL returns standard button indices and axes. Never read a second
+      // copy from WebKit while the native controller subsystem is active.
+      connected = await invoke('couch_pads').catch(() => [])
+    } else {
+      try {
+        connected = Array.from(navigator.getGamepads?.() || []).filter(
+          (p) => p?.connected !== false && p?.mapping === 'standard',
+        )
+      } catch {
+        connected = []
+      }
     }
+    if (token !== generation || blocked() || (shell() && !document.hasFocus())) return
+    pads.value = connected.length
+    const actions = readPad(connected, performance.now())
     if (!skip) for (const action of actions) queue(action)
   } finally {
     busy = false
@@ -275,19 +262,12 @@ async function mount() {
   if (isDesktopApp()) {
     try {
       const core = await import('@tauri-apps/api/core')
-      const events = await import('@tauri-apps/api/event')
       const state = await core.invoke('couch_state')
       const connected = await core.invoke('couch_pads').catch(() => [])
-      const stop = await events.listen('couch-intent', (event) => effect(event.payload))
-      if (token !== generation) {
-        stop?.()
-        return
-      }
+      if (token !== generation) return
       invoke = core.invoke
-      unlisten = stop
       pads.value = connected.length
       active.value = state.active
-      focusId.value = state.focus
     } catch {
       if (!shell()) return
     }
@@ -300,7 +280,7 @@ async function mount() {
   observer = new MutationObserver(refresh)
   observer.observe(document.body, { childList: true, subtree: true })
   startPolling()
-  await reportLayout()
+  reportLayout()
 }
 function unmount() {
   if (--count > 0) return
@@ -308,8 +288,7 @@ function unmount() {
   clearInterval(timer)
   clearTimeout(resizeTimer)
   observer?.disconnect()
-  unlisten?.()
-  invoke = unlisten = null
+  invoke = null
   document.removeEventListener('keydown', keydown, true)
   window.removeEventListener('resize', refresh)
   document.body.classList.remove('tv-mode')

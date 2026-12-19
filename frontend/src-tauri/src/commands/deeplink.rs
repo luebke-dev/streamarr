@@ -368,10 +368,10 @@ pub fn begin_browser_login(
     let mut url = format!(
         "{}/api/auth/login?redirect_uri={}",
         profile.server.base_url().trim_end_matches('/'),
-        encode("streamarr://login")
+        super::urlencode("streamarr://login")
     );
     if let Some(return_to) = return_to.filter(|value| !value.trim().is_empty()) {
-        url.push_str(&format!("&return_to={}", encode(&return_to)));
+        url.push_str(&format!("&return_to={}", super::urlencode(&return_to)));
     }
     Ok(url)
 }
@@ -387,20 +387,6 @@ pub fn browser_login_pending(state: State<'_, AppState>) -> Result<bool, String>
 pub fn cancel_browser_login(state: State<'_, AppState>) -> Result<(), String> {
     state.deeplinks().cancel();
     Ok(())
-}
-
-/// Percent-encodes a query value.
-fn encode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -465,7 +451,7 @@ mod tests {
     fn the_authorization_url_is_encoded() {
         // A `return_to` such as `/library?filter=4k` contains characters that would
         // otherwise end the parameter early and change the request.
-        let encoded = encode("/library?filter=4k&sort=name");
+        let encoded = crate::commands::urlencode("/library?filter=4k&sort=name");
         assert!(!encoded.contains('?'), "{encoded}");
         assert!(!encoded.contains('&'), "{encoded}");
         assert!(encoded.contains("%3F"), "{encoded}");

@@ -76,7 +76,7 @@ jobs:
         run: cargo test --locked
       # Every feature variant, not just the default. Each one adds code that is
       # otherwise never compiled: `mpv` brings the player integration, `spike` the
-      # GStreamer pipeline, `gamepad` the controller reader. A change that only
+      # GStreamer pipeline, `gamepad` the virtual controller tool. A change that only
       # breaks one of them would leave the default build green — and the feature
       # that is broken is exactly the one a user asked for.
       # GStreamer's development headers, needed by the `spike` variant below.
@@ -151,12 +151,9 @@ jobs:
             echo "::error::ein mpv-Test hat sich wegen fehlender Voraussetzungen übersprungen"
             exit 1
           fi
-      - name: Test (gamepad feature)
+      - name: Test virtual controller tool
         working-directory: frontend/src-tauri/player
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libudev-dev
-          cargo test --locked --features gamepad
+        run: cargo test --locked --features gamepad
 
   # ── The Tauri shell ──
   shell:
@@ -319,7 +316,6 @@ jobs:
           # Every directly linked library must be declared. This is the check that
           # catches the failure mode with the worst timing: an undeclared library
           # installs cleanly and crashes on start on a machine that is not this one.
-          # `libudev` arrived with the `gamepad` feature and was missing exactly so.
           RPM=$(ls frontend/src-tauri/target/release/bundle/rpm/*.rpm)
           frontend/src-tauri/scripts/check_bundle_deps.sh \
             frontend/src-tauri/target/release/Streamarr "$DEB" "$RPM"

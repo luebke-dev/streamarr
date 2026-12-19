@@ -120,7 +120,11 @@ impl Window {
         {
             return;
         }
-        if let Some(pad) = self.pads.get_mut(player).and_then(|slot| slot.pad.as_mut()) {
+        if let Some(pad) = self
+            .pads
+            .get_mut(player)
+            .and_then(|slot| slot.device.pad.as_mut())
+        {
             let _ = pad.set_rumble(
                 motor(low, self.hud.rumble),
                 motor(high, self.hud.rumble),
@@ -130,16 +134,7 @@ impl Window {
     }
 
     pub fn new(options: GameOptions) -> Result<Self, String> {
-        // Distrobox sees hot-plugged event nodes, but the host's udev
-        // notifications do not reliably cross its namespace. Use SDL's
-        // inotify backend in containers before initializing joysticks.
-        #[cfg(target_os = "linux")]
-        if std::path::Path::new("/run/.containerenv").exists()
-            && std::env::var_os("SDL_JOYSTICK_DISABLE_UDEV").is_none()
-        {
-            sdl2::hint::set("SDL_JOYSTICK_DISABLE_UDEV", "1");
-        }
-        let sdl = sdl2::init()?;
+        let sdl = super::controller::init()?;
         sdl2::hint::set(
             "SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS",
             if options.background_pad { "1" } else { "0" },
@@ -223,7 +218,7 @@ impl Window {
     }
 
     pub fn has_controller(&self) -> bool {
-        self.pads.iter().any(|p| p.pad.is_some())
+        self.pads.iter().any(|p| p.device.pad.is_some())
     }
 
     pub fn toggle_fullscreen(&mut self) -> Result<(), String> {
@@ -631,7 +626,7 @@ impl Window {
                 let pad = self
                     .pads
                     .iter()
-                    .filter_map(|slot| slot.pad.as_ref())
+                    .filter_map(|slot| slot.device.pad.as_ref())
                     .find(|pad| pad.instance_id() == id && pad.attached());
                 if let Some(app) = &self.app {
                     if let Some(pad) = pad {
@@ -653,7 +648,7 @@ impl Window {
             self.wait_release = self
                 .pads
                 .iter()
-                .filter_map(|slot| slot.pad.as_ref())
+                .filter_map(|slot| slot.device.pad.as_ref())
                 .any(|pad| {
                     MENU_KEYS.iter().any(|(_, key)| pad.button(*key))
                         || MENU_AXES
@@ -669,7 +664,7 @@ impl Window {
         let mut assigned: HashSet<_> = self
             .pads
             .iter()
-            .filter_map(|p| p.pad.as_ref().map(|g| g.instance_id()))
+            .filter_map(|p| p.device.pad.as_ref().map(|g| g.instance_id()))
             .collect();
         for (index, pad) in self.pads.iter_mut().enumerate() {
             pad.poll(active, &self.options, &mut assigned, |event| {
@@ -798,7 +793,7 @@ impl Window {
             || (!hud.focused && self.hud.focused && !self.options.background_pad)
         {
             for slot in &mut self.pads {
-                if let Some(pad) = slot.pad.as_mut() {
+                if let Some(pad) = slot.device.pad.as_mut() {
                     let _ = pad.set_rumble(0, 0, 0);
                 }
             }
@@ -943,8 +938,8 @@ impl Window {
 
 // SDL owns the focused game window and receives hotplug events even while the
 // separate webview is backgrounded. Keep a single player state across reconnects.
-use sdl2::controller::{Axis, Button, GameController};
-const MENU_AXES: [Axis; 4] = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY];
+use super::controller::AXES as MENU_AXES;
+use sdl2::controller::{Axis, Button};
 const MENU_KEYS: [(usize, Button); 8] = [
     (0, Button::A),
     (1, Button::B),
@@ -957,9 +952,7 @@ const MENU_KEYS: [(usize, Button); 8] = [
 ];
 
 struct SessionPad {
-    api: Option<sdl2::GameControllerSubsystem>,
-    pad: Option<GameController>,
-    last_scan: Option<std::time::Instant>,
+    device: super::controller::Slot,
     buttons: [bool; 16],
     axes: [i16; 4],
     triggers: [Option<u8>; 2],
@@ -976,12 +969,7 @@ impl SessionPad {
     }
     fn new(sdl: &sdl2::Sdl) -> Self {
         Self {
-            api: sdl
-                .game_controller()
-                .map_err(|e| log::warn!("SDL Controller: {e}"))
-                .ok(),
-            pad: None,
-            last_scan: None,
+            device: super::controller::Slot::new(sdl),
             buttons: [false; 16],
             axes: [0; 4],
             triggers: [Some(0); 2],
@@ -997,56 +985,19 @@ impl SessionPad {
         assigned: &mut HashSet<u32>,
         mut send: impl FnMut(Value) -> bool,
     ) {
-        if self.pad.as_ref().is_some_and(|p| !p.attached()) {
-            self.pad = None;
-            self.last_scan = None;
-        }
-        if self.pad.is_none()
-            && self
-                .last_scan
-                .map_or(true, |t| t.elapsed().as_millis() > 500)
-        {
-            self.last_scan = Some(std::time::Instant::now());
-            if let Some(api) = self.api.as_ref() {
-                self.pad = (0..api.num_joysticks().unwrap_or_default())
-                    .filter(|&id| api.is_game_controller(id))
-                    .filter_map(|id| api.open(id).ok())
-                    .find(|p| assigned.insert(p.instance_id()));
-                if let Some(p) = self.pad.as_ref() {
-                    log::info!("Spielcontroller verbunden: {}", p.name());
-                }
-            }
-        }
+        self.device.scan(assigned);
         let mut buttons = [false; 16];
         let mut axes = [0; 4];
         let mut triggers = [0u8; 2];
-        if let Some(pad) = self.pad.as_ref().filter(|_| focused) {
-            use Button::*;
-            for (i, key) in [
-                (0, A),
-                (1, B),
-                (2, X),
-                (3, Y),
-                (4, LeftShoulder),
-                (5, RightShoulder),
-                (8, Back),
-                (9, Start),
-                (10, LeftStick),
-                (11, RightStick),
-                (12, DPadUp),
-                (13, DPadDown),
-                (14, DPadLeft),
-                (15, DPadRight),
-            ] {
-                buttons[i] = pad.button(key);
-            }
+        if let Some(pad) = self.device.pad.as_ref().filter(|_| focused) {
+            buttons = super::controller::buttons(pad);
             if options.swap_face {
                 buttons.swap(0, 1);
                 buttons.swap(2, 3);
             }
             triggers = [Axis::TriggerLeft, Axis::TriggerRight]
                 .map(|a| (i32::from(pad.axis(a).max(0)) * 255 / 32767) as u8);
-            axes = [Axis::LeftX, Axis::LeftY, Axis::RightX, Axis::RightY].map(|a| pad.axis(a));
+            axes = MENU_AXES.map(|a| pad.axis(a));
         }
         let mouse_buttons = if options.pad_mouse {
             [buttons[0], buttons[2], buttons[1]]
@@ -1130,15 +1081,15 @@ mod tests {
     use sdl2::sys;
 
     // SDL allows only one initializing thread at a time.
-    static SDL_TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    use crate::commands::controller::SDL_TEST_LOCK;
 
     #[test]
     fn two_pads_keep_independent_slots_on_hotplug() {
         let _guard = SDL_TEST_LOCK.lock().unwrap();
         let sdl = sdl2::init().unwrap();
         let mut slots = [SessionPad::new(&sdl), SessionPad::new(&sdl)];
-        let api = slots[0].api.take().unwrap();
-        slots[1].api = None;
+        let api = slots[0].device.api.take().unwrap();
+        slots[1].device.api = None;
         let attach = || {
             let id = unsafe {
                 sys::SDL_JoystickAttachVirtual(
@@ -1170,8 +1121,8 @@ mod tests {
         };
         let (first, a, ja) = attach();
         let (second, b, jb) = attach();
-        slots[0].pad = Some(a);
-        slots[1].pad = Some(b);
+        slots[0].device.pad = Some(a);
+        slots[1].device.pad = Some(b);
         unsafe {
             assert_eq!(
                 sys::SDL_JoystickSetVirtualButton(ja, Button::A as i32, 1),
@@ -1194,7 +1145,7 @@ mod tests {
             .any(|e| e["index"] == 1 && e["pressed"] == false));
         assert!(poll(&mut slots[0]).is_empty());
         let (third, c, jc) = attach();
-        slots[1].pad = Some(c);
+        slots[1].device.pad = Some(c);
         assert_eq!(
             unsafe { sys::SDL_JoystickSetVirtualButton(jc, Button::X as i32, 1) },
             0
@@ -1211,7 +1162,7 @@ mod tests {
         let sdl = sdl2::init().unwrap();
         let mut session = SessionPad::new(&sdl);
         // Keep real controllers out of this test, including after hot unplug.
-        let api = session.api.take().unwrap();
+        let api = session.device.api.take().unwrap();
         let kind = sys::SDL_JoystickType::SDL_JOYSTICK_TYPE_GAMECONTROLLER;
         // SAFETY: SDL is initialized on this thread. The virtual device has
         // all six standard axes and the first fifteen controller buttons.
@@ -1221,7 +1172,7 @@ mod tests {
         // SAFETY: session owns the open pad until after the final write.
         let joystick = unsafe { sys::SDL_JoystickFromInstanceID(pad.instance_id() as i32) };
         assert!(!joystick.is_null());
-        session.pad = Some(pad);
+        session.device.pad = Some(pad);
         let poll = |session: &mut SessionPad| {
             api.update();
             let mut messages = Vec::new();

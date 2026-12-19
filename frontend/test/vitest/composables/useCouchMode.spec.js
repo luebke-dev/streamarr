@@ -1,17 +1,9 @@
-/**
- * Couch / big-picture mode — the split between the UI and the shell.
- *
- * Desktop geometry uses the native focus grid. Browser mode supports real DOM
- * navigation without loading Tauri. Both share the same focus and pad lifecycle.
- */
-
+// Shared DOM navigation with native SDL or browser input.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 
 const invoke = vi.fn()
-const listen = vi.fn(async () => () => {})
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: (...args) => invoke(...args) }))
-vi.mock('@tauri-apps/api/event', () => ({ listen: (...args) => listen(...args) }))
 
 let desktop = true
 vi.mock('src/utils/desktopPlatform', () => ({
@@ -24,12 +16,11 @@ async function freshModule() {
   return import('src/composables/useCouchMode')
 }
 
-// The last call to a command. The composable reports an empty layout on mount —
-// before any element has registered — so a test that registers elements and
-// reports again must look at the *latest* call, not the first.
-function lastCall(command) {
-  const calls = invoke.mock.calls.filter(([name]) => name === command)
-  return calls[calls.length - 1]
+function grid() {
+  document.body.innerHTML = '<button data-couch-item="a"></button><button data-couch-item="b"></button><button data-couch-item="c"></button>'
+  document.querySelectorAll('button').forEach((el, i) => {
+    el.getBoundingClientRect = () => ({ left: i * 120, top: i * 120, width: 100, height: 100 })
+  })
 }
 
 // Every mounted component, so each test can be torn down.
@@ -64,7 +55,6 @@ async function mountComposable(useFn) {
 describe('useCouchMode', () => {
   beforeEach(() => {
     invoke.mockReset()
-    listen.mockClear()
     desktop = true
     // The state the shell reports on mount, and a sane default for everything
     // else, so a test only has to override what it is about.
@@ -74,13 +64,9 @@ describe('useCouchMode', () => {
     invoke.mockImplementation(async (command, args) => {
       if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
       if (command === 'couch_pads') return []
-      if (command === 'couch_move') return { kind: 'none' }
-      if (command === 'couch_intent') return { kind: 'none' }
-      if (command === 'set_couch_layout') return { focus: null, active: false, pads: 0 }
       if (command === 'set_couch_mode') {
         return { focus: 'a', active: Boolean(args?.active), pads: 0 }
       }
-      if (command === 'couch_pad_input') return []
       if (command === 'couch_set_fullscreen') {
         return { kind: 'applied', fullscreen: Boolean(args?.fullscreen) }
       }
@@ -168,10 +154,6 @@ describe('useCouchMode', () => {
   })
 
   it('discovers focusable elements from the DOM, so the layout is never empty', async () => {
-    // The defect this guards: the first version exposed `registerElement` and
-    // expected callers to use it. None did, so the layout reported to the shell
-    // was always empty, the shell's focus grid had no items, and couch mode moved
-    // nothing — a feature that looks implemented and does nothing.
     document.body.innerHTML = `
       <div data-couch-item="a"></div>
       <div data-couch-item="b" data-couch-decorative="true"></div>
@@ -185,13 +167,9 @@ describe('useCouchMode', () => {
 
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    await api.reportLayout()
-
-    const items = lastCall('set_couch_layout')[1].items
+    const items = (await api.reportLayout())
     expect(items.length).toBe(2)
     expect(items.map((i) => i.id).sort()).toEqual(['a', 'b'])
-    // The decorative marker travels, so the shell keeps the geometry but will not
-    // focus it.
     expect(items.find((i) => i.id === 'b').decorative).toBe(true)
     document.body.innerHTML = ''
   })
@@ -204,16 +182,14 @@ describe('useCouchMode', () => {
 
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
-    await api.reportLayout()
-    expect(lastCall('set_couch_layout')[1].items.length).toBe(1)
+    expect((await api.reportLayout()).length).toBe(1)
 
     document.body.innerHTML = ''
-    await api.reportLayout()
-    expect(lastCall('set_couch_layout')[1].items.length).toBe(0)
+    expect((await api.reportLayout()).length).toBe(0)
     document.body.innerHTML = ''
   })
 
-  it('measures the layout from the DOM and sends rectangles, not indices', async () => {
+  it('measures DOM rectangles for navigation', async () => {
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
 
@@ -225,11 +201,7 @@ describe('useCouchMode', () => {
       click: vi.fn(),
     }
     api.registerElement('a', element)
-    await api.reportLayout()
-
-    const call = lastCall('set_couch_layout')
-    expect(call).toBeTruthy()
-    const items = call[1].items
+    const items = await api.reportLayout()
     expect(items).toHaveLength(1)
     expect(items[0]).toMatchObject({ id: 'a', x: 10, y: 20, width: 200, height: 300 })
   })
@@ -246,30 +218,27 @@ describe('useCouchMode', () => {
       click: vi.fn(),
     }
     api.registerElement('header', element)
-    await api.reportLayout()
-
-    const items = lastCall('set_couch_layout')[1].items
+    const items = (await api.reportLayout())
     // Present for the geometry — otherwise the focus jumps across the gap it
-    // leaves — but marked so the shell will not focus it.
+    // leaves — but marked so the UI will not focus it.
     expect(items[0].decorative).toBe(true)
   })
 
-  it('uses the shell for movement and never computes a neighbour itself', async () => {
+  it('uses DOM geometry for multiple steps without sending the layout to Rust', async () => {
+    grid()
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     api.active.value = true
-
-    await api.move('right')
-    expect(invoke).toHaveBeenCalledWith('couch_move', { direction: 'right', steps: 1 })
-    // No DOM inspection, no index arithmetic: the decision is the shell's.
-    expect(invoke.mock.calls.filter(([c]) => c === 'couch_move')).toHaveLength(1)
+    invoke.mockClear()
+    await api.move('right', 2)
+    expect(api.focusId.value).toBe('c')
+    expect(invoke).not.toHaveBeenCalled()
   })
 
   it('applies a focus effect by scrolling the element into view', async () => {
     invoke.mockImplementation(async (command) => {
       if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
       if (command === 'couch_pads') return []
-      if (command === 'couch_move') return { kind: 'focus', id: 'b' }
       return undefined
     })
     const { useCouchMode } = await freshModule()
@@ -294,7 +263,6 @@ describe('useCouchMode', () => {
     invoke.mockImplementation(async (command) => {
       if (command === 'couch_state') return { focus: null, active: false, pads: 0 }
       if (command === 'couch_pads') return []
-      if (command === 'couch_intent') return { kind: 'activate', id: 'c' }
       return undefined
     })
     const { useCouchMode } = await freshModule()
@@ -321,7 +289,7 @@ describe('useCouchMode', () => {
     api.active.value = false
     await api.move('right')
     await api.activate()
-    expect(invoke.mock.calls.filter(([c]) => c === 'couch_move')).toHaveLength(0)
+    expect(api.focusId.value).toBeNull()
   })
 
   it('drives the same path from an arrow key as from the controller', async () => {
@@ -329,15 +297,12 @@ describe('useCouchMode', () => {
     const { api } = await mountComposable(useCouchMode)
     api.active.value = true
 
-    // A real DOM event, because that is what the composable listens for. The
-    // keyboard path exists so the interface is usable — and testable — without a
-    // controller, and it must reach the *same* shell call rather than a second
-    // implementation.
+    grid()
     const dispatched = new KeyboardEvent('keydown', { key: 'ArrowRight', cancelable: true })
     document.dispatchEvent(dispatched)
     await new Promise((resolve) => setTimeout(resolve, 0))
 
-    expect(invoke).toHaveBeenCalledWith('couch_move', { direction: 'right', steps: 1 })
+    expect(api.focusId.value).toBe('b')
     expect(dispatched.defaultPrevented).toBe(true)
   })
 
@@ -354,7 +319,7 @@ describe('useCouchMode', () => {
     // Otherwise an arrow key would be swallowed in the ordinary interface, where
     // it scrolls a page.
     expect(dispatched.defaultPrevented).toBe(false)
-    expect(invoke.mock.calls.filter(([c]) => c === 'couch_move')).toHaveLength(0)
+    expect(api.focusId.value).toBeNull()
   })
 
   it('closes couch mode on Escape', async () => {
@@ -452,51 +417,32 @@ describe('useCouchMode', () => {
     await api.setActive(false)
   })
 
-  it('sends a real time base with every pad poll', async () => {
-    const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    vi.useFakeTimers()
-    await api.setActive(true)
-    await vi.advanceTimersByTimeAsync(200)
-
-    const polls = invoke.mock.calls.filter(([c]) => c === 'couch_pad_input')
-    expect(polls.length).toBeGreaterThan(0)
-    // A monotonic millisecond count, not a timestamp: the repeat rule compares
-    // it against its own clock in the shell.
-    for (const [, args] of polls) {
-      expect(typeof args.nowMs).toBe('number')
-      expect(args.nowMs).toBeGreaterThanOrEqual(0)
-    }
-    await api.setActive(false)
-  })
-
   it('stops polling when couch mode is switched off', async () => {
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
     vi.useFakeTimers()
     await api.setActive(true)
     await vi.advanceTimersByTimeAsync(200)
-    const before = invoke.mock.calls.filter(([c]) => c === 'couch_pad_input').length
+    const before = invoke.mock.calls.filter(([c]) => c === 'couch_pads').length
 
     await api.setActive(false)
     await vi.advanceTimersByTimeAsync(500)
-    const after = invoke.mock.calls.filter(([c]) => c === 'couch_pad_input').length
+    const after = invoke.mock.calls.filter(([c]) => c === 'couch_pads').length
     // Without this the shell's device queue is drained forever in the
     // background, which costs CPU and hides input meant for a game.
     expect(after).toBe(before)
   })
 
-  it('turns a pad move intent into a real focus move', async () => {
+  it('uses only SDL on desktop and clears held inputs on disconnect', async () => {
+    const browser = vi.fn(() => [])
+    vi.stubGlobal('navigator', { getGamepads: browser })
+    grid()
+    let connected = true
     invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: null, active: false, pads: 1 }
-      if (command === 'couch_pads') return [{ id: 0, name: 'Pad', layout: 'Standard' }]
-      if (command === 'set_couch_mode') return { focus: null, active: true, pads: 1 }
-      if (command === 'set_couch_layout') return { focus: null, active: true, pads: 1 }
-      if (command === 'couch_pad_input') {
-        return [{ action: 'move', direction: 'down', steps: 2 }]
-      }
-      if (command === 'couch_move') return { kind: 'focus', id: 'z' }
-      return undefined
+      if (command === 'couch_state') return { focus: null, active: false }
+      if (command === 'set_couch_mode') return { active: true }
+      if (command === 'couch_pads')
+        return connected ? [{ index: 0, mapping: 'standard', buttons: [], axes: [0, 1] }] : []
     })
     const { useCouchMode } = await freshModule()
     const { api } = await mountComposable(useCouchMode)
@@ -504,32 +450,15 @@ describe('useCouchMode', () => {
     await api.setActive(true)
     await vi.advanceTimersByTimeAsync(120)
 
-    // `steps: 2` must survive the trip: a late update is entitled to make up for
-    // the time it missed, and collapsing it to one step would slow the focus
-    // down on a slow frame rate.
-    const move = invoke.mock.calls.find(([c]) => c === 'couch_move')
-    expect(move).toBeTruthy()
-    expect(move[1]).toEqual({ direction: 'down', steps: 2 })
-    await api.setActive(false)
-  })
-
-  it('drops a pad intent that means nothing', async () => {
-    invoke.mockImplementation(async (command) => {
-      if (command === 'couch_state') return { focus: null, active: false, pads: 1 }
-      if (command === 'couch_pads') return [{ id: 0, name: 'Pad', layout: 'Standard' }]
-      if (command === 'set_couch_mode') return { focus: null, active: true, pads: 1 }
-      if (command === 'set_couch_layout') return { focus: null, active: true, pads: 1 }
-      // A held direction that has not repeated yet. The shell already filtered
-      // the no-ops, but the UI must not move on one either.
-      if (command === 'couch_pad_input') return [{ action: 'nothing' }]
-      return undefined
-    })
-    const { useCouchMode } = await freshModule()
-    const { api } = await mountComposable(useCouchMode)
-    vi.useFakeTimers()
-    await api.setActive(true)
-    await vi.advanceTimersByTimeAsync(120)
-    expect(invoke.mock.calls.filter(([c]) => c === 'couch_move')).toHaveLength(0)
+    expect(api.focusId.value).toBe('b')
+    expect(browser).not.toHaveBeenCalled()
+    connected = false
+    await vi.advanceTimersByTimeAsync(80)
+    expect(api.pads.value).toBe(0)
+    connected = true
+    await vi.advanceTimersByTimeAsync(80)
+    expect(api.pads.value).toBe(1)
+    expect(api.focusId.value).toBe('c')
     await api.setActive(false)
   })
 })

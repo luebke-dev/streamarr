@@ -1,5 +1,5 @@
 import { computed, watch } from 'vue'
-import { playbackExtras } from 'src/composables/nativePlaybackExtras'
+import { playbackExtras, previewManifest } from 'src/composables/nativePlaybackExtras'
 import { getServerUrl } from 'src/utils/authStorage'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { logger } from 'src/utils/logger'
@@ -21,14 +21,13 @@ export function useNativePlaybackExtras({
   const desktopSprites = computed(() => {
     const manifest = trickplayManifest.value
     const session = previewSession.value
-    if (!session || manifest?.session_id !== session || !manifest.ready) return null
     const server = getServerUrl(window.location.origin).replace(/\/+$/, '')
+    const preview = previewManifest(manifest, session, server)
+    if (!preview) return null
     return {
       ...manifest,
       viaShell: true,
-      sprites: manifest.sprites.map(({ url }) => ({
-        url: url?.startsWith('/api/stream/' + session + '/trickplay/') ? server + url : '',
-      })),
+      sprites: preview.urls.map((url) => ({ url })),
     }
   })
   const desktopNext = computed(() => {

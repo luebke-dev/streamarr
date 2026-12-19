@@ -246,9 +246,6 @@ pub fn run() {
                 broadcast::install(&window)?;
             }
 
-            // Couch mode's own state. Separate from `AppState` because it is
-            // per-window session state rather than configuration: it holds the
-            // focus and the repeat timers, both of which must start empty.
             app.manage(commands::couch::CouchMode::default());
 
             // Deep links: registers the `streamarr://` scheme with the desktop, and
@@ -341,7 +338,6 @@ pub fn run() {
             commands::game::game_volume,
             commands::game::game_quality,
             commands::game::game_keep_active,
-            commands::game::game_pad_input,
             commands::game::game_stats,
             commands::game::game_network,
             commands::game::game_resize,
@@ -349,12 +345,7 @@ pub fn run() {
             commands::game::game_toggle_fullscreen,
             commands::couch::set_couch_mode,
             commands::couch::couch_state,
-            commands::couch::set_couch_layout,
-            commands::couch::couch_move,
-            commands::couch::couch_intent,
-            commands::couch::couch_repeat_info,
-            commands::couch::couch_pad_input,
-            commands::couch::couch_pads,
+            commands::controller::couch_pads,
             commands::couch::couch_set_fullscreen,
         ])
         .run(context)

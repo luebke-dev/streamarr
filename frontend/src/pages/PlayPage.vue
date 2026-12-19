@@ -9,7 +9,6 @@
       :content-info="contentInfo"
       :content-type="contentType"
       :download-progress="downloadProgress"
-      :download-status="downloadStatus"
       :download-phase="downloadPhase"
       :error-message="errorMessage"
       @back="goBack"
@@ -488,7 +487,6 @@ function stringRouteQuery(name) {
 // registered by this page below) instead of a forward-reference closure.
 const {
   downloadProgress,
-  downloadStatus,
   downloadPhase,
   setDownloadState,
   start: startDownloadPolling,
@@ -846,25 +844,7 @@ const tryOfflinePlayback = async (sourceId) => {
 // Translate a "downloading" play response into UI state and start polling.
 const handleDownloadingResponse = (playResponse) => {
   status.value = 'downloading'
-  if (playResponse.status === 'downloading') {
-    if (playResponse.download_status === 'importing') {
-      downloadProgress.value = 100
-      setDownloadState({ progress: 100, status: 'importing' })
-    } else {
-      downloadProgress.value = playResponse.download_progress || 0
-      setDownloadState({
-        progress: playResponse.download_progress || 0,
-        status: playResponse.download_status || 'preparing',
-        phase: playResponse.download_phase,
-      })
-    }
-  } else {
-    setDownloadState({
-      progress: playResponse.download_progress || 0,
-      status: playResponse.download_status || playResponse.status || 'preparing',
-      phase: playResponse.download_phase,
-    })
-  }
+  setDownloadState(playResponse)
   loading.value = false
   startDownloadPolling()
 }

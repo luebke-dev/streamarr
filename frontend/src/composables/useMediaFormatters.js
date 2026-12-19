@@ -201,6 +201,13 @@ export function formatLongDuration(seconds, fallback = '-') {
 // Date formatting
 // ─────────────────────────────────────────────────────────────────────────────
 
+export function settingsDateFormatter({ locale, t }) {
+  return (value) => {
+    if (!value) return t('settings.never')
+    return new Date(value).toLocaleString(locale.value, { dateStyle: 'medium', timeStyle: 'short' })
+  }
+}
+
 /**
  * Format date with time (e.g., "Jan 15, 2024, 14:30").
  */

@@ -1,19 +1,6 @@
 #![cfg_attr(not(unix), allow(dead_code, unused_imports))]
 //! Creates a virtual gamepad and drives it, so the reader can be tested.
 //!
-//! Spike 0.4. There is no physical pad in this environment, and a test that only
-//! exercises the pure translation logic would not prove the part most likely to
-//! be wrong: whether `gilrs` actually *sees* the device, reports hot-plug, and
-//! delivers sane button and axis values.
-//!
-//! `/dev/uinput` lets us create a real input device that the kernel and udev
-//! treat like a physical one. `gilrs` cannot tell the difference, so everything
-//! downstream of device discovery is genuinely under test.
-//!
-//! Gamepads use **absolute** axes (`ABS_X`/`ABS_Y`), not relative ones: a stick
-//! has a position, not a delta. Using `REL_X` here would produce a device that
-//! gilrs does not recognise as a gamepad at all.
-//!
 //! Run with: cargo run --features gamepad --bin virtual-pad -- <scenario> [name]
 //! Scenarios: press | axes | hotplug
 
@@ -28,7 +15,7 @@ use evdev::{
     UinputAbsSetup,
 };
 
-/// Axis range matching what a real pad reports. `gilrs` scales this into
+/// Axis range matching what a real pad reports. `SDL` scales this into
 /// [-1.0, 1.0], so a test that used a different range would not exercise the
 /// same normalisation the app will see.
 #[cfg(unix)]
@@ -80,9 +67,6 @@ fn build_pad(name: &str) -> std::io::Result<VirtualDevice> {
         // Right stick
         .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_RX))?
         .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_RY))?
-        // Triggers. gilrs maps ABS_Z to LeftZ and ABS_RZ to RightZ; leaving them
-        // out makes the device not look like a real controller and shifts what
-        // the remaining codes mean.
         .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_Z))?
         .with_absolute_axis(&axis(AbsoluteAxisCode::ABS_RZ))?
         // D-pad as a hat, which is how a real pad reports it.
@@ -175,7 +159,7 @@ fn main() {
                 ("right stick X = 100%", AbsoluteAxisCode::ABS_RX, AXIS_MAX),
                 ("right stick Y = -100%", AbsoluteAxisCode::ABS_RY, AXIS_MIN),
                 ("left stick back to centre", AbsoluteAxisCode::ABS_X, 0),
-                // Triggers live on ABS_Z / ABS_RZ (LeftZ / RightZ in gilrs).
+                // Triggers live on ABS_Z / ABS_RZ.
                 (
                     "left trigger (LeftZ) = 80%",
                     AbsoluteAxisCode::ABS_Z,
@@ -193,7 +177,7 @@ fn main() {
         "stuck" => {
             println!("holding A, then unplugging WITHOUT releasing");
             // Wait for the device to be fully registered before pressing:
-            // gilrs needs a moment after uinput creation before it reads.
+            // SDL needs a moment after uinput creation before it reads.
             sleep(Duration::from_millis(1500));
             press(&mut pad, KeyCode::BTN_SOUTH, true);
             sleep(Duration::from_millis(1200));

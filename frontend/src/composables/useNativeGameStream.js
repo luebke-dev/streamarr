@@ -95,11 +95,6 @@ export function emptyGameState() {
     error: null,
     /// The HTTP status behind a refusal, when there was one.
     errorStatus: null,
-    /// How many controller messages have reached the game.
-    ///
-    /// Reported rather than assumed: the earlier version showed "controller
-    /// connected" as a hard-coded string while nothing was forwarded at all.
-    inputForwarded: 0,
     /// The last reading from `game_stats`, or `null` before one arrived.
     stats: null,
   }
@@ -112,8 +107,6 @@ export function useNativeGameStream({ onEnded } = {}) {
   // stream between them.
   const couch = useCouchMode()
   let pollTimer = null
-  let inputPollTimer = null
-  let inputCleanup = null
 
   async function start(itemGuid, platform = null, joinSession = null, mode = 'join') {
     if (!usesNativeGameStream()) {
@@ -162,7 +155,6 @@ export function useNativeGameStream({ onEnded } = {}) {
         // no event is drained by the wrong reader in between.
         couch.setSuppressed(true)
         startWatching()
-        attachInput()
       }
       return state.value
     } catch (error) {
@@ -194,7 +186,6 @@ export function useNativeGameStream({ onEnded } = {}) {
         // `null` means the shell has no stream any more: it ended on its own.
         if (phase === null || ['ended', 'stopped', 'failed', 'detached'].includes(phase)) {
           stopWatching()
-          detachInput()
           // The controllers go back to the couch interface.
           couch.setSuppressed(false)
           state.value = { ...state.value, running: false }
@@ -220,48 +211,6 @@ export function useNativeGameStream({ onEnded } = {}) {
     if (pollTimer !== null) {
       clearInterval(pollTimer)
       pollTimer = null
-    }
-  }
-
-  /**
-   * Starts forwarding controller input to the game.
-   *
-   * # Why a poll and not an event listener
-   *
-   * The devices are read by the **shell** (`gilrs`), and the shell hands each
-   * event out exactly once. The couch interface and the game therefore cannot
-   * both read them — one is the active reader. While a game runs this loop is
-   * that reader (`game_pad_input`), and the couch poll is stopped; when the
-   * stream ends the two swap back.
-   *
-   * The shell handles keyboard and mouse directly in its SDL window.
-   */
-  const PAD_POLL_MS = 12
-
-  function attachInput() {
-    detachInput()
-    inputPollTimer = setInterval(async () => {
-      try {
-        // Returns how many messages reached the game, so a caller could show
-        // "controller connected" only when that is true rather than assumed.
-        const count = await invoke('game_pad_input')
-        if (state.value.running && count !== state.value.inputForwarded) {
-          state.value = { ...state.value, inputForwarded: count }
-        }
-      } catch (error) {
-        logger.debug('Gamepad-Eingabe nicht weitergeleitet:', error)
-      }
-    }, PAD_POLL_MS)
-    inputCleanup = () => {
-      clearInterval(inputPollTimer)
-      inputPollTimer = null
-    }
-  }
-
-  function detachInput() {
-    if (inputCleanup) {
-      inputCleanup()
-      inputCleanup = null
     }
   }
 
@@ -310,7 +259,6 @@ export function useNativeGameStream({ onEnded } = {}) {
 
   async function stop({ release = true } = {}) {
     stopWatching()
-    detachInput()
     couch.setSuppressed(false)
     if (!usesNativeGameStream()) return false
     try {
@@ -329,7 +277,6 @@ export function useNativeGameStream({ onEnded } = {}) {
   onUnmounted(() => {
     if (state.value.running) void stop({ release: false })
     stopWatching()
-    detachInput()
   })
 
   return { state, start, stop, matchResolution }

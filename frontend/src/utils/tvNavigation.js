@@ -136,7 +136,7 @@ export function padReader() {
       live.add(pad.index)
       const held = previous.get(pad.index) || new Map()
       previous.set(pad.index, held)
-      const pressed = (i) => pad.buttons[i]?.pressed
+      const pressed = (i) => pad.buttons[i] === true || pad.buttons[i]?.pressed
       const x = pad.axes[0] || 0,
         y = pad.axes[1] || 0
       const horizontal = Math.abs(x) > Math.abs(y)

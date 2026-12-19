@@ -92,3 +92,20 @@ it('keeps the main subscription, follows the episode and ignores late replies on
   expect(socket.subscribe).toHaveBeenCalledTimes(1)
   expect(vi.getTimerCount()).toBe(0)
 })
+
+it('uses the server phase even when progress resets or reaches 100', () => {
+  const { polling } = waitingPlayer()
+  const set = (download_phase, download_progress) =>
+    polling.setDownloadState({ download_phase, download_progress, download_status: 'downloading' })
+  set('downloading', 75)
+  set('downloading', 0)
+  expect(polling.downloadPhase.value).toBe('downloading')
+  set('retrying_release', 100)
+  expect(polling.downloadPhase.value).toBe('retrying_release')
+  set('downloading', 23)
+  expect(polling.downloadPhase.value).toBe('downloading')
+  set('importing', 45)
+  expect(polling.downloadProgress.value).toBe(100)
+  polling.setDownloadState({ download_status: 'Queued', download_progress: 0 })
+  expect(polling.downloadPhase.value).toBe('queued')
+})

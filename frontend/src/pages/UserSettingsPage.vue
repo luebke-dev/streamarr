@@ -501,6 +501,7 @@ import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 import { loadLocale } from 'src/i18n'
 import { useAuthStore } from 'src/stores/auth'
 import { useSettingsStore } from 'src/stores/settings'
@@ -519,6 +520,7 @@ import GamingSection from 'src/components/user-settings/GamingSection.vue'
 import { MEDIA_LANGUAGES, SUBTITLE_LANGUAGES, UI_LANGUAGES } from 'src/utils/mediaLanguages'
 
 const { t, locale, setLocaleMessage, availableLocales } = useI18n({ useScope: 'global' })
+const formatDate = settingsDateFormatter({ locale, t })
 const authStore = useAuthStore()
 const settingsStore = useSettingsStore()
 
@@ -761,15 +763,6 @@ function resetProfileForm() {
 // Device management — delegated to DevicesSection component
 function onCurrentDeviceRemoved() {
   authStore.clearAuthState().then(() => router.replace('/auth/login'))
-}
-
-function formatDate(dateString) {
-  if (!dateString) return t('settings.never')
-  const date = new Date(dateString)
-  return date.toLocaleString(locale.value, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
 }
 
 function confirmDeleteAccount() {
