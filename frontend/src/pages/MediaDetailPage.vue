@@ -194,7 +194,7 @@
       </MediaHeroSection>
 
       <div
-        v-if="canDownload && allowed && (mediaItem.media_type === 'MOVIES' || isEpisode)"
+        v-if="canDownload && allowed && (['MOVIES', 'BOOKS'].includes(mediaItem.media_type) || isEpisode)"
         class="media-content offline-actions row items-center"
         data-test="offline-download"
       >
@@ -482,6 +482,7 @@ export default {
     }
 
     // Media type detection + boolean flags (shared with cast/playback routing)
+    const typeFlags = useMediaTypeFlags({ mediaItem, children })
     const {
       mediaType,
       isMovie,
@@ -496,7 +497,7 @@ export default {
       isMusicType,
       isBook,
       isContainerType,
-    } = useMediaTypeFlags({ mediaItem, children })
+    } = typeFlags
 
     // Multi-disc album support
     const groupedTracks = computed(() => {
@@ -592,13 +593,7 @@ export default {
       parentItem,
       heroTitle,
       heroPosterUrl,
-      mediaType,
-      isMovie,
-      isShow,
-      isEpisode,
-      isGame,
-      isSong,
-      isMusicType,
+      typeFlags,
       remoteControlStore,
       getPosterUrl,
     })

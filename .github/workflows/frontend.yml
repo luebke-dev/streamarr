@@ -30,12 +30,12 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           # package.json engines allows ^20 || ^22 || ^24 || ^25 || ^26 || ^28;
           # quasar.config.js targets node20 for the build. 22 is the LTS in range.
-          node-version: "22"
+          node-version: "22.24.0"
           cache: yarn
           cache-dependency-path: frontend/yarn.lock
       - name: Install dependencies
@@ -44,6 +44,8 @@ jobs:
         run: yarn install --frozen-lockfile
       - name: ESLint
         run: yarn lint
+      - name: Check function copies and unreferenced exports
+        run: node scripts/check-functions.mjs
       - name: Unit tests
         run: yarn test:unit
       - name: Build

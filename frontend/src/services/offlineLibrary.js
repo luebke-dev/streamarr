@@ -107,7 +107,11 @@ export function rememberDownload(guid, item, automatic = false) {
     title: item.media_title,
     duration: item.duration,
     expires: item.expires_at,
-    type: item.media_type === 'MOVIES' ? 'movie' : 'episode',
+    type: item.media_type === 'BOOKS' ? 'book' : item.media_type === 'MOVIES' ? 'movie' : 'episode',
+    ...(item.media_type === 'BOOKS' && {
+      reading: items[guid]?.fileGuid === item.file_guid ? items[guid]?.reading : undefined,
+      format: item.file_name?.split('.').pop().toLowerCase(),
+    }),
   }
   localStorage.setItem(scope, JSON.stringify({ ...data, items }))
   void pinOfflineArtwork().catch(() => {})
@@ -178,4 +182,14 @@ export async function pinOfflineArtwork(signal) {
       }
     }
   }
+}
+
+
+export function rememberBookPosition(guid, reading) {
+  const scope = offlineScope()
+  const item = offlineItem(guid)
+  if (!scope || item?.type !== 'book') return
+  const data = read(scope)
+  data.items[guid].reading = reading
+  localStorage.setItem(scope, JSON.stringify(data))
 }

@@ -384,24 +384,27 @@ async def refresh_downloader(downloader_id: str) -> None:
         auto_download_media_item_task=auto_download_media_item,
     )
 
-@broker.task(schedule=[{"cron": "0 */6 * * *"}])  # Every 6 hours
-async def import_trending_movies() -> None:
-    """Import trending movies from TMDB and update trending list."""
-    logger.info("Starting import of trending movies at %s", datetime.now(UTC))
+async def _import_trending(kind: str, task, fetch_ids, update_list) -> None:
     try:
         async with sessionmanager.session() as db:
             service = TrendingService(db)
-            new_ids = await service.get_new_trending_movie_ids()
-            for tmdb_id in new_ids:
-                await import_movie.kiq(tmdb_id)
-            if new_ids:
-                logger.info("Waiting 30 seconds for movie imports to complete...")
+            ids = await fetch_ids(service)
+            for external_id in ids:
+                await task.kiq(external_id)
+            if ids:
                 await asyncio.sleep(30)
-            await service.update_trending_movies_list()
-        logger.info("Import of trending movies completed successfully!")
-    except Exception as e:
-        logger.error("Failed to import trending movies: %s", e)
+            await update_list(service)
+    except Exception:
+        logger.exception("Failed to import trending %s", kind)
         raise
+
+
+@broker.task(schedule=[{"cron": "0 */6 * * *"}])  # Every 6 hours
+async def import_trending_movies() -> None:
+    await _import_trending(
+        "movies", import_movie, lambda service: service.get_new_trending_movie_ids(),
+        lambda service: service.update_trending_movies_list(),
+    )
 
 
 @broker.task
@@ -536,9 +539,7 @@ async def backfill_age_ratings() -> None:
     logger.info("Age-rating backfill complete: %s items updated", updated)
 
 
-@broker.task(retry_on_error=True, delay=30)
-async def import_movie(tmdb_id: int) -> None:
-    """Import a movie by its TMDB ID."""
+async def _import_tmdb(tmdb_id: int, kind: MediaType) -> None:
     try:
         async with sessionmanager.session() as db:
             tmdb_api_key = await get_tmdb_api_key(db)
@@ -554,108 +555,51 @@ async def import_movie(tmdb_id: int) -> None:
                     plugin=tmdb,
                     external_id=str(tmdb_id),
                     provider_name="tmdb",
-                    media_type=MediaType.MOVIES,
+                    media_type=kind,
                 )
                 if media_item:
-                    await _notify_import(media_item, "MOVIES", tmdb_id=tmdb_id)
+                    await _notify_import(media_item, kind.value, tmdb_id=tmdb_id)
                     await _queue_overlay_render(media_item)
             finally:
                 await tmdb.close()
 
     except Exception as e:
-        logger.error("Failed to import movie %s: %s", tmdb_id, e)
+        logger.error("Failed to import %s %s: %s", kind.value, tmdb_id, e)
         raise
+
+
+@broker.task(retry_on_error=True, delay=30)
+async def import_movie(tmdb_id: int) -> None:
+    await _import_tmdb(tmdb_id, MediaType.MOVIES)
 
 
 @broker.task(schedule=[{"cron": "0 */6 * * *"}])  # Every 6 hours
 async def import_trending_shows() -> None:
-    """Import trending TV shows from TMDB and update trending list."""
-    logger.info("Starting import of trending shows at %s", datetime.now(UTC))
-    try:
-        async with sessionmanager.session() as db:
-            service = TrendingService(db)
-            new_ids = await service.get_new_trending_show_ids()
-            for tmdb_id in new_ids:
-                await import_show.kiq(tmdb_id)
-            if new_ids:
-                logger.info("Waiting 30 seconds for show imports to complete...")
-                await asyncio.sleep(30)
-            await service.update_trending_shows_list()
-        logger.info("Import of trending shows completed successfully!")
-    except Exception as e:
-        logger.error("Failed to import trending shows: %s", e)
-        raise
+    await _import_trending(
+        "shows", import_show, lambda service: service.get_new_trending_show_ids(),
+        lambda service: service.update_trending_shows_list(),
+    )
 
 
 @broker.task(schedule=[{"cron": "0 */6 * * *"}])  # Every 6 hours
 async def import_trending_games() -> None:
-    """Import trending games from IGDB and update trending list."""
-    logger.info("Starting import of trending games at %s", datetime.now(UTC))
-    try:
-        async with sessionmanager.session() as db:
-            service = TrendingService(db)
-            new_ids = await service.get_new_trending_game_ids()
-            for igdb_id in new_ids:
-                await import_game.kiq(igdb_id)
-            if new_ids:
-                logger.info("Waiting 30 seconds for game imports to complete...")
-                await asyncio.sleep(30)
-            await service.update_trending_games_list()
-        logger.info("Import of trending games completed successfully!")
-    except Exception as e:
-        logger.error("Failed to import trending games: %s", e)
-        raise
+    await _import_trending(
+        "games", import_game, lambda service: service.get_new_trending_game_ids(),
+        lambda service: service.update_trending_games_list(),
+    )
 
 
 @broker.task(schedule=[{"cron": "0 */6 * * *"}])  # Every 6 hours
 async def import_trending_music() -> None:
-    """Import trending music from Spotify Charts and update trending list."""
-    logger.info("Starting import of trending music at %s", datetime.now(UTC))
-    try:
-        async with sessionmanager.session() as db:
-            service = TrendingService(db)
-            new_ids = await service.get_new_trending_music_ids()
-            for spotify_id in new_ids:
-                await import_album.kiq(spotify_id)
-            if new_ids:
-                logger.info("Waiting 30 seconds for music imports to complete...")
-                await asyncio.sleep(30)
-            await service.update_trending_music_list()
-        logger.info("Import of trending music completed successfully!")
-    except Exception as e:
-        logger.error("Failed to import trending music: %s", e)
-        raise
+    await _import_trending(
+        "music", import_album, lambda service: service.get_new_trending_music_ids(),
+        lambda service: service.update_trending_music_list(),
+    )
 
 
 @broker.task(retry_on_error=True, delay=30)
 async def import_show(tmdb_id: int) -> None:
-    """Import a TV show by its TMDB ID."""
-    try:
-        async with sessionmanager.session() as db:
-            tmdb_api_key = await get_tmdb_api_key(db)
-            if not tmdb_api_key:
-                logger.error("TMDB API key not configured")
-                return
-
-            tmdb = TMDB(api_key=tmdb_api_key)
-            try:
-                from streamarr.services.metadata_refresh import MetadataService
-                service = MetadataService(db)
-                media_item = await service.import_media(
-                    plugin=tmdb,
-                    external_id=str(tmdb_id),
-                    provider_name="tmdb",
-                    media_type=MediaType.SHOWS,
-                )
-                if media_item:
-                    await _notify_import(media_item, "SHOWS", tmdb_id=tmdb_id)
-                    await _queue_overlay_render(media_item)
-            finally:
-                await tmdb.close()
-
-    except Exception as e:
-        logger.error("Failed to import show %s: %s", tmdb_id, e)
-        raise
+    await _import_tmdb(tmdb_id, MediaType.SHOWS)
 
 
 @broker.task(retry_on_error=True, delay=30)

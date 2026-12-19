@@ -108,6 +108,7 @@
 </template>
 
 <script setup>
+import { getTypeColor } from 'src/utils/banner'
 import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -149,11 +150,6 @@ const columns = computed(() => [
   },
   { name: 'actions', label: t('common.actions'), align: 'center' },
 ])
-
-const getTypeColor = (type) => {
-  const colors = { info: 'info', warning: 'warning', error: 'negative', success: 'positive' }
-  return colors[type] || 'info'
-}
 
 const loadBanners = async () => {
   loading.value = true

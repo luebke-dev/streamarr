@@ -86,7 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check version, tag and release rules
         run: |
           python3 scripts/version.py check
@@ -203,7 +203,7 @@ jobs:
             publish: "false"
             manual: "true"
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
       - name: Decide whether to build
         id: gate
@@ -218,14 +218,14 @@ jobs:
             echo "build=true" >> "$GITHUB_OUTPUT"
           fi
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
         if: steps.gate.outputs.build == 'true'
 
       # Never log in on a pull request: the token of a fork is read-only, and
       # publishing is gated below anyway.
       - name: Log in to GHCR
         if: steps.gate.outputs.build == 'true' && github.event_name != 'pull_request'
-        uses: docker/login-action@v3
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
@@ -234,7 +234,7 @@ jobs:
       - name: Derive tags
         if: steps.gate.outputs.build == 'true'
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
         with:
           images: ${{ env.REGISTRY }}/${{ github.repository_owner }}/${{ matrix.name }}
           flavor: latest=false
@@ -243,7 +243,7 @@ jobs:
 
       - name: Build and push
         if: steps.gate.outputs.build == 'true'
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
         with:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
@@ -269,9 +269,87 @@ jobs:
     with:
       image_tag: build-${{ github.run_id }}
 
+  desktop:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/desktop.yml
+
+  android:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: preflight
+    permissions:
+      contents: read
+    uses: ./.github/workflows/android.yml
+    secrets:
+      ANDROID_GOOGLE_SERVICES_JSON: ${{ secrets.ANDROID_GOOGLE_SERVICES_JSON }}
+
+  sign:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [installation, desktop, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: android-release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: streamarr-*
+          path: builds
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        with:
+          cosign-release: 'v3.1.7'
+      - name: Sign each desktop installer and verify its workflow identity
+        run: |
+          set -euo pipefail
+          mkdir signed
+          for ext in deb rpm exe; do
+            mapfile -t files < <(find builds/streamarr-{linux,windows} -type f -name "*.$ext")
+            test "${#files[@]}" -eq 1
+            file="signed/$(basename "${files[0]}")"
+            cp -- "${files[0]}" "$file"
+            cosign sign-blob --yes --bundle "$file.sigstore.json" "$file"
+            cosign verify-blob --bundle "$file.sigstore.json" \
+              --certificate-identity "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/.github/workflows/images.yml@$GITHUB_REF" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+          done
+      - name: Sign both APKs outside the build containers
+        env:
+          STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          keystore=$(mktemp "$RUNNER_TEMP/streamarr.XXXXXXXX")
+          trap 'unlink "$keystore"' EXIT
+          printf %s "$STORE" | base64 --decode >"$keystore"
+          unset STORE
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          for variant in direct firebase; do
+            input="builds/streamarr-$variant-unsigned/streamarr-$variant.apk"
+            out="signed/Streamarr-${GITHUB_REF_NAME#v}-$variant.apk"
+            "$tools/aapt" dump badging "$input" >"$RUNNER_TEMP/badging"
+            grep -Fq "package: name='dev.luebke.streamarr'" "$RUNNER_TEMP/badging"
+            grep -Fq "versionName='${GITHUB_REF_NAME#v}'" "$RUNNER_TEMP/badging"
+            "$tools/apksigner" sign --ks "$keystore" --ks-pass env:STORE_PASSWORD --v4-signing-enabled false --out "$out" "$input"
+            "$tools/apksigner" verify --print-certs "$out"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-clients
+          path: signed/*
+          if-no-files-found: error
+          retention-days: 7
+
   promote:
-    if: github.event_name == 'push'
-    needs: installation
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      needs.installation.result == 'success' &&
+      (github.ref_type == 'branch' || needs.sign.result == 'success')
+    needs: [installation, sign]
     runs-on: ubuntu-latest
     concurrency:
       group: streamarr-publish-${{ github.ref_type }}
@@ -282,13 +360,18 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: github.ref_type == 'tag'
+        with:
+          name: signed-clients
+          path: signed
       - name: Select channels and promote the tested manifests
         id: promote
         shell: bash
@@ -332,6 +415,7 @@ jobs:
           cp deployment/docker/docker-compose.yml compose.yaml
           cp deployment/docker/.env.example streamarr.env.example
           notes=$(printf 'Compose image pin: `IMAGE_TAG=%s`\n' "${GITHUB_REF_NAME#v}")
+          (cd signed && sha256sum * >SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example deployment/docker/{manage.sh,transcoding.yaml}
+            compose.yaml streamarr.env.example deployment/docker/{manage.sh,transcoding.yaml,probe-graphics.py} signed/*

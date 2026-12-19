@@ -47,6 +47,8 @@ class ViewingHistoryRead(ViewingHistoryBase):
 
 
 class ViewingHistoryWithContent(ViewingHistoryRead):
+    reading_cfi: str | None = None
+    reading_marks: list[dict[str, str]] | None = None
     media_item: "MediaItemRead | None" = None
     show_title: str | None = None
     show_guid: uuid.UUID | None = None

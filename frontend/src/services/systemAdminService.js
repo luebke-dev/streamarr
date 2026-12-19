@@ -231,9 +231,9 @@ export function controlPlayer(id, command, text) {
   return api.post('/api/sessions/active/player/' + encodeURIComponent(id), { command, text })
 }
 
-export async function playbackScene(id, signal) {
+export async function playbackScene(id, signal, pip = false) {
   const { data } = await api.get(
-    '/api/sessions/active/player/' + encodeURIComponent(id) + '/scene',
+    `/api/sessions/active/${pip ? 'pip' : 'player'}/${encodeURIComponent(id)}/scene`,
     { signal, responseType: 'blob' },
   )
   return data?.type === 'image/jpeg' && data.size ? URL.createObjectURL(data) : null

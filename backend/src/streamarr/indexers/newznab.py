@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import re
 from typing import Any
 
 from streamarr.indexers.base import IndexerError
@@ -242,13 +243,24 @@ class Newznab(NabIndexer):
         if results:
             return results
 
-        # Last-resort fallback: ask the indexer for its book function. Some
-        # respect q here, the broken ones return latest-eBooks-feed which we
-        # accept as worst-case (the matcher will drop irrelevant titles).
-        try:
-            return await self._search("book", params)
-        except Exception:
-            return []
+        words = re.findall(r"\w+", (title or combined_q or "").casefold().replace("_", " "))
+        terms = {word for word in words if len(word) >= 4} or set(words)
+        # A misspelled author or a different article in the release name
+        # can defeat exact search. Keep the distinctive title words in order.
+        shorter = " ".join(w for w in words if w in terms)
+        if title and len(terms) >= 2 and shorter != (combined_q or "").casefold():
+            results = await self._search("search", {**params, "q": shorter})
+            if results:
+                return results
+
+        # Some indexers ignore q for t=book and send their entire latest feed.
+        results = await self._search("book", params)
+        if not terms:
+            return results
+        return [
+            row for row in results
+            if terms.issubset(re.findall(r"\w+", (row.get("title") or "").casefold().replace("_", " ")))
+        ]
 
     async def search_game(
         self,

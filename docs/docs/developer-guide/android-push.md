@@ -1,3 +1,7 @@
+---
+description: Configure direct or Firebase notifications for Android playback and game sessions.
+---
+
 # Android push notifications
 
 Both builds use the same Android app ID (`dev.luebke.streamarr`). Android automatically registers for media session updates at sign-in and for game session updates when the account has gaming access. Allow notifications in Android to see session cards. The direct build needs no Google configuration. Both builds require a reachable Streamarr API and Android notification permission.

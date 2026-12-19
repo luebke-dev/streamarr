@@ -81,11 +81,6 @@ export async function getItemSubtitleContent(guid, subtitleId) {
   return response.data
 }
 
-export async function searchItemSubtitles(guid, params) {
-  const response = await api.get(`/api/media/${guid}/subtitles/search`, { params })
-  return response.data
-}
-
 export async function downloadSubtitle(guid, payload) {
   const response = await api.post(`/api/media/${guid}/subtitles/download`, payload)
   return response.data

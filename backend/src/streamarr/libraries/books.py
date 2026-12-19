@@ -5,9 +5,13 @@ as a single library.  The hierarchy is flat: each BOOKS item is one title.
 Audiobook chapters are tracked as AUDIOBOOK_CHAPTERS children.
 """
 
+import asyncio
 import json
 import logging
 import os
+import re
+import xml.etree.ElementTree as ET
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +31,68 @@ AUDIOBOOK_EXTENSIONS = {
 ALL_EXTENSIONS = EBOOK_EXTENSIONS | AUDIOBOOK_EXTENSIONS
 
 
+def _epub_metadata(path: Path) -> dict[str, str]:
+    """Read only bounded XML entries from the archive, without extracting files."""
+    with zipfile.ZipFile(path) as archive:
+        def xml(name: str) -> ET.Element:
+            if archive.getinfo(name).file_size > 2 * 1024 * 1024:
+                raise ValueError("EPUB metadata exceeds 2 MiB")
+            return ET.fromstring(archive.read(name))
+
+        package = None
+        if "META-INF/container.xml" in archive.namelist():
+            root = xml("META-INF/container.xml").find(".//{*}rootfile")
+            if root is not None:
+                package = root.get("full-path")
+        if not package:
+            package = next((name for name in archive.namelist() if name.lower().endswith(".opf")), None)
+        if not package:
+            return {}
+        metadata = xml(package).find(".//{*}metadata")
+        if metadata is None:
+            return {}
+        fields = {}
+        for tag, key in (("title", "title"), ("creator", "author"), ("language", "language")):
+            value = metadata.findtext("{*}" + tag)
+            if value and value.strip():
+                fields[key] = value.strip()
+        return fields
+
+
+def book_file_order(name: str):
+    return [int(part) if part.isdigit() else part.casefold() for part in re.split(r"(\d+)", name)]
+
+
+def _scan_books(root: Path) -> list[dict[str, Any]]:
+    # Keep alternate ebook formats together. A directory can contain many
+    # separate books, whereas split audio tracks form a single audiobook.
+    groups: dict[tuple[Path, str, str], list[Path]] = {}
+    for path in root.rglob("*"):
+        ext = path.suffix.lower()
+        if ext not in ALL_EXTENSIONS or path.is_symlink() or not path.is_file():
+            continue
+        audio = ext in AUDIOBOOK_EXTENSIONS
+        title = path.parent.name if audio and path.parent != root else path.stem
+        key = (path.parent, "audiobook" if audio else "ebook", title)
+        groups.setdefault(key, []).append(path)
+
+    items = []
+    for (folder, kind, title), files in sorted(groups.items()):
+        files.sort(key=lambda file: book_file_order(file.name))
+        item: dict[str, Any] = {
+            "path": str(folder), "title": title, "type": kind,
+            "files": [{"path": str(f), "name": f.name} for f in files],
+        }
+        epub = next((f for f in files if f.suffix.lower() == ".epub"), None)
+        if epub:
+            try:
+                item.update(_epub_metadata(epub))
+            except (OSError, KeyError, ValueError, RuntimeError, ET.ParseError, zipfile.BadZipFile):
+                logger.debug("Cannot read EPUB metadata for %s", epub, exc_info=True)
+        items.append(item)
+    return items
+
+
 class BookLibraryPlugin(LibraryBase):
     """Plugin for managing books — ebooks and audiobooks in one library."""
 
@@ -42,6 +108,42 @@ class BookLibraryPlugin(LibraryBase):
             {"name": "BOOKS", "label": "Book", "parent_type": "AUTHORS"},
             {"name": "AUDIOBOOK_CHAPTERS", "label": "Chapter", "parent_type": "BOOKS"},
         ]
+
+    async def handle_completed_download(self, *, download_context, files, db):
+        from streamarr.models.media import AvailabilityStatus, MediaFile
+        from streamarr.services.media_files import registered_files
+        from streamarr.services.upgrade_interfaces import link_media_file_to_release
+
+        item = download_context["media_item"]
+        release = download_context.get("release")
+        registered = []
+        paths = dict.fromkeys(path for path in files if path.suffix.lower() in ALL_EXTENSIONS)
+        existing = await registered_files(db, paths)
+        for path in paths:
+            owners = existing.get(path, ())
+            if path.is_symlink() or any(row.media_item_guid != item.guid for row in owners):
+                continue
+            info = await self.probe_media_file(str(path))
+            if not info.get("file_size") or (path.suffix.lower() == ".epub" and not info.get("title")):
+                continue
+            row = owners[0] if owners else None
+            if row is None:
+                row = MediaFile(media_item_guid=item.guid, file_path=str(path), file_name=path.name)
+                db.add(row)
+            row.file_size = info["file_size"]
+            row.format = info["format"]
+            row.probe_data = json.dumps(info)
+            if release is not None:
+                await link_media_file_to_release(db, row, release, item.media_type)
+            registered.append(row)
+        if not registered:
+            return {"success": False, "error": "No readable book files"}
+        item.availability_status = AvailabilityStatus.AVAILABLE
+        await db.commit()
+        if not download_context.get("manual"):
+            for row in registered:
+                await self.finalize_import_location(row, db)
+        return {"success": True, "files_imported": len(registered)}
 
     async def get_default_path(self) -> str:
         return "/library/books"
@@ -101,29 +203,7 @@ class BookLibraryPlugin(LibraryBase):
         return Path(file_path).suffix.lower() in ALL_EXTENSIONS
 
     async def scan_library(self, path: str) -> list[dict[str, Any]]:
-        """Scan for books.  Each subdirectory with matching files is one item."""
-        items: list[dict[str, Any]] = []
-        p = Path(path)
-        if not p.exists():
-            return items
-
-        # Group by parent directory
-        dirs: dict[str, list[Path]] = {}
-        for f in p.rglob("*"):
-            if f.is_file() and f.suffix.lower() in ALL_EXTENSIONS:
-                key = str(f.parent)
-                dirs.setdefault(key, []).append(f)
-
-        for dir_path, files in dirs.items():
-            title = Path(dir_path).name
-            has_audio = any(f.suffix.lower() in AUDIOBOOK_EXTENSIONS for f in files)
-            items.append({
-                "path": dir_path,
-                "title": title,
-                "type": "audiobook" if has_audio else "ebook",
-                "files": [{"path": str(f), "name": f.name} for f in sorted(files)],
-            })
-        return items
+        return await asyncio.to_thread(_scan_books, Path(path))
 
     # ------------------------------------------------------------------
     # Release metadata & scoring
@@ -267,7 +347,6 @@ class BookLibraryPlugin(LibraryBase):
             # ffprobe for audio metadata — run as an async subprocess so the
             # (up to 30s) probe never blocks the event loop during a scan.
             try:
-                import asyncio
 
                 proc = await asyncio.create_subprocess_exec(
                     "ffprobe", "-v", "quiet",
@@ -300,21 +379,7 @@ class BookLibraryPlugin(LibraryBase):
         elif ext == ".epub":
             result["is_audiobook"] = False
             try:
-                import zipfile
-                with zipfile.ZipFile(file_path) as zf:
-                    # Read OPF for metadata
-                    for name in zf.namelist():
-                        if name.endswith(".opf"):
-                            opf = zf.read(name).decode("utf-8", errors="replace")
-                            # Simple XML parsing for title/author
-                            import re
-                            title_match = re.search(r"<dc:title[^>]*>([^<]+)</dc:title>", opf)
-                            creator_match = re.search(r"<dc:creator[^>]*>([^<]+)</dc:creator>", opf)
-                            if title_match:
-                                result["title"] = title_match.group(1)
-                            if creator_match:
-                                result["author"] = creator_match.group(1)
-                            break
+                result.update(await asyncio.to_thread(_epub_metadata, p))
             except Exception as e:
                 logger.debug("EPUB metadata extraction failed for %s: %s", file_path, e)
 

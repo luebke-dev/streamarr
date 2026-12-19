@@ -1,4 +1,5 @@
 pub mod cache;
+mod completed;
 pub mod control;
 pub mod decoder;
 pub mod nntp_client;

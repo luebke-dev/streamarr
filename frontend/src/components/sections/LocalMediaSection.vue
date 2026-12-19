@@ -12,7 +12,7 @@
         <PosterCard
           :media="item"
           :image-url="item.cover"
-          :type="item.type === 'movie' ? 'movie' : 'show'"
+          :type="item.type === 'episode' ? 'show' : item.type"
           :title="item.show_title || item.title"
           :subtitle="item.show_title ? item.title : ''"
           :couch-id="item.guid"
@@ -26,7 +26,13 @@
           {{ item.title }}
         </div>
         <div class="row items-center">
-          <q-btn flat no-caps icon="mdi-play" :label="t('common.watch')" @click="play(item)" />
+          <q-btn
+            flat
+            no-caps
+            :icon="item.type === 'book' ? 'mdi-book-open' : 'mdi-play'"
+            :label="t(item.type === 'book' ? 'common.read' : 'common.watch')"
+            @click="play(item)"
+          />
           <q-space />
           <q-btn
             flat

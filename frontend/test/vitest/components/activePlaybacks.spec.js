@@ -147,6 +147,19 @@ it('loads device sessions only on demand and ignores late replies from another d
   wrapper.unmount()
 })
 
+it('loads the companion frame using the PiP playback identifier', async () => {
+  const row = { kind: 'pip', session_id: 'game:video', content_type: 'episode', position: 11 }
+  playbackScene.mockResolvedValueOnce(null)
+  const wrapper = mount(PlaybackPreview, {
+    props: { row, icon: 'movie' },
+    global: { stubs: { QIcon: true } },
+  })
+  await flushPromises()
+  expect(playbackScene).toHaveBeenCalledWith('game:video', expect.anything(), true)
+  wrapper.unmount()
+  playbackScene.mockClear()
+})
+
 it('reuses scene images within a seek interval and releases them on unmount', async () => {
   const revoke = vi.fn()
   vi.stubGlobal('URL', { revokeObjectURL: revoke })

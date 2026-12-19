@@ -10,7 +10,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from streamarr.libraries.base import LibraryBase, extract_naming_metadata, naming_fields
+from streamarr.libraries.base import (
+    LibraryBase,
+    extract_naming_metadata,
+    naming_fields,
+    probe_video_file,
+)
 from streamarr.libraries.video_helpers import (
     VIDEO_EXTENSIONS,
     iter_video_files,
@@ -458,21 +463,7 @@ class ShowLibraryPlugin(LibraryBase):
         }
 
     async def probe_media_file(self, file_path: str) -> dict[str, Any]:
-        from streamarr.database import sessionmanager
-        from streamarr.libraries.base import structure_probe_data
-        from streamarr.services.computing import ComputingService
-
-        try:
-            logger.info("Probing episode file: %s", file_path)
-            async with sessionmanager.session() as session:
-                async with ComputingService(session) as computing_service:
-                    raw_ffprobe = await computing_service.probe_media_file(file_path)
-            if not raw_ffprobe:
-                return {}
-            return structure_probe_data(raw_ffprobe)
-        except Exception as e:
-            logger.error("Error probing %s: %s", file_path, e)
-            return {}
+        return await probe_video_file(file_path)
 
     async def suggest_folder_name(
         self,

@@ -1,10 +1,11 @@
-"""Elasticsearch service for full-text search of movies and shows."""
+"""Elasticsearch service for full-text search of movies, shows and books."""
 
 import asyncio
 import logging
 import os
 import socket
 import time
+from collections.abc import Callable
 from typing import Any
 from uuid import UUID
 
@@ -99,6 +100,24 @@ async def _ensure_facets_loaded(items: list[MediaItem]) -> None:
         )
     except Exception as exc:
         logger.debug("Facet preload skipped: %s", exc)
+
+
+def _book_doc(book: MediaItem) -> dict[str, Any]:
+    work = next(
+        (ext.external_id for ext in _safe_related(book, "external_ids") if ext.provider == "openlibrary"),
+        None,
+    )
+    return {
+        "id": str(book.guid),
+        "title": book.title,
+        "description": book.description,
+        "release_date": book.release_date.isoformat() if book.release_date else None,
+        "poster_path": book.poster_path,
+        "genres": _genres_doc(book),
+        "external_ids": {"openlibrary_id": work} if work else {},
+        "created_at": book.created_at.isoformat() if book.created_at else None,
+        "updated_at": book.updated_at.isoformat() if book.updated_at else None,
+    }
 
 
 def _movie_doc(movie: MediaItem) -> dict[str, Any]:
@@ -362,48 +381,29 @@ class ElasticsearchService:
         except Exception as e:
             logger.error("Fehler beim Erstellen der Indizes: %s", e)
 
-    async def index_movie(self, movie: MediaItem) -> bool:
-        """Index a single movie in Elasticsearch.
-
-        Uses the shared ``_movie_doc`` builder so a single-item update and a
-        bulk reindex always produce the same document (including real genres
-        and external IDs).
-        """
+    async def _index_one(
+        self, kind: str, item: MediaItem, document: Callable[[MediaItem], dict[str, Any]]
+    ) -> bool:
         if not self.client:
             return False
-
         try:
-            index_name = f"{self.index_prefix}_movies"
+            await _ensure_facets_loaded([item])
             await self.client.index(
-                index=index_name, id=str(movie.guid), body=_movie_doc(movie)
+                index=f"{self.index_prefix}_{kind}", id=str(item.guid), body=document(item)
             )
-            logger.debug("Film '%s' erfolgreich indexiert", movie.title)
             return True
-
-        except Exception as e:
-            logger.error("Fehler beim Indexieren des Films '%s': %s", movie.title, e)
+        except Exception:
+            logger.exception("Failed to index %s item %s", kind, item.guid)
             return False
+
+    async def index_movie(self, movie: MediaItem) -> bool:
+        return await self._index_one("movies", movie, _movie_doc)
 
     async def index_show(self, show: MediaItem) -> bool:
-        """Index a single show in Elasticsearch.
+        return await self._index_one("shows", show, _show_doc)
 
-        Uses the shared ``_show_doc`` builder so a single-item update and a
-        bulk reindex always produce the same document.
-        """
-        if not self.client:
-            return False
-
-        try:
-            index_name = f"{self.index_prefix}_shows"
-            await self.client.index(
-                index=index_name, id=str(show.guid), body=_show_doc(show)
-            )
-            logger.debug("Serie '%s' erfolgreich indexiert", show.title)
-            return True
-
-        except Exception as e:
-            logger.error("Fehler beim Indexieren der Serie '%s': %s", show.title, e)
-            return False
+    async def index_book(self, book: MediaItem) -> bool:
+        return await self._index_one("books", book, _book_doc)
 
     async def index_media_item(self, item: MediaItem) -> bool:
         """Index a single media item into the index matching its media type.
@@ -428,101 +428,8 @@ class ElasticsearchService:
         if media_type == "SHOWS":
             return await self.delete_show(item_guid)
         if media_type == "BOOKS":
-            if not self.client:
-                return False
-            try:
-                await self.client.delete(
-                    index=f"{self.index_prefix}_books", id=str(item_guid)
-                )
-                return True
-            except NotFoundError:
-                return True
-            except Exception as e:
-                logger.error("Failed to delete book '%s': %s", item_guid, e)
-                return False
+            return await self._delete_document("books", item_guid)
         return False
-
-    async def index_book(self, book: MediaItem) -> bool:
-        """Index a book in Elasticsearch."""
-        if not self.client:
-            return False
-
-        try:
-            genres = []
-            if hasattr(book, 'genres') and book.genres:
-                genres = [{"id": g.id, "name": g.name} for g in book.genres]
-
-            external_ids = {}
-            if hasattr(book, 'external_ids') and book.external_ids:
-                for ext in book.external_ids:
-                    if ext.provider == "openlibrary":
-                        external_ids["openlibrary_id"] = ext.external_id
-
-            doc = {
-                "id": str(book.guid),
-                "title": book.title,
-                "description": book.description,
-                "release_date": book.release_date.isoformat() if book.release_date else None,
-                "poster_path": book.poster_path,
-                "genres": genres,
-                "external_ids": external_ids,
-                "created_at": book.created_at.isoformat() if book.created_at else None,
-                "updated_at": book.updated_at.isoformat() if book.updated_at else None,
-            }
-
-            index_name = f"{self.index_prefix}_books"
-            await self.client.index(index=index_name, id=str(book.guid), body=doc)
-            logger.debug("Book '%s' indexed successfully", book.title)
-            return True
-
-        except Exception as e:
-            logger.error("Error indexing book '%s': %s", book.title, e)
-            return False
-
-    async def bulk_index_books(self, books: list[MediaItem]) -> dict[str, int]:
-        """Bulk index books into Elasticsearch."""
-        stats = {"indexed": 0, "errors": 0}
-        if not self.client or not books:
-            return stats
-
-        try:
-            index_name = f"{self.index_prefix}_books"
-            actions = []
-            for book in books:
-                genres = []
-                if hasattr(book, 'genres') and book.genres:
-                    genres = [{"id": g.id, "name": g.name} for g in book.genres]
-
-                external_ids = {}
-                if hasattr(book, 'external_ids') and book.external_ids:
-                    for ext in book.external_ids:
-                        if ext.provider == "openlibrary":
-                            external_ids["openlibrary_id"] = ext.external_id
-
-                doc = {
-                    "id": str(book.guid),
-                    "title": book.title,
-                    "description": book.description,
-                    "release_date": book.release_date.isoformat() if book.release_date else None,
-                    "poster_path": book.poster_path,
-                    "genres": genres,
-                    "external_ids": external_ids,
-                    "created_at": book.created_at.isoformat() if book.created_at else None,
-                    "updated_at": book.updated_at.isoformat() if book.updated_at else None,
-                }
-                actions.append({"_index": index_name, "_id": str(book.guid), "_source": doc})
-
-            if actions:
-                from elasticsearch.helpers import async_bulk
-                success, errors = await async_bulk(self.client, actions)
-                stats["indexed"] = success
-                stats["errors"] = len(errors) if isinstance(errors, list) else 0
-                logger.info("Bulk indexed %d books (%d errors)", success, stats["errors"])
-
-        except Exception as e:
-            logger.error("Error bulk indexing books: %s", e)
-
-        return stats
 
     # ── Shared query-building helpers ────────────────────────────────────
     #
@@ -764,127 +671,59 @@ class ElasticsearchService:
             f"{self.index_prefix}_shows", search_request, "first_air_date"
         )
 
-    async def delete_movie(self, movie_id: UUID) -> bool:
-        """Delete a movie from the Elasticsearch index."""
+    async def _delete_document(self, kind: str, guid: UUID) -> bool:
         if not self.client:
             return False
-
         try:
-            index_name = f"{self.index_prefix}_movies"
-            await self.client.delete(index=index_name, id=str(movie_id))
-            logger.debug("Movie with id '%s' deleted from index", movie_id)
-            return True
-
+            await self.client.delete(index=f"{self.index_prefix}_{kind}", id=str(guid))
         except NotFoundError:
-            logger.warning("Movie with id '%s' not found in index", movie_id)
             return True
-        except Exception as e:
-            logger.error("Failed to delete movie '%s': %s", movie_id, e)
+        except Exception:
+            logger.exception("Failed to delete %s item %s", kind, guid)
             return False
+        return True
+
+    async def delete_movie(self, movie_id: UUID) -> bool:
+        return await self._delete_document("movies", movie_id)
 
     async def delete_show(self, show_id: UUID) -> bool:
-        """Delete a show from the Elasticsearch index."""
-        if not self.client:
-            return False
+        return await self._delete_document("shows", show_id)
 
-        try:
-            index_name = f"{self.index_prefix}_shows"
-            await self.client.delete(index=index_name, id=str(show_id))
-            logger.debug("Show with id '%s' deleted from index", show_id)
-            return True
-
-        except NotFoundError:
-            logger.warning("Show with id '%s' not found in index", show_id)
-            return True
-        except Exception as e:
-            logger.error("Failed to delete show '%s': %s", show_id, e)
-            return False
+    async def _bulk_index(
+        self, kind: str, items: list[MediaItem], document: Callable[[MediaItem], dict[str, Any]]
+    ) -> dict[str, int]:
+        if not self.client or not items:
+            return {"success": 0, "failed": 0}
+        index_name = f"{self.index_prefix}_{kind}"
+        success = 0
+        for offset in range(0, len(items), _BULK_CHUNK_SIZE):
+            chunk = items[offset : offset + _BULK_CHUNK_SIZE]
+            try:
+                await _ensure_facets_loaded(chunk)
+                actions: list[Any] = []
+                for item in chunk:
+                    actions.append({"index": {"_index": index_name, "_id": str(item.guid)}})
+                    actions.append(document(item))
+                response = await self.client.bulk(operations=actions)
+                success += sum(
+                    row.get("index", {}).get("status") in (200, 201)
+                    for row in response["items"][:len(chunk)]
+                )
+            except Exception:
+                logger.exception("Failed to index %s at offset %d", kind, offset)
+        failed = len(items) - success
+        if failed:
+            logger.warning("%s: %d of %d documents failed indexing", kind, failed, len(items))
+        return {"success": success, "failed": failed}
 
     async def bulk_index_movies(self, movies: list[MediaItem]) -> dict[str, int]:
-        """Bulk-index movies in chunks so large lists don't exhaust memory."""
-        if not self.client or not movies:
-            return {"success": 0, "failed": 0}
-
-        index_name = f"{self.index_prefix}_movies"
-        success_count = 0
-        failed_count = 0
-
-        for chunk_start in range(0, len(movies), _BULK_CHUNK_SIZE):
-            chunk = movies[chunk_start : chunk_start + _BULK_CHUNK_SIZE]
-            try:
-                # Load genres + external_ids so the reindexed docs carry real
-                # facets (genre filter + ID lookups) instead of empty stubs.
-                await _ensure_facets_loaded(chunk)
-                actions: list[Any] = []
-                for movie in chunk:
-                    actions.append(
-                        {"index": {"_index": index_name, "_id": str(movie.guid)}}
-                    )
-                    actions.append(_movie_doc(movie))
-
-                response = await self.client.bulk(operations=actions)
-
-                for item in response["items"]:
-                    if "index" in item:
-                        if item["index"]["status"] in [200, 201]:
-                            success_count += 1
-                        else:
-                            failed_count += 1
-                            logger.error("Bulk-Index Fehler: %s", item['index'])
-            except Exception as e:
-                logger.error(
-                    "Fehler beim Bulk-Indexieren der Filme (chunk offset %d): %s",
-                    chunk_start, e,
-                )
-                failed_count += len(chunk)
-
-        logger.info(
-            "Bulk-Indexierung Filme: %s erfolgreich, %s fehlgeschlagen",
-            success_count, failed_count,
-        )
-        return {"success": success_count, "failed": failed_count}
+        return await self._bulk_index("movies", movies, _movie_doc)
 
     async def bulk_index_shows(self, shows: list[MediaItem]) -> dict[str, int]:
-        """Indexiert mehrere Serien chunk-weise."""
-        if not self.client or not shows:
-            return {"success": 0, "failed": 0}
+        return await self._bulk_index("shows", shows, _show_doc)
 
-        index_name = f"{self.index_prefix}_shows"
-        success_count = 0
-        failed_count = 0
-
-        for chunk_start in range(0, len(shows), _BULK_CHUNK_SIZE):
-            chunk = shows[chunk_start : chunk_start + _BULK_CHUNK_SIZE]
-            try:
-                # Load genres + external_ids so the reindexed docs carry real
-                # facets (genre filter + ID lookups) instead of empty stubs.
-                await _ensure_facets_loaded(chunk)
-                actions: list[Any] = []
-                for show in chunk:
-                    actions.append({"index": {"_index": index_name, "_id": str(show.guid)}})
-                    actions.append(_show_doc(show))
-
-                response = await self.client.bulk(operations=actions)
-
-                for item in response["items"]:
-                    if "index" in item:
-                        if item["index"]["status"] in [200, 201]:
-                            success_count += 1
-                        else:
-                            failed_count += 1
-                            logger.error("Bulk-Index Fehler: %s", item['index'])
-            except Exception as e:
-                logger.error(
-                    "Fehler beim Bulk-Indexieren der Serien (chunk offset %d): %s",
-                    chunk_start, e,
-                )
-                failed_count += len(chunk)
-
-        logger.info(
-            "Bulk-Indexierung Serien: %s erfolgreich, %s fehlgeschlagen",
-            success_count, failed_count,
-        )
-        return {"success": success_count, "failed": failed_count}
+    async def bulk_index_books(self, books: list[MediaItem]) -> dict[str, int]:
+        return await self._bulk_index("books", books, _book_doc)
 
     @staticmethod
     def _multi_index_sort(search_request: SearchRequest) -> list:
@@ -937,6 +776,11 @@ class ElasticsearchService:
                 return await self.search_movies(search_request)
             if search_request.search_type == SearchType.SHOWS:
                 return await self.search_shows(search_request)
+
+            if search_request.search_type == SearchType.BOOKS:
+                return await self._search_single_index(
+                    f"{self.index_prefix}_books", search_request, "release_date"
+                )
 
             # ALL (and any unexpected type): search every index.
             indices = [

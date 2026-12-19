@@ -85,6 +85,7 @@
 </template>
 
 <script setup>
+import { coerceInt } from 'src/utils/formNumbers'
 import { computed } from 'vue'
 
 const props = defineProps({
@@ -149,12 +150,6 @@ function pruneHidden(payload) {
       delete payload[k]
     }
   }
-}
-
-function coerceInt(v) {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? Math.trunc(n) : null
 }
 
 function jsonText(v) {

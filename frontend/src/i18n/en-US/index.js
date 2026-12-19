@@ -1,6 +1,24 @@
 // English translations for the application
 
 export default {
+  bookReader: {
+    marks: 'Bookmarks',
+    appearance: 'Appearance',
+    add: 'Add bookmark',
+    remove: 'Remove',
+    dark: 'Dark',
+    light: 'Light',
+    sepia: 'Sepia',
+    margin: 'Margins',
+    back: 'Back',
+    chapters: 'Chapters',
+    smaller: 'Decrease font size',
+    larger: 'Increase font size',
+    error: 'Unable to open book.',
+    unsupported: 'Unsupported format',
+    previous: 'Previous page',
+    next: 'Next page',
+  },
   inbox: {
     title: 'Notifications',
     all: 'Mark all as read',
@@ -2838,6 +2856,10 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    bookOptions: 'Audiobook options',
+    bookSpeed: 'Playback speed',
+    bookSleep: 'Sleep timer',
+    timerOff: 'Off',
     searching: 'Searching for track…',
     preparing: 'Preparing playback…',
     unavailable: 'Unable to play in Streamarr',

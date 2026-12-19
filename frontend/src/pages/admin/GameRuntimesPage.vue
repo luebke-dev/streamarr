@@ -324,7 +324,7 @@
 <script setup>
 import RunnerInventory from 'src/components/admin/RunnerInventory.vue'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
-import { runnerFields, validLimits } from 'src/components/admin/runnerSettings'
+import { imageDefaults, runnerFields, validLimits } from 'src/components/admin/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -480,7 +480,7 @@ const load = async () => {
 
 function createFromImage(image) {
   openCreate()
-  form.value.docker_image = image
+  Object.assign(form.value, imageDefaults(image, runtimes.value), { docker_image: image })
 }
 
 function openCreate() {

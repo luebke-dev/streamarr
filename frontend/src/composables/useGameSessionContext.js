@@ -71,6 +71,11 @@ export function useGameSessionContext({
     if (parked) return true
     if (media !== undefined && wasListening) shared = Boolean(media)
     if (response?.devices) deviceState.value = response.devices
+    const stopId = response?.devices?.stop_playback_id
+    if (stopId && listening.value && report?.playback_id === stopId) {
+      const current = gameVideo.value?.snapshot?.()
+      if (current?.playback_id === stopId && !current.paused) gameVideo.value.close()
+    }
     const remoteLeave = deviceState.value?.clients[localPlayer.id]?.disconnect
     if (wasListening !== listening.value || remoteLeave) {
       onOwnershipChange()

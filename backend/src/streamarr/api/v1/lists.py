@@ -584,38 +584,109 @@ class CollectionCreate(BaseModel):
     poster_path: str | None = None
 
 
-def _collection_tags(tags: str | None) -> str:
+def _tagged(tags: str | None, marker: str) -> str:
     if not tags:
-        return COLLECTION_TAG
-    if COLLECTION_TAG in tags:
+        return marker
+    if marker in (tag.strip() for tag in tags.split(",")):
         return tags
-    return f"{tags},{COLLECTION_TAG}"
+    return f"{tags},{marker}"
 
 
-def _strip_collection_tag(tags: str | None) -> str | None:
+def _strip_tag(tags: str | None, marker: str) -> str | None:
     if not tags:
         return tags
-    public_tags = [
-        tag.strip()
-        for tag in tags.split(",")
-        if tag.strip() and tag.strip() != COLLECTION_TAG
-    ]
-    return ",".join(public_tags) or None
+    values = (tag.strip() for tag in tags.split(","))
+    return ",".join(tag for tag in values if tag and tag != marker) or None
 
 
-def _as_uuid(value: str | UUID) -> UUID:
-    return value if isinstance(value, UUID) else UUID(value)
+async def _tagged_page(db, marker, page, per_page, owner, owner_guid, visibility, current_user):
+    skip = (page - 1) * per_page
+    current_user_guid = current_user.guid if current_user else None
+
+    if owner == "me":
+        if not current_user:
+            raise HTTPException(status_code=401, detail="Not authenticated")
+        owner_guid = str(current_user.guid)
+
+    if visibility == ListVisibility.PRIVATE and not current_user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    rows, total = await ListService(db).get_tagged_lists_page(
+        tag=marker,
+        owner_guid=owner_guid,
+        visibility=visibility,
+        current_user_guid=current_user_guid,
+        skip=skip,
+        limit=per_page,
+    )
+
+    items = await ListService(db).get_lists_with_item_types(rows)
+    for item in items:
+        item.tags = _strip_tag(item.tags, marker)
+
+    return PaginatedListsResponse(
+        items=items,
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=math.ceil(total / per_page) if total > 0 else 1,
+    )
+
+
+async def _tagged_items(db, list_id, page, per_page, current_user):
+    skip = (page - 1) * per_page
+    language = (
+        current_user.ui_language
+        if current_user and getattr(current_user, "ui_language", None)
+        else None
+    )
+    items, total = await ListService(db).get_items_with_data(
+        str(list_id), skip, per_page, language=language
+    )
+
+    return PaginatedListItemsWithDataResponse(
+        items=items,
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=math.ceil(total / per_page) if total > 0 else 1,
+    )
+
+
+async def _add_tagged_item(db, list_id, item_request, current_user, kind):
+    try:
+        item_data = ListItemCreate(
+            item_type=item_request.item_type,
+            item_guid=item_request.item_guid,
+            notes=item_request.notes,
+            order_index=item_request.order_index,
+        )
+        item = await ListService(db).add_item(
+            str(list_id), item_data, str(current_user.guid)
+        )
+        item.added_by = current_user
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+    logger.info(
+        "User %s added item %s to %s %s",
+        current_user.guid,
+        item_request.item_guid,
+        kind,
+        list_id,
+    )
+    return ListItemRead.model_validate(item)
 
 
 def _to_collection_summary(list_obj: List) -> ListSummaryRead:
     summary = ListSummaryRead.model_validate(list_obj)
-    summary.tags = _strip_collection_tag(summary.tags)
+    summary.tags = _strip_tag(summary.tags, COLLECTION_TAG)
     return summary
 
 
 def _to_collection_read(list_obj: List) -> ListRead:
     collection = ListRead.model_validate(list_obj)
-    collection.tags = _strip_collection_tag(collection.tags)
+    collection.tags = _strip_tag(collection.tags, COLLECTION_TAG)
     return collection
 
 
@@ -654,36 +725,8 @@ async def get_collections(
     visibility: ListVisibility | None = Query(None, description="Filter by visibility"),
     current_user=Depends(get_current_user_optional),
 ):
-    skip = (page - 1) * per_page
-    current_user_guid = current_user.guid if current_user else None
-
-    if owner == "me":
-        if not current_user:
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        owner_guid = str(current_user.guid)
-
-    if visibility == ListVisibility.PRIVATE and not current_user:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    collections, total = await ListService(db).get_tagged_lists_page(
-        tag=COLLECTION_TAG,
-        owner_guid=owner_guid,
-        visibility=visibility,
-        current_user_guid=current_user_guid,
-        skip=skip,
-        limit=per_page,
-    )
-
-    items = await ListService(db).get_lists_with_item_types(collections)
-    for item in items:
-        item.tags = _strip_collection_tag(item.tags)
-
-    return PaginatedListsResponse(
-        items=items,
-        total=total,
-        page=page,
-        per_page=per_page,
-        total_pages=math.ceil(total / per_page) if total > 0 else 1,
+    return await _tagged_page(
+        db, COLLECTION_TAG, page, per_page, owner, owner_guid, visibility, current_user
     )
 
 
@@ -698,7 +741,7 @@ async def create_collection(
         description=collection_data.description,
         list_type=ListType.USER,
         visibility=collection_data.visibility,
-        tags=_collection_tags(collection_data.tags),
+        tags=_tagged(collection_data.tags, COLLECTION_TAG),
         poster_path=collection_data.poster_path,
     )
     collection = await ListService(db).create(list_data, str(current_user.guid))
@@ -727,24 +770,7 @@ async def get_collection_items(
 ):
     collection = await _get_collection_or_404(db, collection_id)
     _ensure_collection_access(collection, current_user)
-
-    skip = (page - 1) * per_page
-    language = (
-        current_user.ui_language
-        if current_user and getattr(current_user, "ui_language", None)
-        else None
-    )
-    items, total = await ListService(db).get_items_with_data(
-        str(collection_id), skip, per_page, language=language
-    )
-
-    return PaginatedListItemsWithDataResponse(
-        items=items,
-        total=total,
-        page=page,
-        per_page=per_page,
-        total_pages=math.ceil(total / per_page) if total > 0 else 1,
-    )
+    return await _tagged_items(db, collection_id, page, per_page, current_user)
 
 
 @collections_router.post("/{collection_id}/items", response_model=ListItemRead)
@@ -756,28 +782,7 @@ async def add_item_to_collection(
 ):
     collection = await _get_collection_or_404(db, collection_id)
     _ensure_collection_owner(collection, current_user)
-
-    try:
-        item_data = ListItemCreate(
-            item_type=item_request.item_type,
-            item_guid=item_request.item_guid,
-            notes=item_request.notes,
-            order_index=item_request.order_index,
-        )
-        item = await ListService(db).add_item(
-            str(collection_id), item_data, str(current_user.guid)
-        )
-        item.added_by = current_user
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    logger.info(
-        "User %s added item %s to collection %s",
-        current_user.guid,
-        item_request.item_guid,
-        collection_id,
-    )
-    return ListItemRead.model_validate(item)
+    return await _add_tagged_item(db, collection_id, item_request, current_user, "collection")
 
 
 @collections_router.delete("/{collection_id}/items/{item_id}", status_code=204)
@@ -871,34 +876,21 @@ class PlaylistQueueResponse(BaseModel):
     total: int
 
 
-def _playlist_tags(tags: str | None) -> str:
-    if not tags:
-        return PLAYLIST_TAG
-    if PLAYLIST_TAG in tags:
-        return tags
-    return f"{tags},{PLAYLIST_TAG}"
 
 
-def _strip_playlist_tag(tags: str | None) -> str | None:
-    if not tags:
-        return tags
-    public_tags = [
-        tag.strip()
-        for tag in tags.split(",")
-        if tag.strip() and tag.strip() != PLAYLIST_TAG
-    ]
-    return ",".join(public_tags) or None
+
+
 
 
 def _to_playlist_summary(list_obj: List) -> ListSummaryRead:
     summary = ListSummaryRead.model_validate(list_obj)
-    summary.tags = _strip_playlist_tag(summary.tags)
+    summary.tags = _strip_tag(summary.tags, PLAYLIST_TAG)
     return summary
 
 
 def _to_playlist_read(list_obj: List) -> ListRead:
     playlist = ListRead.model_validate(list_obj)
-    playlist.tags = _strip_playlist_tag(playlist.tags)
+    playlist.tags = _strip_tag(playlist.tags, PLAYLIST_TAG)
     return playlist
 
 
@@ -1023,36 +1015,8 @@ async def get_playlists(
     visibility: ListVisibility | None = Query(None, description="Filter by visibility"),
     current_user=Depends(get_current_user_optional),
 ):
-    skip = (page - 1) * per_page
-    current_user_guid = current_user.guid if current_user else None
-
-    if owner == "me":
-        if not current_user:
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        owner_guid = str(current_user.guid)
-
-    if visibility == ListVisibility.PRIVATE and not current_user:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-
-    playlists, total = await ListService(db).get_tagged_lists_page(
-        tag=PLAYLIST_TAG,
-        owner_guid=owner_guid,
-        visibility=visibility,
-        current_user_guid=current_user_guid,
-        skip=skip,
-        limit=per_page,
-    )
-
-    items = await ListService(db).get_lists_with_item_types(playlists)
-    for item in items:
-        item.tags = _strip_playlist_tag(item.tags)
-
-    return PaginatedListsResponse(
-        items=items,
-        total=total,
-        page=page,
-        per_page=per_page,
-        total_pages=math.ceil(total / per_page) if total > 0 else 1,
+    return await _tagged_page(
+        db, PLAYLIST_TAG, page, per_page, owner, owner_guid, visibility, current_user
     )
 
 
@@ -1067,7 +1031,7 @@ async def create_playlist(
         description=playlist_data.description,
         list_type=ListType.USER,
         visibility=playlist_data.visibility,
-        tags=_playlist_tags(playlist_data.tags),
+        tags=_tagged(playlist_data.tags, PLAYLIST_TAG),
         poster_path=playlist_data.poster_path,
     )
     playlist = await ListService(db).create(list_data, str(current_user.guid))
@@ -1098,7 +1062,7 @@ async def update_playlist(
     _ensure_playlist_owner(playlist, current_user)
     update_data = playlist_update.model_dump(exclude_unset=True)
     if "tags" in update_data:
-        update_data["tags"] = _playlist_tags(update_data["tags"])
+        update_data["tags"] = _tagged(update_data["tags"], PLAYLIST_TAG)
     updated = await ListService(db).update(playlist, ListUpdate(**update_data))
     logger.info("User %s updated playlist %s", current_user.guid, playlist_id)
     return _to_playlist_read(updated)
@@ -1152,24 +1116,7 @@ async def get_playlist_items(
 ):
     playlist = await _get_playlist_or_404(db, playlist_id)
     _ensure_playlist_access(playlist, current_user)
-
-    skip = (page - 1) * per_page
-    language = (
-        current_user.ui_language
-        if current_user and getattr(current_user, "ui_language", None)
-        else None
-    )
-    items, total = await ListService(db).get_items_with_data(
-        str(playlist_id), skip, per_page, language=language
-    )
-
-    return PaginatedListItemsWithDataResponse(
-        items=items,
-        total=total,
-        page=page,
-        per_page=per_page,
-        total_pages=math.ceil(total / per_page) if total > 0 else 1,
-    )
+    return await _tagged_items(db, playlist_id, page, per_page, current_user)
 
 
 @playlists_router.get("/{playlist_id}/queue", response_model=PlaylistQueueResponse)
@@ -1241,28 +1188,7 @@ async def add_item_to_playlist(
 ):
     playlist = await _get_playlist_or_404(db, playlist_id)
     _ensure_playlist_owner(playlist, current_user)
-
-    try:
-        item_data = ListItemCreate(
-            item_type=item_request.item_type,
-            item_guid=item_request.item_guid,
-            notes=item_request.notes,
-            order_index=item_request.order_index,
-        )
-        item = await ListService(db).add_item(
-            str(playlist_id), item_data, str(current_user.guid)
-        )
-        item.added_by = current_user
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
-
-    logger.info(
-        "User %s added item %s to playlist %s",
-        current_user.guid,
-        item_request.item_guid,
-        playlist_id,
-    )
-    return ListItemRead.model_validate(item)
+    return await _add_tagged_item(db, playlist_id, item_request, current_user, "playlist")
 
 
 @playlists_router.patch("/{playlist_id}/items/order", response_model=PaginatedListItemsWithDataResponse)

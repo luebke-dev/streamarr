@@ -25,13 +25,6 @@ export function isAndroidApp() {
   return capacitor.getPlatform?.() === 'android'
 }
 
-export async function getDesktopAppVersion() {
-  if (!isDesktopApp()) return null
-
-  const { getVersion } = await import('@tauri-apps/api/app')
-  return getVersion()
-}
-
 export function reloadDesktopWindow() {
   window.location.reload()
 }

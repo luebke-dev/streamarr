@@ -189,6 +189,11 @@ pub struct Profile {
 /// Local playback preferences for a profile.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preferences {
+    /// Explicit player adjustments only. Leave mpv.conf in control until then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub muted: Option<bool>,
     /// Start playback in fullscreen. Default on, because the window integration
     /// from spike 0.2 uses fullscreen as the primary mode.
     pub fullscreen_on_play: bool,
@@ -206,9 +211,41 @@ pub struct Preferences {
     pub subtitle_language: Option<String>,
 }
 
+impl Preferences {
+    pub fn remember_audio(&mut self, name: &str, value: &serde_json::Value) -> bool {
+        match name {
+            "volume" => {
+                let Some(level) = value.as_f64().filter(|v| (0.0..=100.0).contains(v)) else {
+                    return false;
+                };
+                let level = level.round() as u8;
+                self.volume.replace(level) != Some(level)
+            }
+            "mute" => {
+                let Some(muted) = value.as_bool() else {
+                    return false;
+                };
+                self.muted.replace(muted) != Some(muted)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn restore_audio(&self, args: &mut Vec<String>) {
+        if let Some(level) = self.volume {
+            args.push(format!("--volume={}", level.min(100)));
+        }
+        if let Some(muted) = self.muted {
+            args.push(format!("--mute={}", if muted { "yes" } else { "no" }));
+        }
+    }
+}
+
 impl Default for Preferences {
     fn default() -> Self {
         Self {
+            volume: None,
+            muted: None,
             fullscreen_on_play: true,
             confirm_transcode: true,
             audio_language: None,
@@ -673,6 +710,40 @@ mod tests {
             Some("abc-123")
         );
         assert!(!loaded.active().unwrap().preferences.fullscreen_on_play);
+    }
+
+    #[test]
+    fn audio_settings_survive_reopening_only_the_adjusted_profile() {
+        let root = temp_root("audio-settings");
+        let mut store = ProfileStore::default();
+        for id in ["first", "second"] {
+            store
+                .add(Profile::new(id, id, ServerAddress::default()))
+                .unwrap();
+        }
+        let prefs = &mut store.profiles[0].preferences;
+        assert!(prefs.remember_audio("volume", &serde_json::json!(67)));
+        assert!(!prefs.remember_audio("volume", &serde_json::json!(67.2)));
+        assert!(!prefs.remember_audio("volume", &serde_json::json!(140)));
+        assert!(prefs.remember_audio("mute", &serde_json::json!(true)));
+        store.save(&root).unwrap();
+        let reopened = ProfileStore::load(&root).unwrap();
+        let mut args = Vec::new();
+        reopened
+            .get("second")
+            .unwrap()
+            .preferences
+            .restore_audio(&mut args);
+        assert!(args.is_empty());
+        reopened
+            .get("first")
+            .unwrap()
+            .preferences
+            .restore_audio(&mut args);
+        assert_eq!(args, ["--volume=67", "--mute=yes"]);
+        let prefs = &mut store.profiles[0].preferences;
+        assert!(prefs.remember_audio("volume", &serde_json::json!(0)));
+        assert!(prefs.remember_audio("mute", &serde_json::json!(false)));
     }
 
     #[test]

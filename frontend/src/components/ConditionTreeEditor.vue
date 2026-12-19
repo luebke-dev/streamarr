@@ -144,6 +144,7 @@
 </template>
 
 <script setup>
+import { coerceNumber } from 'src/utils/formNumbers'
 import { computed, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 
@@ -351,11 +352,6 @@ function defaultValueFor(field, op) {
   return ''
 }
 
-function coerceNumber(v) {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? n : null
-}
 </script>
 
 <style scoped>

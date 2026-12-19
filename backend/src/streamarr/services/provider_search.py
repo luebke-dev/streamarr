@@ -191,30 +191,22 @@ class ProviderSearchMixin:
 
     # ── IGDB ─────────────────────────────────────────────────────────────
 
+    @staticmethod
+    async def _search_flat_results(request: SearchRequest, search, transform, limit: int) -> dict[str, Any]:
+        try:
+            rows = await search(request.query or "", limit=limit)
+            hits = [transform(row, idx) for idx, row in enumerate(rows or [])]
+            return {"hits": hits, "total": len(hits)}
+        except TRANSIENT_SEARCH_ERRORS as exc:
+            logger.error("Provider search failed (%s): %s", transform.__name__, exc)
+            return {"hits": [], "total": 0, "error": str(exc)}
+
     async def _search_igdb_games(
         self, igdb: IGDB, request: SearchRequest
     ) -> dict[str, Any]:
-        """Search IGDB for games."""
-        try:
-            logger.debug("Calling IGDB search_games: query='%s'", request.query)
-            results = await igdb.search_games(request.query or "", limit=20)
-
-            if not results:
-                return {"hits": [], "total": 0}
-
-            hits = []
-            for idx, game in enumerate(results):
-                hit = self._transform_igdb_game(game, idx)
-                hits.append(hit)
-
-            return {
-                "hits": hits,
-                "total": len(hits),
-            }
-
-        except TRANSIENT_SEARCH_ERRORS as e:
-            logger.error("IGDB game search error: %s", e)
-            return {"hits": [], "total": 0, "error": str(e)}
+        return await self._search_flat_results(
+            request, igdb.search_games, self._transform_igdb_game, 20
+        )
 
     @staticmethod
     def _igdb_cover_url(cover: dict | None) -> str | None:
@@ -300,27 +292,9 @@ class ProviderSearchMixin:
     async def _search_spotify_albums(
         self, spotify: Spotify, request: SearchRequest
     ) -> dict[str, Any]:
-        """Search Spotify for music albums."""
-        try:
-            logger.debug("Calling Spotify search_albums: query='%s'", request.query)
-            results = await spotify.search_albums(request.query or "", limit=20)
-
-            if not results:
-                return {"hits": [], "total": 0}
-
-            hits = []
-            for idx, album in enumerate(results):
-                hit = self._transform_spotify_album(album, idx)
-                hits.append(hit)
-
-            return {
-                "hits": hits,
-                "total": len(hits),
-            }
-
-        except TRANSIENT_SEARCH_ERRORS as e:
-            logger.error("Spotify album search error: %s", e)
-            return {"hits": [], "total": 0, "error": str(e)}
+        return await self._search_flat_results(
+            request, spotify.search_albums, self._transform_spotify_album, 20
+        )
 
     @staticmethod
     def _spotify_image_url(images: list[dict]) -> str | None:
@@ -352,27 +326,9 @@ class ProviderSearchMixin:
     async def _search_spotify_artists(
         self, spotify: Spotify, request: SearchRequest
     ) -> dict[str, Any]:
-        """Search Spotify for artists."""
-        try:
-            logger.debug("Calling Spotify search_artists: query='%s'", request.query)
-            results = await spotify.search_artists(request.query or "", limit=10)
-
-            if not results:
-                return {"hits": [], "total": 0}
-
-            hits = []
-            for idx, artist in enumerate(results):
-                hit = self._transform_spotify_artist(artist, idx)
-                hits.append(hit)
-
-            return {
-                "hits": hits,
-                "total": len(hits),
-            }
-
-        except TRANSIENT_SEARCH_ERRORS as e:
-            logger.error("Spotify artist search error: %s", e)
-            return {"hits": [], "total": 0, "error": str(e)}
+        return await self._search_flat_results(
+            request, spotify.search_artists, self._transform_spotify_artist, 10
+        )
 
     def _transform_spotify_artist(self, artist: dict, index: int) -> dict[str, Any]:
         """Transform Spotify artist result to unified search hit format."""
@@ -391,27 +347,9 @@ class ProviderSearchMixin:
     async def _search_spotify_tracks(
         self, spotify: Spotify, request: SearchRequest
     ) -> dict[str, Any]:
-        """Search Spotify for tracks."""
-        try:
-            logger.debug("Calling Spotify search_tracks: query='%s'", request.query)
-            results = await spotify.search_tracks(request.query or "", limit=10)
-
-            if not results:
-                return {"hits": [], "total": 0}
-
-            hits = []
-            for idx, track in enumerate(results):
-                hit = self._transform_spotify_track(track, idx)
-                hits.append(hit)
-
-            return {
-                "hits": hits,
-                "total": len(hits),
-            }
-
-        except TRANSIENT_SEARCH_ERRORS as e:
-            logger.error("Spotify track search error: %s", e)
-            return {"hits": [], "total": 0, "error": str(e)}
+        return await self._search_flat_results(
+            request, spotify.search_tracks, self._transform_spotify_track, 10
+        )
 
     def _transform_spotify_track(self, track: dict, index: int) -> dict[str, Any]:
         """Transform Spotify track result to unified search hit format."""

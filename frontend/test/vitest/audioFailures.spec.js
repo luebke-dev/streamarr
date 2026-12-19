@@ -50,3 +50,43 @@ it('ignores a failure arriving after a track change', async () => {
   await pending
   expect(player.error).toBeNull()
 })
+
+it('resumes an audiobook chapter and uses the sleep timer without looping music', async () => {
+  const player = useAudioPlayerStore()
+  player._audio = { play: vi.fn(), pause: vi.fn(), duration: 120, currentTime: 0 }
+  player.shuffle = true
+  player.repeat = 'all'
+  await player.playBook(
+    'story',
+    {
+      book_tracks: [
+        { id: 'one', title: '1' },
+        { id: 'two', title: '2' },
+      ],
+      book_title: 'Story',
+      media_source_id: 'two',
+      token: 'test',
+    },
+    { reading_cfi: 'audio:two:27' },
+  )
+  expect(player.currentTrack.guid).toBe('two')
+  expect(player._audio.currentTime).toBe(27)
+  expect(player.hasNext).toBe(false)
+  player.setBookSpeed(1.5)
+  expect(player._audio.playbackRate).toBe(1.5)
+  player.currentTime = 30
+  await player._reportProgress(false)
+  expect(api.post).toHaveBeenCalledWith(
+    '/api/viewing-history',
+    expect.objectContaining({
+      content_type: 'book',
+      content_guid: 'story',
+      progress_percentage: 62.5,
+      extra_data: '{"cfi":"audio:two:30"}',
+    }),
+  )
+  player.setSleepTimer(15)
+  await vi.advanceTimersByTimeAsync(15 * 60000)
+  expect(player._audio.pause).toHaveBeenCalledOnce()
+  expect(player.sleepMinutes).toBe(0)
+})

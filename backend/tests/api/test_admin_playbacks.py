@@ -344,3 +344,64 @@ async def test_episode_without_season_and_movie(db_session):
     await admin_playbacks.media_details(db_session, rows)
     assert rows[0]["content_title"] == "Example · Pilot"
     assert rows[1]["content_title"] == "Localized"
+
+
+async def test_companion_only_merges_exact_encoder_and_stops_separately(
+    client, admin_headers, live, db_session, monkeypatch
+):
+    trans = TranscodingSessionRead.from_session(_make_session(live.owner))
+    live.sessions.append(trans)
+    show = MediaItem(guid=uuid4(), title="Example", media_type=MediaType.SHOWS)
+    episode = MediaItem(
+        guid=UUID(trans.content_id),
+        title="Pilot",
+        parent=show,
+        media_type=MediaType.EPISODES,
+    )
+    db_session.add_all([show, episode])
+    await db_session.commit()
+    media = {
+        "guid": trans.content_id,
+        "kind": "episode",
+        "position": 40,
+        "duration": 120,
+        "playback_id": str(uuid4()),
+        "encoder_ref": playback_ref(trans.session_id),
+    }
+    live.games.append(
+        {
+            "user_id": live.owner,
+            "session_id": "g",
+            "devices": 2,
+            "title": "Game",
+            "companion": media,
+        }
+    )
+    stop = AsyncMock()
+    monkeypatch.setattr(api, "request_companion_stop", stop)
+    data = (await client.get(URL, headers=admin_headers)).json()
+    assert data["active_count"] == 2
+    pip = next(r for r in data["sessions"] if r["kind"] == "pip")
+    assert pip["content_title"] == "Example · Pilot"
+    assert pip["position"] == 40 and pip["duration"] == 120
+    assert pip["game_title"] == "Game" and pip["can_stop"]
+    assert media["encoder_ref"] not in str(data)
+    path = URL + "/pip/" + pip["session_id"]
+    scene = AsyncMock(return_value=api.Response(b"frame", media_type="image/jpeg"))
+    monkeypatch.setattr(api.devices, "video_scene_response", scene)
+    result = await client.get(path + "/scene", headers=admin_headers)
+    assert result.content == b"frame"
+    assert scene.await_args.args[1:] == (episode.guid, 40)
+    assert (await client.delete(path, headers=admin_headers)).status_code == 200
+    stop.assert_awaited_once_with("g", media["playback_id"], media["guid"])
+    media.pop("playback_id")
+    media.pop("encoder_ref")
+    assert (await client.get(path + "/scene", headers=admin_headers)).status_code == 409
+    scene.assert_awaited_once()
+    assert (await client.delete(path, headers=admin_headers)).status_code == 409
+    data = (await client.get(URL, headers=admin_headers)).json()
+    assert data["active_count"] == 3
+    assert not next(r for r in data["sessions"] if r["kind"] == "pip")["can_stop"]
+    live.games[0]["devices"] = 0
+    assert (await client.get(URL, headers=admin_headers)).json()["active_count"] == 1
+    live.encoder.terminate_session.assert_not_awaited()

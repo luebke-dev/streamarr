@@ -170,6 +170,7 @@
 </template>
 
 <script setup>
+import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -271,7 +272,7 @@ const { t } = useI18n()
 
 const rows = ref([])
 const loading = ref(false)
-const filter = ref('')
+const { filter, filteredRows } = useAdminNameFilter(rows)
 const pagination = ref({ rowsPerPage: 25 })
 
 const showDialog = ref(false)
@@ -304,12 +305,6 @@ const columns = computed(() => [
   { name: 'enabled', label: t('adminMassOperations.columnEnabled'), field: 'enabled' },
   { name: 'actions', label: t('common.actions'), field: 'guid', align: 'right' },
 ])
-
-const filteredRows = computed(() => {
-  const q = filter.value?.toLowerCase()
-  if (!q) return rows.value
-  return rows.value.filter((r) => r.name.toLowerCase().includes(q))
-})
 
 async function load() {
   loading.value = true

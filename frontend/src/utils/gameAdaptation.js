@@ -6,7 +6,11 @@ export function adaptVideo(
   { bad, healthy, pressure, stable, targetFps, scaleIndex },
 ) {
   const delayed = rtt > Math.max(80, minRtt + 45) || report.jitterMs > 30
-  const decoding = report.decode > 33 && report.fps > 0 && report.fps < targetFps * 0.85
+  // Allow 20% decoder headroom and ignore slow source cadence by itself.
+  const decoding =
+    report.decode > Math.min(33, 1200 / targetFps) &&
+    report.fps > 0 &&
+    report.fps < targetFps * 0.85
   const saturated =
     report.availableMbps > 0 &&
     report.availableMbps < target * 0.8 &&
@@ -21,7 +25,7 @@ export function adaptVideo(
   bad = reduce ? bad + 1 : 0
   // An encoder still sending packets while the decoder is frozen
   // is not evidence that the bitrate can increase.
-  healthy = !strained && loss < 0.5 && progressing ? healthy + 1 : 0
+  healthy = !hidden && !strained && loss < 0.5 && progressing ? healthy + 1 : 0
   // Rate control gets the first chance. Change pacing only after five
   // consecutive stressed reports and recover one step per six clean reports.
   const highRate = native && targetFps > 60

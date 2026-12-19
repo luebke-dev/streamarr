@@ -1,9 +1,7 @@
 <template>
   <div class="list-detail-page q-pa-md">
     <!-- Loading Indicator -->
-    <div v-if="loading" class="flex flex-center" style="min-height: 70vh">
-      <q-spinner-dots size="50px" color="primary" />
-    </div>
+    <MediaLoadingState v-if="loading" />
 
     <!-- Error State -->
     <div v-else-if="error" class="flex flex-center" style="min-height: 70vh">
@@ -356,6 +354,7 @@
 </template>
 
 <script setup>
+import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { ref, computed, watch, onMounted, onUnmounted, toRaw } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

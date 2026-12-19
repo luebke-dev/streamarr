@@ -77,10 +77,18 @@
 
         <!-- Playback controls (center) -->
         <div class="playback-controls row items-center no-wrap">
+          <q-btn v-if="playerStore.currentTrack?.bookGuid" flat round dense icon="mdi-tune" :aria-label="$t('audioPlayer.bookOptions')">
+            <q-menu><q-list>
+              <q-item-label header>{{ $t('audioPlayer.bookSpeed') }}</q-item-label>
+              <q-item v-for="speed in [0.75,1,1.25,1.5,1.75,2]" :key="speed" clickable v-close-popup
+                :active="playerStore.bookSpeed===speed" @click="playerStore.setBookSpeed(speed)">{{speed}}×</q-item>
+              <q-item-label header>{{ $t('audioPlayer.bookSleep') }}</q-item-label>
+              <q-item v-for="minutes in [0,15,30,45,60]" :key="'timer'+minutes" clickable v-close-popup
+                :active="playerStore.sleepMinutes===minutes" @click="playerStore.setSleepTimer(minutes)">{{minutes? minutes+' min':$t('audioPlayer.timerOff')}}</q-item>
+            </q-list></q-menu>
+          </q-btn>
           <q-btn
-            flat
-            round
-            dense
+            v-else flat round dense
             :icon="shuffleIcon"
             :color="playerStore.shuffle ? 'primary' : 'grey-5'"
             size="sm"
@@ -120,6 +128,7 @@
             flat
             round
             dense
+            v-if="!playerStore.currentTrack?.bookGuid"
             :icon="repeatIcon"
             :color="playerStore.repeat !== 'off' ? 'primary' : 'grey-5'"
             size="sm"
@@ -132,7 +141,7 @@
 
         <!-- Time display + Volume + Close (right) -->
         <div class="right-controls row items-center no-wrap col-shrink">
-          <q-btn flat round dense icon="mdi-devices" :aria-label="$t('playPage.nativePlayback.transfer')">
+          <q-btn v-if="!playerStore.currentTrack?.bookGuid" flat round dense icon="mdi-devices" :aria-label="$t('playPage.nativePlayback.transfer')">
             <q-menu><div class="q-pa-md column">
               <DesktopHandoff v-if="playerStore.currentTrack" :guid="playerStore.currentTrack.guid"
                 :position="playerStore.currentTime" :queue="{ids:playerStore.queue.map(t => t.guid),index:playerStore.queueIndex}"
@@ -173,6 +182,7 @@
             flat
             round
             dense
+            v-if="!playerStore.currentTrack?.bookGuid"
             icon="mdi-text-box-music-outline"
             :color="playerStore.lyrics ? 'primary' : 'grey-5'"
             size="sm"

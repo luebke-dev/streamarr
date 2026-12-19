@@ -1,8 +1,12 @@
 import { beforeEach, it, expect, vi } from 'vitest'
 
 const get = vi.fn()
-vi.mock('src/boot/axios', () => ({ api: { get } }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => true }))
+const post = vi.fn()
+vi.mock('src/boot/axios', () => ({ api: { get, post } }))
+vi.mock('src/utils/desktopPlatform', () => ({
+  isDesktopApp: () => false,
+  isAndroidApp: () => true,
+}))
 vi.mock('src/utils/authStorage', () => ({
   getRefreshToken: () => localStorage.getItem('token'),
   getConfiguredServerUrl: () => localStorage.getItem('server'),
@@ -59,4 +63,51 @@ it('uses an existing download grant during DNS failure but fails closed on a rej
   get.mockRejectedValueOnce({ response: { status: 403 } })
   expect(await checkDownloads()).toBe(false)
   expect(offlineItems()).toEqual([])
+})
+
+it('keeps book format and position with the authorized offline copy', async () => {
+  const { rememberBookPosition, offlineItem } = await import('src/services/offlineLibrary')
+  await checkDownloads()
+  rememberDownload('story', { media_type: 'BOOKS', file_name: 'Story.EPUB' })
+  const reading = { reading_cfi: 'epubcfi(/6/4)', progress_percentage: 31 }
+  rememberBookPosition('story', reading)
+  expect(offlineItem('story')).toMatchObject({ type: 'book', format: 'epub', reading })
+  login('b')
+  expect(offlineItem('story')).toBeUndefined()
+})
+
+it.each([false, true])('syncs offline marks unless the server is newer (%s)', async (newer) => {
+  const { saveViewingHistory, syncBookPositions } = await import(
+    'src/services/mediaComponentsService'
+  )
+  await checkDownloads()
+  rememberDownload('story', { media_type: 'BOOKS', file_name: 'story.epub' })
+  const mark = { position: 'epubcfi(/6/2)', label: 'Start' }
+  const extra_data = JSON.stringify({ cfi: mark.position, marks: [mark] })
+  post.mockReset().mockResolvedValue({ data: {} })
+  const online = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false)
+  try {
+    await saveViewingHistory({
+      content_type: 'book',
+      content_guid: 'story',
+      progress_percentage: 12,
+      extra_data,
+    })
+    expect(post).not.toHaveBeenCalled()
+    online.mockReturnValue(true)
+    const remote = {
+      reading_cfi: 'epubcfi(/6/8)',
+      last_watched_at: new Date(Date.now() + 60000).toISOString(),
+    }
+    get.mockResolvedValueOnce({ data: { items: newer ? [remote] : [] } })
+    const { signal } = new AbortController()
+    await syncBookPositions(signal)
+    await syncBookPositions(signal)
+    expect(post).toHaveBeenCalledTimes(newer ? 0 : 1)
+    if (!newer) expect(post.mock.calls[0][1].extra_data).toEqual(extra_data)
+    expect(offlineItems()[0].reading.reading_cfi).toBe(newer ? remote.reading_cfi : mark.position)
+    expect(offlineItems()[0].reading.pending).toBeUndefined()
+  } finally {
+    online.mockRestore()
+  }
 })

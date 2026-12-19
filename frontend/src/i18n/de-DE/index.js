@@ -1,6 +1,24 @@
 // German translations for the application
 
 export default {
+  bookReader: {
+    marks: 'Lesezeichen',
+    appearance: 'Darstellung',
+    add: 'Lesezeichen hinzufügen',
+    remove: 'Entfernen',
+    dark: 'Dunkel',
+    light: 'Hell',
+    sepia: 'Sepia',
+    margin: 'Rand',
+    back: 'Zurück',
+    chapters: 'Kapitel',
+    smaller: 'Schrift verkleinern',
+    larger: 'Schrift vergrößern',
+    error: 'Buch konnte nicht geöffnet werden.',
+    unsupported: 'Format nicht unterstützt',
+    previous: 'Vorherige Seite',
+    next: 'Nächste Seite',
+  },
   inbox: {
     title: 'Benachrichtigungen',
     all: 'Alle als gelesen markieren',
@@ -2460,6 +2478,10 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    bookOptions: 'Hörbuchoptionen',
+    bookSpeed: 'Geschwindigkeit',
+    bookSleep: 'Einschlaftimer',
+    timerOff: 'Aus',
     searching: 'Titel wird gesucht …',
     preparing: 'Wiedergabe wird vorbereitet …',
     unavailable: 'Wiedergabe in Streamarr nicht möglich',

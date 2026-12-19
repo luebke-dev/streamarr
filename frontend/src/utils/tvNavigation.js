@@ -6,6 +6,11 @@ const controls = [
   '[role="button"]',
   '[role="tab"]',
   '[role="menuitem"]',
+  '[role="switch"]',
+  '[role="checkbox"]',
+  '[role="radio"]',
+  '[role="menuitemcheckbox"]',
+  '[role="menuitemradio"]',
   '[role="option"]',
   '.q-item--clickable',
   '.q-field--editable',
@@ -20,7 +25,7 @@ export function navigationRoot() {
     [...document.querySelectorAll('.q-dialog__inner, .q-menu')]
       .reverse()
       .find((el) => el.getClientRects().length && !el.closest('[aria-hidden="true"]')) ||
-    document.querySelector('[data-tv-drawer="true"]') ||
+    document.querySelector('[data-tv-drawer="true"],.q-drawer--mobile [data-tv-drawer="inline"]') ||
     document
   )
 }
@@ -37,7 +42,8 @@ export function targets(root = navigationRoot(), selector = controls) {
       el.parentElement?.closest('.poster-card,.platform-item,.continue-watching-card,.q-field')
     )
       continue
-    if (el.closest('.q-drawer') && root === document) continue
+    if (root === document && el.closest('.q-drawer') && !el.closest('[data-tv-drawer="inline"]'))
+      continue
     if (el.getBoundingClientRect().width <= 0 || getComputedStyle(el).visibility === 'hidden')
       continue
     const base =

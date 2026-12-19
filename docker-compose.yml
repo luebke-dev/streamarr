@@ -319,6 +319,7 @@ services:
       SEED_RATIO: "0"
     volumes:
       - ${DATA_DIR:-./data}/torrent/downloads:/downloads:rw,z
+      - torrent-state:/data
     ports:
       - "${TORRENT_DL_PORT:-3002}:3000"
       - "${TORRENT_DHT_PORT:-6881}:6881/udp"
@@ -448,4 +449,5 @@ services:
       retries: 5
 
 volumes:
+  torrent-state:
   nntp-config:

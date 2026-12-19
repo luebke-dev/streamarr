@@ -44,6 +44,7 @@
 </template>
 
 <script setup>
+import { getDisplayName, getInitials } from 'src/utils/userDisplay'
 import { ref, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
@@ -62,21 +63,6 @@ const settingsStore = useSettingsStore()
 
 const pendingRequests = ref([])
 const actionLoading = ref(null)
-
-const getDisplayName = (user) =>
-  user.preferred_username || `${user.first_name} ${user.last_name}`.trim() || user.email
-
-const getInitials = (user) => {
-  const name = `${user.first_name || ''} ${user.last_name || ''}`.trim()
-  return (
-    name
-      .split(' ')
-      .map((n) => n[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2) || user.email[0].toUpperCase()
-  )
-}
 
 const loadPendingRequests = async () => {
   try {

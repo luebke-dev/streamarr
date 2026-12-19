@@ -41,38 +41,43 @@ it('loads resume and track data in parallel and does not wait for favorites', as
   expect(getMediaItem.mock.calls[1]).toEqual(['b', getMediaItem.mock.calls[0][1]])
 })
 
-it('starts the requested episode even while the old metadata request is pending', async () => {
-  const uuid = ref('a')
-  const contentInfo = ref()
-  const status = ref('ready')
-  const first = Promise.withResolvers()
-  getMediaItem
-    .mockReset()
-    .mockReturnValueOnce(first.promise)
-    .mockResolvedValueOnce({ title: 'Second', files: [{}] })
-  const startPlayback = vi.fn()
-  const { checkContent } = usePlaybackBootstrap({
-    uuid,
-    contentInfo,
-    status,
-    contentType: ref('episode'),
-    loading: ref(),
-    errorMessage: ref(),
-    videoDuration: ref(),
-    loadViewingHistory: vi.fn(),
-    checkEpisodeNavigation: vi.fn(),
-    checkPlaylistNavigation: vi.fn(),
-    loadFavoriteStatus: vi.fn(),
-    startPlayback,
-  })
-  const stale = checkContent()
-  await checkContent()
-  uuid.value = 'b'
-  await checkContent()
-  first.reject(new Error('previous request timed out'))
-  await stale
-  expect(getMediaItem).toHaveBeenCalledTimes(2)
-  expect(contentInfo.value.title).toBe('Second')
-  expect(startPlayback).toHaveBeenCalledOnce()
-  expect(status.value).toBe('ready')
-})
+it.each(['episode', 'book'])(
+  'starts the requested %s while old metadata is pending',
+  async (type) => {
+    const uuid = ref('a')
+    const contentInfo = ref()
+    const status = ref('ready')
+    const first = Promise.withResolvers()
+    const loadFavoriteStatus = vi.fn()
+    getMediaItem
+      .mockReset()
+      .mockReturnValueOnce(first.promise)
+      .mockResolvedValueOnce({ title: 'Second', files: [{}] })
+    const startPlayback = vi.fn()
+    const { checkContent } = usePlaybackBootstrap({
+      uuid,
+      contentInfo,
+      status,
+      contentType: ref(type),
+      loading: ref(),
+      errorMessage: ref(),
+      videoDuration: ref(),
+      loadViewingHistory: vi.fn(),
+      checkEpisodeNavigation: vi.fn(),
+      checkPlaylistNavigation: vi.fn(),
+      loadFavoriteStatus,
+      startPlayback,
+    })
+    const stale = checkContent()
+    await checkContent()
+    uuid.value = 'b'
+    await checkContent()
+    first.reject(new Error('previous request timed out'))
+    await stale
+    expect(getMediaItem).toHaveBeenCalledTimes(2)
+    expect(contentInfo.value.title).toBe('Second')
+    expect(startPlayback).toHaveBeenCalledOnce()
+    expect(status.value).toBe('ready')
+    expect(loadFavoriteStatus).toHaveBeenCalledTimes(type === 'book' ? 0 : 1)
+  },
+)

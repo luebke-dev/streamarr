@@ -19,7 +19,9 @@
     <!-- Book Reader -->
     <BookReader
       v-else-if="status === 'book-reading'"
+      :key="bookFileUrl"
       :file-url="bookFileUrl"
+      @back="goBack"
       :format="bookFormat"
       :file-name="bookFileName"
       :media-guid="uuid"
@@ -155,7 +157,6 @@
         @timeupdate="onTimeUpdate"
         @volumechange="onTimeUpdate"
         @ended="handleBrowserEnd"
-        @pause="onVideoPause"
       />
 
       <!-- Custom Player Controls Overlay -->
@@ -253,10 +254,11 @@ import { confirmPlayback } from 'src/services/mediaHandoff'
 import { preloadWindow, useDesktopContinuity } from 'src/composables/useDesktopContinuity'
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
-import { localPlaybackUrl } from 'src/services/nativeOffline'
+import { localPlaybackUrl, localBookUrl } from 'src/services/nativeOffline'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
+import { usePlaybackStatus } from 'src/composables/usePlaybackStatus'
 import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
 import { useBookPlayback } from 'src/composables/useBookPlayback'
 import { usePlaybackTitles } from 'src/composables/usePlaybackTitles'
@@ -331,6 +333,7 @@ const { waitForHlsStreamReady } = useStreamReadiness()
 // truth instead of ~15 loose local refs. `currentAudioStreamIndex` is aliased
 // to the historic `currentAudioTrackIndex` name used throughout this page.
 const videoPlayerStore = useVideoPlayerStore()
+const playbackRefs = storeToRefs(videoPlayerStore)
 const {
   status,
   errorMessage,
@@ -347,7 +350,7 @@ const {
   isSeeking,
   currentAudioStreamIndex: currentAudioTrackIndex,
   currentMediaSourceId,
-} = storeToRefs(videoPlayerStore)
+} = playbackRefs
 
 // Component-local state (DOM-near player handles + one-off UI state)
 const loading = ref(true)
@@ -398,6 +401,16 @@ let bypassDownload = false
 let localOpening = false
 async function openDownload(response) {
   const id=uuid.value
+  if(response.book){
+    const url=await localBookUrl(response.offlineKey,response.direct_file_url).catch(()=>null)
+    if(!url)return false
+    if(id!==uuid.value || offlineItem(id)?.key!==response.offlineKey){
+      if(url.startsWith('blob:')) URL.revokeObjectURL(url)
+      return false
+    }
+    openBookFile({book_format:response.book.format,file_name:response.book.title},url)
+    return true
+  }
   localOpening=true
   playingDownload.value=true
   try {
@@ -793,7 +806,7 @@ const localOnly = () => (isAndroidApp() || isDesktopApp()) && (route.meta.localO
 
 const tryOfflinePlayback = async (sourceId) => {
   const id = uuid.value
-  const native = nativeSurfaceRequested.value || isDesktopApp()
+  const native = nativeSurfaceRequested.value || isDesktopApp() || (isAndroidApp() && contentType.value==='book')
   if (!native && !prefersOfflinePlayback()) return null
 
   if (native) {
@@ -808,7 +821,7 @@ const tryOfflinePlayback = async (sourceId) => {
     const localUrl = await localPlaybackUrl(item.key)
     if (!localUrl || uuid.value !== id || offlineItem(id)?.key !== item.key) return null
     return {
-      status:'ready', direct_play:true, direct_file_url:localUrl, offlineKey:item.key,
+      status:'ready', direct_play:true, direct_file_url:localUrl, offlineKey:item.key, book:item.type==='book'?item:null,
       duration:contentInfo.value?.duration || item.duration || 0,
       stream_info:{source:'offline_file'},
     }
@@ -1173,26 +1186,9 @@ const updateProgressRef = { current: null }
 // Throttle by integer position/state so per-frame native events do not flood it.
 const nativeView = ref(null)
 const nativeVolume = ref(null)
-let lastNativeStatus = ''
-watch([() => nativePlayer.state.value, nativeVolume], ([state]) => {
-  const stamp = [state.active, nativeVolume.value, state.loaded, state.paused, state.ended, state.itemGuid, Math.floor(state.position), Math.floor(state.duration)].join(':')
-  if (stamp === lastNativeStatus) return
-  const previouslyActive = lastNativeStatus.startsWith('true:')
-  lastNativeStatus = stamp
-  if (!state.active) {
-    if (previouslyActive) wsStore.clearPlaybackStatus()
-    return
-  }
-  wsStore.updatePlaybackStatus({
-    isPlaying: state.loaded && !state.paused && !state.ended,
-    mediaType: contentType.value,
-    mediaGuid: state.itemGuid || uuid.value,
-    mediaTitle: contentInfo.value?.title || contentInfo.value?.name || null,
-    volume: nativeVolume.value,
-    position: state.position,
-    duration: state.duration,
-  })
-}, { deep: true })
+const playbackStatus = usePlaybackStatus({
+  wsStore, uuid, contentType, contentInfo, nativeState: nativePlayer.state, nativeVolume,
+})
 
 /**
  * mpv's track list, read when a native playback starts.
@@ -1339,14 +1335,14 @@ const startPlayback = async (recoveryPosition = null) => {
     })
     nativeSurfaceRequested.value = wantsNative && native?.negotiation === 'ui'
 
-    const offlineResponse = !bypassDownload && (wantsNative || prefersOfflinePlayback()) &&
+    const offlineResponse = !bypassDownload && (wantsNative || contentType.value==='book' || prefersOfflinePlayback()) &&
       await tryOfflinePlayback(routeMediaSourceId).catch(() => null)
     if (id !== uuid.value || generation !== nativeGeneration) return
     if (offlineResponse?.offlineKey) {
       if(await openDownload(offlineResponse))return
       if (id!==uuid.value || localOnly())return
       bypassDownload=true
-    } else if (offlineResponse) {
+    } else if (offlineResponse && contentType.value!=='book') {
       await setupStreamablePlayback(offlineResponse)
       return
     }
@@ -1365,6 +1361,18 @@ const startPlayback = async (recoveryPosition = null) => {
     const playResponse = await startUnifiedPlayback(id, options)
     if (id !== uuid.value || generation !== nativeGeneration) {
       if (playResponse.session_id) await stopStreaming(playResponse.session_id, playResponse.token, false)
+      return
+    }
+
+    if (playResponse.book_tracks?.length && playResponse.audio_only) {
+      const [{ useAudioPlayerStore }, { getBookViewingHistory }] = await Promise.all([
+        import('src/stores/audioPlayer'), import('src/services/mediaComponentsService'),
+      ])
+      const history = await getBookViewingHistory(id).catch(() => null)
+      if (id !== uuid.value || generation !== nativeGeneration) return
+      const player = useAudioPlayerStore()
+      void player.playBook(id, playResponse, history?.items?.[0])
+      goBack()
       return
     }
 
@@ -1527,15 +1535,7 @@ watch(nativePlayer.state, (state, previous) => {
 })
 
 // Viewing-progress (load resume, periodic updates, save on unload)
-const {
-  lastPosition,
-  loadViewingHistory,
-  updateProgress,
-  reportPlaybackStarted,
-  saveProgressOnUnload,
-  startProgressUpdates,
-  stopProgressUpdates,
-} = useViewingProgress({
+const progress = useViewingProgress({
   uuid,
   contentType,
   playlistId,
@@ -1550,6 +1550,14 @@ const {
   playToken,
   transcodeStartPosition,
 })
+const {
+  lastPosition,
+  loadViewingHistory,
+  updateProgress,
+  saveProgressOnUnload,
+  startProgressUpdates,
+  stopProgressUpdates,
+} = progress
 
 // After `useViewingProgress`, not before it: this line used to sit above the destructuring,
 // which puts `updateProgress` in its temporal dead zone and throws
@@ -1609,28 +1617,20 @@ const previewSession = computed(() => {
   if (desktop) return desktop.session_id || (desktop.play_token ? 'direct' : '')
   return sessionId.value || (directStreamUrl.value && playToken.value ? 'direct' : '')
 })
-const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, onVideoPause, trickplayManifest } =
+const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, trickplayManifest } =
   useVideoPlayerEvents({
     videoJsPlayer,
     playerState,
     videoElement,
     playToken: computed(() => desktopSession.value?.play_token || playToken.value),
     sessionId: previewSession,
-    streamPosition,
-    transcodeStartPosition,
-    bufferedAmount,
-    isPlaying,
-    duration,
-    videoDuration,
-    lastPosition,
-    contentInfo,
+    playbackRefs,
+    progress,
+    playbackStatus,
     contentType,
     uuid,
-    wsStore,
     partySync,
     setupXhrAuth,
-    updateProgress,
-    reportPlaybackStarted,
     onPlayerError: (error) => {
       if (isSeeking.value) return
       if (retryTransport(error, transcodeStartPosition.value + streamPosition.value, false)) return

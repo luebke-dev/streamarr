@@ -481,25 +481,6 @@ class ListService:
         db_list.deleted_at = None
         await self.db.commit()
 
-    async def purge_deleted_lists(self, retention_days: int = 30) -> int:
-        """Permanently delete lists that have been soft-deleted for longer than retention_days.
-
-        Returns:
-            Number of lists purged
-        """
-        from datetime import UTC, datetime, timedelta
-
-        from sqlalchemy import delete as sa_delete
-
-        cutoff = datetime.now(UTC) - timedelta(days=retention_days)
-        result = await self.db.execute(
-            sa_delete(List).where(
-                List.deleted_at.isnot(None),
-                List.deleted_at < cutoff,
-            )
-        )
-        await self.db.commit()
-        return result.rowcount
 
     async def get_lists_with_item_types(
         self, lists: list[List]
