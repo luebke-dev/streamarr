@@ -4,12 +4,12 @@ from typing import Any
 
 import httpx
 
-from streamarr.metadata.base import MetadataBase
+from streamarr.metadata.base import TokenMetadataBase
 
 logger = logging.getLogger(__name__)
 
 
-class TVDB(MetadataBase):
+class TVDB(TokenMetadataBase):
     """
     TheTVDB metadata plugin for TV shows.
 
@@ -91,20 +91,9 @@ class TVDB(MetadataBase):
             logger.error(f"Failed to authenticate with TheTVDB API: {e}")
             return False
 
-    async def _ensure_authenticated(self) -> bool:
-        """
-        Ensure we have a valid access token.
-
-        Returns:
-            bool: True if we have a valid token
-        """
-        if (
-            self.token is None
-            or self.token_expires_at is None
-            or time.time() >= self.token_expires_at
-        ):
-            return await self._authenticate()
-        return True
+    @property
+    def access_token(self) -> str | None:
+        return self.token
 
     async def _request(
         self, endpoint: str, params: dict | None = None

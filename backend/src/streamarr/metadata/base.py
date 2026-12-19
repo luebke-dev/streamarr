@@ -1,5 +1,6 @@
 """Base classes for metadata providers and indexers."""
 
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -56,7 +57,9 @@ class MetadataBase(ABC):
         return NormalizedMetadata(
             title=raw.get("title") or raw.get("name"),
             original_title=raw.get("original_title") or raw.get("original_name"),
-            description=raw.get("overview") or raw.get("description") or raw.get("summary"),
+            description=raw.get("overview")
+            or raw.get("description")
+            or raw.get("summary"),
             tagline=raw.get("tagline"),
             release_date=raw.get("release_date") or raw.get("first_air_date"),
             poster_path=raw.get("poster_path"),
@@ -83,3 +86,23 @@ class MetadataBase(ABC):
 
     async def validate_config(self, config: dict[str, Any]) -> dict[str, Any]:
         return {"valid": True, "errors": []}
+
+
+class TokenMetadataBase(MetadataBase):
+    """Reuse a provider token until its provider-specific refresh deadline."""
+
+    access_token: str | None
+    token_expires_at: float | None
+
+    @abstractmethod
+    async def _authenticate(self) -> bool:
+        """Fetch and store the provider token and expiry."""
+
+    async def _ensure_authenticated(self) -> bool:
+        if (
+            self.access_token is None
+            or self.token_expires_at is None
+            or time.time() >= self.token_expires_at
+        ):
+            return await self._authenticate()
+        return True

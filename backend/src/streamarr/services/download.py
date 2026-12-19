@@ -31,7 +31,11 @@ from streamarr.models.media import (
     MediaType,
 )
 from streamarr.services.download_status import download_phase, note_retry, poll_snapshot
-from streamarr.services.downloader import DownloaderClient, DownloaderService
+from streamarr.services.downloader import (
+    WEBHOOK_DOWNLOADERS,
+    DownloaderClient,
+    DownloaderService,
+)
 from streamarr.services.media_hierarchy import (
     EPISODE,
     hierarchy_labels,
@@ -599,6 +603,14 @@ class DownloadService:
         """Use the same snapshot for state, import paths and failure handling."""
         report = DownloadRefresh()
         items = poll_snapshot(await client.get_downloads())
+        if str(getattr(downloader, "type", "")).lower() == WEBHOOK_DOWNLOADERS["usenet"]:
+            # The webhook carries the exact import manifest and failure classification.
+            # Never enqueue either side effect a second time from a polling result.
+            items = {
+                key: item
+                for key, item in items.items()
+                if item["status"] in ("Queued", "Downloading", "Paused")
+            }
         if not items:
             return report
         result = await self.db.execute(

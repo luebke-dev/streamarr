@@ -1,13 +1,12 @@
 import logging
 from typing import Any
 
-from streamarr.downloaders.base import DownloaderBase
-from streamarr.utils.http import make_async_client
+from streamarr.downloaders.base import HttpDownloader
 
 logger = logging.getLogger(__name__)
 
 
-class Spotdl(DownloaderBase):
+class Spotdl(HttpDownloader):
     """Spotify track downloader plugin using the spotdl HTTP API.
 
     Downloads Spotify tracks as OGG files (320 kbps) via librespot.
@@ -15,32 +14,14 @@ class Spotdl(DownloaderBase):
     Spotify track ID (e.g. ``3n3Ppam7vgaVa1iaRUc9Lp``).
     """
 
-    def __init__(self, base_url: str, api_key: str | None = None, verify_ssl: bool = True):
-        self.base_url = base_url.rstrip("/")
-        self.client = make_async_client(verify=verify_ssl)
+    mount = "spotdl"
+    statuses = {**HttpDownloader.statuses, "done": "Completed"}
 
     def get_name(self) -> str:
         return "spotdl"
 
-    async def _request(
-        self,
-        method: str,
-        path: str,
-        *,
-        json: dict | None = None,
-        params: dict | None = None,
-    ) -> dict[str, Any]:
-        response = await self.client.request(
-            method=method,
-            url=f"{self.base_url}{path}",
-            json=json,
-            params=params,
-        )
-        response.raise_for_status()
-        return response.json()
-
     # ------------------------------------------------------------------
-    # DownloaderBase interface
+    # HttpDownloader interface
     # ------------------------------------------------------------------
 
     async def add_by_url(self, url: str, **kwargs) -> dict[str, Any]:
@@ -50,7 +31,6 @@ class Spotdl(DownloaderBase):
             url: Spotify track ID, URI, or URL.
         """
         track_id = url.split(":")[-1].split("/")[-1]
-        logger.info("Queuing Spotify track %s for download", track_id)
         data = await self._request("POST", "/api/jobs", json={"track_id": track_id})
         return {
             "job_id": data.get("id"),
@@ -58,35 +38,12 @@ class Spotdl(DownloaderBase):
             "status": data.get("status"),
         }
 
-    async def get_downloads(self) -> list[dict[str, Any]]:
-        """Get all download jobs from spotdl."""
-        jobs = await self._request("GET", "/api/jobs")
-        downloads = []
-        for job in jobs if isinstance(jobs, list) else []:
-            logger.debug(f"spotdl job response: {job}")
-            status = job.get("status", "unknown")
-            progress = 100 if status in ("completed", "done") else 0
-            mapped_status = self._map_status(status)
-            output_path = job.get("path") or job.get("output_path")
-            if output_path:
-                output_path = self._map_path(output_path)
-            downloads.append(
-                {
-                    "external_id": job.get("id"),
-                    "name": job.get("name") or job.get("track_id") or "",
-                    "total_bytes": job.get("total_bytes", 0),
-                    "downloaded_bytes": job.get("downloaded_bytes", 0),
-                    "status": mapped_status,
-                    "progress": progress,
-                    "timeleft": 0,
-                    "path": output_path,
-                }
-            )
-        return downloads
-
-    async def get_job(self, job_id: str) -> dict[str, Any]:
-        """Get status of a single download job."""
-        return await self._request("GET", f"/api/jobs/{job_id}")
+    def _download(self, job: dict[str, Any]) -> dict[str, Any]:
+        row = super()._download(job)
+        path = job.get("path") or job.get("output_path")
+        row["path"] = self._map_path(path) if path else path
+        row["progress"] = 100 if job.get("status") in ("completed", "done") else 0
+        return row
 
     async def remove(self, download_id: str | list[str]) -> Any:
         """Remove is not supported by spotdl — no-op."""
@@ -113,38 +70,5 @@ class Spotdl(DownloaderBase):
         logger.debug("spotdl does not support resuming the queue")
         return None
 
-    async def close(self) -> None:
-        """Clean up HTTP client resources."""
-        if self.client:
-            await self.client.aclose()
 
-    # ------------------------------------------------------------------
-    # Helpers
-    # ------------------------------------------------------------------
-
-    @classmethod
-    def _map_path(cls, path: str) -> str:
-        """Rewrite a spotdl container path to the backend mount path.
-
-        Delegates to the single configurable mount translation so the
-        remote/local prefixes live in exactly one place.
-        """
-        from streamarr.api.v1.webhooks import map_download_path
-
-        return map_download_path("spotdl", path)
-
-    @staticmethod
-    def _map_status(status: str) -> str:
-        """Map spotdl job status to the standard download status."""
-        mapping = {
-            "queued": "Queued",
-            "downloading": "Downloading",
-            "completed": "Completed",
-            "done": "Completed",
-            "failed": "Failed",
-        }
-        return mapping.get(status, status)
-
-
-# Export plugin class for loader
 PLUGIN_CLASS = Spotdl

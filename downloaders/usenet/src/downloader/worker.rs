@@ -1,3 +1,4 @@
+use super::{resume::Prefix, storage};
 use crate::config::Config;
 use crate::db::Database;
 use crate::downloader::cache::ArticleCache;
@@ -73,6 +74,26 @@ pub struct DownloadWorker {
     webhook_client: Arc<WebhookClient>,
     article_cache: ArticleCache,
     control: Arc<DownloadControl>,
+    space: storage::Space,
+}
+
+async fn loop_restore(
+    db: &Database,
+    job: Uuid,
+    path: &Path,
+    count: usize,
+) -> Result<Prefix, String> {
+    for attempt in 0.. {
+        match Prefix::restore(db, job, path, count).await {
+            Ok(p) => return Ok(p),
+            Err(e) => {
+                if !storage::backoff(&e, attempt).await {
+                    return Err(DownloadWorker::disk_err("Resume", path, &e));
+                }
+            }
+        }
+    }
+    unreachable!()
 }
 
 impl DownloadWorker {
@@ -84,7 +105,7 @@ impl DownloadWorker {
         webhook_client: Arc<WebhookClient>,
         control: Arc<DownloadControl>,
     ) -> Self {
-        let nntp_pool = Self::pool(&config);
+        let nntp_pool = Self::pool(&config, &control);
         let article_cache = ArticleCache::new(config.download.article_cache_mb * 1024 * 1024);
         Self {
             config,
@@ -94,14 +115,22 @@ impl DownloadWorker {
             nntp_pool,
             webhook_client,
             article_cache,
+            space: storage::Space::default(),
             control,
         }
     }
 
-    fn pool(config: &Config) -> Arc<NntpPool> {
+    fn pool(config: &Config, control: &Arc<DownloadControl>) -> Arc<NntpPool> {
         let timeout = Duration::from_secs(config.nntp.timeout_secs);
-        Arc::new(NntpPool::with_backups(config.usenet.clone(), config.backup_servers.clone(), timeout)
-            .with_pipeline_depth(config.nntp.pipeline_requests))
+        Arc::new(
+            NntpPool::with_backups(
+                config.usenet.clone(),
+                config.backup_servers.clone(),
+                timeout,
+            )
+            .with_control(control)
+            .with_pipeline_depth(config.nntp.pipeline_requests),
+        )
     }
 
     pub async fn run(mut self) {
@@ -110,7 +139,7 @@ impl DownloadWorker {
         ));
 
         let defaults = self.config.usenet.clone();
-        if defaults.provider().as_ref() == Some(&defaults) {
+        if !self.control.is_paused() && defaults.provider().as_ref() == Some(&defaults) {
             self.nntp_pool.prewarm().await;
         }
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
@@ -137,7 +166,7 @@ impl DownloadWorker {
             };
             if self.config.usenet != provider {
                 self.config.usenet = provider;
-                self.nntp_pool = Self::pool(&self.config);
+                self.nntp_pool = Self::pool(&self.config, &self.control);
             }
             let worker = self.clone();
 
@@ -171,10 +200,29 @@ impl DownloadWorker {
                     return;
                 }
             };
-            if job.status == JobStatus::Cancelled { return; }
+            if job.status != JobStatus::Queued {
+                return;
+            }
+            let started = Utc::now();
+            if let Err(e) = self.db.update_job_status(
+                &job_id,
+                &JobStatus::Downloading,
+                None,
+                Some(started),
+                None,
+            ) {
+                error!("Cannot start job {job_id}: {e}");
+                self.control.set_paused(true);
+                self.queue.push(crate::models::job::QueueEntry {
+                    job_id,
+                    priority: job.priority,
+                    created_at: job.created_at,
+                });
+                return;
+            }
             job.status = JobStatus::Downloading;
-            job.started_at = Some(Utc::now());
-            let _ = self.db.update_job_status(&job_id, &JobStatus::Downloading, None, job.started_at, None);
+            job.started_at = Some(started);
+            job.speed_bps = 0;
             let webhook = job.webhook_url.clone()
                 .unwrap_or_else(|| self.webhook_client.default_url().to_string());
             (job.nzb_content.clone(), job.destination.clone(), webhook, job.name.clone())
@@ -212,7 +260,10 @@ impl DownloadWorker {
             (ids, groups)
         };
 
-        if !precheck_ids.is_empty() {
+        if Self::paused_or_cancelled(&self.control, &self.jobs, job_id).await {
+            return;
+        }
+        if !precheck_ids.is_empty() && !self.db.has_prefix(job_id).unwrap_or(false) {
             match self.nntp_pool.pre_check(&precheck_ids, &precheck_groups).await {
                 Ok((missing, sampled)) if sampled > 0 => {
                     let pct = (missing as f64 / sampled as f64) * 100.0;
@@ -238,21 +289,50 @@ impl DownloadWorker {
         }
 
         let total_bytes = nzb.total_bytes();
+        let mut names = std::collections::HashSet::new();
+        if nzb.files.iter().any(|f| {
+            f.filename.is_empty()
+                || f.filename == "."
+                || f.filename == ".."
+                || !names.insert(&f.filename)
+        }) {
+            self.fail_job(job_id, "Ambiguous NZB filenames", &webhook_url)
+                .await;
+            return;
+        }
         { let mut jobs = self.jobs.write().await; if let Some(job) = jobs.get_mut(&job_id) { job.total_bytes = total_bytes; } }
 
         let dest_path = PathBuf::from(&dest_dir);
         let temp_path = self.config.download.temp_directory.join(job_id.to_string());
 
+        let mut space = self.space.job(job_id);
+        let archive = nzb.files.iter().any(|f| {
+            let name = f.filename.to_lowercase();
+            [".rar", ".zip", ".7z", ".001"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix))
+        });
+        let output = if archive { total_bytes } else { 0 };
         for path in [&dest_path, &temp_path] {
-            if let Err(err) = tokio::fs::create_dir_all(path).await {
-                let reason = Self::disk_err("Create directory", path, &err);
-                if reason.starts_with("DISKFULL:") {
-                    self.pause_disk_full(job_id, &reason).await;
-                } else {
-                    self.fail_job_infra(job_id, &reason, &webhook_url).await;
+            for attempt in 0.. {
+                match tokio::fs::create_dir_all(path).await {
+                    Ok(()) => break,
+                    Err(e) => {
+                        if storage::backoff(&e, attempt).await {
+                            continue;
+                        }
+                        self.pause_storage(job_id, &e.to_string()).await;
+                        return;
+                    }
                 }
-                return;
             }
+        }
+        if let Err(e) = space
+            .check(&temp_path, &dest_path, total_bytes, output)
+            .await
+        {
+            self.pause_storage(job_id, &e.to_string()).await;
+            return;
         }
 
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
@@ -260,6 +340,9 @@ impl DownloadWorker {
         // Progress reporter
         let progress_jobs = self.jobs.clone();
         let progress_db = self.db.clone();
+        let network_bytes = Arc::new(AtomicU64::new(0));
+        let progress_network = network_bytes.clone();
+        let progress_control = self.control.clone();
         let progress_counter = downloaded_bytes.clone();
         let progress_total = total_bytes;
         let progress_handle = tokio::spawn(async move {
@@ -273,28 +356,39 @@ impl DownloadWorker {
                 tokio::time::sleep(Duration::from_millis(500)).await;
                 let bytes = progress_counter.load(Ordering::Relaxed);
                 let progress = if progress_total > 0 { (bytes as f64 / progress_total as f64) * 100.0 } else { 0.0 };
-                let instant = ((bytes.saturating_sub(last_bytes)) as f64 / TICK).max(0.0);
+                let received = progress_network.load(Ordering::Relaxed);
+                let instant = ((received.saturating_sub(last_bytes)) as f64 / TICK).max(0.0);
                 speed_ewma = 0.4 * instant + 0.6 * speed_ewma;
-                last_bytes = bytes;
-                let speed = speed_ewma as u64;
+                last_bytes = received;
+
                 let mut jobs = progress_jobs.write().await;
                 if let Some(job) = jobs.get_mut(&job_id) {
-                    job.downloaded_bytes = bytes;
-                    job.progress = progress;
-                    job.speed_bps = speed;
-                    // Keep reporting through Paused so the UI shows the parked
-                    // job; stop only on a terminal state.
                     if matches!(
                         job.status,
                         JobStatus::Completed | JobStatus::Failed | JobStatus::Cancelled
                     ) {
                         break;
                     }
+                    if progress_control.is_paused() || job.status == JobStatus::Paused {
+                        speed_ewma = 0.0;
+                    }
+                    job.downloaded_bytes = bytes;
+                    job.progress = progress;
+                    job.speed_bps = speed_ewma as u64;
                 } else { break; }
                 drop(jobs);
                 db_tick += 1;
                 if db_tick % 10 == 0 {
-                    let _ = progress_db.update_job_progress(&job_id, progress, bytes, progress_total, speed);
+                    if let Err(e) = progress_db.update_job_progress(
+                        &job_id,
+                        progress,
+                        bytes,
+                        progress_total,
+                        speed_ewma as u64,
+                    ) {
+                        error!("Failed to persist progress: {e}");
+                        progress_control.set_paused(true);
+                    }
                 }
             }
         });
@@ -378,6 +472,7 @@ impl DownloadWorker {
                 info!("Direct Unpack: starting unrar on {} (remaining volumes download in parallel)", rar_file.display());
 
                 let mut cmd = tokio::process::Command::new("unrar");
+                cmd.kill_on_drop(true);
                 cmd.args(["x", "-y", "-o+"]);
                 if let Some(ref pw) = unpack_password {
                     cmd.arg(format!("-p{}", pw));
@@ -422,11 +517,13 @@ impl DownloadWorker {
         // count (NNTP pool) and the cache budget are the real limiters. Keep a
         // generous ceiling just to bound task/FD count on huge NZBs.
         let file_semaphore = Arc::new(tokio::sync::Semaphore::new(64));
-        let mut file_handles = Vec::new();
+        let mut file_handles = tokio::task::JoinSet::new();
 
         for file in &essential_files {
             let pool = self.nntp_pool.clone();
-            let counter = downloaded_bytes.clone();
+            let counter = network_bytes.clone();
+            let written = downloaded_bytes.clone();
+            let db = self.db.clone();
             let failed_counter = total_failed.clone();
             let missing_counter = perm_missing.clone();
             let file_path = temp_path.join(&file.filename);
@@ -442,7 +539,7 @@ impl DownloadWorker {
             let cache = self.article_cache.clone();
             let control = self.control.clone();
 
-            let handle = tokio::spawn(async move {
+            file_handles.spawn(async move {
                 let _permit = file_permit.acquire().await
                     .map_err(|e| format!("File semaphore error: {}", e))?;
                 {
@@ -462,7 +559,9 @@ impl DownloadWorker {
                 // than one batch in RAM (vs. the old whole-file BTreeMap that
                 // used ~7 GB on big releases). Byte output is identical: failed
                 // segments are skipped, the rest concatenated in order.
-                let mut writer: Option<tokio::fs::File> = None;
+                let mut prefix = loop_restore(&db,jid,&file_path,segments.len()).await?;
+                written.fetch_add(prefix.bytes,Ordering::Relaxed);
+                let skip=prefix.segments;
                 let mut file_failed = 0usize;
 
                 // Effective batch: pipeline depth when pipelining, otherwise a
@@ -470,7 +569,7 @@ impl DownloadWorker {
                 // instead of fetching every segment of the file at once.
                 let batch_size = if pipeline_depth > 1 { pipeline_depth } else { 30 };
 
-                for chunk in segments.chunks(batch_size) {
+                for chunk in segments[skip..].chunks(batch_size) {
                     // Pause/cancel checkpoint at each batch boundary. Parks
                     // here (no pool connections held between batches) while
                     // the job or whole downloader is paused.
@@ -483,6 +582,7 @@ impl DownloadWorker {
                     let chunk_bytes: usize = chunk.iter().map(|s| s.bytes as usize).sum();
                     let _reservation = cache.reserve(chunk_bytes).await;
 
+                    if Self::paused_or_cancelled(&control,&jobs,jid).await {return Err("Cancelled".into())}
                     if pipeline_depth > 1 && segments.len() > 1 {
                         let mids: Vec<String> = chunk.iter().map(|s| s.message_id.clone()).collect();
                         let results = pool.fetch_pipelined_batch(&mids, &groups, publish_date).await;
@@ -496,7 +596,7 @@ impl DownloadWorker {
                                         warn!("DMCA/takedown detected for segment {}", seg.number);
                                         None
                                     } else {
-                                        match decode_yenc(&raw_body) {
+                                        match decode_yenc(&raw_body).and_then(|d| if d.crc_valid {Ok(d)} else {Err(crate::error::AppError::Download("CRC mismatch".into()))}) {
                                             Ok(decoded) => {
                                                 counter.fetch_add(decoded.data.len() as u64, Ordering::Relaxed);
                                                 Some(decoded.data)
@@ -538,8 +638,8 @@ impl DownloadWorker {
                                 }
                             };
                             if let Some(data) = data {
-                                Self::write_segment(&mut writer, &file_path, &data).await?;
-                                control.throttle(data.len() as u64).await;
+                                Self::write_segment(&mut prefix,&file_path,&data,&control,&jobs,jid).await?;
+                                written.fetch_add(data.len() as u64,Ordering::Relaxed);
                             }
                         }
                     } else {
@@ -574,8 +674,16 @@ impl DownloadWorker {
                                 }
                             };
                             if let Some(data) = data {
-                                Self::write_segment(&mut writer, &file_path, &data).await?;
-                                control.throttle(data.len() as u64).await;
+                                Self::write_segment(&mut prefix,&file_path,&data,&control,&jobs,jid).await?;
+                                written.fetch_add(data.len() as u64,Ordering::Relaxed);
+                            }
+                        }
+                    }
+                    if file_failed==0 {
+                        for attempt in 0.. {
+                            match prefix.commit(&db,jid,&file_path).await {
+                                Ok(())=>break,
+                                Err(e)=>if !storage::backoff(&e,attempt).await {return Err(Self::disk_err("Checkpoint",&file_path,&e))},
                             }
                         }
                     }
@@ -614,21 +722,8 @@ impl DownloadWorker {
                         file_path.file_name().unwrap_or_default(), file_failed, segments.len());
                 }
 
-                let mut writer = match writer {
-                    Some(w) => w,
-                    None => {
-                        // No segment ever succeeded — nothing written, no stub
-                        // left behind. Matches the old "skip file, let PAR2
-                        // handle it" behavior.
-                        if !segments.is_empty() {
-                            warn!("Skipping file {:?} — all segments failed", file_path.file_name().unwrap_or_default());
-                        }
-                        return Ok(());
-                    }
-                };
-                writer.flush().await
-                    .map_err(|e| format!("Flush error {:?}: {}", file_path, e))?;
-                drop(writer);
+                if prefix.bytes==0 {return Ok(());}
+                drop(prefix);
 
                 info!("Written file: {}", file_path.display());
 
@@ -642,21 +737,26 @@ impl DownloadWorker {
 
                 Ok(())
             });
-            file_handles.push(handle);
         }
 
         // Drop our sender so the unpack task's recv() will end when all senders drop
         drop(rar_done_tx);
 
         // Wait for all file downloads to complete
-        for handle in file_handles {
-            match handle.await {
+        while let Some(outcome) = file_handles.join_next().await {
+            if !matches!(outcome, Ok(Ok(()))) {
+                file_handles.shutdown().await;
+                if let Some(task) = unpack_handle.as_ref() {
+                    task.abort();
+                }
+            }
+            match outcome {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => {
                     if e == "Cancelled" { progress_handle.abort(); return; }
                     progress_handle.abort();
-                    if e.starts_with("DISKFULL:") {
-                        self.pause_disk_full(job_id, &e).await;
+                    if e.starts_with("DISKFULL:") || e.starts_with("STORAGE:") {
+                        self.pause_storage(job_id, &e).await;
                         return;
                     }
                     self.fail_job(job_id, &e, &webhook_url).await;
@@ -696,16 +796,19 @@ impl DownloadWorker {
             info!("Job {} PAR2 stage complete", job_id);
         } else if total_failed_segments > 0 && !has_par2_files {
             let total_segments = nzb.total_segments();
-            let pct = (total_failed_segments as f64 / total_segments as f64) * 100.0;
-            if pct > 10.0 {
-                self.fail_job(job_id, &format!("{}/{} segments failed ({:.1}%) — no PAR2", total_failed_segments, total_segments, pct), &webhook_url).await;
-                return;
-            }
-            warn!("Job {} has {}/{} failed segments ({:.1}%) but no PAR2 — continuing", job_id, total_failed_segments, total_segments, pct);
+            self.fail_job(job_id, &format!("{total_failed_segments}/{total_segments} segments failed without recovery data"),&webhook_url).await;
+            return;
         } else if total_failed_segments == 0 {
             info!("Job {} all CRC32 checks passed — skipping PAR2 verify", job_id);
         }
 
+        if Self::paused_or_cancelled(&self.control, &self.jobs, job_id).await {
+            return;
+        }
+        if let Err(e) = space.check(&temp_path, &dest_path, 0, output).await {
+            self.pause_storage(job_id, &e.to_string()).await;
+            return;
+        }
         // --- Wait for Direct Unpack to finish (if running) ---
         if let Some(handle) = unpack_handle {
             match handle.await {
@@ -744,10 +847,10 @@ impl DownloadWorker {
 
         // Move completed files from temp to destination
         if let Err(e) = Self::move_completed(&temp_path, &dest_path).await {
-            self.fail_job_infra(job_id, &format!("Failed to move completed files: {}", e), &webhook_url).await;
+            self.pause_storage(job_id, &format!("Failed to move completed files: {}", e))
+                .await;
             return;
         }
-        let _ = tokio::fs::remove_dir_all(&temp_path).await;
 
         // Mark completed
         let completed_at = Utc::now();
@@ -755,6 +858,21 @@ impl DownloadWorker {
         let (name, category, destination) = {
             let mut jobs = self.jobs.write().await;
             if let Some(job) = jobs.get_mut(&job_id) {
+                if job.status == JobStatus::Cancelled {
+                    return;
+                }
+                if let Err(e) = self.db.update_job_status(
+                    &job_id,
+                    &JobStatus::Completed,
+                    None,
+                    None,
+                    Some(completed_at),
+                ) {
+                    error!("Could not commit terminal state for {job_id}: {e}");
+                    self.control.set_paused(true);
+                    return;
+                }
+                job.speed_bps = 0;
                 job.status = JobStatus::Completed;
                 job.completed_at = Some(completed_at);
                 job.progress = 100.0;
@@ -763,8 +881,10 @@ impl DownloadWorker {
             } else { return; }
         };
 
-        let _ = self.db.update_job_status(&job_id, &JobStatus::Completed, None, None, Some(completed_at));
-        let _ = self.db.update_job_progress(&job_id, 100.0, final_bytes, total_bytes, 0);
+        let _ = self
+            .db
+            .update_job_progress(&job_id, 100.0, final_bytes, total_bytes, 0);
+        let _ = tokio::fs::remove_dir_all(&temp_path).await;
         info!("Job {} completed successfully", job_id);
 
         // List the files the job actually produced. The importer uses this as
@@ -823,27 +943,29 @@ impl DownloadWorker {
         }
     }
 
-    /// Append a decoded segment to the file, creating it lazily on the first
-    /// successful segment so a file whose every segment failed leaves no empty
-    /// stub behind (PAR2 then treats it as fully missing, as before).
     async fn write_segment(
-        writer: &mut Option<tokio::fs::File>,
+        prefix: &mut Prefix,
         path: &Path,
         data: &[u8],
+        control: &Arc<DownloadControl>,
+        jobs: &JobStore,
+        jid: Uuid,
     ) -> Result<(), String> {
-        if writer.is_none() {
-            let f = tokio::fs::File::create(path)
-                .await
-                .map_err(|e| Self::disk_err("Create file", path, &e))?;
-            *writer = Some(f);
+        control.throttle(data.len() as u64).await;
+        for attempt in 0.. {
+            if Self::paused_or_cancelled(control, jobs, jid).await {
+                return Err("Cancelled".into());
+            }
+            match prefix.append(path, data).await {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    if !storage::backoff(&e, attempt).await {
+                        return Err(Self::disk_err("Write", path, &e));
+                    }
+                }
+            }
         }
-        writer
-            .as_mut()
-            .unwrap()
-            .write_all(data)
-            .await
-            .map_err(|e| Self::disk_err("Write", path, &e))?;
-        Ok(())
+        unreachable!()
     }
 
     /// Tag ENOSPC/EDQUOT distinctly so the job is *paused* (partial files
@@ -852,7 +974,7 @@ impl DownloadWorker {
     fn disk_err(op: &str, path: &Path, e: &std::io::Error) -> String {
         match e.raw_os_error() {
             Some(28) | Some(122) => format!("DISKFULL:{} {:?}: {}", op, path, e),
-            _ => format!("{} error {:?}: {}", op, path, e),
+            _ => format!("STORAGE:{} error {:?}: {}", op, path, e),
         }
     }
 
@@ -870,7 +992,6 @@ impl DownloadWorker {
         let mut last_err = String::new();
         let mut is_missing = false;
         let mut missing_attempts: u32 = 0;
-        let mut best_bad_data: Option<Vec<u8>> = None;
 
         for attempt in 0..MAX_RETRIES {
             if attempt > 0 {
@@ -912,9 +1033,6 @@ impl DownloadWorker {
                         counter.fetch_add(result.data.len() as u64, Ordering::Relaxed);
                         return Ok((seg_num, result.data));
                     }
-                    if best_bad_data.is_none() || result.data.len() > best_bad_data.as_ref().unwrap().len() {
-                        best_bad_data = Some(result.data);
-                    }
                     last_err = format!("CRC32 mismatch for segment {} (attempt {})", seg_num, attempt + 1);
                     continue;
                 }
@@ -929,12 +1047,6 @@ impl DownloadWorker {
                     continue;
                 }
             }
-        }
-
-        if let Some(bad_data) = best_bad_data {
-            warn!("Segment {} using bad-CRC data ({} bytes)", seg_num, bad_data.len());
-            counter.fetch_add(bad_data.len() as u64, Ordering::Relaxed);
-            return Ok((seg_num, bad_data));
         }
 
         if is_missing { Err(format!("MISSING:{}", last_err)) } else { Err(last_err) }
@@ -992,7 +1104,7 @@ impl DownloadWorker {
     async fn move_completed(temp_path: &Path, dest_path: &Path) -> Result<(), String> {
         let mut read_dir = tokio::fs::read_dir(temp_path).await
             .map_err(|e| format!("Cannot read temp dir: {}", e))?;
-        while let Ok(Some(entry)) = read_dir.next_entry().await {
+        while let Some(entry) = read_dir.next_entry().await.map_err(|e| e.to_string())? {
             let src = entry.path();
             if src.is_dir() { continue; }
             let file_name = match src.file_name() { Some(n) => n.to_owned(), None => continue };
@@ -1149,6 +1261,7 @@ impl DownloadWorker {
 
         let mut data: Vec<(u32, Vec<u8>)> = Vec::new();
         for seg in &file.segments {
+            self.control.wait_if_paused().await;
             if let Ok(raw) = self
                 .nntp_pool
                 .fetch_article(&seg.message_id, &file.groups, publish_date)
@@ -1156,6 +1269,8 @@ impl DownloadWorker {
             {
                 if let Ok(result) = decode_yenc(&raw) {
                     if result.crc_valid {
+                        self.control.throttle(result.data.len() as u64).await;
+                        self.control.wait_if_paused().await;
                         data.push((seg.number, result.data));
                     }
                 }
@@ -1183,6 +1298,7 @@ impl DownloadWorker {
         if let Some(rar_file) = Self::find_first_rar(dest_path).await {
             info!("Extracting RAR archive: {}", rar_file.display());
             let mut cmd = tokio::process::Command::new("unrar");
+            cmd.kill_on_drop(true);
             cmd.args(["x", "-y", "-o+"]);
             if let Some(pw) = password { cmd.arg(format!("-p{}", pw)); } else { cmd.arg("-p-"); }
             cmd.arg(&rar_file);
@@ -1329,33 +1445,31 @@ impl DownloadWorker {
         }
     }
 
-    /// Disk full: park the job as Paused, keep all partial files, and clear
-    /// `started_at` so a later resume re-queues it (re-downloads with the
-    /// streaming assembler). Deliberately does NOT wipe temp/dest like
-    /// `fail_job` would — a transient full disk must not destroy progress.
-    async fn pause_disk_full(&self, job_id: Uuid, error_msg: &str) {
+    /// Keep the verified file prefixes and re-queue from them on explicit resume.
+    async fn pause_storage(&self, job_id: Uuid, error_msg: &str) {
         if let Err(err) = self.control.persist_pause(&self.db, true) {
             warn!("Could not persist global disk pause: {}", err);
         }
         let msg = error_msg.trim_start_matches("DISKFULL:").trim();
-        warn!("Job {} paused — disk full: {}", job_id, msg);
-        let display = format!("Paused: disk full ({})", msg);
-        {
-            let mut jobs = self.jobs.write().await;
-            if let Some(job) = jobs.get_mut(&job_id) {
-                job.status = JobStatus::Paused;
-                job.error = Some(display.clone());
-                job.started_at = None;
-                job.speed_bps = 0;
-            } else {
-                return;
-            }
+        warn!("Job {} paused — storage: {}", job_id, msg);
+        let display = format!("Paused: storage unavailable or full ({})", msg);
+        let mut jobs = self.jobs.write().await;
+        let Some(job) = jobs.get_mut(&job_id) else {
+            return;
+        };
+        if job.status == JobStatus::Cancelled {
+            return;
         }
-        if let Err(err) = self.db.update_job_status(
-            &job_id, &JobStatus::Paused, Some(&display), None, None,
-        ) {
+        if let Err(err) =
+            self.db
+                .update_job_status(&job_id, &JobStatus::Paused, Some(&display), None, None)
+        {
             warn!("Could not persist disk pause for job {}: {}", job_id, err);
         }
+        job.status = JobStatus::Paused;
+        job.error = Some(display);
+        job.started_at = None;
+        job.speed_bps = 0;
     }
 
     /// Fail a job caused by the RELEASE itself (bad NZB, missing articles,
@@ -1379,13 +1493,28 @@ impl DownloadWorker {
         let (name, category, destination) = {
             let mut jobs = self.jobs.write().await;
             if let Some(job) = jobs.get_mut(&job_id) {
+                if job.status == JobStatus::Cancelled {
+                    return;
+                }
+                if let Err(e) = self.db.update_job_status(
+                    &job_id,
+                    &JobStatus::Failed,
+                    Some(error_msg),
+                    None,
+                    Some(completed_at),
+                ) {
+                    error!("Could not commit terminal state for {job_id}: {e}");
+                    self.control.set_paused(true);
+                    return;
+                }
+                job.speed_bps = 0;
                 job.status = JobStatus::Failed;
                 job.error = Some(error_msg.to_string());
                 job.completed_at = Some(completed_at);
                 (job.name.clone(), job.category.clone(), job.destination.clone())
             } else { return; }
         };
-        let _ = self.db.update_job_status(&job_id, &JobStatus::Failed, Some(error_msg), None, Some(completed_at));
+
         self.webhook_client.send(webhook_url, &WebhookPayload {
             id: job_id,
             status: WebhookEvent::JobFailed.status_str(),

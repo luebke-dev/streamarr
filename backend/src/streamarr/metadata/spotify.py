@@ -8,7 +8,7 @@ import httpx
 
 from streamarr.config import settings
 from streamarr.indexers.base import IndexerBase
-from streamarr.metadata.base import MetadataBase
+from streamarr.metadata.base import TokenMetadataBase
 from streamarr.services.redis_client import get_redis
 from streamarr.utils.http import make_async_client
 from streamarr.utils.retry import http_with_retries
@@ -25,7 +25,7 @@ _CACHE_MAX_SIZE = 2000
 _MAX_RETRIES = 3
 
 
-class Spotify(MetadataBase, IndexerBase):
+class Spotify(TokenMetadataBase, IndexerBase):
     def __init__(
         self,
         client_id: str,
@@ -139,16 +139,6 @@ class Spotify(MetadataBase, IndexerBase):
         except Exception as e:
             logger.error(f"Failed to authenticate with Spotify API: {e}")
             return False
-
-    async def _ensure_authenticated(self) -> bool:
-        """Ensure we have a valid access token"""
-        if (
-            self.access_token is None
-            or self.token_expires_at is None
-            or time.time() >= self.token_expires_at
-        ):
-            return await self._authenticate()
-        return True
 
     @staticmethod
     def _cache_key(endpoint: str, params: dict) -> str:

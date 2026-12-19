@@ -1,36 +1,25 @@
 import uuid
 from datetime import UTC, datetime
-from enum import StrEnum
 
 from sqlalchemy import ForeignKey, Index, types
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from . import Base
+from .enums import CaseInsensitiveStrEnum
 
 
-class _CaseInsensitiveStrEnum(StrEnum):
-    @classmethod
-    def _missing_(cls, value):
-        if isinstance(value, str):
-            upper = value.upper()
-            for member in cls:
-                if member.value == upper:
-                    return member
-        return None
-
-
-class SmartCollectionMediaType(_CaseInsensitiveStrEnum):
+class SmartCollectionMediaType(CaseInsensitiveStrEnum):
     MOVIE = "MOVIE"
     SHOW = "SHOW"
 
 
-class SmartCollectionSyncMode(_CaseInsensitiveStrEnum):
+class SmartCollectionSyncMode(CaseInsensitiveStrEnum):
     APPEND = "APPEND"
     SYNC = "SYNC"
 
 
-class SmartCollectionRunStatus(_CaseInsensitiveStrEnum):
+class SmartCollectionRunStatus(CaseInsensitiveStrEnum):
     PENDING = "PENDING"
     RUNNING = "RUNNING"
     SUCCESS = "SUCCESS"

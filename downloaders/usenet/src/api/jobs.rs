@@ -121,88 +121,71 @@ pub async fn pause_job(
     let job = jobs
         .get_mut(&id)
         .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    match job.status {
-        JobStatus::Downloading => {
-            job.status = JobStatus::Paused;
-            let _ =
-                state
-                    .db
-                    .update_job_status(&id, &JobStatus::Paused, None, job.started_at, None);
-        }
-        JobStatus::Queued => {
-            job.status = JobStatus::Paused;
-            job.started_at = None;
-            let _ = state
-                .db
-                .update_job_status(&id, &JobStatus::Paused, None, None, None);
+    if matches!(job.status, JobStatus::Downloading | JobStatus::Queued) {
+        let started = if job.status == JobStatus::Downloading {
+            job.started_at
+        } else {
+            None
+        };
+        state
+            .db
+            .update_job_status(&id, &JobStatus::Paused, None, started, None)
+            .map_err(|e| AppError::Download(e.to_string()))?;
+        if job.status == JobStatus::Queued {
             state.queue.remove(&id);
         }
-        _ => {}
+        job.status = JobStatus::Paused;
+        job.started_at = started;
+        job.speed_bps = 0;
     }
     Ok(Json(JobResponse::from(&*job)))
 }
 
-/// Resume a paused job. If its download tasks are still parked in this process
-/// (started_at set + in memory) it just un-pauses; otherwise it is re-queued.
+/// Serialize both paths so concurrent requests cannot enqueue a restored job twice.
 pub async fn resume_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobResponse>, AppError> {
-    {
-        let mut jobs = state.jobs.write().await;
-        if let Some(job) = jobs.get_mut(&id) {
-            if job.status == JobStatus::Paused {
-                if job.started_at.is_some() {
-                    job.status = JobStatus::Downloading;
-                    let _ = state.db.update_job_status(
-                        &id,
-                        &JobStatus::Downloading,
-                        None,
-                        job.started_at,
-                        None,
-                    );
-                } else {
-                    job.status = JobStatus::Queued;
-                    job.error = None;
-                    let _ =
-                        state
-                            .db
-                            .update_job_status(&id, &JobStatus::Queued, None, None, None);
-                    state.queue.push(QueueEntry {
-                        job_id: id,
-                        priority: job.priority,
-                        created_at: job.created_at,
-                    });
-                }
+    let mut jobs = state.jobs.write().await;
+    let parked = jobs.get(&id).is_some_and(|job| job.started_at.is_some());
+    let job = match jobs.entry(id) {
+        std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+        std::collections::hash_map::Entry::Vacant(e) => {
+            let item = state
+                .db
+                .get_job(&id)
+                .map_err(|e| AppError::Download(e.to_string()))?
+                .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
+            if item.status != JobStatus::Paused {
+                return Ok(Json(JobResponse::from(&item)));
             }
-            return Ok(Json(JobResponse::from(&*job)));
+            e.insert(item)
+        }
+    };
+    if job.status == JobStatus::Paused {
+        let status = if parked {
+            JobStatus::Downloading
+        } else {
+            JobStatus::Queued
+        };
+        let started = if parked { job.started_at } else { None };
+        state
+            .db
+            .update_job_status(&id, &status, None, started, None)
+            .map_err(|e| AppError::Download(e.to_string()))?;
+        job.status = status;
+        job.error = None;
+        job.started_at = started;
+        job.speed_bps = 0;
+        if !parked {
+            state.queue.push(QueueEntry {
+                job_id: id,
+                priority: job.priority,
+                created_at: job.created_at,
+            });
         }
     }
-
-    // Not in memory (e.g. paused before a restart): reload from DB + requeue.
-    let mut job = state
-        .db
-        .get_job(&id)
-        .map_err(|e| AppError::Download(format!("DB error: {}", e)))?
-        .ok_or_else(|| AppError::JobNotFound(id.to_string()))?;
-    if job.status == JobStatus::Paused {
-        job.status = JobStatus::Queued;
-        job.started_at = None;
-        job.error = None;
-        let _ = state
-            .db
-            .update_job_status(&id, &JobStatus::Queued, None, None, None);
-        let entry = QueueEntry {
-            job_id: job.id,
-            priority: job.priority,
-            created_at: job.created_at,
-        };
-        let resp = JobResponse::from(&job);
-        state.jobs.write().await.insert(job.id, job);
-        state.queue.push(entry);
-        return Ok(Json(resp));
-    }
-    Ok(Json(JobResponse::from(&job)))
+    Ok(Json(JobResponse::from(&*job)))
 }
 
 #[derive(Serialize)]
@@ -219,7 +202,10 @@ pub async fn get_control(State(state): State<AppState>) -> Json<ControlResponse>
 }
 
 pub async fn pause_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
-    state.control.persist_pause(&state.db, true).map_err(|e| AppError::Download(e.to_string()))?;
+    state
+        .control
+        .persist_pause(&state.db, true)
+        .map_err(|e| AppError::Download(e.to_string()))?;
     Ok(Json(ControlResponse {
         paused: true,
         speed_limit_kbps: state.control.speed_limit_kbps(),
@@ -227,7 +213,10 @@ pub async fn pause_all(State(state): State<AppState>) -> Result<Json<ControlResp
 }
 
 pub async fn resume_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
-    state.control.persist_pause(&state.db, false).map_err(|e| AppError::Download(e.to_string()))?;
+    state
+        .control
+        .persist_pause(&state.db, false)
+        .map_err(|e| AppError::Download(e.to_string()))?;
     Ok(Json(ControlResponse {
         paused: false,
         speed_limit_kbps: state.control.speed_limit_kbps(),
@@ -254,8 +243,6 @@ pub async fn cancel_job(
     State(state): State<AppState>,
     Path(id): Path<Uuid>,
 ) -> Result<Json<JobResponse>, AppError> {
-    state.queue.remove(&id);
-
     let mut jobs = state.jobs.write().await;
     let job = jobs
         .get_mut(&id)
@@ -263,14 +250,19 @@ pub async fn cancel_job(
 
     match job.status {
         JobStatus::Queued | JobStatus::Downloading | JobStatus::Paused => {
+            state
+                .db
+                .update_job_status(
+                    &id,
+                    &JobStatus::Cancelled,
+                    None,
+                    job.started_at,
+                    Some(Utc::now()),
+                )
+                .map_err(|e| AppError::Download(e.to_string()))?;
             job.status = JobStatus::Cancelled;
-            let _ = state.db.update_job_status(
-                &id,
-                &JobStatus::Cancelled,
-                None,
-                job.started_at,
-                Some(Utc::now()),
-            );
+            job.speed_bps = 0;
+            state.queue.remove(&id);
             Ok(Json(JobResponse::from(&*job)))
         }
         _ => Ok(Json(JobResponse::from(&*job))),
