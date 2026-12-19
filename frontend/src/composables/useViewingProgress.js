@@ -130,7 +130,6 @@ export function useViewingProgress({
   }
 
   function saveProgressOnUnload() {
-    if (process.env.STREAMARR_DEMO) return
     const token = getAccessToken()
     const baseUrl = getServerUrl(window.location.origin).replace(/\/+$/, '')
 

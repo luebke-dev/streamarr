@@ -27,7 +27,6 @@ const ARTWORK_PROXY_HOSTS = new Set([
 ])
 
 function artworkCacheEnabled() {
-  if (process.env.STREAMARR_DEMO) return false
   const override =
     typeof localStorage !== 'undefined'
       ? localStorage.getItem('streamarr_artwork_cache_enabled')

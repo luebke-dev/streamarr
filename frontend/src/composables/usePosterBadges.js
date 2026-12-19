@@ -41,7 +41,7 @@ export function usePosterBadges(card, media) {
   const visible = ref(false)
   let observer
   onMounted(() => {
-    if (process.env.STREAMARR_DEMO || !window.IntersectionObserver || !card.value?.$el) return
+    if (!window.IntersectionObserver || !card.value?.$el) return
     const auth = useAuthStore()
     observer = new IntersectionObserver(([entry]) => {
       visible.value = entry.isIntersecting

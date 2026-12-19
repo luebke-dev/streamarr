@@ -17,7 +17,7 @@
 
     <!-- Add to List Button -->
     <q-btn
-      v-if="showAddToList && !demo"
+      v-if="showAddToList"
       color="grey-7"
       icon="mdi-playlist-plus"
       :aria-label="addToListLabel"
@@ -48,7 +48,7 @@
 
     <!-- Like Button -->
     <q-btn
-      v-if="showLike && !demo"
+      v-if="showLike"
       :color="isLiked ? 'primary' : 'grey-7'"
       :icon="isLiked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'"
       :aria-label="isLiked ? unlikeLabel : likeLabel"
@@ -62,7 +62,7 @@
 
     <!-- Played Button -->
     <q-btn
-      v-if="showPlayed && !demo"
+      v-if="showPlayed"
       :color="isPlayed ? 'positive' : 'grey-7'"
       :icon="isPlayed ? 'mdi-check-circle' : 'mdi-check-circle-outline'"
       :aria-label="isPlayed ? markUnplayedLabel : markPlayedLabel"
@@ -89,7 +89,7 @@
     </q-btn>
 
     <q-btn
-      v-if="(showInstantMix && !demo) || showRefreshMetadata || showAdmin"
+      v-if="showInstantMix || showRefreshMetadata || showAdmin"
       outline
       color="grey-7"
       icon="mdi-dots-horizontal"
@@ -98,7 +98,7 @@
     >
       <q-menu auto-close
         ><q-list>
-          <q-item v-if="showInstantMix && !demo" clickable @click="$emit('instantMix')"
+          <q-item v-if="showInstantMix" clickable @click="$emit('instantMix')"
             ><q-item-section>{{ instantMixLabel }}</q-item-section></q-item
           >
           <q-item v-if="showAdmin" clickable @click="$emit('admin')">
@@ -132,7 +132,6 @@
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 
-const demo = process.env.STREAMARR_DEMO
 const { t } = useI18n()
 
 const props = defineProps({
