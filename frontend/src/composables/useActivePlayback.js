@@ -97,10 +97,11 @@ export function useActivePlayback(owner, sessions) {
     { immediate: true },
   )
 
-  return computed(() => {
+  const playingIds = computed(() => {
     const ids = new Set([...playing.value.values(), ...companions.value.values()])
     const local = ws.currentPlayback.value
     if (owner() && local.isPlaying && local.mediaGuid) ids.add(local.mediaGuid)
     return ids
   })
+  return { playing: playingIds, companions }
 }
