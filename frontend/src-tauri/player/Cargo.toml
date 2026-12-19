@@ -22,12 +22,12 @@ license = "proprietary"
 # the app gets no hardware decode.
 
 [dependencies]
-libc = "0.2"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-log = "0.4"
+libc = "0.2.191"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+log = "0.4.35"
 
-evdev = { version = "0.13", optional = true }
+evdev = { version = "0.13.2", optional = true }
 
 # ── Spike 0.1 only (feature "spike") ──
 # No version features are enabled, matching lightrays/Cargo.toml exactly.
@@ -52,18 +52,18 @@ gstreamer-sdp = { version = "0.23", optional = true }
 # send was added in. This machine runs 1.28.7.
 gstreamer-webrtc = { version = "0.23", optional = true, features = ["v1_18", "v1_22"] }
 glib = { version = "0.20", optional = true }
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time"], optional = true }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"], optional = true }
 # Use system trust anchors for both HTTPS and WebSocket connections.
 #
 # The `default-features = false` + explicit `connect`/`handshake`/`native-tls`
 # combination mirrors what the client needs and nothing more.
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake", "native-tls"], optional = true }
-futures-util = { version = "0.3", optional = true }
+futures-util = { version = "0.3.34", optional = true }
 # The `alpn` feature is required to pin ALPN to http/1.1; without it a
 # WebSocket upgrade against an h2-capable nginx hangs instead of failing.
-native-tls = { version = "0.2", features = ["alpn"], optional = true }
+native-tls = { version = "0.2.18", features = ["alpn"], optional = true }
 # Needed to wrap the hand-dialled TcpStream from the tokio side.
-tokio-native-tls = { version = "0.3", optional = true }
+tokio-native-tls = { version = "0.3.1", optional = true }
 
 # The local WebRTC proof uses the same GStreamer stack as the real client, so it
 # needs the `spike` feature like spike-webrtc does.
@@ -118,5 +118,5 @@ required-features = ["spike"]
 serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
-ab_glyph = { version = "0.2.32", optional = true }
+ab_glyph = { version = "0.2.33", optional = true }
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes"] }
