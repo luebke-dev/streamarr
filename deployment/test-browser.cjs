@@ -4,6 +4,24 @@ const { randomBytes } = require('node:crypto')
 const assert = require('node:assert/strict')
 const base = 'http://127.0.0.1:' + Number(process.env.FRONTEND_PORT || 3000)
 
+async function checkIndexer(page) {
+  await page.getByRole('button', { name: /Indexer hinzufügen|Add Indexer/i }).click()
+  const form = page.locator('.indexer-editor')
+  const fields = form.locator('.q-input input:visible:not([type=number])')
+  for (const [index, value] of ['Test indexer', 'http://fixture-indexer:8080', 'fixture-only'].entries()) {
+    await fields.nth(index).fill(value)
+  }
+  const caps = page.waitForResponse(r => r.url().includes('/api/indexers/caps'))
+  await form.locator('button[type=submit]').click()
+  assert.equal((await (await caps).json()).connected, true)
+  await form.locator('.category-row').getByRole('checkbox').click()
+  const created = page.waitForResponse(r => r.url().endsWith('/api/indexers') && r.request().method() === 'POST')
+  await form.getByRole('button', { name: /Indexer erstellen|Create Indexer/i }).click()
+  assert.ok((await created).ok())
+  await form.waitFor({state:'hidden'})
+  await page.getByText('Test indexer',{exact:true}).waitFor()
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ locale: 'de-DE' })
@@ -14,6 +32,11 @@ async function main() {
   try {
     await page.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
     assert.equal((await (await page.request.get(base+'/api/install/status')).json()).installed, false)
+    const wizard = await (await page.request.get(base+'/api/install/wizard')).json()
+    const system = wizard.steps.find(step => step.id === 'system').details
+    assert.ok(system.database && system.writable && system.space_available)
+    assert.equal(system.gpu, system.graphics.devices.some(device => device.accessible))
+    assert.ok(!('free_bytes' in system))
     await page.goto(base)
     await page.waitForURL('**/install')
     await page.locator('input:visible').first().fill('Launch test')
@@ -45,7 +68,20 @@ async function main() {
       const discovery = step === 'extensions' && page.waitForResponse(r => r.url().endsWith('/api/downloaders/internal'))
       await page.getByRole('link',{name:/^(weiter|continue)$/i}).click()
       await page.waitForURL('**/admin/setup?step=' + step)
-      if (discovery) assert.ok((await discovery).ok())
+      if (discovery) {
+        const response = await discovery
+        assert.ok(response.ok())
+        const services = await response.json()
+        for (const profile of ['usenet', 'torrent']) {
+          const service = services.find(item => item.profile === profile)
+          assert.ok(service, profile)
+          if (process.env.CHECK_DOWNLOADERS) {
+            assert.equal(service.detected, true, profile)
+            assert.equal(service.ready, profile === 'torrent', profile)
+          }
+        }
+        if (process.env.CHECK_INDEXER) await checkIndexer(page)
+      }
     }
     assert.equal(await page.getByRole('checkbox').first().getAttribute('aria-checked'), 'true',
       'The first library should be scanned by default')
@@ -74,7 +110,7 @@ async function main() {
     }
     console.log('Login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
-    console.error(new URL(page.url()).pathname, error.name, error.message.split('\n')[0].replaceAll(password,'[redacted]'))
+    console.error(new URL(page.url()).pathname, error.name, error.message.split('\n').slice(0,5).join(' ').replaceAll(password,'[redacted]'))
     console.error((await page.locator('body').innerText()).replaceAll(password,'[redacted]').slice(-480))
     process.exitCode = 1
   } finally { await browser.close() }
