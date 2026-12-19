@@ -7,7 +7,7 @@ license = "MIT"
 authors = [
     { name = "Sebastian Lübke", email = "luebke@b1-systems.de" }
 ]
-requires-python = ">=3.15.3"
+requires-python = ">=3.13"
 dependencies = [
     "alembic>=1.20.1",
     "asyncpg>=0.32.0",
@@ -23,7 +23,7 @@ dependencies = [
     "pyyaml>=6.0.5",
     "email-validator>=2.4.0",
     "python-jose[cryptography]>=3.5.0",
-    "passlib>=1.9.6",
+    "passlib>=1.7.4",
     "python-multipart>=0.0.37",
     "authlib>=1.9.12",
     "jinja2>=3.1.6",
@@ -46,7 +46,7 @@ dependencies = [
 streamarr = "streamarr:main"
 
 [build-system]
-requires = ["uv_build>=0.14.0,<0.14.1"]
+requires = ["uv_build>=0.8.15,<0.9.0"]
 build-backend = "uv_build"
 
 [dependency-groups]
@@ -59,7 +59,7 @@ dev = [
     "pytest>=8.4.2",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.17.8",
+    "ruff>=0.13.3",
     "types-cachetools>=6.2.0.20260408,<7",
     "types-python-jose>=3.5.0.20260408",
 ]
