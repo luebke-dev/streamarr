@@ -721,6 +721,16 @@ class TestLightraysReconnect:
                 str(test_user.guid), expires_minutes=1, scope="lightrays:ws", session_id="preview:s1",
             )
 
+    async def test_live_game_caption_year(self, client, user_headers, game_media, db_session):
+        game_media.release_date = datetime(2018, 10, 26)
+        await db_session.commit()
+        card = {"session_id": "s1", "media_id": str(game_media.guid)}
+        with patch("streamarr.api.v1.lightrays.session_cards", return_value=[card]):
+            result = await client.get(
+                "/api/lightrays/sessions?previews=true&live_preview=true", headers=user_headers
+            )
+            assert result.json()[0]["year"] == 2018
+
     async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
         with patch("streamarr.api.v1.game_push.owned_sessions", return_value=([], [])) as owned:
             result = await client.get("/api/lightrays/sessions?previews=true", headers=user_headers)

@@ -371,6 +371,18 @@ def _device_state(state: dict, device: dict, now: float) -> tuple[dict, bool]:
     return {"clients": clients, "owner": owner}, writer and not row.get("disconnect")
 
 
+async def get_session_context(sid: str) -> dict:
+    redis = await get_redis()
+    context = {
+        k: json.loads(v)
+        for k, v in (await redis.hgetall(f"{_session_key(sid)}:context")).items()
+    }
+    updated = context.pop("media_updated_at", None)
+    if updated and context.get("media"):
+        context["media_age_seconds"] = max(0, time.time() - updated)
+    return context
+
+
 async def update_session_context(sid: str, values: dict, device: dict | None = None) -> dict | None:
     """Atomically select one audio and PiP publisher across backend workers."""
     from redis.exceptions import WatchError
@@ -483,13 +495,7 @@ async def owned_sessions(
             continue
         if row.get("media_id") and row["media_id"] != record["media_id"]:
             continue
-        context = {
-            k: json.loads(v)
-            for k, v in (await redis.hgetall(f"{_session_key(sid)}:context")).items()
-        }
-        updated = context.pop("media_updated_at", None)
-        if updated and context.get("media"):
-            context["media_age_seconds"] = max(0, time.time() - updated)
+        context = await get_session_context(sid)
         items.append(
             {
                 "session_id": sid,
