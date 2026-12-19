@@ -60,7 +60,13 @@ jobs:
             sudo cp deployment/docker/docker-compose.yml /opt/streamarr/compose.yaml
             sudo cp deployment/docker/manage.sh /opt/streamarr
             cd /opt/streamarr
-            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose up -d --wait --wait-timeout 300
+            sudo env IMAGE_TAG="$IMAGE_TAG" TORRENT_ENABLE_DHT=false docker compose --profile usenet --profile torrent up -d --wait --wait-timeout 300
+            network=$(sudo docker inspect "$(sudo docker compose ps -q backend)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
+            sudo docker run -d --rm --name streamarr-test-indexer --network "$network" --network-alias fixture-indexer \
+              -v "$GITHUB_WORKSPACE/deployment/test-indexer.py:/fixture.py:ro" --entrypoint /app/.venv/bin/python \
+              "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-backend:$IMAGE_TAG" /fixture.py
+            echo CHECK_INDEXER=1 >> "$GITHUB_ENV"
+            echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
           fi
       - name: Exercise the browser wizard through the first scan
         run: |
@@ -74,8 +80,10 @@ jobs:
             sudo systemctl start streamarr.service
             sudo systemctl restart streamarr.service
           else
+            sudo docker stop streamarr-test-indexer
+            sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/deployment/test-downloader-restart.sh"
             sudo env IMAGE_TAG="$IMAGE_TAG" bash manage.sh backup
-            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose down
+            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose --profile usenet --profile torrent down
             snapshot=$(sudo find snapshots -mindepth 1 -maxdepth 1 -type d | head -1)
             sudo env IMAGE_TAG="$IMAGE_TAG" DATA_DIR=/opt/streamarr/restored bash manage.sh restore "$snapshot"
             sudo cmp data/secrets/app/SECRET_KEY restored/secrets/app/SECRET_KEY

@@ -35,10 +35,11 @@ on:
     paths:
       - "frontend/**"
       - ".github/workflows/desktop.yml"
+  workflow_call:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: desktop-ci-${{ github.ref }}
   cancel-in-progress: true
 
 permissions:

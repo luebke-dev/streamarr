@@ -51,6 +51,9 @@ services=json.load(sys.stdin)["services"]
 assert {"coturn","prometheus","grafana"}.isdisjoint(services)
 for name in ("torrent-downloader","usenet-downloader","spotdl"):
     assert name in services
+    if name != "spotdl":
+        state = next(v for v in services[name]["volumes"] if v["target"] == "/data")
+        assert state["type"] == "bind" and state["source"].endswith("/"+name.split("-")[0]+"/data")
 for svc in services.values():
     for port in svc.get("ports",[]):
         assert port["host_ip"]=="127.0.0.1"

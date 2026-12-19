@@ -128,7 +128,7 @@ services:
                         out.write(value)
                     tmp.chmod(0o444)
                     tmp.replace(dest)
-        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/photos','library/audiobooks','usenet/downloads','torrent/downloads','spotdl/downloads','spotdl/cache','sabnzbd/downloads','sabnzbd/incomplete','sabnzbd/config','elastic'):
+        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/photos','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','spotdl/downloads','spotdl/cache','sabnzbd/downloads','sabnzbd/incomplete','sabnzbd/config','elastic'):
             path = directory(name)
             uid = 1000 if name.startswith(('elastic','sabnzbd','spotdl','torrent')) else 1001
             if path.stat().st_uid == 0 and not any(path.iterdir()):
@@ -323,9 +323,11 @@ services:
       WEBHOOK_URL: http://backend:8000/api/webhooks/torrent
       MAX_CONCURRENT_DOWNLOADS: "5"
       SEED_RATIO: "0"
+      ENABLE_DHT: ${TORRENT_ENABLE_DHT:-true}
     volumes:
       - ${DATA_DIR:-./data}/secrets/downloads:/keys:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/downloads:rw,z
+      - ${DATA_DIR:-./data}/torrent/data:/data:rw,z
     ports:
       - "127.0.0.1:${TORRENT_DL_PORT:-3002}:3000"
       - "127.0.0.1:${TORRENT_DHT_PORT:-6881}:6881/udp"
@@ -362,6 +364,7 @@ services:
     volumes:
       - ${DATA_DIR:-./data}/secrets/downloads:/keys:ro,z
       - ${DATA_DIR:-./data}/usenet/downloads:/downloads:rw,z
+      - ${DATA_DIR:-./data}/usenet/data:/data:rw,z
       - ${DATA_DIR:-./data}/usenet/provider:/run/streamarr-nntp:ro,z
     ports:
       - "127.0.0.1:${USENET_DL_PORT:-3003}:3000"
