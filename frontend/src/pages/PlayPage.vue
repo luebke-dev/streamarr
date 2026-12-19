@@ -503,10 +503,13 @@ const {
   loading,
   // Games relaunch into the emulator once the ROM lands; everything else
   // resumes video playback. Same download-waiting screen for both.
-  onAvailable: () =>
-    contentType.value === 'game'
-      ? launchGameStream(selectedPlatform.value)
-      : videoPlayerStore.startPlayback(),
+  onAvailable: () => {
+    if (contentType.value === 'game') return launchGameStream(selectedPlatform.value)
+    // An import can finish before the one-second double-click guard expires.
+    playbackTimers.clear(playbackGuardTimer)
+    isStartingPlayback.value = false
+    return videoPlayerStore.startPlayback()
+  },
 })
 
 const {
@@ -852,6 +855,20 @@ const handleDownloadingResponse = (playResponse) => {
   setDownloadState(playResponse)
   loading.value = false
   startDownloadPolling()
+}
+
+// The shell and UI negotiate separately but share the same acquisition states.
+async function handlePlayAction(response) {
+  if (response.status === 'request') {
+    await router.replace('/media/' + uuid.value)
+  } else if (['searching', 'downloading'].includes(response.status) || response.availability === 'downloadable') {
+    handleDownloadingResponse(response)
+  } else {
+    const missing = response.status === 'no-release' || response.availability === 'missing' || response.message?.includes('No releases')
+    status.value = missing ? 'no-release' : 'error'
+    if (!missing) errorMessage.value = response.message || t('playPage.failedToStartPlayback')
+    loading.value = false
+  }
 }
 
 // Map a startPlayback() error into status + errorMessage.
@@ -1340,7 +1357,7 @@ const startPlayback = async (recoveryPosition = null) => {
     }
 
     if (wantsNative && native?.negotiation === 'shell') {
-      await startNativePlayback(recoveryPosition)
+      await startNativePlayback(recoveryPosition, generation)
       return
     }
 
@@ -1374,32 +1391,10 @@ const startPlayback = async (recoveryPosition = null) => {
       return
     }
 
-    if (playResponse.status === 'request') {
-      await router.replace('/media/' + uuid.value)
-      return
-    }
-    const isStreamable =
-      playResponse.status === 'ready' ||
-      playResponse.availability === 'streamable' ||
-      playResponse.availability === 'available'
-
-    if (isStreamable) {
+    if (playResponse.status === 'ready' || ['streamable', 'available'].includes(playResponse.availability)) {
       await setupStreamablePlayback(playResponse)
-    } else if (
-      playResponse.status === 'downloading' ||
-      playResponse.availability === 'downloadable'
-    ) {
-      handleDownloadingResponse(playResponse)
-    } else if (
-      playResponse.availability === 'missing' ||
-      playResponse.message?.includes('No releases')
-    ) {
-      status.value = 'no-release'
-      loading.value = false
     } else {
-      status.value = 'error'
-      errorMessage.value = playResponse.message || t('playPage.failedToStartPlayback')
-      loading.value = false
+      await handlePlayAction(playResponse)
     }
   } catch (err) {
     if (generation === nativeGeneration) handleStartPlaybackError(err)
@@ -1431,7 +1426,7 @@ const restartNativePlayback = async () => {
   await nativePlayer.restartAt(0)
 }
 
-const startNativePlayback = async (recoveryPosition) => {
+const startNativePlayback = async (recoveryPosition, generation) => {
   const override = Number.isFinite(recoveryPosition) ? recoveryPosition : numericRouteQuery('t')
   try {
     nativePlayer.state.value = { ...nativePlayer.state.value, error: null }
@@ -1439,8 +1434,13 @@ const startNativePlayback = async (recoveryPosition) => {
     void loadPlaybackPreferences()
     const requestedId=uuid.value
     await nextReady(requestedId)
-    if(requestedId!==uuid.value)return null
+    if (requestedId !== uuid.value || generation !== nativeGeneration) return null
     const result = await nativePlayer.start(requestedId, override ?? null)
+    if (requestedId !== uuid.value || generation !== nativeGeneration) return null
+    if (result?.play_action) {
+      await handlePlayAction(result.play_action)
+      return null
+    }
     status.value = 'native-streaming'
     loading.value = false
     lastPosition.value = 0
@@ -1448,6 +1448,7 @@ const startNativePlayback = async (recoveryPosition) => {
     startProgressUpdates()
     return result
   } catch (error) {
+    if (generation !== nativeGeneration) return null
     // No silent fallback to a `<video>` element: that would hide exactly the failures
     // that matter (missing mpv, blocked address, refused stream) and would ship a
     // playback path the plan excludes. The shell's message already says what to do.

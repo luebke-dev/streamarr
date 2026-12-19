@@ -174,3 +174,21 @@ it.each(['browser', 'android'])(
     }
   },
 )
+
+it.each(['searching', 'downloading'])('waits for import during desktop %s', async (status) => {
+  const { view } = await mountEpisode()
+  try {
+    const page = view.vm
+    page.nativePlayer.start = vi.fn().mockResolvedValue({
+      play_action: { status, download_phase: status, download_progress: 17 },
+    })
+    await page.startNativePlayback(null, page.nativeGeneration)
+    expect(page.status).toBe('downloading')
+    expect(page.downloadPhase).toBe(status)
+    expect(page.downloadProgress).toBe(17)
+    expect(page.loading).toBe(false)
+    expect(page.nativePlayer.start).toHaveBeenCalledOnce()
+  } finally {
+    view.unmount()
+  }
+})

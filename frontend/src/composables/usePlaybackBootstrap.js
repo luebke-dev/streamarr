@@ -30,7 +30,6 @@ export function usePlaybackBootstrap({
   loadViewingHistory,
   loadSavedTrackPreferences,
   startPlayback,
-  resetDownloadProgress,
   startDownloadPolling,
   t,
 }) {
@@ -106,19 +105,9 @@ export function usePlaybackBootstrap({
       checkPlaylistNavigation()
       if (request.type !== 'book') void loadFavoriteStatus()
 
-      const hasFiles = mediaData.files && mediaData.files.length > 0
-
-      if (hasFiles) {
-        videoDuration.value = mediaData.duration || 0
-        await startPlayback()
-      } else if (mediaData.availability === 'downloadable') {
-        status.value = 'downloading'
-        resetDownloadProgress()
-        loading.value = false
-        startDownloadPolling()
-      } else {
-        await startPlayback()
-      }
+      // Only /play can enqueue a release. Availability alone is not a running job.
+      if (mediaData.files?.length) videoDuration.value = mediaData.duration || 0
+      await startPlayback()
     } catch (error) {
       if (!current()) return
       logger.error('Failed to initialize playback', error)

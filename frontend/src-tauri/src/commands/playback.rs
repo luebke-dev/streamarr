@@ -236,6 +236,14 @@ pub fn cancel_preload(state: State<'_, AppState>, item_guid: String) -> bool {
     }
 }
 
+// A successful /play response may describe acquisition, before any mpv session exists.
+fn pending_action(body: &serde_json::Value) -> bool {
+    matches!(
+        body.get("status").and_then(|v| v.as_str()),
+        Some("searching" | "downloading" | "request" | "error" | "no-release")
+    )
+}
+
 /// Starts native playback for a media item.
 ///
 /// `start_override` lets the UI ignore the stored position — the "start over" button next
@@ -439,6 +447,15 @@ pub async fn play_media(
             .map_err(|e| format!("Die Antwort des Servers war nicht lesbar: {e}"))?;
         body
     };
+    if pending_action(&body) {
+        if preparing || game_overlay.unwrap_or(false) {
+            return Err(body["message"]
+                .as_str()
+                .unwrap_or("Noch nicht verfügbar")
+                .to_owned());
+        }
+        return Ok(serde_json::json!({"play_action":body}));
+    }
     let play = streamarr_desktop_player::playback::PlayResponse::parse(&body)
         .map_err(|e| e.to_string())?;
 
@@ -1685,6 +1702,15 @@ fn shorten(text: &str, limit: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_acquisition_actions_bypass_token_validation() {
+        for status in ["searching", "downloading", "request", "error", "no-release"] {
+            assert!(pending_action(&serde_json::json!({"status":status})));
+        }
+        assert!(!pending_action(&serde_json::json!({"status":"ready"})));
+        assert!(!pending_action(&serde_json::json!({})));
+    }
 
     #[test]
     fn playback_controls() {

@@ -274,6 +274,10 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
         : height
           ? await requirePlayer().start(itemGuid, startOverride, false, height)
           : await requirePlayer().start(itemGuid, startOverride)
+      if (result?.play_action) {
+        state.value = { ...state.value, active: false }
+        return result
+      }
       summary.value = result
       state.value = reducePlayerEvent(state.value, 'player:started', result)
       return result

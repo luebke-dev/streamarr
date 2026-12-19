@@ -107,3 +107,27 @@ it.each([true, false])('only prompts for resolution on new games (joining=%s)', 
     expect(loading.value).toBe(false)
   }
 })
+
+it('initiates acquisition once for a downloadable episode without files', async () => {
+  const startPlayback = vi.fn()
+  const startDownloadPolling = vi.fn()
+  getMediaItem.mockResolvedValue({ files: [], availability: 'downloadable' })
+  const { checkContent } = usePlaybackBootstrap({
+    uuid: ref('episode'),
+    contentType: ref('episode'),
+    contentInfo: ref(),
+    videoDuration: ref(),
+    status: ref(),
+    loading: ref(),
+    errorMessage: ref(),
+    checkEpisodeNavigation: vi.fn(),
+    checkPlaylistNavigation: vi.fn(),
+    loadFavoriteStatus: vi.fn(),
+    loadViewingHistory: vi.fn(),
+    startPlayback,
+    startDownloadPolling,
+  })
+  await Promise.all([checkContent(), checkContent()])
+  expect(startPlayback).toHaveBeenCalledOnce()
+  expect(startDownloadPolling).not.toHaveBeenCalled()
+})

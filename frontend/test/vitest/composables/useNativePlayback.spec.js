@@ -330,3 +330,14 @@ it('waits for the old transcode slot before starting a replacement and releases 
   expect(releaseSession).toHaveBeenLastCalledWith('450', 'session-token')
   scope.stop()
 })
+
+it.each(['searching', 'downloading', 'request', 'error'])('does not start mpv progress for %s', async (status) => {
+  const scope = effectScope()
+  const playback = scope.run(() => useNativePlayback())
+  const response = { play_action: { status } }
+  invoke.mockResolvedValue(response)
+  expect(await playback.start('episode')).toEqual(response)
+  expect(playback.state.value.active).toBe(false)
+  expect(playback.summary.value).toBeNull()
+  scope.stop()
+})
