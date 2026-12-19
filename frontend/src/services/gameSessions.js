@@ -1,4 +1,5 @@
 import { ref, watch } from 'vue'
+import { nativeNotice } from './nativeNotifications'
 import { Notify } from 'quasar'
 import { api } from 'boot/axios'
 import { getServerUrl } from 'src/utils/authStorage'
@@ -228,14 +229,27 @@ export function watchDesktopGames(router, auth, reveal, t) {
           'viewingHistory.' + (idle ? 'idleGame' : row.devices ? 'remoteGame' : 'parkedGame'),
           { minutes: row.inactivity_minutes },
         )
-        if (!document.hasFocus()) {
-          try {
-            const { invoke } = await import('@tauri-apps/api/core')
-            if (remote()) await invoke('notify_game_session', { title, body })
-            return
-          } catch {
-            logger.warn('Desktop game notification unavailable')
-          }
+        if (!remote()) return
+        const joinable = !localGameSession.value && canJoinGame(row)
+        notices.get(id)?.()
+        const cancel = () => notices.delete(id)
+        notices.set(id, cancel)
+        try {
+          const mode = await nativeNotice(title, body, {
+            join: joinable
+              ? t(row.devices ? 'viewingHistory.joinGame' : 'viewingHistory.continuePlaying')
+              : undefined,
+            takeover: joinable && row.devices ? t('viewingHistory.takeOverGame') : undefined,
+          })
+          if (notices.get(id) !== cancel) return
+          notices.delete(id)
+          if (joinable && (mode === 'join' || (row.devices && mode === 'takeover')))
+            await act(id, mode)
+          return
+        } catch {
+          if (notices.get(id) !== cancel) return
+          notices.delete(id)
+          logger.warn('Desktop game notification unavailable')
         }
         if (!remote()) return
         const action = (label, mode) => ({

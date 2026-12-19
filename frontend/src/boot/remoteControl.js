@@ -14,6 +14,7 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
+import { nativeNotice, watchNativeInbox } from 'src/services/nativeNotifications'
 import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
 import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
@@ -43,6 +44,10 @@ export default boot(({ router, app }) => {
 
   const ws = useWebSocket()
   const authStore = useAuthStore()
+  if (isDesktopApp() || isAndroidApp()) {
+    const stopInbox = watchNativeInbox(authStore, ws)
+    if (import.meta.hot) import.meta.hot.dispose(stopInbox)
+  }
   if (isDesktopApp()) {
     const stop = watchDesktopGames(router, authStore, revealDesktop, app.config.globalProperties.$t)
     if (import.meta.hot) import.meta.hot.dispose(stop)
@@ -67,6 +72,14 @@ export default boot(({ router, app }) => {
     }
 
     if (command === 'message') {
+      if (payload?.text && (isDesktopApp() || isAndroidApp())) {
+        try {
+          await nativeNotice('Streamarr', payload.text)
+          return
+        } catch {
+          logger.warn('System notification unavailable')
+        }
+      }
       if (payload?.text) Notify.create({ message: payload.text, html: false, position: 'top', timeout: 8000, icon: 'mdi-message-text' })
       return
     }
