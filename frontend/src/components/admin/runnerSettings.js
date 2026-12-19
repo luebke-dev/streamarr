@@ -48,3 +48,15 @@ export function setOption(env, key, value, scale = 1) {
   else next[key] = scale === 1 ? String(value) : String(Math.round(Number(value) * scale))
   return next
 }
+
+// Reuse only the built-in launch defaults for a different tag of the same image.
+export function imageDefaults(image, profiles) {
+  const repository = (ref) => ref.split('@')[0].replace(/:[^/]+$/, '')
+  const matches = profiles.filter(
+    (row) =>
+      row.is_builtin && row.docker_image && repository(row.docker_image) === repository(image),
+  )
+  if (matches.length !== 1) return {}
+  const { kind, runtime_profile, state_scope } = matches[0]
+  return { kind, runtime_profile, state_scope }
+}

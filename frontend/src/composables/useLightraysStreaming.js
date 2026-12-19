@@ -1605,6 +1605,10 @@ export function useLightraysStreaming({
       received < lastPackets ||
       lost < lastLost
     ) {
+      if (received < lastPackets) {
+        minRtt = rtt > 0 ? rtt : Infinity
+        lastFrameTime = now
+      }
       lastPackets = received
       lastLost = lost
       bad = healthy = cooldown = pressure = stable = 0
