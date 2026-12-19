@@ -13,6 +13,7 @@ import { useI18n } from 'vue-i18n'
 import { twitchChannel } from 'src/services/lightraysService'
 import { twitchChatSeconds } from 'src/utils/gamePreferences'
 import { listenToChat, chatLines } from 'src/services/twitchChat'
+const emit = defineEmits(['snapshot'])
 const props = defineProps({
   relay: Boolean,
   channel: { type: String, required: true },
@@ -50,8 +51,10 @@ onMounted(() => {
     let timer
     async function poll() {
       try {
-        const { chat } = await twitchChannel()
+        const snapshot = await twitchChannel()
         if (closed) return
+        emit('snapshot', snapshot)
+        const { chat } = snapshot
         notice.value = ''
         lines.value = (chat || [])
           .map((m) => ({

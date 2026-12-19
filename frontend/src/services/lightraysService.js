@@ -100,9 +100,9 @@ export async function setTwitchKey(key) {
   return response.data.configured
 }
 
-export async function twitchCommand(sessionId, action) {
+export async function twitchCommand(sessionId, action, payload = null) {
   const result = (
-    await api.post(twitch + '/' + encodeURIComponent(sessionId) + '/' + action, null, {
+    await api.post(twitch + '/' + encodeURIComponent(sessionId) + '/' + action, payload, {
       timeout: 7500,
     })
   ).data

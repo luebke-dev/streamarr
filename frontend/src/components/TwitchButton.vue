@@ -38,6 +38,15 @@
           :label="t(active ? 'twitch.end' : relay ? 'twitch.relayStart' : 'twitch.broadcast')"
           @click.stop="toggle"
         />
+        <template v-if="studioMeta && !paused">
+          <div class="studio-levels" :title="t('twitch.levels')">
+            <label v-for="(icon, source) in meterIcons" :key="source">
+              <q-icon :name="icon" />
+              <meter min="0" max="1" :value="meters[source] || 0" :aria-label="t('twitch.level_' + source)" />
+            </label>
+          </div>
+          <q-btn dense round flat icon="mdi-pencil" :aria-label="t('twitch.editBroadcast')" @click.stop="editBroadcast" />
+        </template>
         <q-btn
           v-if="relay && status === 'live'"
           dense
@@ -165,8 +174,22 @@
       /></div
   ></Teleport>
   <Teleport v-if="chat && screen && channel" :to="screen">
-    <TwitchChat ref="chatView" :relay="relay" :key="channel" :channel="channel" :user-id="userId" />
+    <TwitchChat @snapshot="studioSnapshot" ref="chatView" :relay="relay" :key="channel" :channel="channel" :user-id="userId" />
   </Teleport>
+  <q-dialog v-model="editingBroadcast">
+    <q-card class="bg-dark text-white" style="width: 420px; max-width: 90vw" @keydown.stop>
+      <q-card-section class="text-h6">{{ t('twitch.editBroadcast') }}</q-card-section>
+      <q-card-section class="q-gutter-sm">
+        <q-input dark outlined dense v-model="editor.title" maxlength="100" :label="t('twitch.streamTitle')" />
+        <q-input dark outlined dense v-model="editor.category" maxlength="100" :label="t('twitch.streamCategory')" />
+        <q-input dark outlined dense v-model="editor.tags" :label="t('twitch.streamTags')" />
+      </q-card-section>
+      <q-card-actions align="right">
+        <q-btn flat :label="t('common.cancel')" @click="editingBroadcast = false" />
+        <q-btn color="primary" :disable="!validMetadata" :loading="savingMetadata" :label="t('common.save')" @click="saveBroadcast" />
+      </q-card-actions>
+    </q-card>
+  </q-dialog>
 </template>
 <script setup>
 import { gameDrag, gamePosition } from 'src/composables/useGameLayout'
@@ -443,6 +466,41 @@ watch([expanded, startedAt], ([visible, start]) => {
   duration.value = ''
   if (visible && start != null) clock.start()
 })
+const studioMeta = ref(null)
+const meters = ref({})
+const meterIcons = { streamarr: 'mdi-controller', streamarr_mic: 'mdi-microphone', master: 'mdi-volume-high' }
+const editingBroadcast = ref(false)
+const savingMetadata = ref(false)
+const editor = ref({ title: '', category: '', tags: '' })
+const enteredTags = computed(() => [...new Set(editor.value.tags.split(',').map(tag => tag.trim()).filter(Boolean))])
+const validMetadata = computed(() => editor.value.title.trim() && editor.value.category.trim() &&
+  enteredTags.value.length <= 24 && enteredTags.value.every(tag => tag.length <= 40))
+function editBroadcast() {
+  const { title, category, tags } = studioMeta.value
+  editor.value = { title, category, tags: tags.join(', ') }
+  editingBroadcast.value = true
+}
+async function saveBroadcast() {
+  if (!validMetadata.value || !studioMeta.value || savingMetadata.value || paused.value) return
+  const payload = { title: editor.value.title.trim(), category: editor.value.category.trim(), tags: enteredTags.value }
+  savingMetadata.value = true
+  try {
+    await twitchCommand(props.sessionId, 'metadata', payload)
+    editingBroadcast.value = false
+    if (studioMeta.value) studioMeta.value = payload
+  } catch {
+    failed()
+  } finally {
+    savingMetadata.value = false
+  }
+}
+function studioSnapshot(snapshot) {
+  if (!relay.value || status.value !== 'live' || changingPause.value) return
+  if (typeof snapshot.paused === 'boolean') paused.value = snapshot.paused
+  meters.value = snapshot.meters || {}
+  studioMeta.value = snapshot.game_metadata || null
+  if (!studioMeta.value || paused.value) editingBroadcast.value = false
+}
 let fetching = false
 async function getInfo() {
   if (
@@ -458,8 +516,7 @@ async function getInfo() {
     const version = revision
     const channelStatus = await twitchChannel()
     if (version !== revision || status.value !== 'live') return
-    if (relay.value && typeof channelStatus.paused === 'boolean')
-      paused.value = channelStatus.paused
+    studioSnapshot(channelStatus)
     const start = Date.parse(channelStatus.started_at)
     if (Number.isFinite(start)) startedAt.value = start
     partial.value = channelStatus.viewers_partial === true
@@ -470,9 +527,17 @@ async function getInfo() {
     fetching = false
   }
 }
-useInterval(getInfo, 20000, { immediate: true })
+// The relay chat already polls the same snapshot every two seconds.
+useInterval(() => {
+  if (relay.value && !chatView.value) void getInfo()
+}, 2000, { immediate: true })
+useInterval(() => {
+  if (!relay.value) void getInfo()
+}, 20000, { immediate: true })
 watch([expanded, status, linked, relay], () => {
   if (status.value !== 'live') {
+    studioMeta.value = null
+    editingBroadcast.value = false
     paused.value = false
     viewers.value = null
     startedAt.value = null
@@ -597,6 +662,8 @@ async function toggle() {
   display: flex;
   gap: 4px;
 }
+.studio-levels label { display: flex; align-items: center; gap: 4px; font-size: 11px; }
+.studio-levels meter { width: 42px; height: 8px; }
 .twitch-controls {
   max-width: 95vw;
   overflow-x: auto;

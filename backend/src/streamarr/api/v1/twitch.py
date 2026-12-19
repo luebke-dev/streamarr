@@ -7,14 +7,14 @@ import json
 import logging
 import os
 import re
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 import httpx
 from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy.orm import selectinload
 
 from streamarr.api.dependencies import (
@@ -180,7 +180,7 @@ def _creator(uid):
     return str(uid) == os.environ.get("CONTENTCREATORR_OWNER")
 
 
-async def _studio(meta=None, *, clip=False, device=False, pause=False):
+async def _studio(meta=None, *, clip=False, device=False, pause=False, edit=False):
     url = os.environ.get("CONTENTCREATORR_URL", "").rstrip("/")
     secret = os.environ.get("CONTENTCREATORR_TOKEN", "")
     if not url or len(secret) < 24:
@@ -195,7 +195,7 @@ async def _studio(meta=None, *, clip=False, device=False, pause=False):
     try:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as http:
             response = await http.request(
-                "POST" if clip or meta else "GET",
+                "PATCH" if edit else "POST" if clip or meta else "GET",
                 url + path,
                 headers={"Authorization": "Bearer " + secret},
                 json={} if clip else meta,
@@ -385,47 +385,65 @@ async def _sync_channel(uid, sid, media_id):
         logger.warning("Twitch channel sync failed (%s)", type(exc).__name__)
 
 
+class BroadcastMetadata(BaseModel):
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    category: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+    tags: list[Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=40)]] = Field(max_length=24)
+
+
+async def _live_control(uid: UUID, sid: str, action: str, metadata: BroadcastMetadata | None):
+    if not _creator(uid):
+        raise HTTPException(403, "ContentCreatorr required")
+    if (await _control(uid, sid, "status"))["status"] != "live":
+        raise HTTPException(409, "No live broadcast")
+    if action == "metadata":
+        if metadata is None:
+            raise HTTPException(422, "Missing broadcast metadata")
+        result = await _studio({"sid": sid, **metadata.model_dump()}, edit=True)
+        if result.get("ok") is not True:
+            raise HTTPException(502, "Unconfirmed ContentCreatorr state")
+        return {"status": "updated"}
+    if action in ("pause", "resume"):
+        paused = action == "pause"
+        reply = await _studio({"sid": sid, "paused": paused}, pause=True)
+        if reply.get("paused") is not paused:
+            raise HTTPException(502, "Unconfirmed ContentCreatorr state")
+        return {"status": "paused" if paused else "live"}
+    if action != "clip":
+        url = os.environ.get("CONTENTCREATORR_URL", "").rstrip("/")
+        if not url.startswith("https://"):
+            raise HTTPException(503, "ContentCreatorr requires HTTPS")
+        reply = await _studio({"device": action, "sid": sid}, device=True)
+        return {
+            "url": "wss://" + url[8:] + "/api/streamarr/device",
+            "ticket": reply["ticket"],
+        }
+    await _studio(clip=True)
+    return {"status": "queued"}
+
+
 @router.post("/{sid}/{action}")
 async def control(
     tasks: BackgroundTasks,
     sid: str,
-    action: Literal["start", "stop", "status", "clip", "mic", "facecam", "pause", "resume"],
+    action: Literal["start", "stop", "status", "clip", "mic", "facecam", "pause", "resume", "metadata"],
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     response: Response,
+    metadata: BroadcastMetadata | None = None,
 ):
     response.headers["Cache-Control"] = "private, no-store"
     uid = current_user.guid
     key = ""
-    if action in ("start", "clip", "mic", "facecam", "pause", "resume"):
+    if action in ("start", "clip", "mic", "facecam", "pause", "resume", "metadata"):
         if not permissions or permissions.max_game_streams <= 0:
             raise HTTPException(403, "Game streaming disabled")
         record = await lr.get_session_record(sid)
         if not record or record.get("user_id") != str(uid):
             raise HTTPException(404, "Unknown game session")
-        if action in ("clip", "mic", "facecam", "pause", "resume"):
-            if not _creator(uid):
-                raise HTTPException(403, "ContentCreatorr required")
-            if (await _control(uid, sid, "status"))["status"] != "live":
-                raise HTTPException(409, "No live broadcast")
-            if action in ("pause", "resume"):
-                paused = action == "pause"
-                reply = await _studio({"sid": sid, "paused": paused}, pause=True)
-                if reply.get("paused") is not paused:
-                    raise HTTPException(502, "Unconfirmed ContentCreatorr state")
-                return {"status": "paused" if paused else "live"}
-            if action != "clip":
-                url = os.environ.get("CONTENTCREATORR_URL", "").rstrip("/")
-                if not url.startswith("https://"):
-                    raise HTTPException(503, "ContentCreatorr requires HTTPS")
-                reply = await _studio({"device": action, "sid": sid}, device=True)
-                return {
-                    "url": "wss://" + url[8:] + "/api/streamarr/device",
-                    "ticket": reply["ticket"],
-                }
-            await _studio(clip=True)
-            return {"status": "queued"}
+        if action != "start":
+            return await _live_control(uid, sid, action, metadata)
         if _creator(uid):
             game = None
             if record.get("media_id"):

@@ -265,3 +265,30 @@ it('uses ContentCreatorr for the combined private overlay without connecting to 
     view.unmount()
   }
 })
+
+it('edits the current studio event while keeping titles out of the bar', async () => {
+  const { twitchAccount, twitchChannel } = await import('src/services/lightraysService')
+  twitchAccount.mockResolvedValueOnce({ configured: true, relay: true, login: 'ContentCreatorr' })
+  const game_metadata = { title: 'Private draft', category: 'Game', tags: ['Gaming'] }
+  twitchChannel.mockResolvedValueOnce({ game_metadata, meters: { master: 0.4 } })
+  command.mockResolvedValueOnce({ status: 'live' })
+  const dock = document.createElement('div')
+  const view = mount(TwitchButton, { props: { sessionId: 'running', dock } })
+  try {
+    await flushPromises()
+    expect(dock.textContent).not.toContain('Private draft')
+    expect(dock.querySelectorAll('meter')).toHaveLength(3)
+    expect(dock.querySelectorAll('meter')[2].value).toBe(0.4)
+    view.vm.editBroadcast()
+    view.vm.editor.tags = 'Gaming, PvP, Gaming'
+    view.vm.studioSnapshot({ game_metadata })
+    await view.vm.saveBroadcast()
+    expect(command).toHaveBeenLastCalledWith('running', 'metadata', {
+      ...game_metadata,
+      tags: ['Gaming', 'PvP'],
+    })
+    expect(view.vm.editingBroadcast).toBe(false)
+  } finally {
+    view.unmount()
+  }
+})

@@ -259,6 +259,11 @@ async def test_studio_routes_only_owner_without_platform_key(
         ctrl.return_value = {"status": "live"}
         assert (await client.post(endpoint, headers=user_headers)).json() == {"status": "queued"}
         studio.assert_awaited_with(clip=True)
+        metadata = {"title": "Game night", "category": "Game", "tags": ["English"]}
+        edit = URL + "/" + SID + "/metadata"
+        assert (await client.post(edit, headers=user_headers, json=metadata)).status_code == 200
+        studio.assert_awaited_with({"sid": SID, **metadata}, edit=True)
+        assert (await client.post(edit, headers=user_headers, json={**metadata, "title": " "})).status_code == 422
         for action, paused in [("pause", True), ("resume", False)]:
             studio.return_value = {"paused": paused}
             result = await client.post(URL + "/" + SID + "/" + action, headers=user_headers)
