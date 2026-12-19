@@ -28,7 +28,18 @@ use streamarr_desktop_player::session::{DeviceIdentity, TokenPair, TokenStore};
 
 /// Keyring service name. Grouping by service keeps our entries findable and
 /// separable from other applications' in the user's keyring UI.
-const KEYRING_SERVICE: &str = "media.streamarr.desktop";
+#[cfg(not(test))]
+fn credential_entry(user: &str) -> keyring::Result<keyring::Entry> {
+    keyring::Entry::new("media.streamarr.desktop", user)
+}
+
+// A temporary config directory does not isolate a system keyring. Even the
+// probe must stay off the session bus in unit tests. Use the existing file
+// fallback inside each test's temporary directory instead.
+#[cfg(test)]
+fn credential_entry(_user: &str) -> keyring::Result<keyring::Entry> {
+    Err(keyring::Error::NoEntry)
+}
 
 /// File under the config root that holds the stable device id.
 const DEVICE_FILE: &str = "device.json";
@@ -195,7 +206,7 @@ impl TokenStorage {
 
 /// Writes and removes one probe entry, so the caller knows the store really works.
 fn probe_keyring() -> bool {
-    let entry = match keyring::Entry::new(KEYRING_SERVICE, "__probe__") {
+    let entry = match credential_entry("__probe__") {
         Ok(entry) => entry,
         Err(_) => return false,
     };
@@ -212,7 +223,7 @@ impl TokenStore for TokenStorage {
     fn load(&self) -> Option<TokenPair> {
         match self.backend {
             TokenBackend::Keyring => {
-                let entry = keyring::Entry::new(KEYRING_SERVICE, "session").ok()?;
+                let entry = credential_entry("session").ok()?;
                 let raw = entry.get_password().ok()?;
                 serde_json::from_str(&raw).ok()
             }
@@ -223,8 +234,7 @@ impl TokenStore for TokenStorage {
     fn save(&self, tokens: &TokenPair) -> Result<(), String> {
         match self.backend {
             TokenBackend::Keyring => {
-                let entry =
-                    keyring::Entry::new(KEYRING_SERVICE, "session").map_err(|e| e.to_string())?;
+                let entry = credential_entry("session").map_err(|e| e.to_string())?;
                 let json = serde_json::to_string(tokens).map_err(|e| e.to_string())?;
                 entry.set_password(&json).map_err(|e| e.to_string())
             }
@@ -238,7 +248,7 @@ impl TokenStore for TokenStorage {
 
     fn clear(&mut self) -> Result<(), String> {
         match self.backend {
-            TokenBackend::Keyring => match keyring::Entry::new(KEYRING_SERVICE, "session") {
+            TokenBackend::Keyring => match credential_entry("session") {
                 Ok(entry) => match entry.delete_credential() {
                     Ok(()) => Ok(()),
                     // Nothing stored is not a failure.
@@ -446,20 +456,25 @@ mod tests {
         assert!(store.clear().is_ok());
     }
 
-    /// This environment may or may not have a keyring, so the test asserts the
-    /// storage opens and works rather than which backend it chose — but it does
-    /// require that the choice is reported, since the UI has to tell the user.
     #[test]
-    fn token_storage_opens_and_reports_its_backend() {
+    fn test_token_storage_is_isolated_across_roots_and_restarts() {
         let root = temp_root("storage");
-        let mut storage = TokenStorage::open(&root);
-        let described = storage.backend().describe();
-        assert!(!described.is_empty());
-
+        let other = temp_root("other");
+        let storage = TokenStorage::open(&root);
+        assert_eq!(storage.backend(), TokenBackend::File);
+        assert!(credential_entry("session").is_err());
+        assert!(credential_entry("__probe__").is_err());
         storage.save(&tokens()).unwrap();
-        assert_eq!(storage.load().unwrap().refresh_token.as_deref(), Some("r"));
-        storage.clear().unwrap();
-        assert_eq!(storage.load(), None);
+        let mut second = TokenStorage::open(&other);
+        assert_eq!(second.load(), None);
+        second.save(&tokens()).unwrap();
+        second.clear().unwrap();
+        assert_eq!(second.load(), None);
+
+        let mut reopened = TokenStorage::open(&root);
+        assert_eq!(reopened.load(), Some(tokens()));
+        reopened.clear().unwrap();
+        assert_eq!(TokenStorage::open(&root).load(), None);
     }
 
     #[test]
