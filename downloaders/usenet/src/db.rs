@@ -14,7 +14,12 @@ impl Database {
     pub fn open(path: &Path) -> Result<Self, rusqlite::Error> {
         let conn = streamarr_downloader_common::database::open(path)?;
         conn.execute_batch(
-            "CREATE TABLE IF NOT EXISTS jobs (
+            "CREATE TABLE IF NOT EXISTS queue_control (
+                id INTEGER PRIMARY KEY CHECK(id=1),
+                paused INTEGER NOT NULL
+            );
+            INSERT OR IGNORE INTO queue_control VALUES(1,0);
+            CREATE TABLE IF NOT EXISTS jobs (
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 status TEXT NOT NULL,
@@ -51,6 +56,22 @@ impl Database {
         Ok(Self {
             conn: std::sync::Arc::new(Mutex::new(conn)),
         })
+    }
+
+    pub fn queue_paused(&self) -> Result<bool, rusqlite::Error> {
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        conn.query_row("SELECT paused FROM queue_control WHERE id=1", [], |row| {
+            row.get(0)
+        })
+    }
+
+    pub fn save_pause(&self, paused: bool) -> Result<(), rusqlite::Error> {
+        let conn = streamarr_downloader_common::database::lock(&self.conn)?;
+        conn.execute(
+            "UPDATE queue_control SET paused=?1 WHERE id=1 AND paused<>?1",
+            [paused],
+        )?;
+        Ok(())
     }
 
     pub fn insert_job(&self, job: &Job) -> Result<(), rusqlite::Error> {

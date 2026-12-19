@@ -127,6 +127,7 @@ impl DownloadWorker {
                 }
             };
             let permit = semaphore.clone().acquire_owned().await.unwrap();
+            self.control.wait_if_paused().await;
             // Jobs already in flight retain their own pool until completion.
             let provider = loop {
                 if let Some(provider) = defaults.provider() {
@@ -242,11 +243,16 @@ impl DownloadWorker {
         let dest_path = PathBuf::from(&dest_dir);
         let temp_path = self.config.download.temp_directory.join(job_id.to_string());
 
-        if let Err(e) = tokio::fs::create_dir_all(&dest_path).await {
-            self.fail_job_infra(job_id, &format!("Cannot create dest dir: {}", e), &webhook_url).await; return;
-        }
-        if let Err(e) = tokio::fs::create_dir_all(&temp_path).await {
-            self.fail_job_infra(job_id, &format!("Cannot create temp dir: {}", e), &webhook_url).await; return;
+        for path in [&dest_path, &temp_path] {
+            if let Err(err) = tokio::fs::create_dir_all(path).await {
+                let reason = Self::disk_err("Create directory", path, &err);
+                if reason.starts_with("DISKFULL:") {
+                    self.pause_disk_full(job_id, &reason).await;
+                } else {
+                    self.fail_job_infra(job_id, &reason, &webhook_url).await;
+                }
+                return;
+            }
         }
 
         let downloaded_bytes = Arc::new(AtomicU64::new(0));
@@ -1328,6 +1334,9 @@ impl DownloadWorker {
     /// streaming assembler). Deliberately does NOT wipe temp/dest like
     /// `fail_job` would — a transient full disk must not destroy progress.
     async fn pause_disk_full(&self, job_id: Uuid, error_msg: &str) {
+        if let Err(err) = self.control.persist_pause(&self.db, true) {
+            warn!("Could not persist global disk pause: {}", err);
+        }
         let msg = error_msg.trim_start_matches("DISKFULL:").trim();
         warn!("Job {} paused — disk full: {}", job_id, msg);
         let display = format!("Paused: disk full ({})", msg);
@@ -1342,9 +1351,11 @@ impl DownloadWorker {
                 return;
             }
         }
-        let _ = self
-            .db
-            .update_job_status(&job_id, &JobStatus::Paused, Some(&display), None, None);
+        if let Err(err) = self.db.update_job_status(
+            &job_id, &JobStatus::Paused, Some(&display), None, None,
+        ) {
+            warn!("Could not persist disk pause for job {}: {}", job_id, err);
+        }
     }
 
     /// Fail a job caused by the RELEASE itself (bad NZB, missing articles,
@@ -1403,6 +1414,20 @@ impl DownloadWorker {
                 Ok(_) => info!("Cleaned up failed temp directory: {}", temp_dir.display()),
                 Err(e) => warn!("Failed to clean up temp dir {}: {}", temp_dir.display(), e),
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod disk_tests {
+    use super::*;
+
+    #[test]
+    fn directory_creation_distinguishes_capacity_from_permissions() {
+        for code in [28, 122, 13] {
+            let error = std::io::Error::from_raw_os_error(code);
+            let reason = DownloadWorker::disk_err("Create directory", Path::new("tmp"), &error);
+            assert_eq!(reason.starts_with("DISKFULL:"), code != 13);
         }
     }
 }
