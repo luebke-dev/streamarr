@@ -369,6 +369,26 @@ mod handle_tests {
     }
 
     #[test]
+    fn profile_audio_is_applied_before_loading_media() {
+        let mpv = Libmpv::create().unwrap();
+        let mut options = PlayerOptions::default();
+        let preferences = crate::profile::Preferences {
+            volume: Some(67),
+            muted: Some(true),
+            ..Default::default()
+        };
+        preferences.restore_audio(&mut options.extra_args);
+        mpv.apply_options(&option_pairs(&options)).unwrap();
+        let level = mpv
+            .property_string("volume")
+            .unwrap()
+            .parse::<f64>()
+            .unwrap();
+        assert!((level - 67.).abs() < 0.1);
+        assert_eq!(mpv.property_string("mute").as_deref(), Some("yes"));
+    }
+
+    #[test]
     fn the_output_driver_reaches_libmpv() {
         let mpv = Libmpv::create().expect("libmpv anlegbar");
         mpv.apply_options(&option_pairs(&PlayerOptions::default()))

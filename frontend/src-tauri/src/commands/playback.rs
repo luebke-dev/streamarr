@@ -36,9 +36,7 @@ use streamarr_desktop_player::plan::{
     notices_for, plan_playback, position_to_store, PlaybackNotice, PlaybackPlan,
 };
 use streamarr_desktop_player::resolve_tunnel::{tunnel_plan, ResolveTunnel};
-#[cfg(feature = "libmpv")]
-use tauri::Manager;
-use tauri::{Emitter, State};
+use tauri::{Emitter, Manager, State};
 
 use crate::api::{ApiClient, RawBody, RawRequest};
 use crate::AppState;
@@ -98,6 +96,7 @@ pub struct TrackReply(Sender<TrackList>, Receiver<TrackList>);
 
 /// A running player, shared with the monitor thread.
 struct Running {
+    audio_profile: Option<String>,
     summary: PlaybackSummary,
     state: Arc<Mutex<PlayerState>>,
     commands: Sender<PlayerCommand>,
@@ -118,6 +117,7 @@ pub struct PlaybackService {
     start_gate: Mutex<()>,
     // A PiP request may still be negotiating when the user closes it or opens another item.
     generation: std::sync::atomic::AtomicU64,
+    audio_revision: std::sync::atomic::AtomicU64,
     viewport: Mutex<Option<(u32, u32)>>,
 }
 
@@ -149,17 +149,24 @@ impl PlaybackService {
 
     /// Sends a command, or reports that nothing is playing.
     pub fn send(&self, command: PlayerCommand) -> Result<(), String> {
-        let guard = self.current.lock().unwrap();
-        match guard.as_ref() {
-            Some(running) => running
-                .commands
-                .send(command)
-                .map_err(|_| "Der Wiedergabeprozess ist nicht mehr erreichbar.".to_string()),
-            None => Err("Es läuft gerade keine Wiedergabe.".to_string()),
-        }
+        self.send_and_read(command, |_| ())
     }
 
-    /// Stops the current playback, if any, and waits for its thread.
+    // Read session metadata under the same lock as the command delivery.
+    fn send_and_read<T>(
+        &self,
+        command: PlayerCommand,
+        read: impl FnOnce(&Running) -> T,
+    ) -> Result<T, String> {
+        let guard = self.current.lock().unwrap();
+        let running = guard.as_ref().ok_or("Es läuft gerade keine Wiedergabe.")?;
+        running
+            .commands
+            .send(command)
+            .map_err(|_| "Der Wiedergabeprozess ist nicht mehr erreichbar.".to_string())?;
+        Ok(read(running))
+    }
+
     /// A fresh request/response pair for reading the track list.
     ///
     /// `None` when nothing is playing, so the caller does not block on a channel nobody
@@ -585,6 +592,14 @@ fn start_player(
     // observers, so this uses the same tested path as the integration tests instead of a
     // second way of launching mpv.
     let mut options: PlayerOptions = plan.options.clone();
+    // A game overlay uses the game mixer. Restore the regular player's level
+    // before loadfile so the first samples are already at the correct volume.
+    let audio_profile = (!overlay).then(|| plan.profile_id.clone());
+    if let Some(id) = &audio_profile {
+        if let Some(profile) = state.profiles.lock().unwrap().get(id) {
+            profile.preferences.restore_audio(&mut options.extra_args);
+        }
+    }
     if overlay {
         options.fullscreen = false;
         #[cfg(not(feature = "libmpv"))]
@@ -762,6 +777,7 @@ fn start_player(
 
     let service = state.playback();
     service.replace(Running {
+        audio_profile,
         summary: summary.clone(),
         state: state_handle,
         commands: tx,
@@ -1492,6 +1508,7 @@ pub fn chosen_hdr_mode() -> HdrMode {
 /// Sets a track or volume property (`aid`, `sid`, `volume`).
 #[tauri::command]
 pub fn player_set_property(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     name: String,
     value: serde_json::Value,
@@ -1505,9 +1522,41 @@ pub fn player_set_property(
             "Die Eigenschaft `{name}` darf nicht gesetzt werden."
         ));
     }
-    state
+    if !matches!(name.as_str(), "volume" | "mute") {
+        return state
+            .playback()
+            .send(PlayerCommand::SetProperty(name, value));
+    }
+    let command = PlayerCommand::SetProperty(name.clone(), value.clone());
+    let Some(owner) = state
         .playback()
-        .send(PlayerCommand::SetProperty(name, value))
+        .send_and_read(command, |player| player.audio_profile.clone())?
+    else {
+        return Ok(());
+    };
+    let mut store = state.profiles.lock().unwrap();
+    let Some(profile) = store.profiles.iter_mut().find(|p| p.id == owner) else {
+        return Ok(());
+    };
+    if profile.preferences.remember_audio(&name, &value) {
+        use std::sync::atomic::Ordering;
+        let revision = state
+            .playback()
+            .audio_revision
+            .fetch_add(1, Ordering::Relaxed)
+            + 1;
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            let state = app.state::<AppState>();
+            if state.playback().audio_revision.load(Ordering::Relaxed) == revision {
+                let store = state.profiles.lock().unwrap();
+                if let Err(error) = store.save(&state.config_root) {
+                    log::warn!("Could not persist player volume: {error}");
+                }
+            }
+        });
+    }
+    Ok(())
 }
 
 #[tauri::command]
