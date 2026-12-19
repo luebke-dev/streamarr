@@ -1202,6 +1202,7 @@ export default {
     parkedGame: 'Session ready to resume',
     idleGame: 'No input for {minutes} minutes',
     takeOverGame: 'Take over',
+    sharedSession: 'Game and media in the same session',
     liveGame: 'Streaming now',
     twoDevices: '2 devices connected',
     newGameSession: 'New session',

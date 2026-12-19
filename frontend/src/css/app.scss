@@ -115,8 +115,8 @@ body.tv-mode {
     .media-item {
       width: clamp(200px, 16vw, 300px);
     }
-    .continue-watching-item {
-      flex-basis: clamp(260px, 26vw, 460px);
+    .continue-watching-scroll {
+      --card-width: clamp(260px, 26vw, 460px);
     }
     .search-results-page .results-grid {
       grid-template-columns: repeat(auto-fill, minmax(clamp(190px, 15vw, 280px), 1fr));

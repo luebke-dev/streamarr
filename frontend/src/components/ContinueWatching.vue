@@ -1,11 +1,20 @@
 <template>
-  <div v-if="continueWatchingItems.length || !supportsGames" class="continue-watching-section">
+  <div v-if="groups.length || !supportsGames" class="continue-watching-section">
     <div v-if="showTitle" class="section-header">
       <h4 class="section-title">{{ sectionTitle }}</h4>
     </div>
-    <div v-if="continueWatchingItems.length > 0" class="continue-watching-scroll">
-      <div v-for="item in continueWatchingItems" :key="item.guid" class="continue-watching-item">
+    <div v-if="groups.length > 0" class="continue-watching-scroll">
+      <div
+        v-for="group in groups"
+        :key="group[0].guid"
+        class="continue-watching-item"
+        :class="{ 'session-pair': group.length === 2 }"
+        :role="group.length === 2 ? 'group' : undefined"
+        :aria-label="group.length === 2 ? $t('viewingHistory.sharedSession') : undefined"
+      >
         <q-card
+          v-for="item in group"
+          :key="item.guid"
           :data-couch-item="item.guid"
           @tv-play.stop="navigateToPlay(item)"
           :aria-label="
@@ -23,7 +32,7 @@
           <ArtworkImage
             :src="getCardPosterUrl(item)"
             :alt="getTitle(item)"
-            :ratio="isMusicItem(item) ? 1 : 16 / 9"
+            :ratio="group.length === 1 && isMusicItem(item) ? 1 : 16 / 9"
             class="rounded-borders"
             no-spinner
           >
@@ -63,6 +72,12 @@
             </div>
           </ArtworkImage>
         </q-card>
+        <q-icon
+          v-if="group.length === 2"
+          class="session-link"
+          name="mdi-link-variant"
+          aria-hidden="true"
+        />
       </div>
     </div>
     <div v-else class="text-grey-6">{{ emptyPlaceholder }}</div>
@@ -109,7 +124,7 @@ export default defineComponent({
     const continueWatchingItems = computed(() =>
       supportsGames.value ? mergeLiveGames(history.value, sessions.value) : history.value,
     )
-    const playing = useActivePlayback(
+    const { playing, companions } = useActivePlayback(
       () => (props.contentType !== 'game' && history.value.length ? authStore.user?.guid : null),
       sessions,
     )
@@ -119,6 +134,26 @@ export default defineComponent({
       item.song_guid,
       item.media_item?.guid,
     ]
+    const groups = computed(() => {
+      const items = continueWatchingItems.value
+      if (props.contentType || !companions.value.size) return items.map((item) => [item])
+
+      // A device playing the same show independently is not a game companion.
+      // Only pair the exact media ID reported by this game session.
+      const paired = new Set()
+      const rows = []
+      for (const game of items) {
+        if (!game.live) continue
+        const guid = companions.value.get(game.live.session_id)
+        const media =
+          guid &&
+          items.find((item) => !item.live && !paired.has(item) && mediaIds(item).includes(guid))
+        if (media) paired.add(media)
+        rows.push(media ? [game, media] : [game])
+      }
+      for (const item of items) if (!item.live && !paired.has(item)) rows.push([item])
+      return rows
+    })
     function isActive(item) {
       if (['game', 'games'].includes(item.content_type)) return Boolean(item.live)
       return mediaIds(item).some((id) => id && playing.value.has(id))
@@ -292,7 +327,7 @@ export default defineComponent({
     }
 
     return {
-      continueWatchingItems,
+      groups,
       canJoinGame,
       supportsGames,
       loading,
@@ -312,7 +347,8 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.live-frame::after {
+.session-pair::after,
+.continue-watching-item:not(.session-pair) > .live-frame::after {
   content: '';
   position: absolute;
   inset: 0;
@@ -332,7 +368,8 @@ export default defineComponent({
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .live-frame::after {
+  .session-pair::after,
+  .continue-watching-item:not(.session-pair) > .live-frame::after {
     animation:
       live-frame 1.6s ease-in-out infinite alternate,
       live-colors 9s linear infinite;
@@ -364,6 +401,7 @@ export default defineComponent({
 .continue-watching-scroll {
   display: flex;
   overflow-x: auto;
+  --card-width: clamp(210px, 22vw, 360px);
   gap: 16px;
   padding: 12px 12px 12px 12px;
   margin: -12px -12px -4px -12px;
@@ -381,7 +419,7 @@ export default defineComponent({
 
 .continue-watching-item {
   position: relative;
-  flex: 0 0 clamp(210px, 22vw, 360px);
+  flex: 0 0 var(--card-width);
   min-width: 0;
 }
 
@@ -394,7 +432,53 @@ export default defineComponent({
   position: relative;
 }
 
-.continue-watching-card:hover {
+.session-pair {
+  flex-basis: min(100%, calc(2 * var(--card-width) + 2px));
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px;
+  align-self: flex-start;
+  border-radius: 8px;
+  background: #39414f;
+}
+
+.session-pair .continue-watching-card:first-child,
+.session-pair .continue-watching-card:first-child .rounded-borders {
+  border-radius: 8px 0 0 8px;
+}
+
+.session-pair .continue-watching-card:nth-child(2),
+.session-pair .continue-watching-card:nth-child(2) .rounded-borders {
+  border-radius: 0 8px 8px 0;
+}
+
+.session-pair .rounded-borders {
+  min-height: 118px;
+  height: 100%;
+}
+
+.session-link {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 2;
+  pointer-events: none;
+  color: white;
+  font-size: 17px;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 1px solid #ffffff50;
+  background: #101520;
+  box-shadow: 0 2px 6px #0008;
+}
+
+.session-pair .content-overlay {
+  padding-inline: 12px;
+}
+
+.continue-watching-item:not(.session-pair) > .continue-watching-card:hover {
   transform: scale(1.025);
   box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
 }

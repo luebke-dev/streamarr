@@ -1210,6 +1210,7 @@ export default {
     parkedGame: 'Sitzung zum Fortsetzen bereit',
     idleGame: 'Seit {minutes} Minuten keine Eingabe',
     takeOverGame: 'Übernehmen',
+    sharedSession: 'Spiel und Medien in derselben Sitzung',
     liveGame: 'Stream läuft',
     twoDevices: '2 Geräte verbunden',
     newGameSession: 'Neue Sitzung',

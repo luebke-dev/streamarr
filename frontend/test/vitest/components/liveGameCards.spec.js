@@ -315,3 +315,41 @@ it('fetches a missing PiP episode once on a live change, then expires it without
   await vi.advanceTimersByTimeAsync(2001)
   expect(wrapper.findAll('.live-frame')).toHaveLength(1)
 })
+
+it('links only the matching PiP card and keeps both actions and the rest of the history intact', async () => {
+  const companion = { guid: 'sgu', kind: 'episode', paused: false, parked: false }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions')
+      ? [
+          { ...active, context: { media: companion, media_age_seconds: 1 } },
+          { ...active, session_id: 'other', media_id: 'other-game' },
+        ]
+      : path.includes('devices')
+        ? { items: [] }
+        : [
+            { guid: 'unrelated', content_type: 'movie', movie_guid: 'movie' },
+            {
+              guid: 'series-row',
+              content_type: 'episode',
+              episode_guid: 'sgu',
+              media_item: { guid: 'sgu', parent_guid: 'series', title: 'Universe' },
+            },
+          ],
+  }))
+  await show()
+  const pair = wrapper.get('.session-pair')
+  expect(pair.attributes('role')).toBe('group')
+  expect(pair.get('.session-link').attributes('aria-hidden')).toBe('true')
+  const ids = () =>
+    wrapper.findAll('[data-couch-item]').map((el) => el.attributes('data-couch-item'))
+  expect(ids()).toEqual(['live-running', 'series-row', 'live-other', 'unrelated'])
+  expect(pair.findAll('.continue-watching-card')).toHaveLength(2)
+  await pair.get('[data-couch-item="live-running"]').trigger('click')
+  expect(mocks.push.mock.calls[0][0].query.session).toBe('running')
+  await pair.get('[data-couch-item="series-row"]').trigger('click')
+  expect(mocks.push).toHaveBeenLastCalledWith('/media/series')
+  companion.paused = true
+  await vi.advanceTimersByTimeAsync(8500)
+  expect(wrapper.find('.session-pair').exists()).toBe(false)
+  expect(ids()).toEqual(['live-running', 'live-other', 'unrelated', 'series-row'])
+})
