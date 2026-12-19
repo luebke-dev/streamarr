@@ -7,6 +7,7 @@ from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.models.downloader import Downloader
+from streamarr.models.downloads import Download
 from streamarr.services.downloader import DownloaderService
 
 
@@ -77,6 +78,7 @@ async def stub_downloader(db_session: AsyncSession, monkeypatch):
     await db_session.commit()
 
     stub = StubClient()
+    stub.guid = downloader.guid
     # get_client is a staticmethod on the service.
     monkeypatch.setattr(
         DownloaderService, "get_client", staticmethod(lambda _downloader: stub)
@@ -85,6 +87,43 @@ async def stub_downloader(db_session: AsyncSession, monkeypatch):
 
 
 class TestDownloadOverview:
+    async def test_running_jobs_sorted_by_progress_before_limit(
+        self, client, admin_headers, stub_downloader
+    ):
+        stub_downloader.jobs = [
+            {"id": "c", "status": "downloading", "progress": 10, "speed_bps": 900},
+            {"id": "b", "status": "downloading", "progress": 90, "speed_bps": 500},
+            {"id": "a", "status": "in_progress", "progress": 90, "speed_bps": 1},
+            {"id": "d", "status": "paused", "progress": 99},
+        ]
+        for speed in (1, 1000):
+            stub_downloader.jobs[2]["speed_bps"] = speed
+            response = await client.get(
+                "/api/downloads/overview?limit=2", headers=admin_headers
+            )
+            assert [job["id"] for job in response.json()["jobs"]] == ["a", "b"]
+
+    async def test_unlimited_dashboard_resolves_running_jobs(
+        self, client, admin_headers, stub_downloader, db_session
+    ):
+        stub_downloader.jobs[0]["name"] = "a" * 32
+        db_session.add(
+            Download(
+                title="Example Movie",
+                type="MOVIES",
+                downloader_id=stub_downloader.guid,
+                external_id="job-1",
+                status="downloading",
+            )
+        )
+        await db_session.commit()
+        response = await client.get("/api/downloads/overview", headers=admin_headers)
+        assert response.status_code == 200
+        running, queued = response.json()["jobs"]
+        assert running["name"] == "Example Movie"
+        assert running["id"] == "job-1"
+        assert queued["name"] == stub_downloader.jobs[1]["name"]
+
     async def test_overview_reports_rate_and_jobs(
         self, client: AsyncClient, admin_headers, stub_downloader
     ):
@@ -199,3 +238,23 @@ async def test_paused_queue_preview_keeps_identity_and_full_counts(
     assert len(data["jobs"]) == 1
     assert data["jobs"][0]["id"] == job["external_id"]
     assert data["jobs"][0]["name"] == job["name"]
+
+
+async def test_storage_protection(client, admin_headers, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from streamarr.services import storage_cleanup
+    from streamarr.services.download_control import DownloadControlService
+
+    service = DownloadControlService(None)
+    service.pause_all = AsyncMock()
+    alerts = [{"name": "downloads", "level": "warning"}]
+    monkeypatch.setattr(storage_cleanup, "storage_alerts", lambda: alerts)
+    await service.protect_storage()
+    service.pause_all.assert_not_awaited()
+    alerts[0]["level"] = "critical"
+    await service.protect_storage()
+    service.pause_all.assert_awaited_once()
+    for path in ["control/resume", f"{uuid.uuid4()}/resume"]:
+        response = await client.post("/api/downloads/" + path, headers=admin_headers)
+        assert response.status_code == 409

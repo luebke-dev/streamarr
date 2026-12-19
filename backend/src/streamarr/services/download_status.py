@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+
+from streamarr.services.redis_client import get_redis
+
+logger = logging.getLogger(__name__)
+
 
 def download_status_value(status: object | None) -> str | None:
     """Return a lower-case string value for raw strings or enum-like statuses."""
@@ -47,3 +54,34 @@ def poll_snapshot(rows: list[dict]) -> dict[str, dict]:
         elif key not in items:
             items[key] = item
     return items
+
+
+# Keep the acknowledgement of an actual enqueue separate from the failure.
+# A failed job alone is not evidence that the worker retried it.
+_RETRY_KEY = "admin:download:retry:"
+
+
+async def note_retry(guid, action: str) -> None:
+    if not guid:
+        return
+    try:
+        async with asyncio.timeout(0.3):
+            redis = await get_redis()
+            await redis.set(_RETRY_KEY + str(guid), action, ex=7 * 86400)
+    except Exception:
+        logger.debug("Retry receipt unavailable", exc_info=True)
+
+
+async def retry_receipts(rows: list[dict]) -> None:
+    failed = [r for r in rows if download_status_value(r.get("status")) == "failed"]
+    if not failed:
+        return
+    try:
+        async with asyncio.timeout(0.5):
+            redis = await get_redis()
+            actions = await redis.mget([_RETRY_KEY + r["guid"] for r in failed])
+        for row, action in zip(failed, actions, strict=True):
+            if action in ("alternative", "search"):
+                row["retry_action"] = action
+    except Exception:
+        logger.debug("Retry receipts unavailable", exc_info=True)

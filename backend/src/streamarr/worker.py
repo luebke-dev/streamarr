@@ -27,6 +27,7 @@ from streamarr.services import (
     NotificationService,
     get_tmdb_api_key,
 )
+from streamarr.services.download_status import note_retry
 from streamarr.services.email import email_service
 from streamarr.services.library import LibraryService
 from streamarr.services.media import MediaService
@@ -133,6 +134,22 @@ async def scan_changed_library(library_guid: str) -> dict:
                 "updated": result.updated,
                 "removed": result.removed,
             }
+
+
+@broker.task(schedule=[{"cron": "17 4 * * *"}])
+async def audit_game_library() -> dict:
+    """Daily metadata and filesystem inspection. Content hashing remains opt-in."""
+    from streamarr.services.game_audit import InspectionBusy, run_inspection
+
+    async with sessionmanager.session() as db:
+        try:
+            report = await run_inspection(db)
+        except InspectionBusy:
+            return {"skipped": True}
+    return {
+        "incomplete": report["incomplete"],
+        "issues": {entry["key"]: entry["count"] for entry in report["issues"]},
+    }
 
 
 @broker.task(schedule=[{"cron": "* * * * *"}])
@@ -351,6 +368,7 @@ async def handle_completed_download(
                     await auto_download_media_item.kiq(
                         retry_info["media_item_guid"], None, retry_info["user_guid"]
                     )
+                    await note_retry(download_guid, "search")
 
     except Exception as e:
         logger.error("Failed to handle completed download %s: %s", external_id, e)

@@ -9,9 +9,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.models.downloader import Downloader
 from streamarr.models.downloads import Download
 from streamarr.models.media import MediaItem, MediaRelease, MediaReleaseLink, MediaType
-from streamarr.models.user import User
-
-from .conftest import auth_headers
 
 
 # ---------------------------------------------------------------------------
@@ -328,3 +325,15 @@ class TestDeleteDownload:
 
         resp = await client.delete(f"/api/downloads/{dl.guid}", headers=user_headers)
         assert resp.status_code == 403
+
+
+async def test_failed_download_shows_only_confirmed_retry(client, admin_headers, db_session):
+    from streamarr.services.download_status import note_retry
+
+    downloader = await _create_downloader(db_session)
+    failed = await _create_download(db_session, downloader.guid, status="Failed")
+    await db_session.commit()
+    url = "/api/downloads"
+    assert (await client.get(url, headers=admin_headers)).json()[0]["retry_action"] is None
+    await note_retry(failed.guid, "alternative")
+    assert (await client.get(url, headers=admin_headers)).json()[0]["retry_action"] == "alternative"

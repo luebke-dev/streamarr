@@ -7,6 +7,7 @@ automatically deletes old files when thresholds are exceeded.
 import asyncio
 import glob
 import logging
+import os
 import re
 import shutil
 import time
@@ -22,6 +23,56 @@ from streamarr.models.media import MediaFile, MediaItem
 from streamarr.services import trickplay
 
 logger = logging.getLogger(__name__)
+
+def storage_paths() -> dict[str, Path]:
+    paths = {
+        "cache": Path(
+            os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")
+        ).parent,
+        "downloads": Path("/downloads"),
+        "usenet_downloads": Path("/usenet-downloads"),
+        "torrent_downloads": Path("/torrent-downloads"),
+        "spotdl_downloads": Path("/spotdl-downloads"),
+        "temp": Path("/temp"),
+        "library_games": Path("/library/games"),
+        "library_photos": Path("/library/photos"),
+        "library_audiobooks": Path("/library/audiobooks"),
+        "library_movies": Path("/library/movies"),
+        "library_shows": Path("/library/shows"),
+        "library_music": Path("/library/music"),
+        "library_books": Path("/library/books"),
+    }
+    return paths
+
+
+def storage_alerts() -> list[dict]:
+    """Fast statfs checks only. Ensure room for database recovery and extraction."""
+    alerts: list[dict] = []
+    for name, path in storage_paths().items():
+        if name.startswith("library_"):
+            continue
+        try:
+            usage = shutil.disk_usage(path)
+        except FileNotFoundError:
+            # Optional mounts are absent in lightweight installations.
+            continue
+        except OSError:
+            alerts.append({"name": name, "level": "unavailable"})
+            continue
+        reserve = min(10 * 1024**3, usage.total // 20)
+        if usage.free < reserve * 2:
+            alerts.append({
+                "name": name,
+                "free": usage.free,
+                "reserve": reserve,
+                "level": "critical" if usage.free < reserve else "warning",
+            })
+    return alerts
+
+
+async def download_blockers() -> list[dict]:
+    return [a for a in await asyncio.to_thread(storage_alerts) if a["level"] != "warning"]
+
 
 # Matches the session_id format accepted by the stream API, used here to reject
 # anything that could escape the temp directory via path-traversal characters.
@@ -215,6 +266,11 @@ class StorageCleanupService:
                 "libraries": {},
             }
 
+            cache = "/cache"
+            overview["cache"] = {
+                **self.get_disk_usage(cache),
+                "directory_size": self.get_directory_size(cache),
+            }
             for lib_path in library_paths:
                 name = Path(lib_path).name
                 overview["libraries"][name] = {

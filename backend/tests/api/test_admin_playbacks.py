@@ -6,6 +6,7 @@ import pytest
 
 from streamarr.api.v1 import admin_playbacks as api
 from streamarr.models.device import Device
+from streamarr.models.media import MediaItem, MediaType
 from streamarr.schemas.transcoding import TranscodingSessionRead
 from streamarr.services import admin_playbacks
 from streamarr.services.admin_playbacks import playback_ref
@@ -283,3 +284,63 @@ async def test_old_heartbeat_is_not_a_live_playback(
     )
     await db_session.commit()
     assert (await client.get(URL, headers=admin_headers)).json()["sessions"] == []
+
+
+@pytest.mark.parametrize("legacy", [False, True])
+async def test_active_episode_title(client, admin_headers, live, db_session, legacy):
+    show = MediaItem(guid=uuid4(), title="Example", media_type=MediaType.SHOWS)
+    season = MediaItem(
+        guid=uuid4(),
+        title="Staffel 0",
+        parent=show,
+        media_type=MediaType.SHOWS if legacy else MediaType.SEASONS,
+    )
+    episode = MediaItem(
+        guid=uuid4(),
+        title="Pilot",
+        sequence_number=4,
+        parent=season,
+        media_type=MediaType.SHOWS if legacy else MediaType.EPISODES,
+    )
+    db_session.add_all([show, season, episode])
+    trans = TranscodingSessionRead.from_session(_make_session(live.owner))
+    live.sessions.append(
+        trans.model_copy(
+            update={"content_id": str(episode.guid), "content_title": "Pilot"}
+        )
+    )
+    for ref in (trans.session_id, "direct"):
+        player(
+            db_session,
+            live,
+            current_media_guid=episode.guid,
+            current_media_title="Pilot",
+            current_media_type="episode",
+            device_info={"playback_ref": playback_ref(ref)},
+        )
+    player(db_session, live, current_media_title="Song")
+    await db_session.commit()
+    response = await client.get(URL, headers=admin_headers)
+    assert response.status_code == 200
+    assert sorted(row["content_title"] for row in response.json()["sessions"]) == [
+        "Example · S00E04 · Pilot",
+        "Example · S00E04 · Pilot",
+        "Song",
+    ]
+
+
+async def test_episode_without_season_and_movie(db_session):
+    show = MediaItem(guid=uuid4(), title="Example", media_type=MediaType.SHOWS)
+    episode = MediaItem(
+        guid=uuid4(), title="Pilot", parent=show, media_type=MediaType.EPISODES
+    )
+    movie = MediaItem(guid=uuid4(), title="Original", media_type=MediaType.MOVIES)
+    db_session.add_all([show, episode, movie])
+    rows = [
+        {"content_id": str(episode.guid), "content_title": "Example · Pilot"},
+        {"content_id": str(movie.guid), "content_title": "Localized"},
+    ]
+    await db_session.commit()
+    await admin_playbacks.media_details(db_session, rows)
+    assert rows[0]["content_title"] == "Example · Pilot"
+    assert rows[1]["content_title"] == "Localized"

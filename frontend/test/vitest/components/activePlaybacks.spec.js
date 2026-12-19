@@ -50,7 +50,11 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
     user_guid: 'a',
   }
   const transcode = { kind: 'transcode', session_id: 't', content_title: 'Episode', user_guid: 'b' }
-  getActivePlaybacks.mockResolvedValue({ sessions: [direct, game, transcode], unavailable: [] })
+  getActivePlaybacks.mockResolvedValue({
+    sessions: [direct, game, transcode],
+    unavailable: [],
+    resources: { tx_bps: 1250000, gpus: [{ name: 'Test GPU', busy: 42 }] },
+  })
   const wrapper = mount(SessionsPage, {
     global: {
       plugins: [createI18n({ legacy: false, locale: 'de-DE', messages: { 'de-DE': de } })],
@@ -68,6 +72,7 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
       },
       stubs: {
         QPage: { template: '<main><slot /></main>' },
+        RouterLink: { template: '<a><slot /></a>' },
         QDialog: {
           props: ['modelValue'],
           template: '<div v-if="modelValue" role="dialog"><slot /></div>',
@@ -79,6 +84,8 @@ it('renders a mixed list, confirms the exact game and leaves device connections 
     await flushPromises()
     expect(wrapper.findAll('.playbacks .q-expansion-item')).toHaveLength(3)
     expect(wrapper.text()).toContain('Aktive Wiedergaben · 3')
+    expect(wrapper.text()).toContain('10.0 Mbit/s')
+    expect(wrapper.text()).toContain('Test GPU · 42 %')
     expect(wrapper.text()).toContain('Eindeutige Benutzer · 2')
     expect(wrapper.text()).not.toContain('Geräte-Sitzungen')
     expect(wrapper.text()).toContain('Direktstream')

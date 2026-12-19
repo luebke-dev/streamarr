@@ -142,3 +142,16 @@ it('coalesces live admin events and unsubscribes when leaving the dashboard', as
   wrapper.unmount()
   expect(events.off).toHaveBeenCalledOnce()
 })
+
+it('shows availability by platform only on games and counts storage once', async () => {
+  const games = { pc: 13, retro: 10477, other: 0 }
+  api.getDashboardSummary.mockResolvedValueOnce({
+    catalog: { GAMES: 10493 },
+    catalog_with_files: { GAMES: 10477 },
+    catalog_bytes: { GAMES: 123 },
+    available_games: games,
+  })
+  const vm = await start()
+  expect(vm.catalog.filter((row) => row.games)).toMatchObject([{ key: 'games', games, size: 123 }])
+  expect(vm.indexedTotal).toBe(123)
+})

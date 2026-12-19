@@ -328,3 +328,10 @@ class TestReadSteamLibrary:
         assert result == [
             {"app_id": "220", "name": "Half-Life 2", "installed": True}
         ]
+
+
+def test_incomplete_steam_install_is_not_an_installed_game(tmp_path):
+    path = tmp_path / "appmanifest_42.acf"
+    for flags, installed in (("2", False), ("0", False), ("4", True), ("6", True), ("bad", False)):
+        path.write_text('"AppState" { "appid" "42" "StateFlags" "' + flags + '" }')
+        assert _parse_appmanifest(path)["installed"] is installed

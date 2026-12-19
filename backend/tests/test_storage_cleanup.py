@@ -599,3 +599,23 @@ async def test_orphan_pages_skip_unavailable_and_scanner_owned_paths(db_session,
     assert result["files_checked"] == 3
     assert result["orphaned_records"] == 1
     assert result["reacquire_enqueued"] == 0
+
+
+def test_storage_reserve(monkeypatch):
+    from types import SimpleNamespace
+
+    from streamarr.services import storage_cleanup as storage
+
+    gib = 1024**3
+    monkeypatch.setattr(storage, "storage_paths", lambda: {"temp": "/temp", "library_games": "/games"})
+    disk = SimpleNamespace(total=500 * gib, free=20 * gib)
+    monkeypatch.setattr(storage.shutil, "disk_usage", lambda _: disk)
+    assert storage.storage_alerts() == []
+    disk.free = 19 * gib
+    assert storage.storage_alerts()[0]["level"] == "warning"
+    disk.free = 9 * gib
+    assert storage.storage_alerts() == [
+        {"name": "temp", "free": 9 * gib, "reserve": 10 * gib, "level": "critical"}
+    ]
+    disk.total = 40 * gib
+    assert storage.storage_alerts() == []

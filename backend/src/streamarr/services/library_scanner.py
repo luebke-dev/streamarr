@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import and_, or_, select
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.metadata.local import (
@@ -83,6 +83,12 @@ def _is_ignored(root: Path, path: Path) -> bool:
     return False
 
 
+async def lock_game_files(db: AsyncSession) -> None:
+    """Serialize scanner and ROM-import writes across workers until commit."""
+    if db.get_bind().dialect.name == "postgresql":
+        await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('streamarr.game_files'))"))
+
+
 class LibraryScanner:
     """Idempotently assign discovered files to Streamarr media items."""
 
@@ -102,6 +108,8 @@ class LibraryScanner:
         root, safe_entries = await asyncio.to_thread(
             self._discover, Path(root_path or library.path), discovered, result
         )
+        if library.type.upper() == "GAMES":
+            await lock_game_files(self.db)
         existing_files = await self._existing_files(library, root)
         current_paths = {str(path) for _, _, path in safe_entries}
         resolved_paths = await asyncio.to_thread(
@@ -110,7 +118,13 @@ class LibraryScanner:
         by_path = dict(zip(map(str, resolved_paths), existing_files, strict=True))
         by_identity = self._rename_candidates(existing_files, current_paths)
 
+        processed = set()
         for entry, file, resolved in safe_entries:
+            if library.type.upper() == "GAMES":
+                if resolved in processed:
+                    result.skipped += 1
+                    continue
+                processed.add(resolved)
             row = by_path.get(str(resolved))
             if row is None:
                 row = by_identity.pop(file["identity_key"], None)

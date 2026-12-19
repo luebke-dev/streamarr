@@ -48,10 +48,16 @@ export const DOWNLOAD_STATUS_ICONS = {
 
 const normalize = (status) => String(status || '').toLowerCase()
 
-export const downloadStatusColor = (status) =>
-  DOWNLOAD_STATUS_COLORS[normalize(status)] || 'grey-7'
+export const downloadStatusColor = (status) => DOWNLOAD_STATUS_COLORS[normalize(status)] || 'grey-7'
 
 export const downloadStatusIcon = (status) =>
   DOWNLOAD_STATUS_ICONS[normalize(status)] || 'mdi-progress-question'
 
 export const isKnownStatus = (status) => DOWNLOAD_STATUS_KEYS.includes(normalize(status))
+
+export function downloadEta(job) {
+  const { total_bytes: total, speed_bps: speed, downloaded_bytes: done } = job
+  if (!['downloading', 'in_progress'].includes(normalize(job.status))) return null
+  if (!(speed > 0 && total > 0 && Number.isFinite(done) && done >= 0 && done < total)) return null
+  return Math.ceil((total - done) / speed)
+}

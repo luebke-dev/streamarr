@@ -56,7 +56,8 @@ export default {
     quality: 'Qualität',
     queued: 'In Warteschlange',
     quota: 'Kontingent',
-    quotaHint: '0 bedeutet unbegrenzt. Persönliche Limits haben Vorrang, sonst gilt das höchste Gruppenlimit.',
+    quotaHint:
+      '0 bedeutet unbegrenzt. Persönliche Limits haben Vorrang, sonst gilt das höchste Gruppenlimit.',
     rank: 'Rang ',
     registerInPlace: 'Am Speicherort registrieren',
     rejectedByScoring: 'Durch Bewertung ausgeschlossen',
@@ -100,7 +101,8 @@ export default {
     clip: 'Letzte 30 Sekunden speichern',
     preview: 'Lokale Facecam-Vorschau',
     cutout: 'Facecam-Hintergrund entfernen',
-    cutoutHint: 'ContentCreatorr verarbeitet das Kamerabild auf dem Server. Die lokale Vorschau zeigt das Original. Die KI kann Teile des Hintergrunds übersehen. Änderungen gelten beim nächsten Einschalten der Kamera.',
+    cutoutHint:
+      'ContentCreatorr verarbeitet das Kamerabild auf dem Server. Die lokale Vorschau zeigt das Original. Die KI kann Teile des Hintergrunds übersehen. Änderungen gelten beim nächsten Einschalten der Kamera.',
     facecam: 'Facecam im öffentlichen Stream',
     mic: 'Mikrofon im öffentlichen Stream',
     deviceError: '{name} nicht verbunden. Berechtigungen und Sendestatus prüfen.',
@@ -110,19 +112,23 @@ export default {
     relayStop: 'Studioübertragung stoppen',
     relayError: 'Verbindung zu ContentCreatorr prüfen.',
     relayPrompt: 'Spiel an ContentCreatorr senden?',
-    relayLeave: 'Ohne verbundenes Gerät bleibt das Spiel bis zu {game} Min. aktiv. Das Spielsignal geht noch bis zu {twitch} Min. ans Studio.',
+    relayLeave:
+      'Ohne verbundenes Gerät bleibt das Spiel bis zu {game} Min. aktiv. Das Spielsignal geht noch bis zu {twitch} Min. ans Studio.',
     relayStart: 'Zum Studio senden',
-    relayInfo: 'Spielbild und Ton gehen an ContentCreatorr. Das Studio steuert die Veröffentlichung. Beim Stoppen kann das Ersatzprogramm weiterlaufen.',
+    relayInfo:
+      'Spielbild und Ton gehen an ContentCreatorr. Das Studio steuert die Veröffentlichung. Beim Stoppen kann das Ersatzprogramm weiterlaufen.',
     elapsed: 'Twitch-Sendedauer {time}',
     idleSettings: 'Sitzung ohne verbundenes Gerät',
     gameMinutes: 'Spiel aktiv halten',
     twitchMinutes: 'Auf Twitch weitersenden',
-    idleHint: 'Wenn das letzte Gerät die Verbindung verliert oder du die Sitzung aktiv lässt, gelten diese Zeiten. Das Spielende beendet auch Twitch. Kürzere Serverlimits haben Vorrang.',
+    idleHint:
+      'Wenn das letzte Gerät die Verbindung verliert oder du die Sitzung aktiv lässt, gelten diese Zeiten. Das Spielende beendet auch Twitch. Kürzere Serverlimits haben Vorrang.',
     leaveMode: 'Beim Verlassen mit „Aktiv lassen“',
     keep: 'Weiterstreamen',
     stopOnly: 'Twitch stoppen',
     leavePrompt: 'Auf Twitch weitersenden?',
-    leaveHint: 'Ohne verbundenes Gerät bleibt dein Spiel bis zu {game} Min. aktiv. Dein Spielbild und Ton bleiben bis zu {twitch} Min. öffentlich.',
+    leaveHint:
+      'Ohne verbundenes Gerät bleibt dein Spiel bis zu {game} Min. aktiv. Dein Spielbild und Ton bleiben bis zu {twitch} Min. öffentlich.',
     stopError: 'Die Übertragung konnte nicht gestoppt werden. Prüfe deinen Twitch-Kanal.',
     autoChat: 'Chat beim Twitch-Streamstart automatisch öffnen',
     startMode: 'Twitch-Stream beim Spielen automatisch starten',
@@ -139,10 +145,12 @@ export default {
     connect: 'Mit Twitch verbinden',
     app: 'Öffentliche Twitch-Client-ID',
     register: 'App registrieren',
-    appHelp: 'Als öffentlichen Client registrieren. Die Client-ID gilt für alle Nutzer dieses Servers.',
+    appHelp:
+      'Als öffentlichen Client registrieren. Die Client-ID gilt für alle Nutzer dieses Servers.',
     needsAdmin: 'Bitte den Server-Admin um die Einrichtung der Twitch-App.',
     activate: 'Twitch öffnen',
-    confirm: 'Bestätige diesen Code bei Twitch. Die Verbindung übernimmt deinen Kanal und Stream-Schlüssel. Beim Start werden Titel, Kategorie und Tags aktualisiert.',
+    confirm:
+      'Bestätige diesen Code bei Twitch. Die Verbindung übernimmt deinen Kanal und Stream-Schlüssel. Beim Start werden Titel, Kategorie und Tags aktualisiert.',
     autoTitle: 'Spieltitel und passende Kategorie beim Start übernehmen',
     autoTags: 'Twitch-Tags durch Spieltitel und Genres ersetzen',
     disconnect: 'Verbindung trennen und Übertragung stoppen',
@@ -381,7 +389,8 @@ export default {
     uploadArtwork: 'Artwork hochladen',
     gameStreaming: 'Spielstreaming',
     runtime: 'Runtime',
-    sharedRuntimeHint: 'Alle Spiele mit diesem Profil teilen sich pro Nutzer ein Datenverzeichnis. Für eine Sammlung mit einem Starter wählst du bei jedem Teil dieses Profil.',
+    sharedRuntimeHint:
+      'Alle Spiele mit diesem Profil teilen sich pro Nutzer ein Datenverzeichnis. Für eine Sammlung mit einem Starter wählst du bei jedem Teil dieses Profil.',
     runtimeHint: 'Container-Profil, in dem dieses Spiel startet (leer = Standard)',
     appRef: 'Startziel',
     appRefHint: 'Wird in das {app_ref} der Runtime eingesetzt (z. B. Steam-App-ID)',
@@ -588,8 +597,10 @@ export default {
     unknown: 'Unbekannt',
     ok: 'Erreichbar',
     failed: 'Nicht erreichbar',
-    scope: 'CPU und RAM beziehen sich auf den Host, der Netzwerkverkehr auf die API. Speicherorte können dasselbe Laufwerk nutzen.',
-    passive: 'Bei Indexern zählt die letzte Suche oder RSS-Abfrage innerhalb von 24 Stunden. Ohne Messung bleibt der Status offen.',
+    scope:
+      'CPU und RAM beziehen sich auf den Host, der Netzwerkverkehr auf die API. Speicherorte können dasselbe Laufwerk nutzen.',
+    passive:
+      'Bei Indexern zählt die letzte Suche oder RSS-Abfrage innerhalb von 24 Stunden. Ohne Messung bleibt der Status offen.',
     database: 'Datenbank',
     redis: 'Redis',
     elasticsearch: 'Elasticsearch',
@@ -652,31 +663,39 @@ export default {
   },
 
   cloud: {
-    backupError: "Prüfe Schlüssel, Verbindung und Datenbanksicherung. Das Backup darf höchstens 2 GiB groß sein.",
-    existingDump: "Die Datei ist bereits im Backup-Ordner vorhanden.",
-    staged: "Die Sicherung liegt auf deinem Server unter {file}",
-    recoverHint: "Diese Sicherung entschlüsselt im Backup-Ordner auf deinem Server ablegen? Die laufende Datenbank bleibt unverändert.",
-    recover: "Sicherung abrufen",
-    dailyHint: "Jetzt die Datenbank sichern und den Schlüssel lokal für nächtliche Backups speichern? Bewahre eine separate Kopie des Schlüssels auf.",
-    createHint: "Hast du den Schlüssel gesichert? Jetzt die gesamte Streamarr-Datenbank sichern?",
-    backupsHint: "Link speichert drei verschlüsselte Sicherungen mit Einstellungen, Konten, Zugangsdaten, Wiedergabeverläufen und Bibliotheksmetadaten. Mediendateien bleiben auf deinem Server. Das gilt auch für urheberrechtlich geschützte Werke.",
-    remoteHint: "Dein Server entscheidet, wer sich anmelden darf. Abschalten beendet laufende Tunnel.",
-    gateway: "Erfordert einen Link-Edge, das Compose-Profil link und aktivierten Fernzugriff in den Netzwerkeinstellungen.",
-    allowRemote: "Zugriff aus dem Internet erlauben",
-    expose: "Soll die Streamarr-Anmeldung unter der Link-Adresse öffentlich erreichbar sein? Prüfe vorher die Benutzerrechte.",
-    online: "Tunnel verbunden",
-    waiting: "Warte auf Tunnel",
-    recovery: "Wiederherstellungsschlüssel",
-    reveal: "Schlüssel anzeigen oder ausblenden",
-    generate: "Schlüssel erzeugen",
-    saveKey: "Schlüssel als Datei speichern",
-    keyHint: "Bewahre den Schlüssel sicher außerhalb von Streamarr auf. Ohne ihn ist keine Wiederherstellung möglich.",
-    create: "Jetzt sichern",
-    daily: "Täglich sichern",
-    stop: "Tägliche Backups stoppen und lokalen Schlüssel löschen",
-    delete: "Sicherung löschen",
-    deleteHint: "Diese verschlüsselte Sicherung endgültig löschen?",
-    saved: "Erledigt",
+    backupError:
+      'Prüfe Schlüssel, Verbindung und Datenbanksicherung. Das Backup darf höchstens 2 GiB groß sein.',
+    existingDump: 'Die Datei ist bereits im Backup-Ordner vorhanden.',
+    staged: 'Die Sicherung liegt auf deinem Server unter {file}',
+    recoverHint:
+      'Diese Sicherung entschlüsselt im Backup-Ordner auf deinem Server ablegen? Die laufende Datenbank bleibt unverändert.',
+    recover: 'Sicherung abrufen',
+    dailyHint:
+      'Jetzt die Datenbank sichern und den Schlüssel lokal für nächtliche Backups speichern? Bewahre eine separate Kopie des Schlüssels auf.',
+    createHint: 'Hast du den Schlüssel gesichert? Jetzt die gesamte Streamarr-Datenbank sichern?',
+    backupsHint:
+      'Link speichert drei verschlüsselte Sicherungen mit Einstellungen, Konten, Zugangsdaten, Wiedergabeverläufen und Bibliotheksmetadaten. Mediendateien bleiben auf deinem Server. Das gilt auch für urheberrechtlich geschützte Werke.',
+    remoteHint:
+      'Dein Server entscheidet, wer sich anmelden darf. Abschalten beendet laufende Tunnel.',
+    gateway:
+      'Erfordert einen Link-Edge, das Compose-Profil link und aktivierten Fernzugriff in den Netzwerkeinstellungen.',
+    allowRemote: 'Zugriff aus dem Internet erlauben',
+    expose:
+      'Soll die Streamarr-Anmeldung unter der Link-Adresse öffentlich erreichbar sein? Prüfe vorher die Benutzerrechte.',
+    online: 'Tunnel verbunden',
+    waiting: 'Warte auf Tunnel',
+    recovery: 'Wiederherstellungsschlüssel',
+    reveal: 'Schlüssel anzeigen oder ausblenden',
+    generate: 'Schlüssel erzeugen',
+    saveKey: 'Schlüssel als Datei speichern',
+    keyHint:
+      'Bewahre den Schlüssel sicher außerhalb von Streamarr auf. Ohne ihn ist keine Wiederherstellung möglich.',
+    create: 'Jetzt sichern',
+    daily: 'Täglich sichern',
+    stop: 'Tägliche Backups stoppen und lokalen Schlüssel löschen',
+    delete: 'Sicherung löschen',
+    deleteHint: 'Diese verschlüsselte Sicherung endgültig löschen?',
+    saved: 'Erledigt',
     subtitle: 'Serververbindung, Dienste und Verbrauch',
     learn: 'Mehr über Streamarr Link',
     account: 'Konto und Tarif',
@@ -691,7 +710,8 @@ export default {
     unconfigured: 'Nicht eingerichtet',
     offlineLabel: 'Nicht erreichbar',
     limited: 'Eingeschränkt',
-    configure: 'Hinterlege die HTTPS-Adresse von Streamarr Link in der .env-Datei und erstelle den Backend-Container neu. Verwende dafür die folgende Variable.',
+    configure:
+      'Hinterlege die HTTPS-Adresse von Streamarr Link in der .env-Datei und erstelle den Backend-Container neu. Verwende dafür die folgende Variable.',
     diagnostics: 'Verbindungsdiagnose',
     endpoint: 'Dienstadresse',
     fingerprint: 'Fingerabdruck',
@@ -724,9 +744,11 @@ export default {
     full: 'Alle kostenlosen Pilotplätze sind vergeben.',
   },
   runner: {
-    useImage: 'Neues Profil mit diesem Image erstellen. Private Daten und Zuordnungen bleiben unverändert.',
+    useImage:
+      'Neues Profil mit diesem Image erstellen. Private Daten und Zuordnungen bleiben unverändert.',
     limits: 'Ressourcen und Streaming',
-    inherit: 'Leere Felder übernehmen die Vorgaben. Änderungen gelten beim nächsten Start. Das Serverlimit hat Vorrang.',
+    inherit:
+      'Leere Felder übernehmen die Vorgaben. Änderungen gelten beim nächsten Start. Das Serverlimit hat Vorrang.',
     default: 'Vorgabe',
     cpu: 'CPU-Kerne (Limit)',
     memory: 'RAM (MiB)',
@@ -734,16 +756,20 @@ export default {
     bitrate: 'Max. Mbit/s beim Start',
     invalid: 'Prüfe die Limits für CPU, RAM, FPS und Bitrate.',
     compatibility: 'Start und Kompatibilität',
-    support: 'Die verfügbaren Optionen hängen vom Image ab. Nach dem Ändern des Wine-Prefix können bisherige Spielstände fehlen.',
-    legacy: 'Das klassische Steam-Profil ignoriert zusätzliche Umgebungsvariablen. Für Startoptionen das Profil gow-app verwenden.',
+    support:
+      'Die verfügbaren Optionen hängen vom Image ab. Nach dem Ändern des Wine-Prefix können bisherige Spielstände fehlen.',
+    legacy:
+      'Das klassische Steam-Profil ignoriert zusätzliche Umgebungsvariablen. Für Startoptionen das Profil gow-app verwenden.',
     on: 'Ein',
     off: 'Aus',
     auto: 'Automatisch',
     bindings: 'Private Zuordnungen',
     refresh: 'Neu laden',
-    unavailable: 'Serverinventar nicht verfügbar. Lightrays-Version und signierte Verbindung prüfen.',
+    unavailable:
+      'Serverinventar nicht verfügbar. Lightrays-Version und signierte Verbindung prüfen.',
     private: 'Private Spielumgebungen',
-    privateHint: 'Live vom Spieleserver. Einträge derselben Gruppe verwenden eine exklusive Umgebung. Pfade und Zugangsdaten bleiben auf dem Server.',
+    privateHint:
+      'Live vom Spieleserver. Einträge derselben Gruppe verwenden eine exklusive Umgebung. Pfade und Zugangsdaten bleiben auf dem Server.',
     filter: 'Spiel, Gruppe oder Image suchen',
     mounts: 'Einbindungen',
     readOnly: 'schreibgeschützt',
@@ -768,7 +794,8 @@ export default {
   },
   adminRuntimes: {
     inactivity: 'Android bei Inaktivität benachrichtigen',
-    inactivityHint: 'Eine Meldung pro Spielpause für den jeweiligen Nutzer. Eingaben auf allen verbundenen Geräten zählen. Das Spiel läuft weiter.',
+    inactivityHint:
+      'Eine Meldung pro Spielpause für den jeweiligen Nutzer. Eingaben auf allen verbundenen Geräten zählen. Das Spiel läuft weiter.',
     idleMinutes: 'Minuten ohne Eingabe',
     idleRange: 'Gib 1 bis 1440 ganze Minuten ein.',
     title: 'Game Runtimes',
@@ -788,7 +815,8 @@ export default {
     runtimeProfile: 'Runtime-Profil',
     runtimeProfileHint: 'Wie Lightrays den Container startet',
     stateScope: 'Status-Bereich',
-    stateScopeHint: 'Für eine Spielesammlung mit gemeinsamem Starter „Pro Nutzer“ auswählen. Andere Nutzer behalten eigene Daten.',
+    stateScopeHint:
+      'Für eine Spielesammlung mit gemeinsamem Starter „Pro Nutzer“ auswählen. Andere Nutzer behalten eigene Daten.',
     scope: {
       game: 'Pro Spiel',
       user: 'Pro Nutzer (geteilt)',
@@ -1389,19 +1417,22 @@ export default {
     gaming: 'Cloud Gaming',
     gamingDescription: 'Streaming, Steuerung und Ton für deine Spiele',
     gameQuality: 'Bild und Verbindung',
-    gameNetworkHint: 'Wähle das Profil, das du bearbeiten möchtest. Beim Spielen wechselt Streamarr automatisch zwischen WLAN und Mobilfunk.',
+    gameNetworkHint:
+      'Wähle das Profil, das du bearbeiten möchtest. Beim Spielen wechselt Streamarr automatisch zwischen WLAN und Mobilfunk.',
     gameAutoRate: 'Automatische Bitrate',
     gameVibration: 'Vibration',
     gameRumble: 'Controller und Handy vibrieren lassen',
     gameVolume: 'Spiel ohne Begleitmedien',
     pipGameVolume: 'Spiel bei paralleler Wiedergabe',
     pipVideoVolume: 'Video im Spiel',
-    gameLayoutHint: 'Gilt für Spiele mit dem Standardprofil. Eigene Layouts und Positionen bearbeitest du direkt im Spiel.',
+    gameLayoutHint:
+      'Gilt für Spiele mit dem Standardprofil. Eigene Layouts und Positionen bearbeitest du direkt im Spiel.',
     gameTouchOff: 'Aus',
     keyboardLayout: 'Tastaturlayout',
     mouseSpeed: 'Mausgeschwindigkeit',
     controller: 'Controller',
-    padGuide: 'Guide oder View + Menü öffnet die Leiste. Mit Steuerkreuz oder Stick navigieren und mit A auswählen.',
+    padGuide:
+      'Guide oder View + Menü öffnet die Leiste. Mit Steuerkreuz oder Stick navigieren und mit A auswählen.',
     padRumble: 'Controller-Vibration',
     controllerDescription: 'Stick-Totzone für neue Spielsitzungen und Steuerkreuz für Retro-Spiele',
     analogDeadzone: 'Analogstick-Totzone',
@@ -1542,10 +1573,12 @@ export default {
     deviceQrTitle: 'Dieses Gerät',
     showQr: 'Mit QR-Code anmelden',
     hideQr: 'QR-Code ausblenden',
-    deviceQrSubtitle: 'Auf dem angemeldeten Gerät unter Einstellungen → Geräte den Code scannen und die Zahlen vergleichen.',
+    deviceQrSubtitle:
+      'Auf dem angemeldeten Gerät unter Einstellungen → Geräte den Code scannen und die Zahlen vergleichen.',
     qrScan: 'Gerät per QR-Code anmelden',
     qrApprove: 'Anmeldung erlauben',
-    qrWarning: 'Stimmen die Zahlen auf beiden Geräten überein? Bestätige nur, wenn du das andere Gerät selbst vor dir hast. Es erhält Zugriff auf dein Konto.',
+    qrWarning:
+      'Stimmen die Zahlen auf beiden Geräten überein? Bestätige nur, wenn du das andere Gerät selbst vor dir hast. Es erhält Zugriff auf dein Konto.',
     qrRemaining: 'Noch {seconds} Sekunden gültig',
     qrExpired: 'Der Code ist abgelaufen.',
     qrRetry: 'Neuen Code erstellen',
@@ -2090,13 +2123,15 @@ export default {
     laptopBattery: 'Notebook-Akku',
     desktopProbeReady: 'Maus oder rechten Stick bewegen',
     testHandoff: 'Verbindung parallel neu aufbauen',
-    desktopEnergyHint: 'Bei niedrigem Akkustand, aktivem Stromsparprofil oder zu wenig Laufzeit für dein Ziel begrenzen wir den Stream auf 30 FPS und 8 Mbit/s. Die Planung lässt 5 % Akku übrig.',
+    desktopEnergyHint:
+      'Bei niedrigem Akkustand, aktivem Stromsparprofil oder zu wenig Laufzeit für dein Ziel begrenzen wir den Stream auf 30 FPS und 8 Mbit/s. Die Planung lässt 5 % Akku übrig.',
     desktopGameAudio: 'Spielton',
     gameRender: 'Bildausgabe',
     gameLocalInput: 'Eingabe lokal (Wayland)',
     gameFrameGap: 'Letzter Verbindungswechsel · Bildabstand',
     frameInterval: 'Bildabstand',
-    energyHint: 'Bei knappem Akku, Hitze, Android-Energiesparmodus oder zu wenig Laufzeit für dein Ziel begrenzen wir den Stream auf 30 FPS und 8 Mbit/s. Die Planung lässt 5 % Akku übrig.',
+    energyHint:
+      'Bei knappem Akku, Hitze, Android-Energiesparmodus oder zu wenig Laufzeit für dein Ziel begrenzen wir den Stream auf 30 FPS und 8 Mbit/s. Die Planung lässt 5 % Akku übrig.',
     mobileLimit: 'Mobilfunklimit fürs Spiel',
     noLimit: 'Ohne Limit',
     tooHot: 'Hohe Gerätetemperatur',
@@ -2129,7 +2164,8 @@ export default {
     touchInset: 'Seitenabstand',
     touchFade: 'Ungenutzte Tasten und Sticks verblassen',
     touchLens: 'Spiellupe',
-    touchLensHint: 'Lupe in der Leiste antippen, dann auf dem Spielbild ziehen. Langes Drücken funktioniert nur auf Seiten ohne Wischsteuerung oder schwebenden Stick.',
+    touchLensHint:
+      'Lupe in der Leiste antippen, dann auf dem Spielbild ziehen. Langes Drücken funktioniert nur auf Seiten ohne Wischsteuerung oder schwebenden Stick.',
     touchOpacity: 'Deckkraft (%)',
     mouseSpeed: 'Mausgeschwindigkeit',
     lockToolbar: 'Spielleiste sperren',
@@ -2216,14 +2252,17 @@ export default {
     leftControl: 'Linke Bildschirmhälfte',
     leftStick: 'Linker Stick',
     camera_floating: 'Schwebender Stick',
-    floatingHint: 'Der Stick erscheint unter deinem Finger. Bei aktivem Lock tippst du zum Lösen erneut auf die freie Fläche.',
+    floatingHint:
+      'Der Stick erscheint unter deinem Finger. Bei aktivem Lock tippst du zum Lösen erneut auf die freie Fläche.',
     movementSpeed: 'Bewegungsempfindlichkeit',
-    movementHint: 'Links wischen zum Bewegen. Wenn der Finger stillsteht oder du loslässt, stoppt die Bewegung.',
+    movementHint:
+      'Links wischen zum Bewegen. Wenn der Finger stillsteht oder du loslässt, stoppt die Bewegung.',
     camera_stick: 'Rechter Stick',
     camera_swipe: 'Wischen statt Stick',
     cameraSpeed: 'Kameraempfindlichkeit',
     camera_hidden: 'Stick ausblenden',
-    cameraHint: 'Auf der freien rechten Hälfte wischen. Die Kamera stoppt, sobald der Finger stillsteht oder du loslässt.',
+    cameraHint:
+      'Auf der freien rechten Hälfte wischen. Die Kamera stoppt, sobald der Finger stillsteht oder du loslässt.',
     lockRight: 'Rechts',
     lockRadius: 'Einrastgrenze (% des Radius)',
     addAction: 'Aktion hinzufügen',
@@ -2234,7 +2273,8 @@ export default {
     repeatAction: 'Wiederholen',
     repeatEvery: 'Alle',
     repeatSeconds: 'Sekunden',
-    repeatHint: '0,25 bis 3600 s. Antippen oder im Menü wählen zum Starten. Erneut auf den Button tippen zum Stoppen.',
+    repeatHint:
+      '0,25 bis 3600 s. Antippen oder im Menü wählen zum Starten. Erneut auf den Button tippen zum Stoppen.',
     actionIcon: 'Symbol wählen',
     noActionIcon: 'Kein Symbol',
     addRepeat: 'Weitere Wiederholung',
@@ -2247,23 +2287,27 @@ export default {
     repeatRandom: 'Zufallsintervall',
     repeatMin: 'Mindestintervall in Sekunden',
     scriptGap: 'Mindestpause nach dem Loslassen (Sekunden)',
-    scriptHint: 'Ein Tipp startet alle Aktionen nacheinander. Danach gilt pro Zeile das eigene Intervall. Erneut tippen zum Stoppen.',
+    scriptHint:
+      'Ein Tipp startet alle Aktionen nacheinander. Danach gilt pro Zeile das eigene Intervall. Erneut tippen zum Stoppen.',
     actionInput: 'Eingabeart',
     actionKeyboard: 'Tastatur',
     actionKey: 'Taste',
     addPadKey: 'Controllertaste hinzufügen',
     removePadKey: '{key} entfernen',
-    actionHint: 'Taste wählen und mit „+ Taste“ weitere Controllertasten ergänzen. Beim Loslassen endet der Tastendruck.',
+    actionHint:
+      'Taste wählen und mit „+ Taste“ weitere Controllertasten ergänzen. Beim Loslassen endet der Tastendruck.',
     aura: {
       checking: 'Prüfe…',
       present: 'Aktiv',
       missing: 'Fehlt',
       paused: 'Pausiert',
       watch: 'Segen beobachten',
-      confirm: 'Bei fehlendem Segen automatisch die zugeordnete Kombination senden? Dies gilt für beide Segen dieses Menüs auf diesem Gerät. Automatische Eingaben können dein WoW-Konto gefährden. Tippe auf die Mitte des Radialmenüs, um zu stoppen.',
+      confirm:
+        'Bei fehlendem Segen automatisch die zugeordnete Kombination senden? Dies gilt für beide Segen dieses Menüs auf diesem Gerät. Automatische Eingaben können dein WoW-Konto gefährden. Tippe auf die Mitte des Radialmenüs, um zu stoppen.',
       enable: 'Für dieses Menü aktivieren',
     },
-    wheelHint: '2 bis 12 Aktionen, von oben im Uhrzeigersinn. Ziehen und loslassen, zum Abbrechen zurück in die Mitte.',
+    wheelHint:
+      '2 bis 12 Aktionen, von oben im Uhrzeigersinn. Ziehen und loslassen, zum Abbrechen zurück in die Mitte.',
     wheelName: 'Menü',
     layoutGrid: 'Raster und Hilfslinien',
     layoutUndo: 'Rückgängig',
@@ -2291,7 +2335,8 @@ export default {
     gamePointerLock: 'Maus sperren',
     gameMatchResolution: 'Auflösung anpassen',
     exitGame: 'Spiel verlassen?',
-    exitGameHint: 'Du kannst die Sitzung aktiv lassen und später weiterspielen. Wenn du sie beendest, wird das Spiel für alle verbundenen Geräte geschlossen. Ungespeicherter Fortschritt kann verloren gehen.',
+    exitGameHint:
+      'Du kannst die Sitzung aktiv lassen und später weiterspielen. Wenn du sie beendest, wird das Spiel für alle verbundenen Geräte geschlossen. Ungespeicherter Fortschritt kann verloren gehen.',
     exitGameFailed: 'Server hat die Aktion nicht bestätigt. Bitte erneut versuchen.',
     endGame: 'Sitzung beenden',
     leaveOffline: 'Stream verlassen',
@@ -2304,7 +2349,13 @@ export default {
     gameStreaming: 'Spiel wird gestreamt',
     // Nativer Spielestream (Desktop-App): das Bild zeichnet die Shell.
     nativeGame: {
-      buttons: { menu: 'Menü', media: 'Medien', audio: 'Ton', broadcast: 'Broadcast', leave: 'Verlassen' },
+      buttons: {
+        menu: 'Menü',
+        media: 'Medien',
+        audio: 'Ton',
+        broadcast: 'Broadcast',
+        leave: 'Verlassen',
+      },
       hud: 'Strg+Alt+Umschalt + M Menü, P Medien, A Ton, B Live',
       resume: 'Zurück zum Spiel',
     },
@@ -2547,22 +2598,28 @@ export default {
     dismiss: 'Schlüssel ausblenden',
     revoke: 'Schlüssel widerrufen',
     confirm: 'Verbindung mit {name} trennen? Dieser Schlüssel ist dann sofort ungültig.',
-    failed: 'MCP-Zugriff konnte nicht aktualisiert werden. Lade die Schlüssel erneut, um ihren Status zu prüfen.',
+    failed:
+      'MCP-Zugriff konnte nicht aktualisiert werden. Lade die Schlüssel erneut, um ihren Status zu prüfen.',
   },
   setupGuide: {
     progress: 'Schritt {current} von {total}',
     overview: 'Alle Schritte',
-    statusFailed: 'Der Installationsstatus ist nicht verfügbar. Prüfe, ob der Server läuft, und versuche es erneut.',
+    statusFailed:
+      'Der Installationsstatus ist nicht verfügbar. Prüfe, ob der Server läuft, und versuche es erneut.',
     recheck: 'Erneut prüfen',
-    loadTypesFailed: 'Bibliothekstypen oder Plugins konnten nicht geladen werden. Lade die Seite erneut.',
-    folderHint: 'Bei der Standardinstallation mit Docker Compose kopierst du einen Film auf dem Host nach data/library/movies. Wähle Filme und prüfe den Serverpfad /library/movies.',
+    loadTypesFailed:
+      'Bibliothekstypen oder Plugins konnten nicht geladen werden. Lade die Seite erneut.',
+    folderHint:
+      'Bei der Standardinstallation mit Docker Compose kopierst du einen Film auf dem Host nach data/library/movies. Wähle Filme und prüfe den Serverpfad /library/movies.',
     quickStart: 'Optionale Schritte überspringen',
-    noLibraries: 'Noch keine aktive Bibliothek. Du kannst die Einrichtung abschließen und später eine aktivieren.',
+    noLibraries:
+      'Noch keine aktive Bibliothek. Du kannst die Einrichtung abschließen und später eine aktivieren.',
     startScan: 'Abschließen und Scan starten',
     scanTitle: 'Bibliotheksscan',
     scanUnknown: 'Der Scanstatus ist nicht verfügbar. Prüfe die Aufgaben, bevor du erneut scannst.',
     scanFailed: 'Der Scan ist fehlgeschlagen. Prüfe den Aufgabenverlauf und die Ordnerrechte.',
-    scanEmpty: 'Scan beendet. Keine lokalen Titel gefunden. Prüfe die eingebundenen Ordner und Leserechte. Starte den Scan unter Aufgaben erneut.',
+    scanEmpty:
+      'Scan beendet. Keine lokalen Titel gefunden. Prüfe die eingebundenen Ordner und Leserechte. Starte den Scan unter Aufgaben erneut.',
     scanReady: 'Scan beendet. Wähle einen lokalen Titel, um die Details zu öffnen.',
     tasks: 'Aufgaben anzeigen',
     title: 'Einrichtung',
@@ -2585,7 +2642,8 @@ export default {
     keep: 'Serverstandard',
     recommend: 'Empfehlung übernehmen',
     plan: 'Deine Auswahl wird beim Abschluss gespeichert. Du kannst alle Dienste später einrichten.',
-    noEngine: 'Für die Umwandlung die Docker-Erweiterung für FFmpeg aktivieren. Direktwiedergabe ist möglich.',
+    noEngine:
+      'Für die Umwandlung die Docker-Erweiterung für FFmpeg aktivieren. Direktwiedergabe ist möglich.',
     aiHint: 'Optional · Für künftige lokale KI-Aufträge',
     graphics: 'Grafikgeräte und Aufgaben',
     gpuAccess: 'Direkter Zugriff im API-Container',
@@ -2596,24 +2654,31 @@ export default {
     cpuRole: 'CPU · Software-Encoding',
     gameRole: 'Gaming',
     gameReady: 'Lightrays bereit · Gerätewahl beim Spielstart',
-    gameUnavailable: 'Lightrays ist nicht verbunden. Für Spiele das Compose-Profil „gaming“ aktivieren.',
+    gameUnavailable:
+      'Lightrays ist nicht verbunden. Für Spiele das Compose-Profil „gaming“ aktivieren.',
     directPlay: 'Direktwiedergabe benötigt keine Server-GPU.',
     gpu: 'Grafikgerät im API-Container sichtbar',
-    gpuHint: 'Optional. Direktwiedergabe funktioniert auch ohne GPU. Separate Transcoding-Container können eigene Geräte verwenden.',
+    gpuHint:
+      'Optional. Direktwiedergabe funktioniert auch ohne GPU. Separate Transcoding-Container können eigene Geräte verwenden.',
     docker_socket: 'Zugriff auf Docker für Transcoding',
-    docker_socketHint: 'Für separate FFmpeg-Container ist die optionale Compose-Erweiterung erforderlich.',
+    docker_socketHint:
+      'Für separate FFmpeg-Container ist die optionale Compose-Erweiterung erforderlich.',
     free: 'frei im Cache',
     libraries: 'Bibliotheken',
-    librariesText: 'Wähle eine Bibliothek, prüfe den Serverpfad und aktiviere sie. Du kannst die Auswahl später ändern.',
+    librariesText:
+      'Wähle eine Bibliothek, prüfe den Serverpfad und aktiviere sie. Du kannst die Auswahl später ändern.',
     invalidLibraryPath: 'Gib einen absoluten Ordnerpfad wie /library/movies ein.',
     folders: 'Eingebundene Medienordner',
     metadata: 'Metadaten',
-    metadataText: 'Verbinde die Anbieter für Poster, Beschreibungen und Besetzung. Teste die Zugangsdaten vor dem ersten Scan.',
+    metadataText:
+      'Verbinde die Anbieter für Poster, Beschreibungen und Besetzung. Teste die Zugangsdaten vor dem ersten Scan.',
     providers: 'Metadatenanbieter',
     playback: 'Wiedergabe',
-    playbackText: 'Direkt abspielbare Medien bleiben unverändert. Für andere Formate kannst du die Videoumwandlung aktivieren.',
+    playbackText:
+      'Direkt abspielbare Medien bleiben unverändert. Für andere Formate kannst du die Videoumwandlung aktivieren.',
     extensions: 'Erweiterungen',
-    extensionsText: 'Verbinde Indexer für die Suche und Downloader für die Übertragung. Die internen Dienste werden automatisch erkannt.',
+    extensionsText:
+      'Verbinde Indexer für die Suche und Downloader für die Übertragung. Die internen Dienste werden automatisch erkannt.',
     downloaderKey: 'API-Schlüssel oder Passwort',
     downloaderUrl: 'Gib eine HTTP- oder HTTPS-Adresse ohne Zugangsdaten ein.',
     adopt: 'Übernehmen',
@@ -2622,7 +2687,8 @@ export default {
     connected: 'Eingerichtet',
     detected: 'Automatisch erkannt',
     provider: 'Usenet-Zugang (NNTP)',
-    providerHint: 'Verwende die Zugangsdaten deines Usenet-Anbieters. Sie gelten für neue Aufträge des internen Downloaders.',
+    providerHint:
+      'Verwende die Zugangsdaten deines Usenet-Anbieters. Sie gelten für neue Aufträge des internen Downloaders.',
     providerSetup: 'NNTP-Zugang einrichten',
     providerSaved: 'NNTP-Zugang gespeichert',
     providerUnavailable: 'Konfigurationsordner nicht verfügbar',
@@ -2631,11 +2697,13 @@ export default {
     keepPassword: 'Leer lassen, um das Passwort beizubehalten.',
     connections: 'Maximale Verbindungen',
     network: 'Serveradresse',
-    networkText: 'Speichere die Adresse für Einladungen und Anmeldungen. Richte für externen Zugriff zuerst einen Reverse Proxy mit HTTPS ein. Diese Einstellung öffnet keine Ports.',
+    networkText:
+      'Speichere die Adresse für Einladungen und Anmeldungen. Richte für externen Zugriff zuerst einen Reverse Proxy mit HTTPS ein. Diese Einstellung öffnet keine Ports.',
     invalidUrl: 'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Pfad an.',
     saved: 'Serveradresse gespeichert',
     finish: 'Übersicht',
-    finishText: 'Prüfe die Auswahl. Der erste Scan läuft im Hintergrund. Den Fortschritt findest du unter Aufgaben.',
+    finishText:
+      'Prüfe die Auswahl. Der erste Scan läuft im Hintergrund. Den Fortschritt findest du unter Aufgaben.',
     scan: 'Aktive Bibliotheken jetzt scannen',
     queued: 'Der Scan läuft im Hintergrund. Du kannst diese Seite verlassen.',
     done: 'Zur Startseite',
@@ -3093,6 +3161,46 @@ export default {
   },
 
   // Admin Library Settings
+  gameAudit: {
+    lastChecked: 'Zuletzt geprüft',
+    binary: 'EXE-Datei gefunden',
+    measured: 'Erfasste Dateigröße',
+    title: 'Spielebestand',
+    scope:
+      'Prüft Dateien, Startprofile und Emulatorzuordnung. Startet keine Spiele und löscht nichts.',
+    scan: 'Bestand prüfen',
+    compare: 'Gleich große ROMs nach Inhalt vergleichen (bis 512 MiB pro Prüfung)',
+    partial: 'Unvollständige Prüfung. Zeitlimit erreicht oder Ordner nicht lesbar.',
+    skipped: '{count} Dateien beim Inhaltsvergleich übersprungen.',
+    unknown: 'Unbekannt',
+    biosFound: 'BIOS-Ordner belegt',
+    biosMissing: 'BIOS prüfen',
+    limits:
+      'Titel je Plattform. PC-Speicher umfasst die eingebundenen Spieleordner inklusive Installationsdateien. Externe Launcher und die Funktionsfähigkeit von BIOS und Emulator werden nicht live getestet.',
+    pcStorage: 'PC-Speicher nach Ordner',
+    shared: 'Gemeinsame Dateien',
+    results: 'Prüfergebnisse',
+    runtimes: 'Startprofile',
+    clear: 'Keine Auffälligkeiten gefunden.',
+    sample: 'Erste {count} Treffer',
+    running: 'Eine Prüfung läuft bereits. Bitte später erneut versuchen.',
+    error: 'Prüfung fehlgeschlagen. Bitte erneut versuchen.',
+    issues: {
+      duplicate: 'Mehrfach erfasste Dateien oder Hardlinks',
+      identical: 'Inhaltsgleiche ROMs',
+      support: 'Installations- oder Systemdateien im Katalog',
+      empty: 'Leere oder ungültige Dateien',
+      profile: 'Startprofil fehlt',
+      image: 'Container-Image nicht konfiguriert',
+      core: 'Kein Emulator zugeordnet',
+      bios: 'BIOS fehlt oder ist ungültig',
+      missing: 'Datei am gespeicherten Ort nicht gefunden',
+      orphan: 'Kein installierter Inhalt zugeordnet',
+      target: 'Startziel fehlt',
+      unverified: 'Speicherort nicht sicher prüfbar',
+      external: 'Launcher-Einträge ohne lokalen Installationsnachweis',
+    },
+  },
   adminLibrary: {
     enablePhotosLibrary: 'Fotos aktivieren',
     // Page titles
@@ -3199,11 +3307,17 @@ export default {
     saveNamingSettingsError: 'Fehler beim Speichern der Namenseinstellungen',
     previewError: 'Fehler beim Generieren der Vorschau',
     loadSettingsError: 'Fehler beim Laden der Einstellungen',
-
   },
 
   // Admin Downloads Page
   adminDownloads: {
+    remaining: 'noch ca. {time}',
+    failureDetails: 'Fehlerdetails',
+    retry: {
+      alternative: 'Automatisch über einen anderen Link gestartet',
+      search: 'Automatische Suche nach einer Alternative beauftragt',
+      unknown: 'Kein automatischer Folgeversuch in den letzten sieben Tagen bestätigt.',
+    },
     title: 'Downloads',
     subtitle: 'Aktive Downloads verwalten und überwachen',
     filterByStatus: 'Nach Status filtern',
@@ -3487,6 +3601,7 @@ export default {
 
   // Admin Dashboard
   adminDashboard: {
+    hostUpload: 'Server-Upload',
     gameSessions: 'Spielsitzungen',
     parked: 'Geparkt',
     gameDevices: 'Geräte',
@@ -3512,6 +3627,10 @@ export default {
     controlError: 'Die Änderung wurde nicht von allen Downloadern bestätigt.',
     catalog: 'Medienkatalog',
     tracks: 'Musiktitel',
+    gamesAvailable: '{present} von {total} verfügbar',
+    pcGames: 'PC {count}',
+    retroGames: 'Retro {count}',
+    otherGames: 'Weitere {count}',
     catalogCoverage: '{present} von {total} mit Dateien',
     catalogTotal: '{total} insgesamt',
     photos: 'Fotos & Videos',
@@ -3568,6 +3687,14 @@ export default {
       title: 'Speicherplatz',
       library: 'Bibliothek',
       downloads: 'Downloads',
+      cache: 'Cache',
+      temp: 'Temporäre Dateien',
+      usenet_downloads: 'Usenet',
+      torrent_downloads: 'Torrents',
+      spotdl_downloads: 'SpotDL',
+      warning: 'Wenig Speicherplatz',
+      critical: 'Zu wenig Speicherplatz für Downloads',
+      unavailable: 'Speicher nicht erreichbar',
       transcodes: 'Transcodes',
       diskUsage: 'Festplatte',
     },
@@ -3750,7 +3877,8 @@ export default {
     direct: 'Direktstream',
     games: 'Spielsitzungen',
     transcodes: 'Transcodierungen',
-    confirmGame: '„{content}“ für {user} auf allen verbundenen Geräten beenden? Ungespeicherter Spielfortschritt kann verloren gehen.',
+    confirmGame:
+      '„{content}“ für {user} auf allen verbundenen Geräten beenden? Ungespeicherter Spielfortschritt kann verloren gehen.',
     cleanup: 'Bereinigen',
     cleanupTooltip: 'Verwaiste temporäre Dateien und abgelaufene Sitzungen bereinigen',
     refresh: 'Aktualisieren',
@@ -3954,7 +4082,8 @@ export default {
     documents: 'Dokumente',
     stopping: 'Stopp angefordert',
     stop: 'Anhalten',
-    stopHint: '„{name}“ nach der aktuellen Bibliothek oder dem aktuellen Indexblock beenden? Bereits abgeschlossene Schritte bleiben erhalten.',
+    stopHint:
+      '„{name}“ nach der aktuellen Bibliothek oder dem aktuellen Indexblock beenden? Bereits abgeschlossene Schritte bleiben erhalten.',
     stopError: 'Die Aufgabe lässt sich nicht mehr anhalten.',
     cancelled: 'Abgebrochen',
     duration: 'Laufzeit',
@@ -4117,8 +4246,7 @@ export default {
     subtitleLanguage: 'Bevorzugte Untertitelsprache',
     subtitleHint: 'Leer lassen um Untertitel zu deaktivieren',
     playbackPreferences: 'Wiedergabe-Einstellungen',
-    playbackPreferencesHint:
-      'Konfiguriere wie dieser Benutzer mit Intros und Abspann umgeht.',
+    playbackPreferencesHint: 'Konfiguriere wie dieser Benutzer mit Intros und Abspann umgeht.',
     savePlaybackPreferences: 'Wiedergabe-Einstellungen speichern',
     playbackPreferencesSaved: 'Wiedergabe-Einstellungen erfolgreich gespeichert',
     playbackPreferencesSaveError: 'Fehler beim Speichern der Wiedergabe-Einstellungen',

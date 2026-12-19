@@ -138,3 +138,43 @@ async def test_catalog_distinct_file_owners(client, admin_headers, db_session):
         assert data["catalog_with_files"][kind] == present
         assert data["catalog_bytes"].get(kind, 0) == size
     assert sum(data["catalog_bytes"].values()) == sum(data["indexed_bytes"].values())
+
+
+async def test_game_counts_separate_launcher_and_rom_titles(
+    client, admin_headers, db_session
+):
+    from streamarr.models.container_profile import ContainerProfile
+    from streamarr.models.media import AvailabilityStatus
+
+    profile = ContainerProfile(
+        guid=uuid.uuid4(), name="launcher", kind="custom", docker_image="test"
+    )
+    db_session.add(profile)
+
+    def game(ref, *paths, status=AvailabilityStatus.AVAILABLE):
+        guid = uuid.uuid4()
+        db_session.add(
+            MediaItem(
+                guid=guid,
+                title=str(guid),
+                media_type=MediaType.GAMES,
+                availability_status=status,
+                extra_data={"lightrays": {"profile": ref}},
+            )
+        )
+        for path in paths:
+            db_session.add(MediaFile(media_item_guid=guid, file_path=path))
+
+    game("retro", "/roms/test.nes", "/roms/test-alt.nes")
+    game("retro", "/PC/game/FG-01.BIN")
+    game("retro", "/pc/game/index.bin")
+    game("launcher")
+    game(str(profile.guid), "/PC/game/main.exe")
+    game("launcher", status=AvailabilityStatus.UNKNOWN)
+    game("missing")
+    game("retro")
+    await db_session.commit()
+    data = (await client.get("/api/settings/dashboard", headers=admin_headers)).json()
+    assert data["available_games"] == {"pc": 2, "retro": 1, "other": 0}
+    assert data["catalog"]["GAMES"] == 6
+    assert data["catalog_with_files"]["GAMES"] == 2

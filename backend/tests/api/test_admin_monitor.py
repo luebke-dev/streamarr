@@ -153,3 +153,26 @@ async def test_inventory_sampling_aggregates_status_and_artwork(
     assert not samples(metrics.DOWNLOADS)
     assert not samples(metrics.DOWNLOAD_PROGRESS_PERCENT)
     assert not samples(metrics.MEDIA_MISSING_ARTWORK)
+
+
+async def test_playback_snapshot_selects_only_fresh_public_counters(monkeypatch):
+    import json
+    import time
+    from unittest.mock import AsyncMock
+
+    from streamarr.services import system_monitor
+
+    redis = AsyncMock()
+    monkeypatch.setattr(system_monitor, "get_redis", AsyncMock(return_value=redis))
+    sample = {
+        "at": time.time(),
+        "tx_bps": 50,
+        "gpus": [{"name": "GPU", "busy": 0}],
+        "storage": {"private": 1},
+    }
+    redis.lindex.return_value = json.dumps(sample)
+    assert await system_monitor.playback_resources() == {
+        k: v for k, v in sample.items() if k != "storage"
+    }
+    redis.lindex.return_value = json.dumps({**sample, "at": 1})
+    assert await system_monitor.playback_resources() is None

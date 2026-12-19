@@ -33,6 +33,12 @@ DEFAULT_PROFILE_NAME = "steam"
 # ── CRUD ────────────────────────────────────────────────────────────────────
 
 
+def by_reference(items):
+    """Resolve both profile names and UUIDs, preferring explicit names like launch."""
+    items = list(items)
+    return {str(p.guid): p for p in items} | {p.name: p for p in items}
+
+
 async def list_profiles(db: AsyncSession) -> list[ContainerProfile]:
     """Return all container profiles ordered by name."""
     result = await db.execute(

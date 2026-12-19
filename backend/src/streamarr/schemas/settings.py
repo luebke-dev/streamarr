@@ -247,6 +247,7 @@ class DiskUsageResponse(BaseModel):
 
 
 class StorageOverviewResponse(BaseModel):
+    cache: DiskUsageResponse | None = None
     temp: DiskUsageResponse
     downloads: DiskUsageResponse
     libraries: dict[str, DiskUsageResponse]

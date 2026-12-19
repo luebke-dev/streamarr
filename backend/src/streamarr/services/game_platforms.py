@@ -297,6 +297,11 @@ _NON_GAME_DIRS: frozenset[str] = frozenset(
 )
 
 
+# Shared by the scanner and the dashboard for previously indexed PC files.
+# Scope to PC directories because .bin is also a valid console image.
+PC_SUPPORT_FILE = re.compile(r"(^|/)pc/(.*/)?(fg-[^/]+|index)[.]bin$")
+
+
 def is_non_game_path(path: str | None) -> bool:
     """Whether a path is support data (BIOS/firmware) rather than a game."""
     if not path:

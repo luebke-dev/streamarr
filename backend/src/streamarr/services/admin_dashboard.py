@@ -1,16 +1,73 @@
 """Small, read-only aggregates for the administrator overview."""
 
+import asyncio
+
 from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from streamarr.libraries.categories import category_for
+from streamarr.models.container_profile import ContainerProfile
 from streamarr.models.downloader import Downloader
 from streamarr.models.indexer import Indexer
 from streamarr.models.library import Library
-from streamarr.models.media import MediaFile, MediaItem, MediaType
+from streamarr.models.media import AvailabilityStatus, MediaFile, MediaItem, MediaType
 from streamarr.models.user import User
+from streamarr.services.container_profiles import by_reference
+from streamarr.services.game_platforms import PC_SUPPORT_FILE
 from streamarr.services.media_hierarchy import show_tree_types
+from streamarr.services.storage_cleanup import storage_alerts
+
+
+async def _game_counts(db: AsyncSession) -> tuple[int, int, dict[str, int]]:
+    # Collapse variants before counting titles. A launcher may also own files.
+    files = (
+        select(
+            MediaFile.media_item_guid.label("guid"),
+            func.count()
+            .filter(
+                ~func.lower(MediaFile.file_path).regexp_match(PC_SUPPORT_FILE.pattern)
+            )
+            .label("playable"),
+        )
+        .join(MediaItem, MediaItem.guid == MediaFile.media_item_guid)
+        .where(MediaItem.media_type == MediaType.GAMES)
+        .group_by(MediaFile.media_item_guid)
+        .subquery()
+    )
+    games = (
+        select(
+            MediaItem.extra_data["lightrays"]["profile"].as_string().label("profile"),
+            MediaItem.availability_status.label("status"),
+            (files.c.playable > 0).label("has_files"),
+        )
+        .outerjoin(files, files.c.guid == MediaItem.guid)
+        .where(MediaItem.media_type == MediaType.GAMES)
+        .subquery()
+    )
+    profiles = by_reference(
+        await db.execute(
+            select(ContainerProfile.guid, ContainerProfile.name, ContainerProfile.kind)
+        )
+    )
+    rows = await db.execute(select(*games.c, func.count()).group_by(*games.c))
+    total = present = 0
+    available = {"pc": 0, "retro": 0, "other": 0}
+    for ref, status, has_files, count in rows:
+        profile = profiles.get(ref)
+        kind = profile.kind if profile else None
+        retro = ref == "retro" or kind == "libretro"
+        launcher = kind and not retro and status == AvailabilityStatus.AVAILABLE
+        # NULL means no file record. False means only installer data.
+        if has_files is False and not launcher:
+            continue
+        total += count
+        if has_files:
+            present += count
+        if has_files or launcher:
+            category = "retro" if retro else "pc" if kind else "other"
+            available[category] += count
+    return total, present, available
 
 
 async def dashboard_summary(db: AsyncSession) -> dict:
@@ -18,7 +75,6 @@ async def dashboard_summary(db: AsyncSession) -> dict:
     kinds = (
         MediaType.MOVIES,
         MediaType.SHOWS,
-        MediaType.GAMES,
         MediaType.SONGS,
         MediaType.BOOKS,
         MediaType.PHOTOS,
@@ -64,6 +120,7 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         counts[key] = counts.get(key, 0) + count
         with_files[key] = with_files.get(key, 0) + present
 
+    counts["GAMES"], with_files["GAMES"], games = await _game_counts(db)
     indexed = {kind.value: int(size or 0) for kind, size in sizes}
     catalog_bytes: dict[str, int] = {}
     for kind, size in indexed.items():
@@ -71,7 +128,9 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         key = "SONGS" if category == "MUSIC" else category or "OTHER"
         catalog_bytes[key] = catalog_bytes.get(key, 0) + size
     return {
+        "storage_alerts": await asyncio.to_thread(storage_alerts),
         "catalog": counts,
+        "available_games": games,
         "catalog_with_files": with_files,
         "catalog_bytes": catalog_bytes,
         "indexed_bytes": indexed,

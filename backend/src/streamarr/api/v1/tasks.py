@@ -152,6 +152,12 @@ AVAILABLE_TASKS: list[TaskInfo] = [
         category="cleanup",
     ),
     TaskInfo(
+        id="audit_game_library",
+        name="Inspect Game Library",
+        description="Check game files, installations and BIOS availability without changing files.",
+        category="cleanup",
+    ),
+    TaskInfo(
         id="cleanup_storage",
         name="Full Storage Cleanup",
         description="Run a full storage cleanup: temp files, old download records, orphaned media files, and duplicates.",
@@ -416,6 +422,7 @@ async def run_task(
             "retry_stuck_downloads",
             "cleanup_trickplay_cache",
             "cleanup_stale_transcoding_sessions",
+            "audit_game_library",
             "cleanup_storage",
             "backfill_age_ratings",
             "reindex_all",

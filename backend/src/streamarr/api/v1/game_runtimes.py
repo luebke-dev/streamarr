@@ -152,6 +152,23 @@ class Inventory(BaseModel):
     apps: list[Binding]
 
 
+@router.get("/audit")
+async def latest_game_audit(_admin: CurrentSuperuser):
+    from streamarr.services.game_audit import last_inspection
+
+    return await last_inspection()
+
+
+@router.post("/audit")
+async def audit_games(db: DatabaseSession, _admin: CurrentSuperuser, verify: bool = False):
+    from streamarr.services.game_audit import InspectionBusy, run_inspection
+
+    try:
+        return await run_inspection(db, verify)
+    except InspectionBusy as exc:
+        raise HTTPException(409, "Game inspection already running") from exc
+
+
 @router.get("/inventory", response_model=Inventory)
 async def inventory(db: DatabaseSession, admin: CurrentSuperuser):
     """Match private state keys without copying host paths into shared profiles."""
@@ -164,10 +181,7 @@ async def inventory(db: DatabaseSession, admin: CurrentSuperuser):
     bindings = {a.key: a for a in result.apps}
     for app in result.apps:
         app.games = []
-    by_ref = {}
-    for profile in await profiles.list_profiles(db):
-        by_ref[profile.name] = profile
-        by_ref[str(profile.guid)] = profile
+    by_ref = profiles.by_reference(await profiles.list_profiles(db))
     guids = []
     for key in bindings:
         try:

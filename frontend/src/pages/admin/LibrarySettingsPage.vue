@@ -2,6 +2,7 @@
   <q-page class="q-pa-md">
     <div class="text-h4 q-mb-md">{{ pageTitle }}</div>
 
+    <GameLibraryAudit v-if="lcType === 'games'" />
     <!-- Library Configuration Card -->
     <q-card flat bordered class="q-mb-md">
       <q-card-section>
@@ -358,6 +359,7 @@ import {
 } from 'src/services/libraryAdminService'
 import { useI18n } from 'vue-i18n'
 import ScoringConfigPanel from 'components/admin/ScoringConfigPanel.vue'
+import GameLibraryAudit from 'src/components/admin/GameLibraryAudit.vue'
 import QualityProfilePanel from 'components/admin/QualityProfilePanel.vue'
 import FormBanner from 'src/components/FormBanner.vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -415,9 +417,7 @@ const qpTab = ref('standard')
 const loadingQP = ref(false)
 const savingQP = ref(false)
 const QP_TYPES = ['movies', 'shows', 'music', 'books', 'games']
-const showQualityProfile = computed(
-  () => lcType.value && QP_TYPES.includes(lcType.value),
-)
+const showQualityProfile = computed(() => lcType.value && QP_TYPES.includes(lcType.value))
 
 // Computed
 // Centralized media-type metadata so page title, banner label and the

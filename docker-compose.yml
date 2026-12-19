@@ -162,6 +162,7 @@ services:
       - ${MUSIC_DIR:-${DATA_DIR:-./data}/library/music}:/library/music:rw,z
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
+      - ${LIGHTRAYS_HOST_STATE_DIR}:/state/lightrays:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/spotdl/downloads:/spotdl-downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z

@@ -10,6 +10,7 @@ import httpx
 
 from streamarr.database import sessionmanager
 from streamarr.services import DownloaderService, DownloadService
+from streamarr.services.download_status import note_retry
 from streamarr.services.downloader import WEBHOOK_DOWNLOADERS
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,15 @@ class DownloadRefreshWorker:
                 if downloader.type.lower() not in WEBHOOK_DOWNLOADERS.values()
             ]
 
+            from streamarr.services.download_control import DownloadControlService
+
             for iteration in range(6):
+                if downloaders:
+                    try:
+                        async with sessionmanager.session() as db:
+                            await DownloadControlService(db).protect_storage()
+                    except Exception:
+                        logger.exception("Storage check failed during queue refresh")
                 logger.info(
                     "Refreshing downloads (iteration %d/6)...",
                     iteration + 1,
@@ -111,6 +120,7 @@ class DownloadRefreshWorker:
             await retry_task.kiq(
                 str(media_guid), None, str(download.user_guid) if download.user_guid else None
             )
+            await note_retry(download.guid, "search")
         try:
             await client.remove_old(download.external_id)
         except Exception as exc:

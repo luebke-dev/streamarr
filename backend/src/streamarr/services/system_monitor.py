@@ -257,3 +257,26 @@ async def monitor_snapshot(db, interval):
         "downloaders": downloaders,
         "indexers": indexers,
     }
+
+
+async def playback_resources():
+    """Only expose recent host counters, without probing devices on every poll."""
+    from streamarr.services.metrics_sampler import _sampler_interval
+
+    try:
+        async with asyncio.timeout(0.3):
+            redis = await get_redis()
+            point = json.loads(await redis.lindex(_HISTORY, 0) or "null")
+        if point and 0 <= time.time() - point["at"] <= 3 * _sampler_interval():
+            return {
+                "at": point["at"],
+                "tx_bps": point.get("tx_bps"),
+                "gpus": [
+                    {"name": gpu["name"], "busy": gpu["busy"]}
+                    for gpu in point.get("gpus", [])
+                    if gpu.get("busy") is not None
+                ],
+            }
+    except Exception:
+        logger.debug("Playback counters unavailable", exc_info=True)
+    return None

@@ -21,6 +21,7 @@ from streamarr.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
+from streamarr.services.system_monitor import playback_resources
 from streamarr.services.transcoding_session import get_transcoding_session_service
 
 router = APIRouter()
@@ -75,7 +76,12 @@ async def active_playbacks(
                 }
             )
     rows.sort(key=lambda row: row.get("duration_seconds") or 0, reverse=True)
-    return {"sessions": rows, "active_count": len(rows), "unavailable": unavailable}
+    return {
+        "sessions": rows,
+        "active_count": len(rows),
+        "unavailable": unavailable,
+        "resources": await playback_resources() if rows else None,
+    }
 
 
 async def _live_game(session_id, db, admin):

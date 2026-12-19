@@ -46,3 +46,13 @@ export async function saveInactivitySettings(settings) {
 export async function getRunnerInventory() {
   return (await api.get('/api/game-runtimes/inventory')).data
 }
+
+export async function getLastGameAudit(signal) {
+  return (await api.get('/api/game-runtimes/audit', { signal })).data
+}
+
+export async function inspectGameLibrary(verify, signal) {
+  return (
+    await api.post('/api/game-runtimes/audit', null, { params: { verify }, timeout: 95000, signal })
+  ).data
+}

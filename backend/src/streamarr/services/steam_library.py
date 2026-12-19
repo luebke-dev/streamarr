@@ -312,7 +312,13 @@ def _parse_appmanifest(path: Path) -> dict | None:
         return None
     raw_name = _get_ci(state, "name")
     name = raw_name.strip() if isinstance(raw_name, str) and raw_name.strip() else None
-    return {"app_id": app_id, "name": name, "installed": True}
+    # Older manifests omit StateFlags. New ones can exist during a partial download.
+    flags = _get_ci(state, "StateFlags")
+    installed = flags is None or (
+        isinstance(flags, str) and flags.isascii() and flags.isdigit()
+        and len(flags) <= 10 and bool(int(flags) & 4)
+    )
+    return {"app_id": app_id, "name": name, "installed": installed}
 
 
 def _collect_owned_app_ids(steam_dir: Path) -> Iterator[str]:
@@ -393,7 +399,7 @@ def read_steam_library(steam_home: str | os.PathLike) -> list[dict]:
             existing = games.get(app_id)
             if existing and existing.get("installed") and name is None:
                 name = existing.get("name")
-            games[app_id] = {"app_id": app_id, "name": name, "installed": True}
+            games[app_id] = {"app_id": app_id, "name": name, "installed": entry["installed"] or bool(existing and existing["installed"])}
 
     # 2) Owned games from localconfig.vdf; never override an installed entry.
     for steam_dir in steam_dirs:
