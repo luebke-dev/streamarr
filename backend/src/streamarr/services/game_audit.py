@@ -353,10 +353,12 @@ def _launcher(row, profile, retro, by_platform, folders, steam_ids, verified, re
             report("external", row)
 
 
-def _inspect(rows, runtimes, verify):
+def _inspect(rows, runtimes, verify, budget=75):
     root = Path(profiles.GAMES_LIBRARY_CONTAINER).resolve()
-    deadline = time.monotonic() + 75
-    storage, steam_ids, incomplete = _pc_storage(root, deadline)
+    start = time.monotonic()
+    deadline = start + budget
+    # Reserve time for ROMs even if the PC tree is on a busy network mount.
+    storage, steam_ids, incomplete = _pc_storage(root, start + budget * 0.6)
     folders = {
         ReleaseParser.normalize_title(group["folder"])
         for group in storage
@@ -458,24 +460,27 @@ class InspectionBusy(Exception):
     pass
 
 
-async def run_inspection(db, verify=False):
+async def run_inspection(db, verify=False, *, scheduled=False):
     from streamarr.services.redis_client import get_redis
 
     cache = await get_redis()
-    lock = cache.lock("games:audit:lock", timeout=180, blocking=False)
+    budget = 600 if scheduled else 75
+    lock = cache.lock("games:audit:lock", timeout=budget + 90, blocking=False)
     if not await lock.acquire():
         raise InspectionBusy
     try:
-        report = await inspect_library(db, verify)
+        report = await inspect_library(db, verify, budget=budget)
         report["checked_at"] = int(time.time())
-        await cache.set(_REPORT, json.dumps(report), ex=3 * 86400)
+        previous = await last_inspection() if report["incomplete"] else None
+        if not previous or previous["incomplete"]:
+            await cache.set(_REPORT, json.dumps(report), ex=3 * 86400)
         return report
     finally:
         if await lock.owned():
             await lock.release()
 
 
-async def inspect_library(db, verify=False):
+async def inspect_library(db, verify=False, *, budget=75):
     lr = MediaItem.extra_data["lightrays"]
     rows = (
         await db.execute(
@@ -490,8 +495,10 @@ async def inspect_library(db, verify=False):
             )
             .outerjoin(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
             .where(MediaItem.media_type == MediaType.GAMES)
-            .order_by(MediaItem.title, MediaFile.file_path)
+            .order_by(
+                MediaFile.file_path.is_not(None), MediaItem.title, MediaFile.file_path
+            )
         )
     ).all()
     runtimes = profiles.by_reference(await profiles.list_profiles(db))
-    return await asyncio.to_thread(_inspect, rows, runtimes, verify)
+    return await asyncio.to_thread(_inspect, rows, runtimes, verify, budget)

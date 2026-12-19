@@ -141,3 +141,17 @@ def test_opera_bios_requires_supported_name_and_contents(tmp_path, monkeypatch):
     assert _bios_file("3do", file)
     renamed = file.rename(tmp_path / "other.bin")
     assert not _bios_file("3do", renamed)
+
+
+async def test_partial_scan_keeps_complete_report(client, admin_headers, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from streamarr.services import game_audit
+
+    scan = AsyncMock(side_effect=[{"incomplete": False}, {"incomplete": True}])
+    monkeypatch.setattr(game_audit, "inspect_library", scan)
+    full = await client.post(URL, headers=admin_headers)
+    assert full.status_code == 200
+    partial = await client.post(URL, headers=admin_headers)
+    assert partial.json()["incomplete"]
+    assert (await client.get(URL, headers=admin_headers)).json() == full.json()

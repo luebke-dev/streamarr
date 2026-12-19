@@ -143,7 +143,7 @@ async def audit_game_library() -> dict:
 
     async with sessionmanager.session() as db:
         try:
-            report = await run_inspection(db)
+            report = await run_inspection(db, scheduled=True)
         except InspectionBusy:
             return {"skipped": True}
     return {
