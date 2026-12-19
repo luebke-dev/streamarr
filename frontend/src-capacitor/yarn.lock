@@ -2,20 +2,20 @@
 # yarn lockfile v1
 
 
-"@capacitor/android@^7.0.0":
+"@capacitor/android@^7.6.11":
   version "7.6.11"
   resolved "https://registry.yarnpkg.com/@capacitor/android/-/android-7.6.11.tgz#f462365301b98ec645862f71767dd019c11ef706"
   integrity sha512-ukNpc4yWUAn6p69kL6PbhtdyCc0bhA5+0RJ2P1wb+6HsBl0/p/YH3qI7bfjNLorSxPUm5eyqO80w/c4ylvkH6w==
 
-"@capacitor/app@^7.0.0":
+"@capacitor/app@^7.1.2":
   version "7.1.2"
   resolved "https://registry.yarnpkg.com/@capacitor/app/-/app-7.1.2.tgz#6b97ac3c36fc21a905142bb7b99f27b9bcbee48b"
   integrity sha512-d4I/oF/PRu4megL7/IGKYfe5j7yzSON1FRFgq6kH+m5kH6g7V+wyjHRLauCzGNjdRx4S+nWOumINds0qcRBtKg==
 
-"@capacitor/cli@^7.6.9":
-  version "7.6.9"
-  resolved "https://registry.yarnpkg.com/@capacitor/cli/-/cli-7.6.9.tgz#d1d5cb38d94410e0eca8039b98144fb88e977df5"
-  integrity sha512-QBDEf38yBAFTJehbi5FvAmhDWV1I/e7Zr3Z6XX0Bj+9T+/OY5EkGbw5/1e+3oIyyeepq3WtdSkLWHs3VNH2gCA==
+"@capacitor/cli@^7.6.11":
+  version "7.6.11"
+  resolved "https://registry.yarnpkg.com/@capacitor/cli/-/cli-7.6.11.tgz#bbfed77322147ebcccce2eb471a1e3c70dbc1bd8"
+  integrity sha512-rmbToOSlm4xGB06kH45U8aFgFsVF0tOMsrgr7YpJlaRDaO/F1tf0dTOWnKsOLfOVPF4e+V2qGv4I0AmLokynPw==
   dependencies:
     "@ionic/cli-framework-output" "^2.2.8"
     "@ionic/utils-subprocess" "^3.0.1"
@@ -35,10 +35,10 @@
     tslib "^2.8.1"
     xml2js "^0.6.2"
 
-"@capacitor/core@^7.6.9":
-  version "7.6.9"
-  resolved "https://registry.yarnpkg.com/@capacitor/core/-/core-7.6.9.tgz#5f33353b06bfa7dbb727046a40ee9fc36f8e7d9c"
-  integrity sha512-4DOh/xySC9S5ryhUIqpOppasIyi2WiTdF0JuZ/2DEs+vf5eunRzHDdNYBp1snA3faHciTw/3SVGXfR+WkYxsMA==
+"@capacitor/core@^7.6.11":
+  version "7.6.11"
+  resolved "https://registry.yarnpkg.com/@capacitor/core/-/core-7.6.11.tgz#8ec67ca90b451802ef10c1524e1ae10097e7339a"
+  integrity sha512-A5nsGGrbne4G067p67H+wT0Nu46kIuWC8vMm0fButl8R7ia7x+j+pwAjEVfkz7ilPu6C0Ab3gwNhLIWp0kLXfQ==
   dependencies:
     tslib "^2.1.0"
 
