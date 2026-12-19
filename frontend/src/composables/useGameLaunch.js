@@ -10,6 +10,7 @@ import {
   gameSourceFps,
   hasTouchGameControls,
   readPreferences,
+  gameQualityKey,
   streamSize,
   webVideoRate,
 } from 'src/utils/gamePreferences'
@@ -36,6 +37,7 @@ function isDnsFailure(error) {
 
 export function useGameLaunch({
   onDetached,
+  userId = () => null,
   attachment = () => null,
   uuid,
   status,
@@ -57,7 +59,9 @@ export function useGameLaunch({
   // the plan's architecture rule is that every video output is native, and the
   // webview is UI chrome (ADR 001). The two paths share the platform picker and
   // the status handling; only the player differs.
+  const qualityScope = (id) => gameQualityKey(userId(), id)
   const native = useNativeGameStream({
+    qualityScope,
     selectedResolution,
     onEnded: (phase) => {
       // The shell's session ended, so this is not an error. `goBack` is the
@@ -72,7 +76,7 @@ export function useGameLaunch({
 
   async function fetchGamePlatforms() {
     if (attachment()) return []
-    selectedResolution.value = readPreferences().resolution
+    selectedResolution.value = readPreferences(qualityScope(uuid.value)).resolution
     try {
       gamePlatforms.value = await getGamePlatforms(uuid.value)
     } catch (error) {
@@ -111,7 +115,7 @@ export function useGameLaunch({
       const width = Math.max(64, Math.min(7680, evenWidth))
       const height = Math.max(64, Math.min(4320, evenHeight))
 
-      const saved = readPreferences()
+      const saved = readPreferences(qualityScope(game))
       if (!target && selectedResolution.value) saved.resolution = selectedResolution.value
       const prefs = isAndroidApp()
         ? {

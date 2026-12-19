@@ -4,7 +4,13 @@ import { getMediaStreams } from 'src/composables/usePlay'
 import { useNativeQuality } from 'src/composables/useNativeQuality'
 import { useGameQuality } from 'src/composables/useGameQuality'
 import { adaptVideo } from 'src/utils/gameAdaptation'
-import { defaults } from 'src/utils/gamePreferences'
+import {
+  defaults,
+  gameQualityKey,
+  gameProfile,
+  readPreferences,
+  writePreferences,
+} from 'src/utils/gamePreferences'
 
 vi.mock('src/composables/usePlay', () => ({
   getMediaStreams: vi.fn(),
@@ -95,4 +101,50 @@ describe('playback quality', () => {
       scaleIndex: 1,
     })
   })
+})
+
+it('isolates per-game quality by account and inherits untouched networks', async () => {
+  const scope = effectScope()
+  const original = readPreferences()
+  const key = gameQualityKey('a', 'game')
+  const state = ref({ network: 'wifi' })
+  try {
+    writePreferences({ ...defaults, networkProfiles: { cellular: { fps: 30, bitrate: 8 } } })
+    const player = { applyQuality: vi.fn() }
+    const game = scope.run(() =>
+      useGameQuality({
+        desktop: true,
+        saved: readPreferences(key),
+        qualityScope: key,
+        props: {
+          get desktopState() {
+            return state.value
+          },
+          launchResolution: '2560x1440',
+        },
+        player: () => player,
+      }),
+    )
+    game.changeQualityScope(true)
+    game.quality.value.fps = 120
+    game.changeAdaptation()
+    expect(gameProfile(readPreferences(key), 'wifi').fps).toBe(120)
+    expect(readPreferences(key).resolution).toBe('2560x1440')
+    for (const other of [gameQualityKey('b', 'game'), gameQualityKey('a', 'second'), undefined]) {
+      expect(gameProfile(readPreferences(other), 'wifi').fps).toBe(60)
+      expect(readPreferences(other).resolution).toBe('auto')
+    }
+    state.value.network = 'cellular'
+    await nextTick()
+    expect(game.quality.value.fps).toBe(30)
+    state.value.network = 'wifi'
+    await nextTick()
+    expect(game.quality.value.fps).toBe(120)
+    game.changeQualityScope(false)
+    expect(game.quality.value.fps).toBe(60)
+    expect(readPreferences(key).resolution).toBe('auto')
+  } finally {
+    scope.stop()
+    writePreferences(original)
+  }
 })

@@ -101,7 +101,7 @@ export function emptyGameState() {
   }
 }
 
-export function useNativeGameStream({ onEnded, selectedResolution } = {}) {
+export function useNativeGameStream({ onEnded, selectedResolution, qualityScope } = {}) {
   const state = ref(emptyGameState())
   // The controllers are a single resource: while a game runs it owns them, and
   // the couch interface must stop polling or the two would split the event
@@ -117,7 +117,7 @@ export function useNativeGameStream({ onEnded, selectedResolution } = {}) {
       }
       return null
     }
-    const prefs = readPreferences()
+    const prefs = readPreferences(qualityScope?.(itemGuid))
     if (!joinSession && selectedResolution?.value) prefs.resolution = selectedResolution.value
     prefs.shortcuts = shortcutMap(prefs.shortcuts)
     const profile = prefs.touchProfiles?.[itemGuid]

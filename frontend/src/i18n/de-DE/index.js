@@ -2223,6 +2223,7 @@ export default {
     networkProfile: 'Aktives Profil',
     adaptiveAndroid: 'Bitrate, Auflösung und FPS an Verbindung, Wärme und Akkustand anpassen',
     nextFps: 'Über {fps} FPS ab dem nächsten Spielstart',
+    gameQualityOverride: 'Streamqualität nur für dieses Spiel speichern',
     adaptive: 'Bitrate und FPS automatisch anpassen',
     relayProbeFailed: 'TURN nicht erreichbar. Direktverbindung wird versucht.',
     viaTurn: 'Über TURN',

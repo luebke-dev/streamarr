@@ -11,7 +11,8 @@ import {
   writePreferences,
 } from 'src/utils/gamePreferences'
 
-export function useGameQuality({ saved, android, desktop, props, player }) {
+export function useGameQuality({ saved, qualityScope, android, desktop, props, player }) {
+  const individualQuality = ref(Boolean(qualityScope && saved.gameQuality?.[qualityScope]))
   let qualityTimer
   const linkInfo = ref({})
   const network = ref(
@@ -70,14 +71,37 @@ export function useGameQuality({ saved, android, desktop, props, player }) {
     clearTimeout(qualityTimer)
     qualityTimer = null
     const prefs = readPreferences()
-    const { fps, bitrate, adaptive, ...shared } = quality.value
+    const { fps, bitrate, adaptive, framePacing, ...shared } = quality.value
     const profile = { fps, bitrate: autoRate.value ? 0 : bitrate, adaptive }
-    writePreferences({
-      ...prefs,
-      ...gameProfilePatch(prefs, android || desktop ? network.value : null, profile),
-      ...shared,
-    })
+    const local = individualQuality.value
+    const target = local ? prefs.gameQuality?.[qualityScope] || {} : prefs
+    const patch = {
+      ...gameProfilePatch(target, android || desktop ? network.value : null, profile),
+      framePacing,
+    }
+    if (local) {
+      if (props.launchResolution) patch.resolution = props.launchResolution
+      prefs.gameQuality = { ...prefs.gameQuality, [qualityScope]: { ...target, ...patch } }
+    } else {
+      Object.assign(prefs, patch)
+    }
+    writePreferences({ ...prefs, ...shared })
     player().applyQuality()
+  }
+  function changeQualityScope(enabled) {
+    if (!qualityScope || individualQuality.value === enabled) return
+    flushQuality()
+    individualQuality.value = enabled
+    if (enabled) return tuneQuality()
+    const prefs = readPreferences()
+    delete prefs.gameQuality?.[qualityScope]
+    writePreferences(prefs)
+    const previous = quality.value.framePacing
+    const adaptive = quality.value.adaptive
+    quality.value.framePacing = prefs.framePacing
+    applyProfile(android || desktop ? gameProfile(prefs, network.value) : prefs)
+    if (android && (previous !== prefs.framePacing || adaptive !== quality.value.adaptive))
+      player().renegotiate()
   }
   function changeAdaptation() {
     tuneQuality()
@@ -101,7 +125,10 @@ export function useGameQuality({ saved, android, desktop, props, player }) {
     if (network.value === next) return
     if (qualityTimer) tuneQuality()
     network.value = next
-    const profile = gameProfile(readPreferences(), next)
+    applyProfile(gameProfile(readPreferences(qualityScope), next))
+  }
+  function applyProfile({ fps, bitrate, adaptive }) {
+    const profile = { fps, bitrate, adaptive }
     autoRate.value = !profile.bitrate
     Object.assign(quality.value, profile, {
       bitrate: profile.bitrate || suggestedRate(profile.fps),
@@ -172,6 +199,8 @@ export function useGameQuality({ saved, android, desktop, props, player }) {
     forceSaving,
     toggleSaving,
     effective,
+    individualQuality,
+    changeQualityScope,
     changeAdaptation,
     changePacing,
     setManualRate,

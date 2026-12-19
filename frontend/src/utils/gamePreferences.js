@@ -88,9 +88,23 @@ export const defaults = {
   mouseSpeed: 1,
   deadzone: 0.15,
 }
-export function readPreferences() {
+// Keep controller layouts and capture permissions out of per-title quality overrides.
+export function gameQualityKey(user, game) {
+  return user && game ? JSON.stringify([user, game]) : ''
+}
+export function gameQualitySettings(settings, scope) {
+  const local = scope && settings.gameQuality?.[scope]
+  if (!local) return settings
+  const result = { ...settings }
+  for (const field of ['resolution', 'framePacing', 'fps', 'bitrate', 'adaptive']) {
+    if (local[field] != null) result[field] = local[field]
+  }
+  result.networkProfiles = { ...settings.networkProfiles, ...local.networkProfiles }
+  return result
+}
+export function readPreferences(scope) {
   try {
-    return { ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') }
+    return gameQualitySettings({ ...defaults, ...JSON.parse(localStorage.getItem(key) || '{}') }, scope)
   } catch {
     return { ...defaults }
   }

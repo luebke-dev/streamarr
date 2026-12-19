@@ -453,6 +453,7 @@ const {
   stopNativeGameStream,
   toggleGameFullscreen,
 } = useGameLaunch({
+  userId: () => authStore.user?.guid,
   onDetached: leaveGame,
   attachment: () => route.query.session ? { session_id: route.query.session, mode: route.query.mode } : null,
   uuid,

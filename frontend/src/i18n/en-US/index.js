@@ -2603,6 +2603,7 @@ export default {
     networkProfile: 'Active profile',
     adaptiveAndroid: 'Adapt bitrate, resolution and FPS to network, temperature and battery level',
     nextFps: 'Above {fps} FPS from the next game launch',
+    gameQualityOverride: 'Save stream quality for this game only',
     adaptive: 'Adapt bitrate and FPS automatically',
     relayProbeFailed: 'TURN unavailable. Trying a direct connection.',
     viaTurn: 'Via TURN',

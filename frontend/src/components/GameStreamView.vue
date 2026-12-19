@@ -235,6 +235,13 @@
             @update:model-value="saveWarnings"
           />
           <q-toggle
+            v-if="qualityScope"
+            :model-value="individualQuality"
+            dense
+            :label="$t('playPage.gameQualityOverride')"
+            @update:model-value="changeQualityScope"
+          />
+          <q-toggle
             v-model="quality.adaptive"
             dense
             :label="$t(android ? 'playPage.adaptiveAndroid' : 'playPage.adaptive')"
@@ -1223,6 +1230,7 @@ import {
   hasTouchGameControls,
   twitchOptions,
   readPreferences,
+  gameQualityKey,
   writePreferences,
 } from 'src/utils/gamePreferences'
 
@@ -1294,7 +1302,8 @@ const immersive = ref(false)
 const touchDevice = desktop || hasTouchGameControls()
 const auth = useAuthStore()
 const { controls, personal, selectProfile, flush, layouts } = useGameControlProfile(props.gameId, auth)
-const saved = readPreferences()
+const qualityScope = gameQualityKey(auth.user?.guid, props.gameId)
+const saved = readPreferences(qualityScope)
 const shortcuts = shortcutMap(saved.shortcuts)
 const warningsEnabled = ref(saved.warnings !== false)
 function saveWarnings(warnings) {
@@ -1303,8 +1312,8 @@ function saveWarnings(warnings) {
 const {
   linkInfo, network, sourceFps, sourceSize, quality, device, batteryTime, forceSaving, toggleSaving,
   effective, changeAdaptation, changePacing, setManualRate, queueQuality, syncNetwork,
-  trackStreamQuality, flushQuality,
-} = useGameQuality({ saved, android, desktop, props, player: () => stream })
+  trackStreamQuality, flushQuality, individualQuality, changeQualityScope,
+} = useGameQuality({ saved, qualityScope, android, desktop, props, player: () => stream })
 const hiddenTools = ref(Array.isArray(saved.hiddenTools) ? saved.hiddenTools : [])
 const shown = (key) => !touchDevice || !hiddenTools.value.includes(key)
 function toggleTool(key) {
