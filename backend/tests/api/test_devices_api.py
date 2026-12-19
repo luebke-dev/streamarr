@@ -1500,6 +1500,57 @@ async def test_remote_video_scene_uses_own_device_and_actual_position(
     assert frame.getpixel((16, 9))[0] > 230
 
 
+@pytest.mark.parametrize("kind", [MediaType.MOVIES, MediaType.EPISODES])
+async def test_companion_scene_requires_fresh_owned_game_playback(
+    client, db_session, test_user, test_user2, user_headers, tmp_path, monkeypatch, kind
+):
+    from types import SimpleNamespace
+
+    from PIL import Image
+
+    from streamarr.services import lightrays, trickplay
+
+    # A companion has its own position and needs no primary device playback.
+    video = await _create_media_item(db_session)
+    video.media_type = kind
+    await _create_media_file(db_session, video)
+    await db_session.commit()
+    monkeypatch.setattr(trickplay, "cache_dir", lambda _: tmp_path)
+    Image.new("RGB", (320, 180), "red").save(tmp_path / "sprite_002.webp")
+
+    sid = str(uuid.uuid4())
+    await lightrays.record_session(
+        user_id=str(test_user.guid), session_id=sid, media_id=str(uuid.uuid4())
+    )
+    url = f"/api/devices/game/{sid}/scene/{video.guid}"
+    media = {
+        "kind": "episode" if kind == MediaType.EPISODES else "movie",
+        "guid": str(video.guid),
+        "position": 1125.7,
+        "paused": False,
+    }
+    await lightrays.update_session_context(sid, {"media": media})
+    response = await client.get(url, headers=user_headers)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "image/jpeg"
+    assert "no-store" in response.headers["cache-control"]
+
+    with monkeypatch.context() as patch:
+        expired = lightrays.time.time() + 13
+        patch.setattr(lightrays, "time", SimpleNamespace(time=lambda: expired))
+        assert (await client.get(url, headers=user_headers)).status_code == 404
+
+    for changes in ({"paused": True}, {"parked": True}, {"guid": str(uuid.uuid4())}):
+        await lightrays.update_session_context(sid, {"media": media | changes})
+        assert (await client.get(url, headers=user_headers)).status_code == 404
+
+    await lightrays.update_session_context(sid, {"media": media})
+    await lightrays.record_session(
+        user_id=str(test_user2.guid), session_id=sid, media_id=str(uuid.uuid4())
+    )
+    assert (await client.get(url, headers=user_headers)).status_code == 404
+
+
 async def test_media_push_snapshot_only_connected_owned_non_game(client, db_session, test_user, test_user2, user_headers, monkeypatch):
     from streamarr.services.websocket import get_websocket_manager
 

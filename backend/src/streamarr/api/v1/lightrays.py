@@ -18,7 +18,7 @@ from streamarr.api.dependencies import (
 )
 from streamarr.api.v1.game_push import queue_sync, session_cards
 from streamarr.api.v1.game_push import router as push_router
-from streamarr.models.media import MediaType
+from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.user import User
 from streamarr.services.admin_playbacks import history_entry, playback_changed
 from streamarr.services.cloud import game_ice
@@ -482,7 +482,19 @@ async def active_sessions(
     owner = str(current_user.guid)
     cards = await session_cards(owner, session, previews)
     if live_preview and previews:
+        # Active games may have fallen out of the limited continue-watching history.
+        ids = [UUID(card["media_id"]) for card in cards if card.get("media_id")]
+        years = {}
+        if ids:
+            dates = await session.execute(
+                select(MediaItem.guid, MediaItem.release_date).where(
+                    MediaItem.guid.in_(ids), MediaItem.media_type == MediaType.GAMES
+                )
+            )
+            years = {str(guid): date.year for guid, date in dates if date}
         for card in cards:
+            if year := years.get(card.get("media_id")):
+                card["year"] = year
             # The preview endpoint uses a separate ticket namespace. Never
             # issue a playable session ticket to a library card.
             ticket = create_lightrays_token(

@@ -1163,19 +1163,49 @@ async def get_device_video_scene(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Only the account's current movie or episode, at the device-reported position."""
+    device = await DeviceService(session).get_by_device_id(current_user.guid, device_id)
+    if not device or not device.is_active or device.current_media_guid != media_guid:
+        raise HTTPException(status_code=404, detail="Playback not found")
+    return await _current_video_scene(session, current_user, media_guid, device.current_playback_position or 0)
+
+
+@router.get("/game/{session_id}/scene/{media_guid}")
+async def get_companion_video_scene(
+    session_id: str,
+    media_guid: UUID,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+):
+    """Use the game owner's latest PiP heartbeat, independently of primary playback."""
+    from ...services import lightrays
+
+    record = await lightrays.get_session_record(session_id)
+    if not record or record["user_id"] != str(current_user.guid):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    context = await lightrays.get_session_context(session_id)
+    media = context.get("media") or {}
+    if (
+        media.get("guid") != str(media_guid)
+        or media.get("kind") not in ("movie", "episode")
+        or media.get("paused")
+        or media.get("parked")
+        or not 0 <= context.get("media_age_seconds", -1) <= 12
+    ):
+        raise HTTPException(status_code=404, detail="Playback not found")
+    return await _current_video_scene(session, current_user, media_guid, int(media["position"]))
+
+
+async def _current_video_scene(session: AsyncSession, user: User, media_guid: UUID, position: int):
     import asyncio
 
     from fastapi import Response
 
     from ...services.media_access import require_media_play_access
 
-    device = await DeviceService(session).get_by_device_id(current_user.guid, device_id)
-    if not device or not device.is_active or device.current_media_guid != media_guid:
-        raise HTTPException(status_code=404, detail="Playback not found")
     item = await session.get(MediaItem, media_guid)
     if not item or item.media_type not in (MediaType.MOVIES, MediaType.EPISODES):
         raise HTTPException(status_code=404, detail="Playback not found")
-    user, permissions = await _get_device_permission_context(session, current_user, device)
+    permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     require_media_play_access(user, permissions, item)
     paths = (await session.scalars(
         select(MediaFile.file_path).where(MediaFile.media_item_guid == media_guid).limit(2)
@@ -1183,7 +1213,7 @@ async def get_device_video_scene(
     # Do not guess the edition when two different cuts are available.
     headers = {"Cache-Control": "private, no-store"}
     if len(paths) == 1:
-        frame = await asyncio.to_thread(_video_scene, paths[0], device.current_playback_position or 0)
+        frame = await asyncio.to_thread(_video_scene, paths[0], position)
         if frame:
             return Response(frame, media_type="image/jpeg", headers=headers)
     return Response(status_code=204, headers=headers)
