@@ -16,7 +16,7 @@ FROM docker.io/library/archlinux:latest
 # DXVK release baked into the image (installed into each WINEPREFIX at
 # runtime by /opt/streamarr/setup_dxvk). v3.0 still ships d3d9.dll, which is
 # what WoW 3.3.5 needs.
-ARG DXVK_VERSION=3.0
+ARG DXVK_VERSION=3.2.1
 
 # ---------------------------------------------------------------------------
 # System packages
