@@ -218,20 +218,20 @@ pub async fn get_control(State(state): State<AppState>) -> Json<ControlResponse>
     })
 }
 
-pub async fn pause_all(State(state): State<AppState>) -> Json<ControlResponse> {
-    state.control.set_paused(true);
-    Json(ControlResponse {
+pub async fn pause_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
+    state.control.persist_pause(&state.db, true).map_err(|e| AppError::Download(e.to_string()))?;
+    Ok(Json(ControlResponse {
         paused: true,
         speed_limit_kbps: state.control.speed_limit_kbps(),
-    })
+    }))
 }
 
-pub async fn resume_all(State(state): State<AppState>) -> Json<ControlResponse> {
-    state.control.set_paused(false);
-    Json(ControlResponse {
+pub async fn resume_all(State(state): State<AppState>) -> Result<Json<ControlResponse>, AppError> {
+    state.control.persist_pause(&state.db, false).map_err(|e| AppError::Download(e.to_string()))?;
+    Ok(Json(ControlResponse {
         paused: false,
         speed_limit_kbps: state.control.speed_limit_kbps(),
-    })
+    }))
 }
 
 #[derive(Deserialize)]

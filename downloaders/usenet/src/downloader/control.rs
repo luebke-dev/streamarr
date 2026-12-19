@@ -11,6 +11,7 @@ use tokio::sync::Notify;
 
 pub struct DownloadControl {
     paused: AtomicBool,
+    pause_change: Mutex<()>,
     /// Wakes parked workers when the global pause is lifted.
     resume: Notify,
     /// Speed cap in bytes/sec; 0 = unlimited.
@@ -27,6 +28,7 @@ impl DownloadControl {
     pub fn new(speed_limit_kbps: u64) -> Self {
         Self {
             paused: AtomicBool::new(false),
+            pause_change: Mutex::new(()),
             resume: Notify::new(),
             limit_bps: AtomicU64::new(speed_limit_kbps.saturating_mul(1024)),
             bucket: Mutex::new(TokenBucket {
@@ -40,6 +42,23 @@ impl DownloadControl {
         self.paused.load(Ordering::Acquire)
     }
 
+    pub fn persist_pause(
+        &self,
+        db: &crate::db::Database,
+        paused: bool,
+    ) -> Result<(), rusqlite::Error> {
+        let _guard = self.pause_change.lock().unwrap_or_else(|e| e.into_inner());
+        // Always stop writers even if SQLite itself ran out of space.
+        if paused {
+            self.set_paused(true);
+        }
+        db.save_pause(paused)?;
+        if !paused {
+            self.set_paused(false);
+        }
+        Ok(())
+    }
+
     pub fn set_paused(&self, paused: bool) {
         self.paused.store(paused, Ordering::Release);
         if !paused {
@@ -50,8 +69,12 @@ impl DownloadControl {
     /// Park until the global pause is lifted (returns immediately if not
     /// paused). Workers also re-check job-level pause after this.
     pub async fn wait_if_paused(&self) {
-        while self.is_paused() {
-            self.resume.notified().await;
+        loop {
+            let notified = self.resume.notified();
+            if !self.is_paused() {
+                return;
+            }
+            notified.await;
         }
     }
 
@@ -96,6 +119,27 @@ impl DownloadControl {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queue_pause_survives_restart() {
+        let path = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let ctl = DownloadControl::new(0);
+        for paused in [true, false] {
+            let db = crate::db::Database::open(&path).unwrap();
+            assert_ne!(db.queue_paused().unwrap(), paused);
+            ctl.persist_pause(&db, paused).unwrap();
+            assert_eq!(ctl.is_paused(), paused);
+            drop(db);
+            assert_eq!(
+                crate::db::Database::open(&path)
+                    .unwrap()
+                    .queue_paused()
+                    .unwrap(),
+                paused
+            );
+        }
+        std::fs::remove_file(path).unwrap();
+    }
 
     #[tokio::test]
     async fn wait_if_paused_unblocks_on_resume() {

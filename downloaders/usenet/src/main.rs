@@ -51,6 +51,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let webhook_client = Arc::new(WebhookClient::new(config.webhooks.clone(), db.outbox())?);
     let control = Arc::new(DownloadControl::new(config.download.speed_limit_kbps));
 
+    control.set_paused(db.queue_paused().map_err(|e| e.to_string())?);
     tokio::spawn(webhook_client.clone().redelivery_loop());
 
     // Restore pending jobs from DB
