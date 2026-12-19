@@ -105,14 +105,23 @@ export default defineComponent({
     const history = ref([])
     const sessions = ref([])
     const supportsGames = computed(() => !props.contentType || props.contentType === 'game')
-    const continueWatchingItems = computed(() => mergeLiveGames(history.value, sessions.value))
-    const playing = useActivePlayback(() =>
-      props.contentType !== 'game' && history.value.length ? authStore.user?.guid : null,
+    const supportsSessions = computed(() => props.contentType !== 'book')
+    const continueWatchingItems = computed(() =>
+      supportsGames.value ? mergeLiveGames(history.value, sessions.value) : history.value,
     )
+    const playing = useActivePlayback(
+      () => (props.contentType !== 'game' && history.value.length ? authStore.user?.guid : null),
+      sessions,
+    )
+    const mediaIds = (item) => [
+      item.episode_guid,
+      item.movie_guid,
+      item.song_guid,
+      item.media_item?.guid,
+    ]
     function isActive(item) {
       if (['game', 'games'].includes(item.content_type)) return Boolean(item.live)
-      const id = item.media_item?.guid || item.episode_guid || item.movie_guid || item.song_guid
-      return playing.value.has(id)
+      return mediaIds(item).some((id) => id && playing.value.has(id))
     }
     let generation = 0
     let pending = null
@@ -120,7 +129,7 @@ export default defineComponent({
       if (
         document.hidden ||
         authStore.gamingEnabled === false ||
-        !supportsGames.value ||
+        !supportsSessions.value ||
         !authStore.user?.guid ||
         pending === generation
       )
@@ -128,7 +137,7 @@ export default defineComponent({
       const version = generation
       pending = version
       try {
-        const games = await activeGames()
+        const games = await activeGames(supportsGames.value)
         if (version === generation) sessions.value = games
       } catch {
         if (version === generation) sessions.value = []
@@ -139,15 +148,18 @@ export default defineComponent({
     // Refresh session metadata, preview tickets and fallback snapshots independently of video.
     const timer = useInterval(refreshSessions, 15000)
     const previewTimer = useInterval(refreshSessions, 8500)
-    watch(() => sessions.value.length > 0, (live) => {
-      if (live) {
-        timer.stop()
-        previewTimer.start()
-      } else {
-        previewTimer.stop()
-        if (supportsGames.value && authStore.user?.guid) timer.start()
-      }
-    })
+    watch(
+      () => sessions.value.length > 0,
+      (live) => {
+        if (live) {
+          timer.stop()
+          previewTimer.start()
+        } else {
+          previewTimer.stop()
+          if (supportsSessions.value && authStore.user?.guid) timer.start()
+        }
+      },
+    )
     function navigateToPlay(item) {
       if (!item.live) return playHistory(item)
       if (canJoinGame(item.live)) return router.push(gameRoute(item.live))
@@ -190,6 +202,28 @@ export default defineComponent({
       }
     }
 
+    // A companion can switch episodes while this page stays open. Fetch history
+    // only when the playing item changes and its card is missing.
+    watch(
+      () => [...playing.value].sort().join(','),
+      () => {
+        if (loading.value || !authStore.user?.guid) return
+        const ids = new Set(history.value.flatMap(mediaIds))
+        if (
+          sessions.value.some(({ context }) => {
+            const media = context?.media
+            const kind = media?.kind === 'song' ? 'music' : media?.kind
+            return (
+              (!props.contentType || props.contentType === kind) &&
+              playing.value.has(media?.guid) &&
+              !ids.has(media.guid)
+            )
+          })
+        )
+          void loadContinueWatching(generation)
+      },
+    )
+
     const removeFromContinueWatching = async (item) => {
       await removeItem(item, history)
     }
@@ -202,9 +236,14 @@ export default defineComponent({
         sessions.value = []
         timer.stop()
         if (!authStore.user?.guid) return
-        loadContinueWatching(generation)
-        if (supportsGames.value) {
-          refreshSessions()
+        const version = generation
+        const loaded = loadContinueWatching(version)
+        if (supportsSessions.value) {
+          if (supportsGames.value) void refreshSessions()
+          else
+            void loaded.then(() => {
+              if (version === generation && history.value.length) void refreshSessions()
+            })
           timer.start()
         }
       },
@@ -282,26 +321,40 @@ export default defineComponent({
   padding: 3px;
   border-radius: inherit;
   background: linear-gradient(115deg, #18edce, #38a7ff 28%, #a777ff 55%, #ff59ad 78%, #ffab58);
-  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
   -webkit-mask-composite: xor;
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
   mask-composite: exclude;
 }
 
 @media (prefers-reduced-motion: no-preference) {
   .live-frame::after {
-    animation: live-frame 1.6s ease-in-out infinite alternate, live-colors 9s linear infinite;
+    animation:
+      live-frame 1.6s ease-in-out infinite alternate,
+      live-colors 9s linear infinite;
   }
 }
 
 @keyframes live-frame {
-  from { opacity: 0.55; }
-  to { opacity: 1; }
+  from {
+    opacity: 0.55;
+  }
+  to {
+    opacity: 1;
+  }
 }
 
 @keyframes live-colors {
-  from { filter: hue-rotate(0deg); }
-  to { filter: hue-rotate(360deg); }
+  from {
+    filter: hue-rotate(0deg);
+  }
+  to {
+    filter: hue-rotate(360deg);
+  }
 }
 
 .continue-watching-card {

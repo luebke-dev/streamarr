@@ -113,7 +113,10 @@ it('explains why a full session cannot be joined without adding a play prompt', 
 
 it('never loads previews in movie rows', async () => {
   await show({ contentType: 'movie' })
-  expect(mocks.get.mock.calls.some(([path]) => path.endsWith('sessions'))).toBe(false)
+  expect(mocks.get).toHaveBeenCalledWith('/api/lightrays/sessions', {
+    params: { previews: false },
+  })
+  expect(wrapper.find('[data-couch-item="live-running"]').exists()).toBe(false)
   expect(wrapper.find('.live-frame').exists()).toBe(false)
 })
 
@@ -236,4 +239,79 @@ it('requests a preview ticket and keeps the snapshot under the live canvas', asy
   expect(picture.get('canvas').attributes('aria-hidden')).toBe('true')
   expect(picture.attributes('src')).toBe('data:image/jpeg;base64,YWJj')
   expect(wrapper.html()).not.toContain('card-only')
+})
+
+it.each([null, 'episode'])(
+  'pulses the companion episode independently of the game in %s rows',
+  async (contentType) => {
+    const media = { guid: 'sgu', kind: 'episode', paused: false, parked: false }
+    const session = { ...active, context: { media, media_age_seconds: 1 } }
+    mocks.get.mockImplementation(async (path) => ({
+      data: path.endsWith('sessions')
+        ? [session]
+        : path.includes('devices')
+          ? { items: [] }
+          : [
+              {
+                guid: 'history-row',
+                episode_guid: 'sgu',
+                content_type: 'episode',
+                media_item: { guid: 'show', title: 'Stargate Universe' },
+              },
+              {
+                guid: 'other-row',
+                episode_guid: 'other',
+                content_type: 'episode',
+                media_item: { guid: 'show' },
+              },
+            ],
+    }))
+    await show({ contentType })
+    const frames = () =>
+      wrapper.findAll('.live-frame').map((card) => card.attributes('data-couch-item'))
+    const games = contentType ? [] : ['live-running']
+    expect(frames()).toEqual([...games, 'history-row'])
+    media.paused = true
+    await vi.advanceTimersByTimeAsync(8500)
+    expect(frames()).toEqual(games)
+    media.paused = false
+    media.guid = 'other'
+    await vi.advanceTimersByTimeAsync(8500)
+    expect(frames()).toEqual([...games, 'other-row'])
+    media.parked = true
+    await vi.advanceTimersByTimeAsync(8500)
+    expect(frames()).toEqual(games)
+    media.parked = false
+    session.context.media_age_seconds = 14
+    await vi.advanceTimersByTimeAsync(8500)
+    expect(frames()).toEqual(games)
+  },
+)
+
+it('fetches a missing PiP episode once on a live change, then expires it without a fresh report', async () => {
+  let lookups = 0
+  let context = {}
+  mocks.get.mockImplementation(async (path) => {
+    if (path.endsWith('sessions')) return { data: [{ ...active, context }] }
+    if (path.includes('devices')) return { data: { items: [] } }
+    lookups++
+    return {
+      data: [
+        {
+          guid: 'card',
+          episode_guid: lookups === 1 ? 'old' : 'new',
+          content_type: 'episode',
+          media_item: { title: 'Series' },
+        },
+      ],
+    }
+  })
+  await show()
+  expect(wrapper.findAll('.live-frame')).toHaveLength(1)
+  context = { media: { guid: 'new', kind: 'episode', paused: false }, media_age_seconds: 10 }
+  await vi.advanceTimersByTimeAsync(8500)
+  expect(wrapper.findAll('.live-frame')).toHaveLength(2)
+  expect(lookups).toBe(2)
+  await vi.advanceTimersByTimeAsync(2001)
+  expect(wrapper.findAll('.live-frame')).toHaveLength(1)
 })
