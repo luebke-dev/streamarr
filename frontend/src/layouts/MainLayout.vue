@@ -316,7 +316,7 @@ import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
 import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
 
-import { useCouchMode } from 'src/composables/useCouchMode'
+import { useCouchDrawer, useCouchMode } from 'src/composables/useCouchMode'
 import CouchSearch from 'components/CouchSearch.vue'
 
 const couch = useCouchMode()
@@ -449,52 +449,29 @@ const linksList = computed(() => {
   return []
 })
 
-const leftDrawerOpen = ref(false)
+const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer(tvAction)
 watch(
   () => route.fullPath,
-  (key) => {
+  () => {
     leftDrawerOpen.value = false
-    couch.onRoute(key)
   },
   { immediate: true },
 )
-watch([leftDrawerOpen, tvSearch], () => nextTick(couch.refresh))
-function tvAction(event) {
-  const action = event.detail
-  const exit = ['escape', 'back'].includes(action)
+watch(tvSearch, () => nextTick(couch.refresh))
+function tvAction(action, exit) {
   if (tvSearch.value) {
-    if (exit) {
-      tvSearch.value = false
-      event.preventDefault()
-    }
-    return
+    if (exit) tvSearch.value = false
+    return exit
   }
-  if (document.querySelector('.q-menu,.q-dialog__inner')) {
-    if (exit) {
-      event.preventDefault()
-      const target = document.activeElement || document.body
-      for (const type of ['keydown', 'keyup'])
-        target.dispatchEvent(
-          new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }),
-        )
-    }
-    return
-  }
-  if (exit && (leftDrawerOpen.value || searchMode.value)) {
+  if (exit && searchMode.value) {
     leftDrawerOpen.value = false
     closeSearch()
-  } else if (action === 'menu') toggleLeftDrawer()
-  else if (action === 'search') {
+  } else if (action === 'search') {
     leftDrawerOpen.value = false
     tvSearch.value = true
-  } else if (action === 'back' && route.path !== '/') {
-    if (router.options.history.state.back) router.back()
-    else router.replace('/')
-  } else return
-  event.preventDefault()
+  } else return false
+  return true
 }
-onMounted(() => document.addEventListener('streamarr-tv', tvAction))
-onUnmounted(() => document.removeEventListener('streamarr-tv', tvAction))
 
 /**
  * Phone layout: the bottom bar instead of the drawer.
@@ -633,9 +610,6 @@ const filteredUserLists = computed(() => {
 })
 const listsLoading = computed(() => listsStore.isLoading)
 
-function toggleLeftDrawer() {
-  leftDrawerOpen.value = !leftDrawerOpen.value
-}
 
 function navigateToList(listGuid) {
   router.push(`/lists/${listGuid}`)

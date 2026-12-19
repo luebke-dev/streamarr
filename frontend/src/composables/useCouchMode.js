@@ -1,4 +1,5 @@
-import { nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { navigationRoot, neighbour, padReader, remoteAction, targets } from 'src/utils/tvNavigation'
 
@@ -176,7 +177,17 @@ async function dispatch(action, steps = 1) {
     await setActive(true, false)
     if (action === 'activate' || directions.includes(action)) return
   }
-  if (emit(action)) return
+  const portal = navigationRoot()
+  if (portal !== document && portal.matches('.q-dialog__inner,.q-menu')) {
+    if (action === 'escape' || action === 'back') {
+      const target = document.activeElement || document.body
+      for (const type of ['keydown', 'keyup'])
+        target.dispatchEvent(
+          new KeyboardEvent(type, { key: 'Escape', code: 'Escape', keyCode: 27, bubbles: true }),
+        )
+      return
+    }
+  } else if (emit(action)) return
   if (action === 'play' || action === 'toggle') {
     if (current?.matches?.('.hero-btn-primary')) return activate()
     return current?.dispatchEvent?.(new CustomEvent('tv-play'))
@@ -246,7 +257,8 @@ async function poll() {
 }
 function startPolling() {
   clearInterval(timer)
-  if (active.value || shell()) timer = setInterval(poll, active.value ? 40 : 90)
+  // The router can still be resolving a lazy layout on the first mount.
+  timer = setInterval(poll, active.value ? 40 : 90)
 }
 async function mount() {
   if (++count > 1) return
@@ -302,6 +314,37 @@ function unmount() {
   root = returnFocus = pending = focusId.value = null
   active.value = isSupported.value = suppressed.value = fullscreen.value = false
 }
+// Shared by the library and admin shells. A pinned sidebar participates in
+// page navigation, while a temporary drawer owns focus until it closes.
+export function useCouchDrawer(handleLocal) {
+  const router = useRouter()
+  const leftDrawerOpen = ref(false)
+  const toggleLeftDrawer = () => {
+    leftDrawerOpen.value = !leftDrawerOpen.value
+  }
+  function onAction(event) {
+    if (event.defaultPrevented) return
+    const action = event.detail
+    const exit = action === 'back' || action === 'escape'
+    if (handleLocal?.(action, exit)) event.preventDefault()
+    else if (action === 'menu') {
+      toggleLeftDrawer()
+      event.preventDefault()
+    } else if (exit && leftDrawerOpen.value && navigationRoot() !== document) {
+      leftDrawerOpen.value = false
+      event.preventDefault()
+    } else if (action === 'back' && router.currentRoute.value.path !== '/') {
+      if (router.options.history.state.back) router.back()
+      else router.replace('/')
+      event.preventDefault()
+    }
+  }
+  watch(leftDrawerOpen, () => nextTick(refresh))
+  onMounted(() => document.addEventListener('streamarr-tv', onAction))
+  onBeforeUnmount(() => document.removeEventListener('streamarr-tv', onAction))
+  return { leftDrawerOpen, toggleLeftDrawer }
+}
+
 export function useCouchMode() {
   onMounted(mount)
   onBeforeUnmount(unmount)

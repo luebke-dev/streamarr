@@ -1,5 +1,5 @@
 <template>
-  <q-layout class="admin-shell" view="hHh Lpr lFf">
+  <q-layout data-tv-shell class="admin-shell" view="hHh Lpr lFf">
     <q-header class="admin-header">
       <q-toolbar>
         <q-btn
@@ -29,12 +29,17 @@
           :label="$q.screen.gt.xs ? $t('adminMenu.home') : undefined"
         />
 
+        <CouchModeButton />
         <UserMenu />
       </q-toolbar>
     </q-header>
 
     <q-drawer v-model="leftDrawerOpen" show-if-above bordered :width="260" :breakpoint="920">
-      <nav class="admin-nav" :aria-label="$t('adminDashboard.admin')">
+      <nav
+        class="admin-nav"
+        :data-tv-drawer="leftDrawerOpen ? 'inline' : 'closed'"
+        :aria-label="$t('adminDashboard.admin')"
+      >
         <div class="nav-search">
           <q-input
             v-model="filter"
@@ -86,6 +91,8 @@
 
 <script setup>
 import { computed, ref, onMounted } from 'vue'
+import { useCouchDrawer } from 'src/composables/useCouchMode'
+import CouchModeButton from 'components/CouchModeButton.vue'
 import { useI18n } from 'vue-i18n'
 import DrawerItem from 'components/DrawerItem.vue'
 import UserMenu from 'components/UserMenu.vue'
@@ -93,7 +100,7 @@ import GlobalBanners from 'components/GlobalBanners.vue'
 import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import { useSettingsStore } from 'src/stores/settings'
 
-const leftDrawerOpen = ref(false)
+const { leftDrawerOpen, toggleLeftDrawer } = useCouchDrawer()
 const settingsStore = useSettingsStore()
 
 const { t } = useI18n()
@@ -195,10 +202,6 @@ const visibleGroups = computed(() => {
     }))
     .filter((group) => group.items.length)
 })
-
-function toggleLeftDrawer() {
-  leftDrawerOpen.value = !leftDrawerOpen.value
-}
 
 onMounted(async () => {
   await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
