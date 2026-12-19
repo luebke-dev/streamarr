@@ -31,6 +31,7 @@ describe('Android playback options', () => {
       ready: true,
       sprites: [{ url }, { url: 'https://other.invalid/' }],
     }
+    expect(previewManifest({ ...manifest, sprites: null }, 'id', 'https://test')).toBeNull()
     expect(previewManifest(manifest, 'old', 'https://test')).toBeNull()
     expect(previewManifest(manifest, 'id', 'https://test').urls).toEqual(['https://test' + url, ''])
   })

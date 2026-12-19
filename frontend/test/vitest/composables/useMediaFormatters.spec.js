@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import {
+  settingsDateFormatter,
   formatFileSize,
   formatDuration,
   formatDate,
@@ -164,4 +165,17 @@ describe('formatRelativeDate', () => {
     const result = formatRelativeDate('2024-03-15T12:00:00Z')
     expect(result).toMatch(/in \d+ months?/)
   })
+})
+
+it('formats account and device timestamps with the current locale', () => {
+  const locale = { value: 'de-DE' }
+  const format = settingsDateFormatter({ locale, t: (key) => key })
+  expect(format(null)).toBe('settings.never')
+  const timestamp = '2025-03-19T13:45:00Z'
+  for (const language of ['de-DE', 'en-US']) {
+    locale.value = language
+    expect(format(timestamp)).toBe(
+      new Date(timestamp).toLocaleString(language, { dateStyle: 'medium', timeStyle: 'short' }),
+    )
+  }
 })

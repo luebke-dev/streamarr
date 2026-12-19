@@ -1,15 +1,16 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 
-vi.mock('boot/axios', () => ({
-  api: {
-    get: vi.fn(),
-    post: vi.fn(),
-    patch: vi.fn(),
-    delete: vi.fn(),
-  },
-}))
+// These tests exercise anonymous requests outside a mounted Pinia app.
+vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 
-import { api } from 'boot/axios'
+const api = vi.hoisted(() => ({
+  get: vi.fn(),
+  post: vi.fn(),
+  patch: vi.fn(),
+  delete: vi.fn(),
+}))
+vi.mock('boot/axios', () => ({ api }))
+
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import {
   listMediaItems,

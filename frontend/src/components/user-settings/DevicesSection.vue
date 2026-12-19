@@ -220,6 +220,7 @@ import { useWebSocket } from 'src/composables/useWebSocket'
 import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import { settingsDateFormatter } from 'src/composables/useMediaFormatters'
 import * as deviceService from 'src/services/deviceService'
 import { logger } from 'src/utils/logger'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
@@ -231,6 +232,7 @@ const emit = defineEmits(['current-device-removed'])
 
 const $q = useQuasar()
 const { t, locale } = useI18n({ useScope: 'global' })
+const formatDeviceDate = settingsDateFormatter({ locale, t })
 const offlineStore = useOfflineStore()
 
 const devices = ref([])
@@ -367,15 +369,6 @@ function isCurrentDevice(device) {
     !!currentDeviceId.value &&
     (device.guid === currentDeviceId.value || device.device_id === currentDeviceId.value)
   )
-}
-
-function formatDeviceDate(dateString) {
-  if (!dateString) return t('settings.never')
-  const date = new Date(dateString)
-  return date.toLocaleString(locale.value, {
-    dateStyle: 'medium',
-    timeStyle: 'short',
-  })
 }
 
 function offlineItems(device) {

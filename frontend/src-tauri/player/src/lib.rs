@@ -16,17 +16,14 @@
 //!   restricted libmpv render API.
 //!
 //! The wire protocol shared with Lightrays lives in [`protocol`] and is tested
-//! without any of those dependencies. Reading physical gamepads lives in
-//! [`input`], behind the `gamepad` feature because it needs `libudev`.
+//! without any of those dependencies. The desktop shell reads controllers via SDL2.
 
 pub mod capabilities;
-pub mod couch;
 pub mod deeplink;
 pub mod display_hdr;
 pub mod libmpv;
 pub mod mpv;
 pub mod mpv_caps;
-pub mod pad;
 pub mod plan;
 pub mod playback;
 pub mod profile;
@@ -45,14 +42,6 @@ pub mod updater;
 pub mod game_pipeline;
 pub mod game_session;
 pub mod keymap;
-
-/// Reading physical gamepads and translating them into the wire format.
-///
-/// Feature-gated: `gilrs` needs `libudev` on Linux, and this crate must stay
-/// buildable with no system dependencies so the wire-contract golden tests can
-/// run anywhere.
-#[cfg(feature = "gamepad")]
-pub mod input;
 
 /// Version of the player core, reported to the shell and to the server as the
 /// client `app_version`.

@@ -112,7 +112,6 @@ const props = defineProps({
   contentInfo: { type: Object, default: null },
   contentType: { type: String, default: '' },
   downloadProgress: { type: Number, default: 0 },
-  downloadStatus: { type: String, default: '' },
   downloadPhase: { type: String, default: '' },
   errorMessage: { type: String, default: '' },
 })
@@ -181,22 +180,10 @@ const descriptionLine = computed(() => {
   return c.description || c.overview || ''
 })
 
-const normalizedDownloadStatus = computed(() =>
-  String(props.downloadStatus || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_'),
-)
-
-const normalizedDownloadPhase = computed(() =>
-  String(props.downloadPhase || '')
-    .trim()
-    .toLowerCase()
-    .replace(/[\s-]+/g, '_'),
-)
+const isImporting = computed(() => ['importing', 'completed'].includes(props.downloadPhase))
 
 const downloadStepLabel = computed(() => {
-  const step = normalizedDownloadPhase.value || normalizedDownloadStatus.value
+  const step = props.downloadPhase
 
   if (step === 'retrying_release' || step === 'retrying' || step === 'failed') {
     return t('playPage.downloadStatusRetryingRelease')
@@ -210,7 +197,7 @@ const downloadStepLabel = computed(() => {
   if (step === 'downloading') {
     return t('playPage.downloadStatusDownloading')
   }
-  if (step === 'completed' || step === 'importing') {
+  if (isImporting.value) {
     return t('playPage.downloadStatusImporting')
   }
   if (step === 'preparing') {
@@ -219,14 +206,6 @@ const downloadStepLabel = computed(() => {
 
   return t('playPage.preparingStream')
 })
-
-const isImporting = computed(
-  () =>
-    props.downloadProgress >= 100 ||
-    normalizedDownloadPhase.value === 'importing' ||
-    normalizedDownloadStatus.value === 'completed' ||
-    normalizedDownloadStatus.value === 'importing',
-)
 </script>
 
 <style scoped>

@@ -21,10 +21,13 @@ export function recoveryQuality(options, selected, currentHeight) {
 
 export function previewManifest(manifest, session, server) {
   if (!session || !manifest?.ready || manifest.session_id !== session) return null
+  if (!Array.isArray(manifest.sprites)) return null
   const { columns, rows, interval_seconds } = manifest
-  const urls = manifest.sprites.map(({ url }) =>
-    url?.startsWith('/api/stream/' + session + '/trickplay/') ? server + url : '',
-  )
+  const prefix = '/api/stream/' + session + '/trickplay/'
+  const urls = manifest.sprites.map((sprite) => {
+    const url = sprite?.url
+    return typeof url === 'string' && url.startsWith(prefix) ? server + url : ''
+  })
   return { columns, rows, interval_seconds, urls }
 }
 

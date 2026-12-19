@@ -1080,12 +1080,6 @@ fn run_inner(
                     let _ = outbound_tx.send(request);
                 }
                 GameCommand::ToggleFullscreen => screen.toggle_fullscreen()?,
-                // SDL already reads this pad. Do not duplicate the webview poll.
-                GameCommand::Input(
-                    InputMessage::GamepadButton { .. }
-                    | InputMessage::GamepadTrigger { .. }
-                    | InputMessage::GamepadAxis { .. },
-                ) if screen.has_controller() => {}
                 #[cfg(all(feature = "libmpv", target_os = "linux"))]
                 GameCommand::PhysicalKey(_) if native_movement => {}
                 GameCommand::PhysicalKey(message) | GameCommand::Input(message) => send(message),

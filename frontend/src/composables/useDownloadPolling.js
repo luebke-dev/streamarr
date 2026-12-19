@@ -12,8 +12,7 @@ import { logger } from 'src/utils/logger'
  * The composable owns the polling lifecycle (interval + ws subscription) and
  * exposes:
  *   - downloadProgress (ref<number>) – 0..100
- *   - downloadStatus (ref<string>) – backend status, normalized for display
- *   - downloadPhase (ref<string>) – UI phase derived from status/progress
+ *   - downloadPhase (ref<string>) – phase reported by the server
  *   - setDownloadState() – seed the state from an initial play response
  *   - start()  – begin polling and ws-subscribe (call after a download starts)
  *   - stop()   – cancel polling and unsubscribe
@@ -29,11 +28,9 @@ import { logger } from 'src/utils/logger'
 export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
   const wsStore = useWebSocket()
   const downloadProgress = ref(0)
-  const downloadStatus = ref('')
   const downloadPhase = ref('')
 
   let active = null
-  let lastNonZeroProgress = 0
   const poller = useInterval(() => active?.poll(), 5000)
 
   function normalizeDownloadStatus(value) {
@@ -50,62 +47,21 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
     return Math.min(100, Math.max(0, progress))
   }
 
-  function deriveDownloadPhase(nextStatus, nextProgress) {
-    const activeStatuses = new Set(['pending', 'queued', 'preparing', 'downloading'])
-    const retryStatuses = new Set(['failed', 'retrying', 'retrying_release'])
-
-    if (retryStatuses.has(nextStatus)) {
-      return 'retrying_release'
-    }
-
-    if (
-      lastNonZeroProgress >= 5 &&
-      nextProgress != null &&
-      nextProgress <= 1 &&
-      activeStatuses.has(nextStatus)
-    ) {
-      return 'retrying_release'
-    }
-
-    if (downloadPhase.value === 'retrying_release' && activeStatuses.has(nextStatus)) {
-      return 'retrying_release'
-    }
-
-    if (nextStatus === 'completed' || nextStatus === 'importing') {
-      return 'importing'
-    }
-
-    return nextStatus
-  }
-
-  function setDownloadState({ progress, status: nextStatus, availabilityStatus, phase } = {}) {
-    const normalizedStatus = normalizeDownloadStatus(nextStatus || availabilityStatus)
-    const normalizedProgress = normalizeProgress(progress)
-    const normalizedPhase = normalizeDownloadStatus(phase)
-
-    if (normalizedStatus) {
-      downloadStatus.value = normalizedStatus
-    }
-
-    const derivedPhase =
-      normalizedPhase || deriveDownloadPhase(normalizedStatus, normalizedProgress)
-    if (derivedPhase) {
-      downloadPhase.value = derivedPhase
-    }
-
-    if (normalizedProgress != null) {
-      downloadProgress.value = normalizedProgress
-      if (normalizedProgress > 1) {
-        lastNonZeroProgress = normalizedProgress
-      }
-    }
+  // Both play and availability responses carry the server's normalized phase.
+  // Older servers only supply a status. Never infer a retry from a progress drop.
+  function setDownloadState(response) {
+    const phase = normalizeDownloadStatus(
+      response.download_phase || response.download_status || response.status,
+    )
+    if (phase) downloadPhase.value = phase
+    const progress = normalizeProgress(response.download_progress)
+    if (phase === 'importing' || phase === 'completed') downloadProgress.value = 100
+    else if (progress != null) downloadProgress.value = progress
   }
 
   function reset() {
     downloadProgress.value = 0
-    downloadStatus.value = ''
     downloadPhase.value = ''
-    lastNonZeroProgress = 0
   }
 
   function start() {
@@ -140,14 +96,7 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
         const availability = await getMediaAvailability(guid)
         if (!current()) return
         if (availability.status === 'available') return resumePlayback()
-        const state = normalizeDownloadStatus(availability.download_status)
-        const importing = state === 'completed' || state === 'importing'
-        setDownloadState({
-          progress: importing ? 100 : availability.download_progress,
-          status: importing ? 'importing' : state,
-          phase: availability.download_phase,
-          availabilityStatus: availability.status,
-        })
+        setDownloadState(availability)
       } catch (error) {
         logger.debug('Download poll error', error)
       } finally {
@@ -176,7 +125,6 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
 
   return {
     downloadProgress,
-    downloadStatus,
     downloadPhase,
     setDownloadState,
     start,

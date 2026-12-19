@@ -24,6 +24,7 @@
 //! ([`streamarr_desktop_player::playback::PlaybackReport::should_send`]), and it lives in
 //! the core crate where it is tested. The shell only supplies the transport.
 
+use super::urlencode;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 
@@ -1609,24 +1610,6 @@ pub fn property_is_allowed(name: &str) -> bool {
         "sub-visibility",
     ];
     ALLOWED.contains(&name)
-}
-
-/// Percent-encodes a query value.
-///
-/// Written out rather than pulled in: this is the only place the shell needs it, and a
-/// dependency for twenty lines is not worth it. Unreserved characters pass through;
-/// everything else becomes `%XX`.
-fn urlencode(value: &str) -> String {
-    let mut out = String::with_capacity(value.len());
-    for byte in value.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char);
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// Truncates a message for display, on a character boundary.
