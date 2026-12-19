@@ -20,7 +20,7 @@
     "exoplayer"
   ],
   "peerDependencies": {
-    "@capacitor/core": ">=7.0.0"
+    "@capacitor/core": ">=7.6.11"
   },
   "capacitor": {
     "android": {
