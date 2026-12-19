@@ -106,3 +106,34 @@ class TestExtractSize:
             ],
         }
         assert Newznab._extract_size(item) == 750000000
+
+
+async def test_book_fallback_excludes_unrelated_feed_rows():
+    from unittest.mock import AsyncMock
+
+    indexer = Newznab.__new__(Newznab)
+    match = {"title": "Franz.Kafka.Die.Verwandlung.EPUB"}
+    indexer._search = AsyncMock(
+        side_effect=[[], [match, {"title": "Kafka.Das.Schloss"}]]
+    )
+    assert await indexer.search_book(q="Kafka Verwandlung") == [match]
+
+
+async def test_book_search_tolerates_article_variation_but_not_another_title():
+    from unittest.mock import AsyncMock
+
+    from streamarr.services.release_matcher import ReleaseMatcher
+
+    title = "Life on a Mediaeval Barony"
+    author = "William Stearns Davis"
+    row = {
+        "title": "Life.in.a.Mediaeval.Barony.Williams.Stearns.Davis.Project.Gutenberg-TTRPG"
+    }
+    indexer = Newznab.__new__(Newznab)
+    indexer._search = AsyncMock(side_effect=[[], [row]])
+    assert await indexer.search_book(author=author, title=title) == [row]
+    assert indexer._search.await_args.args[1]["q"] == "life mediaeval barony"
+    assert ReleaseMatcher.match_book_release(row["title"], title, author).is_match
+    assert not ReleaseMatcher.match_book_release(
+        "Franz.Kafka.Das.Schloss.EPUB", "Die Verwandlung", "Franz Kafka"
+    ).is_match

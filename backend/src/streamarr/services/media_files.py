@@ -1,11 +1,14 @@
 """Resolve a playback source across versions without blocking the event loop."""
 
 import asyncio
+from collections.abc import Iterable
+from itertools import batched
 from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from streamarr.models.media import MediaFile
 
@@ -35,3 +38,19 @@ async def local_source(
             if await asyncio.to_thread(Path(source.file_path).is_file):
                 return source
     return None
+
+
+async def registered_files(
+    db: AsyncSession, paths: Iterable[Path]
+) -> dict[Path, list[MediaFile]]:
+    """Check every owner in bounded queries without loading file metadata or probe JSON."""
+    result: dict[Path, list[MediaFile]] = {}
+    for batch in batched(dict.fromkeys(map(str, paths)), 500, strict=False):
+        query = (
+            select(MediaFile)
+            .where(MediaFile.file_path.in_(batch))
+            .options(load_only(MediaFile.file_path, MediaFile.media_item_guid))
+        )
+        for row in await db.scalars(query):
+            result.setdefault(Path(row.file_path), []).append(row)
+    return result

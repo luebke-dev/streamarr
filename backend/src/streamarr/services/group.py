@@ -251,11 +251,6 @@ class GroupService:
             **_group_rates(groups),
         )
 
-    async def create_group_with_count(self, group_data: GroupCreate) -> GroupRead:
-        """Create a new group and return it with member count."""
-        group = await self.create_group(group_data)
-        member_count = await self.get_group_member_count(group.guid)
-        return GroupRead(**group.__dict__, member_count=member_count)
 
     async def list_groups_with_count(
         self, skip: int = 0, limit: int = 100, include_inactive: bool = False

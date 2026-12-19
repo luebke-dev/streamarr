@@ -1,3 +1,4 @@
+import { adminResource } from 'src/services/adminResource'
 import { api } from 'boot/axios'
 
 const BASE = '/api/smart-collections'
@@ -7,29 +8,12 @@ export async function listBuilders() {
   return data
 }
 
-export async function listSmartCollections(params = {}) {
-  const { data } = await api.get(BASE, { params })
-  return data
-}
-
-export async function getSmartCollection(guid) {
-  const { data } = await api.get(`${BASE}/${guid}`)
-  return data
-}
-
-export async function createSmartCollection(payload) {
-  const { data } = await api.post(BASE, payload)
-  return data
-}
-
-export async function updateSmartCollection(guid, payload) {
-  const { data } = await api.patch(`${BASE}/${guid}`, payload)
-  return data
-}
-
-export async function deleteSmartCollection(guid) {
-  await api.delete(`${BASE}/${guid}`)
-}
+export const {
+  list: listSmartCollections,
+  create: createSmartCollection,
+  update: updateSmartCollection,
+  remove: deleteSmartCollection,
+} = adminResource(BASE)
 
 export async function runSmartCollectionNow(guid) {
   const { data } = await api.post(`${BASE}/${guid}/run`)

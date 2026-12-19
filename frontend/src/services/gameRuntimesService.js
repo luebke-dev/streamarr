@@ -12,12 +12,6 @@ export async function listRuntimes() {
   return response.data
 }
 
-/** Fetch a single runtime by guid. */
-export async function getRuntime(guid) {
-  const response = await api.get(`/api/game-runtimes/${guid}`)
-  return response.data
-}
-
 /** Create a new runtime. */
 export async function createRuntime(payload) {
   const response = await api.post('/api/game-runtimes', payload)

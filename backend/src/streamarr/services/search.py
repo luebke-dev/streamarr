@@ -750,6 +750,21 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
             # Mark results as from local source
             if isinstance(result, dict):
+                # Older indices also store the GUID and genres in Elasticsearch
+                # form. Restore the API type before applying library permissions.
+                for hit in result.get("hits", []):
+                    suffix = hit.get("_index", "").rsplit("_", 1)[-1]
+                    kind = {"movies": SearchType.MOVIES, "shows": SearchType.SHOWS,
+                            "books": SearchType.BOOKS}.get(suffix, request.search_type)
+                    if kind not in (SearchType.MOVIES, SearchType.SHOWS, SearchType.BOOKS):
+                        continue
+                    hit.setdefault("type", kind)
+                    if hit.get("guid"):
+                        hit.setdefault("id", hit["guid"])
+                    if kind == SearchType.BOOKS:
+                        hit.setdefault("openlibrary_id", (hit.get("external_ids") or {}).get("openlibrary_id"))
+                    if hit.get("genres") and isinstance(hit["genres"][0], dict):
+                        hit["genres"] = [genre["name"] for genre in hit["genres"] if genre.get("name")]
                 result["source"] = "local"
                 result["provider"] = "elasticsearch"
 

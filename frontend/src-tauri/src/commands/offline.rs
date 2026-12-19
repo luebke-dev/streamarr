@@ -60,6 +60,26 @@ pub fn offline_files(state: State<'_, AppState>) -> Result<Value, String> {
     }
     Ok(json!({"items":items}))
 }
+// Book rendering runs in the webview. Keep local paths private and resolve
+// the download key under the same signed-in profile as the native player.
+#[tauri::command]
+pub async fn offline_book(
+    state: State<'_, AppState>,
+    key: String,
+) -> Result<tauri::ipc::Response, String> {
+    let path = file(&state, parse(&key)?)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let metadata = path.symlink_metadata().map_err(|e| e.to_string())?;
+        if !metadata.is_file() || metadata.len() > 192 * 1024 * 1024 {
+            return Err("Ungültige Buchdatei oder Datei zu groß".to_string());
+        }
+        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+        Ok(tauri::ipc::Response::new(bytes))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 #[tauri::command]
 pub fn offline_delete(state: State<'_, AppState>, key: String) -> Result<bool, String> {
     let path = file(&state, parse(&key)?)?;

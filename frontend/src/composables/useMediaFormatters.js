@@ -184,19 +184,6 @@ export function formatRuntime(minutes) {
   return `${m}m`
 }
 
-/**
- * Format seconds into H:MM:SS with seconds always shown (e.g., session duration).
- */
-export function formatLongDuration(seconds, fallback = '-') {
-  if (!seconds) return fallback
-  const h = Math.floor(seconds / 3600)
-  const m = Math.floor((seconds % 3600) / 60)
-  const s = Math.floor(seconds % 60)
-  if (h > 0) return `${h}h ${m}m ${s}s`
-  if (m > 0) return `${m}m ${s}s`
-  return `${s}s`
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
 // Date formatting
 // ─────────────────────────────────────────────────────────────────────────────

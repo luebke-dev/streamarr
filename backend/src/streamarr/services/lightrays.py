@@ -383,6 +383,22 @@ async def get_session_context(sid: str) -> dict:
     return context
 
 
+def active_companion(media, age):
+    return bool(
+        isinstance(media, dict)
+        and media.get("guid")
+        and media.get("kind") in ("movie", "episode", "song")
+        and not media.get("paused")
+        and not media.get("parked")
+        and 0 <= age <= 12
+    )
+
+
+async def request_companion_stop(sid: str, playback_id: str, guid: str):
+    redis = await get_redis()
+    await redis.set(f"{_session_key(sid)}:stop:{playback_id}", guid, ex=12)
+
+
 async def update_session_context(sid: str, values: dict, device: dict | None = None) -> dict | None:
     """Atomically select one audio and PiP publisher across backend workers."""
     from redis.exceptions import WatchError
@@ -413,7 +429,13 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                     pipe.hset(key, mapping={k: json.dumps(v) for k, v in payload.items()})
                 pipe.expire(_session_key(sid), LIGHTRAYS_SESSION_MAX_SECONDS + 60)
                 pipe.expire(key, LIGHTRAYS_SESSION_MAX_SECONDS if device else 120)
-                await pipe.execute()
+                media = payload.get("media") or {}
+                playback_id = media.get("playback_id")
+                if state and playback_id:
+                    pipe.get(f"{_session_key(sid)}:stop:{playback_id}")
+                results = await pipe.execute()
+                if state and playback_id and results[-1] == media["guid"]:
+                    state["stop_playback_id"] = playback_id
                 return state
             except WatchError:
                 continue
@@ -440,7 +462,7 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
         for row in rows:
             key = _session_key(row["session_id"])
             pipe.hmget(key, "user_id", "started_at")
-            pipe.hmget(f"{key}:context", *fields)
+            pipe.hmget(f"{key}:context", *fields, "media", "media_updated_at")
         records = await pipe.execute()
 
     now = time.time()
@@ -453,6 +475,14 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
         if owner == row["user_id"]:
             if start:
                 item["duration_seconds"] = max(0, int(now - float(start)))
+            sample, raw_media, updated = sample[:-2], sample[-2], sample[-1]
+            if row["devices"] and raw_media and updated:
+                media = json.loads(raw_media)
+                if active_companion(media, now - float(updated)):
+                    item["companion"] = {
+                        k: media[k] for k in ("guid", "kind", "position", "duration", "playback_id", "encoder_ref")
+                        if k in media
+                    }
             if row["devices"] and sample[0] and now - float(sample[0]) < 15:
                 item["stats"] = {
                     k: json.loads(v) for k, v in zip(fields, sample, strict=True) if v is not None

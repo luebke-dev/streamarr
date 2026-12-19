@@ -183,7 +183,7 @@
               :model-value="el.opacity ?? 1"
               :label="$t('overlayElements.fields.opacity')"
               :disable="disabled"
-              @update:model-value="(v) => patch(idx, { opacity: coerceFloat(v) })"
+              @update:model-value="(v) => patch(idx, { opacity: coerceNumber(v) })"
             />
           </div>
         </template>
@@ -226,6 +226,7 @@
 </template>
 
 <script setup>
+import { coerceInt, coerceNumber } from 'src/utils/formNumbers'
 import { computed } from 'vue'
 import ColorField from 'src/components/ColorField.vue'
 import PositionField from 'src/components/PositionField.vue'
@@ -315,16 +316,6 @@ function duplicate(idx) {
   emitElements(next)
 }
 
-function coerceInt(v) {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? Math.trunc(n) : null
-}
-function coerceFloat(v) {
-  if (v === null || v === undefined || v === '') return null
-  const n = Number(v)
-  return Number.isFinite(n) ? n : null
-}
 </script>
 
 <style scoped>

@@ -846,11 +846,18 @@ impl DownloadWorker {
         Self::deobfuscate_files(&temp_path, &job_name).await;
 
         // Move completed files from temp to destination
-        if let Err(e) = Self::move_completed(&temp_path, &dest_path).await {
-            self.pause_storage(job_id, &format!("Failed to move completed files: {}", e))
-                .await;
-            return;
-        }
+        let final_files = match super::completed::move_completed(&temp_path, &dest_path).await {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                self.fail_job(job_id, &e.to_string(), &webhook_url).await;
+                return;
+            }
+            Err(e) => {
+                self.pause_storage(job_id, &format!("Failed to move completed files: {}", e))
+                    .await;
+                return;
+            }
+        };
 
         // Mark completed
         let completed_at = Utc::now();
@@ -886,21 +893,6 @@ impl DownloadWorker {
             .update_job_progress(&job_id, 100.0, final_bytes, total_bytes, 0);
         let _ = tokio::fs::remove_dir_all(&temp_path).await;
         info!("Job {} completed successfully", job_id);
-
-        // List the files the job actually produced. The importer uses this as
-        // a whitelist so rclone cross-directory leaks can't smuggle unrelated
-        // files in.
-        let final_dir = destination.clone().unwrap_or_else(|| dest_dir.clone());
-        let mut final_files: Vec<String> = Vec::new();
-        if let Ok(mut rd) = tokio::fs::read_dir(&final_dir).await {
-            while let Ok(Some(entry)) = rd.next_entry().await {
-                if let Ok(ft) = entry.file_type().await {
-                    if ft.is_file() {
-                        final_files.push(entry.file_name().to_string_lossy().into_owned());
-                    }
-                }
-            }
-        }
 
         self.webhook_client.send(&webhook_url, &WebhookPayload {
             id: job_id,
@@ -1099,37 +1091,6 @@ impl DownloadWorker {
                     && lower.chars().rev().nth(3) == Some('.'));
             if remove { let _ = tokio::fs::remove_file(entry.path()).await; }
         }
-    }
-
-    async fn move_completed(temp_path: &Path, dest_path: &Path) -> Result<(), String> {
-        let mut read_dir = tokio::fs::read_dir(temp_path).await
-            .map_err(|e| format!("Cannot read temp dir: {}", e))?;
-        while let Some(entry) = read_dir.next_entry().await.map_err(|e| e.to_string())? {
-            let src = entry.path();
-            if src.is_dir() { continue; }
-            let file_name = match src.file_name() { Some(n) => n.to_owned(), None => continue };
-            let dst = dest_path.join(&file_name);
-            if let Some(parent) = dst.parent() { let _ = tokio::fs::create_dir_all(parent).await; }
-            // Try fast in-fs rename first. When temp + dest live on
-            // different filesystems (e.g. RWO working dir + RWX final
-            // dir on Kubernetes) rename fails with EXDEV — fall back
-            // to copy + delete so the move still succeeds.
-            match tokio::fs::rename(&src, &dst).await {
-                Ok(()) => {}
-                // EXDEV on Linux is 18 — kept as a literal so we don't
-                // pull in libc just for one constant.
-                Err(e) if e.raw_os_error() == Some(18) => {
-                    tokio::fs::copy(&src, &dst).await
-                        .map_err(|e| format!("Copy {} -> {}: {}", src.display(), dst.display(), e))?;
-                    tokio::fs::remove_file(&src).await
-                        .map_err(|e| format!("Remove {} after cross-fs copy: {}", src.display(), e))?;
-                }
-                Err(e) => {
-                    return Err(format!("Rename {} -> {}: {}", src.display(), dst.display(), e));
-                }
-            }
-        }
-        Ok(())
     }
 
     /// Locate the base `.par2` file (preferring the non-`.vol` one).

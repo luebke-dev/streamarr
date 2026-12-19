@@ -648,8 +648,13 @@ class LibraryScanner:
             return item
 
         type_name = str(info.get("media_type") or kind).upper()
-        if type_name == "BOOKS" and info.get("type") == "audiobook":
-            type_name = "AUDIOBOOKS"
+        if kind == "BOOKS" and info.get("author"):
+            author = await self._get_or_create(MediaType.AUTHORS, str(info["author"]))
+            book = await self._get_or_create(
+                MediaType.BOOKS, str(info.get("title") or path.stem), author.guid
+            )
+            await self._apply_local_metadata(book, info)
+            return book
         try:
             media_type = MediaType[type_name]
         except KeyError:

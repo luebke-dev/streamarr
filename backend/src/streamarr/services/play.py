@@ -244,6 +244,10 @@ async def resolve_play_action(
 
     file = await local_source(db, media_id, media_source_id, retries=3)
     if file:
+        from streamarr.models.media import MediaType
+
+        if getattr(media_item, "media_type", None) == MediaType.BOOKS:
+            return PlayAction(status="ready", message="Ready to read", file=file, file_path=file.file_path)
         return await _local_play_action(file)
     download = await current_download(db, media_id)
     if download:

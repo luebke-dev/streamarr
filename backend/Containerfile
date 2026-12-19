@@ -26,17 +26,18 @@ USER appuser
 # Set working directory
 WORKDIR /app
 
-# Copy the application into the container with proper ownership
-COPY --chown=appuser:appgroup . /app
-
 # Set environment variables for uv to use writable directories
 ENV UV_CACHE_DIR=/home/appuser/.cache/uv
 ENV UV_DATA_DIR=/home/appuser/.local/share/uv
 ENV XDG_CACHE_HOME=/home/appuser/.cache
 ENV XDG_DATA_HOME=/home/appuser/.local/share
 
-# Install the application dependencies with explicit cache dir
-RUN UV_CACHE_DIR=/home/appuser/.cache/uv uv sync --frozen --no-cache
+# Keep test and lint tools out of the runtime, including subsequent uv run calls.
+ENV UV_NO_DEV=1 UV_FROZEN=1
+COPY --chown=appuser:appgroup pyproject.toml uv.lock README.md ./
+RUN uv sync --frozen --no-dev --no-install-project --no-cache
+COPY --chown=appuser:appgroup . /app
+RUN uv sync --frozen --no-dev --no-cache
 # Expose port 8000 (non-privileged port)
 EXPOSE 8000
 

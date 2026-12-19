@@ -1,3 +1,4 @@
+import { syncBookPositions } from './mediaComponentsService'
 import { api } from 'boot/axios'
 import { catalogEntry, saveCatalogPage } from 'src/utils/apiCacheStorage'
 import { offlineScope, pinOfflineArtwork } from './offlineLibrary'
@@ -50,7 +51,10 @@ export function startMetadataSync(scope) {
     if (busy || document.hidden || !navigator.onLine || controller.signal.aborted) return
     busy = true
     try {
-      await syncLocalMetadata(scope, controller.signal)
+      await Promise.allSettled([
+        syncBookPositions(controller.signal),
+        syncLocalMetadata(scope, controller.signal),
+      ])
     } catch {
       // Old servers, interrupted transfers and storage limits must not block playback.
     } finally {

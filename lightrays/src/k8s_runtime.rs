@@ -65,10 +65,6 @@ pub struct KubernetesRunner {
 }
 
 impl KubernetesRunner {
-    pub async fn new() -> Result<Self> {
-        Self::with_config(&ServerConfig::default_for_k8s()).await
-    }
-
     /// Construct a runner from explicit config — used by tests and the
     /// production wiring in [`crate::server::run_server`].
     pub async fn with_config(config: &ServerConfig) -> Result<Self> {
@@ -424,46 +420,6 @@ fn parse_node_selector(raw: &str) -> BTreeMap<String, String> {
         }
     }
     selector
-}
-
-impl ServerConfig {
-    /// Construct the minimum ServerConfig the Kubernetes runtime needs
-    /// during its own `new()` bootstrap. Used internally so we don't
-    /// have to pass the whole config in; production callers go through
-    /// [`KubernetesRunner::with_config`].
-    fn default_for_k8s() -> Self {
-        Self {
-            runtime_backend: crate::config::RuntimeBackend::Kubernetes,
-            k8s_session_namespace: std::env::var("LIGHTRAYS_K8S_SESSION_NAMESPACE")
-                .unwrap_or_else(|_| "lightrays-sessions".into()),
-            k8s_session_node_selector: std::env::var("LIGHTRAYS_K8S_SESSION_NODE_SELECTOR")
-                .unwrap_or_default(),
-            hostname: "lightrays".into(),
-            api_bind_addr: "0.0.0.0".into(),
-            api_port: 8080,
-            streaming_bind_addr: "0.0.0.0".into(),
-            streaming_port: 8081,
-            metrics_bind_addr: "127.0.0.1".into(),
-            metrics_port: 9090,
-            stun_server: String::new(),
-            turn_server: String::new(),
-            turn_username: String::new(),
-            turn_password: String::new(),
-            cors_origins: vec!["*".into()],
-            jwt_secret: String::new(),
-            session_timeout_secs: 3600,
-            reconnect_grace_secs: 3600,
-            twitch_grace_secs: 3600,
-            ws_ticket_ttl_secs: 120,
-            gow_image: "ghcr.io/games-on-whales/steam:edge".into(),
-            gow_compositor: "gamescope".into(),
-            allowed_registries: vec![],
-            allowed_mount_prefixes: vec![],
-            jwt_audience: String::new(),
-            max_sessions_global: 0,
-            max_sessions_per_user: 0,
-        }
-    }
 }
 
 #[cfg(test)]

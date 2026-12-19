@@ -38,47 +38,6 @@ class MediaService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
-    async def resolve_root_guid(
-        self, parent_guid: uuid.UUID, *, max_depth: int = 3
-    ) -> uuid.UUID | None:
-        """Walk up the ``parent_guid`` chain and return the top-level guid.
-
-        Single recursive-CTE round-trip instead of one query per level.
-        Use this anywhere the previous code did a ``while parent.parent_guid:
-        parent = SELECT ...`` loop.
-
-        Returns the root guid, or ``None`` if the starting guid does not
-        exist. When ``parent_guid`` is itself a root item the same guid is
-        returned.
-        """
-        from sqlalchemy import literal_column
-
-        anchor = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                literal_column("1").label("depth"),
-            )
-            .where(MediaItem.guid == parent_guid)
-            .cte(name="ancestors", recursive=True)
-        )
-
-        recursive = (
-            select(
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                (anchor.c.depth + 1).label("depth"),
-            )
-            .join(anchor, MediaItem.guid == anchor.c.parent_guid)
-            .where(anchor.c.depth < max_depth)
-        )
-
-        cte = anchor.union_all(recursive)
-        root_query = (
-            select(cte.c.guid).order_by(cte.c.depth.desc()).limit(1)
-        )
-        result = await self.db.execute(root_query)
-        return result.scalar_one_or_none()
 
     async def _persist(
         self,

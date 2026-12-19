@@ -95,10 +95,12 @@ fn classify_text(text: &str) -> FailureKind {
     // The same rules as the reqwest path, on a plain string. Sharing them matters:
     // the live probe went through this function and classified a connect timeout as
     // `Other`, so the user got no advice.
-    let lowered = text.to_ascii_lowercase();
+    classify_transport_text(&text.to_ascii_lowercase())
+}
+
+fn classify_transport_text(lowered: &str) -> FailureKind {
     if lowered.contains("timed out")
         || lowered.contains("timeout")
-        || lowered.contains("timedoute")
         || lowered.contains("zeitüberschreitung")
     {
         return FailureKind::Timeout;
@@ -114,10 +116,14 @@ fn classify_text(text: &str) -> FailureKind {
         || lowered.contains("lookup")
         || lowered.contains("resolve")
         || lowered.contains("name or service not known")
+        || lowered.contains("nodename nor servname")
     {
         return FailureKind::NameResolution;
     }
-    if lowered.contains("refused") || lowered.contains("abgelehnt") {
+    if lowered.contains("refused")
+        || lowered.contains("abgelehnt")
+        || lowered.contains("connection reset")
+    {
         return FailureKind::ConnectionRefused;
     }
     FailureKind::Other
@@ -269,29 +275,10 @@ pub fn classify_error(error: &reqwest::Error) -> FailureKind {
     if error.is_timeout() {
         return FailureKind::Timeout;
     }
-    // A bare `is_connect()` is not enough either — the wrapper above did not report the
-    // connect phase, so the text decides.
-    if text.contains("timed out") || text.contains("timeout") {
-        return FailureKind::Timeout;
+    match classify_transport_text(&text) {
+        FailureKind::Other if error.is_connect() => FailureKind::ConnectionRefused,
+        kind => kind,
     }
-    if text.contains("certificate") || text.contains("tls") || text.contains("ssl") {
-        return FailureKind::Tls;
-    }
-    if text.contains("dns")
-        || text.contains("lookup")
-        || text.contains("resolve")
-        || text.contains("name or service not known")
-        || text.contains("nodename nor servname")
-    {
-        return FailureKind::NameResolution;
-    }
-    if text.contains("refused") || text.contains("connection reset") {
-        return FailureKind::ConnectionRefused;
-    }
-    if error.is_connect() {
-        return FailureKind::ConnectionRefused;
-    }
-    FailureKind::Other
 }
 
 /// Every message in the error's source chain, lower-cased and joined.

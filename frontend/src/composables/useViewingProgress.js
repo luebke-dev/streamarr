@@ -1,4 +1,5 @@
 import { ref } from 'vue'
+import { realPlayerTime } from 'src/composables/playbackPosition'
 import { api } from 'boot/axios'
 import { useInterval } from 'src/composables/useInterval'
 import { getAccessToken, getServerUrl } from 'src/utils/authStorage'
@@ -44,8 +45,8 @@ export function useViewingProgress({
 }) {
   const lastPosition = ref(0)
 
-  function realPosition(streamTime) {
-    return (transcodeStartPosition?.value || 0) + (streamTime || 0)
+  function realPosition() {
+    return realPlayerTime(videoJsPlayer.value, transcodeStartPosition, videoDuration.value)
   }
 
   function progressExtraData() {
@@ -135,7 +136,7 @@ export function useViewingProgress({
 
     // Save viewing progress
     if (videoJsPlayer.value && duration.value > 0) {
-      const currentTime = realPosition(videoJsPlayer.value.currentTime())
+      const currentTime = realPosition()
       const progressData = playbackPayload(currentTime, videoDuration.value || duration.value)
       // Use fetch with keepalive for unload - supports headers unlike sendBeacon
       fetch(`${baseUrl}/api/viewing-history/${uuid.value}/stopped`, {
@@ -171,7 +172,7 @@ export function useViewingProgress({
       typeof videoJsPlayer.value.paused === 'function' &&
       !videoJsPlayer.value.paused()
     ) {
-      const currentTime = realPosition(videoJsPlayer.value.currentTime())
+      const currentTime = realPosition()
       let playerDuration = videoDuration.value
 
       if (!playerDuration || !isFinite(playerDuration) || playerDuration === 0) {

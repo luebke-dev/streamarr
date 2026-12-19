@@ -21,6 +21,7 @@ from streamarr.libraries import (
     get_library_type_for_media_item_type,
     get_plugin_instance,
 )
+from streamarr.libraries.books import ALL_EXTENSIONS as BOOK_EXTENSIONS
 from streamarr.models.downloader import Downloader
 from streamarr.models.downloads import Download, DownloadStatus
 from streamarr.models.media import (
@@ -637,8 +638,6 @@ class DownloadService:
 
     VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
     AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
-    EBOOK_EXTENSIONS = {".epub", ".pdf", ".mobi", ".azw", ".azw3", ".cbr", ".cbz", ".djvu"}
-    AUDIOBOOK_EXTENSIONS = {".m4b", ".mp3", ".m4a", ".aac", ".ogg", ".opus"}
 
     def is_valid_video_file(self, file_path: Path) -> bool:
         """Check if a file is a valid video file.
@@ -670,9 +669,9 @@ class DownloadService:
         """Check if a file is a valid ebook or audiobook file."""
         if not file_path.is_file():
             return False
-        return file_path.suffix.lower() in (
-            self.EBOOK_EXTENSIONS | self.AUDIOBOOK_EXTENSIONS
-        )
+        # Do not import generic release notes as books.
+        suffix = file_path.suffix.lower()
+        return suffix != ".txt" and suffix in BOOK_EXTENSIONS
 
     def is_valid_media_file(self, file_path: Path, media_type: str) -> bool:
         """Check if a file is valid for the given media type."""
@@ -1095,7 +1094,7 @@ class DownloadService:
         Args:
             external_id: External ID of the download from the downloader
             path: Path to the downloaded files
-            expected_files: Basenames the downloader actually produced. When
+            expected_files: Relative paths the downloader actually produced. When
                 provided, only files in this list are considered for import —
                 this is the authoritative whitelist against rclone cross-dir
                 leaks.
@@ -1196,18 +1195,35 @@ class DownloadService:
         return await asyncio.to_thread(probe)
 
     async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
+        books = get_library_type_for_media_item_type(media_type) == "BOOKS"
         if await asyncio.to_thread(folder.is_file):
+            if books and (folder.is_symlink() or not self.is_valid_book_file(folder)):
+                return []
             return [folder]
 
-        whitelist = {Path(n).name for n in (expected_files or []) if n}
+        whitelist = {Path(n) for n in (expected_files or []) if n}
 
         def scan() -> list[Path]:
             try:
-                return [
-                    path for path in folder.iterdir()
-                    if (not whitelist or path.name in whitelist)
-                    and path.is_file() and self.is_valid_media_file(path, media_type)
+                candidates = folder.rglob("*") if books else folder.iterdir()
+                files = [
+                    path for path in candidates
+                    if (not whitelist or path.relative_to(folder) in whitelist)
+                    and (not books or not path.is_symlink()) and path.is_file()
                 ]
+                media = [path for path in files if self.is_valid_media_file(path, media_type)]
+                if books and not media:
+                    from xml.etree.ElementTree import ParseError
+
+                    from streamarr.libraries.gutenberg import package_gutenberg
+
+                    editions = [p for p in files if re.fullmatch(r"[0-9]+-h[.]html?", p.name)]
+                    if len(editions) == 1:
+                        try:
+                            return [package_gutenberg(editions[0], set(files))]
+                        except (ParseError, ValueError, RecursionError):
+                            logger.warning("Unsupported Gutenberg document")
+                return media
             except FileNotFoundError:
                 return []
 

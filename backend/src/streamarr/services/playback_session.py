@@ -192,6 +192,7 @@ def content_type_for_media_type(media_type: MediaType) -> str:
         MediaType.SHOWS: "episode",
         MediaType.EPISODES: "episode",
         MediaType.SONGS: "music",
+        MediaType.BOOKS: "book",
         MediaType.GAMES: "game",
     }.get(media_type, "media")
 
@@ -464,6 +465,19 @@ class PlaybackSessionService:
         if file is None:
             raise HTTPException(status_code=404, detail="Playback file unavailable")
         if media_item.media_type == MediaType.BOOKS:
+            from streamarr.libraries.books import AUDIOBOOK_EXTENSIONS, book_file_order
+
+            if Path(file.file_path).suffix.lower() in AUDIOBOOK_EXTENSIONS:
+                response = await self._direct_audio_response(current_user, content_type, media_id, file)
+                sources = await self.db.scalars(select(MediaFile).filter_by(media_item_guid=media_id))
+                tracks = [
+                    {"id": str(source.guid), "title": Path(source.file_path).stem}
+                    for source in sources
+                    if Path(source.file_path).suffix.lower() in AUDIOBOOK_EXTENSIONS
+                ]
+                response["book_tracks"] = sorted(tracks, key=lambda track: book_file_order(track["title"]))
+                response["book_title"] = media_item.title
+                return response
             return await self._direct_book_response(current_user, content_type, media_id, file)
         if media_item.media_type == MediaType.SONGS:
             return await self._direct_audio_response(current_user, content_type, media_id, file)

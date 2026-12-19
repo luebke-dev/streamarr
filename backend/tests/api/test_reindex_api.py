@@ -1,16 +1,16 @@
 """Tests for the Reindex API module (streamarr.services.reindex)."""
 
 
-import pytest
-from fastapi import HTTPException
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import pytest
+from fastapi import HTTPException
+
 from streamarr.services.reindex import (
+    reindex_all_task,
     reindex_movies_task,
     reindex_shows_task,
-    reindex_all_task,
 )
-
 
 # ---------------------------------------------------------------------------
 # Background task tests: reindex_movies_task
@@ -169,7 +169,7 @@ class TestReindexShowsTask:
 
 class TestReindexAllTask:
     @pytest.mark.asyncio
-    async def test_both_types(self):
+    async def test_all_indexed_types(self):
         mock_db = AsyncMock()
         movies = [MagicMock() for _ in range(3)]
         shows = [MagicMock() for _ in range(2)]
@@ -179,9 +179,9 @@ class TestReindexAllTask:
             patch("streamarr.services.reindex.elasticsearch_service") as mock_es,
         ):
             svc = AsyncMock()
-            # First call for movies, second empty (end movies loop),
-            # third for shows, fourth empty (end shows loop)
-            svc.list_by_type = AsyncMock(side_effect=[movies, shows])
+            books = [MagicMock()]
+            svc.list_by_type = AsyncMock(side_effect=[movies, shows, books])
+            mock_es.bulk_index_books = AsyncMock(return_value={"success": 1, "failed": 0})
             MockMediaService.return_value = svc
             mock_es.bulk_index_movies = AsyncMock(
                 return_value={"success": 3, "failed": 0}
@@ -192,12 +192,14 @@ class TestReindexAllTask:
 
             stats = await reindex_all_task(mock_db)
 
+        mock_es.bulk_index_books.assert_awaited_once_with(books)
+        assert stats.books_indexed == 1
         assert stats.movies_indexed == 3
         assert stats.shows_indexed == 2
         assert stats.shows_failed == 1
 
     @pytest.mark.asyncio
-    async def test_empty_both(self):
+    async def test_all_empty(self):
         mock_db = AsyncMock()
 
         with (
@@ -451,9 +453,6 @@ class TestReindexStatusEndpoint:
 
             type(mock_es).client = property(lambda self: client_getter())
             mock_es.initialize = AsyncMock()
-            mock_health = AsyncMock(
-                return_value={"status": "yellow", "number_of_nodes": 1, "active_shards": 5}
-            )
             # We need to set health on whatever client is returned
             # Since the property returns a new MagicMock each time, let's simplify
             # by just having client always truthy after init

@@ -16,6 +16,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse, Response
 
 from streamarr.api.dependencies import DatabaseSession
+from streamarr.api.utils import resolve_media_path
 from streamarr.services import trickplay
 from streamarr.services.computing import ComputingService
 from streamarr.services.play_token import get_play_token_service
@@ -72,27 +73,7 @@ def _validate_session_id(session_id: str) -> None:
 
 
 def _resolve_media_file(raw_path: str) -> Path:
-    """Resolve a play-token file path and assert it lives under an allowed root.
-
-    Raises HTTPException(404) when the path is missing or outside every
-    permitted root — same status as a real 404 so we don't leak
-    whether a bogus path was "close" to something valid.
-    """
-    candidate = Path(raw_path).resolve()
-    if not candidate.exists():
-        raise HTTPException(status_code=404, detail="File not found")
-    for root in _ALLOWED_MEDIA_ROOTS:
-        try:
-            root_resolved = root.resolve()
-        except FileNotFoundError:
-            continue
-        if candidate.is_relative_to(root_resolved):
-            return candidate
-    logger.warning(
-        "Refused to stream file outside allowed roots: %s (resolved=%s)",
-        raw_path, candidate,
-    )
-    raise HTTPException(status_code=404, detail="File not found")
+    return resolve_media_path(raw_path, _ALLOWED_MEDIA_ROOTS, require_file=False)
 
 
 async def _verify_play_token(request: Request, session_id: str | None, token: str | None = None):
@@ -406,9 +387,10 @@ async def stream_book_file(request: Request, token: str | None = None):
         book_path,
         media_type=_media_type_for_path(book_path),
         filename=book_path.name,
+        content_disposition_type="inline" if book_path.suffix.lower() == ".pdf" else "attachment",
         headers={
             "Accept-Ranges": "bytes",
-            "Cache-Control": "public, max-age=3600",
+            "Cache-Control": "private, max-age=3600",
             "Access-Control-Expose-Headers": "Content-Disposition",
         },
     )

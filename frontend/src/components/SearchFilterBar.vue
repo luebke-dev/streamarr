@@ -394,6 +394,7 @@ import {
   buildFavoriteOptions,
   buildPlayedOptions,
   PANEL_FILTER_KEYS,
+  isEmptyFilterValue,
 } from 'src/utils/searchOptions'
 
 const props = defineProps({
@@ -448,7 +449,7 @@ const activeFilterChips = computed(() => {
   const chips = []
   for (const key of PANEL_FILTER_KEYS) {
     const value = props.modelValue[key]
-    if (isEmptyValue(value) || fieldVisible(key)) continue
+    if (isEmptyFilterValue(value) || fieldVisible(key)) continue
     const values = Array.isArray(value) ? value : [value]
     for (const item of values) {
       chips.push({
@@ -468,7 +469,7 @@ function emitField(key, value) {
 
 function listValue(key, fallbackKey) {
   const value = props.modelValue[key]
-  if (!isEmptyValue(value)) return Array.isArray(value) ? value : [value]
+  if (!isEmptyFilterValue(value)) return Array.isArray(value) ? value : [value]
   const fallback = props.modelValue[fallbackKey]
   return fallback != null && fallback !== '' ? [fallback] : []
 }
@@ -478,10 +479,6 @@ function emitListField(key, value, fallbackKey) {
   const next = { ...props.modelValue, [key]: values }
   if (fallbackKey) next[fallbackKey] = null
   emit('update:modelValue', next)
-}
-
-function isEmptyValue(value) {
-  return value == null || value === '' || (Array.isArray(value) && value.length === 0)
 }
 
 function optionLabel(options, value) {

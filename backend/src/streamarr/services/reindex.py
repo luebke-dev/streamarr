@@ -21,6 +21,8 @@ class ReindexStats(BaseModel):
     shows_indexed: int
     movies_failed: int
     shows_failed: int
+    books_indexed: int = 0
+    books_failed: int = 0
     total_time_seconds: float
 
 
@@ -34,9 +36,13 @@ async def _reindex(db: AsyncSession, *kinds: MediaType) -> ReindexStats:
     totals = ReindexStats(
         movies_indexed=0, movies_failed=0, shows_indexed=0, shows_failed=0, total_time_seconds=0
     )
+    indexers = {
+        MediaType.MOVIES: elasticsearch_service.bulk_index_movies,
+        MediaType.SHOWS: elasticsearch_service.bulk_index_shows,
+        MediaType.BOOKS: elasticsearch_service.bulk_index_books,
+    }
     for kind in kinds:
-        index = (elasticsearch_service.bulk_index_movies if kind == MediaType.MOVIES
-                 else elasticsearch_service.bulk_index_shows)
+        index = indexers[kind]
         offset = 0
         try:
             while rows := await service.list_by_type(kind, limit=batch_size, offset=offset):
@@ -48,6 +54,9 @@ async def _reindex(db: AsyncSession, *kinds: MediaType) -> ReindexStats:
                 if kind == MediaType.MOVIES:
                     totals.movies_indexed += result.get("success", 0)
                     totals.movies_failed += result.get("failed", 0)
+                elif kind == MediaType.BOOKS:
+                    totals.books_indexed += result.get("success", 0)
+                    totals.books_failed += result.get("failed", 0)
                 else:
                     totals.shows_indexed += result.get("success", 0)
                     totals.shows_failed += result.get("failed", 0)
@@ -71,4 +80,4 @@ async def reindex_shows_task(db: AsyncSession) -> ReindexStats:
 
 
 async def reindex_all_task(db: AsyncSession) -> ReindexStats:
-    return await _reindex(db, MediaType.MOVIES, MediaType.SHOWS)
+    return await _reindex(db, MediaType.MOVIES, MediaType.SHOWS, MediaType.BOOKS)

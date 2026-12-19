@@ -20,7 +20,11 @@ from streamarr.api.v1.game_push import queue_sync, session_cards
 from streamarr.api.v1.game_push import router as push_router
 from streamarr.models.media import MediaItem, MediaType
 from streamarr.models.user import User
-from streamarr.services.admin_playbacks import history_entry, playback_changed
+from streamarr.services.admin_playbacks import (
+    history_entry,
+    playback_changed,
+    playback_ref,
+)
 from streamarr.services.cloud import game_ice
 from streamarr.services.container_profiles import (
     available_platforms,
@@ -508,6 +512,9 @@ async def active_sessions(
 
 
 class CompanionMedia(BaseModel):
+    playback_id: UUID | None = None
+    encoder_session: str | None = Field(default=None, max_length=256)
+    duration: float | None = Field(default=None, ge=0, le=604800)
     guid: UUID
     kind: Literal["episode", "movie", "song"]
     position: float = Field(ge=0, le=604800)
@@ -550,6 +557,9 @@ async def report_context(body: SessionContext, current_user: CurrentUser):
         raise HTTPException(status_code=404, detail="Session not found")
     values = body.model_dump(mode="json", exclude_unset=True, exclude={"session_id", "device"})
     device = body.device.model_dump(mode="json") if body.device else None
+    media = values.get("media") or {}
+    if encoder := media.pop("encoder_session", None):
+        media["encoder_ref"] = playback_ref(encoder)
     state = await update_session_context(body.session_id, values, device)
     if body.device and body.device.action in {"join", "leave", "disconnect"}:
         await playback_changed()

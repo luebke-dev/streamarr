@@ -386,8 +386,9 @@ class IndexerService:
                 author=author, title=title, categories=categories,
             )
 
-        # Tier 1: Text query fallback
-        if not results and query:
+        # Do not repeat the structured search with the identical query.
+        combined = " ".join(part for part in (author, title) if part)
+        if not results and query and query != combined:
             results = await self._search_across_indexers(
                 indexers, "book",
                 query=query, categories=categories,

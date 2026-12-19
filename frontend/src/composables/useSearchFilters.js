@@ -1,5 +1,5 @@
 import { ref, computed, watch } from 'vue'
-import { FILTER_KEYS } from 'src/utils/searchOptions'
+import { FILTER_KEYS, isEmptyFilterValue } from 'src/utils/searchOptions'
 
 /**
  * Filter keys whose URL value should be parsed as Number when set.
@@ -30,10 +30,6 @@ function parseNumericArray(raw) {
   return queryArray(raw)
     .map((value) => Number(value))
     .filter((value) => Number.isFinite(value))
-}
-
-function isEmptyFilterValue(value) {
-  return value == null || value === '' || (Array.isArray(value) && value.length === 0)
 }
 
 /**

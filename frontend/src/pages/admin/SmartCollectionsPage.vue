@@ -251,6 +251,7 @@
 </template>
 
 <script setup>
+import { useAdminNameFilter } from 'src/composables/useAdminCrudList'
 import { computed, onMounted, ref } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -297,7 +298,7 @@ const { t } = useI18n()
 
 const rows = ref([])
 const loading = ref(false)
-const filter = ref('')
+const { filter, filteredRows } = useAdminNameFilter(rows)
 const pagination = ref({ rowsPerPage: 25 })
 
 const builders = ref([])
@@ -353,12 +354,6 @@ const builderOptions = computed(() =>
 const selectedBuilder = computed(() =>
   builders.value.find((b) => b.type === form.value.builder_type) || null
 )
-
-const filteredRows = computed(() => {
-  const q = filter.value?.toLowerCase()
-  if (!q) return rows.value
-  return rows.value.filter((r) => r.name.toLowerCase().includes(q))
-})
 
 function statusColor(s) {
   if (s === 'SUCCESS') return 'positive'

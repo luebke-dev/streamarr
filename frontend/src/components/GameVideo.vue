@@ -425,6 +425,7 @@
 </template>
 <script setup>
 import { usePosterSource } from 'src/composables/usePosterSource'
+import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { posterUrl } from 'src/utils/posters'
 import { otherOnlineDevices } from 'src/utils/onlineDevices'
 import { selectAndroidRemote as lockControls } from 'src/services/androidRemoteMedia'
@@ -1431,12 +1432,20 @@ watch([episode, waiting], async ([guid, loading]) => {
     else if (!off && choice && selected !== choice.id) await chooseTrack(kind, choice.id)
   }
 })
+let playback
 function snapshot() {
   const guid = track.value?.guid || episode.value
   if (busy.value) return undefined
   if (!guid) return null
+  if (playback?.generation !== generation || playback?.guid !== guid) {
+    playback = { generation, guid, id: generateDeviceId() }
+  }
+  const length = music.value ? music.value.duration : duration.value
   return {
     guid,
+    playback_id: playback.id,
+    encoder_session: current?.stream?.session_id,
+    duration: Number.isFinite(length) && length > 0 && length <= 604800 ? length : undefined,
     kind: music.value ? 'song' : movie.value ? 'movie' : 'episode',
     game_volume: levels.value.pipGameVolume,
     ...(music.value

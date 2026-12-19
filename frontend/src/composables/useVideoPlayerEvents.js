@@ -1,4 +1,4 @@
-import { ref, onUnmounted, watch } from 'vue'
+import { ref, onUnmounted, toRaw, watch } from 'vue'
 import { getTrickplayManifest } from 'src/composables/usePlay'
 import { logger } from 'src/utils/logger'
 import { realPlayerTime, timelineOffset } from 'src/composables/playbackPosition'
@@ -10,25 +10,8 @@ import { realPlayerTime, timelineOffset } from 'src/composables/playbackPosition
  * watch-party sync, viewing-history updates, sprite-thumbnails setup,
  * resume-position restore, episode auto-advance).
  *
- * Args (all reactive refs unless noted):
- *   - videoJsPlayer, playerState, videoElement
- *   - playToken, sessionId
- *   - streamPosition, transcodeStartPosition, bufferedAmount, isPlaying
- *   - duration, videoDuration, lastPosition
- *   - contentInfo, contentType, uuid
- *   - wsStore                    websocket store (for updatePlaybackStatus)
- *   - partySync                  watch-party sync helper
- *   - setupXhrAuth(label)        re-attach VHS auth header (post-mount/ready)
- *   - updateProgress(t, dur)     persist viewing progress
- *   - reportPlaybackStarted(t, dur) report native playstate start
- *   - onPlayerError(error)       notify consumer of a fatal player error
- *   - setupMediaSession()        wire MediaSession metadata + handlers
- *   - navigationReady()          wait for outstanding episode metadata
- *   - shouldAutoAdvanceOnEnded() whether ended should advance playback
- *   - playNextEpisode()          auto-advance on @ended
- *
- * Returns: { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded,
- *            onVideoPause }
+ * Consumes Pinia store refs and the viewing-progress composable directly.
+ * Status publication is shared with the native renderer.
  */
 export function useVideoPlayerEvents({
   videoJsPlayer,
@@ -36,21 +19,13 @@ export function useVideoPlayerEvents({
   videoElement,
   playToken,
   sessionId,
-  streamPosition,
-  transcodeStartPosition,
-  bufferedAmount,
-  isPlaying,
-  duration,
-  videoDuration,
-  lastPosition,
-  contentInfo,
+  playbackRefs,
+  progress,
+  playbackStatus,
   contentType,
   uuid,
-  wsStore,
   partySync,
   setupXhrAuth,
-  updateProgress,
-  reportPlaybackStarted,
   onPlayerError,
   setupMediaSession,
   navigationReady,
@@ -59,6 +34,9 @@ export function useVideoPlayerEvents({
   shouldAutoAdvanceOnEnded,
   playNextEpisode,
 }) {
+  const { streamPosition, transcodeStartPosition, bufferedAmount, isPlaying, duration, videoDuration } = playbackRefs
+  const { lastPosition, updateProgress, reportPlaybackStarted } = progress
+
   // Trickplay manifest for the seek-bar preview. Rendered by our own controls
   // (the player runs with `controls: false`), so it is exposed as state rather
   // than fed to a video.js plugin.
@@ -153,9 +131,16 @@ export function useVideoPlayerEvents({
     })
 
     vjsPlayer.on('pause', () => {
+      if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
       isPlaying.value = false
-      updateProgress(state.currentTime || 0, state.duration || videoDuration.value, {
-        isPaused: true,
+      const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
+      const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
+      updateProgress(position, mediaDuration, { isPaused: true })
+      playbackStatus.publish({
+        isPlaying: false,
+        position,
+        duration: mediaDuration,
+        volume: state.muted ? 0 : state.volume,
       })
       partySync.pushPlayerState(vjsPlayer, false)
     })
@@ -165,7 +150,7 @@ export function useVideoPlayerEvents({
     })
 
     vjsPlayer.on('error', () => {
-      if (videoJsPlayer.value !== vjsPlayer) return
+      if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
       onPlayerError?.(vjsPlayer.error())
     })
 
@@ -182,11 +167,8 @@ export function useVideoPlayerEvents({
       setTimeout(() => setupXhrAuth('Ready'), 100)
     }
 
-    wsStore.updatePlaybackStatus({
+    playbackStatus.publish({
       isPlaying: true,
-      mediaType: contentType.value,
-      mediaGuid: uuid.value,
-      mediaTitle: contentInfo.value?.title || contentInfo.value?.name || '',
       position: lastPosition.value,
       duration: videoDuration.value,
     })
@@ -249,22 +231,12 @@ export function useVideoPlayerEvents({
           mediaDuration,
         )
 
-        // Avoid publishing identical sub-second timeupdate frames to all devices.
-        const last = wsStore.currentPlayback?.value
-        const volume = playerState.value.muted ? 0 : playerState.value.volume
-        if (!last || last.mediaGuid !== uuid.value || last.isPlaying !== !!playerState.value.playing ||
-          Math.floor(last.position) !== Math.floor(realPosition) || last.volume !== volume) {
-        wsStore.updatePlaybackStatus({
-          isPlaying: playerState.value.playing || false,
-          mediaType: contentType.value,
-          mediaGuid: uuid.value,
-          mediaTitle: contentInfo.value?.title || contentInfo.value?.name || '',
+        playbackStatus.publish({
+          isPlaying: Boolean(playerState.value.playing),
           position: realPosition,
-          volume,
+          volume: playerState.value.muted ? 0 : playerState.value.volume,
           duration: videoDuration.value,
         })
-
-        }
 
         // Save progress every 10 seconds (check if we crossed a 10-second boundary)
         const currentInterval = Math.floor(realPosition / 10)
@@ -304,7 +276,7 @@ export function useVideoPlayerEvents({
     }
 
     // Clear playback status on video end
-    wsStore.clearPlaybackStatus()
+    playbackStatus.clear()
 
     const completed = uuid.value
     if (navigationReady && !(await navigationReady())) return
@@ -316,32 +288,6 @@ export function useVideoPlayerEvents({
     if (shouldAdvance) {
       await playNextEpisode()
     } else onPlaybackFinished?.()
-  }
-
-  // Save progress when video is paused (fallback for @pause event)
-  function onVideoPause() {
-    logger.debug('onVideoPause called (from @pause event)')
-    // Use playerState from mounted event - it has reactive currentTime
-    if (playerState.value) {
-      const currentTime = playerState.value.currentTime || 0
-      const dur = playerState.value.duration || videoDuration.value
-      const mediaDuration = videoDuration.value || duration.value || 0
-      const position = realPlayerTime(
-        { currentTime: () => currentTime, duration: () => playerState.value.duration },
-        transcodeStartPosition,
-        mediaDuration,
-      )
-      logger.debug(`onVideoPause via state: currentTime=${currentTime}, duration=${dur}`)
-      updateProgress(position, mediaDuration || dur, { isPaused: true })
-    } else if (videoJsPlayer.value && typeof videoJsPlayer.value.currentTime === 'function') {
-      // Fallback to direct player access
-      const currentTime = videoJsPlayer.value.currentTime()
-      const dur = videoJsPlayer.value.duration() || videoDuration.value
-      logger.debug(`onVideoPause via player: currentTime=${currentTime}, duration=${dur}`)
-      updateProgress(currentTime, dur, { isPaused: true })
-    } else {
-      logger.debug('onVideoPause: no player state available')
-    }
   }
 
   watch(
@@ -362,7 +308,6 @@ export function useVideoPlayerEvents({
     onPlayerReady,
     onTimeUpdate,
     onVideoEnded,
-    onVideoPause,
     trickplayManifest,
   }
 }

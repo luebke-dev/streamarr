@@ -23,7 +23,10 @@ function replace(next) {
   url.value = next
 }
 watch(
-  [() => props.row.player_id, () => Math.floor((props.row.position || 0) / 10)],
+  [
+    () => (props.row.kind === 'pip' ? props.row.session_id : props.row.player_id),
+    () => Math.floor((props.row.position || 0) / 10),
+  ],
   async ([id], previous, cleanup) => {
     if (id !== previous?.[0]) replace(null)
     if (
@@ -37,7 +40,7 @@ watch(
     const controller = new AbortController()
     cleanup(() => controller.abort())
     try {
-      const next = await playbackScene(id, controller.signal)
+      const next = await playbackScene(id, controller.signal, props.row.kind === 'pip')
       if (controller.signal.aborted) {
         if (next) URL.revokeObjectURL(next)
         return

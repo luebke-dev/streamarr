@@ -73,42 +73,6 @@ class TranslationService:
             "tagline": media_item.tagline,
         }
 
-    async def set_translation(
-        self,
-        media_item_guid: uuid.UUID,
-        language: str,
-        title: str | None = None,
-        description: str | None = None,
-        tagline: str | None = None,
-    ) -> MediaItemTranslation:
-        """Create or update a translation for a media item."""
-        existing = await self.get_translation(media_item_guid, language)
-
-        if existing:
-            if title is not None:
-                existing.title = title
-            if description is not None:
-                existing.description = description
-            if tagline is not None:
-                existing.tagline = tagline
-            existing.updated_at = datetime.now(UTC)
-            await self.db.commit()
-            await self.db.refresh(existing)
-            logger.debug("Updated translation media=%s lang=%s", media_item_guid, language)
-            return existing
-
-        translation = MediaItemTranslation(
-            media_item_guid=media_item_guid,
-            language=language,
-            title=title,
-            description=description,
-            tagline=tagline,
-        )
-        self.db.add(translation)
-        await self.db.commit()
-        await self.db.refresh(translation)
-        logger.debug("Created translation media=%s lang=%s", media_item_guid, language)
-        return translation
 
     async def set_translations_from_provider(
         self,

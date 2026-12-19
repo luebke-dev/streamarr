@@ -96,20 +96,6 @@ class SubtitleProviderService:
             reverse=True,
         )
 
-    def get_candidate(
-        self,
-        media_item: MediaItem,
-        *,
-        provider: str,
-        provider_id: str,
-    ) -> dict[str, Any]:
-        """Return one provider candidate by provider/id."""
-        provider_key = provider.strip().lower()
-        provider_id_key = provider_id.strip()
-        for candidate in self.search(media_item, provider=provider_key):
-            if candidate["provider_id"] == provider_id_key:
-                return candidate
-        raise SubtitleProviderError("Subtitle provider result not found")
 
     async def search_async(
         self,

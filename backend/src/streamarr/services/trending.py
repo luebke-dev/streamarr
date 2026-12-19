@@ -122,37 +122,21 @@ class TrendingService:
         )
         return result.scalar_one_or_none() is not None
 
+    async def _missing_tmdb_ids(self, trending: dict, kind: MediaType) -> list[int]:
+        ids = []
+        for entry in trending.get("results", []):
+            tmdb_id = entry.get("id")
+            if tmdb_id is not None and not await self._existing_external_id("tmdb", str(tmdb_id), kind):
+                ids.append(tmdb_id)
+        return ids
+
     async def get_new_trending_movie_ids(self) -> list[int]:
-        """Return TMDB IDs of trending movies that are not yet in the database."""
         tmdb = await self._get_tmdb()
-        trending = await tmdb.get_trending_movies()
-        new_ids: list[int] = []
-
-        for movie in trending.get("results", []):
-            tmdb_id = movie.get("id")
-            if await self._existing_external_id("tmdb", str(tmdb_id), MediaType.MOVIES):
-                logger.info("Trending movie TMDB ID %s already in database", tmdb_id)
-            else:
-                new_ids.append(tmdb_id)
-                logger.info("Queuing import for trending movie TMDB ID %s", tmdb_id)
-
-        return new_ids
+        return await self._missing_tmdb_ids(await tmdb.get_trending_movies(), MediaType.MOVIES)
 
     async def get_new_trending_show_ids(self) -> list[int]:
-        """Return TMDB IDs of trending shows that are not yet in the database."""
         tmdb = await self._get_tmdb()
-        trending = await tmdb.get_trending_shows()
-        new_ids: list[int] = []
-
-        for show in trending.get("results", []):
-            tmdb_id = show.get("id")
-            if await self._existing_external_id("tmdb", str(tmdb_id), MediaType.SHOWS):
-                logger.info("Trending show TMDB ID %s already in database", tmdb_id)
-            else:
-                new_ids.append(tmdb_id)
-                logger.info("Queuing import for trending show TMDB ID %s", tmdb_id)
-
-        return new_ids
+        return await self._missing_tmdb_ids(await tmdb.get_trending_shows(), MediaType.SHOWS)
 
     async def get_new_trending_game_ids(self) -> list[int]:
         """Return IGDB IDs of trending games that are not yet in the database."""
