@@ -1165,6 +1165,11 @@
 </template>
 
 <script setup>
+import { useGameMenu } from 'src/composables/useGameMenu'
+import { useGameOverlay } from 'src/composables/useGameOverlay'
+import { useGameShortcuts } from 'src/composables/useGameShortcuts'
+import { useGameDialogs } from 'src/composables/useGameDialogs'
+import { useGameNetwork } from 'src/composables/useGameNetwork'
 import TouchCameraSettings from 'src/components/TouchCameraSettings.vue'
 import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { shortcutMap } from 'src/utils/gameShortcuts'
@@ -1182,14 +1187,12 @@ import TouchActionEditor from './TouchActionEditor.vue'
 import TouchGamepad from './TouchGamepad.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { Notify } from 'quasar'
-import { computed, ref, onMounted, onBeforeUnmount, watch, nextTick, provide } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch, provide } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import {
   androidGameLens,
   androidGameCodecs,
-  androidGameNetwork,
-  listenGameNetwork,
   setAndroidGameMode,
   requestControllerBattery,
 } from 'src/services/nativePlayerCapacitor'
@@ -1199,18 +1202,14 @@ import TwitchButton from './TwitchButton.vue'
 import { formatTime, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import { useAuthStore } from 'src/stores/auth'
 import {
-  endOwnGame,
   localGameSession,
 } from 'src/services/gameSessions'
 import {
-  twitchCommand,
   attachGameSession,
-  stopGameSession,
   renewGameTicket,
 } from 'src/services/lightraysService'
 import { logger } from 'src/utils/logger'
 
-import { targets, neighbour } from 'src/utils/tvNavigation'
 import {
   gameResolutions as resolutions,
   gameToolbarKeys,
@@ -1308,21 +1307,6 @@ function toggleTool(key) {
     ? [...hiddenTools.value, key]
     : hiddenTools.value.filter((k) => k !== key)
   writePreferences({ ...readPreferences(), hiddenTools: hiddenTools.value })
-}
-let stopNetworkWatch, networkTimer, networkId
-let networkRevision = 0
-function onNetworkChange() {
-  const revision = ++networkRevision
-  clearTimeout(networkTimer)
-  networkTimer = setTimeout(async () => {
-    const info = await androidGameNetwork()
-    if (disposed || revision !== networkRevision || !info.id || info.id === networkId) return
-    networkId = info.id
-    linkInfo.value = info
-    device.value = { ...device.value, network: info.network, cellular: info.network === 'cellular' }
-    syncNetwork()
-    void stream.handoff(info.network)
-  }, 250)
 }
 function resizeTo(size) {
   const [w, h] = size.split('x').map(Number)
@@ -1428,16 +1412,7 @@ const nativeInput = desktop
       )
   : null
 const gameDialog = ref('')
-const exitFailed = ref(false)
 const exiting = ref('')
-let exitTimer
-function detached() {
-  if (stopRequested || disposed) return
-  clearTimeout(exitTimer)
-  stopRequested = true
-  gameDialog.value = ''
-  emit('disconnected')
-}
 const phoneRumble = computed(
   () =>
     android &&
@@ -1452,14 +1427,14 @@ const stream = useLightraysStreaming({
   idleLimits,
   phoneRumble,
   android,
-  onDetached: detached,
+  onDetached: () => detached(),
   inputBlocked: () => !!gameDialog.value,
   onInputReset: () => {
     lensArmed.value = false
     lens.reset()
     touchPad.value?.reset()
   },
-  onPadMenu,
+  onPadMenu: (action) => onPadMenu(action),
   quality: effective,
   nativeQuality: desktop
     ? (params) =>
@@ -1714,79 +1689,18 @@ if (desktop) {
 
 const videoRef = ref(null)
 const streamContainerRef = ref(null)
-const toolbarVisible = ref(!android || !touchDevice)
-const toolbarLocked = ref(false)
+const {
+  toolbarVisible, toolbarLocked, captureMouse, focusGame, toggleMouseCapture,
+  toggleToolbarLock, toggleByTap, resumeDesktop, controllerMenu,
+} = useGameOverlay({
+  desktop, android, touchDevice, embedded, windowFocused, interrupted, gameDialog, editing,
+  gameVideo, settingsOpen, keyboard, nativePointer, videoRef, stream, controls, sessionClock,
+  twitchOpen,
+})
 const padMouseActive = ref(false)
 watch([() => props.sessionId, controllerConnected], () => {
   padMouseActive.value = false
 })
-const captureMouse = computed(
-  () =>
-    embedded.value &&
-    windowFocused.value &&
-    !toolbarVisible.value &&
-    !interrupted.value &&
-    !gameDialog.value &&
-    !editing.value &&
-    !gameVideo.value?.visible &&
-    !gameVideo.value?.mixer &&
-    !settingsOpen.value &&
-    !keyboard.value,
-)
-function focusGame() {
-  if (!nativePointer.value || gameDialog.value || gameVideo.value?.visible || editing.value) return
-  toolbarVisible.value = false
-  videoRef.value?.focus({ preventScroll: true })
-}
-function toggleMouseCapture() {
-  if (!desktop) return stream.togglePointerLock()
-  if (interrupted.value || gameDialog.value || editing.value || gameVideo.value?.visible) return
-  if (!toolbarVisible.value) {
-    toolbarVisible.value = true
-    return
-  }
-  resumeDesktop()
-  if (!embedded.value) return
-  const surface = videoRef.value
-  surface?.focus({ preventScroll: true })
-  if (!nativePointer.value && controls.value.relative && !document.pointerLockElement) {
-    surface?.requestPointerLock?.()?.catch(() => {
-      toolbarVisible.value = true
-    })
-  }
-}
-function toggleToolbarLock() {
-  toolbarLocked.value = !toolbarLocked.value
-  toolbarVisible.value = desktop || !toolbarLocked.value
-}
-function toggleByTap() {
-  if (!toolbarLocked.value && !interrupted.value) toolbarVisible.value = !toolbarVisible.value
-}
-watch(interrupted, (lost) => {
-  if (!lost) {
-    if (!desktop && toolbarLocked.value) toolbarVisible.value = false
-    return
-  }
-  toolbarVisible.value = true
-  settingsOpen.value = keyboard.value = false
-})
-
-watch(
-  () => toolbarVisible.value || interrupted.value,
-  (visible) => {
-    if (visible) sessionClock.start()
-    else sessionClock.stop()
-  },
-  { immediate: true },
-)
-function resumeDesktop() {
-  if (!desktop || gameDialog.value) return
-  controllerMenu.value = false
-  settingsOpen.value = keyboard.value = twitchOpen.value = false
-  if (gameVideo.value) gameVideo.value.mixer = false
-  toolbarVisible.value = !embedded.value
-  invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
-}
 
 if (desktop) {
   watch(
@@ -1838,109 +1752,24 @@ if (desktop) {
   )
 }
 const wrapper = ref(null)
-const focusLabel = ref('')
-const controllerMenu = ref(false)
-const padMenu = computed(
-  () =>
-    (desktop
-      ? controllerMenu.value
-      : controllerConnected.value && (android || controllerMenu.value)) &&
-    (toolbarVisible.value || !!gameDialog.value || !!gameVideo.value?.visible),
-)
-const menuScope = computed(() => {
-  if (!padMenu.value || gameVideo.value?.visible) return ''
-  if (gameDialog.value) return '.exit-card'
-  if (gameVideo.value?.optionsOpen) return '.pip-options'
-  if (gameVideo.value?.mixer) return '.audio-mixer'
-  if (settingsOpen.value) return '.pad-options'
-  return '.stream-toolbar'
+const { padMenu, focusLabel, navigateControls, onPadMenu } = useGameMenu({
+  desktop, android, controllerConnected, gameDialog, toolbarVisible, gameVideo, settingsOpen,
+  stream, editing, twitchOpen, keyboard, wrapper, controllerMenu, dismissDialog: () =>
+  dismissDialog(),
 })
-let focused
-let lastTool
-function focusControl(el) {
-  focused?.removeAttribute('data-tv-focus')
-  focused = el
-  focusLabel.value = ''
-  if (!el) return
-  el.setAttribute('data-tv-focus', '')
-  el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
-  if (menuScope.value === '.stream-toolbar') {
-    focusLabel.value = el.getAttribute('aria-label') || el.textContent.trim()
-    lastTool = el
-  }
-}
-function navigateControls(action) {
-  const root = menuScope.value && wrapper.value?.querySelector(menuScope.value)
-  if (!root) return focusControl(null)
-  const buttons = [
-    ...targets(root, 'button, summary, input[type="range"], [role="switch"]').values(),
-  ]
-  if (!buttons.includes(focused)) {
-    focusControl(buttons.includes(lastTool) ? lastTool : buttons[0])
-    return
-  }
-  if (action === 'activate') {
-    focused.click()
-    return
-  }
-  if (!['left', 'right', 'up', 'down'].includes(action)) return
-  if (focused.type === 'range' && ['left', 'right'].includes(action)) {
-    const steps = focused.max === '100' && !focused.step ? 5 : 1
-    if (action === 'left') focused.stepDown(steps)
-    else focused.stepUp(steps)
-    focused.dispatchEvent(new Event('input', { bubbles: true }))
-    focused.dispatchEvent(new Event('change', { bubbles: true }))
-    return
-  }
-  const grid = buttons.map((id) => {
-    const { left: x, top: y, width, height } = id.getBoundingClientRect()
-    return { id, x, y, width, height }
-  })
-  focusControl(neighbour(grid, focused, action))
-}
-watch(
-  padMenu,
-  (active) => {
-    stream.capturePad(active)
-    if (!active) lastTool = null
-  },
-  { flush: 'sync' },
-)
-watch(menuScope, () => navigateControls(), { flush: 'post' })
-
-function onPadMenu(action) {
-  if (editing.value) return
-  const video = gameVideo.value
-  if (gameDialog.value) {
-    if (action === 'back' || action === 'guide') return dismissDialog()
-    return navigateControls(action)
-  }
-  if (video?.moving) return video.moveFrame(action)
-  if (action === 'guide') {
-    if (!android && !controllerMenu.value) {
-      controllerMenu.value = true
-      toolbarVisible.value = true
-      return
-    }
-    if (video?.visible) {
-      video.dismiss()
-      toolbarVisible.value = false
-    } else toolbarVisible.value = !toolbarVisible.value
-    return
-  }
-  if (video?.visible) return video.navigate(action)
-  if (action === 'back') {
-    if (video?.optionsOpen) video.optionsOpen = false
-    else if (video?.mixer) video.mixer = false
-    else if (settingsOpen.value) settingsOpen.value = false
-    else if (twitchOpen.value) twitchOpen.value = false
-    else if (keyboard.value) keyboard.value = false
-    else toolbarVisible.value = false
-    return
-  }
-  navigateControls(action)
-}
-
+const {
+  stopRequested, detached, requestExit, openGameDialog, dismissDialog, confirmBroadcast,
+  confirmExit, onBack, exitFailed,
+} = useGameDialogs({
+  props, desktop, auth, twitchButton, gameVideo, streaming, interrupted, gameDialog, exiting,
+  controllerMenu, stream, idleLimits, padMenu, wrapper, deviceError, navigateControls, flushContext,
+  status, emit,
+})
+const { onFullscreen } = useGameShortcuts({
+  desktop, shortcuts, embedded, gameDialog, editing, gameVideo, toggleMouseCapture, requestExit,
+  stream, toolbarVisible, toggleGameVideo, toggleMixer, twitchOpen, showDebug, dismissDialog,
+  controllerMenu, onPadMenu, resumeDesktop, emit,
+})
 // Only a tap that starts on the uncovered game surface belongs to the toolbar.
 // Prevent the synthetic mouse click that would also capture the pointer in the game.
 let tap = null
@@ -1991,7 +1820,7 @@ function handleSurface(event) {
 // Quasar forwards Android Back to the router. Close transient controls
 // first, then use the same confirmation as the toolbar disconnect button.
 onBeforeRouteLeave(() => {
-  if (stopRequested) return
+  if (stopRequested.value) return
   if (gameDialog.value) {
     dismissDialog()
     return false
@@ -2000,21 +1829,21 @@ onBeforeRouteLeave(() => {
     gameVideo.value.optionsOpen = gameVideo.value.moving = false
     return false
   }
-  if (gameVideo.value?.mixer && !stopRequested) {
+  if (gameVideo.value?.mixer && !stopRequested.value) {
     gameVideo.value.mixer = false
     return false
   }
-  if (editing.value && !stopRequested) {
+  if (editing.value && !stopRequested.value) {
     if (editorAction.value) editorAction.value=null
     else if (preview.value) togglePreview()
     else finishLayout(false)
     return false
   }
-  if (gameVideo.value?.visible && !stopRequested) {
+  if (gameVideo.value?.visible && !stopRequested.value) {
     gameVideo.value.dismiss()
     return false
   }
-  if ((keyboard.value || settingsOpen.value) && streaming.value && !stopRequested) {
+  if ((keyboard.value || settingsOpen.value) && streaming.value && !stopRequested.value) {
     keyboard.value = settingsOpen.value = false
     return false
   }
@@ -2044,9 +1873,10 @@ watch(
   },
   { immediate: true, flush: 'sync' },
 )
-
+const { prepareNetwork } = useGameNetwork({
+  linkInfo, device, syncNetwork, stream,
+})
 onMounted(async () => {
-  window.addEventListener('keydown', onKeyDown, true)
   if (desktop) {
     for (const name of ['focus', 'blur', 'resize']) window.addEventListener(name, syncWindow)
     document.addEventListener('visibilitychange', syncWindow)
@@ -2095,23 +1925,14 @@ onMounted(async () => {
   // Listen before enabling Android game mode, which reports already connected pads.
   stream.bindInput(videoRef.value, streamContainerRef.value)
   if (android) {
-    navigator.connection?.addEventListener('change', syncNetwork)
-    navigator.connection?.addEventListener('typechange', syncNetwork)
-    syncNetwork()
     immersive.value = await setAndroidGameMode(true)
-    if (disposed || stopRequested) return
-    const [available, info] = await Promise.all([
+    if (disposed || stopRequested.value) return
+    const [available] = await Promise.all([
       androidGameCodecs(sourceSize.value, sourceFps),
-      androidGameNetwork(),
+      prepareNetwork(),
     ])
-    if (disposed || stopRequested) return
+    if (disposed || stopRequested.value) return
     codecs = available
-    linkInfo.value = info
-    networkId = info.id
-    device.value = { network: info.network, cellular: info.network === 'cellular' }
-    syncNetwork()
-    stopNetworkWatch = listenGameNetwork(onNetworkChange)
-    onNetworkChange()
   }
   stream.connectWebSocket(
     props.sessionId,
@@ -2142,38 +1963,15 @@ watch(
 onBeforeUnmount(() => {
   for (const name of ['focus', 'blur', 'resize']) window.removeEventListener(name, syncWindow)
   document.removeEventListener('visibilitychange', syncWindow)
-  navigator.connection?.removeEventListener('change', syncNetwork)
-  navigator.connection?.removeEventListener('typechange', syncNetwork)
   flushQuality()
-  stopNetworkWatch?.()
-  clearTimeout(networkTimer)
   summarize()
-  window.removeEventListener('keydown', onKeyDown, true)
   disposed = true
   flush()
-  clearTimeout(exitTimer)
   unlisten?.()
   if (android) setAndroidGameMode(false)
   stream.stopStream()
 })
 
-watch(toolbarVisible, (visible) => {
-  if (visible && embedded.value) {
-    stream.releaseInputs()
-    if (document.pointerLockElement) document.exitPointerLock?.()
-  }
-  if (!visible) {
-    if (embedded.value) keyboard.value = false
-    if (desktop && controllerMenu.value) {
-      invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
-      toolbarVisible.value = !embedded.value
-    }
-    controllerMenu.value = false
-    settingsOpen.value = false
-    if (gameVideo.value)
-      gameVideo.value.moving = gameVideo.value.optionsOpen = gameVideo.value.mixer = false
-  }
-})
 watch(status, (next) => {
   if (next === 'error') {
     stream.stopStream(true)
@@ -2181,71 +1979,6 @@ watch(status, (next) => {
   }
 })
 
-function onKeyDown(e) {
-  const chord = e.ctrlKey && e.altKey && e.shiftKey
-  const code =
-    e.code && e.code !== 'Unidentified'
-      ? e.code
-      : /^[a-z]$/i.test(e.key)
-        ? 'Key' + e.key.toUpperCase()
-        : e.key
-  const action = code === 'F11' ? 'fullscreen' : chord && shortcuts[code]
-  if (desktop && action && (embedded.value || action === 'controls')) {
-    if (e.target?.closest?.('input,textarea,[contenteditable=true]')) return
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (e.repeat || gameDialog.value || editing.value || gameVideo.value?.visible) return
-    if (action === 'controls') return toggleMouseCapture()
-    if (action === 'fullscreen') return onFullscreen()
-    if (action === 'exit') return requestExit()
-    if (action === 'minimize') {
-      stream.releaseInputs()
-      return import('@tauri-apps/api/window')
-        .then(({ getCurrentWindow }) => getCurrentWindow().minimize())
-        .catch((error) => logger.warn('Minimize', error))
-    }
-    if (['picker', 'mixer', 'broadcast', 'stats'].includes(action)) {
-      if (document.pointerLockElement) document.exitPointerLock?.()
-      toolbarVisible.value = true
-      if (action === 'picker') return toggleGameVideo()
-      if (action === 'mixer') return toggleMixer()
-      if (action === 'broadcast') twitchOpen.value = !twitchOpen.value
-      if (action === 'stats') showDebug.value = !showDebug.value
-      return
-    }
-    return gameVideo.value?.action(action)
-  }
-  if (gameDialog.value) {
-    if (e.key === 'Escape') dismissDialog()
-    return
-  }
-  if (
-    desktop &&
-    (!embedded.value || toolbarVisible.value) &&
-    e.key === 'Escape' &&
-    !editing.value &&
-    !gameVideo.value?.visible
-  ) {
-    e.preventDefault()
-    e.stopImmediatePropagation()
-    if (controllerMenu.value) onPadMenu('back')
-    else resumeDesktop()
-    return
-  }
-  if (!desktop && e.ctrlKey && e.key === 'm') {
-    if (e.repeat) return
-    e.preventDefault()
-    e.stopPropagation()
-    toolbarVisible.value = !toolbarVisible.value
-  }
-}
-
-function onFullscreen() {
-  if (desktop) return emit('fullscreen')
-  stream.toggleFullscreen()
-  document.activeElement?.blur()
-  toolbarVisible.value = false
-}
 
 // Deliberate resolution re-match: streams normally keep their launch
 // resolution and the video scales client-side (instant). This asks the
@@ -2257,127 +1990,6 @@ function onMatchResolution() {
   document.activeElement?.blur()
 }
 
-let stopRequested = false
-async function stopRemoteSession() {
-  if (!props.sessionId || stopRequested || props.attached) return
-  stopRequested = true
-  try {
-    await stopGameSession(props.sessionId)
-  } catch (e) {
-    logger.debug('Failed to stop Lightrays session', e)
-  }
-}
-
-let checkedSession
-watch(
-  () => [
-    props.sessionId,
-    streaming.value && (!desktop || props.desktopState.phase === 'streaming'),
-    twitchButton.value?.status,
-    interrupted.value,
-  ],
-  ([id, playing, state, offline]) => {
-    if (gameDialog.value === 'twitch' && (!playing || offline || state !== 'off')) dismissDialog()
-    if (!playing || offline || !state || state === 'unknown' || checkedSession === id) return
-    checkedSession = id
-    if (props.attached || props.takeover || state !== 'off' || !id || !auth.user?.guid) return
-    if (
-      gameDialog.value ||
-      gameVideo.value?.visible ||
-      (!desktop && document.hidden) ||
-      stopRequested
-    )
-      return
-    const { startMode } = twitchOptions(auth.user.guid)
-    if (startMode === 'ask') openGameDialog('twitch')
-    if (startMode === 'yes') void twitchButton.value?.startBroadcast()
-  },
-)
-function confirmBroadcast() {
-  if (gameDialog.value !== 'twitch') return
-  dismissDialog()
-  if (streaming.value && !interrupted.value) void twitchButton.value?.startBroadcast()
-}
-function requestExit() {
-  openGameDialog('exit')
-}
-function openGameDialog(kind) {
-  if (stopRequested || gameDialog.value) return
-  exitFailed.value = false
-  deviceError.value = false
-  gameDialog.value = kind
-  nextTick(() => wrapper.value?.querySelector('.cancel-exit')?.focus())
-  if (document.pointerLockElement) document.exitPointerLock?.()
-  if (padMenu.value) stream.releaseInputs()
-  else stream.suspendGamepad()
-}
-
-function dismissDialog() {
-  if (exiting.value) return
-  gameDialog.value = ''
-  stream.resumeGamepad()
-  if (desktop && !controllerMenu.value)
-    invoke('game_resume_input').catch((error) => logger.debug('Game input', error))
-}
-
-function exitError() {
-  if (stopRequested || disposed) return
-  exiting.value = ''
-  exitFailed.value = true
-}
-
-async function confirmExit(choice, broadcast, remote = false) {
-  if (exiting.value || (!remote && gameDialog.value !== (broadcast ? 'leaveTwitch' : 'exit'))) return
-  const sending = ['starting', 'live'].includes(twitchButton.value?.status)
-  if (
-    choice === 'keep' &&
-    !interrupted.value &&
-    sending &&
-    !broadcast &&
-    idleLimits.leaveMode === 'ask'
-  ) {
-    gameDialog.value = 'leaveTwitch'
-    await nextTick()
-    wrapper.value?.querySelector('.cancel-exit')?.focus()
-    navigateControls()
-    return
-  }
-  exitFailed.value = false
-  exiting.value = choice
-  try {
-    if (choice === 'keep') {
-      // No live socket can acknowledge keep_active during a network outage.
-      if (interrupted.value) return detached()
-      if ((broadcast || (sending && idleLimits.leaveMode)) === 'stop') {
-        try {
-          if ((await twitchCommand(props.sessionId, 'stop')) !== 'off') throw new Error()
-        } catch {
-          gameDialog.value = 'leaveTwitch'
-          return exitError()
-        }
-      }
-      gameDialog.value = 'exit'
-      // Flush the latest position without holding up a disconnect on a weak link.
-      await Promise.race([flushContext(), new Promise((resolve) => setTimeout(resolve, 500))])
-      if (disposed || stopRequested) return
-      if (desktop) await invoke('game_keep_active')
-      else if (!stream.keepGameActive()) return exitError()
-      if (disposed || stopRequested) return
-      exitTimer = setTimeout(exitError, 5000)
-      return
-    }
-    await endOwnGame(props.sessionId)
-    detached()
-  } catch {
-    exitError()
-  }
-}
-
-async function onBack() {
-  if (props.sessionId && status.value !== 'error') return requestExit()
-  await stopRemoteSession()
-  emit('back')
-}
 </script>
 
 <style lang="scss" scoped>
