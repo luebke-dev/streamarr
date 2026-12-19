@@ -1,14 +1,38 @@
 import { computed, ref, watch } from 'vue'
 import { useWebSocket } from './useWebSocket'
 import { getMyDevices } from 'src/services/mediaComponentsService'
+import { activeCompanion, companionLifetime } from 'src/services/gameSessions'
 import { getStoredDeviceId } from 'src/utils/deviceIdentity'
 
 // Devices report every five seconds. Expire silent players after three missed reports.
 const TIMEOUT = 15000
 
-export function useActivePlayback(owner) {
+export function useActivePlayback(owner, sessions) {
   const ws = useWebSocket()
   const playing = ref(new Map())
+  // PiP belongs to the game session. It must not replace the device's primary player.
+  const companions = ref(new Map())
+  watch(
+    [owner, sessions],
+    ([user, rows], _, cleanup) => {
+      companions.value.clear()
+      if (!user) return
+      const timers = []
+      for (const { session_id, devices, context } of rows) {
+        const media = activeCompanion(context)
+        if (!devices || !media?.guid) continue
+        companions.value.set(session_id, media.guid)
+        timers.push(
+          setTimeout(
+            () => companions.value.delete(session_id),
+            (companionLifetime - context.media_age_seconds) * 1000,
+          ),
+        )
+      }
+      cleanup(() => timers.forEach(clearTimeout))
+    },
+    { immediate: true },
+  )
 
   watch(
     owner,
@@ -74,7 +98,7 @@ export function useActivePlayback(owner) {
   )
 
   return computed(() => {
-    const ids = new Set(playing.value.values())
+    const ids = new Set([...playing.value.values(), ...companions.value.values()])
     const local = ws.currentPlayback.value
     if (owner() && local.isPlaying && local.mediaGuid) ids.add(local.mediaGuid)
     return ids

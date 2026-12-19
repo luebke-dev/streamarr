@@ -164,12 +164,29 @@ export async function publishGameContext(sessionId, stats, media, device) {
   return data
 }
 
+export const companionLifetime = 12
+
+export function activeCompanion(context) {
+  const media = context?.media
+  const age = context?.media_age_seconds
+  if (
+    !media ||
+    media.paused ||
+    media.parked ||
+    !Number.isFinite(age) ||
+    age < 0 ||
+    age > companionLifetime
+  )
+    return null
+  return media
+}
+
 export async function companionForSession(id, takeover = false) {
   const context = (await ownGame(id))?.context
   const media = context?.media
   // Only bridge a recent playing heartbeat. A parked game can sit for hours.
   const age = context?.media_age_seconds
-  if (!takeover || !media || media.paused || media.parked || !(age > 0 && age <= 12)) return media
+  if (!takeover || !activeCompanion(context)) return media
   return { ...media, position: media.position + age }
 }
 
