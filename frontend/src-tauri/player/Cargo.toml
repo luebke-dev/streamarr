@@ -36,8 +36,8 @@ evdev = { version = "0.13.2", optional = true }
 # return-value check with the confusing "expected GstWebRTCDataChannel, got
 # GstWebRTCDataChannel". The data channel is therefore handled as a plain
 # `glib::Object`, which is also how lightrays/src/webrtc.rs does it.
-gstreamer = { version = "0.25.4", optional = true }
-gstreamer-sdp = { version = "0.25.3", optional = true }
+gstreamer = { version = "0.23", optional = true }
+gstreamer-sdp = { version = "0.23", optional = true }
 # Two version features are needed, and neither is cosmetic:
 #
 # * `v1_18` — `WebRTCDataChannel`, the type of the server-created input channel.
@@ -50,14 +50,14 @@ gstreamer-sdp = { version = "0.25.3", optional = true }
 # The cost is a real one and is stated plainly: building with the `spike`
 # feature now needs GStreamer **1.22 or newer**. That is the version the checked
 # send was added in. This machine runs 1.28.7.
-gstreamer-webrtc = { version = "0.25.4", optional = true, features = ["v1_18", "v1_22"] }
-glib = { version = "0.22.11", optional = true }
+gstreamer-webrtc = { version = "0.23", optional = true, features = ["v1_18", "v1_22"] }
+glib = { version = "0.20", optional = true }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "sync", "time"], optional = true }
 # Use system trust anchors for both HTTPS and WebSocket connections.
 #
 # The `default-features = false` + explicit `connect`/`handshake`/`native-tls`
 # combination mirrors what the client needs and nothing more.
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "handshake", "native-tls"], optional = true }
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "handshake", "native-tls"], optional = true }
 futures-util = { version = "0.3.34", optional = true }
 # The `alpn` feature is required to pin ALPN to http/1.1; without it a
 # WebSocket upgrade against an h2-capable nginx hangs instead of failing.
@@ -119,4 +119,4 @@ serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 ab_glyph = { version = "0.2.33", optional = true }
-windows-sys = { version = "0.101.0", features = ["Win32_Foundation", "Win32_System_Pipes"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Pipes"] }

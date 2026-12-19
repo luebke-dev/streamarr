@@ -16,23 +16,23 @@ libc = "0.2.191"
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "fs", "io-util"] }
 
 # Web framework
-axum = { version = "0.8.9", features = ["ws"] }
-tower-http = { version = "0.7.1", features = ["cors"] }
+axum = { version = "0.7", features = ["ws"] }
+tower-http = { version = "0.5", features = ["cors"] }
 
 # GStreamer
-gstreamer = "0.25.4"
-gstreamer-app = "0.25.2"
-gstreamer-sdp = "0.25.3"
-gstreamer-webrtc = { version = "0.25.4", features = ["v1_18"] }
-gstreamer-video = "0.25.4"
-glib = "0.22.11"
+gstreamer = "0.23"
+gstreamer-app = "0.23"
+gstreamer-sdp = "0.23"
+gstreamer-webrtc = { version = "0.23", features = ["v1_18"] }
+gstreamer-video = "0.23"
+glib = "0.20"
 
 # Docker
-bollard = "0.22.0"
+bollard = "0.18"
 
 # Kubernetes (in-cluster pod runtime)
-kube = { version = "0.99.0", default-features = false, features = ["client", "rustls-tls", "runtime"] }
-k8s-openapi = { version = "0.29.0", features = ["latest"] }
+kube = { version = "0.95", default-features = false, features = ["client", "rustls-tls", "runtime"] }
+k8s-openapi = { version = "0.23", features = ["latest"] }
 
 # Async trait objects for the Runtime abstraction
 async-trait = "0.1.92"
@@ -46,7 +46,7 @@ log = "0.4.35"
 env_logger = "0.11.13"
 
 # Metrics
-prometheus = "0.14.0"
+prometheus = "0.13"
 
 # JWT authentication
 jsonwebtoken = "9.3.1"
@@ -56,4 +56,4 @@ percent-encoding = "2.3.2"
 uuid = { version = "1.29.3", features = ["v4"] }
 futures = "0.3.34"
 anyhow = "1.0.105"
-parking_lot = "0.13.0"
+parking_lot = "0.12"

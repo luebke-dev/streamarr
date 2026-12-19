@@ -15,40 +15,40 @@ name = "streamarr_media_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2.8.1", features = [] }
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-base64 = "0.23.1"
+base64 = "0.22"
 libc = "0.2.191"
 uuid = { version = "1.29.3", features = ["v4"] }
-tauri = { version = "2.13.1", features = ["tray-icon"] }
-tauri-plugin-opener = "2.7.3"
-tauri-plugin-notification = "2.8.1"
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+tauri-plugin-notification = "2"
 # Deep links (`streamarr://…`) are how an OIDC login returns from the system browser: the
 # provider redirects to a URL the operating system hands back to the app. That is the only
 # way a native app receives a login from an external browser, and it is why the scheme has
 # to be registered rather than the redirect being read inside the webview.
-tauri-plugin-deep-link = "2.6.3"
+tauri-plugin-deep-link = "2"
 # 2.12.0, not the newest: 2.13.0 requires rustc 1.90 while this crate declares
 # `rust-version = "1.77.2"`. The check command in src/commands/update.rs is deliberately
 # separate, so an unconfigured build still builds.
-tauri-plugin-updater = "2.14.1"
+tauri-plugin-updater = "2.12.0"
 # Window geometry is persisted per label by the plugin, which is why the player
 # window comes back where the user left it instead of centred every launch.
-tauri-plugin-window-state = "2.5.1"
+tauri-plugin-window-state = "2"
 # A second launch focuses the existing window rather than starting a rival instance
 # that would double-register the device and fight over the token store.
 # The `deep-link` feature matters: on Linux and Windows the operating system carries a
 # `streamarr://` URL by starting a *new* process with the URL as an argument. Without this
 # feature the second process is simply stopped and the URL is dropped — which looks exactly
 # like "the browser login never comes back", with nothing in any log.
-tauri-plugin-single-instance = { version = "2.5.5", features = ["deep-link"] }
+tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 # Without a logging plugin, `log::info!` goes nowhere: the `log` facade does nothing
 # until a logger is installed, so diagnostics silently vanish. That is a trap worth
 # closing before there is anything to debug - it already hid two startup messages
 # during development of this shell. Writes to stderr and to a file in the config dir,
 # which is what a user can be asked to attach to a bug report.
-tauri-plugin-log = "2.10.2"
+tauri-plugin-log = "2"
 
 # The shell-independent core: profiles, session state, capabilities, wire contract.
 # Everything decision-shaped lives there and is tested without a GUI; this crate
@@ -56,7 +56,7 @@ tauri-plugin-log = "2.10.2"
 streamarr-desktop-player = { path = "player" }
 
 # Use the system trust store for private CAs and support split-DNS overrides.
-reqwest = { version = "0.13.5", default-features = false, features = [
+reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "native-tls",
     "gzip",
@@ -67,7 +67,7 @@ tokio = { version = "1.54.2", features = ["sync", "time"] }
 # the core crate's, which the spike proved against the real server.
 tokio-stream = { version = "0.1.19", optional = true }
 futures-util = { version = "0.3.34", optional = true }
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = [
+tokio-tungstenite = { version = "0.24", default-features = false, features = [
     "connect",
     "handshake",
     "native-tls",
@@ -77,16 +77,16 @@ tokio-native-tls = { version = "0.3.1", optional = true }
 # The GStreamer crates, for the same reason and with the same version features as
 # the core crate: `v1_22` provides the *checked* data-channel send. Version-gated
 # so a build without `gamestream` links no GStreamer at all.
-gstreamer = { version = "0.25.4", optional = true }
+gstreamer = { version = "0.23", optional = true }
 # Parsing the server's SDP and rendering our own: `webrtcbin` takes descriptions as
 # objects, and the signalling socket carries text. Already in the tree through
 # `gstreamer-webrtc`, so this declares a dependency rather than adding one.
-gstreamer-sdp = { version = "0.25.3", optional = true }
-gstreamer-webrtc = { version = "0.25.4", optional = true, features = ["v1_18", "v1_22"] }
-sdl2 = "0.39.0"
-gstreamer-app = { version = "0.25.2", optional = true }
-gstreamer-video = { version = "0.25.4", optional = true, features = ["v1_18"] }
-glib = { version = "0.22.11", optional = true }
+gstreamer-sdp = { version = "0.23", optional = true }
+gstreamer-webrtc = { version = "0.23", optional = true, features = ["v1_18", "v1_22"] }
+sdl2 = "0.38"
+gstreamer-app = { version = "0.23", optional = true }
+gstreamer-video = { version = "0.23", optional = true, features = ["v1_18"] }
+glib = { version = "0.20", optional = true }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 log = "0.4.35"
@@ -181,11 +181,11 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 notify-rust = "4.19.0"
-gstreamer-allocators = { version = "0.25.4", optional = true }
+gstreamer-allocators = { version = "0.23", optional = true }
 # Query actual GTK mapping before borrowing a Wayland surface.
-gtk = { version = "0.19.0", optional = true }
+gtk = { version = "0.18", optional = true }
 webkit2gtk = { version = "2.0.2", features = ["v2_40"], optional = true }
-glow = { version = "0.18.0", optional = true }
+glow = { version = "0.16", optional = true }
 
 [[bin]]
 name = "embedded-check"
