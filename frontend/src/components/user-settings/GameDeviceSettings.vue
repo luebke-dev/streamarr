@@ -11,7 +11,7 @@
             emit-value
             map-options
             :label="t('playPage.gameResolution')"
-            :options="[{ label: t('playPage.automatic'), value: 'auto' }, ...gameResolutions]"
+            :options="resolutionOptions"
           />
           <q-select
             v-if="android"
@@ -152,7 +152,7 @@ import { isAndroidApp } from 'src/utils/desktopPlatform'
 import {
   gameProfile,
   gameProfilePatch,
-  gameResolutions,
+  gameResolutionOptions,
   gameToolbarKeys,
   hasTouchGameControls,
   pacingModes,
@@ -167,6 +167,7 @@ const { t } = useI18n()
 const android = isAndroidApp()
 const touch = android || hasTouchGameControls()
 const channels = [...(android ? [] : ['gameVolume']), 'pipGameVolume', 'pipVideoVolume']
+const resolutionOptions = computed(() => gameResolutionOptions(t, { android }))
 const device = ref(readPreferences())
 const network = ref(
   android ? (navigator.connection?.type === 'cellular' ? 'cellular' : 'wifi') : null,
@@ -181,7 +182,8 @@ const suggestedRate = computed(
 )
 const summary = computed(() =>
   [
-    device.value.resolution === 'auto' ? t('playPage.automatic') : device.value.resolution,
+    resolutionOptions.value.find((o) => o.value === device.value.resolution)?.label ??
+      device.value.resolution,
     android && (network.value === 'wifi' ? 'Wi-Fi' : t('playPage.cellular')),
     profile.value.fps + ' FPS',
     profile.value.bitrate ? profile.value.bitrate + ' Mbit/s' : t('settings.gameAutoRate'),

@@ -1,5 +1,16 @@
 const key = 'streamarr.desktop.game.v1'
 export const gameResolutions = ['1280x720', '1920x1080', '2560x1440', '3840x2160', '5120x1440']
+export function gameResolutionOptions(t, { desktop = false, android = false } = {}) {
+  const options = [{ label: t('playPage.automatic'), value: 'auto' }]
+  if (!android) {
+    const { width, height } = streamSize({ resolution: 'side-by-side' }, displaySize())
+    options.push({ label: t('playPage.sideBySide') + ' · ' + width + ' × ' + height, value: 'side-by-side' })
+  }
+  const sizes = [...gameResolutions]
+  if (desktop) sizes.splice(3, 0, '2560x1600', '3440x1440')
+  return options.concat(sizes.map((value) => ({ value, label: value.replace('x', ' × ') })))
+}
+
 export const pacingModes = ['fast', 'balanced', 'smooth']
 export const touchFields = [
   { key: 'lockRadius', min: 110, max: 220, step: 5 },
@@ -142,7 +153,18 @@ export function h264Size({ width, height }) {
   return { width: 4096, height: 2 * Math.floor((height * 4096) / width / 2) }
 }
 
+// A manual re-match normally follows the whole viewport. In split mode the
+// game occupies just the left pane, including when rejoining an older session.
+export function matchGameDisplay(display, settings = readPreferences()) {
+  return settings.resolution === 'side-by-side' ? streamSize(settings, display) : display
+}
+
 export function streamSize(settings, display) {
+  if (settings.resolution === 'side-by-side') {
+    // Match the two 16:9 panes at launch. Encoders need even dimensions.
+    const units = Math.max(4, Math.floor(Math.min(display.width / 32, display.height / 9) / 2) * 2)
+    return { width: units * 16, height: units * 9 }
+  }
   const match = /^(\d+)x(\d+)$/.exec(settings.resolution)
   if (match) return { width: Number(match[1]), height: Number(match[2]) }
   return display

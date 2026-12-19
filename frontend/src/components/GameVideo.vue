@@ -3,10 +3,10 @@
     v-if="browser || episode || editing"
     v-show="episode || editing"
     ref="target"
-    data-move="pip"
+    :data-move="split ? undefined : 'pip'"
     class="pip-target"
-    :class="{ preview: !episode || (desktop && !embedded), desktop, embedded }"
-    :style="{ ...gamePosition(framePoint), '--pip-size': frameSize / 100 }"
+    :class="{ split, preview: !episode || (desktop && !embedded), desktop, embedded }"
+    :style="split ? {} : { ...gamePosition(framePoint), '--pip-size': frameSize / 100 }"
     @pointerdown.prevent="grab"
     @pointermove="move"
     @pointerup="release"
@@ -292,14 +292,28 @@
     <div class="pip-options game-control-bar">
       <strong>{{ t('playPage.mediaOptions') }}</strong>
       <q-btn
-        v-if="!desktop && !locked"
+        v-if="hasSplitMode"
+        :disable="!compatibleGame"
+        flat
+        no-caps
+        icon="mdi-view-split-vertical"
+        :aria-pressed="split"
+        :color="split ? 'primary' : undefined"
+        :label="t('playPage.sideBySide')"
+        @click="sideBySide = !sideBySide"
+      />
+      <small v-if="hasSplitMode && !compatibleGame">
+        {{ t('playPage.splitResolution') }}
+      </small>
+      <q-btn
+        v-if="!desktop && !locked && !split"
         flat
         no-caps
         icon="mdi-cursor-move"
         :label="t('playPage.movePip')"
         @click="beginMove"
       />
-      <label class="mix-row">
+      <label v-if="!split" class="mix-row">
         <span>{{ t('playPage.pipTransparency') }}</span>
         <input
           v-model.number="transparency"
@@ -464,6 +478,7 @@ import { readPreferences, writePreferences } from 'src/utils/gamePreferences'
 
 const emit = defineEmits([
   'preview-frame',
+  'split',
   'video-opacity',
   'companion',
   'frame',
@@ -474,6 +489,8 @@ const emit = defineEmits([
 const props = defineProps({
   desktop: Boolean,
   embedded: Boolean,
+  gameResolution: String,
+  launchResolution: String,
   browser: Boolean,
   frame: Object,
   editing: Boolean,
@@ -559,7 +576,22 @@ const stored = readPreferences()
 const transparency = ref(
   Number.isFinite(stored.pipTransparency) ? Math.max(0, Math.min(90, stored.pipTransparency)) : 0,
 )
-const videoOpacity = computed(() => (100 - transparency.value) / 100)
+const episode = ref(null)
+const sideBySide = ref((props.launchResolution ?? stored.resolution) === 'side-by-side')
+const hasSplitMode = computed(() =>
+  Boolean(episode.value && !music.value && (props.embedded || props.browser)),
+)
+const compatibleGame = computed(() => {
+  const [width, height] = (props.gameResolution || '').split(/[x×]/).map(Number)
+  return height > 0 && Math.abs(width / height - 16 / 9) < 0.02
+})
+const split = computed(() => hasSplitMode.value && compatibleGame.value && sideBySide.value)
+watch(split, (active) => {
+  moving.value = false
+  location.value = null
+  emit('split', active)
+})
+const videoOpacity = computed(() => (split.value ? 1 : (100 - transparency.value) / 100))
 watch(transparency, (value) => writePreferences({ ...readPreferences(), pipTransparency: value }))
 watch(
   videoOpacity,
@@ -618,7 +650,7 @@ function beginMove() {
   optionsOpen.value = false
 }
 function moveFrame(action) {
-  if (props.locked || ['activate', 'back', 'guide'].includes(action)) {
+  if (split.value || props.locked || ['activate', 'back', 'guide'].includes(action)) {
     moving.value = false
     return
   }
@@ -762,7 +794,6 @@ const items = ref([])
 let generation = 0
 let current = null
 let startingDesktop = false
-const episode = ref(null)
 const recovery = usePlaybackRetry(episode)
 const videoCover = ref(null)
 const seriesGuid = ref(null)
@@ -858,7 +889,7 @@ watch(
   },
 )
 function grab(e) {
-  if (drag) return
+  if (split.value || drag) return
   e.currentTarget.setPointerCapture(e.pointerId)
   const box = e.currentTarget.getBoundingClientRect()
   drag = {
@@ -914,6 +945,7 @@ function placeVideo() {
   const el = target.value
   if (!el || !episode.value) return
   el.style.translate = ''
+  if (split.value) return
   let box = el.getBoundingClientRect()
   const bar = props.dock?.parentElement
   if (props.avoidToolbar && !props.editing && !location.value && bar && el.parentElement) {
@@ -972,6 +1004,7 @@ function placeVideo() {
 watch(
   [
     framePoint,
+    split,
     videoOpacity,
     episode,
     frameSize,
@@ -1302,11 +1335,12 @@ async function play(item, paused = false, recovering = false) {
       void updateNavigation(guid)
       return
     }
+    const videoHeight = props.browser && sideBySide.value && compatibleGame.value ? 1080 : 480
     const stream = await startPlayback(guid, {
       start_position: item.progress_seconds,
       ...DEFAULT_TRANSCODE_OPTIONS,
-      resolution: transcodeResolution(480),
-      client_max_resolution: '480p',
+      resolution: transcodeResolution(videoHeight),
+      client_max_resolution: videoHeight + 'p',
       supported_video_codecs: ['h264'],
       supported_audio_codecs: ['aac'],
     })
@@ -1570,6 +1604,17 @@ defineExpose({
 .pip-target.embedded:not(.preview) {
   border-color: transparent;
   background: transparent;
+}
+.pip-target.split {
+  inset: 0 0 0 auto;
+  width: 50%;
+  height: 100%;
+  aspect-ratio: auto;
+  border: none;
+  cursor: default;
+  .browser-pip {
+    border-radius: 0;
+  }
 }
 .pip-target.preview {
   display: grid;

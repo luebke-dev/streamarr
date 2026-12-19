@@ -12,8 +12,20 @@ import {
   videoRate,
   webVideoRate,
   streamSize,
+  matchGameDisplay,
   gameViewport,
 } from 'src/utils/gamePreferences'
+it('launches a half-width 16:9 game instead of squeezing the ultrawide stream', () => {
+  const display = { width: 5120, height: 1440 }
+  expect(streamSize({ resolution: 'side-by-side' }, display)).toEqual({ width: 2560, height: 1440 })
+  expect(streamSize({ resolution: 'auto' }, display)).toEqual(display)
+  expect(matchGameDisplay(display, { resolution: 'side-by-side' })).toEqual({
+    width: 2560,
+    height: 1440,
+  })
+  expect(matchGameDisplay(display, { resolution: '1920x1080' })).toEqual(display)
+})
+
 it('sets ultrawide and 1440p video rates in kbit/s', () => {
   expect(videoRate(defaults, { width: 5120, height: 1440 })).toBe(72000)
   expect(videoRate({ ...defaults, fps: 30 }, { width: 2560, height: 1440 })).toBe(20000)

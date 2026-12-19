@@ -81,3 +81,29 @@ it.each(['episode', 'book'])(
     expect(loadFavoriteStatus).toHaveBeenCalledTimes(type === 'book' ? 0 : 1)
   },
 )
+
+it.each([true, false])('only prompts for resolution on new games (joining=%s)', async (joining) => {
+  getMediaItem.mockResolvedValueOnce({ title: 'Game' })
+  const status = ref('idle')
+  const loading = ref(false)
+  const launchGameStream = vi.fn()
+  const fetchGamePlatforms = vi.fn().mockResolvedValue([{ platform: 'PC' }])
+  const { checkContent } = usePlaybackBootstrap({
+    uuid: ref('id'),
+    contentType: ref('game'),
+    contentInfo: ref(),
+    status,
+    loading,
+    errorMessage: ref(),
+    joiningGame: () => joining,
+    fetchGamePlatforms,
+    launchGameStream,
+  })
+  await checkContent()
+  expect(launchGameStream).toHaveBeenCalledTimes(joining ? 1 : 0)
+  expect(fetchGamePlatforms).toHaveBeenCalledTimes(joining ? 0 : 1)
+  if (!joining) {
+    expect(status.value).toBe('game-platform-select')
+    expect(loading.value).toBe(false)
+  }
+})

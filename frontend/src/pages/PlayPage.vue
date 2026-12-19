@@ -27,29 +27,17 @@
       :media-guid="uuid"
     />
 
-    <!-- Game platform/version picker (N64 vs PC …) -->
-    <div
-      v-else-if="status === 'game-platform-select'"
-      class="game-platform-select column flex-center q-pa-lg"
-    >
-      <div class="text-h5 q-mb-lg">{{ t('playPage.choosePlatform') }}</div>
-      <div class="row q-gutter-md justify-center">
-        <q-card
-          v-for="p in gamePlatforms"
-          :key="p.platform"
-          class="platform-card cursor-pointer"
-          bordered
-          style="min-width: 160px"
-          @click="onSelectPlatform(p.platform)"
-        >
-          <q-card-section class="text-center">
-            <q-icon name="mdi-gamepad-variant" size="2.5em" class="q-mb-sm" />
-            <div class="text-h6">{{ p.label }}</div>
-            <div class="text-caption text-grey-6">
-              {{ p.downloaded ? t('playPage.play') : t('playPage.downloadAndPlay') }}
-            </div>
-          </q-card-section>
-        </q-card>
+    <div v-else-if="status === 'game-platform-select'" class="game-platform-select column flex-center q-pa-lg">
+      <div class="game-launch-panel">
+        <h1 class="text-h5 q-my-none">{{ contentInfo?.title || t('common.playGame') }}</h1>
+        <q-select v-model="selectedResolution" outlined dark emit-value map-options
+          :label="t('playPage.gameResolution')" :options="launchResolutions" />
+        <div v-if="gamePlatforms.length > 1" class="text-subtitle2">{{ t('playPage.choosePlatform') }}</div>
+        <q-btn v-for="p in gamePlatforms.length ? gamePlatforms : [{ platform: null, downloaded: true }]"
+          :key="p.platform || 'default'" color="primary" icon="mdi-play" no-caps
+          :label="(gamePlatforms.length > 1 ? p.label + ' · ' : '') + t(p.downloaded === false ? 'playPage.downloadAndPlay' : 'playPage.play')"
+          @click="onSelectPlatform(p.platform)" />
+        <q-btn flat no-caps icon="mdi-arrow-left" :label="t('common.back')" @click="goBack" />
       </div>
     </div>
 
@@ -65,6 +53,7 @@
       :game-media="contentInfo"
       :game-id="uuid"
       :game-title="contentTitle"
+      :launch-resolution="selectedResolution"
       @match-resolution="matchResolution"
       @fullscreen="toggleGameFullscreen"
       @disconnected="disconnectNativeGame"
@@ -84,6 +73,7 @@
       :game-id="uuid"
       :game-media="contentInfo"
       :game-title="contentTitle"
+      :launch-resolution="selectedResolution"
       @back="goBack"
       @retry="checkContent"
       @disconnected="leaveGame"
@@ -255,6 +245,7 @@ import { preloadWindow, useDesktopContinuity } from 'src/composables/useDesktopC
 import { getNativePlayer } from 'src/services/nativePlayer'
 import { checkDownloads, offlineItem, describeDownload } from 'src/services/offlineLibrary'
 import { localPlaybackUrl, localBookUrl } from 'src/services/nativeOffline'
+import { gameResolutionOptions } from 'src/utils/gamePreferences'
 import { isDesktopApp, isAndroidApp } from 'src/utils/desktopPlatform'
 import NativePlaybackView from 'src/components/NativePlaybackView.vue'
 import { useStreamSwap } from 'src/composables/useStreamSwap'
@@ -454,6 +445,7 @@ const {
   gameIceServers,
   gamePlatforms,
   selectedPlatform,
+  selectedResolution,
   launchGameStream,
   fetchGamePlatforms,
   nativeGame,
@@ -1579,6 +1571,7 @@ const { checkContent: checkServerContent } = usePlaybackBootstrap({
   errorMessage,
   launchGameStream,
   fetchGamePlatforms,
+  joiningGame: () => Boolean(route.query.session),
   checkEpisodeNavigation,
   checkPlaylistNavigation,
   loadFavoriteStatus,
@@ -1675,7 +1668,9 @@ const goBack = () => {
 // Player picked a platform/version: launch it. If its ROM isn't downloaded
 // yet the backend starts acquisition (409 → status 'downloading'); reuse the
 // same download-waiting screen + polling as movies/episodes.
+const launchResolutions = computed(() => gameResolutionOptions(t, { desktop: isDesktopApp(), android: isAndroidApp() }))
 const onSelectPlatform = async (platform) => {
+  if (loading.value) return
   await launchGameStream(platform)
   if (status.value === 'downloading') startDownloadPolling()
 }
@@ -1907,6 +1902,19 @@ onUnmounted(() => {
 </script>
 
 <style lang="scss" scoped>
+.game-platform-select {
+  min-height: calc(100dvh - 60px);
+}
+.game-launch-panel {
+  display: grid;
+  gap: 16px;
+  width: min(100%, 440px);
+  padding: clamp(16px, 4vw, 32px);
+  background: #141414;
+  border: 1px solid #ffffff20;
+  border-radius: 20px;
+  color: white;
+}
 .play-page.mini-video {
   position:fixed; right:16px; bottom:calc(76px + env(safe-area-inset-bottom)); width:min(390px,calc(100vw - 32px)); aspect-ratio:16/9; min-height:0!important; z-index:1900; border-radius:14px; overflow:hidden; box-shadow:0 6px 32px #0009;
   .player-wrapper {height:100%}

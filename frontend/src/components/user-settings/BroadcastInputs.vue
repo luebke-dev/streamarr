@@ -42,7 +42,6 @@
       <video
         v-show="active === 'facecam'"
         ref="video"
-        muted
         autoplay
         playsinline
         style="max-width: 100%; width: 320px"
@@ -63,6 +62,7 @@ import { useI18n } from 'vue-i18n'
 import {
   broadcastConstraints,
   broadcastInputs,
+  playFacecam,
   selectBroadcastInput,
 } from 'src/utils/broadcastInputs'
 const { t, locale } = useI18n()
@@ -140,8 +140,7 @@ async function test(kind) {
     )
     void refresh()
     if (kind === 'facecam') {
-      video.value.srcObject = local
-      await video.value.play()
+      await playFacecam(video.value, local)
     } else {
       audio = new AudioContext()
       const analyser = audio.createAnalyser()

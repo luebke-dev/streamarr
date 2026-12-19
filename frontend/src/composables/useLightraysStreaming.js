@@ -9,7 +9,7 @@ import {
 } from 'src/services/nativePlayerCapacitor'
 import { logger } from 'src/utils/logger'
 import { isLinkUrl, refreshGameRoute } from 'src/services/linkRouting'
-import { gameStartRate } from 'src/utils/gamePreferences'
+import { gameStartRate, matchGameDisplay } from 'src/utils/gamePreferences'
 import { gameTransport, counterDelay } from 'src/utils/gameDiagnostics'
 import { getServerUrl } from 'src/utils/authStorage'
 import { padReader } from 'src/utils/tvNavigation'
@@ -1353,13 +1353,17 @@ export function useLightraysStreaming({
   // the user explicitly asks for it (toolbar button). Between requests the
   // <video> scales client-side (object-fit: contain), so window/fullscreen
   // changes stay instant.
-  function applyResolution() {
+  function applyResolution(resolution) {
     const target = streamContainerEl || videoEl
     if (!target) return
     const dpr = window.devicePixelRatio || 1
     const rect = target.getBoundingClientRect()
     if (rect.width < 1 || rect.height < 1) return
-    sendResize(Math.round(rect.width * dpr), Math.round(rect.height * dpr))
+    const size = matchGameDisplay({
+      width: Math.round(rect.width * dpr),
+      height: Math.round(rect.height * dpr),
+    }, resolution ? { resolution } : undefined)
+    sendResize(size.width, size.height)
   }
 
   function bindInput(video, container) {

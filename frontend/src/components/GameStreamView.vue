@@ -20,7 +20,7 @@
       :inert="!!gameDialog"
       ref="streamContainerRef"
       class="stream-container"
-      :class="{ editing: editing && !preview && !editorAction, 'layout-grid': editing && grid && !preview }"
+      :class="{ 'side-by-side': splitVideo, editing: editing && !preview && !editorAction, 'layout-grid': editing && grid && !preview }"
       @pointerdown.capture="handleSurface"
       @pointermove.capture="handleSurface"
       @pointerup.capture="handleSurface"
@@ -85,6 +85,7 @@
         v-if="embedded"
         ref="videoRef"
         class="stream-video desktop-input"
+        :class="{ 'relative-capture': relativeCaptured }"
         :style="{ cursor: captureMouse ? 'none' : 'default' }"
         tabindex="-1"
         @pointerdown="focusGame"
@@ -423,7 +424,10 @@
         ref="gameVideo"
         :desktop="desktop"
         :embedded="embedded"
+        :launch-resolution="launchResolution"
+        :game-resolution="desktop ? desktopState.stats?.resolution?.join('x') : stats?.resolution"
         @preview-frame="sendDesktopLayout"
+        @split="splitVideo = $event"
         @video-opacity="setVideoOpacity"
         :browser="!android && !desktop"
         :editing="editing"
@@ -1229,6 +1233,7 @@ import GameVideo from './GameVideo.vue'
 const props = defineProps({
   desktopState: Object,
   gameSize: Object,
+  launchResolution: String,
   attached: Boolean,
   takeover: Boolean,
   sessionId: { type: String, required: true },
@@ -1452,7 +1457,7 @@ const stream = useLightraysStreaming({
         ...controls.value,
         nativePointer: nativePointer.value,
         captured: captureMouse.value,
-        relativeCaptured: nativePointer.value && controls.value.relative && captureMouse.value,
+        relativeCaptured: relativeCaptured.value,
         resolution: props.desktopState.stats?.resolution ?? [
           props.desktopState.width,
           props.desktopState.height,
@@ -1670,6 +1675,7 @@ const {
   onDisconnect: () => confirmExit('keep', 'keep', true),
 })
 let unlisten
+const splitVideo = ref(false)
 let desktopOpacity = 1
 let desktopFrame
 function setVideoOpacity(value) {
@@ -1679,11 +1685,12 @@ function setVideoOpacity(value) {
 function sendDesktopLayout(frame) {
   desktopFrame = frame
   const { x = 0.98, y = 0.06, size = 100 } = frame ?? {}
-  invoke('game_overlay', { layout: { x, y, size, opacity: desktopOpacity } }).catch((error) =>
+  invoke('game_overlay', { layout: { x, y, size, opacity: desktopOpacity, split: splitVideo.value } }).catch((error) =>
     logger.debug('Game layout', error),
   )
 }
 if (desktop) {
+  watch(splitVideo, () => sendDesktopLayout(desktopFrame))
   watch(() => positions.value.pip, sendDesktopLayout, { immediate: true })
 }
 
@@ -1697,6 +1704,9 @@ const {
   gameVideo, settingsOpen, keyboard, nativePointer, videoRef, stream, controls, sessionClock,
   twitchOpen,
 })
+const relativeCaptured = computed(
+  () => nativePointer.value && controls.value.relative && captureMouse.value,
+)
 const padMouseActive = ref(false)
 watch([() => props.sessionId, controllerConnected], () => {
   padMouseActive.value = false
@@ -1986,7 +1996,7 @@ watch(status, (next) => {
 // which briefly rebuilds the pipeline — hence it's user-initiated only.
 function onMatchResolution() {
   if (desktop) return emit('match-resolution')
-  stream.applyResolution()
+  stream.applyResolution(props.launchResolution)
   document.activeElement?.blur()
 }
 
@@ -2113,6 +2123,15 @@ function onMatchResolution() {
   cursor: none;
 }
 
+.stream-container.side-by-side .stream-video:not(.relative-capture) {
+  width: 50%;
+  margin-right: auto;
+}
+// Wayland locks the cursor where it was released. Even over PiP or the
+// right-hand video, its button events belong to the game during capture.
+.stream-video.desktop-input.relative-capture {
+  z-index: 3;
+}
 .stream-video.desktop-input {
   position: absolute;
   inset: 0;

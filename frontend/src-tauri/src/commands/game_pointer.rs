@@ -70,6 +70,29 @@ struct Movement {
     pending: Vec<(&'static str, bool)>,
 }
 impl Movement {
+    const MODIFIERS: [&'static str; 6] = [
+        "ControlLeft",
+        "ControlRight",
+        "AltLeft",
+        "AltRight",
+        "ShiftLeft",
+        "ShiftRight",
+    ];
+
+    fn reconcile(&mut self) {
+        // A HUD transition or a lost transport can swallow key-up events.
+        for code in ["KeyW", "KeyA", "KeyS", "KeyD"]
+            .into_iter()
+            .chain(Self::MODIFIERS)
+        {
+            if !self.held.contains(code) && !self.pending.contains(&(code, false)) {
+                self.pending.push((code, false));
+            }
+        }
+        self.pending
+            .extend(self.held.iter().map(|&code| (code, true)));
+    }
+
     fn transition(&mut self, key: u32, down: bool) {
         if !self.active || !self.focused {
             return;
@@ -109,6 +132,13 @@ impl Movement {
                         self.shortcuts.contains(code)
                     })
             {
+                if chord {
+                    for modifier in Self::MODIFIERS {
+                        if self.held.remove(modifier) {
+                            self.pending.push((modifier, false));
+                        }
+                    }
+                }
                 return;
             }
             if !self.held.insert(code) {
@@ -291,9 +321,7 @@ impl GamePointer {
             movement.active = enabled;
             movement.reset();
             if enabled {
-                for code in ["KeyW", "KeyA", "KeyS", "KeyD"] {
-                    movement.pending.push((code, false));
-                }
+                movement.reconcile();
             }
         }
         for (code, pressed) in movement.pending.drain(..) {
@@ -309,8 +337,7 @@ impl GamePointer {
         let keys = &mut m.movement;
         keys.pending.clear();
         if keys.focused && keys.active {
-            keys.pending
-                .extend(keys.held.iter().map(|&code| (code, true)));
+            keys.reconcile();
         }
     }
     // Linux Wayland seat timestamps use CLOCK_MONOTONIC, wrapping at 32 bits.
@@ -427,7 +454,15 @@ mod tests {
         m.pending.clear();
         m.transition(50, true);
         m.transition(50, false);
-        assert!(m.pending.is_empty());
+        assert_eq!(
+            m.pending,
+            [
+                ("ControlLeft", false),
+                ("AltLeft", false),
+                ("ShiftLeft", false)
+            ]
+        );
+        assert!(m.held.is_empty());
         for key in [42, 56] {
             m.transition(key, false);
         }
@@ -453,8 +488,23 @@ mod tests {
         m.focused = false;
         m.reset();
         m.reset();
-        assert_eq!(m.pending.len(), 5);
+        assert_eq!(m.pending.len(), 2);
         assert!(m.pending.iter().all(|(_, p)| !*p));
+    }
+    #[test]
+    fn reconnect_releases_stale_modifiers_but_keeps_physical_shift() {
+        let mut m = Movement {
+            active: true,
+            focused: true,
+            ..Default::default()
+        };
+        m.transition(42, true);
+        m.pending.clear();
+        m.reconcile();
+        assert!(m.pending.contains(&("ControlLeft", false)));
+        assert!(m.pending.contains(&("AltRight", false)));
+        assert!(!m.pending.contains(&("ShiftLeft", false)));
+        assert_eq!(m.pending.last(), Some(&("ShiftLeft", true)));
     }
     #[test]
     fn movement_uses_physical_edges_and_releases_on_reset() {

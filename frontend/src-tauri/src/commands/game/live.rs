@@ -335,7 +335,7 @@ fn run_inner(
     });
     let creator = screen.canvas.texture_creator();
     let mut texture = None;
-    let mut picture: Option<std::sync::mpsc::Receiver<Vec<u8>>> = None;
+    let mut picture: Option<super::PictureFeed> = None;
     let mut picture_texture = None;
     let mut hud_cache = Vec::new();
     let mut dimensions = (0, 0);
@@ -844,12 +844,15 @@ fn run_inner(
         let mut redraw = false;
         if let Some(frames) = &picture {
             use std::sync::mpsc::TryRecvError;
-            match frames.try_recv() {
-                Ok(bytes) => {
-                    let (w, h) = super::PICTURE_SIZE;
+            let units = screen.layout.render_units(screen.hud.viewport);
+            frames
+                .units
+                .store(units, std::sync::atomic::Ordering::Relaxed);
+            match frames.frames.try_recv() {
+                Ok(((w, h), bytes)) => {
                     #[cfg(all(feature = "libmpv", target_os = "linux"))]
                     if let Some(surface) = &mut embedded {
-                        surface.picture(&bytes)?;
+                        surface.picture((w, h), &bytes)?;
                         redraw = true;
                     }
                     if !screen.embedded {

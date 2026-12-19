@@ -23,7 +23,18 @@ export function broadcastConstraints(kind, id = broadcastInputs()[kind]) {
           facingMode: { ideal: 'user' },
           width: { ideal: 640 },
           height: { ideal: 360 },
-          frameRate: { ideal: 15, max: 20 },
+          // A hard maximum excludes fixed-rate webcams before WebKit asks for permission.
+          frameRate: { ideal: 15 },
         },
       }
+}
+
+// WebKit suspends muted video outside the viewport, including the detached
+// video that feeds the facecam canvas. Keep the stream strictly video-only.
+export function playFacecam(video, stream) {
+  if (stream.getAudioTracks().length) throw new Error('Unexpected facecam audio')
+  video.muted = false
+  video.playsInline = true
+  video.srcObject = stream
+  return video.play()
 }

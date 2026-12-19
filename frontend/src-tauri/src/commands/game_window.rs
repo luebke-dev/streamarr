@@ -1372,6 +1372,17 @@ fn picture_action(scan: S) -> Option<&'static str> {
 }
 
 pub(super) fn picture_rect((w, h): (u32, u32), layout: PictureLayout) -> sdl2::rect::Rect {
+    if layout.split {
+        let left = w / 2;
+        let width = (w - left).min((h as f64 * 16. / 9.).round() as u32);
+        let height = (width as f64 * 9. / 16.).round() as u32;
+        return sdl2::rect::Rect::new(
+            (left + (w - left - width) / 2) as i32,
+            ((h - height) / 2) as i32,
+            width,
+            height,
+        );
+    }
     let width = (w as f64 * 0.25 * layout.size.clamp(50., 200.) / 100.).min(h as f64 * 16. / 9.);
     let height = width * 9. / 16.;
     sdl2::rect::Rect::new(
@@ -1436,6 +1447,33 @@ mod picture_tests {
         assert_eq!(motor(u16::MAX, 50), 32767);
         assert_eq!(motor(u16::MAX, 100), u16::MAX);
     }
+    #[test]
+    fn split_picture_uses_right_half_and_keeps_video_aspect() {
+        let layout = PictureLayout {
+            split: true,
+            ..Default::default()
+        };
+        for (w, h) in [
+            (5120, 1440),
+            (3840, 1080),
+            (1920, 1080),
+            (5121, 1440),
+            (7680, 1440),
+        ] {
+            let rect = picture_rect((w, h), layout);
+            assert!(rect.x() >= (w / 2) as i32 && rect.right() <= w as i32);
+            assert!((rect.width() as f64 / rect.height() as f64 - 16. / 9.).abs() < 0.01);
+            assert_eq!(rect.y(), ((h - rect.height()) / 2) as i32);
+        }
+        assert_eq!(
+            picture_rect((5120, 1440), layout),
+            sdl2::rect::Rect::new(2560, 0, 2560, 1440)
+        );
+        assert_eq!(layout.render_units([5120, 1440]), 160);
+        assert_eq!(layout.render_units([1920, 1080]), 60);
+        assert_eq!(PictureLayout::default().render_units([5120, 1440]), 40);
+    }
+
     #[test]
     fn picture_fits_ultrawide_and_portrait() {
         for (w, h) in [(5120, 1440), (900, 1600), (320, 180)] {

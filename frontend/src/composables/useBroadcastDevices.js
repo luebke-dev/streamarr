@@ -1,4 +1,4 @@
-import { broadcastConstraints } from 'src/utils/broadcastInputs'
+import { broadcastConstraints, playFacecam } from 'src/utils/broadcastInputs'
 import { onBeforeUnmount, reactive, shallowRef, watch } from 'vue'
 import { twitchCommand } from 'src/services/lightraysService'
 
@@ -48,10 +48,11 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
     devices.set(kind, d)
     states[kind] = 'pending'
     const current = () => devices.get(kind) === d
-    function fail() {
+    let stage = 'deviceError'
+    function fail(reason = stage) {
       if (current()) {
         stop(kind)
-        notify(kind)
+        notify(kind, reason)
       }
     }
     try {
@@ -68,16 +69,26 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
         return
       }
       d.stream = stream
-      for (const track of stream.getTracks()) track.onended = fail
+      for (const track of stream.getTracks()) track.onended = () => fail('deviceEnded')
+      if (!mic) {
+        stage = 'cameraPreviewError'
+        d.timer = setTimeout(() => fail(), 8000)
+        d.video = document.createElement('video')
+        await playFacecam(d.video, stream)
+        if (!current()) return
+        clearTimeout(d.timer)
+      }
+      stage = 'deviceTicketError'
       const { url, ticket } = await twitchCommand(id, kind)
       if (!current()) return
       if (!url?.startsWith('wss://') || !ticket) throw Error()
+      stage = 'deviceSocketError'
       const socket = (d.socket = new WebSocket(url))
-      d.timer = setTimeout(fail, 8000)
+      d.timer = setTimeout(() => fail(), 8000)
       socket.onopen = () => {
         if (current()) socket.send(cutout ? 'cutout:' + ticket : ticket)
       }
-      socket.onerror = socket.onclose = fail
+      socket.onerror = socket.onclose = () => fail()
       const send = (bytes) => {
         if (current() && socket.readyState === 1 && socket.bufferedAmount < 65536)
           socket.send(bytes)
@@ -90,16 +101,11 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
           if (mic) {
             const node = new AudioWorkletNode(d.context, 'studio-input', { numberOfOutputs: 0 })
             node.port.onmessage = (event) => send(event.data)
-            node.onprocessorerror = fail
+            node.onprocessorerror = () => fail('deviceError')
             d.source = d.context.createMediaStreamSource(stream)
             d.source.connect(node)
           } else {
-            const video = (d.video = document.createElement('video'))
-            video.muted = true
-            video.playsInline = true
-            video.srcObject = stream
-            await video.play()
-            if (!current()) return
+            const video = d.video
             const canvas = document.createElement('canvas')
             canvas.width = 320
             canvas.height = 180
@@ -149,7 +155,13 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
           fail()
         }
       }
-    } catch {
+    } catch (error) {
+      if (stage === 'deviceError') {
+        if (error?.name === 'NotAllowedError') return fail('deviceDenied')
+        if (['NotFoundError', 'OverconstrainedError'].includes(error?.name))
+          return fail('deviceMissing')
+        if (['NotReadableError', 'AbortError'].includes(error?.name)) return fail('deviceBusy')
+      }
       fail()
     }
   }

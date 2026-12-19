@@ -277,8 +277,8 @@ const cutout = computed(() => twitchOptions(props.userId).facecamCutout !== fals
 const { states, preview, stopAll, toggleDevice } = useBroadcastDevices(
   () => props.sessionId,
   () => relay.value && status.value === 'live' && !paused.value && !changingPause.value,
-  (kind) =>
-    q.notify({ type: 'negative', message: t('twitch.deviceError', { name: t('twitch.' + kind) }) }),
+  (kind, reason) =>
+    q.notify({ type: 'negative', message: t('twitch.' + reason, { name: t('twitch.' + kind) }) }),
   () => cutout.value,
 )
 const previewHost = ref(null)

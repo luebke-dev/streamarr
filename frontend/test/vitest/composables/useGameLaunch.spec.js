@@ -188,3 +188,15 @@ it('checks Link before allocating a game and starts below the saved bitrate', as
     vi.unstubAllGlobals()
   }
 })
+
+it('uses the single-session resolution without changing the saved default', async () => {
+  const prior = localStorage.getItem('streamarr.desktop.game.v1')
+  launchGameSession.mockResolvedValueOnce({ session_id: 'ready' })
+  game.selectedResolution.value = '2560x1440'
+  await game.launchGameStream('PC')
+  expect(launchGameSession).toHaveBeenCalledWith(
+    'game',
+    expect.objectContaining({ width: 2560, height: 1440, platform: 'PC' }),
+  )
+  expect(localStorage.getItem('streamarr.desktop.game.v1')).toBe(prior)
+})

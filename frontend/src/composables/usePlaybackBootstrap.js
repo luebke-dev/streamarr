@@ -23,6 +23,7 @@ export function usePlaybackBootstrap({
   errorMessage,
   launchGameStream,
   fetchGamePlatforms,
+  joiningGame = () => false,
   checkEpisodeNavigation,
   checkPlaylistNavigation,
   loadFavoriteStatus,
@@ -75,17 +76,16 @@ export function usePlaybackBootstrap({
           logger.debug('Failed to load game metadata for play screen', e)
         }
 
-        // Let the player pick a platform/version when the game offers more than
-        // one (e.g. N64 ROM vs PC port); otherwise launch straight away.
+        // A running session already owns a display. Only new games need launch options.
         if (!current()) return
-        const platforms = fetchGamePlatforms ? await fetchGamePlatforms() : []
-        if (!current()) return
-        if (Array.isArray(platforms) && platforms.length > 1) {
+        if (!joiningGame()) {
+          await fetchGamePlatforms?.()
+          if (!current()) return
           status.value = 'game-platform-select'
           loading.value = false
           return
         }
-        await launchGameStream(platforms?.[0]?.platform ?? null)
+        await launchGameStream(null)
         // No ROM yet → launchGameStream set status='downloading' and the backend
         // kicked off acquisition. Start the SAME polling as movies; it relaunches
         // the game (onAvailable) once the ROM lands.

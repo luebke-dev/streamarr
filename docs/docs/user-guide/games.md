@@ -29,8 +29,13 @@ Game metadata comes from the **Internet Game Database (IGDB)** and includes:
 ## Playing a Game
 
 1. Open a game's detail page and press **Play**.
-2. If the game exists for more than one platform (for example an N64 ROM and a PC port), a **"Choose a version to play"** picker appears. Each version is labeled either **Play** (already on the server) or **Download & play**.
-3. The server launches a game session — you'll briefly see *"Launching game session…"* — and the stream opens in your player.
+2. Choose the resolution for this session. The picker starts with your device preference. Changing it here leaves that preference intact.
+3. Choose a platform if the game has several versions, then press **Play** or **Download & play**. Joining an existing session skips these choices.
+
+!!! tip "Game and video side by side"
+    On desktop and web, choose **Game and video side by side** when starting a new game. On a 5120 × 1440 display, this requests a 2560 × 1440 game. Open **Media** and play a movie or episode to fill the right half. Use **Media options** to switch between side-by-side and picture-in-picture for a 16:9 game. The video quality depends on the source and playback settings.
+
+    If an existing session started in ultrawide format, save your progress and start a new session to change the aspect ratio. Reconnecting can scale the video but keeps the original virtual display.
 
 !!! note "Download & play"
     If the version you picked isn't stored on the server yet, streamarr.media starts downloading it and shows the same waiting screen used for movies and episodes: *"The game is downloading — this can take a moment."* The game launches automatically once the download finishes.

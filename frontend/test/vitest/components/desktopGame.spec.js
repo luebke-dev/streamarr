@@ -61,17 +61,17 @@ it('routes virtual controls and layout through the existing desktop game session
   await profiles[1].trigger('click')
   expect(profiles[1].attributes('aria-pressed')).toBe('true')
   expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
-    layout: { x: 0.98, y: 0.06, size: 100, opacity: 1 },
+    layout: { x: 0.98, y: 0.06, size: 100, opacity: 1, split: false },
   })
   const [, event] = bridge.listen.mock.calls.find(([name]) => name === 'game:picture')
   event({ payload: { x: 0.3, y: 0.8, size: 135 } })
   await flushPromises()
   expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
-    layout: { x: 0.3, y: 0.8, size: 135, opacity: 1 },
+    layout: { x: 0.3, y: 0.8, size: 135, opacity: 1, split: false },
   })
   view.getComponent({ name: 'GameVideo' }).vm.$emit('video-opacity', 0.4)
   expect(bridge.invoke).toHaveBeenCalledWith('game_overlay', {
-    layout: { x: 0.3, y: 0.8, size: 135, opacity: 0.4 },
+    layout: { x: 0.3, y: 0.8, size: 135, opacity: 0.4, split: false },
   })
   view.getComponent({ name: 'TouchGamepad' }).vm.$emit('input', {
     buttons: Array(16).fill(false),
@@ -285,6 +285,7 @@ it('keeps desktop controls over the native underlay and maps mouse input to the 
       bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse
     await flushPromises()
     expect(captured()).toBe(true)
+    expect(surface.classes()).not.toContain('relative-capture')
     window.dispatchEvent(new Event('blur'))
     await flushPromises()
     expect(captured()).toBe(false)
@@ -360,6 +361,18 @@ it('leaves movement to native relative capture by default even at the window edg
     expect(
       bridge.invoke.mock.calls.filter(([cmd]) => cmd === 'game_hud').at(-1)[1].hud.captureMouse,
     ).toBe(true)
+    const gameSurface = view.get('.desktop-input')
+    view.getComponent({ name: 'GameVideo' }).vm.$emit('split', true)
+    await flushPromises()
+    expect(view.get('.stream-container').classes()).toContain('side-by-side')
+    expect(gameSurface.classes()).toContain('relative-capture')
+    for (const captured of [false, true]) {
+      window.dispatchEvent(
+        new KeyboardEvent('keydown', { code: 'KeyM', ctrlKey: true, shiftKey: true, altKey: true }),
+      )
+      await flushPromises()
+      expect(gameSurface.classes().includes('relative-capture')).toBe(captured)
+    }
     for (const [code, action] of Object.entries({
       Space: 'pause',
       PageUp: 'previous',

@@ -1,6 +1,6 @@
 //! Present GStreamer frames on the same underlay as movie playback. GTK owns
 //! the parent and all input. Only this worker accesses the child's GL context.
-use super::game::{PictureLayout, PICTURE_SIZE};
+use super::game::PictureLayout;
 use crate::render::{VideoSurface, WindowHandles};
 use glow::{HasContext, PixelUnpackData};
 use tauri::Manager;
@@ -223,8 +223,7 @@ impl GameSurface {
         Ok(())
     }
 
-    pub fn picture(&mut self, bytes: &[u8]) -> Result<(), String> {
-        let (w, h) = PICTURE_SIZE;
+    pub fn picture(&mut self, (w, h): (u32, u32), bytes: &[u8]) -> Result<(), String> {
         self.upload(3, w, h, (w * 4) as i32, bytes)?;
         self.pip = true;
         Ok(())
@@ -249,7 +248,8 @@ impl GameSurface {
     fn paint(&self, layout: PictureLayout, new_frame: bool) {
         let (w, h) = self.canvas.size();
         let (vw, vh) = self.sizes[0];
-        let scale = (w as f64 / vw as f64).min(h as f64 / vh as f64);
+        let game_width = if layout.split && self.pip { w / 2 } else { w };
+        let scale = (game_width as f64 / vw as f64).min(h as f64 / vh as f64);
         let (x, y) = (
             (scale * vw as f64).round() as i32,
             (scale * vh as f64).round() as i32,
@@ -284,7 +284,7 @@ impl GameSurface {
                 probe.frame(std::time::Instant::now(), patch);
             }
             gl.clear(glow::COLOR_BUFFER_BIT);
-            gl.viewport((w - x) / 2, (h - y) / 2, x, y);
+            gl.viewport((game_width - x) / 2, (h - y) / 2, x, y);
             draw_game();
             if self.pip {
                 let r = super::game_window::picture_rect((w as u32, h as u32), layout);
@@ -336,7 +336,7 @@ fn native_underlay_pixel_test() {
             .unwrap();
     }
     surface
-        .picture(&[0, 0, 255, 255].repeat(640 * 360))
+        .picture((640, 360), &[0, 0, 255, 255].repeat(640 * 360))
         .unwrap();
     let sample = |gl: &glow::Context, x, y| {
         let mut pixel = [0; 4];
@@ -412,7 +412,24 @@ fn native_underlay_pixel_test() {
         "{mixed:?}"
     );
     assert_eq!(sample(&surface.gl, 320, 180), game);
+    let split = PictureLayout {
+        split: true,
+        ..layout
+    };
+    surface.canvas.resize((5120, 1440)).unwrap();
+    surface.canvas.present().unwrap();
+    surface
+        .picture((2560, 1440), &[0, 0, 255, 255].repeat(2560 * 1440))
+        .unwrap();
+    surface.paint(split, false);
+    assert_eq!(sample(&surface.gl, 2559, 720), game);
+    assert_eq!(sample(&surface.gl, 2560, 720), pip);
+    assert_eq!(sample(&surface.gl, 5119, 1439), pip);
     surface.pip = false;
+    surface.paint(split, false);
+    assert_eq!(sample(&surface.gl, 3200, 720), game);
+    surface.canvas.resize((640, 360)).unwrap();
+    surface.canvas.present().unwrap();
     surface.paint(layout, true);
     assert_eq!(sample(&surface.gl, 20, 340), game);
     surface.draw(layout, [800, 450], true).unwrap();

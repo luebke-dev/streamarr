@@ -52,18 +52,46 @@ use streamarr_desktop_player::toolbar::LiveStats;
 
 pub const PICTURE_SIZE: (u32, u32) = (640, 360);
 
+// Each player has its own bounded mailbox. Carry the dimensions with each
+// frame so an in-flight frame stays valid across a layout change.
+pub type PictureFrame = ((u32, u32), Vec<u8>);
+#[derive(Debug)]
+pub struct PictureFeed {
+    pub frames: std::sync::mpsc::Receiver<PictureFrame>,
+    pub units: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
+#[cfg(feature = "libmpv")]
+pub struct PictureSender {
+    pub frames: std::sync::mpsc::SyncSender<PictureFrame>,
+    pub units: std::sync::Arc<std::sync::atomic::AtomicU32>,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(default)]
 pub struct PictureLayout {
+    pub split: bool,
     pub opacity: f64,
     pub x: f64,
     pub y: f64,
     pub size: f64,
 }
 
+impl PictureLayout {
+    pub fn render_units(&self, [w, h]: [u32; 2]) -> u32 {
+        let minimum = PICTURE_SIZE.0 / 16;
+        if self.split {
+            (w / 32).min(h / 9).clamp(minimum, 160)
+        } else {
+            minimum
+        }
+    }
+}
+
 impl Default for PictureLayout {
     fn default() -> Self {
         Self {
+            split: false,
             opacity: 1.,
             x: 0.98,
             y: 0.06,
@@ -192,7 +220,7 @@ pub enum GameCommand {
     Quality(u32, u32, Option<u32>, Option<String>),
     ToggleFullscreen,
     Layout(PictureLayout, tauri::AppHandle),
-    Picture(std::sync::mpsc::Receiver<Vec<u8>>),
+    Picture(PictureFeed),
     /// Send one input message.
     Input(InputMessage),
     PhysicalKey(InputMessage),

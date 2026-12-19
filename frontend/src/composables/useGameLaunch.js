@@ -51,12 +51,14 @@ export function useGameLaunch({
   // Platforms the game can be played on (N64, PC, …) for the version picker.
   const gamePlatforms = ref([])
   const selectedPlatform = ref(null)
+  const selectedResolution = ref()
 
   // The desktop plays games through the shell, not through a `<video>` element:
   // the plan's architecture rule is that every video output is native, and the
   // webview is UI chrome (ADR 001). The two paths share the platform picker and
   // the status handling; only the player differs.
   const native = useNativeGameStream({
+    selectedResolution,
     onEnded: (phase) => {
       // The shell's session ended, so this is not an error. `goBack` is the
       // caller's, through the same `disconnected` route the web path uses.
@@ -70,6 +72,7 @@ export function useGameLaunch({
 
   async function fetchGamePlatforms() {
     if (attachment()) return []
+    selectedResolution.value = readPreferences().resolution
     try {
       gamePlatforms.value = await getGamePlatforms(uuid.value)
     } catch (error) {
@@ -109,6 +112,7 @@ export function useGameLaunch({
       const height = Math.max(64, Math.min(4320, evenHeight))
 
       const saved = readPreferences()
+      if (!target && selectedResolution.value) saved.resolution = selectedResolution.value
       const prefs = isAndroidApp()
         ? {
             ...saved,
@@ -236,6 +240,7 @@ export function useGameLaunch({
     gameIceServers,
     gamePlatforms,
     selectedPlatform,
+    selectedResolution,
     fetchGamePlatforms,
     launchGameStream,
     // The native path's state and controls, so the view can render the same

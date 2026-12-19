@@ -160,6 +160,7 @@ import { useI18n } from 'vue-i18n'
 import {
   defaults,
   gameProfile,
+  gameResolutionOptions,
   gameProfilePatch,
   pacingModes,
   displaySize,
@@ -216,22 +217,7 @@ const fields = computed(() => [
     t('playPage.framePacing'),
     pacingModes.map((value) => opt(value, t('playPage.pacingModes.' + value))),
   ],
-  [
-    'resolution',
-    label('Auflösung', 'Resolution'),
-    [
-      opt('auto', label('Bildschirm', 'Display')),
-      ...[
-        '1280x720',
-        '1920x1080',
-        '2560x1440',
-        '2560x1600',
-        '3440x1440',
-        '3840x2160',
-        '5120x1440',
-      ].map((x) => opt(x, x.replace('x', ' × '))),
-    ],
-  ],
+  ['resolution', label('Auflösung', 'Resolution'), gameResolutionOptions(t, { desktop: true })],
   [
     'fps',
     label('Bildrate', 'Frame rate'),

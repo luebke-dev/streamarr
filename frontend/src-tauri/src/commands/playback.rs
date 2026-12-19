@@ -656,10 +656,19 @@ fn start_player(
     #[cfg(feature = "libmpv")]
     let target = if overlay {
         let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-        state
-            .games()
-            .send(super::game::GameCommand::Picture(receiver))?;
-        Target::Game(sender)
+        let units = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(
+            super::game::PICTURE_SIZE.0 / 16,
+        ));
+        state.games().send(super::game::GameCommand::Picture(
+            super::game::PictureFeed {
+                frames: receiver,
+                units: units.clone(),
+            },
+        ))?;
+        Target::Game(super::game::PictureSender {
+            frames: sender,
+            units,
+        })
     } else {
         // GTK destroys/recreates its wl_surface when a hidden window is mapped.
         // Read fresh handles on the GTK thread, after actual map/realize readiness,
@@ -797,7 +806,7 @@ fn start_player(
 #[cfg(feature = "libmpv")]
 enum Target {
     Window(crate::render::WindowHandles, (u32, u32)),
-    Game(std::sync::mpsc::SyncSender<Vec<u8>>),
+    Game(super::game::PictureSender),
 }
 
 #[cfg(feature = "libmpv")]
@@ -805,7 +814,7 @@ enum Surface {
     Window(crate::render::Renderer),
     Game(
         streamarr_desktop_player::libmpv::MpvRenderContext,
-        std::sync::mpsc::SyncSender<Vec<u8>>,
+        super::game::PictureSender,
     ),
 }
 
@@ -947,10 +956,13 @@ impl Backend {
                 _surface: Surface::Game(renderer, tx),
                 ..
             } if renderer.needs_update() => {
-                let (w, h) = super::game::PICTURE_SIZE;
+                let units = tx.units.load(std::sync::atomic::Ordering::Relaxed);
+                let (w, h) = (units * 16, units * 9);
                 let frame = renderer.render_bgr0(w, h).map_err(|e| e.to_string())?;
                 // Never block either decoder on the other stream.
-                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) = tx.try_send(frame) {
+                if let Err(std::sync::mpsc::TrySendError::Disconnected(_)) =
+                    tx.frames.try_send(((w, h), frame))
+                {
                     return Err("Spielstream beendet".into());
                 }
                 Ok(())

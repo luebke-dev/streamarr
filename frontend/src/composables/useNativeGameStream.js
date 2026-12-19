@@ -11,6 +11,7 @@ import {
   streamSize,
   videoRate,
   displaySize,
+  matchGameDisplay,
 } from 'src/utils/gamePreferences'
 import { ref, onUnmounted } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
@@ -100,7 +101,7 @@ export function emptyGameState() {
   }
 }
 
-export function useNativeGameStream({ onEnded } = {}) {
+export function useNativeGameStream({ onEnded, selectedResolution } = {}) {
   const state = ref(emptyGameState())
   // The controllers are a single resource: while a game runs it owns them, and
   // the couch interface must stop polling or the two would split the event
@@ -117,6 +118,7 @@ export function useNativeGameStream({ onEnded } = {}) {
       return null
     }
     const prefs = readPreferences()
+    if (!joinSession && selectedResolution?.value) prefs.resolution = selectedResolution.value
     prefs.shortcuts = shortcutMap(prefs.shortcuts)
     const profile = prefs.touchProfiles?.[itemGuid]
     if (profile?.active && profile.controls) {
@@ -216,7 +218,9 @@ export function useNativeGameStream({ onEnded } = {}) {
 
   /** Asks the server to rebuild its pipeline at the current window size. */
   async function matchResolution() {
-    const { width, height } = displaySize()
+    const { width, height } = matchGameDisplay(displaySize(), {
+      resolution: selectedResolution?.value ?? readPreferences().resolution,
+    })
     const applied = await invoke('game_resize', { width, height }).catch(() => null)
     if (applied) {
       state.value = { ...state.value, width: applied[0], height: applied[1] }
