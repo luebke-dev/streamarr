@@ -432,6 +432,12 @@ configs:
           '' close;
       }
 
+      # Only the bundled RAR worker needs Emscripten's dynamic JS bindings.
+      map $$uri $$asset_policy {
+          default "default-src 'self' http: https: ws: wss: data: blob: 'unsafe-inline'";
+          ~^/assets/comicRar[.]worker-[a-zA-Z0-9_-]+[.]js$$ "default-src 'none'; script-src 'unsafe-eval'; connect-src 'self'";
+      }
+
       server {
           listen 3000;
           root /usr/share/nginx/html;
@@ -443,7 +449,7 @@ configs:
           add_header X-Frame-Options SAMEORIGIN always;
           add_header X-Content-Type-Options nosniff always;
           add_header Referrer-Policy strict-origin-when-cross-origin always;
-          add_header Content-Security-Policy "default-src 'self' http: https: ws: wss: data: blob: 'unsafe-inline'" always;
+          add_header Content-Security-Policy $$asset_policy always;
 
           proxy_http_version 1.1;
           proxy_set_header Host $$http_host;

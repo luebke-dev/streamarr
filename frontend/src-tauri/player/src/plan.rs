@@ -48,6 +48,7 @@ use crate::profile::{Preferences, Profile, ServerAddress};
 /// tests, by the UI and by the log — separately from the side effects.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaybackPlan {
+    pub profile_id: String,
     /// The URL handed to mpv.
     pub url: String,
     /// The hostname inside that URL, which TLS must be validated against.
@@ -168,6 +169,7 @@ pub fn plan_playback(
     }
 
     Ok(PlaybackPlan {
+        profile_id: profile.id.clone(),
         url,
         stream_host: server.host().unwrap_or_default().to_string(),
         resolve_target: resolve_target_for(server),

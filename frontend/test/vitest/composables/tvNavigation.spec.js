@@ -1,7 +1,16 @@
 import { describe, it, expect } from 'vitest'
-import { neighbour, padReader, remoteAction } from 'src/utils/tvNavigation'
+import { targets, neighbour, padReader, remoteAction } from 'src/utils/tvNavigation'
 
 describe('TV navigation', () => {
+  it('includes accessible settings but skips disabled and nested controls', () => {
+    const root = document.createElement('main')
+    root.innerHTML = `<div role="switch">Sound</div><div role="radio">Fit</div>
+      <div role="checkbox" aria-disabled="true">Disabled</div>
+      <div class="q-field q-field--editable">Field<div role="checkbox"></div></div>
+      <div inert><button>Hidden</button></div>`
+    for (const el of root.querySelectorAll('*')) el.getBoundingClientRect = () => ({ width: 80 })
+    expect([...targets(root).keys()]).toEqual(['Sound', 'Fit', 'Field'])
+  })
   it('uses physical positions and skips decorative items', () => {
     const grid = [
       ['a', 0, 0],
@@ -36,4 +45,24 @@ describe('TV navigation', () => {
     expect(remoteAction({ key: 'MediaPlayPause' })).toBe('toggle')
     expect(remoteAction({ key: 'ArrowRight', ctrlKey: true })).toBeUndefined()
   })
+})
+
+it('includes an inline admin sidebar without trapping focus and isolates temporary drawers', () => {
+  const view = document.createElement('main')
+  view.innerHTML = `<aside class="q-drawer q-drawer--standard">
+    <nav data-tv-drawer="inline"><a href="/admin/settings">Settings</a></nav>
+    </aside><button>Apply</button>`
+  document.body.appendChild(view)
+  try {
+    for (const el of view.querySelectorAll('*')) el.getBoundingClientRect = () => ({ width: 80 })
+    const keys = () =>
+      [...targets().keys()].filter((key) => ['/admin/settings', 'Apply'].includes(key))
+    expect(keys()).toEqual(['/admin/settings', 'Apply'])
+    view.querySelector('aside').className = 'q-drawer q-drawer--mobile'
+    expect(keys()).toEqual(['/admin/settings'])
+    view.querySelector('nav').dataset.tvDrawer = 'closed'
+    expect(keys()).toEqual(['Apply'])
+  } finally {
+    view.remove()
+  }
 })

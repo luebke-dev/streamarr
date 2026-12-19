@@ -231,11 +231,11 @@ function addMark() {
     { position: position.value, label: currentLocation.value || '0%' },
     ...marks.value,
   ].slice(0, 100)
-  saveProgress(progressPct.value, position.value)
+  saveProgress(progressPct.value, position.value, true)
 }
 function removeMark(index) {
   marks.value.splice(index, 1)
-  saveProgress(progressPct.value, position.value)
+  saveProgress(progressPct.value, position.value, true)
 }
 function goMark(mark) {
   panel.value = ''
@@ -271,6 +271,7 @@ async function initFixed() {
     const savedPage = saved?.reading_cfi?.startsWith(props.format + ':')
       ? Number(saved.reading_cfi.split(':')[1])
       : 1
+    lastPosition = saved?.reading_cfi
     await showPage(
       savedPage >= 1 && savedPage <= pages.count && Number.isInteger(savedPage) ? savedPage - 1 : 0,
     )
@@ -314,6 +315,8 @@ async function loadSavedProgress() {
 }
 
 let saveProgressTimer = null
+let lastPosition = null
+let lastPercentage = null
 
 async function saveProgressNow(percentage, cfi) {
   if (!props.mediaGuid || !cfi) return
@@ -333,7 +336,16 @@ async function saveProgressNow(percentage, cfi) {
   }
 }
 
-function saveProgress(percentage, cfi) {
+function saveProgress(percentage, cfi, marksChanged = false) {
+  // A slow EPUB index can supply the percentage after the CFI was already saved.
+  if (
+    !marksChanged &&
+    cfi === lastPosition &&
+    (lastPercentage == null || percentage === lastPercentage)
+  )
+    return
+  lastPosition = cfi
+  lastPercentage = percentage
   if (saveProgressTimer) clearTimeout(saveProgressTimer)
   saveProgressTimer = setTimeout(() => {
     saveProgressTimer = null
@@ -376,6 +388,7 @@ async function initEpub() {
       if (disposed || !start?.cfi) return
       position.value = start.cfi
       if (indexed) updateProgress()
+      else saveProgress(progressPct.value, position.value)
     })
 
     const [, saved] = await Promise.all([book.ready, loadSavedProgress()])
@@ -390,6 +403,7 @@ async function initEpub() {
         // Older history entries can lack a usable position.
       }
     }
+    lastPosition = cfi
     progressPct.value = saved?.progress_percentage || 0
     if (cfi?.startsWith('epubcfi(')) {
       try {
@@ -459,7 +473,7 @@ onBeforeUnmount(() => {
   disposed = true
   controller.abort()
   clearTimeout(saveProgressTimer)
-  if (position.value) saveProgressNow(progressPct.value, position.value)
+  if (saveProgressTimer) saveProgressNow(progressPct.value, position.value)
   document.removeEventListener('keyup', handleKey)
   book?.destroy()
 })

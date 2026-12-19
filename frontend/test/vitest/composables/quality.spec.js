@@ -61,6 +61,20 @@ describe('playback quality', () => {
     }
   })
 
+  it('uses the frame budget at 120 Hz and never builds recovery credit in background', () => {
+    const sample = {
+      report: { decode: 13, fps: 72 },
+      quality: { fps: 120, bitrate: 24 },
+      native: true,
+      progressing: true,
+      loss: 0,
+      target: 24,
+    }
+    const state = { bad: 0, healthy: 2, pressure: 4, stable: 0, targetFps: 120, scaleIndex: 0 }
+    expect(adaptVideo(sample, state).targetFps).toBe(90)
+    expect(adaptVideo({ ...sample, report: { decode: 4, fps: 24 } }, state).strained).toBe(false)
+    expect(adaptVideo({ ...sample, hidden: true, report: {} }, state).healthy).toBe(0)
+  })
   it('reduces high frame rates before scaling and ignores hidden-tab pressure', () => {
     const sample = {
       report: {},

@@ -1,6 +1,12 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import { limits, runnerFields, setOption, validLimits } from 'src/components/admin/runnerSettings'
+import {
+  imageDefaults,
+  limits,
+  runnerFields,
+  setOption,
+  validLimits,
+} from 'src/components/admin/runnerSettings'
 import RunnerInventory from 'src/components/admin/RunnerInventory.vue'
 const service = vi.hoisted(() => ({ getRunnerInventory: vi.fn() }))
 vi.mock('src/services/gameRuntimesService', () => service)
@@ -37,4 +43,18 @@ it('renders host limits and handles an older server without stale values', async
   expect(wrapper.text()).toContain('runner.unavailable')
   expect(wrapper.text()).not.toContain('3.75')
   wrapper.unmount()
+})
+it('recognizes built-in runner tags without copying paths or credentials', () => {
+  const defaults = { kind: 'steam', runtime_profile: 'gow-app', state_scope: 'user' }
+  const row = {
+    ...defaults,
+    is_builtin: true,
+    docker_image: 'registry.example:5000/steam:latest',
+    env: { CUSTOM: 'private' },
+  }
+  const name = 'registry.example:5000/steam:v2'
+  expect(imageDefaults(name, [row])).toEqual(defaults)
+  expect(imageDefaults(name, [row, row])).toEqual({})
+  expect(imageDefaults('other.example/steam:v2', [row])).toEqual({})
+  expect(imageDefaults(name, [{ ...row, is_builtin: false }])).toEqual({})
 })

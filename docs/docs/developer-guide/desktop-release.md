@@ -1,3 +1,7 @@
+---
+description: Build Linux and Windows packages and verify native playback before publishing Streamarr Desktop.
+---
+
 # Desktop releases
 
 Follow [Versioning and releases](releases.md) to set the product version. The web UI, the Tauri shell and the bundle must agree. The player library has its own version.

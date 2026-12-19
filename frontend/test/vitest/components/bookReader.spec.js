@@ -31,52 +31,71 @@ it('opens the extensionless streaming endpoint as an EPUB archive', async () => 
   }
 })
 
-it('restores a CFI, selects chapters, and saves the final position on close', async () => {
-  const { getBookViewingHistory, saveViewingHistory } = await import(
-    'src/services/mediaComponentsService'
-  )
-  getBookViewingHistory.mockResolvedValue({ items: [{ reading_cfi: 'epubcfi(/6/2)' }] })
-  const display = vi.fn()
-  const fontSize = vi.fn()
-  const listeners = {}
-  epub.mockReturnValue({
-    ready: Promise.resolve(),
-    navigation: {
-      toc: [
-        {
-          label: 'Overview',
-          href: 'chapter.xhtml',
-          subitems: [{ label: 'Part 1', href: 'chapter.xhtml#part' }],
-        },
-      ],
-    },
-    locations: { generate: vi.fn(), percentageFromCfi: () => 0.3421 },
-    renderTo: () => ({
-      on: (event, fn) => {
-        listeners[event] = fn
+it.each(['move', 'restore', 'slow index'])(
+  'restores a CFI and only writes on close after navigation (%s)',
+  async (mode) => {
+    const { getBookViewingHistory, saveViewingHistory } = await import(
+      'src/services/mediaComponentsService'
+    )
+    saveViewingHistory.mockClear()
+    getBookViewingHistory.mockResolvedValue({ items: [{ reading_cfi: 'epubcfi(/6/2)' }] })
+    const display = vi.fn()
+    const fontSize = vi.fn()
+    const listeners = {}
+    const index = Promise.withResolvers()
+    epub.mockReturnValue({
+      ready: Promise.resolve(),
+      navigation: {
+        toc: [
+          {
+            label: 'Overview',
+            href: 'chapter.xhtml',
+            subitems: [{ label: 'Part 1', href: 'chapter.xhtml#part' }],
+          },
+        ],
       },
-      themes: { default: vi.fn(), fontSize },
-      display,
-    }),
-    destroy: vi.fn(),
-  })
-  const wrapper = mount(BookReader, {
-    props: { fileUrl: '/book', mediaGuid: 'first', format: 'epub' },
-    global: { mocks: { $t: (key) => key }, stubs: { QBtn: true, QLinearProgress: true } },
-  })
-  await vi.waitFor(() => expect(display).toHaveBeenCalledWith('epubcfi(/6/2)'))
-  await wrapper.get('select').setValue('1')
-  expect(display).toHaveBeenCalledWith('chapter.xhtml#part')
-  await wrapper.get('[aria-label="bookReader.appearance"]').trigger('click')
-  await wrapper.get('[aria-label="bookReader.larger"]').trigger('click')
-  expect(fontSize).toHaveBeenCalledWith('125%')
-  listeners.relocated({ start: { cfi: 'epubcfi(/6/6)' } })
-  wrapper.unmount()
-  expect(saveViewingHistory).toHaveBeenCalledWith(
-    expect.objectContaining({
-      content_guid: 'first',
-      progress_percentage: 34.21,
-      extra_data: '{"cfi":"epubcfi(/6/6)"}',
-    }),
-  )
-})
+      locations: {
+        generate: () => (mode === 'slow index' ? index.promise : undefined),
+        percentageFromCfi: () => 0.3421,
+      },
+      renderTo: () => ({
+        on: (event, fn) => {
+          listeners[event] = fn
+        },
+        themes: { default: vi.fn(), fontSize },
+        display,
+      }),
+      destroy: vi.fn(),
+    })
+    const wrapper = mount(BookReader, {
+      props: { fileUrl: '/book', mediaGuid: 'first', format: 'epub' },
+      global: { mocks: { $t: (key) => key }, stubs: { QBtn: true, QLinearProgress: true } },
+    })
+    await vi.waitFor(() => expect(display).toHaveBeenCalledWith('epubcfi(/6/2)'))
+    listeners.relocated({ start: { cfi: 'epubcfi(/6/2)' } })
+    if (mode === 'restore') {
+      wrapper.unmount()
+      expect(saveViewingHistory).not.toHaveBeenCalled()
+      return
+    }
+    await wrapper.get('select').setValue('1')
+    expect(display).toHaveBeenCalledWith('chapter.xhtml#part')
+    await wrapper.get('[aria-label="bookReader.appearance"]').trigger('click')
+    await wrapper.get('[aria-label="bookReader.larger"]').trigger('click')
+    expect(fontSize).toHaveBeenCalledWith('125%')
+    listeners.relocated({ start: { cfi: 'epubcfi(/6/6)' } })
+    if (mode === 'slow index') {
+      await vi.waitFor(() => expect(saveViewingHistory).toHaveBeenCalledOnce(), { timeout: 2000 })
+      index.resolve()
+      await flushPromises()
+    }
+    wrapper.unmount()
+    expect(saveViewingHistory).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        content_guid: 'first',
+        progress_percentage: 34.21,
+        extra_data: '{"cfi":"epubcfi(/6/6)"}',
+      }),
+    )
+  },
+)

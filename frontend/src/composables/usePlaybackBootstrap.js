@@ -104,7 +104,7 @@ export function usePlaybackBootstrap({
       contentInfo.value = mediaData
       checkEpisodeNavigation()
       checkPlaylistNavigation()
-      void loadFavoriteStatus()
+      if (request.type !== 'book') void loadFavoriteStatus()
 
       const hasFiles = mediaData.files && mediaData.files.length > 0
 

@@ -22,16 +22,21 @@ same interface, but the video and the game stream are decoded outside it.
 
 ## Installation
 
-[Desktop Preview 4](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-4) includes unsigned Linux and Windows installers and their SHA-256 checksums. If a stick or trigger was already held when a game connected, earlier versions could miss that input. Since Preview 3, the client retries it when the connection is ready.
+Choose the matching Linux or Windows installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). Close Streamarr before installing. For a CalVer beta, download the matching `.sigstore.json` bundle alongside the installer. Use the exact release tag and downloaded filename with Cosign.
 
-These previews use version 2026.2.1. Close Streamarr and reinstall the package manually even if your system reports that the same version is installed.
+```bash
+tag=v2026.12.0-beta.1
+file=Streamarr.deb  # Replace with the downloaded filename
+cosign verify-blob --bundle "$file.sigstore.json" \
+  --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@$tag" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
+```
+
+The detached signature verifies the release workflow and the file. Windows may still show an unknown publisher warning because the installer has no Authenticode signature.
 
 ### Linux
 
-| Distribution | First install | Replace an earlier preview |
-| --- | --- | --- |
-| Debian, Ubuntu, Mint | `sudo apt install ./Streamarr_2026.2.1_amd64.deb` | `sudo apt install --reinstall ./Streamarr_2026.2.1_amd64.deb` |
-| Fedora | `sudo dnf install ./Streamarr-2026.2.1-1.x86_64.rpm` | `sudo dnf reinstall ./Streamarr-2026.2.1-1.x86_64.rpm` |
+In a directory containing only the selected package, run `sudo apt install ./Streamarr*.deb` on Debian or Ubuntu, or `sudo dnf install ./Streamarr*.rpm` on Fedora.
 
 The `.deb` and `.rpm` declare the libraries the app links directly, including
 `libudev1` and `libgudev-1.0-0` for controller support. A build that forgets one
@@ -41,7 +46,7 @@ the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
 
-Use the [Windows x64 installer](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-4) after setting up the runtime dependencies.
+Use the [Windows x64 installer](https://github.com/luebke-dev/streamarr/releases) after setting up the runtime dependencies.
 
 1. Install the complete [GStreamer MSVC x86_64 runtime](https://gstreamer.freedesktop.org/documentation/installing/on-windows.html).
    Streamarr needs GStreamer's DLLs at startup. The development package is only needed to compile the application.
@@ -546,7 +551,7 @@ What has been **measured**, and what has not:
 - **The OIDC/browser login end to end.** The test server has `oidc_enabled: false`, so a
   real browser login cannot be exercised. The link's shape is checked against the server's
   own callback endpoint, read from its sources.
-- **Installing an update.** The unsigned preview installers are distributed manually. An end-to-end update through the signed feed remains untested.
+- **Installing an update.** Beta installers are distributed manually. An end-to-end update through the signed feed remains untested.
 
 - **A support report actually arriving.** The command's logic and the dialog are
   tested; no report has been sent to a running server and read back.

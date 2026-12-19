@@ -22,6 +22,39 @@ async function checkIndexer(page) {
   await page.getByText('Test indexer',{exact:true}).waitFor()
 }
 
+async function checkPadFocus(page, move = false) {
+  await page.locator('[data-tv-shell]').first().waitFor()
+  await page.evaluate(() => {
+    window.testPad = { index: 0, mapping: 'standard', buttons: [], axes: [0,0,0,0] }
+    Object.defineProperty(navigator, 'getGamepads', { configurable: true, value: () => [window.testPad] })
+    window.testPad.buttons[13] = true
+  })
+  const focus = page.locator('[data-tv-focus]:visible').first()
+  await focus.waitFor()
+  if (move) {
+    const prior = await focus.elementHandle()
+    await page.evaluate(() => { window.testPad.buttons = []; window.testPad.buttons[15] = true })
+    await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
+    await focus.waitFor()
+  }
+  await page.evaluate(() => { window.testPad = null })
+  await page.keyboard.press('Escape')
+  await page.locator('body.tv-mode').waitFor({state:'detached'})
+}
+
+async function checkController(page) {
+  await checkPadFocus(page)
+  await page.goto(base + '/')
+  await checkPadFocus(page, true)
+  await page.context().setOffline(true)
+  assert.equal(await page.evaluate(() => navigator.onLine), false)
+  await page.context().setOffline(false)
+  const auth = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/status')
+  await page.reload()
+  assert.equal((await (await auth).json()).authenticated, true)
+  await page.locator('.library-nav:visible').first().waitFor()
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ locale: 'de-DE' })
@@ -39,6 +72,7 @@ async function main() {
     assert.ok(!('free_bytes' in system))
     await page.goto(base)
     await page.waitForURL('**/install')
+    await checkPadFocus(page)
     await page.locator('input:visible').first().fill('Launch test')
     await next()
     await page.getByText(/Datenbank erreichbar|Database available/i).waitFor()
@@ -50,6 +84,7 @@ async function main() {
     // First-run setup signs the newly created administrator in automatically.
     await page.waitForURL(url => url.pathname === '/admin/setup')
     await page.reload()
+    await checkPadFocus(page)
     const folder = process.env.LIBRARY_TEST_DIR || '/library/movies'
     await page.getByText('/library/movies', {exact:true}).click()
     const editor = page.locator('.library-editor')
@@ -108,7 +143,8 @@ async function main() {
     for (const [index, endpoint] of ['overview/calendar', 'overview/missing', 'overview/upgrades', 'trash', 'policy'].entries()) {
       await checkTab(endpoint, () => tabs.nth(index + 1).click())
     }
-    console.log('Login, reload, library activation, scan, repeat setup and acquisition checks passed')
+    await checkController(page)
+    console.log('Gamepad hotplug, offline recovery, login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
     console.error(new URL(page.url()).pathname, error.name, error.message.split('\n').slice(0,5).join(' ').replaceAll(password,'[redacted]'))
     console.error((await page.locator('body').innerText()).replaceAll(password,'[redacted]').slice(-480))

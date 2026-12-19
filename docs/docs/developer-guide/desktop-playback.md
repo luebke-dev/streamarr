@@ -1,3 +1,7 @@
+---
+description: Learn how the desktop shell embeds video playback and manages the native player lifecycle.
+---
+
 # Desktop playback and remote control
 
 The desktop can receive `play_media` and `play_command` while the library is open,

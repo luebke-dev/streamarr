@@ -1,3 +1,7 @@
+---
+description: Manage indexers, download queues and media requests from the Streamarr administration area.
+---
+
 # Requests and acquisition
 
 Open **Requests and reports** in the library drawer. Everyone can see their own conversations and the calendar for their libraries. Administrators can review all conversations, see missing titles and potential upgrades, restore archived files and configure rules.
