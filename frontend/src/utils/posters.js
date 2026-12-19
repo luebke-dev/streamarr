@@ -25,7 +25,7 @@ export function localMediaGuid(item) {
  * @returns {string|null} serve URL when applicable, else null.
  */
 export function overlayServeUrl(item, target = 'POSTER') {
-  if (process.env.STREAMARR_DEMO || !item) return null
+  if (!item) return null
   const type = (item.media_type || item.type || '').toUpperCase()
   if (!['MOVIES', 'MOVIE', 'SHOWS', 'SHOW'].includes(type)) return null
   const guid = localMediaGuid(item)

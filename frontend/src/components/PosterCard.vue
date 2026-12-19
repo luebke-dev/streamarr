@@ -229,13 +229,7 @@ export default {
     const actionsOpen = ref(false)
     const actionGuid = computed(() => {
       const item = props.media
-      if (
-        !props.clickable ||
-        props.couchDecorative ||
-        process.env.STREAMARR_DEMO ||
-        item?.parent_guid
-      )
-        return null
+      if (!props.clickable || props.couchDecorative || item?.parent_guid) return null
       const kind = (item?.media_type || item?.type || item?.item_type || '').toUpperCase()
       if (!['SHOWS', 'SHOW', 'MOVIES', 'MOVIE'].includes(kind)) return null
       const guid = localMediaGuid(item)

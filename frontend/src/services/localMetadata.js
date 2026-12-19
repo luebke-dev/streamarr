@@ -43,7 +43,7 @@ export async function syncLocalMetadata(scope, signal) {
 }
 
 export function startMetadataSync(scope) {
-  if (!scope || process.env.STREAMARR_DEMO) return
+  if (!scope) return
   const controller = new AbortController()
   let busy = false
   async function run() {
