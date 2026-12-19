@@ -1,20 +1,20 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 
+const api = vi.hoisted(() => ({
+  defaults: { headers: { common: {} } },
+  get: vi.fn(),
+  post: vi.fn(),
+  put: vi.fn(),
+  delete: vi.fn(),
+}))
 vi.mock('src/boot/axios', () => ({
-  api: {
-    defaults: { headers: { common: {} } },
-    get: vi.fn(),
-    post: vi.fn(),
-    put: vi.fn(),
-    delete: vi.fn(),
-  },
+  api,
   // The auth store clears the shell's keyring copy on sign-out. Mocked so the test
   // stays a unit test; without this export the store's import fails outright.
   forgetShellTokens: vi.fn().mockResolvedValue(undefined),
 }))
 
-import { api } from 'src/boot/axios'
 import { useAuthStore } from 'src/stores/auth.js'
 import { clearAuthTokens, getAccessToken, saveAuthTokens } from 'src/utils/authStorage'
 
@@ -343,4 +343,17 @@ describe('fetchAuthStatus', () => {
     expect(store.isAuthenticated).toBe(false)
     expect(store.user).toBeNull()
   })
+})
+
+it('never restores a logged-out session when a delayed refresh resolves', async () => {
+  const store = useAuthStore()
+  store.saveTokensToStorage('old', 'refresh')
+  let finish
+  api.post.mockReturnValueOnce(new Promise((r) => (finish = r)))
+  const pending = store.refreshAccessToken()
+  store.clearTokensFromStorage()
+  finish({ data: { access_token: 'stale', refresh_token: 'stale' } })
+  await expect(pending).rejects.toBeDefined()
+  expect(getAccessToken()).toBeFalsy()
+  expect(store.accessToken).toBeNull()
 })

@@ -23,6 +23,24 @@ export default defineBoot(({ app, router }) => {
     await router.replace('/auth/login')
   }
 
+  async function recoverSession(code) {
+    if (!authStore.isAuthenticated) return
+    if (code === 4003) {
+      await authStore.clearAuthState()
+      return router.replace('/auth/login')
+    }
+    if (code === 4001) {
+      try {
+        return await authStore.refreshAccessToken()
+      } catch (error) {
+        if (!authStore.isAuthenticated) await router.replace('/auth/login')
+        throw error
+      }
+    }
+    const { api } = await import('boot/axios')
+    if (authStore.isAuthenticated) await api.get('/api/auth/me', { timeout: 5000 })
+  }
+
   // Login often changes both values in the same tick. Open one connection
   // and preserve the active subscriptions across a token refresh.
   watch(
@@ -34,7 +52,7 @@ export default defineBoot(({ app, router }) => {
       }
       if (wasAuthenticated) disconnect({ clearHandlers: false })
       onGlobalEvent('device_revoked', revoked)
-      connect()
+      connect({ recoverSession })
     },
     { immediate: true },
   )

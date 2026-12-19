@@ -24,6 +24,9 @@ let globalState = ref(ConnectionState.DISCONNECTED)
 let reconnectAttempts = 0
 let reconnectTimeout = null
 let heartbeatInterval = null
+let responseDeadline = null
+let recoverSession = null
+let sessionGeneration = 0
 let statusTimer = null
 let lastStatus = null
 // True while we're parked waiting for a network/visibility event to resume
@@ -52,7 +55,7 @@ const reconnectListeners = new Set()
 let hasEverConnected = false
 
 // Current playback state (updated by PlayPage)
-const currentPlayback = ref({
+const emptyPlayback = () => ({
   isPlaying: false,
   mediaType: null,
   mediaGuid: null,
@@ -60,6 +63,7 @@ const currentPlayback = ref({
   position: 0,
   duration: 0,
 })
+const currentPlayback = ref(emptyPlayback())
 
 /**
  * Get the WebSocket URL from the stored server URL (same source as axios baseURL).
@@ -106,7 +110,8 @@ function redactWebSocketUrl(url) {
 /**
  * Connect to the WebSocket server.
  */
-function connect() {
+function connect(options) {
+  if (options?.recoverSession) recoverSession = options.recoverSession
   if (globalSocket?.readyState === WebSocket.OPEN) {
     return
   }
@@ -131,10 +136,13 @@ function connect() {
   try {
     const socket = new WebSocket(wsUrl)
     globalSocket = socket
+    let opened = false
+    expectResponse(socket)
 
     socket.onopen = () => {
       if (socket !== globalSocket) return
       logger.debug('[WebSocket] Connected')
+      opened = true
       const wasReconnect = hasEverConnected
       globalState.value = ConnectionState.CONNECTED
       reconnectAttempts = 0
@@ -142,7 +150,8 @@ function connect() {
       removeResumeListeners()
 
       startHeartbeat()
-      scheduleStatusRefresh()
+      if (wasReconnect && currentPlayback.value.mediaGuid) sendDeviceStatus()
+      else scheduleStatusRefresh()
       resubscribeAll()
 
       // Second and later connects: fire lifecycle listeners so components
@@ -151,17 +160,11 @@ function connect() {
       // not replayed; the refetch is the reconciliation.
       if (wasReconnect) {
         logger.debug('[WebSocket] Reconnected — firing %d listener(s)', reconnectListeners.size)
-        for (const fn of reconnectListeners) {
-          try {
-            fn()
-          } catch (e) {
-            logger.error('[WebSocket] reconnect listener threw:', e)
-          }
-        }
+        notifyHandlers(reconnectListeners)
       }
     }
 
-    socket.onclose = (event) => {
+    socket.onclose = async (event) => {
       if (socket !== globalSocket) return
       globalSocket = null
       logger.debug('[WebSocket] Closed:', event.code, event.reason)
@@ -169,21 +172,34 @@ function connect() {
       stopHeartbeat()
       stopStatusRefresh()
 
-      // Attempt reconnection unless it was a clean close
-      if (event.code !== 1000 && event.code !== 4001 && event.code !== 4003) {
-        scheduleReconnect()
+      // A rejected HTTP upgrade often appears as 1006 in browsers.
+      // Let the same authenticated HTTP client distinguish expiry from an outage.
+      const denied = event.code === 4003
+      const expired = event.code === 4001
+      const handshakeFailed = !opened && event.code === 1006 && reconnectAttempts % 3 === 0
+      if (recoverSession && (denied || expired || handshakeFailed)) {
+        const generation = sessionGeneration
+        try {
+          await recoverSession(event.code)
+        } catch (error) {
+          logger.debug('[WebSocket] Session check failed', error.response?.status)
+        }
+        if (generation !== sessionGeneration || globalSocket || !getAccessToken()) return
       }
+      // Explicit disconnect detaches the socket before close, including logout.
+      if (!denied && (!expired || recoverSession)) scheduleReconnect()
     }
 
     socket.onerror = (error) => {
       if (socket !== globalSocket) return
-      logger.error('[WebSocket] Error:', error)
+      logger.warn('[WebSocket] Transport error', error.type)
     }
 
     socket.onmessage = (event) => {
       if (socket !== globalSocket) return
       try {
         const message = JSON.parse(event.data)
+        clearTimeout(responseDeadline)
         handleMessage(message)
       } catch (e) {
         logger.error('[WebSocket] Failed to parse message:', e)
@@ -200,6 +216,7 @@ function connect() {
  * Disconnect from the WebSocket server.
  */
 function disconnect({ clearHandlers = true } = {}) {
+  sessionGeneration++
   if (reconnectTimeout) {
     clearTimeout(reconnectTimeout)
     reconnectTimeout = null
@@ -221,6 +238,8 @@ function disconnect({ clearHandlers = true } = {}) {
     globalEventHandlers.clear()
     reconnectListeners.clear()
     hasEverConnected = false
+    recoverSession = null
+    currentPlayback.value = emptyPlayback()
   }
 
   globalState.value = ConnectionState.DISCONNECTED
@@ -262,6 +281,7 @@ function scheduleReconnect() {
 
   logger.debug(`[WebSocket] Reconnecting in ${Math.round(delay)}ms (attempt ${reconnectAttempts})`)
 
+  clearTimeout(reconnectTimeout)
   reconnectTimeout = setTimeout(() => {
     connect()
   }, delay)
@@ -402,13 +422,24 @@ function off(eventType, handler) {
   offGlobalEvent(eventType, handler)
 }
 
-/**
- * Start the heartbeat interval.
- */
+// Detect both a stalled handshake and a half-open connection after a network change.
+function expectResponse(socket) {
+  clearTimeout(responseDeadline)
+  responseDeadline = setTimeout(() => {
+    if (socket !== globalSocket) return
+    globalSocket = null
+    stopHeartbeat()
+    stopStatusRefresh()
+    socket.close(4000, 'Response timeout')
+    scheduleReconnect()
+  }, 15000)
+}
+
 function startHeartbeat() {
   stopHeartbeat()
   heartbeatInterval = setInterval(() => {
     if (globalSocket?.readyState === WebSocket.OPEN) {
+      expectResponse(globalSocket)
       send({ action: 'ping' })
     }
   }, HEARTBEAT_INTERVAL)
@@ -418,6 +449,7 @@ function startHeartbeat() {
  * Stop the heartbeat interval.
  */
 function stopHeartbeat() {
+  clearTimeout(responseDeadline)
   if (heartbeatInterval) {
     clearInterval(heartbeatInterval)
     heartbeatInterval = null

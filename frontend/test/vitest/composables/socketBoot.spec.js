@@ -36,3 +36,24 @@ it('opens one socket on login and preserves subscriptions only on token rotation
     scope.stop()
   }
 })
+
+it('uses the existing refresh flow for expiry and clears revoked devices', async () => {
+  const scope = effectScope()
+  auth.refreshAccessToken = vi.fn()
+  auth.clearAuthState = vi.fn()
+  const router = { replace: vi.fn() }
+  try {
+    auth.isAuthenticated = true
+    auth.accessToken = 'access'
+    scope.run(() => boot({ router, app: { config: { globalProperties: {} } } }))
+    const { recoverSession } = socket.connect.mock.calls.at(-1)[0]
+    await recoverSession(4001)
+    expect(auth.refreshAccessToken).toHaveBeenCalledTimes(1)
+    expect(auth.clearAuthState).not.toHaveBeenCalled()
+    await recoverSession(4003)
+    expect(auth.clearAuthState).toHaveBeenCalledTimes(1)
+    expect(router.replace).toHaveBeenCalledWith('/auth/login')
+  } finally {
+    scope.stop()
+  }
+})
