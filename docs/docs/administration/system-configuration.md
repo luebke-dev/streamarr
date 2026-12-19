@@ -70,6 +70,12 @@ Verification, password-reset, and notification emails are sent through SMTP, con
 
 Network settings (`GET`/`PUT /api/settings/network`) cover public hostname, bind host/port, HTTPS certificate/key paths, and a remote-access flag; `GET /api/settings/network/runtime` reports the effective configuration and whether a restart is pending. They are API-only — in the standard deployments TLS and external access are handled by the bundled reverse proxy instead → [Deployment Overview](../deployment/overview.md).
 
+## Game runtimes
+
+Open **Admin → Game Runtimes** to inspect the images reported by your Lightrays host. Select an installed image to prepare a runner. If its repository matches exactly one built-in runner, Streamarr suggests the kind, launch profile and state scope even if the image tag differs. Choose these fields manually for a private mirror or an ambiguous match. Environment variables and mounts are never copied by this shortcut.
+
+Use **Per game** for isolated installations. Use **Per user** for games that share a launcher and the same user data. Check the image tag, host paths and any CPU or memory limits before saving. Test a new runner on one game before assigning the rest of the library.
+
 ## Storage cleanup
 
 A scheduled cleanup job runs **every 6 hours** and removes stale transcode temp files, old download records, orphaned media files, and duplicates. Tune it via `GET`/`PUT /api/settings/storage`:

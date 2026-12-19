@@ -40,14 +40,14 @@ Game metadata comes from the **Internet Game Database (IGDB)** and includes:
 
 ## Choosing a client
 
-These features describe the current development build. Desktop features refer to the native game window and its Streamarr control panel. See the [desktop guide](desktop.md#games) for dependencies and shortcuts.
+These features describe the current development build. On Linux the native game video and controls share the main Streamarr window. See the [desktop guide](desktop.md#games) for dependencies and shortcuts.
 
 | Feature | Android app | Native desktop | Browser |
 | --- | --- | --- | --- |
 | Game video | Android WebRTC with WebView fallback | GStreamer and SDL2 | Browser WebRTC |
-| LightRays codec selection | H.264 by default | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
+| LightRays codec selection | H.264, HEVC or AV1 depending on hardware | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
 | Active game preview and join from a live card | Yes | Yes | Yes |
-| Take over from a notification | Yes, when a slot is free | In-app alert when a slot is free | No notification action |
+| Take over from a notification | Yes, when a slot is free | Native notification actions where supported | No notification action |
 | Keep playing on a second device | Up to two devices per session | Same limit | Same limit |
 | Disconnect choice | Keep active or end session | Same options | Same options |
 | Physical gamepad and vibration | Android input | SDL2 | Gamepad API, browser dependent |
@@ -61,11 +61,11 @@ These features describe the current development build. Desktop features refer to
 | Watch a movie or series while playing | In-game video | Embedded on Linux or a separate player window depending on build | Video.js overlay |
 | Move and resize video | Drag and layout editor | Control panel and embedded player | Drag and layout editor |
 | Seek, change episode or skip marked segments | Yes | Yes | Yes |
-| Automatic next episode and available audio or subtitle tracks | Media options | Media options | Automatic next episode only |
+| Automatic next episode and available audio or subtitle tracks | Automatic next episode and track selection | Automatic next episode and track selection | Automatic next episode only |
 | Music from the in-game media picker | Yes | Yes | Yes |
 | Separate game and media levels | Mixer with Android volume controls | Game and media sliders | Game and media sliders |
 | Lower game audio during dialogue | Optional | Optional | Unavailable |
-| Session notifications and inactivity reminders | With notification access and server settings | No | No |
+| Session notifications and inactivity reminders | With notification access and server settings | System alerts while the app runs | No |
 
 For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the LightRays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
 

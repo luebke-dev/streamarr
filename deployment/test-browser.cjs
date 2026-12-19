@@ -22,6 +22,34 @@ async function checkIndexer(page) {
   await page.getByText('Test indexer',{exact:true}).waitFor()
 }
 
+async function checkController(page) {
+  await page.goto(base + '/')
+  await page.evaluate(() => {
+    window.testPad = null
+    Object.defineProperty(navigator, 'getGamepads', {get: () => () => [window.testPad]})
+  })
+  await page.locator('button:visible:has(.mdi-sofa-outline)').first().click()
+  const focus = page.locator('[data-tv-focus]:visible').first()
+  await focus.waitFor()
+  const prior = await focus.elementHandle()
+  await page.evaluate(() => {
+    window.testPad = { index: 0, mapping: 'standard', buttons: [], axes: [0,0,0,0] }
+    window.testPad.buttons[15] = true
+  })
+  await page.waitForFunction(el => !el.hasAttribute('data-tv-focus'), prior)
+  await page.evaluate(() => { window.testPad = null })
+  await focus.waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('body.tv-mode').waitFor({state:'detached'})
+  await page.context().setOffline(true)
+  assert.equal(await page.evaluate(() => navigator.onLine), false)
+  await page.context().setOffline(false)
+  const auth = page.waitForResponse(r => new URL(r.url()).pathname === '/api/auth/status')
+  await page.reload()
+  assert.equal((await (await auth).json()).authenticated, true)
+  await page.locator('.library-nav:visible').first().waitFor()
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ locale: 'de-DE' })
@@ -108,7 +136,8 @@ async function main() {
     for (const [index, endpoint] of ['overview/calendar', 'overview/missing', 'overview/upgrades', 'trash', 'policy'].entries()) {
       await checkTab(endpoint, () => tabs.nth(index + 1).click())
     }
-    console.log('Login, reload, library activation, scan, repeat setup and acquisition checks passed')
+    await checkController(page)
+    console.log('Gamepad hotplug, offline recovery, login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
     console.error(new URL(page.url()).pathname, error.name, error.message.split('\n').slice(0,5).join(' ').replaceAll(password,'[redacted]'))
     console.error((await page.locator('body').innerText()).replaceAll(password,'[redacted]').slice(-480))
