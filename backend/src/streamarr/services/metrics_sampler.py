@@ -110,24 +110,9 @@ def _bool(value: object) -> str:
 
 
 def _configured_storage_paths() -> dict[str, Path]:
-    paths = {
-        "cache": Path(
-            os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")
-        ).parent,
-        "downloads": Path("/downloads"),
-        "usenet_downloads": Path("/usenet-downloads"),
-        "torrent_downloads": Path("/torrent-downloads"),
-        "spotdl_downloads": Path("/spotdl-downloads"),
-        "temp": Path("/temp"),
-        "library_games": Path("/library/games"),
-        "library_photos": Path("/library/photos"),
-        "library_audiobooks": Path("/library/audiobooks"),
-        "library_movies": Path("/library/movies"),
-        "library_shows": Path("/library/shows"),
-        "library_music": Path("/library/music"),
-        "library_books": Path("/library/books"),
-    }
-    return {name: path for name, path in paths.items() if path.exists()}
+    from streamarr.services.storage_cleanup import storage_paths
+
+    return {name: path for name, path in storage_paths().items() if path.exists()}
 
 
 async def _sample_service_health(db) -> None:

@@ -135,8 +135,9 @@ class DownloadControlService:
         active.sort(
             key=lambda j: (
                 j["status"] != "downloading",
-                -j["speed_bps"],
                 -j["progress"],
+                j["downloader"],
+                j["id"],
             )
         )
         # A stopped client can report frozen transfers as "downloading".
@@ -150,8 +151,13 @@ class DownloadControlService:
             else await self._status_counts()
         )
         preview = active[:limit]
-        ids = [row["id"] for row in preview if row["id"]]
-        titles = await DownloadService(self.db).queue_titles(ids) if limit and ids else {}
+        # The dashboard requests the full queue but only displays running jobs.
+        ids = [
+            row["id"]
+            for row in preview
+            if row["id"] and (limit is not None or row["status"] == "downloading")
+        ]
+        titles = await DownloadService(self.db).queue_titles(ids) if ids else {}
         for row in preview:
             key = (row.pop("_client"), row["id"])
             row["name"] = titles.get(key) or row["name"]
@@ -162,6 +168,15 @@ class DownloadControlService:
             "downloaders": downloaders,
             "jobs": preview,
         }
+
+    async def protect_storage(self) -> None:
+        from streamarr.services.storage_cleanup import download_blockers
+
+        blocked = await download_blockers()
+        if not blocked:
+            return
+        logger.warning("Pausing downloads for storage protection: %s", blocked)
+        await self.pause_all()
 
     async def pause_all(self) -> dict[str, Any]:
         return await self._apply("pause")

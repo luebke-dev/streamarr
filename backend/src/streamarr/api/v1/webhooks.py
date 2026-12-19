@@ -37,6 +37,7 @@ from streamarr.api.dependencies import DatabaseSession
 from streamarr.config import settings
 from streamarr.models.downloads import Download, DownloadStatus
 from streamarr.services.download import DownloadService
+from streamarr.services.download_status import note_retry
 from streamarr.services.downloader import WEBHOOK_DOWNLOADERS
 from streamarr.services.observability import (
     record_download_retry_event,
@@ -307,6 +308,7 @@ async def _fail_download(
             downloader_name, media_item_guid,
         )
         await auto_download_media_item.kiq(str(media_item_guid), None, user_guid)
+        await note_retry(download.guid, "search")
         record_download_retry_event("next_release_queued")
 
     return {

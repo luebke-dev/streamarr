@@ -183,3 +183,56 @@ class TestIngestPersistsPlatforms:
         ).scalars().first()
         assert item.extra_data["lightrays"]["profile"] == "retro"
         assert item.extra_data["platform"] == "n64"
+
+
+@pytest.mark.asyncio
+async def test_pc_support_binaries_are_not_roms(tmp_path):
+    for name in (
+        "PC/Game/fg-01.bin",
+        "PC/Game/fg-optional-videos.bin",
+        "pc/Game/index.BIN",
+        "roms/psx/index.bin",
+        "PC/Game/real.nes",
+    ):
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    games = await GameLibraryPlugin().scan_library(str(tmp_path))
+    assert sorted(game["filename"] for game in games) == ["index.bin", "real.nes"]
+
+
+@pytest.mark.asyncio
+async def test_repeated_discovery_and_import_keep_one_rom(tmp_path, db_session, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from streamarr.models.media import MediaFile
+
+    root = tmp_path / "games"
+    root.mkdir()
+    rom = root / "One.nes"
+    rom.write_bytes(b"one")
+    library = await _games_library(db_session, root)
+    plugin = GameLibraryPlugin()
+    monkeypatch.setattr(plugin, "get_default_path", AsyncMock(return_value=str(root)))
+    entries = await plugin.scan_library(str(root))
+    result = await LibraryScanner(db_session).reconcile(library, entries + entries)
+    assert (result.added, result.skipped) == (1, 1)
+    item = (await db_session.scalars(select(MediaItem))).one()
+    for _ in range(2):
+        result = await plugin.handle_completed_download(
+            download_context={"media_item": item}, files=[rom, rom], db=db_session
+        )
+        assert result["success"]
+        assert result["files_imported"] == 1
+    assert (await db_session.scalars(select(MediaFile))).one().file_path == str(rom)
+
+    external = tmp_path / "Two.nes"
+    external.write_bytes(b"two")
+    for content, ok in [(b"two", True), (b"two", True), (b"new", False)]:
+        external.write_bytes(content)
+        result = await plugin.handle_completed_download(
+            download_context={"media_item": item}, files=[external], db=db_session
+        )
+        assert result["success"] is ok
+    assert (root / "imported/Two.nes").read_bytes() == b"two"
+    assert len((await db_session.scalars(select(MediaFile))).all()) == 2

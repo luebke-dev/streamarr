@@ -172,6 +172,24 @@
               {{ props.row.display_title }}
             </router-link>
             <div v-else class="row-title">{{ props.row.display_title }}</div>
+            <div
+              v-if="statusKey(props.row.status) === 'failed'"
+              class="row items-center q-gutter-xs"
+            >
+              <q-btn
+                dense
+                flat
+                no-caps
+                size="sm"
+                icon="mdi-alert-circle-outline"
+                color="orange-4"
+                :label="t('adminDownloads.failureDetails')"
+                @click.stop="showFailure(props.row)"
+              />
+              <span v-if="props.row.retry_action" class="text-caption text-teal-4">{{
+                retryText(props.row)
+              }}</span>
+            </div>
             <div class="row-meta ellipsis">
               <span
                 v-if="getStatusDetail(props.row)"
@@ -181,10 +199,10 @@
                 {{ getStatusDetail(props.row) }}
               </span>
               <template v-else>
-                <span v-if="showStatusLabel(props.row)">{{ getStatusLabel(props.row.status) }}</span>
-                <span v-if="props.row.started_by_name">
-                  {{ props.row.started_by_name }}</span
-                >
+                <span v-if="showStatusLabel(props.row)">{{
+                  getStatusLabel(props.row.status)
+                }}</span>
+                <span v-if="props.row.started_by_name"> {{ props.row.started_by_name }}</span>
                 <span v-if="props.row.created_at">
                   {{ formatRelativeTime(props.row.created_at) }}</span
                 >
@@ -219,17 +237,14 @@
               <span class="num text-caption text-grey-4">
                 {{ Math.round(props.row.progress) }}%
               </span>
-              <span
-                v-if="props.row.speed_bps > 0"
-                class="num text-caption text-grey-6 q-ml-sm"
-              >
+              <span v-if="props.row.speed_bps > 0" class="num text-caption text-grey-6 q-ml-sm">
                 {{ formatSpeed(props.row.speed_bps) }}
               </span>
               <span
                 v-if="props.row.eta_seconds != null"
                 class="num text-caption text-grey-6 q-ml-sm"
               >
-                {{ formatEta(props.row.eta_seconds) }}
+                {{ t('adminDownloads.remaining', { time: formatTime(props.row.eta_seconds) }) }}
               </span>
             </div>
             <span v-else class="text-grey-7">–</span>
@@ -303,11 +318,14 @@
 
 <script setup>
 import { ref, computed, onMounted, onUnmounted } from 'vue'
+import { Dialog } from 'quasar'
+import { downloadEta } from './downloadStatus'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
 import {
   formatFileSize,
   formatRelativeTime,
+  formatTime,
   formatSpeed,
 } from 'src/composables/useMediaFormatters'
 import {
@@ -325,8 +343,7 @@ const { t } = useI18n()
 
 // "420.57 MB" next to "1.96 GB" reads like noise; below a gigabyte whole
 // megabytes are plenty.
-const formatBytes = (bytes) =>
-  formatFileSize(bytes, { maxDecimals: bytes >= 1024 ** 3 ? 2 : 0 })
+const formatBytes = (bytes) => formatFileSize(bytes, { maxDecimals: bytes >= 1024 ** 3 ? 2 : 0 })
 
 // Every download row, already merged with the live queue state. The table is the
 // page, so a row has to show what is happening *now* - not a value stored five
@@ -356,8 +373,8 @@ const downloaders = computed(() => overview.value?.downloaders || [])
 const liveJobs = computed(() => {
   const map = new Map()
   for (const job of overview.value?.jobs || []) {
-    if (job.id) map.set(String(job.id), job)
-    if (job.name) map.set(`name:${job.name}`, job)
+    if (job.id) map.set(JSON.stringify([job.downloader, String(job.id)]), job)
+    if (job.name) map.set(JSON.stringify([job.downloader, null, job.name]), job)
   }
   return map
 })
@@ -379,9 +396,14 @@ const STATUS_ORDER = {
 const merged = computed(() =>
   downloads.value.map((row) => {
     const live =
-      (row.external_id && liveJobs.value.get(String(row.external_id))) ||
-      liveJobs.value.get(`name:${row.title}`)
-
+      ACTIVE_STATUSES.includes(statusKey(row.status)) &&
+      liveJobs.value.get(
+        JSON.stringify(
+          row.external_id
+            ? [row.downloader_name, String(row.external_id)]
+            : [row.downloader_name, null, row.title],
+        ),
+      )
     const progress = live?.progress ?? row.progress
     const speed = live?.speed_bps ?? row.speed_bps
     const total = live?.total_bytes || row.size_bytes || null
@@ -390,7 +412,7 @@ const merged = computed(() =>
       done = Math.round((total * progress) / 100)
     }
     // ETA only while something actually moves - a stalled job has no estimate.
-    const eta = speed > 0 && total && done != null ? (total - done) / speed : null
+    const status = live?.status || row.status
 
     return {
       ...row,
@@ -399,7 +421,10 @@ const merged = computed(() =>
       speed_bps: speed,
       total_bytes: total,
       downloaded_bytes: done,
-      eta_seconds: eta,
+      status,
+      eta_seconds: live
+        ? downloadEta({ status, speed_bps: speed, total_bytes: total, downloaded_bytes: done })
+        : null,
     }
   }),
 )
@@ -422,6 +447,8 @@ const rows = computed(() => {
       const byStatus =
         (STATUS_ORDER[statusKey(a.status)] ?? 9) - (STATUS_ORDER[statusKey(b.status)] ?? 9)
       if (byStatus !== 0) return byStatus
+      if (statusKey(a.status) === 'downloading' && a.progress !== b.progress)
+        return (b.progress || 0) - (a.progress || 0)
       return new Date(b.created_at || 0) - new Date(a.created_at || 0)
     })
 })
@@ -556,9 +583,7 @@ const getStatusLabel = (status) => t(`adminDownloads.statuses.${statusKey(status
 // information: only draw it once something actually moved (or is about to).
 // Only show "1.2 / 3.4 GB" while bytes are still arriving.
 const isPartial = (row) =>
-  row.downloaded_bytes != null &&
-  row.total_bytes != null &&
-  row.downloaded_bytes < row.total_bytes
+  row.downloaded_bytes != null && row.total_bytes != null && row.downloaded_bytes < row.total_bytes
 
 const showProgress = (row) =>
   row.progress != null &&
@@ -573,16 +598,6 @@ const progressColor = (row) => {
 
 // Seconds -> "8 Min" / "1 Std 20 Min"; the exact second is noise on a page that
 // refreshes every five seconds.
-const formatEta = (seconds) => {
-  if (seconds == null || !Number.isFinite(seconds)) return '–'
-  const total = Math.round(seconds)
-  if (total < 60) return `${total} s`
-  const minutes = Math.round(total / 60)
-  if (minutes < 60) return `${minutes} Min`
-  const hours = Math.floor(minutes / 60)
-  return `${hours} Std ${String(minutes % 60).padStart(2, '0')}`
-}
-
 const togglePause = async (download, pause) => {
   try {
     await setDownloadPaused(download.guid, pause)
@@ -599,11 +614,26 @@ const STATUS_DETAIL_KEYS = {
   importing: 'adminDownloads.statusDetails.importing',
 }
 
-const ACTIVE_STATUSES = ['downloading', 'queued', 'pending', 'preparing', 'searching', 'paused']
+const ACTIVE_STATUSES = [
+  'downloading',
+  'in_progress',
+  'queued',
+  'pending',
+  'preparing',
+  'searching',
+  'paused',
+]
 
 // Phase hints ("importing", "retrying_release") describe work in progress. A
 // settled row keeps its last phase in the payload, so using it unconditionally
 // left finished downloads labelled "Importing into library" forever.
+const retryText = (row) => t('adminDownloads.retry.' + (row.retry_action || 'unknown'))
+function showFailure(row) {
+  Dialog.create({
+    title: row.display_title || row.title,
+    message: [getStatusDetail(row), retryText(row)].filter(Boolean).join(' · '),
+  })
+}
 const getStatusDetail = (download) => {
   const key = statusKey(download?.status)
 

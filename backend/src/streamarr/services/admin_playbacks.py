@@ -8,11 +8,18 @@ from uuid import UUID, uuid5
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload, load_only
 
 from streamarr.models.activity_log import ActivityLog
 from streamarr.models.device import Device
-from streamarr.models.media import MediaFile
+from streamarr.models.media import MediaFile, MediaItem
 from streamarr.models.user import User
+from streamarr.services.media_hierarchy import (
+    EPISODE,
+    hierarchy_labels,
+    is_show_tree,
+    show_level,
+)
 from streamarr.services.websocket import get_websocket_manager
 
 logger = logging.getLogger(__name__)
@@ -211,6 +218,20 @@ def track_player(db, device, media, playing, now, reason="stopped"):
         device.device_info = info
 
 
+def _episode_title(item: MediaItem) -> str | None:
+    if not is_show_tree(item.media_type) or show_level(item, item.parent) != EPISODE:
+        return None
+    labels = hierarchy_labels(
+        item, item.parent, item.parent.parent if item.parent else None
+    )
+    if not (show := labels["show_title"]):
+        return None
+    season, episode = labels["season_number"], labels["episode_number"]
+    if season is None or episode is None:
+        return f"{show} · {item.title}"
+    return f"{show} · S{season:02d}E{episode:02d} · {item.title}"
+
+
 async def media_details(db, rows):
     ids = set()
     for row in rows:
@@ -220,19 +241,44 @@ async def media_details(db, rows):
             continue
     if not ids:
         return
+    fields = (
+        MediaItem.title,
+        MediaItem.media_type,
+        MediaItem.parent_guid,
+        MediaItem.sequence_number,
+    )
     files = {}
+    titles = {}
     for file in await db.execute(
         select(
-            MediaFile.media_item_guid,
+            MediaItem,
+            MediaFile.guid.label("file_guid"),
             MediaFile.codec,
             MediaFile.bitrate,
             MediaFile.width,
             MediaFile.height,
-        ).where(MediaFile.media_item_guid.in_(ids))
+        )
+        .outerjoin(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
+        .where(MediaItem.guid.in_(ids))
+        .options(
+            load_only(*fields),
+            joinedload(MediaItem.parent)
+            .load_only(*fields)
+            .joinedload(MediaItem.parent)
+            .load_only(MediaItem.title),
+        )
     ):
-        files.setdefault(str(file.media_item_guid), []).append(file)
+        item = file.MediaItem
+        key = str(item.guid)
+        if file.file_guid is not None:
+            files.setdefault(key, []).append(file)
+        if key not in titles:
+            titles[key] = _episode_title(item)
     for row in rows:
-        candidates = files.get(row.get("content_id"), [])
+        key = row.get("content_id")
+        if title := titles.get(key):
+            row["content_title"] = title
+        candidates = files.get(key, [])
         if len(candidates) == 1:
             file = candidates[0]
             row["source_codec"] = file.codec

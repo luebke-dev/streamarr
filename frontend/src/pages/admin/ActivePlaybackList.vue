@@ -1,5 +1,19 @@
 <template>
   <div class="playbacks">
+    <router-link
+      v-if="resources && (resources.tx_bps != null || resources.gpus?.length)"
+      to="/admin/monitor"
+      class="row items-center q-gutter-x-md q-px-md q-pb-sm text-caption text-grey-4"
+      style="text-decoration: none"
+    >
+      <span v-if="resources.tx_bps != null">
+        <q-icon name="mdi-upload-network-outline" />
+        {{ t('adminDashboard.hostUpload') }} {{ ((resources.tx_bps * 8) / 1e6).toFixed(1) }} Mbit/s
+      </span>
+      <span v-for="(gpu, i) in resources.gpus" :key="i">
+        <q-icon name="mdi-expansion-card" /> {{ gpu.name }} · {{ gpu.busy }} %
+      </span>
+    </router-link>
     <div v-if="unavailable.length" role="alert" class="text-warning q-pa-md">
       {{ t('adminDashboard.stale') }}
       {{ unavailable.map((key) => t('sessionsPage.' + key)).join(', ') }}
@@ -156,6 +170,7 @@ import GameSessionRow from './GameSessionRow.vue'
 const props = defineProps({
   rows: { type: Array, required: true },
   unavailable: { type: Array, default: () => [] },
+  resources: Object,
   limit: Number,
 })
 const emit = defineEmits(['refresh'])

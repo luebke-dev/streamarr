@@ -30,7 +30,7 @@ from streamarr.models.media import (
     MediaReleaseLink,
     MediaType,
 )
-from streamarr.services.download_status import download_phase, poll_snapshot
+from streamarr.services.download_status import download_phase, note_retry, poll_snapshot
 from streamarr.services.downloader import DownloaderClient, DownloaderService
 from streamarr.services.media_hierarchy import (
     EPISODE,
@@ -984,6 +984,7 @@ class DownloadService:
             )
             self.db.add(new_download)
             await self.db.commit()
+            await note_retry(download.guid, "alternative")
             record_download_retry_event("alternative_link_queued")
             record_download_transition(None, new_download.status, "alternative_link")
 

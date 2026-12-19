@@ -48,6 +48,7 @@ export function useDashboard() {
           : 0
       return {
         ...item,
+        games: item.type === 'GAMES' ? data.summary?.available_games : undefined,
         count: counts ? (counts[item.type] ?? 0) : null,
         withFiles: present ? (present[item.type] ?? 0) : null,
         size: sizes ? (sizes[item.type] ?? 0) + nested : null,

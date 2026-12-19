@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.services.download import DownloadService
+from streamarr.services.download_status import retry_receipts
 
 router = APIRouter()
 
@@ -20,6 +21,7 @@ class DownloadResponse(BaseModel):
     status: str
     status_phase: str | None = None
     status_detail: str | None = None
+    retry_action: str | None = None
     progress: float | None
     # Live download speed in bytes/sec (None when not downloading)
     speed_bps: int | None = None
@@ -57,6 +59,7 @@ async def list_downloads(
     """List all downloads with media information"""
     service = DownloadService(db)
     downloads = await service.list_downloads(user_guid=user_guid, limit=limit)
+    await retry_receipts(downloads)
     return [DownloadResponse(**d) for d in downloads]
 
 
@@ -88,11 +91,18 @@ async def pause_download_queue(db: DatabaseSession, current_user: CurrentSuperus
     return await DownloadControlService(db).pause_all()
 
 
+async def _ensure_storage():
+    from streamarr.services.storage_cleanup import download_blockers
+
+    if await download_blockers():
+        raise HTTPException(409, "Check storage before resuming the download queue")
+
+
 @router.post("/control/resume")
 async def resume_download_queue(db: DatabaseSession, current_user: CurrentSuperuser):
     """Resume every configured downloader queue."""
     from streamarr.services.download_control import DownloadControlService
-
+    await _ensure_storage()
     return await DownloadControlService(db).resume_all()
 
 
@@ -140,6 +150,7 @@ async def resume_download(
     download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
 ):
     """Resume a paused download."""
+    await _ensure_storage()
     service = DownloadService(db)
     try:
         download = await service.resume(download_id)

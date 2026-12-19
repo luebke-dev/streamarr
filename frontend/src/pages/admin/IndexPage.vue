@@ -16,6 +16,16 @@
       <q-icon name="mdi-alert-circle-outline" /> {{ tr('stale') }}
       {{ failures.map((key) => tr(sourceLabels[key])).join(', ') }}
     </div>
+    <div
+      v-for="alert in data.summary?.storage_alerts || []"
+      :key="alert.name"
+      role="alert"
+      class="notice"
+    >
+      <q-icon name="mdi-harddisk" />
+      {{ tr('storage.' + alert.name) }} · {{ tr('storage.' + alert.level) }}
+      <span v-if="alert.free != null">{{ formatFileSize(alert.free) }} {{ tr('free') }}</span>
+    </div>
     <div class="metrics">
       <router-link
         v-for="card in metrics"
@@ -41,6 +51,7 @@
           </div>
           <ActivePlaybackList
             :rows="sessions"
+            :resources="data.sessions?.resources"
             :unavailable="data.sessions?.unavailable"
             :limit="5"
             @refresh="refresh"
@@ -79,6 +90,8 @@
                 {{
                   [
                     status(job.status),
+                    downloadEta(job) &&
+                      t('adminDownloads.remaining', { time: formatTime(downloadEta(job)) }),
                     job.speed_bps > 0 && formatSpeed(job.speed_bps),
                     job.total_bytes > 0 &&
                       formatFileSize(job.downloaded_bytes) +
@@ -127,7 +140,16 @@
             <q-icon :name="'mdi-' + item.icon" :style="{ color: item.color }" size="20px" />
             <span class="copy">
               {{ tr(item.key) }}
-              <span v-if="item.count != null" class="muted catalog-count">
+              <span v-if="item.games" class="muted catalog-count">
+                {{
+                  t('adminDashboard.gamesAvailable', {
+                    present: number(item.games.pc + item.games.retro + item.games.other),
+                    total: number(item.count),
+                  })
+                }}
+                <span class="catalog-count">{{ trGames(item.games) }}</span>
+              </span>
+              <span v-else-if="item.count != null" class="muted catalog-count">
                 {{
                   item.withFiles == null
                     ? t('adminDashboard.catalogTotal', { total: number(item.count) })
@@ -185,14 +207,22 @@
 import { ref, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getStorageOverview } from 'src/services/acquisitionAdminService'
-import { formatFileSize, formatSpeed } from 'src/composables/useMediaFormatters'
-import { downloadStatusIcon, isKnownStatus } from './downloadStatus'
+import { formatFileSize, formatSpeed, formatTime } from 'src/composables/useMediaFormatters'
+import { downloadEta, downloadStatusIcon, isKnownStatus } from './downloadStatus'
 import ActivePlaybackList from './ActivePlaybackList.vue'
 import { useDashboard } from './useDashboard'
 
 const { t, locale } = useI18n()
 const tr = (key) => t('adminDashboard.' + key)
 const number = (value) => (value == null ? '–' : value.toLocaleString(locale.value))
+const trGames = ({ pc, retro, other }) =>
+  [
+    t('adminDashboard.pcGames', { count: number(pc) }),
+    t('adminDashboard.retroGames', { count: number(retro) }),
+    other > 0 && t('adminDashboard.otherGames', { count: number(other) }),
+  ]
+    .filter(Boolean)
+    .join(' · ')
 const status = (value) =>
   isKnownStatus(value) ? t('adminDownloads.statuses.' + value.toLowerCase()) : value
 const { data, catalog, indexedTotal, errors, failures, busy, refresh, jobs, offline } =
@@ -239,7 +269,8 @@ async function loadStorage() {
         label: catalog.value.some((item) => item.path === key) ? tr(key) : key,
       })),
       { ...res.downloads, label: tr('storage.downloads') },
-      { ...res.temp, label: tr('storage.transcodes') },
+      { ...res.temp, label: tr('storage.temp') },
+      ...(res.cache ? [{ ...res.cache, label: tr('storage.cache') }] : []),
     ]
   } catch {
     storage.value = null
