@@ -34,11 +34,11 @@ Open [Streamarr](http://localhost:3000/install) on the host to create your admin
 
 [Remote setup, gaming and transcoding](https://streamarr.luebke.dev/getting-started/installation/) · [Compose file](deployment/docker/docker-compose.yml)
 
-### Desktop preview
+### Android and desktop
 
-[Download Preview 4 for Linux and Windows](https://github.com/luebke-dev/streamarr/releases/tag/desktop-preview-2026.2.1-4) · [Setup guide](https://streamarr.luebke.dev/user-guide/desktop/)
+[Download clients for Android, Linux and Windows](https://github.com/luebke-dev/streamarr/releases) · [Setup guide](https://streamarr.luebke.dev/user-guide/desktop/)
 
-Both clients support media playback and native game streaming. On Windows, install GStreamer and mpv first. The release includes SHA-256 checksums for the unsigned installers.
+The native apps support media playback and native game streaming. On Windows, install GStreamer and mpv first. CalVer betas include signed Android APKs, desktop installers with Sigstore bundles and SHA-256 checksums.
 
 ## What's inside
 

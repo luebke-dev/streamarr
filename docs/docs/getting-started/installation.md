@@ -6,7 +6,7 @@ description: Install Streamarr on Linux with Docker Compose. Configure media fol
 
 ## Docker Compose
 
-The preview uses `main` until the first stable release. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
+The commands below track development builds. For a public beta, download the matching Compose file and set the image version as described below. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
 
 ```bash
 mkdir streamarr && cd streamarr
@@ -17,6 +17,19 @@ docker compose up -d --wait --wait-timeout 300
 Open [the setup wizard](http://localhost:3000/install) on the host. For a remote server, run `ssh -L 3000:127.0.0.1:3000 user@server` on your computer first. Keep setup private until the first administrator has signed in.
 
 You can also copy `deployment/docker/docker-compose.yml` from the repository into an empty directory as `compose.yaml`. The repository root contains a separate development stack. The optional Linux installer in `deployment/install.sh` installs Docker if needed, copies the production file, and configures systemd. It refuses to overwrite an existing installation.
+
+### Installing a beta
+
+Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For a clean installation, run these commands in a new, empty directory. Use the same version for the Compose file, server images and clients.
+
+```bash
+version=2026.12.0-beta.1
+curl -fsSLo compose.yaml "https://github.com/luebke-dev/streamarr/releases/download/v$version/compose.yaml" &&
+  printf 'IMAGE_TAG=%s\n' "$version" > .env &&
+  docker compose up -d --wait --wait-timeout 300
+```
+
+Android users can install the signed **direct** APK for a direct server connection or **firebase** for push delivery through Firebase. Both use the same application ID. Install one variant at a time. If Android rejects an upgrade from a development build, check the signing certificate before uninstalling. Removing the app deletes local downloads.
 
 ### First run
 
@@ -105,6 +118,31 @@ bash manage.sh update
 Review the helper before running it. Update takes a fresh snapshot, pulls images and starts Compose with readiness checks. It leaves local Compose files in place. Compare release configuration changes before upgrades. Copy the protected `snapshots/` directory off the host. Snapshots include a PostgreSQL dump, keys, Compose configuration and any `.env`. Keep your own overrides, media, downloads, game state and user files backed up separately.
 
 To restore, prepare a **new project directory** and copy a trusted snapshot's `compose.yaml`, optional `.env`, any extra override files and `manage.sh` into it. Select a fresh absolute `DATA_DIR`, a free frontend port and matching database credentials. Run `bash manage.sh restore /absolute/path/to/snapshot`. The helper checks the snapshot and refuses an existing database or keys. For a manual database restore, stop API, worker and scheduler processes first and start them again afterwards to clear cached settings. Restore the media files separately. Verify sign-in and library paths before retiring the old installation.
+
+### Preserve downloader queues on an upgrade
+
+Older installations may keep SQLite state inside the downloader container or an anonymous volume. Before replacing the existing Compose file or removing containers, stop each enabled downloader and copy its entire `/data` directory, including journal files. Skip this step if the same directory is already mounted. Keep downloaded media in place.
+
+Example for Torrent with the default data directory, run from the old Compose project as a user who can preserve file ownership. For Usenet change `kind` to `usenet`. Adjust `root` for a custom data directory. The example refuses to overwrite an existing destination.
+
+```bash
+(
+  set -eu
+  kind=torrent
+  root=./data
+  service="$kind-downloader"
+  id=$(docker compose --profile "$kind" ps -aq "$service")
+  test -n "$id"
+  dest="$root/$kind/data"
+  test ! -e "$dest"
+  docker compose --profile "$kind" stop "$service"
+  mkdir -p "$dest"
+  docker cp -a "$id:/data/." "$dest/"
+  ls -la "$dest"
+)
+```
+
+Verify the database copy before upgrading. Keep the original backup until the queue is visible again. Enable the same profiles when starting the new stack.
 
 ### Existing installations
 
