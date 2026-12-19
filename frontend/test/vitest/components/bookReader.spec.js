@@ -31,9 +31,9 @@ it('opens the extensionless streaming endpoint as an EPUB archive', async () => 
   }
 })
 
-it.each([true, false])(
+it.each(['move', 'restore', 'slow index'])(
   'restores a CFI and only writes on close after navigation (%s)',
-  async (moved) => {
+  async (mode) => {
     const { getBookViewingHistory, saveViewingHistory } = await import(
       'src/services/mediaComponentsService'
     )
@@ -42,6 +42,7 @@ it.each([true, false])(
     const display = vi.fn()
     const fontSize = vi.fn()
     const listeners = {}
+    const index = Promise.withResolvers()
     epub.mockReturnValue({
       ready: Promise.resolve(),
       navigation: {
@@ -53,7 +54,10 @@ it.each([true, false])(
           },
         ],
       },
-      locations: { generate: vi.fn(), percentageFromCfi: () => 0.3421 },
+      locations: {
+        generate: () => (mode === 'slow index' ? index.promise : undefined),
+        percentageFromCfi: () => 0.3421,
+      },
       renderTo: () => ({
         on: (event, fn) => {
           listeners[event] = fn
@@ -69,7 +73,7 @@ it.each([true, false])(
     })
     await vi.waitFor(() => expect(display).toHaveBeenCalledWith('epubcfi(/6/2)'))
     listeners.relocated({ start: { cfi: 'epubcfi(/6/2)' } })
-    if (!moved) {
+    if (mode === 'restore') {
       wrapper.unmount()
       expect(saveViewingHistory).not.toHaveBeenCalled()
       return
@@ -80,8 +84,13 @@ it.each([true, false])(
     await wrapper.get('[aria-label="bookReader.larger"]').trigger('click')
     expect(fontSize).toHaveBeenCalledWith('125%')
     listeners.relocated({ start: { cfi: 'epubcfi(/6/6)' } })
+    if (mode === 'slow index') {
+      await vi.waitFor(() => expect(saveViewingHistory).toHaveBeenCalledOnce(), { timeout: 2000 })
+      index.resolve()
+      await flushPromises()
+    }
     wrapper.unmount()
-    expect(saveViewingHistory).toHaveBeenCalledWith(
+    expect(saveViewingHistory).toHaveBeenLastCalledWith(
       expect.objectContaining({
         content_guid: 'first',
         progress_percentage: 34.21,
