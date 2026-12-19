@@ -70,8 +70,8 @@ it('promotes one live preview above history and joins the same session via TV pl
   expect(cards[1].classes()).not.toContain('live-frame')
   expect(cards[0].attributes('aria-label')).toContain('viewingHistory.liveGame')
   expect(cards[0].text()).not.toContain('viewingHistory.liveGame')
-  expect(cards[0].get('.content-overlay').text()).toBe('RDR')
-  expect(cards[0].find('.content-overlay q-icon-stub').exists()).toBe(false)
+  expect(cards[0].get('.poster-caption').text()).toBe('RDR')
+  expect(cards[0].find('.picture .poster-caption').exists()).toBe(false)
   expect(cards[0].find('q-linear-progress-stub').exists()).toBe(false)
   expect(cards[1].find('q-linear-progress-stub').exists()).toBe(true)
   expect(cards[0].text()).not.toMatch(/2404x1080|60 FPS|23 ms|0\.4%|packetLoss/)
@@ -101,7 +101,7 @@ it('explains why a full session cannot be joined without adding a play prompt', 
     data: path.endsWith('sessions') ? [{ ...active, devices: 2 }] : [],
   }))
   await show()
-  expect(wrapper.get('.content-overlay').text()).toContain('viewingHistory.twoDevices')
+  expect(wrapper.get('.continue-watching-card').text()).toContain('viewingHistory.twoDevices')
   expect(wrapper.find('.takeover').exists()).toBe(false)
   expect(wrapper.find('.play-icon').exists()).toBe(false)
   const card = wrapper.get('[data-couch-item]')
@@ -288,6 +288,48 @@ it.each([null, 'episode'])(
   },
 )
 
+it.each([true, false])(
+  'pairs the actual completed PiP episode even with earlier history %s',
+  async (previous) => {
+    const media = { guid: 'new', kind: 'episode', paused: false, position: 2460 }
+    const context = { media, media_age_seconds: 1 }
+    const episode = (id) => ({
+      guid: id + '-card',
+      episode_guid: id,
+      show_guid: 'show',
+      content_type: 'episode',
+      media_item: { guid: id, title: id },
+      duration_seconds: 2610,
+    })
+    let lookups = 0
+    mocks.get.mockImplementation(async (path, config) => {
+      if (path.endsWith('sessions')) return { data: [{ ...active, context }] }
+      if (path.includes('devices')) return { data: { items: [] } }
+      if (path.endsWith('continue-watching')) return { data: previous ? [episode('old')] : [] }
+      expect(path).toBe('/api/viewing-history')
+      expect(config.params.content_guid).toBe('new')
+      lookups++
+      return { data: { items: [{ ...episode('new'), is_completed: true }] } }
+    })
+    await show()
+    expect(wrapper.findAll('.session-pair .live-frame')).toHaveLength(2)
+    expect(wrapper.find('[data-couch-item="old-card"]').exists()).toBe(false)
+    const current = wrapper.get('[data-couch-item="new-card"]')
+    expect(Number(current.get('q-linear-progress-stub').attributes('value'))).toBeCloseTo(
+      2460 / 2610,
+    )
+    await current.trigger('tv-play')
+    expect(mocks.push.mock.calls[0][0].path).toBe('/play/new')
+    context.media_age_seconds = 10
+    await vi.advanceTimersByTimeAsync(8500)
+    expect(lookups).toBe(1)
+    await vi.advanceTimersByTimeAsync(2001)
+    expect(wrapper.find('.session-pair').exists()).toBe(false)
+    expect(wrapper.find('[data-couch-item="new-card"]').exists()).toBe(false)
+    expect(wrapper.find('[data-couch-item="old-card"]').exists()).toBe(previous)
+  },
+)
+
 it('fetches a missing PiP episode once on a live change, then expires it without a fresh report', async () => {
   let lookups = 0
   let context = {}
@@ -296,14 +338,16 @@ it('fetches a missing PiP episode once on a live change, then expires it without
     if (path.includes('devices')) return { data: { items: [] } }
     lookups++
     return {
-      data: [
-        {
-          guid: 'card',
-          episode_guid: lookups === 1 ? 'old' : 'new',
-          content_type: 'episode',
-          media_item: { title: 'Series' },
-        },
-      ],
+      data: {
+        items: [
+          {
+            guid: 'card',
+            episode_guid: lookups === 1 ? 'old' : 'new',
+            content_type: 'episode',
+            media_item: { title: 'Series' },
+          },
+        ],
+      },
     }
   })
   await show()
@@ -317,7 +361,7 @@ it('fetches a missing PiP episode once on a live change, then expires it without
 })
 
 it('links only the matching PiP card and keeps both actions and the rest of the history intact', async () => {
-  const companion = { guid: 'sgu', kind: 'episode', paused: false, parked: false }
+  const companion = { guid: 'sgu', position: 1125, kind: 'episode', paused: false, parked: false }
   mocks.get.mockImplementation(async (path) => ({
     data: path.endsWith('sessions')
       ? [
@@ -338,6 +382,9 @@ it('links only the matching PiP card and keeps both actions and the rest of the 
   }))
   await show()
   const pair = wrapper.get('.session-pair')
+  expect(pair.getComponent({ name: 'LiveMediaPreview' }).props('path')).toBe(
+    '/api/devices/game/running/scene/sgu?cell=112',
+  )
   expect(pair.attributes('role')).toBe('group')
   expect(pair.get('.session-link').attributes('aria-hidden')).toBe('true')
   const ids = () =>
@@ -352,4 +399,85 @@ it('links only the matching PiP card and keeps both actions and the rest of the 
   await vi.advanceTimersByTimeAsync(8500)
   expect(wrapper.find('.session-pair').exists()).toBe(false)
   expect(ids()).toEqual(['live-running', 'live-other', 'unrelated', 'series-row'])
+})
+
+it('loads only visible movie scenes, follows seeks and restores the artwork on pause', async () => {
+  let intersect
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(cb) {
+        intersect = (isIntersecting) => cb([{ isIntersecting }])
+      }
+      observe() {}
+      disconnect() {}
+    },
+  )
+  const original = URL.createObjectURL
+  const revoke = URL.revokeObjectURL
+  URL.createObjectURL = vi.fn(() => 'blob:scene')
+  URL.revokeObjectURL = vi.fn()
+  try {
+    await show({ contentType: 'movie' })
+    const update = ws.onGlobalEvent.mock.calls.find(([key]) => key === 'device_playback')[1]
+    const play = async (position_seconds, is_playing = true) => {
+      update({ device_id: 'pc', media_guid: 'movie', position_seconds, is_playing })
+      await flushPromises()
+    }
+    const scenes = () =>
+      mocks.get.mock.calls.map(([path]) => path).filter((path) => path.includes('/scene/'))
+    mocks.get.mockResolvedValue({ data: new Blob(['frame'], { type: 'image/jpeg' }) })
+    await play(32)
+    expect(scenes()).toEqual([])
+    intersect(true)
+    await flushPromises()
+    expect(wrapper.get('img').attributes('src')).toBe('blob:scene')
+    await play(39)
+    expect(scenes()).toEqual(['/api/devices/by-id/pc/scene/movie?cell=3'])
+    mocks.get.mockResolvedValue({ data: null })
+    await play(5)
+    expect(scenes()[1]).toContain('?cell=0')
+    expect(wrapper.find('img').exists()).toBe(false)
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:scene')
+    intersect(false)
+    await play(40)
+    expect(scenes()).toHaveLength(2)
+    await play(40, false)
+    expect(wrapper.findComponent({ name: 'LiveMediaPreview' }).exists()).toBe(false)
+  } finally {
+    URL.createObjectURL = original
+    URL.revokeObjectURL = revoke
+    vi.unstubAllGlobals()
+  }
+})
+
+it('uses poster captions below the paired previews, including game and episode years', async () => {
+  const media = { guid: 'episode', kind: 'episode', position: 42 }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions')
+      ? [{ ...active, year: 2018, context: { media, media_age_seconds: 1 } }]
+      : path.includes('devices')
+        ? { items: [] }
+        : [
+            {
+              guid: 'row',
+              episode_guid: media.guid,
+              content_type: 'episode',
+              show_title: 'Universe',
+              season_number: 1,
+              episode_number: 4,
+              media_item: { guid: media.guid, title: 'Darkness', release_date: '2009-10-16' },
+            },
+          ],
+  }))
+  await show()
+  const pair = wrapper.get('.session-pair')
+  const captions = pair.findAll('.preview + .poster-caption')
+  expect(captions.map((c) => c.get('strong').text())).toEqual([
+    'RDR',
+    'Universe - S01E04: Darkness',
+  ])
+  expect(captions.map((c) => c.get('.ellipsis').text())).toEqual(['2018', '2009'])
+  expect(pair.findAll('.preview q-linear-progress-stub')).toHaveLength(1)
+  expect(pair.get('.preview .session-link').exists()).toBe(true)
 })

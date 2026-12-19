@@ -1,4 +1,5 @@
 import { shallowRef, watch } from 'vue'
+import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
 import { getMyDevices } from './mediaComponentsService'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { notificationArtwork } from 'src/composables/usePosterSource'
@@ -122,14 +123,10 @@ export function watchAndroidRemote(auth, ws, audio) {
             .catch(() => {})
         }
         if (kind === 'movie' || kind === 'episode') {
-          const cell = Math.floor(data.position / 10)
+          const cell = sceneCell(data.position)
           if (info.cell !== cell) {
             info.cell = cell
-            const path =
-              '/api/devices/by-id/' +
-              encodeURIComponent(data.device) +
-              '/scene/' +
-              encodeURIComponent(guid)
+            const path = playbackScenePath(data.device, guid)
             notificationArtwork(path).then((image) => {
               if (!image || disposed || details.get(device) !== info || info.cell !== cell) return
               info.scene = true

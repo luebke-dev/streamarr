@@ -3,7 +3,8 @@
 </template>
 
 <script setup>
-import { onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
+import { onMounted, ref, watch } from 'vue'
+import { usePreviewVisibility } from 'src/composables/usePreviewVisibility'
 import { resolveWebSocketUrl } from 'src/utils/gameSocket'
 
 const props = defineProps({
@@ -11,10 +12,6 @@ const props = defineProps({
   ticket: { type: String, required: true },
 })
 const canvas = ref(null)
-const motion = window.matchMedia?.('(prefers-reduced-motion: reduce)')
-const connection = navigator.connection
-let observer
-let active = true
 let visible = false
 let socket
 let context
@@ -27,7 +24,7 @@ function disconnect() {
 }
 
 function sync() {
-  if (!active || !visible || document.hidden || motion?.matches || connection?.saveData) {
+  if (!visible) {
     disconnect()
     return
   }
@@ -72,32 +69,11 @@ function sync() {
 
 watch(() => props.ticket, sync)
 onMounted(() => {
-  if (!window.IntersectionObserver || !window.createImageBitmap) return
-  context = canvas.value.getContext('2d')
-  observer = new IntersectionObserver((entries) => {
-    visible = entries[entries.length - 1].isIntersecting
-    sync()
-  })
-  observer.observe(canvas.value)
-  document.addEventListener('visibilitychange', sync)
-  motion?.addEventListener?.('change', sync)
-  connection?.addEventListener?.('change', sync)
+  if (window.createImageBitmap) context = canvas.value.getContext('2d')
 })
-onActivated(() => {
-  active = true
+usePreviewVisibility(canvas, (enabled) => {
+  visible = enabled
   sync()
-})
-onDeactivated(() => {
-  active = false
-  disconnect()
-})
-onBeforeUnmount(() => {
-  active = false
-  observer?.disconnect()
-  document.removeEventListener('visibilitychange', sync)
-  motion?.removeEventListener?.('change', sync)
-  connection?.removeEventListener?.('change', sync)
-  disconnect()
 })
 </script>
 

@@ -1203,7 +1203,7 @@ export default {
     empty: 'Noch nichts angesehen',
     loadError: 'Fehler beim Laden der Historie',
     completed: 'Fertig',
-    continue: 'Weiterschauen',
+    continue: 'Weitermachen',
     continueListening: 'Weiterhören',
     joinGame: 'Beitreten',
     remoteGame: 'Auf einem anderen Gerät aktiv',

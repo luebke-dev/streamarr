@@ -13,7 +13,7 @@
         :aria-label="group.length === 2 ? $t('viewingHistory.sharedSession') : undefined"
       >
         <q-card
-          v-for="item in group"
+          v-for="(item, index) in group"
           :key="item.guid"
           :data-couch-item="item.guid"
           @tv-play.stop="navigateToPlay(item)"
@@ -29,55 +29,63 @@
           flat
           @click="navigateToDetail(item)"
         >
-          <ArtworkImage
-            :src="getCardPosterUrl(item)"
-            :alt="getTitle(item)"
-            :ratio="group.length === 1 && isMusicItem(item) ? 1 : 16 / 9"
-            class="rounded-borders"
-            no-spinner
-          >
-            <LiveGamePreview
-              v-if="item.live?.preview_ticket"
-              :key="item.live.session_id"
-              :session-id="item.live.session_id"
-              :ticket="item.live.preview_ticket"
-            />
-            <!-- Dark gradient overlay -->
-            <div class="absolute-full overlay-gradient"></div>
+          <div class="preview q--avoid-card-border">
+            <ArtworkImage
+              :src="getCardPosterUrl(item)"
+              :alt="getTitle(item)"
+              :ratio="group.length === 1 && isMusicItem(item) ? 1 : 16 / 9"
+              class="rounded-borders"
+              no-spinner
+            >
+              <LiveGamePreview
+                v-if="item.live?.preview_ticket"
+                :key="item.live.session_id"
+                :session-id="item.live.session_id"
+                :ticket="item.live.preview_ticket"
+              />
+              <LiveMediaPreview
+                v-else-if="scenes.has(item)"
+                :key="scenes.get(item).key"
+                :path="scenes.get(item).path"
+              />
+              <!-- Play button in center -->
+              <q-icon
+                v-if="!item.live || canJoinGame(item.live)"
+                name="mdi-play-circle"
+                size="48px"
+                color="white"
+                class="play-icon centered-icon"
+                @click.stop="navigateToPlay(item)"
+              />
 
-            <!-- Play button in center -->
-            <q-icon
-              v-if="!item.live || canJoinGame(item.live)"
-              name="mdi-play-circle"
-              size="48px"
-              color="white"
-              class="play-icon centered-icon"
-              @click.stop="navigateToPlay(item)"
-            />
-
-            <!-- Bottom overlay with title and progress -->
-            <div class="absolute-bottom content-overlay q-pa-sm">
-              <div class="text-subtitle2 ellipsis-2-lines text-white">{{ getTitle(item) }}</div>
-              <div v-if="!!item.live && !canJoinGame(item.live)" class="text-caption">
-                {{ $t('viewingHistory.twoDevices') }}
-              </div>
               <q-linear-progress
-                v-else-if="!['game', 'games'].includes(item.content_type)"
+                v-if="!['game', 'games'].includes(item.content_type)"
                 :value="item.progress_percentage / 100"
                 color="primary"
                 track-color="grey-8"
                 size="4px"
-                class="q-mt-sm"
+                class="absolute-bottom playback-progress"
               />
-            </div>
-          </ArtworkImage>
+            </ArtworkImage>
+            <q-icon
+              v-if="group.length === 2 && index === 0"
+              class="session-link"
+              name="mdi-link-variant"
+              aria-hidden="true"
+            />
+          </div>
+          <PosterCaption
+            :item="{
+              title: getTitle(item),
+              release_date: item.media_item?.release_date,
+              first_air_date: item.media_item?.first_air_date,
+              year: item.media_item?.year,
+            }"
+          />
+          <div v-if="item.live && !canJoinGame(item.live)" class="text-caption">
+            {{ $t('viewingHistory.twoDevices') }}
+          </div>
         </q-card>
-        <q-icon
-          v-if="group.length === 2"
-          class="session-link"
-          name="mdi-link-variant"
-          aria-hidden="true"
-        />
       </div>
     </div>
     <div v-else class="text-grey-6">{{ emptyPlaceholder }}</div>
@@ -85,7 +93,9 @@
 </template>
 
 <script>
+import LiveMediaPreview from 'src/components/LiveMediaPreview.vue'
 import LiveGamePreview from 'src/components/LiveGamePreview.vue'
+import PosterCaption from 'src/components/PosterCaption.vue'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { computed, defineComponent, ref, onBeforeUnmount, watch } from 'vue'
 import { useRouter } from 'vue-router'
@@ -93,6 +103,7 @@ import { useAuthStore } from 'stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useViewingHistory } from 'src/composables/useViewingHistory'
 import { getArtworkImageUrl, getMediaImageUrl } from 'src/composables/useMediaFormatters'
+import { getViewingHistory } from 'src/services/userMediaService'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
 import { activeGames, canJoinGame, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
@@ -101,7 +112,7 @@ import { logger } from 'src/utils/logger'
 
 export default defineComponent({
   name: 'ContinueWatching',
-  components: { ArtworkImage, LiveGamePreview },
+  components: { PosterCaption, ArtworkImage, LiveGamePreview, LiveMediaPreview },
   props: {
     contentType: {
       type: String,
@@ -121,11 +132,11 @@ export default defineComponent({
     const sessions = ref([])
     const supportsGames = computed(() => !props.contentType || props.contentType === 'game')
     const supportsSessions = computed(() => props.contentType !== 'book')
-    const continueWatchingItems = computed(() =>
-      supportsGames.value ? mergeLiveGames(history.value, sessions.value) : history.value,
-    )
-    const { playing, companions } = useActivePlayback(
-      () => (props.contentType !== 'game' && history.value.length ? authStore.user?.guid : null),
+    const { playing, companions, sceneFor } = useActivePlayback(
+      () =>
+        props.contentType !== 'game' && (history.value.length || sessions.value.length)
+          ? authStore.user?.guid
+          : null,
       sessions,
     )
     const mediaIds = (item) => [
@@ -134,6 +145,55 @@ export default defineComponent({
       item.song_guid,
       item.media_item?.guid,
     ]
+    // The resume list drops completed titles and only returns one episode per show.
+    // Keep an exact, temporary history row for each missing live companion.
+    const extra = ref(new Map())
+    const liveMedia = computed(() => {
+      const media = new Map()
+      for (const { session_id, context } of sessions.value) {
+        const guid = companions.value.get(session_id)
+        if (!guid) continue
+        const kind = context.media.kind === 'song' ? 'music' : context.media.kind
+        if (!props.contentType || props.contentType === kind) media.set(guid, context.media)
+      }
+      return media
+    })
+    const continueWatchingItems = computed(() => {
+      const active = []
+      const shows = new Set()
+      const rows = [...extra.value.values(), ...history.value]
+      for (const item of rows) {
+        const id = mediaIds(item).find((guid) => liveMedia.value.has(guid))
+        if (!id) continue
+        if (item.show_guid) shows.add(item.show_guid)
+        const position = liveMedia.value.get(id).position
+        active.push(
+          item.duration_seconds > 0 && Number.isFinite(position)
+            ? {
+                ...item,
+                progress_seconds: position,
+                progress_percentage: Math.min(100, (position * 100) / item.duration_seconds),
+              }
+            : item,
+        )
+      }
+      const rest = history.value.filter((item) => {
+        const ids = mediaIds(item)
+        if (ids.some((id) => liveMedia.value.has(id))) return false
+        return !shows.has(item.show_guid) || ids.some((id) => playing.value.has(id))
+      })
+      const combined = [...active, ...rest]
+      return supportsGames.value ? mergeLiveGames(combined, sessions.value) : combined
+    })
+    const scenes = computed(() => {
+      const previews = new Map()
+      for (const item of continueWatchingItems.value) {
+        if (!['movie', 'episode'].includes(item.content_type)) continue
+        const scene = sceneFor(item.episode_guid || item.movie_guid || item.media_item?.guid)
+        if (scene) previews.set(item, scene)
+      }
+      return previews
+    })
     const groups = computed(() => {
       const items = continueWatchingItems.value
       if (props.contentType || !companions.value.size) return items.map((item) => [item])
@@ -233,31 +293,32 @@ export default defineComponent({
       } catch (error) {
         logger.error('Failed to load continue watching items:', error)
       } finally {
-        loading.value = false
+        if (version === generation) loading.value = false
       }
     }
 
-    // A companion can switch episodes while this page stays open. Fetch history
-    // only when the playing item changes and its card is missing.
-    watch(
-      () => [...playing.value].sort().join(','),
-      () => {
-        if (loading.value || !authStore.user?.guid) return
-        const ids = new Set(history.value.flatMap(mediaIds))
-        if (
-          sessions.value.some(({ context }) => {
-            const media = context?.media
-            const kind = media?.kind === 'song' ? 'music' : media?.kind
-            return (
-              (!props.contentType || props.contentType === kind) &&
-              playing.value.has(media?.guid) &&
-              !ids.has(media.guid)
-            )
+    watch([liveMedia, history, loading], ([live, items, busy], _, cleanup) => {
+      const known = new Set(items.flatMap(mediaIds))
+      for (const guid of extra.value.keys()) {
+        if (!live.has(guid) || known.has(guid)) extra.value.delete(guid)
+      }
+      if (busy || !authStore.user?.guid) return
+      let stale = false
+      cleanup(() => {
+        stale = true
+      })
+      for (const guid of live.keys()) {
+        if (known.has(guid) || extra.value.has(guid)) continue
+        getViewingHistory({ content_guid: guid, per_page: 1 })
+          .then(({ items }) => {
+            const row = items?.[0]
+            if (!stale && row && mediaIds(row).includes(guid)) extra.value.set(guid, row)
           })
-        )
-          void loadContinueWatching(generation)
-      },
-    )
+          .catch(() => {
+            /* Retry on the next session report. */
+          })
+      }
+    })
 
     const removeFromContinueWatching = async (item) => {
       await removeItem(item, history)
@@ -267,6 +328,7 @@ export default defineComponent({
       [() => props.contentType, () => authStore.user?.guid],
       () => {
         generation++
+        extra.value.clear()
         history.value = []
         sessions.value = []
         timer.stop()
@@ -277,7 +339,7 @@ export default defineComponent({
           if (supportsGames.value) void refreshSessions()
           else
             void loaded.then(() => {
-              if (version === generation && history.value.length) void refreshSessions()
+              if (version === generation) void refreshSessions()
             })
           timer.start()
         }
@@ -328,6 +390,7 @@ export default defineComponent({
 
     return {
       groups,
+      scenes,
       canJoinGame,
       supportsGames,
       loading,
@@ -347,15 +410,15 @@ export default defineComponent({
 </script>
 
 <style scoped>
-.session-pair::after,
-.continue-watching-item:not(.session-pair) > .live-frame::after {
+.session-pair > .continue-watching-card:first-child > .preview::after,
+.continue-watching-item:not(.session-pair) > .live-frame > .preview::after {
   content: '';
   position: absolute;
   inset: 0;
   z-index: 1;
   pointer-events: none;
   padding: 3px;
-  border-radius: inherit;
+  border-radius: 8px;
   background: linear-gradient(115deg, #18edce, #38a7ff 28%, #a777ff 55%, #ff59ad 78%, #ffab58);
   -webkit-mask:
     linear-gradient(#fff 0 0) content-box,
@@ -368,8 +431,8 @@ export default defineComponent({
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  .session-pair::after,
-  .continue-watching-item:not(.session-pair) > .live-frame::after {
+  .session-pair > .continue-watching-card:first-child > .preview::after,
+  .continue-watching-item:not(.session-pair) > .live-frame > .preview::after {
     animation:
       live-frame 1.6s ease-in-out infinite alternate,
       live-colors 9s linear infinite;
@@ -394,8 +457,20 @@ export default defineComponent({
   }
 }
 
-.continue-watching-card {
+.preview {
+  position: relative;
+  border-radius: 8px;
+}
+
+.preview .rounded-borders {
+  border-radius: inherit;
   background: linear-gradient(120deg, #30363d, #171a1f);
+}
+
+.preview :deep(.playback-progress) {
+  position: absolute;
+  padding: 0;
+  bottom: 0;
 }
 
 .continue-watching-scroll {
@@ -424,11 +499,10 @@ export default defineComponent({
 }
 
 .continue-watching-card {
-  transition:
-    transform 0.2s ease,
-    box-shadow 0.2s ease;
+  transition: transform 0.2s ease;
   border-radius: 8px;
-  overflow: hidden;
+  min-width: 0;
+  background: transparent;
   position: relative;
 }
 
@@ -439,28 +513,28 @@ export default defineComponent({
   gap: 2px;
   align-self: flex-start;
   border-radius: 8px;
-  background: #39414f;
 }
 
-.session-pair .continue-watching-card:first-child,
-.session-pair .continue-watching-card:first-child .rounded-borders {
+.session-pair .continue-watching-card:first-child .preview {
   border-radius: 8px 0 0 8px;
 }
 
-.session-pair .continue-watching-card:nth-child(2),
-.session-pair .continue-watching-card:nth-child(2) .rounded-borders {
+.session-pair .continue-watching-card:nth-child(2) .preview {
   border-radius: 0 8px 8px 0;
+}
+
+.session-pair .preview::after {
+  width: calc(200% + 2px);
 }
 
 .session-pair .rounded-borders {
   min-height: 118px;
-  height: 100%;
 }
 
 .session-link {
   position: absolute;
   top: 50%;
-  left: 50%;
+  left: calc(100% + 1px);
   transform: translate(-50%, -50%);
   z-index: 2;
   pointer-events: none;
@@ -474,30 +548,13 @@ export default defineComponent({
   box-shadow: 0 2px 6px #0008;
 }
 
-.session-pair .content-overlay {
-  padding-inline: 12px;
-}
-
 .continue-watching-item:not(.session-pair) > .continue-watching-card:hover {
   transform: scale(1.025);
-  box-shadow: 0 8px 25px rgba(0, 0, 0, 0.4);
 }
 
 .continue-watching-card[data-tv-focus] .play-icon,
 .continue-watching-card:hover .play-icon {
   opacity: 1;
-}
-
-.continue-watching-card:hover .remove-btn {
-  opacity: 1;
-}
-
-.poster-image {
-  border-radius: 8px;
-}
-
-.overlay-gradient {
-  background: linear-gradient(to bottom, transparent 0%, transparent 32%, rgba(0, 0, 0, 0.94) 100%);
 }
 
 .play-icon {
@@ -517,25 +574,5 @@ export default defineComponent({
 
 .continue-watching-card:hover .centered-icon {
   transform: translate(-50%, -50%) scale(1.1);
-}
-
-.remove-btn {
-  opacity: 0;
-  transition: opacity 0.2s ease;
-  background: rgba(0, 0, 0, 0.5) !important;
-}
-
-.content-overlay {
-  background: transparent;
-}
-
-.ellipsis-2-lines {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  line-height: 1.3;
 }
 </style>
