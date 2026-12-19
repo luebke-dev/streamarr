@@ -76,7 +76,7 @@ nav:
   - Streamarr Link: /link/
   - Documentation: docs.md
   - Getting Started:
-    - Overview: getting-started/overview.md
+    - Media and Game Streaming: getting-started/overview.md
     - Installation: getting-started/installation.md
     - Quick Start: getting-started/quick-start.md
   - User Guide:
@@ -99,7 +99,7 @@ nav:
     - User Settings: user-guide/settings.md
     - Membership: user-guide/membership.md
   - Administration:
-    - Overview: administration/overview.md
+    - Server Administration: administration/overview.md
     - MCP Access: administration/mcp.md
     - Dashboard: administration/dashboard.md
     - Libraries: administration/libraries.md
@@ -118,13 +118,13 @@ nav:
     - Maintenance & Backups: administration/maintenance.md
     - Monitoring: administration/monitoring.md
   - Development:
-    - Overview: developer-guide/overview.md
+    - Development Setup: developer-guide/overview.md
     - Versioning & Releases: developer-guide/releases.md
     - Android push: developer-guide/android-push.md
     - Desktop releases: developer-guide/desktop-release.md
     - Desktop playback: developer-guide/desktop-playback.md
   - Deployment:
-    - Overview: deployment/overview.md
+    - Deployment Options: deployment/overview.md
 
 extra:
   social:
