@@ -66,3 +66,53 @@ it.each([true, false])(
     expect(devices.states.facecam).toBe('off')
   },
 )
+
+it.each(['retry', 'stop', 'denied'])(
+  'handles a camera disconnect without reopening capture (%s)',
+  async (mode) => {
+    vi.useFakeTimers()
+    try {
+      const sockets = []
+      vi.stubGlobal(
+        'WebSocket',
+        class {
+          constructor() {
+            sockets.push(this)
+          }
+          close = vi.fn()
+          send = vi.fn()
+        },
+      )
+      vi.spyOn(HTMLVideoElement.prototype, 'play').mockResolvedValue()
+      vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({})
+      const stream = new window.MediaStream()
+      stream.getTracks = () => []
+      stream.getAudioTracks = () => []
+      const capture = vi.fn().mockResolvedValue(stream)
+      const notify = vi.fn()
+      const devices = setup(capture, notify)
+      twitchCommand.mockResolvedValue({ ticket: 'first', url: 'wss://studio.test' })
+      await devices.toggleDevice('facecam')
+      sockets[0].onmessage({ data: 'ready' })
+      expect(devices.states.facecam).toBe('live')
+      sockets[0].onclose({ code: mode === 'denied' ? 4409 : 1006 })
+      if (mode === 'stop') devices.stopAll()
+      twitchCommand.mockResolvedValue({ ticket: 'second', url: 'wss://studio.test' })
+      await vi.advanceTimersByTimeAsync(600)
+      expect(capture).toHaveBeenCalledOnce()
+      if (mode === 'retry') {
+        sockets[1].onopen()
+        expect(sockets[1].send).toHaveBeenCalledWith('second')
+        sockets[1].onmessage({ data: 'ready' })
+        sockets[0].onclose({ code: 1006 })
+        expect(devices.states.facecam).toBe('live')
+      } else {
+        expect(twitchCommand).toHaveBeenCalledOnce()
+        expect(devices.states.facecam).toBe('off')
+      }
+      devices.stopAll()
+    } finally {
+      vi.useRealTimers()
+    }
+  },
+)

@@ -78,83 +78,117 @@ export function useBroadcastDevices(session, enabled, notify, removeBackground) 
         if (!current()) return
         clearTimeout(d.timer)
       }
-      stage = 'deviceTicketError'
-      const { url, ticket } = await twitchCommand(id, kind)
-      if (!current()) return
-      if (!url?.startsWith('wss://') || !ticket) throw Error()
-      stage = 'deviceSocketError'
-      const socket = (d.socket = new WebSocket(url))
-      d.timer = setTimeout(() => fail(), 8000)
-      socket.onopen = () => {
-        if (current()) socket.send(cutout ? 'cutout:' + ticket : ticket)
-      }
-      socket.onerror = socket.onclose = () => fail()
+      // Capture once. A transport retry must never reopen a camera or microphone.
+      const writable = () =>
+        current() &&
+        states[kind] === 'live' &&
+        d.socket?.readyState === 1 &&
+        d.socket.bufferedAmount < 65536
       const send = (bytes) => {
-        if (current() && socket.readyState === 1 && socket.bufferedAmount < 65536)
-          socket.send(bytes)
+        if (writable()) d.socket.send(bytes)
       }
-      socket.onmessage = async (e) => {
+      function startCapture() {
+        if (mic) {
+          const node = new AudioWorkletNode(d.context, 'studio-input', { numberOfOutputs: 0 })
+          node.port.onmessage = (event) => send(event.data)
+          node.onprocessorerror = () => fail('deviceError')
+          d.source = d.context.createMediaStreamSource(stream)
+          d.source.connect(node)
+        } else {
+          const video = d.video
+          const canvas = document.createElement('canvas')
+          canvas.width = 320
+          canvas.height = 180
+          const ctx = canvas.getContext('2d', { alpha: false })
+          let drawing = false
+          d.frames = setInterval(() => {
+            if (drawing || !video.videoWidth || video.readyState < 2 || !writable()) return
+            const w = video.videoWidth,
+              h = video.videoHeight,
+              scale = Math.max(320 / w, 180 / h)
+            ctx.drawImage(video, (320 - w * scale) / 2, (180 - h * scale) / 2, w * scale, h * scale)
+            if (!preview.value) preview.value = canvas
+            drawing = true
+            canvas.toBlob(
+              (blob) => {
+                drawing = false
+                if (blob) send(blob)
+              },
+              'image/jpeg',
+              0.72,
+            )
+          }, 80)
+        }
+      }
+      let retries = 0
+      let capturing = false
+      function reconnect() {
         if (!current()) return
-        if (e.data !== (cutout ? 'ready:cutout' : 'ready') || states[kind] !== 'pending')
-          return fail()
+        clearInterval(d.renew)
+        clearTimeout(d.timer)
+        const old = d.socket
+        d.socket = null
+        old?.close()
+        if (retries >= 2) return fail()
+        states[kind] = 'pending'
+        d.timer = setTimeout(connect, 500 * 2 ** retries++)
+      }
+      function transient(error) {
+        return (
+          ['ERR_NETWORK', 'ECONNABORTED', 'ETIMEDOUT'].includes(error?.code) ||
+          [502, 503, 504].includes(error?.response?.status)
+        )
+      }
+      async function connect() {
+        if (!current()) return
+        stage = 'deviceTicketError'
         try {
-          if (mic) {
-            const node = new AudioWorkletNode(d.context, 'studio-input', { numberOfOutputs: 0 })
-            node.port.onmessage = (event) => send(event.data)
-            node.onprocessorerror = () => fail('deviceError')
-            d.source = d.context.createMediaStreamSource(stream)
-            d.source.connect(node)
-          } else {
-            const video = d.video
-            const canvas = document.createElement('canvas')
-            canvas.width = 320
-            canvas.height = 180
-            const ctx = canvas.getContext('2d', { alpha: false })
-            let drawing = false
-            d.frames = setInterval(() => {
-              if (
-                drawing ||
-                !video.videoWidth ||
-                video.readyState < 2 ||
-                socket.bufferedAmount >= 65536
-              )
-                return
-              const w = video.videoWidth,
-                h = video.videoHeight,
-                scale = Math.max(320 / w, 180 / h)
-              ctx.drawImage(
-                video,
-                (320 - w * scale) / 2,
-                (180 - h * scale) / 2,
-                w * scale,
-                h * scale,
-              )
-              if (!preview.value) preview.value = canvas
-              drawing = true
-              canvas.toBlob(
-                (blob) => {
-                  drawing = false
-                  if (blob) send(blob)
-                },
-                'image/jpeg',
-                0.72,
-              )
-            }, 80)
+          const { url, ticket } = await twitchCommand(id, kind)
+          if (!current()) return
+          if (!url?.startsWith('wss://') || !ticket) return fail()
+          stage = 'deviceSocketError'
+          const socket = (d.socket = new WebSocket(url))
+          const active = () => current() && d.socket === socket
+          d.timer = setTimeout(reconnect, 8000)
+          socket.onopen = () => {
+            if (active()) socket.send(cutout ? 'cutout:' + ticket : ticket)
           }
-          clearTimeout(d.timer)
-          states[kind] = 'live'
-          d.renew = setInterval(async () => {
+          socket.onclose = ({ code }) => {
+            if (!active()) return
+            if ([1001, 1006, 1011, 1012, 1013].includes(code)) reconnect()
+            else fail()
+          }
+          socket.onmessage = (e) => {
+            if (!active()) return
+            if (e.data !== (cutout ? 'ready:cutout' : 'ready') || states[kind] !== 'pending')
+              return fail()
             try {
-              const next = await twitchCommand(id, kind)
-              if (current()) socket.send(next.ticket)
+              if (!capturing) startCapture()
+              capturing = true
+              clearTimeout(d.timer)
+              states[kind] = 'live'
+              d.renew = setInterval(async () => {
+                try {
+                  const next = await twitchCommand(id, kind)
+                  if (!active()) return
+                  socket.send(next.ticket)
+                  retries = 0
+                } catch (error) {
+                  if (!active()) return
+                  if (transient(error)) reconnect()
+                  else fail()
+                }
+              }, 20000)
             } catch {
               fail()
             }
-          }, 20000)
-        } catch {
-          fail()
+          }
+        } catch (error) {
+          if (transient(error)) reconnect()
+          else fail()
         }
       }
+      await connect()
     } catch (error) {
       if (stage === 'deviceError') {
         if (error?.name === 'NotAllowedError') return fail('deviceDenied')
