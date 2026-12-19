@@ -111,6 +111,46 @@
         "*"
       ],
       "automerge": false
+    },
+    {
+      "description": "Keep the player on Capacitor 7's compileSdk 35 and Kotlin 1.9 until the host upgrades.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "androidx.core:core-ktx"
+      ],
+      "allowedVersions": "<1.17.0"
+    },
+    {
+      "description": "Keep the Android plugin aligned with the generated Capacitor 7 build.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "matchPackageNames": [
+        "com.android.tools.build:gradle"
+      ],
+      "allowedVersions": "<8.8.0"
+    },
+    {
+      "description": "Match the Tauri minor in the desktop Cargo.lock.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@tauri-apps/api"
+      ],
+      "allowedVersions": "<2.13.0"
+    },
+    {
+      "description": "Stay compatible with tauri-plugin-opener in Cargo.lock.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchPackageNames": [
+        "@tauri-apps/plugin-opener"
+      ],
+      "allowedVersions": "<2.7.0"
     }
   ],
   "customManagers": [

@@ -12,10 +12,10 @@ function Get-VerifiedArchive([string]$Url, [string]$Digest) {
     }
     return $out
 }
-$base = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.26.9/msvc'
+$base = 'https://gstreamer.freedesktop.org/data/pkg/windows/1.26.11/msvc'
 $installers = @(
-    (Get-VerifiedArchive "$base/gstreamer-1.0-msvc-x86_64-1.26.9.msi" 'ef56a1e9077c6cadcf8384369d1e435a0f3bc0d5a26594773256cffe79f40ecb')
-    (Get-VerifiedArchive "$base/gstreamer-1.0-devel-msvc-x86_64-1.26.9.msi" '79c7ca2a5013181d94a2c823ef1c8a575f3e036e813633dc3e5ac3d393581a15')
+    (Get-VerifiedArchive "$base/gstreamer-1.0-msvc-x86_64-1.26.11.msi" '31cbc21fa0950b5c1e79c80959b2799805cb05a7a35953a13a9f790776137605')
+    (Get-VerifiedArchive "$base/gstreamer-1.0-devel-msvc-x86_64-1.26.11.msi" 'af0a0720692052aaf5fb0cf2847ef34a87016ef0f914328d516f049e6c86f587')
 )
 foreach ($msi in $installers) {
     Write-Host "Installing $msi"
