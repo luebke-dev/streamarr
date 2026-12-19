@@ -51,6 +51,7 @@ export function mergeLiveGames(history, sessions) {
       media_item: {
         ...previous?.media_item,
         guid: session.media_id,
+        year: session.year ?? previous?.media_item?.year,
         title: previous?.media_item?.title || session.title,
       },
       live: session,
