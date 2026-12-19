@@ -21,7 +21,7 @@ jobs:
   config:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - run: bash deployment/test-installer.sh
   upgrade:
     if: github.event_name != 'pull_request'
@@ -31,7 +31,7 @@ jobs:
     env:
       IMAGE_TAG: ${{ inputs.image_tag || 'main' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
       - name: Verify upgrade and rollback with the previous Compose release
@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Prepare disposable installation
         run: |
           if [ "${{ matrix.mode }}" = installer ]; then

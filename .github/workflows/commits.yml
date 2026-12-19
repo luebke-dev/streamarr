@@ -11,13 +11,13 @@ jobs:
   commits:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
-          python-version: "3.13"
+          python-version: "3.15.3"
       - name: Check new commit messages
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -27,9 +27,9 @@ jobs:
         run: |
           python3 -m pip install 'prek==0.5.0'
           prek run check-merge-conflict detect-private-key check-toml check-yaml versions internal-notes --all-files
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.24.x"
+          go-version: "1.27.5"
           cache: false
       - name: Scan incoming commits for secrets
         env:
@@ -43,7 +43,7 @@ jobs:
   renovate:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -56,10 +56,10 @@ jobs:
           if [[ "$BASE" =~ ^0+$ ]] || ! git diff --quiet "$BASE" "$HEAD" -- renovate.json; then
             echo "validate=true" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.changes.outputs.validate == 'true'
         with:
-          node-version: '24'
+          node-version: '24.24.0'
       - name: Validate repository config with Renovate
         if: steps.changes.outputs.validate == 'true'
         run: npx --yes --package=renovate@45.43.1 renovate-config-validator --no-global renovate.json
