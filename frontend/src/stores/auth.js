@@ -27,6 +27,7 @@ export const useAuthStore = defineStore('auth', () => {
   const oidcEnabled = ref(false)
   const localAuthEnabled = ref(true)
   const initialized = ref(false)
+  let refreshController
   const refreshPromise = ref(null) // Prevent concurrent refresh requests
   const initPromise = ref(null) // Prevent concurrent initialization
   const logoutPromise = ref(null) // Prevent concurrent logout requests
@@ -67,12 +68,20 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function saveTokensToStorage(newAccessToken, newRefreshToken) {
+    cancelRefresh()
     saveAuthTokens(newAccessToken, newRefreshToken)
     accessToken.value = newAccessToken
     refreshToken.value = newRefreshToken
   }
 
+  function cancelRefresh() {
+    refreshController?.abort()
+    refreshController = null
+    refreshPromise.value = null
+  }
+
   function clearTokensFromStorage() {
+    cancelRefresh()
     clearAuthTokens()
     accessToken.value = null
     refreshToken.value = null
@@ -216,30 +225,36 @@ export const useAuthStore = defineStore('auth', () => {
       return refreshPromise.value
     }
 
-    refreshPromise.value = _performTokenRefresh()
-
+    const controller = new AbortController()
+    refreshController = controller
+    refreshPromise.value = _performTokenRefresh(controller.signal)
     try {
-      const result = await refreshPromise.value
-      return result
+      return await refreshPromise.value
     } finally {
-      refreshPromise.value = null
+      if (controller === refreshController) {
+        refreshPromise.value = null
+        refreshController = null
+      }
     }
   }
 
-  async function _performTokenRefresh() {
+  async function _performTokenRefresh(signal) {
     try {
       // Native sends its refresh token in the Authorization header; web sends
       // nothing and lets the httpOnly cookie (withCredentials) authenticate.
       const config = isNativePlatform()
         ? { headers: { Authorization: `Bearer ${refreshToken.value}` } }
         : {}
-      const response = await api.post('/api/auth/refresh', {}, config)
+      const response = await api.post('/api/auth/refresh', {}, { ...config, signal })
+      signal.throwIfAborted()
+      refreshController = null
 
       const { access_token, refresh_token } = response.data
       saveTokensToStorage(access_token, refresh_token)
 
       return response.data
     } catch (error) {
+      if (signal.aborted) throw error
       // A 401 here just means "no valid session" — the expected outcome for an
       // anonymous visitor or an expired cookie, and the normal end of the
       // silent refresh we attempt on every web load. Log it quietly; only a

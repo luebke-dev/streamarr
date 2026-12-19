@@ -107,3 +107,61 @@ it('coalesces duplicate progress without delaying commands, queues or idle prese
     vi.unstubAllGlobals()
   }
 })
+
+it('recovers half-open transports and republishes playback on server restart', async () => {
+  vi.useFakeTimers()
+  const ws = useWebSocket()
+  try {
+    ws.connect()
+    const first = socket
+    first.onopen()
+    ws.updatePlaybackStatus({ mediaGuid: 'playing', position: 27 })
+    await vi.advanceTimersByTimeAsync(47000)
+    expect(socket).not.toBe(first)
+    socket.onopen()
+    expect(socket.send).toHaveBeenCalledWith(expect.stringContaining('"position":27'))
+    const second = socket
+    await second.onclose({ code: 1000 })
+    await vi.advanceTimersByTimeAsync(2100)
+    expect(socket).not.toBe(second)
+    socket.onopen()
+    await vi.advanceTimersByTimeAsync(30000)
+    const third = socket
+    third.onmessage({ data: JSON.stringify({ event: 'pong' }) })
+    await vi.advanceTimersByTimeAsync(16000)
+    expect(socket).toBe(third)
+    ws.disconnect()
+    expect(ws.currentPlayback.value.mediaGuid).toBeNull()
+  } finally {
+    ws.disconnect()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
+
+it('checks rejected handshakes and does not reconnect after logout during refresh', async () => {
+  vi.useFakeTimers()
+  const ws = useWebSocket()
+  const recoverSession = vi.fn().mockResolvedValueOnce(undefined)
+  try {
+    ws.connect({ recoverSession })
+    await socket.onclose({ code: 1006 })
+    expect(recoverSession).toHaveBeenCalledWith(1006)
+    await vi.advanceTimersByTimeAsync(2100)
+    socket.onopen()
+    const last = socket
+    let finish
+    recoverSession.mockReturnValueOnce(new Promise((r) => (finish = r)))
+    const pending = socket.onclose({ code: 4001 })
+    ws.disconnect()
+    finish()
+    await pending
+    await vi.advanceTimersByTimeAsync(60000)
+    expect(socket).toBe(last)
+    expect(recoverSession).toHaveBeenLastCalledWith(4001)
+  } finally {
+    ws.disconnect()
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  }
+})
