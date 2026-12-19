@@ -1,75 +1,63 @@
-/**
- * Episode-navigation composable for the play page.
- *
- * Wraps GET /api/media/{uuid}/previous-episode and
- * GET /api/media/{uuid}/next-episode plus the router.replace navigation
- * helpers used by the player to jump between episodes.
- *
- * Usage:
- *   const {
- *     hasPreviousEpisode,
- *     hasNextEpisode,
- *     previousEpisodeData,
- *     nextEpisodeData,
- *     checkEpisodeNavigation,
- *     playNextEpisode,
- *     playPreviousEpisode,
- *     resetEpisodeNavigation,
- *   } = useEpisodeNavigation({ uuid, contentType, router })
- */
-
-import { ref } from 'vue'
+import { computed, onScopeDispose, ref, watch } from 'vue'
 import { api } from 'boot/axios'
 import { logger } from 'src/utils/logger'
 
+async function neighbours(id, signal) {
+  const base = `/api/media/${id}/`
+  try {
+    return (await api.get(base + 'episode-navigation', { signal })).data
+  } catch (error) {
+    // Clients can be upgraded before their self-hosted server.
+    if (signal.aborted || error.response?.status !== 404) throw error
+    const responses = await Promise.all(
+      ['previous-episode', 'next-episode'].map((route) => api.get(base + route, { signal })),
+    )
+    return Object.assign({}, ...responses.map(({ data }) => data))
+  }
+}
+
 export function useEpisodeNavigation({ uuid, contentType, router }) {
-  const hasPreviousEpisode = ref(false)
-  const hasNextEpisode = ref(false)
   const previousEpisodeData = ref(null)
   const nextEpisodeData = ref(null)
+  const hasPreviousEpisode = computed(() => !!previousEpisodeData.value?.guid)
+  const hasNextEpisode = computed(() => !!nextEpisodeData.value?.guid)
+  let request
+  let revision = 0
 
-  const resetEpisodeNavigation = () => {
-    hasPreviousEpisode.value = false
-    hasNextEpisode.value = false
-    previousEpisodeData.value = null
-    nextEpisodeData.value = null
+  function resetEpisodeNavigation() {
+    revision++
+    request?.controller.abort()
+    request = null
+    previousEpisodeData.value = nextEpisodeData.value = null
+  }
+  watch([uuid, contentType], resetEpisodeNavigation, { flush: 'sync' })
+  onScopeDispose(resetEpisodeNavigation)
+
+  function checkEpisodeNavigation() {
+    if (contentType.value !== 'episode' || !uuid.value) return
+    if (request) return request.promise
+    const controller = new AbortController()
+    const { signal } = controller
+    const promise = neighbours(uuid.value, signal)
+      .then((data) => {
+        if (signal.aborted) return
+        previousEpisodeData.value = data.previous_episode ?? null
+        nextEpisodeData.value = data.next_episode ?? null
+      })
+      .catch((error) => {
+        if (signal.aborted) return
+        request = null
+        logger.debug('Episode navigation unavailable', error)
+      })
+    request = { controller, promise }
+    return promise
   }
 
-  const checkEpisodeNavigation = async () => {
-    logger.debug('[useEpisodeNavigation] called, contentType:', contentType.value)
-    if (contentType.value !== 'episode') {
-      logger.debug('[useEpisodeNavigation] Not an episode, skipping navigation check')
-      return
-    }
-
-    const requested = uuid.value
-    try {
-      logger.debug('[useEpisodeNavigation] Checking previous/next episode for:', uuid.value)
-      const [prevRes, nextRes] = await Promise.all([
-        api.get(`/api/media/${uuid.value}/previous-episode`).catch((e) => {
-          logger.debug('[useEpisodeNavigation] Previous episode check failed:', e)
-          return null
-        }),
-        api.get(`/api/media/${uuid.value}/next-episode`).catch((e) => {
-          logger.debug('[useEpisodeNavigation] Next episode check failed:', e)
-          return null
-        }),
-      ])
-
-      if (uuid.value !== requested) return
-      previousEpisodeData.value = prevRes?.data?.previous_episode || null
-      nextEpisodeData.value = nextRes?.data?.next_episode || null
-      hasPreviousEpisode.value = !!previousEpisodeData.value
-      hasNextEpisode.value = !!nextEpisodeData.value
-      logger.debug(
-        '[useEpisodeNavigation] result - hasPrevious:',
-        hasPreviousEpisode.value,
-        'hasNext:',
-        hasNextEpisode.value,
-      )
-    } catch (error) {
-      logger.error('[useEpisodeNavigation] Episode navigation check error:', error)
-    }
+  // Both PiP and the main player can reach the end before metadata arrives.
+  async function navigationReady() {
+    const version = revision
+    await request?.promise
+    return revision === version
   }
 
   // Navigate using the data already fetched by checkEpisodeNavigation(), so the
@@ -108,6 +96,7 @@ export function useEpisodeNavigation({ uuid, contentType, router }) {
     previousEpisodeData,
     nextEpisodeData,
     checkEpisodeNavigation,
+    navigationReady,
     playPreviousEpisode,
     playNextEpisode,
     resetEpisodeNavigation,

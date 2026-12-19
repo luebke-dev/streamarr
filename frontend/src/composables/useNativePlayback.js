@@ -67,6 +67,9 @@ export function reducePlayerEvent(state, eventName, payload) {
       next.isResuming = Boolean(payload?.is_resuming)
       next.startPosition = payload?.start_position ?? 0
       next.error = null
+      next.ended = false
+      delete next.httpStatus
+      delete next.errorCode
       break
     case 'player:loaded':
       next.loaded = true
@@ -97,6 +100,7 @@ export function reducePlayerEvent(state, eventName, payload) {
       // still ends the playback: a player in an error state shows nothing.
       next.active = false
       next.loaded = false
+      next.ended = false
       next.errorCode = payload?.code
       next.httpStatus = payload?.httpStatus
       next.position = payload?.position ?? state.position

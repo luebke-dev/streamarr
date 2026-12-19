@@ -452,6 +452,7 @@ import { transcodeResolution, DEFAULT_TRANSCODE_OPTIONS } from 'src/composables/
 
 import { useEpisodeNavigation } from 'src/composables/useEpisodeNavigation'
 import { gameDrag, gamePosition } from 'src/composables/useGameLayout'
+import { usePlaybackRetry, transportFailure } from 'src/composables/usePlaybackRetry'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 import { androidMediaVolume } from 'src/services/nativePlayerCapacitor'
 import { getNativePlayer } from 'src/services/nativePlayer'
@@ -761,6 +762,7 @@ let generation = 0
 let current = null
 let startingDesktop = false
 const episode = ref(null)
+const recovery = usePlaybackRetry(episode)
 const videoCover = ref(null)
 const seriesGuid = ref(null)
 watch(episode, async (guid, _, onCleanup) => {
@@ -1034,12 +1036,11 @@ function changeEpisode(action, completed = false) {
   })
 }
 
-let pendingNavigation
 function updateNavigation(guid) {
   episode.value = guid
   emit('show-toolbar')
   navigation.resetEpisodeNavigation()
-  pendingNavigation = movie.value ? null : navigation.checkEpisodeNavigation()
+  if (!movie.value) void navigation.checkEpisodeNavigation()
 }
 watch([duck, episode], ([enabled, itemGuid]) => {
   if (props.desktop && itemGuid && !music.value) {
@@ -1087,7 +1088,7 @@ watch(episode, () => {
 const markers = ref(null)
 const prefs = ref({})
 const duration = computed(() => player.state.value.duration || 0)
-const { showSkipIntro, activeIntroMarker, creditsTarget, skipToPosition } = useSkipMarkers({
+const { skipAction, skipToPosition } = useSkipMarkers({
   markers,
   playbackPrefs: prefs,
   transcodeStartPosition: ref(0),
@@ -1102,9 +1103,7 @@ const { showSkipIntro, activeIntroMarker, creditsTarget, skipToPosition } = useS
 
 const skip = computed(() => {
   if (waiting.value) return null
-  if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
-  if (creditsTarget.value != null) return [t('player.skipCredits'), creditsTarget.value]
-  return null
+  return skipAction(t) ?? null
 })
 
 async function finish() {
@@ -1112,7 +1111,7 @@ async function finish() {
   if (!movie.value) {
     // A resumed episode can end before the next-episode request completes.
     const id = generation
-    await pendingNavigation
+    if (!(await navigation.navigationReady())) return
     if (generation !== id || busy.value || !current) return
     if (navigation.nextEpisodeData.value?.guid) return changeEpisode('next', true)
   }
@@ -1142,6 +1141,7 @@ function endSession(stream) {
 }
 
 function close(endPosition) {
+  recovery.cancel()
   cancelTap()
   volumeGesture.value = false
   generation++
@@ -1263,8 +1263,9 @@ async function chooseMedia(item, queue) {
   return play(item)
 }
 
-async function play(item, paused = false) {
+async function play(item, paused = false, recovering = false) {
   if (busy.value) return
+  if (!recovering) recovery.cancel()
   busy.value = true
   const id = ++generation
   const guid = item.episode_guid || item.movie_guid
@@ -1336,18 +1337,33 @@ async function play(item, paused = false) {
       markers.value = stream.markers || null
       if (episode.value !== guid) void updateNavigation(guid)
     }
-  } catch {
-    if (generation === id) fail()
+  } catch (error) {
+    if (generation !== id) return
+    if (recovering && transportFailure(error) && retryVideo(item, paused)) return
+    fail()
   } finally {
     if (id === generation) startingDesktop = false
   }
 }
 
+function retryVideo(item, paused) {
+  const id = generation
+  busy.value = false
+  return recovery.schedule(() => {
+    if (id === generation && current) void play(item, paused, true)
+  })
+}
+
 watch(player.state, (state) => {
-  if (!current) return
-  if (props.desktop && busy.value) return
-  if (state.error || (props.desktop && state.active === false)) fail()
-  else if (state.ended) finish()
+  if (!current || busy.value || recovery.waiting.value) return
+  if (state.error || (props.desktop && state.active === false)) {
+    const item = {
+      ...current.item,
+      progress_seconds: state.position ?? current.item.progress_seconds,
+    }
+    if (transportFailure(state) && retryVideo(item, state.paused)) return
+    fail()
+  } else if (state.ended) finish()
 })
 onBeforeUnmount(close)
 // Shared by the game window shortcuts and the normal controller controls.

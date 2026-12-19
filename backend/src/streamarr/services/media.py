@@ -3,6 +3,7 @@
 import glob
 import logging
 import uuid
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1285,123 +1286,57 @@ class MediaService:
 
     # ==================== Hierarchical Navigation ====================
 
-    async def _get_item_light(self, guid: UUID) -> MediaItem | None:
-        """Get a media item without eager-loading relationships."""
-        result = await self.db.execute(
-            select(MediaItem).where(MediaItem.guid == guid)
-        )
-        return result.scalars().first()
-
     async def get_next_sibling(self, item_guid: UUID) -> dict | None:
-        """Get the next item in sequence (e.g. next episode, next track).
-
-        If at the end of the current parent (season/album), returns the
-        first child of the next parent (next season/next album).
-
-        Returns dict with guid, title, sequence_number, season_number
-        or None if no next item exists.
-        """
-        current = await self._get_item_light(item_guid)
-        if not current or not current.parent_guid:
-            return None
-
-        # Next item in same parent
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(
-                MediaItem.parent_guid == current.parent_guid,
-                MediaItem.sequence_number > current.sequence_number,
-            )
-            .order_by(MediaItem.sequence_number.asc())
-            .limit(1)
-        )
-        next_item = result.scalars().first()
-
-        # Load parent for season_number
-        parent = await self._get_item_light(current.parent_guid)
-
-        if next_item:
-            return self._nav_response(next_item, parent_seq=parent.sequence_number if parent else None)
-        if not parent or not parent.parent_guid:
-            return None
-
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(
-                MediaItem.parent_guid == parent.parent_guid,
-                MediaItem.sequence_number > parent.sequence_number,
-            )
-            .order_by(MediaItem.sequence_number.asc())
-            .limit(1)
-        )
-        next_parent = result.scalars().first()
-        if not next_parent:
-            return None
-
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.parent_guid == next_parent.guid)
-            .order_by(MediaItem.sequence_number.asc())
-            .limit(1)
-        )
-        first_child = result.scalars().first()
-        if first_child:
-            return self._nav_response(first_child, parent_seq=next_parent.sequence_number)
-        return None
+        return await self._sibling_by_guid(item_guid, forward=True)
 
     async def get_previous_sibling(self, item_guid: UUID) -> dict | None:
-        """Get the previous item in sequence.
+        return await self._sibling_by_guid(item_guid, forward=False)
 
-        If at the start of the current parent, returns the last child
-        of the previous parent.
-        """
-        current = await self._get_item_light(item_guid)
-        if not current or not current.parent_guid:
+    async def _sibling_by_guid(self, guid: UUID, *, forward: bool) -> dict | None:
+        item = await self.get_media_item(guid)
+        if not item or not item.parent_guid:
             return None
+        return (await self.episode_navigation(item, directions=(forward,)))[
+            "next_episode" if forward else "previous_episode"
+        ]
 
-        # Previous item in same parent
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(
-                MediaItem.parent_guid == current.parent_guid,
-                MediaItem.sequence_number < current.sequence_number,
-            )
-            .order_by(MediaItem.sequence_number.desc())
-            .limit(1)
-        )
-        prev_item = result.scalars().first()
+    async def episode_navigation(
+        self,
+        item: MediaItem,
+        *,
+        directions: tuple[bool, ...] = (False, True),
+        visible: Callable[[MediaItem], bool] | None = None,
+    ) -> dict[str, dict | None]:
+        """Resolve both directions using the same anchor and season, including album boundaries."""
+        parent = await self.get_media_item(item.parent_guid) if item.parent_guid else None
+        result: dict[str, dict | None] = {}
+        for forward in directions:
+            sibling = await self._adjacent_item(item, forward)
+            season = parent
+            if sibling is None and parent is not None:
+                season = await self._adjacent_item(parent, forward)
+                if season is not None:
+                    sibling = await self._edge_child(season.guid, forward)
+            key = "next_episode" if forward else "previous_episode"
+            result[key] = None
+            if sibling is not None and (visible is None or visible(sibling)):
+                result[key] = self._nav_response(sibling, season.sequence_number if season else None)
+        return result
 
-        # Load parent for season_number
-        parent = await self._get_item_light(current.parent_guid)
-
-        if prev_item:
-            return self._nav_response(prev_item, parent_seq=parent.sequence_number if parent else None)
-        if not parent or not parent.parent_guid:
+    async def _adjacent_item(self, item: MediaItem, forward: bool) -> MediaItem | None:
+        if not item.parent_guid or item.sequence_number is None:
             return None
+        return await self._edge_child(item.parent_guid, forward, item.sequence_number)
 
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(
-                MediaItem.parent_guid == parent.parent_guid,
-                MediaItem.sequence_number < parent.sequence_number,
-            )
-            .order_by(MediaItem.sequence_number.desc())
-            .limit(1)
-        )
-        prev_parent = result.scalars().first()
-        if not prev_parent:
-            return None
-
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.parent_guid == prev_parent.guid)
-            .order_by(MediaItem.sequence_number.desc())
-            .limit(1)
-        )
-        last_child = result.scalars().first()
-        if last_child:
-            return self._nav_response(last_child, parent_seq=prev_parent.sequence_number)
-        return None
+    async def _edge_child(
+        self, parent: UUID, forward: bool, boundary: int | None = None
+    ) -> MediaItem | None:
+        number = MediaItem.sequence_number
+        query = select(MediaItem).where(MediaItem.parent_guid == parent)
+        if boundary is not None:
+            query = query.where(number > boundary if forward else number < boundary)
+        query = query.order_by(number.asc() if forward else number.desc()).limit(1)
+        return (await self.db.execute(query)).scalars().first()
 
     @staticmethod
     def _nav_response(item: MediaItem, parent_seq: int | None) -> dict:

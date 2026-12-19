@@ -5,6 +5,16 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import PlayPage from 'src/pages/PlayPage.vue'
 
+vi.mock('src/services/mediaService', async (original) => ({
+  ...(await original()),
+  getItemSubtitles: async () => [],
+}))
+const play = vi.hoisted(() => vi.fn())
+vi.mock('src/composables/usePlay', async (original) => ({
+  ...(await original()),
+  startPlayback: play,
+}))
+
 const checkContent = vi.hoisted(() => vi.fn())
 vi.mock('src/composables/usePlaybackBootstrap', () => ({
   usePlaybackBootstrap: () => ({ checkContent }),
@@ -39,7 +49,6 @@ it.each([false, true])('handles native episode completion with cancellation %s',
   const page = view.vm
   page.status = 'native-streaming'
   page.loading = false
-  page.hasNextEpisode = true
   page.nextEpisodeData = { guid: 'next', title: 'Second episode' }
   page.cancelAdvance = cancel
   page.nativePlayer.state.value = { itemGuid: 'test', ended: true, position: 100 }
@@ -53,7 +62,6 @@ it('advances at an automatic outro marker before the final 25 seconds', async ()
   const page = view.vm
   page.status = 'native-streaming'
   page.loading = false
-  page.hasNextEpisode = true
   page.nextEpisodeData = { guid: 'next', title: 'Second episode' }
   page.nativePlayer.fetchTracks = vi.fn().mockResolvedValue([])
   page.markers = { outro_start: 1300, outro_end: 1500 }
@@ -81,7 +89,9 @@ it('prefers a permitted local copy on a normal online play route', async () => {
   const page = view.vm
   page.nativeSurfaceRequested = true
   page.offlineStore.fetchManifest = vi.fn()
-  page.offlineStore.findManifestItem = vi.fn().mockReturnValue({ status: 'ready', file_guid: 'file' })
+  page.offlineStore.findManifestItem = vi
+    .fn()
+    .mockReturnValue({ status: 'ready', file_guid: 'file' })
   localPlaybackUrl.mockResolvedValueOnce('file:///movie.mp4')
   expect(await page.tryOfflinePlayback('alternate')).toBeNull()
   expect(await page.tryOfflinePlayback('file')).toMatchObject({
@@ -109,3 +119,58 @@ it('uses the normal player offline without fetching a server manifest', async ()
   expect(page.offlineStore.fetchManifest).not.toHaveBeenCalled()
   view.unmount()
 })
+
+it.each(['browser', 'android'])(
+  'resumes %s after a temporary server failure at the interrupted position',
+  async (platform) => {
+    const { view, router } = await mountEpisode()
+    const page = view.vm
+    const android = platform === 'android'
+    vi.useFakeTimers()
+    try {
+      page.playbackPrefs = {}
+      page.videoDuration = 1500
+      page.status = android ? 'native-streaming' : 'streamable'
+      page.loading = false
+      page.nativeSurfaceRequested = android
+      page.negotiatedOptions = { media_source_id: 'source' }
+      page.nativePlayer.subscribe = vi.fn()
+      page.nativePlayer.open = vi.fn()
+      play
+        .mockReset()
+        .mockRejectedValueOnce({ response: { status: 503 } })
+        .mockResolvedValueOnce({
+          direct_file_url: 'https://example.test/fixture.mp4',
+          duration: 1500,
+          token: 'play',
+        })
+      if (android) {
+        page.nativePlayer.state.value = {
+          itemGuid: 'test',
+          error: 'network',
+          errorCode: 2001,
+          position: 72,
+          paused: true,
+          ended: true,
+        }
+        await view.vm.$nextTick()
+      } else {
+        expect(page.retryTransport({ code: 2 }, 72, false)).toBe(true)
+        page.handleBrowserEnd()
+      }
+      await vi.advanceTimersByTimeAsync(3100)
+      await flushPromises()
+      expect(play).toHaveBeenCalledTimes(2)
+      expect(play).toHaveBeenLastCalledWith('test', expect.objectContaining({ start_position: 72 }))
+      expect(router.currentRoute.value.path).toBe('/play/test')
+      if (android)
+        expect(page.nativePlayer.open).toHaveBeenCalledWith(
+          expect.objectContaining({ startPosition: 72, startPaused: true }),
+        )
+      else expect(page.lastPosition).toBe(72)
+    } finally {
+      view.unmount()
+      vi.useRealTimers()
+    }
+  },
+)

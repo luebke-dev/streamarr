@@ -23,7 +23,7 @@ import { realPlayerTime, timelineOffset } from 'src/composables/playbackPosition
  *   - reportPlaybackStarted(t, dur) report native playstate start
  *   - onPlayerError(error)       notify consumer of a fatal player error
  *   - setupMediaSession()        wire MediaSession metadata + handlers
- *   - checkEpisodeNavigation()   refresh prev/next episode state
+ *   - navigationReady()          wait for outstanding episode metadata
  *   - shouldAutoAdvanceOnEnded() whether ended should advance playback
  *   - playNextEpisode()          auto-advance on @ended
  *
@@ -53,7 +53,8 @@ export function useVideoPlayerEvents({
   reportPlaybackStarted,
   onPlayerError,
   setupMediaSession,
-  checkEpisodeNavigation,
+  navigationReady,
+  onPlaybackFinished,
   onCompleted,
   shouldAutoAdvanceOnEnded,
   playNextEpisode,
@@ -174,9 +175,6 @@ export function useVideoPlayerEvents({
         bufferedAmount.value = vjsPlayer.buffered().end(vjsPlayer.buffered().length - 1)
       }
     })
-
-    // Check episode navigation buttons
-    checkEpisodeNavigation()
   }
 
   function onPlayerReady() {
@@ -308,13 +306,16 @@ export function useVideoPlayerEvents({
     // Clear playback status on video end
     wsStore.clearPlaybackStatus()
 
+    const completed = uuid.value
+    if (navigationReady && !(await navigationReady())) return
+    if (completed !== uuid.value) return
     const shouldAdvance =
       typeof shouldAutoAdvanceOnEnded === 'function'
         ? shouldAutoAdvanceOnEnded()
         : contentType.value === 'episode'
     if (shouldAdvance) {
       await playNextEpisode()
-    }
+    } else onPlaybackFinished?.()
   }
 
   // Save progress when video is paused (fallback for @pause event)

@@ -98,6 +98,12 @@ export function useSkipMarkers({
     return null
   })
 
+  function skipAction(t) {
+    if (showSkipIntro.value) return [t('player.skipIntro'), activeIntroMarker.value.end]
+    if (creditsTarget.value != null) return [t('player.skipCredits'), creditsTarget.value]
+    return null
+  }
+
   const skipToPosition = (seconds) => {
     if (seconds != null) onSkip(seconds)
   }
@@ -107,6 +113,7 @@ export function useSkipMarkers({
     activeIntroMarker,
     showSkipIntro,
     creditsTarget,
+    skipAction,
     skipToPosition,
   }
 }
