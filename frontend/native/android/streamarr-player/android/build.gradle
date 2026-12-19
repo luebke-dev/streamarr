@@ -92,7 +92,7 @@ repositories {
 }
 
 dependencies {
-    if (pushVariant == "direct") implementation "com.squareup.okhttp3:okhttp:4.12.0"
+    if (pushVariant == "direct") implementation "com.squareup.okhttp3:okhttp:4.12.1"
     if (pushVariant == 'firebase') {
         implementation 'com.google.firebase:firebase-messaging:24.1.2'
     }
@@ -117,7 +117,7 @@ dependencies {
     // keep running with the display off.
     implementation "androidx.media3:media3-session:$media3Version"
 
-    implementation "androidx.core:core-ktx:1.15.0"
+    implementation "androidx.core:core-ktx:1.16.0"
 
     testImplementation "junit:junit:$junitVersion"
     // `PlaybackRequest` parses a `JSObject`, and `JSObject` extends `org.json.JSONObject`.
