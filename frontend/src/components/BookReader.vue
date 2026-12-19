@@ -316,6 +316,7 @@ async function loadSavedProgress() {
 
 let saveProgressTimer = null
 let lastPosition = null
+let lastPercentage = null
 
 async function saveProgressNow(percentage, cfi) {
   if (!props.mediaGuid || !cfi) return
@@ -336,8 +337,15 @@ async function saveProgressNow(percentage, cfi) {
 }
 
 function saveProgress(percentage, cfi, marksChanged = false) {
-  if (!marksChanged && cfi === lastPosition && !saveProgressTimer) return
+  // A slow EPUB index can supply the percentage after the CFI was already saved.
+  if (
+    !marksChanged &&
+    cfi === lastPosition &&
+    (lastPercentage == null || percentage === lastPercentage)
+  )
+    return
   lastPosition = cfi
+  lastPercentage = percentage
   if (saveProgressTimer) clearTimeout(saveProgressTimer)
   saveProgressTimer = setTimeout(() => {
     saveProgressTimer = null
