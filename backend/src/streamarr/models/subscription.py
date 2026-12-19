@@ -8,17 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from . import Base
 
 
-def get_available_library_types() -> list[str]:
-    """Get available library types from registered library plugins.
-
-    Returns:
-        List of library type strings from all registered library plugins.
-    """
-    from streamarr.libraries import get_registered_plugins
-
-    return list(get_registered_plugins().keys())
-
-
 class QualityLevel(StrEnum):
     """Quality levels for content"""
 

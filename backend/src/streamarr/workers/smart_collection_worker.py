@@ -16,7 +16,6 @@ sees them next to imports and recommendation rebuilds.
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import uuid
 from datetime import UTC, datetime
@@ -136,31 +135,3 @@ async def run_smart_collection_rule_impl(rule_guid: str) -> dict:
         "duration_ms": result.duration_ms,
         "error": result.error,
     }
-
-
-async def bulk_run_smart_collections() -> int:
-    """Admin-triggered "run every enabled rule now" helper.
-
-    Useful right after a Defaults import so the user sees populated
-    lists without waiting for the natural cron tick. Returns the number
-    of rules enqueued.
-    """
-    from streamarr.worker import run_smart_collection_rule
-
-    async with sessionmanager.session() as db:
-        rows = await db.execute(
-            select(SmartCollectionRule.guid).where(
-                SmartCollectionRule.enabled.is_(True)
-            )
-        )
-        guids = [row[0] for row in rows.all()]
-
-    for guid in guids:
-        await run_smart_collection_rule.kiq(str(guid))
-    return len(guids)
-
-
-async def _run_due_now() -> None:
-    """Used by integration tests: run the tick synchronously."""
-    await tick_smart_collections_impl()
-    await asyncio.sleep(0)  # let queued .kiq() calls flush

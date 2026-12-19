@@ -131,7 +131,7 @@ async def reindex_all(
     db: DatabaseSession,
     current_user: CurrentSuperuser,
 ):
-    """Start a background task to reindex all movies and shows."""
+    """Start a background task to reindex all movies, shows and books."""
     try:
         # Verify Elasticsearch connection.
         if not elasticsearch_service.client:

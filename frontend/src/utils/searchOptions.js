@@ -10,15 +10,6 @@
  *  - src/pages/SearchResultsPage.vue
  */
 
-export function buildMediaTypeOptions(t) {
-  return [
-    { label: t('searchResultsPage.sectionMovies'), value: 'MOVIES' },
-    { label: t('searchResultsPage.sectionShows'), value: 'SHOWS' },
-    { label: t('searchResultsPage.sectionGames'), value: 'GAMES' },
-    { label: t('searchResultsPage.sectionArtists'), value: 'MUSIC' },
-  ]
-}
-
 export function buildAvailabilityOptions(t) {
   return [
     { label: t('searchResultsPage.availLocal'), value: 'local' },
@@ -163,3 +154,7 @@ export const FILTER_ONLY_KEYS = FILTER_KEYS.filter((key) => !SORT_KEYS.includes(
  * than duplicated as a chip and a select inside the filter panel.
  */
 export const PANEL_FILTER_KEYS = FILTER_ONLY_KEYS.filter((key) => key !== 'media_type')
+
+export function isEmptyFilterValue(value) {
+  return value == null || value === '' || (Array.isArray(value) && value.length === 0)
+}

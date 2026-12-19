@@ -497,6 +497,7 @@
 </template>
 
 <script setup>
+import { getDisplayName, nameInitials } from 'src/utils/userDisplay'
 import { ref, computed, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { Dialog, Notify } from 'quasar'
@@ -564,21 +565,10 @@ const needsAccount = computed(() =>
   ['profile', 'security', 'language', 'playback'].includes(active.value),
 )
 const account = computed(() => (userInfo.value.guid ? userInfo.value : authStore.user || {}))
-const displayName = computed(
-  () =>
-    account.value.preferred_username ||
-    [account.value.first_name, account.value.last_name].filter(Boolean).join(' ') ||
-    account.value.username ||
-    t('settings.profile'),
+const displayName = computed(() =>
+  getDisplayName(account.value, account.value.username || t('settings.profile')),
 )
-const initials = computed(() =>
-  displayName.value
-    .split(/ +/)
-    .slice(0, 2)
-    .map((word) => word[0])
-    .join('')
-    .toUpperCase(),
-)
+const initials = computed(() => nameInitials(displayName.value))
 const updating = ref(false)
 const updatingLanguages = ref(false)
 const originalProfileData = ref({})

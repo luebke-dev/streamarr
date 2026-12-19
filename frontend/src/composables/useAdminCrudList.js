@@ -1,4 +1,4 @@
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { logger } from 'src/utils/logger'
 
 /**
@@ -110,4 +110,14 @@ export function useAdminCrudList({
     confirmDelete,
     performDelete,
   }
+}
+
+/** Local lists have all rows available and need no server-side pagination. */
+export function useAdminNameFilter(rows) {
+  const filter = ref('')
+  const filteredRows = computed(() => {
+    const query = filter.value?.toLowerCase()
+    return query ? rows.value.filter((row) => row.name.toLowerCase().includes(query)) : rows.value
+  })
+  return { filter, filteredRows }
 }

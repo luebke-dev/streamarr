@@ -89,7 +89,7 @@ export async function fetchIndexerCaps(payload) {
 }
 
 export async function createIndexer(payload) {
-  const response = await api.post('/api/indexers/', payload)
+  const response = await api.post('/api/indexers', payload)
   return response.data
 }
 

@@ -61,10 +61,7 @@
       <q-expansion-item v-else dense-toggle class="media-row">
         <template #header>
           <q-item-section avatar>
-            <PlaybackPreview
-              :row="row"
-              :icon="row.kind === 'direct' ? 'mdi-play-circle-outline' : 'mdi-movie-cog-outline'"
-            />
+            <PlaybackPreview :row="row" :icon="playbackIcon(row)" />
           </q-item-section>
           <q-item-section>
             <q-item-label class="ellipsis">{{ title(row) }}</q-item-label>
@@ -131,6 +128,7 @@
             color="negative"
             icon="mdi-stop"
             :label="t('sessionsPage.terminateSession')"
+            :disable="row.can_stop === false"
             @click="confirm([row])"
           />
         </div>
@@ -177,7 +175,12 @@ const emit = defineEmits(['refresh'])
 const { t } = useI18n()
 const visible = computed(() => (props.limit ? props.rows.slice(0, props.limit) : props.rows))
 const title = (row) => row.content_title || row.content_id || t('sessionsPage.unknown')
+function playbackIcon(row) {
+  if (row.kind === 'pip') return 'mdi-picture-in-picture-bottom-right'
+  return row.kind === 'direct' ? 'mdi-play-circle-outline' : 'mdi-movie-cog-outline'
+}
 function mode(row) {
+  if (row.kind === 'pip') return ['PiP', row.game_title].filter(Boolean).join(' · ')
   return row.kind === 'direct' || row.is_transcoding === false
     ? t('sessionsPage.direct')
     : t('sessionsPage.colTranscoding')

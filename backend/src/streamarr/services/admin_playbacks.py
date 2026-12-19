@@ -45,7 +45,7 @@ async def current_players(db: AsyncSession) -> list[tuple[Device, str]]:
     if not online:
         return []
     result = await db.execute(
-        select(Device, User)
+        select(Device, User.preferred_username, User.first_name, User.last_name)
         .join(User, User.guid == Device.user_id)
         .where(
             Device.is_active.is_(True),
@@ -65,9 +65,9 @@ async def current_players(db: AsyncSession) -> list[tuple[Device, str]]:
     return [
         (
             device,
-            user.preferred_username or f"{user.first_name} {user.last_name}".strip(),
+            login or f"{first} {last}".strip(),
         )
-        for device, user in result
+        for device, login, first, last in result
         if (str(device.user_id), device.device_id) in online
         and (device.current_media_type or "").lower() not in {"game", "games"}
     ]
@@ -151,6 +151,38 @@ def media_playbacks(players, encoders):
     return rows
 
 
+def add_companions(rows, games):
+    """Only merge an exact encoder match. Two devices may play the same episode."""
+    encoders = {
+        (row["user_guid"], row["content_id"], playback_ref(row["session_id"])): row
+        for row in rows
+        if row["kind"] == "transcode" and not row.get("player_id")
+    }
+    for game in games:
+        media = game.get("companion")
+        if not media or not game.get("devices"):
+            continue
+        owner, guid = game["user_id"], media["guid"]
+        row = encoders.pop((owner, guid, media.get("encoder_ref")), None)
+        if row is None:
+            row = {}
+            rows.append(row)
+        playback_id = media.get("playback_id")
+        row.update(
+            kind="pip",
+            session_id=f"{game['session_id']}:{playback_id or guid}",
+            can_stop=bool(playback_id),
+            game_session_id=game["session_id"],
+            game_title=game.get("title"),
+            user_guid=owner,
+            user_name=game.get("user_name"),
+            content_id=guid,
+            content_type=media["kind"],
+            position=media.get("position"),
+            duration=media.get("duration"),
+        )
+
+
 async def playback_changed():
     """Only invalidate the admin view. No identifying data on the event bus."""
     try:
@@ -232,13 +264,18 @@ def _episode_title(item: MediaItem) -> str | None:
     return f"{show} · S{season:02d}E{episode:02d} · {item.title}"
 
 
-async def media_details(db, rows):
+def _content_ids(rows):
     ids = set()
     for row in rows:
         try:
             ids.add(UUID(str(row["content_id"])))
         except (ValueError, KeyError):
             continue
+    return ids
+
+
+async def media_details(db, rows):
+    ids = _content_ids(rows)
     if not ids:
         return
     fields = (
@@ -249,6 +286,7 @@ async def media_details(db, rows):
     )
     files = {}
     titles = {}
+    pip_ids = {row["content_id"] for row in rows if row.get("kind") == "pip"}
     for file in await db.execute(
         select(
             MediaItem,
@@ -273,7 +311,9 @@ async def media_details(db, rows):
         if file.file_guid is not None:
             files.setdefault(key, []).append(file)
         if key not in titles:
-            titles[key] = _episode_title(item)
+            titles[key] = _episode_title(item) or (
+                item.title if key in pip_ids else None
+            )
     for row in rows:
         key = row.get("content_id")
         if title := titles.get(key):

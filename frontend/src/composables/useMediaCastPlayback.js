@@ -17,13 +17,7 @@ import { getServerUrl } from 'src/utils/authStorage'
  * @param {import('vue').Ref} deps.parentItem
  * @param {import('vue').Ref} deps.heroTitle
  * @param {import('vue').Ref} deps.heroPosterUrl
- * @param {import('vue').Ref} deps.mediaType
- * @param {import('vue').Ref} deps.isMovie
- * @param {import('vue').Ref} deps.isShow
- * @param {import('vue').Ref} deps.isEpisode
- * @param {import('vue').Ref} deps.isGame
- * @param {import('vue').Ref} deps.isSong
- * @param {import('vue').Ref} deps.isMusicType
+ * @param {ReturnType<typeof import("./useMediaTypeFlags").useMediaTypeFlags>} deps.typeFlags
  * @param {Object} deps.remoteControlStore
  * @param {Function} deps.getPosterUrl
  */
@@ -33,16 +27,12 @@ export function useMediaCastPlayback({
   parentItem,
   heroTitle,
   heroPosterUrl,
-  mediaType,
-  isMovie,
-  isShow,
-  isEpisode,
-  isGame,
-  isSong,
-  isMusicType,
+  typeFlags,
   remoteControlStore,
   getPosterUrl,
 }) {
+  const { mediaType, isMovie, isShow, isEpisode, isGame, isSong, isMusicType } = typeFlags
+
   function absoluteUrl(url) {
     if (!url) return null
     if (/^https?:\/\//i.test(url)) return url

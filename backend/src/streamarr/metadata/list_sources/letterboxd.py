@@ -17,16 +17,12 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
 from streamarr.metadata.list_sources.base import (
     ExternalRef,
-    ListSource,
     ListSourceError,
     ListSourceMediaType,
 )
-from streamarr.utils.http import make_async_client
-from streamarr.utils.retry import http_with_retries
+from streamarr.metadata.list_sources.html import HtmlListSource
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +41,7 @@ _TMDB_RE = re.compile(
 _IMDB_RE = re.compile(r'https?://www\.imdb\.com/title/(?P<id>tt\d+)')
 
 
-class LetterboxdListSource(ListSource):
+class LetterboxdListSource(HtmlListSource):
     """Builders against Letterboxd user/curated lists.
 
     Config shapes:
@@ -75,44 +71,7 @@ class LetterboxdListSource(ListSource):
 
     BASE_URL = "https://letterboxd.com"
     DEFAULT_LIMIT = 100
-    _USER_AGENT = (
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    )
-
-    def __init__(self, *, client: httpx.AsyncClient | None = None) -> None:
-        self.client = client or make_async_client(base_url=self.BASE_URL)
-        self._owns_client = client is None
-
-    async def close(self) -> None:
-        if self._owns_client:
-            await self.client.aclose()
-
-    async def _get_html(self, path: str) -> str:
-        async def do_request() -> httpx.Response:
-            return await self.client.get(
-                f"{self.BASE_URL}{path}",
-                headers={
-                    "User-Agent": self._USER_AGENT,
-                    "Accept": "text/html",
-                    "Accept-Language": "en-US,en;q=0.5",
-                },
-            )
-
-        response = await http_with_retries(
-            do_request, max_retries=4, base_delay=2.0, log_label="letterboxd"
-        )
-        if response is None:
-            raise ListSourceError(
-                f"Letterboxd request exhausted retries: {path}"
-            )
-        if response.status_code == 404:
-            raise ListSourceError(f"Letterboxd {path} not found")
-        if response.status_code >= 400:
-            raise ListSourceError(
-                f"Letterboxd {path} returned {response.status_code}"
-            )
-        return response.text
+    display_name = "Letterboxd"
 
     async def fetch(
         self,

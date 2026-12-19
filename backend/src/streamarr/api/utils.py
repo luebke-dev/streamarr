@@ -1,6 +1,9 @@
 """Shared utility functions for API endpoints."""
 
-from fastapi import Request
+from collections.abc import Iterable
+from pathlib import Path
+
+from fastapi import HTTPException, Request
 
 
 def get_user_locale(request: Request) -> str:
@@ -28,3 +31,19 @@ def get_user_locale(request: Request) -> str:
             elif "-" in primary_lang:
                 return primary_lang
     return "en-US"
+
+
+def resolve_media_path(
+    raw_path: str, roots: Iterable[Path], *, require_file: bool
+) -> Path:
+    """Resolve symlinks before enforcing the caller's media roots."""
+    candidate = Path(raw_path).resolve()
+    exists = candidate.is_file() if require_file else candidate.exists()
+    if exists:
+        for root in roots:
+            try:
+                if candidate.is_relative_to(root.resolve()):
+                    return candidate
+            except FileNotFoundError:
+                continue
+    raise HTTPException(status_code=404, detail="File not found")

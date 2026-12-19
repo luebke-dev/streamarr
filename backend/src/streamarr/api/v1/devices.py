@@ -1187,19 +1187,13 @@ async def get_companion_video_scene(
     if (
         media.get("guid") != str(media_guid)
         or media.get("kind") not in ("movie", "episode")
-        or media.get("paused")
-        or media.get("parked")
-        or not 0 <= context.get("media_age_seconds", -1) <= 12
+        or not lightrays.active_companion(media, context.get("media_age_seconds", -1))
     ):
         raise HTTPException(status_code=404, detail="Playback not found")
     return await _current_video_scene(session, current_user, media_guid, int(media["position"]))
 
 
 async def _current_video_scene(session: AsyncSession, user: User, media_guid: UUID, position: int):
-    import asyncio
-
-    from fastapi import Response
-
     from ...services.media_access import require_media_play_access
 
     item = await session.get(MediaItem, media_guid)
@@ -1207,6 +1201,15 @@ async def _current_video_scene(session: AsyncSession, user: User, media_guid: UU
         raise HTTPException(status_code=404, detail="Playback not found")
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     require_media_play_access(user, permissions, item)
+    return await video_scene_response(session, media_guid, position)
+
+
+async def video_scene_response(session: AsyncSession, media_guid: UUID, position: int):
+    """Render a frame after the caller has verified the playback and permissions."""
+    import asyncio
+
+    from fastapi import Response
+
     paths = (await session.scalars(
         select(MediaFile.file_path).where(MediaFile.media_item_guid == media_guid).limit(2)
     )).all()

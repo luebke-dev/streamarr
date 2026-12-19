@@ -72,6 +72,21 @@ AUDIO_CODEC_MAP = {
 }
 
 
+async def probe_video_file(file_path: str) -> dict[str, Any]:
+    """Run the configured compute service for a movie or episode."""
+    from streamarr.database import sessionmanager
+    from streamarr.services.computing import ComputingService
+
+    try:
+        async with sessionmanager.session() as session:
+            async with ComputingService(session) as service:
+                raw = await service.probe_media_file(file_path)
+        return structure_probe_data(raw) if raw else {}
+    except Exception:
+        logger.exception("Error probing %s", file_path)
+        return {}
+
+
 def structure_probe_data(raw_ffprobe: dict) -> dict:
     """Structure raw ffprobe JSON output into the canonical probe data format.
 

@@ -13,16 +13,12 @@ import logging
 import re
 from typing import Any
 
-import httpx
-
 from streamarr.metadata.list_sources.base import (
     ExternalRef,
-    ListSource,
     ListSourceError,
     ListSourceMediaType,
 )
-from streamarr.utils.http import make_async_client
-from streamarr.utils.retry import http_with_retries
+from streamarr.metadata.list_sources.html import HtmlListSource
 
 logger = logging.getLogger(__name__)
 
@@ -43,7 +39,7 @@ _NEXT_DATA_RE = re.compile(
 _TT_RE = re.compile(r'"id"\s*:\s*"(tt\d{6,12})"')
 
 
-class ImdbListSource(ListSource):
+class ImdbListSource(HtmlListSource):
     """Builders against IMDb's public chart and list pages.
 
     Config shapes:
@@ -73,40 +69,7 @@ class ImdbListSource(ListSource):
 
     BASE_URL = "https://www.imdb.com"
     DEFAULT_LIMIT = 250
-    _USER_AGENT = (
-        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
-    )
-
-    def __init__(self, *, client: httpx.AsyncClient | None = None) -> None:
-        self.client = client or make_async_client(base_url=self.BASE_URL)
-        self._owns_client = client is None
-
-    async def close(self) -> None:
-        if self._owns_client:
-            await self.client.aclose()
-
-    async def _get_html(self, path: str) -> str:
-        async def do_request() -> httpx.Response:
-            return await self.client.get(
-                f"{self.BASE_URL}{path}",
-                headers={
-                    "User-Agent": self._USER_AGENT,
-                    "Accept-Language": "en-US,en;q=0.5",
-                    "Accept": "text/html",
-                },
-            )
-
-        response = await http_with_retries(
-            do_request, max_retries=4, base_delay=2.0, log_label="imdb"
-        )
-        if response is None:
-            raise ListSourceError(f"IMDb request exhausted retries: {path}")
-        if response.status_code >= 400:
-            raise ListSourceError(
-                f"IMDb {path} returned {response.status_code}"
-            )
-        return response.text
+    display_name = "IMDb"
 
     async def fetch(
         self,

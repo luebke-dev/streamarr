@@ -53,19 +53,21 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
                 None
             }
         },
-        RuntimeBackend::Kubernetes => match crate::k8s_runtime::KubernetesRunner::new().await {
-            Ok(k) => {
-                log::info!("Container runtime: Kubernetes");
-                Some(Arc::new(k) as Arc<dyn Runtime>)
+        RuntimeBackend::Kubernetes => {
+            match crate::k8s_runtime::KubernetesRunner::with_config(&config).await {
+                Ok(k) => {
+                    log::info!("Container runtime: Kubernetes");
+                    Some(Arc::new(k) as Arc<dyn Runtime>)
+                }
+                Err(e) => {
+                    log::warn!(
+                        "Kubernetes not available: {} — container runners disabled",
+                        e
+                    );
+                    None
+                }
             }
-            Err(e) => {
-                log::warn!(
-                    "Kubernetes not available: {} — container runners disabled",
-                    e
-                );
-                None
-            }
-        },
+        }
     };
 
     // ── Startup reconciliation ────────────────────────────────────────

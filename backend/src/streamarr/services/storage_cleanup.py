@@ -817,53 +817,6 @@ class StorageCleanupService:
 
         return result
 
-    async def _collect_favorited_lineage(self, media_item_guids: set) -> set:
-        """Return the subset of guids whose root ancestor is in any favorites list.
-
-        Favorites are stored on the root media_item (show/movie/album). For a
-        per-episode media_file we need to walk up the parent chain up to 3
-        levels (episode -> season -> show) to tell whether anyone favorited it.
-        """
-        if not media_item_guids:
-            return set()
-
-        if self.db is None:
-            raise RuntimeError("Cannot check protected items without a database session")
-
-        from sqlalchemy import literal_column
-
-        # Recursive CTE: each input guid + up to 3 ancestors
-        anchor = (
-            select(
-                MediaItem.guid.label("origin"),
-                MediaItem.guid.label("node"),
-                MediaItem.parent_guid,
-                literal_column("0").label("depth"),
-            )
-            .where(MediaItem.guid.in_(media_item_guids))
-            .cte(name="lineage", recursive=True)
-        )
-        recursive = (
-            select(
-                anchor.c.origin,
-                MediaItem.guid,
-                MediaItem.parent_guid,
-                (anchor.c.depth + 1),
-            )
-            .join(anchor, MediaItem.guid == anchor.c.parent_guid)
-            .where(anchor.c.depth < 3)
-        )
-        cte = anchor.union_all(recursive)
-
-        fav_match = (
-            select(cte.c.origin)
-            .join(ListItem, ListItem.item_guid == cte.c.node)
-            .join(List, List.guid == ListItem.list_guid)
-            .where(List.list_type == "FAVORITES")
-            .distinct()
-        )
-        result = await self.db.execute(fav_match)
-        return {row[0] for row in result.all()}
 
     async def _collect_protected_lineage(
         self, media_item_guids: set, *, include_favorites: bool = True

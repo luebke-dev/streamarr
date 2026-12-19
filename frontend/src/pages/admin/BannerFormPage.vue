@@ -105,6 +105,7 @@
 </template>
 
 <script setup>
+import { getTypeColor } from 'src/utils/banner'
 import { ref, computed, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -136,11 +137,6 @@ const bannerTypeOptions = computed(() => [
   { value: 'error', label: t('adminBanners.types.error') },
   { value: 'success', label: t('adminBanners.types.success') },
 ])
-
-const getTypeColor = (type) => {
-  const colors = { info: 'info', warning: 'warning', error: 'negative', success: 'positive' }
-  return colors[type] || 'info'
-}
 
 const getTypeIcon = (type) => {
   const icons = {

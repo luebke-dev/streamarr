@@ -339,9 +339,22 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
     """Convert a ViewingHistory model to ViewingHistoryWithContent schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
     media_item_data = MediaItemRead.model_validate(item.media_item) if item.media_item else None
-    playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
+    extra = _load_extra_data(item.extra_data)
+    playlist_guid, playlist_index = _playlist_context(extra)
+    is_book = hierarchy["content_type"] == "books"
+    cfi = extra.get("cfi") if is_book else None
+    marks = extra.get("marks") if is_book else None
 
     return ViewingHistoryWithContent(
+        reading_cfi=cfi if isinstance(cfi, str) else None,
+        reading_marks=[
+            {"position": mark["position"], "label": mark["label"][:120]}
+            for mark in marks[:100]
+            if isinstance(mark, dict)
+            and isinstance(mark.get("position"), str)
+            and len(mark["position"]) <= 4096
+            and isinstance(mark.get("label"), str)
+        ] if isinstance(marks, list) else None,
         guid=item.guid,
         user_guid=item.user_guid,
         content_type=hierarchy["content_type"],

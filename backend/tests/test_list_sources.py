@@ -17,9 +17,9 @@ from streamarr.metadata.list_sources.imdb import (
     _walk_for_tt_ids,
 )
 from streamarr.metadata.list_sources.letterboxd import (
-    LetterboxdListSource,
     _SLUG_RE,
     _TMDB_RE,
+    LetterboxdListSource,
 )
 from streamarr.metadata.list_sources.tmdb_list import TmdbListSource
 
@@ -239,3 +239,19 @@ class TestExternalRef:
         )
         a.extra["x"] = 1
         assert "x" not in b.extra
+
+
+@pytest.mark.parametrize("source_type", [ImdbListSource, LetterboxdListSource])
+async def test_html_list_transport_preserves_injected_client(source_type):
+    async def respond(request):
+        assert request.headers["Accept"] == "text/html"
+        assert request.url.host == httpx.URL(source_type.BASE_URL).host
+        return httpx.Response(404 if request.url.path == "/missing" else 200, text="ok")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
+        source = source_type(client=client)
+        assert await source._get_html("/list") == "ok"
+        with pytest.raises(ListSourceError, match="/missing not found"):
+            await source._get_html("/missing")
+        await source.close()
+        assert not client.is_closed

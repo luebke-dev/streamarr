@@ -23,6 +23,48 @@ def _rom_extensions() -> frozenset[str]:
 
     return ROM_EXTENSIONS
 
+
+def _rom_targets(files: list[Any], root: Path) -> dict[Path, Path]:
+    from streamarr.services.game_platforms import PC_SUPPORT_FILE, is_non_game_path
+
+    targets = {}
+    resolved = root.resolve()
+    extensions = _rom_extensions()
+    for source in map(Path, files):
+        if source.suffix.lower() not in extensions or source.is_symlink() or not source.is_file():
+            continue
+        if is_non_game_path(str(source)) or PC_SUPPORT_FILE.search(source.as_posix().lower()):
+            continue
+        path = source.resolve()
+        dest = path if path.is_relative_to(resolved) else root / "imported" / source.name
+        targets.setdefault(dest, path)
+    return targets
+
+
+def _store_rom(source: Path, dest: Path, root: Path) -> int | None:
+    import filecmp
+    import shutil
+
+    if dest.is_symlink() or not dest.resolve().is_relative_to(root.resolve()):
+        return None
+    if source == dest:
+        return source.stat().st_size
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        output = dest.open("xb")
+    except FileExistsError:
+        if dest.is_file() and filecmp.cmp(source, dest, shallow=False):
+            return dest.stat().st_size
+        return None
+    try:
+        with output, source.open("rb") as stream:
+            shutil.copyfileobj(stream, output)
+    except BaseException:
+        dest.unlink(missing_ok=True)
+        raise
+    return dest.stat().st_size
+
+
 # no-intro / TOSEC region + dump tags to strip for a clean display title,
 # e.g. "Super Mario World (USA) [!].sfc" -> "Super Mario World".
 _ROM_TAG_RE = re.compile(r"\s*[\(\[][^\)\]]*[\)\]]")
@@ -341,85 +383,35 @@ class GameLibraryPlugin(LibraryBase):
         launchable in the retro container.
         """
         import asyncio
-        import filecmp
-        import shutil
-
-        from sqlalchemy import select
 
         from streamarr.models.media import AvailabilityStatus, MediaFile
-        from streamarr.services.game_platforms import PC_SUPPORT_FILE, is_non_game_path
         from streamarr.services.library_scanner import lock_game_files
-
-        def copy_once(source, target):
-            try:
-                output = target.open("xb")
-            except FileExistsError:
-                return (
-                    not target.is_symlink()
-                    and target.is_file()
-                    and filecmp.cmp(source, target, shallow=False)
-                )
-            try:
-                with output, source.open("rb") as stream:
-                    shutil.copyfileobj(stream, output)
-            except BaseException:
-                target.unlink(missing_ok=True)
-                raise
-            return True
+        from streamarr.services.media_files import registered_files
 
         media_item = download_context["media_item"]
-
-        library_root = Path(await self.get_default_path())
-        dest_dir = library_root / "imported"
-
+        root = Path(await self.get_default_path())
         await lock_game_files(db)
+        candidates = await asyncio.to_thread(_rom_targets, files, root)
+        registered = await registered_files(db, candidates)
         files_imported = 0
-        processed = set()
-        for raw_file in files:
-            file = Path(raw_file)
-            if file.suffix.lower() not in _rom_extensions():
-                continue
-            if is_non_game_path(str(file)) or PC_SUPPORT_FILE.search(file.as_posix().lower()):
-                continue
-            if not file.is_file():
-                logger.warning("Game %s: download file missing: %s", media_item.title, file)
-                continue
-
-            # Copy into the library unless the file already lives there (e.g. a
-            # torrent that downloaded straight into the games library).
-            try:
-                already_in_library = file.resolve().is_relative_to(library_root.resolve())
-            except (OSError, ValueError):
-                already_in_library = False
-
-            dest = file.resolve() if already_in_library else dest_dir / file.name
-            if dest in processed or dest.is_symlink() or not dest.resolve().is_relative_to(library_root.resolve()):
-                continue
-            owners = set(await db.scalars(
-                select(MediaFile.media_item_guid).where(MediaFile.file_path == str(dest))
-            ))
-            if owners - {media_item.guid}:
+        for dest, source in candidates.items():
+            owners = registered.get(dest, ())
+            if any(row.media_item_guid != media_item.guid for row in owners):
                 logger.warning("ROM destination belongs to another title")
                 continue
-            if not already_in_library:
-                dest_dir.mkdir(parents=True, exist_ok=True)
-                if not await asyncio.to_thread(copy_once, file, dest):
-                    logger.warning("Skipping conflicting ROM filename")
-                    continue
-            processed.add(dest)
-            if owners:
-                files_imported += 1
+            size = await asyncio.to_thread(_store_rom, source, dest, root)
+            if size is None:
+                logger.warning("Skipping conflicting ROM filename")
                 continue
-
-            media_file = MediaFile(
-                guid=uuid.uuid4(),
-                media_item_guid=media_item.guid,
-                file_path=str(dest),
-                file_name=dest.name,
-                file_size=dest.stat().st_size if dest.exists() else None,
-                format=dest.suffix.lstrip("."),
-            )
-            db.add(media_file)
+            if not owners:
+                db.add(MediaFile(
+                    guid=uuid.uuid4(),
+                    media_item_guid=media_item.guid,
+                    file_path=str(dest),
+                    file_name=dest.name,
+                    file_size=size,
+                    format=dest.suffix.lstrip("."),
+                ))
             files_imported += 1
 
         if files_imported == 0:

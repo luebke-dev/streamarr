@@ -30,6 +30,7 @@ from streamarr.api.dependencies import (
     DatabaseSession,
     UserPermissionsDep,
 )
+from streamarr.api.utils import resolve_media_path
 
 # Pure remote-image / trailer normalizers extracted from this router (kept as a
 # re-import so existing `from streamarr.api.v1.media import _trailer_candidates`
@@ -184,25 +185,7 @@ def _safe_file_name(name: str | None, file_path: str) -> str:
 
 
 def _resolve_download_path(file_path: str, allowed_roots: list[Path]) -> Path:
-    """Resolve a media file path and ensure it is inside an expected media root."""
-    candidate = Path(file_path).resolve()
-    if not candidate.is_file():
-        raise HTTPException(status_code=404, detail="File not found")
-
-    for root in allowed_roots:
-        try:
-            resolved_root = root.resolve()
-        except FileNotFoundError:
-            continue
-        if candidate.is_relative_to(resolved_root):
-            return candidate
-
-    logger.warning(
-        "Refused to download file outside allowed roots: %s (resolved=%s)",
-        file_path,
-        candidate,
-    )
-    raise HTTPException(status_code=404, detail="File not found")
+    return resolve_media_path(file_path, allowed_roots, require_file=True)
 
 
 async def _allowed_download_roots(db: AsyncSession, media_item: MediaItem) -> list[Path]:

@@ -794,6 +794,14 @@ class TestLightraysReconnect:
             assert (await send(pc, "pulse", media=None))["owner"] == phone
             redis = await get_redis()
             assert json.loads(await redis.hget(_session_key(sid) + ":context", "media")) == movie
+            from streamarr.services.lightrays import request_companion_stop
+
+            movie["playback_id"] = str(uuid.uuid4())
+            await request_companion_stop(sid, movie["playback_id"], movie["guid"])
+            assert "stop_playback_id" not in await send(pc, "pulse", media=movie)
+            assert (await send(phone, "pulse", media=movie))["stop_playback_id"] == movie["playback_id"]
+            movie["playback_id"] = str(uuid.uuid4())
+            assert "stop_playback_id" not in await send(phone, "pulse", media=movie)
             assert (await send(pc, "listen"))["owner"] == pc
             assert (await send(pc, "disconnect", target=phone))["clients"][phone]["disconnect"]
             assert (await send(phone, "listen"))["owner"] == pc
@@ -862,7 +870,9 @@ async def test_game_monitor_only_admin(client, user_headers, admin_headers, test
         key = _session_key(sid)
         await redis.hset(key, mapping={"user_id": str(user.guid), "started_at": time.time() - 70})
         await redis.hset(key + ":context", mapping={
-            "sampled_at": time.time() - age, "media": '"secret"', "fps": 60, "loss": 0.4,
+            "sampled_at": time.time() - age, "fps": 60, "loss": 0.4,
+            "media_updated_at": time.time() - age,
+            "media": json.dumps({"kind": "episode", "guid": sid, "position": 42, "show": "secret"}),
         })
 
     response = Response(200, request=Request("GET", "http://test"), json={"sessions": rows})
@@ -879,6 +889,8 @@ async def test_game_monitor_only_admin(client, user_headers, admin_headers, test
     assert "secret" not in result.text
     live, stale, parked = result.json()
     assert live["user_name"] == (test_user.preferred_username or f"{test_user.first_name} {test_user.last_name}")
+    assert live["companion"] == {"kind": "episode", "guid": live["session_id"], "position": 42}
+    assert "companion" not in stale and "companion" not in parked
     assert live["stats"]["fps"] == 60 and live["stats"]["loss"] == 0.4
     assert live["duration_seconds"] >= 70
     assert "stats" not in stale and "stats" not in parked

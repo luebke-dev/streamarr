@@ -66,3 +66,47 @@ it('ignores stale replies, restores once and serializes device commands with the
     vi.useRealTimers()
   }
 })
+
+it.each([
+  ['here', 'first', 1],
+  ['here', 'next', 0],
+  ['other', 'first', 0],
+])(
+  'only stops the matching companion on the listening device (%s, %s)',
+  async (owner, playing, count) => {
+    const close = vi.fn()
+    const onDisconnect = vi.fn()
+    const snapshot = vi
+      .fn()
+      .mockReturnValueOnce({ playback_id: 'first' })
+      .mockReturnValue({ playback_id: playing })
+    publishGameContext.mockResolvedValue({
+      devices: { owner, clients: { here: {}, other: {} }, stop_playback_id: 'first' },
+    })
+    const wrapper = mount({
+      setup() {
+        useGameSessionContext({
+          localPlayer: { id: 'here' },
+          sessionId: () => 'game',
+          active: () => true,
+          stats: ref({}),
+          gameVideo: ref({ close, snapshot }),
+          exiting: ref(false),
+          account: () => 'user',
+          attached: () => false,
+          onDisconnect,
+          onOwnershipChange: vi.fn(),
+        })
+        return () => null
+      },
+    })
+    try {
+      await flushPromises()
+      // Ownership transfer independently closes the previous local player.
+      expect(close).toHaveBeenCalledTimes(owner === 'other' ? 1 : count)
+      expect(onDisconnect).not.toHaveBeenCalled()
+    } finally {
+      wrapper.unmount()
+    }
+  },
+)

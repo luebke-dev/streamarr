@@ -235,8 +235,20 @@ class ReleaseMatcher:
 
         match = cls._match_title(clean, book_title, None, None)
 
+        # Match a noisy edition only with the title words in order AND the
+        # author's surname. An author by itself cannot identify a book.
+        if author and author.strip() and not match.is_match:
+            tokens = [t for t in re.findall(r"[^\W_]+", book_title.casefold()) if len(t) >= 4]
+            release_words = re.findall(r"[^\W_]+", clean.casefold())
+            surname = author.casefold().split()[-1]
+            significant = [word for word in release_words if len(word) >= 4]
+            if len(tokens) >= 2 and surname in release_words and any(
+                significant[i:i + len(tokens)] == tokens for i in range(len(significant))
+            ):
+                match = MatchResult(True, SCORE_LENIENT_MATCH, "fuzzy", details)
+
         # Author boost: cleaned title contains the author name → strong signal
-        if author and author.lower() in clean.lower():
+        if author and author.lower() in clean.lower() and match.score >= FUZZY_MATCH_THRESHOLD:
             match.score = max(match.score, SCORE_LENIENT_MATCH)
             match.is_match = match.is_match or match.score >= MATCH_THRESHOLD
             details["author_match"] = True

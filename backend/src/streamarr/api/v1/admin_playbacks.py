@@ -7,13 +7,12 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.api.v1 import devices, lightrays
-from streamarr.models.media import MediaFile
 from streamarr.schemas.device import DeviceCommandCreate
 from streamarr.services.admin_playbacks import (
+    add_companions,
     current_players,
     direct_id,
     media_details,
@@ -21,6 +20,7 @@ from streamarr.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
+from streamarr.services.lightrays import request_companion_stop
 from streamarr.services.system_monitor import playback_resources
 from streamarr.services.transcoding_session import get_transcoding_session_service
 
@@ -57,6 +57,7 @@ async def active_playbacks(
         players = []
         unavailable.append("direct")
     rows = media_playbacks(players, encoders)
+    add_companions(rows, games)
     await media_details(db, rows)
     for game in games:
         if (game.get("devices") or 0) > 0:
@@ -68,7 +69,7 @@ async def active_playbacks(
             )
             rows.append(
                 {
-                    **game,
+                    **{k: v for k, v in game.items() if k != "companion"},
                     "kind": "game",
                     "preview_ticket": ticket,
                     "user_guid": game["user_id"],
@@ -124,13 +125,20 @@ async def message_game(
 
 @router.delete("/active/{kind}/{session_id}")
 async def stop_playback(
-    kind: Literal["direct", "transcode", "game"],
+    kind: Literal["direct", "transcode", "game", "pip"],
     session_id: str,
     db: DatabaseSession,
     admin: CurrentSuperuser,
 ):
     """Revalidate the selected playback; never target a replacement title or a parked game."""
-    if kind == "game":
+    if kind == "pip":
+        sid, _, playback_id = session_id.rpartition(":")
+        game = await _live_game(sid, db, admin)
+        media = game.get("companion") or {}
+        if not playback_id or media.get("playback_id") != playback_id:
+            raise HTTPException(409, "Companion playback changed")
+        await request_companion_stop(sid, playback_id, media["guid"])
+    elif kind == "game":
         game = await _live_game(session_id, db, admin)
         await lightrays._stop_game(
             lightrays.SessionRequest(session_id=session_id),
@@ -221,25 +229,30 @@ async def control_player(
 @router.get("/active/player/{player_id}/scene")
 async def player_scene(player_id: UUID, db: DatabaseSession, admin: CurrentSuperuser):
     device = await _player(db, str(player_id))
-    headers = {"Cache-Control": "private, no-store"}
-    if (device.current_media_type or "").lower() in {
+    if (device.current_media_type or "").lower() not in {
         "movie",
         "movies",
         "episode",
         "episodes",
         "video",
     }:
-        paths = (
-            await db.scalars(
-                select(MediaFile.file_path)
-                .where(MediaFile.media_item_guid == device.current_media_guid)
-                .limit(2)
-            )
-        ).all()
-        if len(paths) == 1:
-            frame = await asyncio.to_thread(
-                devices._video_scene, paths[0], device.current_playback_position or 0
-            )
-            if frame:
-                return Response(frame, media_type="image/jpeg", headers=headers)
-    return Response(status_code=204, headers=headers)
+        return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
+    return await devices.video_scene_response(
+        db, device.current_media_guid, device.current_playback_position or 0
+    )
+
+
+@router.get("/active/pip/{session_id}/scene")
+async def companion_scene(
+    session_id: str, db: DatabaseSession, admin: CurrentSuperuser
+):
+    sid, _, playback_id = session_id.rpartition(":")
+    game = await _live_game(sid, db, admin)
+    media = game.get("companion") or {}
+    if media.get("kind") not in {"movie", "episode"} or playback_id != (
+        media.get("playback_id") or media.get("guid")
+    ):
+        raise HTTPException(409, "Companion playback changed")
+    return await devices.video_scene_response(
+        db, UUID(media["guid"]), int(media["position"])
+    )

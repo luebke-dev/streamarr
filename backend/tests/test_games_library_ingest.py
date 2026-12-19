@@ -236,3 +236,50 @@ async def test_repeated_discovery_and_import_keep_one_rom(tmp_path, db_session, 
         assert result["success"] is ok
     assert (root / "imported/Two.nes").read_bytes() == b"two"
     assert len((await db_session.scalars(select(MediaFile))).all()) == 2
+
+
+@pytest.mark.asyncio
+async def test_rom_batch_respects_other_owners_with_one_lookup(
+    tmp_path, db_session, monkeypatch, test_db_engine
+):
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy import event
+
+    from streamarr.models.media import MediaFile
+
+    root = tmp_path / "games"
+    root.mkdir()
+    plugin = GameLibraryPlugin()
+    monkeypatch.setattr(plugin, "get_default_path", AsyncMock(return_value=str(root)))
+    item = MediaItem(title="Selected", media_type=MediaType.GAMES)
+    other = MediaItem(title="Another", media_type=MediaType.GAMES)
+    db_session.add_all([item, other])
+    await db_session.flush()
+    files = [root / f"part{index}.nes" for index in range(25)]
+    for path in files:
+        path.write_bytes(b"test")
+    db_session.add(
+        MediaFile(media_item_guid=other.guid, file_path=str(files[0]), file_name=files[0].name)
+    )
+    await db_session.commit()
+    queries = []
+
+    def observe(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith("SELECT") and "file_path" in statement:
+            queries.append(statement)
+
+    engine = test_db_engine.sync_engine
+    event.listen(engine, "before_cursor_execute", observe)
+    try:
+        result = await plugin.handle_completed_download(
+            download_context={"media_item": item}, files=files + files, db=db_session
+        )
+    finally:
+        event.remove(engine, "before_cursor_execute", observe)
+    assert result["files_imported"] == 24
+    assert len(queries) == 1
+    assert "probe_data" not in queries[0]
+    assert await db_session.scalar(
+        select(MediaFile.media_item_guid).where(MediaFile.file_path == str(files[0]))
+    ) == other.guid
