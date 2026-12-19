@@ -37,7 +37,7 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath 'com.android.tools.build:gradle:8.7.2'
+        classpath 'com.android.tools.build:gradle:8.13.2'
         classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:$kotlin_version"
     }
 }
@@ -117,7 +117,7 @@ dependencies {
     // keep running with the display off.
     implementation "androidx.media3:media3-session:$media3Version"
 
-    implementation "androidx.core:core-ktx:1.16.0"
+    implementation "androidx.core:core-ktx:1.20.0"
 
     testImplementation "junit:junit:$junitVersion"
     // `PlaybackRequest` parses a `JSObject`, and `JSObject` extends `org.json.JSONObject`.
