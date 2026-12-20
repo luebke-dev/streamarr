@@ -10,7 +10,9 @@ Streamarr includes a books library with metadata from **Open Library** and a bui
 
 Open **Books** in the navigation. Like the home page, the books page is built from configurable sections — for example a hero carousel, genre rows with a **See All** option, your favorite books, and a continue-reading row. In the library, books are grouped by author.
 
-Books also show up in the global [search](search.md) with their own results section, and can be added to [lists](lists.md) and marked as [favorites](favorites.md) just like movies and shows — click the heart icon on a book to favorite it.
+In [search](search.md), enter a title or author and select **Books** to see only book results. Open a cover to view its details, add the book to a [list](lists.md) or mark it as a [favorite](favorites.md).
+
+[![Search results for Stephen King filtered to Books, with covers for It, The Shining and other titles](../assets/screenshots/previews/reader-800.webp)](../assets/screenshots/reader.jpg)
 
 ### Audiobooks
 

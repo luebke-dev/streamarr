@@ -16,7 +16,9 @@ Open **Music** from the Libraries section of the sidebar. Like every library pag
 
 === "Album"
 
-    The album page shows the cover art, a track count chip, and a **Tracks** list with track numbers and durations — multi-disc albums are grouped by disc. Pressing **Play** on the album queues all tracks; clicking a single track starts there, with the rest of the album queued behind it.
+    Select **Play** to queue the whole album. Select a track to start there and queue the rest of the album. On multi-disc releases, tracks are grouped by disc.
+
+    [![Daft Punk’s Random Access Memories with cover art, a track list and durations](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
 
 === "Song"
 

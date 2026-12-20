@@ -23,7 +23,9 @@ Media appear as **poster cards** showing the artwork, title, an age-rating badge
 
 ## The Media Detail Page
 
-The detail page opens with a hero section: backdrop, poster, title and original title, tagline, and meta chips for year, status (e.g. released, *Returning Series*, *Ended*), runtime, age rating, and genres.
+Open a title to see its poster, synopsis and playback options. The page also shows the release year, runtime, age rating and genres when available.
+
+[![Interstellar with the Watch button, list and favorite controls, and a German synopsis](../assets/screenshots/previews/movie-800.webp)](../assets/screenshots/movie.jpg)
 
 ### Actions
 

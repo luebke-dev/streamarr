@@ -1,7 +1,7 @@
   {% set title = (page.title ~ " · Streamarr" if page else "Streamarr") %}
   {% set description = (page.meta.description if page and page.meta else none) or config.site_description %}
   {% set image = config.site_url.rstrip("/") ~ "/assets/social-preview.png" %}
-  {% set alt = "Streamarr home screen and mobile game library" %}
+  {% set alt = "Streamarr home screen with Family Guy and a row of games and episodes to resume" %}
   {% if page and page.canonical_url %}
   <meta name="robots" content="max-image-preview:large">
   {% endif %}

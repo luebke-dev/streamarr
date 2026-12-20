@@ -4,7 +4,9 @@ description: Customize your Streamarr home screen and find recently added titles
 
 # Dashboard & Home Page
 
-The home page is the central entry point into streamarr.media. It is assembled from configurable **sections** — rows and carousels that your administrator arranges into a page layout. The same section system also powers the library browse pages (Movies, Shows, Games, Music, Books).
+Open **Home** to pick up a game or episode where you left off. Your administrator can arrange the rows and carousels on Home and in each library.
+
+[![Family Guy above the Continue row with World of Warcraft Forever and Stargate Universe](../assets/screenshots/previews/home-800.webp)](../assets/screenshots/home.jpg)
 
 ## Home Page Sections
 
@@ -13,7 +15,7 @@ Depending on how your instance is configured, the home page can contain any comb
 | Section | What it shows |
 |---------|---------------|
 | **Hero Carousel** | Full-width rotating showcase with backdrop art, title, and a play button. Fed by trending titles, a specific list, or a dynamic search. Rotates automatically and pauses while you hover over it. |
-| **Continue Watching** | Movies and episodes you started but haven't finished — with progress bars, so one click resumes playback. |
+| **Continue** | Resume a movie, an episode or a game from the same row. |
 | **Specific Genre** | A row of media from a single genre (e.g. Action, Comedy). |
 | **All Genres** | One row per genre, generated automatically from your libraries. |
 | **List** | The contents of a curated list — for example a trending list or a [smart collection](../administration/smart-collections.md). |
@@ -26,7 +28,7 @@ Depending on how your instance is configured, the home page can contain any comb
 Each section can carry a custom title, and most can be limited to a maximum number of items.
 
 !!! note "Layouts are shared"
-    Page layouts are managed by administrators and apply to everyone on the server. Sections like *Continue Watching* and *Favorites* still show **your** personal content — only the arrangement of sections is shared.
+    Everyone on the server sees the same arrangement of sections. **Continue** and **Favorites** show your own titles.
 
 ### Library Page Layouts
 

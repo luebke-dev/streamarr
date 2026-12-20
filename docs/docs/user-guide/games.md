@@ -8,7 +8,9 @@ streamarr.media includes a full games library with IGDB metadata — and you don
 
 ## The Games Library
 
-Open **Games** in the navigation. Like the home page, the games page is built from configurable sections: for example **Latest Items**, platform tiles, favorites, and a dynamic search. Trending games come from IGDB and are refreshed automatically.
+Open **Games** to launch a title or pick up a recent game under **Continue Playing**. Your library can also show new arrivals, platforms, favorites and trending games from IGDB.
+
+[![Red Dead Redemption 2 and a row of recent games including World of Warcraft Forever and Age of Empires IV](../assets/screenshots/previews/games-800.webp)](../assets/screenshots/games.jpg)
 
 !!! note "The games page needs its own layout"
     Browse pages only use a layout whose **Library** field points at their library, and a fresh install only seeds the `home` layout. The `home` sections are built for video (a trending carousel, genre rows, trailers), so a games library that falls back to `home` shows nothing. Create a layout for the games library and bind it, or use the pencil button in the page toolbar to add sections in place. See [Page Layouts](../administration/page-layouts.md).

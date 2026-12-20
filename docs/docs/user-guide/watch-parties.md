@@ -10,6 +10,8 @@ Everything happens through the **Party** button (the people icon) in the top too
 
 ## Creating a party
 
+[![The Create tab of the Party dialog with an optional name field and a switch for guest playback controls](../assets/screenshots/previews/party-800.webp)](../assets/screenshots/party.jpg)
+
 1. Click the **Party** button in the toolbar and choose **Create**
 2. Optionally give the party a name (e.g. *Movie Night*)
 3. Decide whether to enable **Allow others to control** — when enabled, all members can play, pause, and seek; otherwise only you as the host

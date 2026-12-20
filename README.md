@@ -61,13 +61,13 @@ The interface is available in English and German. For a feature-by-feature tour,
 
 ### Movie details
 
-![Charge with its synopsis, Watch button and a row of similar films](docs/docs/assets/screenshots/movie.jpg)
+![Interstellar with its poster, synopsis and playback controls in Streamarr](docs/docs/assets/screenshots/movie.jpg)
 
 ### Games
 
 Pick a title and press **Play** to stream it from your server. Streamarr uses Lightrays for game streaming and supports Steam, Wine and RetroArch.
 
-![Games library featuring The Battle for Wesnoth above the Ready to play row](docs/docs/assets/screenshots/games.jpg)
+![Red Dead Redemption 2 above the Continue Playing row in the games library](docs/docs/assets/screenshots/games.jpg)
 
 ### Playing on Android
 
@@ -75,17 +75,17 @@ Stream games with touch controls or a gamepad in the experimental Android client
 
 ![Live gameplay on a Google Pixel with a TV episode playing in the upper right and media controls above it](docs/docs/assets/screenshots/rdr-android-pip.jpg)
 
-### Mobile web
+### Compact layout
 
-Browse your library, check a movie’s details or start a game from a phone browser.
+On smaller screens, the navigation moves to the bottom so you can switch between Home, Search and your libraries.
 
 <p align="center">
-  <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Mobile home screen featuring Spring and the Home, Search and Library tabs" />
-  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="Charge movie details with playback controls and similar films" />
-  <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with a featured game and a row of posters" />
+  <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Compact home screen with Spider-Man, unfinished titles and recommendations" />
+  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="The Wild Robot with its synopsis and similar films" />
+  <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Compact games library with recent games, new additions and platforms" />
 </p>
 
-The desktop and Android screenshots show Streamarr in use. The web screenshots use a sample library. [Artwork credits](docs/docs/assets/screenshots/credits.md)
+Captured in the Linux desktop app at wide and compact widths, with live gameplay on a Google Pixel. [Screenshot credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 

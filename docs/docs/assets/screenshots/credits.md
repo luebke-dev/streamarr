@@ -1,41 +1,21 @@
 ---
-description: Find credits for the open films, artwork and sample content shown in Streamarr’s screenshots.
+description: Where Streamarr’s desktop and Android screenshots were captured and who owns the artwork they show.
 ---
 
 # Screenshot credits
 
-The [desktop home screen](desktop-home.jpg) was captured in the Linux app with the German interface and a personal media library. It shows *Resident Evil*, a row of games and TV episodes to resume, and personalized recommendations.
+## Desktop and compact layouts
 
-The original home, movie and game library screenshots were captured from the Streamarr web client at [3b9970f](https://github.com/luebke-dev/streamarr/commit/3b9970fcd6e38e1cc53c72886e7933f1a8f7c01c) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.
+The [wide home screen](desktop-home.jpg), [library home](home.jpg) and screenshots in the user guides come from the Linux desktop app using the German interface and a personal library. The [compact home screen](phone.jpg), [movie details](charge-detail.jpg) and [games library](phone-games.jpg) show the same app at a narrower window width.
 
-The additional web client views use fictional titles and sample library data. The season and album examples reuse artwork from Spring and Sintel. The EPUB reader displays an original sample story, *The Lantern Keeper*. The device mockups illustrate a possible setup with a still from Sintel on the TV. The Android picture-in-picture screenshot was captured on a Google Pixel during a live Lightrays game stream with a video playing and the virtual gamepad hidden.
-
-## Films
-
-Film stills and posters come from the [Blender Studio Open Movies collection](https://studio.blender.org/films/). Credits and project information are available from the individual production pages.
-
-- [Spring](https://studio.blender.org/projects/spring/pages/about/) by Andy Goralczyk and the Spring team, Blender Animation Studio, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
-- [Charge](https://studio.blender.org/projects/charge/) by Blender Studio
-- [Sprite Fright](https://studio.blender.org/projects/sprite-fright/) by Blender Studio
-- [Wing It!](https://studio.blender.org/projects/wing-it/) by Blender Studio
-- [Sintel](https://studio.blender.org/projects/sintel/) by the Durian team, Blender Foundation
-- [Coffee Run](https://studio.blender.org/projects/coffee-run/) by Blender Animation Studio
-- [Big Buck Bunny](https://studio.blender.org/projects/big-buck-bunny/) by the Peach team, Blender Foundation
+The guides show [movie details](movie.jpg), [season tabs and episodes](series.jpg), [an album and its tracks](audio.jpg), [book search results](reader.jpg), [recent games](games.jpg) and [the watch party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
 
 ## Android gameplay
 
-The Red Dead Redemption screenshots were captured on a Google Pixel running Streamarr during a live Lightrays session. Red Dead Redemption and its game artwork belong to Rockstar Games and their respective rights holders. The game is sold separately. The picture-in-picture captures show an episode of 11.22.63 playing from a personal media library. The footage belongs to its respective rights holders.
+The [touch controls](rdr-android-touch.jpg) and [picture-in-picture](rdr-android-pip.jpg) captures come from a Google Pixel connected to a live Lightrays session. They show Rockstar Games’ *Red Dead Redemption*. The video playing alongside the game is an episode of *11.22.63*.
 
-## Games
+## Artwork
 
-The screenshots show library artwork supplied by the respective game projects through Steam.
+The television in the website illustration shows a [still](previews/sintel-800.webp) from [Sintel](https://studio.blender.org/projects/sintel/) by the Durian team, Blender Foundation, under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
 
-- [The Battle for Wesnoth](https://store.steampowered.com/app/599390/)
-- [SuperTux](https://store.steampowered.com/app/1572920/)
-- [Mindustry](https://store.steampowered.com/app/1127400/)
-- [Red Eclipse](https://store.steampowered.com/app/967460/)
-- [OpenTTD](https://store.steampowered.com/app/1536610/)
-- [Endless Sky](https://store.steampowered.com/app/404410/)
-- [Warzone 2100](https://store.steampowered.com/app/1241950/)
-
-Third-party artwork, logos and trademarks remain subject to their respective terms. Streamarr’s MIT license covers the software. The sample media and games are not bundled with Streamarr.
+Streamarr’s MIT license covers the software. Third-party artwork, footage, logos and trademarks belong to their respective rights holders. Games and media are sold or distributed separately.

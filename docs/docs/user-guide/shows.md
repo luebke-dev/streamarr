@@ -8,15 +8,15 @@ Shows use the same detail page, Smart Play, and player as everything else — th
 
 ## Shows, seasons, and episodes
 
-A show contains seasons, and a season contains episodes. All three levels open as a detail page:
+Choose a season below the show summary to see its episodes. Use the play button beside an episode to start it directly, or open the episode for more details.
+
+[![The Last of Us with season tabs, episode stills, play buttons and cast](../assets/screenshots/previews/series-800.webp)](../assets/screenshots/series.jpg)
 
 | Level | What you see |
 |-------|--------------|
-| **Show** | Overview, cast, similar shows, and a **Seasons** row — one poster card per season with its episode count |
+| **Show** | Overview, cast, season tabs and the selected season’s episodes |
 | **Season** | Titled "Show · Season", with an **Episodes** list: still image, episode number, title, air date, runtime, and description |
 | **Episode** | Titled "Show · S1E3", with the episode overview and its own play button |
-
-Episodes that already have a file show a play button directly in the episodes list, so you can start any episode without opening it first.
 
 !!! note "Season 0 (Specials)"
     Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide Season 0 (Specials)** switch in the show library settings.
