@@ -6,7 +6,10 @@ here=$(cd "$(dirname "$0")" && pwd)
 candidate=${1:?Pass the candidate image tag}
 [[ $candidate =~ ^[[:alnum:]_][[:alnum:]_.-]{0,127}$ ]] || exit 2
 baseline=build-50300488457
-revision=32ba44c9a931844cb2e7b7d7f8e9b95e6fc4e083
+# Pin the released Compose file itself so moving paths or rewriting history
+# cannot change which configuration is paired with the baseline images.
+baseline_compose_blob=88a7e800560a345038fa5eb53c90219a85c41567
+git -C "$here" cat-file -e "$baseline_compose_blob"
 root=$(mktemp -d)
 cd "$root"
 COMPOSE_PROJECT_NAME="upgrade-$(openssl rand -hex 8)"
@@ -18,7 +21,7 @@ TEST_PASSWORD="$(openssl rand -hex 24)Aa1!"
 export TEST_PASSWORD
 # Never read developer or runner Compose overrides.
 unset COMPOSE_ENV_FILES COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG DATA_DIR REGISTRY
-git -C "$here" show "$revision:deployment/docker/docker-compose.yml" >compose.yaml
+git -C "$here" cat-file blob "$baseline_compose_blob" >compose.yaml
 cp "$here/../../deployment/docker/manage.sh" .
 printf 'IMAGE_TAG=%s\n' "$baseline" >.env
 cleanup() {
