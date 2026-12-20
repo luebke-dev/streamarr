@@ -43,7 +43,7 @@
         >
           {{ t('viewingHistory.' + tab.label) }}
         </button>
-        <span v-if="!loading && !error" class="count">{{
+        <span v-if="items.length || (!loading && !error)" class="count">{{
           t('viewingHistory.entries', total)
         }}</span>
       </nav>
@@ -128,16 +128,20 @@
         <p>{{ t('viewingHistory.loadError') }}</p>
         <q-btn flat no-caps icon="mdi-refresh" :label="t('viewingHistory.retry')" @click="load()" />
       </div>
-      <div v-else-if="items.length && items.length < total" class="more">
-        <q-btn
-          flat
-          no-caps
-          icon-right="mdi-chevron-down"
-          :label="t('viewingHistory.loadMore')"
-          :loading="loading"
-          @click="load()"
-        />
+      <div
+        v-else-if="loading && items.length"
+        class="more"
+        role="status"
+        :aria-label="t('common.loading')"
+      >
+        <q-spinner-dots size="28px" aria-hidden="true" />
       </div>
+      <div
+        v-else-if="items.length && nextPage && !target"
+        v-intersection.once="sentinel"
+        class="q-py-xs"
+        aria-hidden="true"
+      />
     </div>
     <q-dialog :model-value="!!target" :persistent="deleting" @hide="target = null">
       <q-card dark class="delete-dialog">
@@ -183,7 +187,15 @@ const error = ref(false)
 const target = ref(null)
 const deleting = ref(false)
 const pageSize = 20
+const nextPage = ref(1)
 let request
+
+const sentinel = {
+  cfg: { rootMargin: '0px 0px 400px' },
+  handler({ isIntersecting }) {
+    if (isIntersecting && !loading.value && !error.value && !target.value) void load()
+  },
+}
 
 const tabs = [
   { key: '', label: 'filter.all' },
@@ -285,16 +297,17 @@ function describe(row, time) {
 }
 
 async function load() {
+  const page = nextPage.value
+  if (!page) return
   request?.abort()
   const active = new AbortController()
   request = active
   loading.value = true
   error.value = false
-  const offset = Math.floor(items.value.length / pageSize) * pageSize
   try {
     const data = await getViewingHistory(
       {
-        page: offset / pageSize + 1,
+        page,
         per_page: pageSize,
         ...(kind.value ? { content_type: kind.value } : {}),
         ...(status.value ? { status: status.value } : {}),
@@ -302,9 +315,13 @@ async function load() {
       active.signal,
     )
     if (active.signal.aborted) return
+    const offset = (page - 1) * pageSize
     const combined = [...items.value.slice(0, offset), ...data.items]
     items.value = [...new Map(combined.map((row) => [row.guid, row])).values()]
     total.value = data.total
+    // Live updates can move a row across pages. Advance by the requested page
+    // even when deduplication leaves fewer than a full page of unique rows.
+    nextPage.value = data.items.length && page * pageSize < data.total ? page + 1 : null
   } catch {
     if (!active.signal.aborted) error.value = true
   } finally {
@@ -318,6 +335,8 @@ async function forget() {
   try {
     if (await removeItem(target.value.row, items)) {
       total.value = Math.max(0, total.value - 1)
+      // Deletion shifts server offsets. Refill the partial page on the next scroll.
+      if (nextPage.value) nextPage.value = Math.floor(items.value.length / pageSize) + 1
       target.value = null
       if (!items.value.length && total.value) void load()
     } else {
@@ -332,6 +351,7 @@ watch(
   () => {
     items.value = []
     total.value = 0
+    nextPage.value = 1
     void load()
   },
   { immediate: true },

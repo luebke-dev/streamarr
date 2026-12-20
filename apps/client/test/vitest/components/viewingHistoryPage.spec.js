@@ -1,4 +1,5 @@
 import { flushPromises, mount } from '@vue/test-utils'
+import { Intersection } from 'quasar'
 import { nextTick } from 'vue'
 import { afterEach, expect, it, vi } from 'vitest'
 import ViewingHistoryPage from 'src/pages/ViewingHistoryPage.vue'
@@ -29,15 +30,32 @@ const sample = (num = 0) => ({
   last_watched_at: new Date().toISOString(),
 })
 
-let wrapper
+const firstPage = () => Array.from({ length: 20 }, (_, i) => sample(i))
+let wrapper, intersect
 function mountPage() {
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(callback) {
+        this.callback = callback
+      }
+      observe(target) {
+        intersect = (isIntersecting = true) => this.callback([{ target, isIntersecting }])
+      }
+      unobserve() {
+        intersect = null
+      }
+    },
+  )
   wrapper = mount(ViewingHistoryPage, {
-    global: { stubs: { QPage: { template: '<div><slot /></div>' } } },
+    global: { directives: { Intersection }, stubs: { QPage: { template: '<div><slot /></div>' } } },
   })
 }
 afterEach(() => {
   wrapper?.unmount()
-  vi.clearAllMocks()
+  intersect = null
+  vi.unstubAllGlobals()
+  vi.resetAllMocks()
 })
 it('groups by calendar day and reuses episode navigation and display titles', async () => {
   const older = new Date()
@@ -91,8 +109,70 @@ it('discards late results after changing filters and distinguishes errors from e
   await nextTick()
   expect(wrapper.text()).toContain('viewingHistory.noMatches')
 })
+it('prefetches once at the end and advances past overlapping pages without a button', async () => {
+  getViewingHistory.mockResolvedValueOnce({ items: firstPage(), total: 41 })
+  mountPage()
+  await flushPromises()
+  expect(wrapper.text()).not.toContain('viewingHistory.loadMore')
+  intersect(false)
+  expect(getViewingHistory).toHaveBeenCalledTimes(1)
+  let finish
+  getViewingHistory.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+  intersect()
+  await nextTick()
+  expect(intersect).toBeNull()
+  expect(wrapper.find('[role="status"]').exists()).toBe(true)
+  expect(wrapper.findAll('.watch')).toHaveLength(20)
+  finish({ items: Array.from({ length: 20 }, (_, i) => sample(i + 19)), total: 41 })
+  await flushPromises()
+  expect(wrapper.findAll('.watch')).toHaveLength(39)
+  getViewingHistory.mockResolvedValueOnce({ items: [sample(39)], total: 41 })
+  intersect()
+  await flushPromises()
+  expect(getViewingHistory.mock.calls.map(([params]) => params.page)).toEqual([1, 2, 3])
+  expect(wrapper.findAll('.watch')).toHaveLength(40)
+  expect(intersect).toBeNull()
+  expect(wrapper.find('[role="status"]').exists()).toBe(false)
+})
+it('keeps the existing entries and retries a failed page only on request', async () => {
+  getViewingHistory.mockResolvedValueOnce({ items: firstPage(), total: 21 })
+  mountPage()
+  await flushPromises()
+  getViewingHistory.mockRejectedValueOnce(new Error('offline'))
+  intersect()
+  await flushPromises()
+  expect(intersect).toBeNull()
+  expect(wrapper.findAll('.watch')).toHaveLength(20)
+  getViewingHistory.mockResolvedValueOnce({ items: [sample(20)], total: 21 })
+  await wrapper.find('[role="alert"] button').trigger('click')
+  await flushPromises()
+  expect(getViewingHistory.mock.calls.map(([params]) => params.page)).toEqual([1, 2, 2])
+  expect(wrapper.findAll('.watch')).toHaveLength(21)
+  expect(intersect).toBeNull()
+})
+it('cancels a pending scroll on filter change and stops on an empty page', async () => {
+  getViewingHistory.mockResolvedValueOnce({ items: firstPage(), total: 24 })
+  mountPage()
+  await flushPromises()
+  let finish
+  getViewingHistory.mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)))
+  intersect()
+  getViewingHistory.mockResolvedValueOnce({ items: firstPage(), total: 22 })
+  wrapper.vm.kind = 'episode'
+  await flushPromises()
+  expect(getViewingHistory.mock.calls[1][1].aborted).toBe(true)
+  finish({ items: [sample(23)], total: 24 })
+  await flushPromises()
+  getViewingHistory.mockResolvedValueOnce({ items: [], total: 22 })
+  intersect()
+  await flushPromises()
+  expect(getViewingHistory.mock.calls.map(([params]) => params.page)).toEqual([1, 2, 1, 2])
+  expect(getViewingHistory.mock.lastCall[0].content_type).toBe('episode')
+  expect(wrapper.findAll('.watch')).toHaveLength(20)
+  expect(intersect).toBeNull()
+})
 it('fills the page after removing an entry and only removes after confirmation', async () => {
-  const page = Array.from({ length: 20 }, (_, i) => sample(i))
+  const page = firstPage()
   getViewingHistory.mockResolvedValueOnce({ items: page, total: 22 })
   mountPage()
   await flushPromises()
@@ -102,10 +182,12 @@ it('fills the page after removing an entry and only removes after confirmation',
   await wrapper.vm.forget()
   expect(deleteViewingHistoryItem).toHaveBeenCalledWith('history-0')
   getViewingHistory.mockResolvedValueOnce({ items: [...page.slice(1), sample(20)], total: 21 })
-  await wrapper.vm.load()
+  intersect()
+  await flushPromises()
   expect(getViewingHistory.mock.lastCall[0].page).toBe(1)
   getViewingHistory.mockResolvedValueOnce({ items: [sample(21)], total: 21 })
-  await wrapper.vm.load()
+  intersect()
+  await flushPromises()
   expect(getViewingHistory.mock.lastCall[0].page).toBe(2)
   expect(wrapper.findAll('.watch')).toHaveLength(21)
   expect(wrapper.find('.secondary').text()).toContain('S01E02')
