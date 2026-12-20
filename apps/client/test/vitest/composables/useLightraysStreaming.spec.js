@@ -977,7 +977,7 @@ describe('Android Lightrays integration', () => {
       expect(stream.stats.value.target).toBe(16)
       expect(stream.stats.value.reduced).toBe(false)
       socket.send.mockClear()
-      expect(stream.stats.value.rtt).toBe('21')
+      expect(stream.stats.value.rtt).toBe(21)
       expect(stream.stats.value.stalled).toBe(false)
       for (let i = 0; i < 2; i++) await sample(0, true)
       expect(stream.stats.value.stalled).toBe(true)

@@ -82,6 +82,7 @@ pub(crate) struct Compositor {
 /// without touching the compositor.
 pub(crate) struct Webrtc {
     output_size: (u32, u32),
+    rtt: crate::pipeline::timing::PeerRtt,
     pub(crate) pipeline: gst::Pipeline,
     pub(crate) webrtcbin: gst::Element,
     pub(crate) subscription: crate::pipeline::bridge::Subscription,
@@ -777,6 +778,7 @@ impl StreamSession {
 
         inner.webrtc = Some(Webrtc {
             output_size: (out_w, out_h),
+            rtt: Default::default(),
             pipeline,
             webrtcbin,
             subscription,
@@ -1028,7 +1030,15 @@ impl StreamSession {
     }
 
     pub fn timing_report(&self) -> String {
-        self.timing.lock().report()
+        // Never hold the session lock while emitting signals into GStreamer.
+        let peer = self.inner.try_lock().and_then(|inner| {
+            inner
+                .webrtc
+                .as_ref()
+                .map(|w| (w.webrtcbin.clone(), w.rtt.clone()))
+        });
+        let rtt_ms = peer.and_then(|(bin, rtt)| rtt.poll(&bin));
+        self.timing.lock().report(rtt_ms)
     }
 
     pub fn tune_peer(&self, bitrate: u32, fps: u32) {

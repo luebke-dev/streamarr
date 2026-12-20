@@ -421,7 +421,7 @@ export function useLightraysStreaming({
       onDetached?.()
     } else if (msg.type === 'timing') {
       const ms = (n) => (Number.isFinite(n) && n >= 0 ? n : null)
-      timing = { captureMs: ms(msg.capture_ms), encodeMs: ms(msg.encode_ms) }
+      timing = { captureMs: ms(msg.capture_ms), encodeMs: ms(msg.encode_ms), rtcpRtt: ms(msg.rtt_ms) }
       timingAt = performance.now()
     } else if (msg.type === 'rumble') {
       rumble(msg)
@@ -1711,7 +1711,8 @@ export function useLightraysStreaming({
       const current = pc
       const s = await current.getStats()
       if (pc !== current) return
-      const { rtt, route, availableMbps, payload } = gameTransport(s)
+      const recentTiming = performance.now() - timingAt < 3000 ? timing : undefined
+      const { rtt, route, availableMbps, payload } = gameTransport(s, recentTiming?.rtcpRtt ?? 0)
       receivedBytes += payload >= lastPayload ? payload - lastPayload : payload
       lastPayload = payload
       let jitter = 0
@@ -1817,7 +1818,7 @@ export function useLightraysStreaming({
             processMs,
             inputProbe: s.inputProbe,
             inputDispatchMs: s.inputDispatchMs,
-            ...(now - timingAt < 3000 ? timing : {}),
+            ...recentTiming,
             renderMs: s.renderMs,
             frequency: s.frequency,
             gccMbps: estimate(),

@@ -27,6 +27,17 @@ it('shows only enabled fields and puts media before broadcast', () => {
   expect(hud).toMatchObject({ locked: true, rumble: 67 })
 })
 
+it.each([
+  [0.3, '<1 ms'],
+  [17.6, '18 ms'],
+  [0, null],
+  [NaN, null],
+  [null, null],
+])('distinguishes a fast LAN ping from a missing measurement (%s)', (rtt, label) => {
+  const hud = desktopGameHud({ ...base, stats: { rtt } })
+  expect(hud.lines.slice(1)).toEqual(label ? [label] : [])
+})
+
 it('bounds chat, strips controls and ignores expired messages and private fields', () => {
   const messages = Array.from({ length: 8 }, (_, i) => ({
     name: 'Viewer',

@@ -203,7 +203,9 @@ impl ReceiverPeer {
                 };
                 match row.get::<gst_webrtc::WebRTCStatsType>("type") {
                     Ok(gst_webrtc::WebRTCStatsType::CandidatePair) => {
-                        rtt = millis("current-round-trip-time").or(rtt);
+                        rtt = millis("current-round-trip-time")
+                            .filter(|v| *v > 0.)
+                            .or(rtt);
                     }
                     Ok(gst_webrtc::WebRTCStatsType::InboundRtp)
                         if row.get::<String>("kind").ok().as_deref() == Some("video") =>
@@ -365,6 +367,7 @@ fn run_inner(
             .is_some_and(|p| p.supports_mode(options.relative));
     }
     let mut timing_at = std::time::Instant::now();
+    let mut rtcp_rtt = None;
     let mut last_frames = 0;
     let mut last_bytes = 0;
     let mut last_lost = 0;
@@ -598,10 +601,12 @@ fn run_inner(
             if let ServerMessage::Timing {
                 capture_ms,
                 encode_ms,
+                rtt_ms,
             } = &message
             {
                 rates.capture_ms = *capture_ms;
                 rates.encode_ms = *encode_ms;
+                rtcp_rtt = *rtt_ms;
                 timing_at = std::time::Instant::now();
                 continue;
             }
@@ -618,6 +623,7 @@ fn run_inner(
             if let ServerMessage::Offer { sdp } = &message {
                 rates.capture_ms = None;
                 rates.encode_ms = None;
+                rtcp_rtt = None;
                 if offered {
                     if let Some(volume) = audio_volume.take() {
                         volume.set_property("mute", true);
@@ -825,6 +831,7 @@ fn run_inner(
             if timing_at.elapsed().as_secs() >= 3 {
                 rates.capture_ms = None;
                 rates.encode_ms = None;
+                rtcp_rtt = None;
             }
             rates.packets_lost = lost;
             rates.packets_received = received;
@@ -832,7 +839,9 @@ fn run_inner(
             {
                 let mut m = peer.metrics.lock().unwrap();
                 rates.decode_ms = m.take_decode_ms();
-                rates.rtt_ms = m.rtt;
+                // Receive-only webrtcbin often omits ICE pair RTT. The sender
+                // measures this same peer via the client's RTCP reports.
+                rates.rtt_ms = m.rtt.or(rtcp_rtt);
                 rates.jitter_ms = m.jitter;
             }
             screen.update_stats(dimensions, rates.fps, rates.mbps, lost, lost > last_lost);

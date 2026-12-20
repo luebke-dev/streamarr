@@ -1,5 +1,5 @@
 // Use the active transport, not a standby pair that also passed ICE checks.
-export function gameTransport(report) {
+export function gameTransport(report, rtcpRtt = 0) {
   let selected,
     pair,
     payload = 0
@@ -13,9 +13,10 @@ export function gameTransport(report) {
   pair = report.get(selected) ?? pair
   const local = report.get(pair?.localCandidateId)?.candidateType
   const remote = report.get(pair?.remoteCandidateId)?.candidateType
+  const iceRtt = pair?.currentRoundTripTime * 1000
   return {
     route: local === 'relay' || remote === 'relay' ? 'turn' : local && remote ? 'direct' : null,
-    rtt: pair?.currentRoundTripTime ? (pair.currentRoundTripTime * 1000).toFixed(0) : 0,
+    rtt: Number.isFinite(iceRtt) && iceRtt > 0 ? iceRtt : rtcpRtt,
     availableMbps:
       pair?.availableIncomingBitrate > 0
         ? pair.availableIncomingBitrate / 1e6
@@ -24,6 +25,12 @@ export function gameTransport(report) {
           : undefined,
     payload,
   }
+}
+
+// Keep the measurement numeric for adaptation and history. Only round for display.
+export function pingLabel(ms) {
+  if (!Number.isFinite(ms) || ms <= 0) return null
+  return ms < 1 ? '<1' : String(Math.round(ms))
 }
 
 export function relayProjection(usage, now = Date.now()) {

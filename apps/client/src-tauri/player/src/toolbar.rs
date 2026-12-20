@@ -472,6 +472,7 @@ impl LiveStats {
         // An unknown RTT prints as a dash rather than as zero: "0 ms" is a claim
         // about the link, and before ICE has settled there is nothing to claim.
         let rtt = match self.rtt_ms {
+            Some(ms) if ms > 0. && ms < 1. => "<1 ms".to_string(),
             Some(ms) => format!("{ms:.0} ms"),
             None => "—".to_string(),
         };

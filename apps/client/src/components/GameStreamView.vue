@@ -760,7 +760,7 @@
                 :class="{ slow: health === 'qualityPoor', fair: health === 'qualityFair' }"
                 :title="$t('playPage.' + health)"
               >
-                <q-icon name="mdi-signal" size="15px" /> {{ stats?.rtt > 0 ? stats.rtt : '—' }} ms
+                <q-icon name="mdi-signal" size="15px" /> {{ ping ?? '—' }} ms
               </span>
             </span>
             <span
@@ -773,7 +773,7 @@
               <span>Mbit/s</span>
             </span>
             <span v-else-if="!touchDevice" class="stats-text text-caption text-grey-5 q-ml-sm">
-              {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ stats.rtt }}ms
+              {{ stats.mbps }} Mbps | {{ stats.fps }} fps | {{ ping ?? '—' }} ms
             </span>
             <span
               v-if="
@@ -1186,6 +1186,7 @@ import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { shortcutMap } from 'src/utils/gameShortcuts'
 import { useI18n } from 'vue-i18n'
 import { desktopGameHud } from 'src/utils/desktopGameHud'
+import { pingLabel } from 'src/utils/gameDiagnostics'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { invoke } from '@tauri-apps/api/core'
 import TouchKeyboard from './TouchKeyboard.vue'
@@ -1555,17 +1556,18 @@ const stats = computed(() => {
     reduced: stream.stats?.value?.reduced,
     target: stream.stats?.value?.target,
     mbps: info.mbps?.toFixed(1) ?? '—',
-    rtt: info.rtt_ms == null ? '—' : Math.round(info.rtt_ms),
+    rtt: info.rtt_ms,
     jitter: info.jitter_ms?.toFixed(1) ?? '—',
   }
 })
+const ping = computed(() => pingLabel(stats.value?.rtt))
 const latencyStages = computed(() => {
   const s = stats.value
   const ms = (n) => (Number.isFinite(n) ? n.toFixed(1) : null)
   return [
     { label: 'playPage.gameCapture', value: !interrupted.value ? ms(s?.captureMs) : null },
     { label: 'playPage.gameEncode', value: !interrupted.value ? ms(s?.encodeMs) : null },
-    { label: 'playPage.gameNetworkRtt', value: s?.rtt > 0 ? s.rtt : null },
+    { label: 'playPage.gameNetworkRtt', value: ping.value },
     {
       label: 'playPage.gameDecode',
       value: !interrupted.value && s?.decodeTime > 0 ? s.decodeTime : null,

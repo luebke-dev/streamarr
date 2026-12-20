@@ -29,7 +29,10 @@ it('classifies the selected pair, including a relay on the server side only', ()
     ['audio', { type: 'inbound-rtp', bytesReceived: 200 }],
     ['video', { type: 'inbound-rtp', bytesReceived: 800 }],
   ])
-  expect(gameTransport(report)).toMatchObject({ route: 'turn', rtt: '35', payload: 1000 })
+  expect(gameTransport(report, 20)).toMatchObject({ route: 'turn', rtt: 35, payload: 1000 })
+  report.get('active').currentRoundTripTime = 0
+  expect(gameTransport(report, 0.7).rtt).toBe(0.7)
+  expect(gameTransport(report).rtt).toBe(0)
   report.set('remote', { candidateType: 'srflx' })
   expect(gameTransport(report).route).toBe('direct')
   report.delete('local')

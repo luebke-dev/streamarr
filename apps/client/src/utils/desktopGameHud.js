@@ -1,3 +1,5 @@
+import { pingLabel } from './gameDiagnostics'
+
 // Only display fields go to the local SDL window. Never relay chat to the host.
 function line(parts) {
   const clean = parts
@@ -26,6 +28,7 @@ export function desktopGameHud({
   buttons = [],
 }) {
   const live = broadcast?.status === 'live'
+  const ping = pingLabel(stats?.rtt)
   const lines = [
     line([
       shown('gameClock') && clock,
@@ -34,7 +37,7 @@ export function desktopGameHud({
     ]),
     line([
       shown('fpsPing') && Number.isFinite(stats?.fps) && Math.round(stats.fps) + ' FPS',
-      shown('fpsPing') && Number.isFinite(stats?.rtt) && stats.rtt + ' ms',
+      shown('fpsPing') && ping && ping + ' ms',
       shown('gameBitrate') && Number.isFinite(Number(stats?.mbps)) && stats.mbps + ' Mbit/s',
     ]),
     media?.title && line([media.title, media.detail]),

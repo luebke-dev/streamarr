@@ -51,6 +51,7 @@ pub enum ServerMessage {
     Timing {
         capture_ms: Option<f64>,
         encode_ms: Option<f64>,
+        rtt_ms: Option<f64>,
     },
     /// Controller vibration requested by the game.
     Rumble {
@@ -109,6 +110,9 @@ impl ServerMessage {
             "timing" => Some(Self::Timing {
                 capture_ms: value["capture_ms"].as_f64().filter(|n| *n >= 0.),
                 encode_ms: value["encode_ms"].as_f64().filter(|n| *n >= 0.),
+                rtt_ms: value["rtt_ms"]
+                    .as_f64()
+                    .filter(|n| n.is_finite() && *n > 0.),
             }),
             "rumble" => Some(Self::Rumble {
                 player: value.get("player")?.as_u64()?.try_into().ok()?,
@@ -411,6 +415,27 @@ mod tests {
         )
         .is_none());
     }
+    #[test]
+    fn timing_accepts_submillisecond_rtt_and_older_servers() {
+        for (field, expected) in [
+            ("", None),
+            (r#","rtt_ms":null"#, None),
+            (r#","rtt_ms":-2"#, None),
+            (r#","rtt_ms":0"#, None),
+            (r#","rtt_ms":0.35"#, Some(0.35)),
+        ] {
+            let frame = format!(r#"{{"type":"timing","capture_ms":1.5{field}}}"#);
+            assert_eq!(
+                ServerMessage::parse(&frame),
+                Some(ServerMessage::Timing {
+                    capture_ms: Some(1.5),
+                    encode_ms: None,
+                    rtt_ms: expected,
+                })
+            );
+        }
+    }
+
     #[test]
     fn parses_offer() {
         let msg = ServerMessage::parse(r#"{"type":"offer","sdp":"v=0..."}"#);
