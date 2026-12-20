@@ -360,6 +360,8 @@ class TestPlaylists:
             json={
                 "name": "Updated",
                 "description": "New description",
+                "name_translations": {"de-DE": "Meine Auswahl"},
+                "description_translations": {"de-DE": "Meine Favoriten"},
                 "visibility": "public",
                 "tags": "updated,movies",
             },
@@ -371,6 +373,21 @@ class TestPlaylists:
         assert data["description"] == "New description"
         assert data["visibility"] == "PUBLIC"
         assert data["tags"] == "updated,movies"
+        detail = await client.get(f"/api/playlists/{playlist_id}", headers=user_headers)
+        assert detail.status_code == 200
+        assert detail.json()["name_translations"] == {"de-DE": "Meine Auswahl"}
+        assert detail.json()["description_translations"] == {"de-DE": "Meine Favoriten"}
+
+        # Clearing visible tags in the editor must keep this a playable list.
+        cleared = await client.put(
+            f"/api/playlists/{playlist_id}", headers=user_headers, json={"tags": None}
+        )
+        assert cleared.status_code == 200
+        assert not cleared.json()["tags"]
+        queue = await client.get(
+            f"/api/playlists/{playlist_id}/queue", headers=user_headers
+        )
+        assert queue.status_code == 200
 
     async def test_admin_can_update_user_playlist(
         self,

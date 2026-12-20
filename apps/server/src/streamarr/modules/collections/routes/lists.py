@@ -832,6 +832,8 @@ class PlaylistCreate(BaseModel):
 class PlaylistUpdate(BaseModel):
     name: str | None = None
     description: str | None = None
+    name_translations: dict[str, str] | None = None
+    description_translations: dict[str, str] | None = None
     visibility: ListVisibility | None = None
     tags: str | None = None
     poster_path: str | None = None
@@ -1071,6 +1073,7 @@ async def update_playlist(
     if "tags" in update_data:
         update_data["tags"] = _tagged(update_data["tags"], PLAYLIST_TAG)
     updated = await ListService(db).update(playlist, ListUpdate(**update_data))
+    await clear_rendered_layout_cache("list_changed")
     logger.info("User %s updated playlist %s", current_user.guid, playlist_id)
     return _to_playlist_read(updated)
 
