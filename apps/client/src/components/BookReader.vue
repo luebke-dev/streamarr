@@ -127,7 +127,7 @@
       />
     </div>
 
-    <!-- Navigation overlay for EPUB -->
+    <!-- Reserve space for navigation when the reader paginates the book. -->
     <div v-if="readable && !failed" class="epub-nav">
       <q-btn
         flat
@@ -166,6 +166,7 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { getBookViewingHistory, saveViewingHistory } from 'src/services/mediaComponentsService'
 import { bookGestures } from 'src/utils/bookGestures'
+import { registerEpubStyles } from 'src/utils/epubStyles'
 import { openPages } from 'src/services/bookPages'
 import { logger } from 'src/utils/logger'
 
@@ -393,6 +394,7 @@ async function initEpub() {
 
     const [, saved] = await Promise.all([book.ready, loadSavedProgress()])
     if (disposed) return
+    registerEpubStyles(book, rendition)
     bookTitle.value = book.packaging?.metadata?.title
     collectChapters(book.navigation?.toc)
     let cfi = saved?.reading_cfi
@@ -481,10 +483,12 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .book-reader {
-  width: 100%;
-  height: 100dvh;
+  /* The enclosing QPage already accounts for the app header and mobile footer. */
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr);
   background: var(--reader-bg);
-  position: relative;
 }
 
 .book-toolbar {
@@ -511,7 +515,8 @@ onBeforeUnmount(() => {
 
 .epub-container {
   width: 100%;
-  height: calc(100dvh - 112px);
+  height: 100%;
+  min-height: 0;
   padding: 0 3vw;
 }
 
@@ -535,7 +540,7 @@ onBeforeUnmount(() => {
   margin-top: 12px;
 }
 .page-scroll {
-  height: calc(100dvh - 112px);
+  min-height: 0;
   overflow: auto;
   overscroll-behavior: contain;
 }
@@ -546,17 +551,12 @@ onBeforeUnmount(() => {
 }
 
 .epub-nav {
-  position: fixed;
-  bottom: 0;
-  left: 0;
-  right: 0;
   height: 60px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 24px;
-  background: rgba(0, 0, 0, 0.8);
-  z-index: 10;
+  background: #171717;
 }
 
 .progress-info {
