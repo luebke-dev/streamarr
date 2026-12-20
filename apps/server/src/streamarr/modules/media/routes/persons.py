@@ -118,6 +118,7 @@ async def get_person(
     current_user: CurrentUser,
     person_guid: uuid.UUID,
     background_tasks: BackgroundTasks,
+    auto_import: bool = True,
 ):
     """Get a specific person by GUID. Auto-triggers filmography import if not yet imported."""
     service = PersonService(db)
@@ -127,17 +128,21 @@ async def get_person(
         raise HTTPException(status_code=404, detail="Person not found")
 
     # Auto-trigger filmography import if not yet done or stale
-    if person.tmdb_id and (
-        not person.metadata_imported
-        or (
-            person.metadata_imported_at
-            and datetime.now(UTC)
-            - (
-                person.metadata_imported_at.replace(tzinfo=UTC)
-                if person.metadata_imported_at.tzinfo is None
-                else person.metadata_imported_at
+    if (
+        auto_import
+        and person.tmdb_id
+        and (
+            not person.metadata_imported
+            or (
+                person.metadata_imported_at
+                and datetime.now(UTC)
+                - (
+                    person.metadata_imported_at.replace(tzinfo=UTC)
+                    if person.metadata_imported_at.tzinfo is None
+                    else person.metadata_imported_at
+                )
+                > REIMPORT_THRESHOLD
             )
-            > REIMPORT_THRESHOLD
         )
     ):
         background_tasks.add_task(_trigger_filmography_import, person.guid)

@@ -520,13 +520,6 @@ function onSentinel(entry) {
   padding-bottom: 6px;
 }
 
-.results-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(clamp(148px, 11vw, 220px), 1fr));
-  gap: 16px;
-  align-items: start;
-}
-
 .skeleton-card__poster {
   width: 100%;
   aspect-ratio: 2 / 3;
@@ -571,11 +564,6 @@ function onSentinel(entry) {
 }
 
 @media (max-width: 768px) {
-  .results-grid {
-    gap: 12px;
-    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
-  }
-
   .results-toolbar {
     align-items: stretch;
     flex-direction: column;
@@ -590,11 +578,6 @@ function onSentinel(entry) {
 @media (max-width: 480px) {
   .search-results-page {
     padding: 12px;
-  }
-
-  .results-grid {
-    gap: 10px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 </style>

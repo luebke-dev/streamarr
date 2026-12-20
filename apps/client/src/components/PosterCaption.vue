@@ -1,15 +1,22 @@
 <template>
   <div class="poster-caption">
     <strong>{{ item.title }}</strong>
-    <div class="ellipsis">{{ platform || year || subtitle }}</div>
+    <div class="ellipsis" :title="credit || undefined">{{ caption }}</div>
   </div>
 </template>
 <script setup>
 import { computed } from 'vue'
-const props = defineProps({ item: { type: Object, required: true }, subtitle: String })
+const props = defineProps({
+  item: { type: Object, required: true },
+  subtitle: String,
+  credit: String,
+})
 const platform = computed(() => props.item.platforms?.map?.((p) => p.name || p).join(' · '))
 const year = computed(() =>
   String(props.item.release_date || props.item.first_air_date || props.item.year || '').slice(0, 4),
+)
+const caption = computed(() =>
+  [platform.value || year.value || props.subtitle, props.credit].filter(Boolean).join(' · '),
 )
 </script>
 <style scoped>

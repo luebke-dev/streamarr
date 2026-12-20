@@ -9,6 +9,25 @@
   padding: 0 var(--library-gutter);
 }
 
+// Search, its loading placeholders and person credits share the same grid.
+// SearchGrid measures the rendered tracks to virtualize full rows.
+.results-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(clamp(148px, 11vw, 220px), 1fr));
+  gap: 16px;
+  align-items: start;
+
+  @media (max-width: 768px) {
+    gap: 12px;
+    grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  }
+
+  @media (max-width: 480px) {
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .section-header {
   display: flex;
   justify-content: space-between;

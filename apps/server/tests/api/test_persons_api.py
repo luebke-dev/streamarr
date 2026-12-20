@@ -12,8 +12,6 @@ from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.models.person import MediaCast, Person
 from streamarr.modules.users.models.user import User
 
-from .conftest import auth_headers
-
 
 @pytest.fixture
 async def test_person(db_session: AsyncSession) -> Person:
@@ -124,6 +122,21 @@ class TestSearchPersons:
 # GET /api/persons/{person_guid}
 # ---------------------------------------------------------------------------
 class TestGetPerson:
+    async def test_polling_does_not_enqueue_the_import_again(
+        self, client, user_headers, test_person, monkeypatch
+    ):
+        queued = []
+        monkeypatch.setattr(
+            "streamarr.modules.media.routes.persons._trigger_filmography_import",
+            queued.append,
+        )
+        url = f"/api/persons/{test_person.guid}"
+        for suffix in ("", "?auto_import=false", "?auto_import=false"):
+            response = await client.get(url + suffix, headers=user_headers)
+            assert response.status_code == 200
+            assert response.json()["name"] == test_person.name
+        assert queued == [test_person.guid]
+
     async def test_get_person_found(
         self,
         client: AsyncClient,

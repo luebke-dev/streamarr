@@ -4461,6 +4461,11 @@ export default {
   person: {
     movies: 'Movies',
     shows: 'TV Shows',
+    info: 'Info',
+    biography: 'Biography',
+    loadFailed: 'This person could not be loaded.',
+    creditsFailed: 'The filmography could not be loaded.',
+    importFailed: 'The filmography could not be updated.',
     noCredits: 'No filmography available yet.',
     loadingCredits: 'Loading filmography...',
     refreshFilmography: 'Refresh',

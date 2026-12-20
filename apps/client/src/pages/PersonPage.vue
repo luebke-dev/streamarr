@@ -1,546 +1,387 @@
 <template>
-  <div class="person-page">
-    <!-- Loading -->
-    <MediaLoadingState v-if="loading" />
-
-    <!-- Error -->
-    <div v-else-if="error" class="flex flex-center column" style="min-height: 60vh">
-      <q-icon name="mdi-alert-circle" size="64px" color="negative" class="q-mb-md" />
-      <p class="text-grey-5">{{ error }}</p>
-      <q-btn
-        flat
-        color="primary"
-        icon="mdi-arrow-left"
-        :label="$t('common.back')"
-        @click="$router.back()"
-      />
+  <div class="person-page section-container">
+    <MediaLoadingState v-if="!person && loading" />
+    <div v-else-if="!person" class="flex flex-center column q-py-xl">
+      <q-icon name="mdi-alert-circle" size="48px" color="negative" class="q-mb-md" />
+      <p role="alert">{{ $t('person.loadFailed') }}</p>
+      <q-btn flat icon="mdi-arrow-left" :label="$t('common.back')" @click="$router.back()" />
     </div>
 
-    <!-- Person Details -->
-    <div v-else-if="person" class="person-content q-pa-xl">
-      <!-- Back button -->
+    <template v-else>
       <q-btn
         flat
         dense
+        no-caps
         icon="mdi-arrow-left"
         :label="$t('common.back')"
-        text-color="white"
-        class="q-mb-lg"
+        class="person-back"
         @click="$router.back()"
       />
 
-      <!-- Person Header -->
-      <div class="row q-gutter-xl q-mb-xl">
-        <!-- Profile Photo -->
+      <header class="person-header">
         <div class="person-photo-container">
           <ArtworkImage
             v-if="person.profile_path"
             :src="getTmdbImageUrl(person.profile_path, 'w342')"
             :ratio="2 / 3"
-            class="person-photo rounded-borders"
-          >
-            <template #error>
-              <div class="absolute-full flex flex-center bg-grey-8 rounded-borders">
-                <q-icon name="mdi-account" size="96px" color="grey-6" />
-              </div>
-            </template>
-          </ArtworkImage>
-          <div v-else class="person-photo-placeholder flex flex-center bg-grey-8 rounded-borders">
-            <q-icon name="mdi-account" size="96px" color="grey-6" />
-          </div>
+            alt=""
+            @error="photoFailed = true"
+          />
+          <q-icon
+            v-if="!person.profile_path || photoFailed"
+            name="mdi-account"
+            size="0.62em"
+            color="grey-6"
+            class="absolute-center"
+          />
         </div>
 
-        <!-- Person Info -->
-        <div class="col">
-          <h3 class="text-white q-mt-none q-mb-sm">{{ person.name }}</h3>
-          <div v-if="person.known_for_department" class="text-grey-5 text-subtitle1 q-mb-sm">
-            {{ person.known_for_department }}
+        <div class="person-heading">
+          <h1>{{ person.name }}</h1>
+          <div v-if="department" class="person-department">{{ department }}</div>
+          <div class="person-facts">
+            <span v-if="person.birthday">
+              <q-icon name="mdi-cake-variant-outline" />
+              <span>
+                {{ formatAirDate(person.birthday, locale) }}
+                <template v-if="person.deathday">
+                  – {{ formatAirDate(person.deathday, locale) }}</template
+                >
+                <template v-else-if="age"> ({{ age }})</template>
+              </span>
+            </span>
+            <span v-if="person.place_of_birth">
+              <q-icon name="mdi-map-marker-outline" />
+              <span>{{ person.place_of_birth }}</span>
+            </span>
           </div>
+        </div>
+      </header>
 
-          <div v-if="person.external_links?.length" class="person-links q-mb-md">
+      <q-tabs
+        v-if="tabs.length"
+        :model-value="activeTab"
+        dense
+        no-caps
+        inline-label
+        align="left"
+        active-color="white"
+        indicator-color="primary"
+        class="person-tabs"
+        :aria-label="person.name"
+        @update:model-value="selectedTab = $event"
+      >
+        <q-tab
+          v-for="tab in tabs"
+          :key="tab.name"
+          :name="tab.name"
+          :id="'person-tab-' + tab.name"
+          :label="tab.label"
+          aria-controls="person-panel"
+        >
+          <span v-if="tab.items" class="tab-count">{{ tab.items.length }}</span>
+        </q-tab>
+      </q-tabs>
+
+      <div
+        v-if="creditsError || importError"
+        role="alert"
+        class="row items-center q-gutter-sm q-mb-md"
+      >
+        <span>{{ $t(importError ? 'person.importFailed' : 'person.creditsFailed') }}</span>
+        <q-btn flat no-caps dense icon="mdi-refresh" :label="$t('common.refresh')" @click="retry" />
+      </div>
+      <div
+        v-else-if="pending || (creditsLoading && !hasCredits)"
+        role="status"
+        class="row items-center q-mb-md text-grey-5"
+      >
+        <q-spinner size="18px" class="q-mr-sm" />
+        {{ $t(pending ? 'person.importingFilmography' : 'person.loadingCredits') }}
+      </div>
+
+      <div
+        v-if="activeTab"
+        id="person-panel"
+        role="tabpanel"
+        :aria-labelledby="'person-tab-' + activeTab"
+      >
+        <SearchGrid
+          v-if="activeTab !== 'info'"
+          :key="activeTab"
+          class="results-grid credits-grid"
+          :items="groups[activeTab]"
+          :card-type="getCardType"
+          v-slot="{ item }"
+        >
+          <div :key="item.guid" class="credit-item">
+            <PosterCard
+              :media="item"
+              :type="getCardType(item)"
+              :title="item.title || '—'"
+              :image-url="getPosterUrl(item)"
+              :subtitle="item.credit"
+              :couch-id="item.guid"
+              @click="$router.push('/media/' + item.guid)"
+            />
+            <PosterCaption :item="item" :credit="item.credit" />
+          </div>
+        </SearchGrid>
+
+        <div v-else class="person-info">
+          <div v-if="links.length" class="person-links">
             <q-btn
-              v-for="link in person.external_links"
-              :key="`${link.provider}:${link.provider_id || link.url}`"
+              v-for="link in links"
+              :key="link.href"
               :label="link.display_name"
-              :href="safeExternalHref(link.url)"
+              :href="link.href"
               target="_blank"
               rel="noopener noreferrer"
               icon-right="mdi-open-in-new"
-              color="blue-grey-7"
-              text-color="white"
               no-caps
+              outline
               dense
             />
           </div>
-
-          <!-- Biography metadata -->
-          <div v-if="person.birthday || person.place_of_birth" class="q-mb-md">
-            <div v-if="person.birthday" class="text-grey-5 text-body2">
-              <q-icon name="mdi-cake-variant" size="xs" class="q-mr-xs" />
-              {{ formatAirDate(person.birthday) }}
-              <span v-if="person.deathday"> — {{ formatAirDate(person.deathday) }}</span>
-              <span v-else-if="age"> ({{ age }})</span>
-            </div>
-            <div v-if="person.place_of_birth" class="text-grey-5 text-body2 q-mt-xs">
-              <q-icon name="mdi-map-marker" size="xs" class="q-mr-xs" />
-              {{ person.place_of_birth }}
-            </div>
-          </div>
-
-          <!-- Biography -->
-          <div v-if="person.biography" class="q-mb-md">
-            <p
-              class="text-grey-3 text-body2 person-biography"
-              :class="{ 'biography-collapsed': !biographyExpanded }"
-            >
-              {{ person.biography }}
-            </p>
-            <q-btn
-              v-if="person.biography.length > 500"
-              flat
-              dense
-              size="sm"
-              color="primary"
-              :label="
-                biographyExpanded
-                  ? $t('common.showLess', 'Show less')
-                  : $t('common.showMore', 'Show more')
-              "
-              @click="biographyExpanded = !biographyExpanded"
-            />
-          </div>
-
-          <!-- Import status -->
-          <div v-if="!person.metadata_imported && person.tmdb_id" class="q-mb-sm">
-            <q-chip color="info" text-color="white" icon="mdi-download" size="sm">
-              {{ $t('person.importingFilmography', 'Importing filmography...') }}
-            </q-chip>
-          </div>
+          <template v-if="person.biography">
+            <h2 class="section-title">{{ $t('person.biography') }}</h2>
+            <p class="person-biography">{{ person.biography }}</p>
+          </template>
         </div>
       </div>
 
-      <!-- Filmography -->
-      <div class="credits-section">
-        <!-- Movies -->
-        <div v-if="movieCredits.length > 0" class="q-mb-xl">
-          <h5 class="text-white q-mb-md">
-            {{ $t('person.movies', 'Movies') }}
-            <q-badge color="grey-7" class="q-ml-sm">{{ movieCredits.length }}</q-badge>
-          </h5>
-          <div class="credits-grid">
-            <div v-for="credit in movieCredits" :key="credit.media_item?.guid" class="credit-item">
-              <PosterCard
-                :media="credit.media_item"
-                type="movie"
-                :title="credit.media_item?.title || '—'"
-                :image-url="
-                  posterUrl(
-                    credit.media_item,
-                    () =>
-                      credit.media_item?.poster_path
-                        ? getTmdbImageUrl(credit.media_item.poster_path, 'w300')
-                        : null,
-                  )
-                "
-                :subtitle="credit.roles?.join(', ')"
-                @click="navigateToMedia(credit)"
-              />
-            </div>
-          </div>
-        </div>
-
-        <!-- Shows -->
-        <div v-if="showCredits.length > 0" class="q-mb-xl">
-          <h5 class="text-white q-mb-md">
-            {{ $t('person.shows', 'TV Shows') }}
-            <q-badge color="grey-7" class="q-ml-sm">{{ showCredits.length }}</q-badge>
-          </h5>
-          <div class="credits-grid">
-            <div v-for="credit in showCredits" :key="credit.media_item?.guid" class="credit-item">
-              <PosterCard
-                :media="credit.media_item"
-                type="show"
-                :title="credit.media_item?.title || '—'"
-                :image-url="
-                  posterUrl(
-                    credit.media_item,
-                    () =>
-                      credit.media_item?.poster_path
-                        ? getTmdbImageUrl(credit.media_item.poster_path, 'w300')
-                        : null,
-                  )
-                "
-                :subtitle="credit.roles?.join(', ')"
-                @click="navigateToMedia(credit)"
-              />
-            </div>
-          </div>
-        </div>
-
-        <!-- Loading filmography indicator -->
-        <div v-if="creditsLoading" class="text-center q-pa-lg">
-          <q-spinner-dots color="primary" size="32px" />
-          <div class="text-grey-5 q-mt-sm">
-            {{ $t('person.loadingCredits', 'Loading filmography...') }}
-          </div>
-        </div>
-
-        <!-- Empty state -->
-        <div
-          v-else-if="credits.length === 0 && !creditsLoading"
-          class="text-grey-5 q-mt-lg text-center"
-        >
-          <q-icon name="mdi-movie-open-outline" size="3em" class="q-mb-sm" />
-          <div>{{ $t('person.noCredits', 'No filmography available yet.') }}</div>
-          <q-btn
-            v-if="person.tmdb_id && !person.metadata_imported"
-            flat
-            color="primary"
-            icon="mdi-refresh"
-            :label="$t('person.refreshFilmography', 'Refresh')"
-            class="q-mt-md"
-            :loading="refreshing"
-            @click="refreshFilmography"
-          />
-        </div>
+      <div
+        v-if="!hasCredits && !pending && !creditsLoading && !creditsError && !importError"
+        class="text-grey-5 q-py-lg"
+      >
+        {{ $t('person.noCredits') }}
+        <q-btn
+          v-if="needsImport"
+          flat
+          dense
+          no-caps
+          icon="mdi-refresh"
+          :label="$t('person.refreshFilmography')"
+          @click="retry"
+        />
       </div>
-    </div>
+    </template>
   </div>
 </template>
 
 <script setup>
-import MediaLoadingState from 'src/components/MediaLoadingState.vue'
+import { computed, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { ref, computed, watch, onUnmounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import {
-  getPerson,
-  getPersonCredits,
-  importPersonFilmography,
-} from 'src/services/userMediaService'
-import { getTmdbImageUrl, formatAirDate } from 'src/composables/useMediaFormatters'
-import { posterUrl } from 'src/utils/posters'
+import MediaLoadingState from 'src/components/MediaLoadingState.vue'
+import PosterCard from 'src/components/PosterCard.vue'
+import PosterCaption from 'src/components/PosterCaption.vue'
+import SearchGrid from 'src/components/SearchGrid.vue'
 import { safeExternalHref } from 'src/composables/useExternalLinks'
-import { useWebSocket } from 'src/composables/useWebSocket'
-import PosterCard from 'components/PosterCard.vue'
-import { logger } from 'src/utils/logger'
+import { getTmdbImageUrl, formatAirDate } from 'src/composables/useMediaFormatters'
+import { useMediaTypeMapping } from 'src/composables/useMediaTypeMapping'
+import { usePersonFilmography } from 'src/composables/usePersonFilmography'
 
+const { t, te, locale } = useI18n()
 const route = useRoute()
-const router = useRouter()
+const { getCardType, getPosterUrl } = useMediaTypeMapping()
+const selectedTab = ref(null)
+const photoFailed = ref(false)
+const guid = computed(() => route.params.guid)
+const {
+  person,
+  loading,
+  creditsLoading,
+  creditsError,
+  importError,
+  needsImport,
+  pending,
+  groups,
+  retry,
+} = usePersonFilmography(guid)
 
-const loading = ref(true)
-const creditsLoading = ref(false)
-const error = ref(null)
-const person = ref(null)
-const credits = ref([])
-const biographyExpanded = ref(false)
-const refreshing = ref(false)
-let pollTimer = null
-// Tracks the "final catch-up" reload scheduled after import completes so it can
-// be cancelled on route change / unmount instead of firing on a torn-down page.
-let finalReloadTimer = null
+watch(guid, () => {
+  selectedTab.value = null
+})
+watch(
+  () => person.value?.profile_path,
+  () => {
+    photoFailed.value = false
+  },
+)
+
+const department = computed(() => {
+  const name = person.value?.known_for_department
+  const key = 'person.departments.' + name
+  return name && te(key) ? t(key) : name
+})
+
+const links = computed(() =>
+  (person.value?.external_links || [])
+    .map((link) => ({ ...link, href: safeExternalHref(link.url) }))
+    .filter((link) => link.href),
+)
+
+const hasCredits = computed(() => Boolean(groups.value.movies.length || groups.value.shows.length))
+const tabs = computed(() => {
+  const available = []
+  for (const [name, items] of Object.entries(groups.value)) {
+    if (items.length) available.push({ name, label: t('person.' + name), items })
+  }
+  if (person.value?.biography || links.value.length) {
+    available.push({ name: 'info', label: t('person.info') })
+  }
+  return available
+})
+
+// Prefer credits as soon as they arrive, unless the viewer explicitly chose a tab.
+const activeTab = computed(
+  () => tabs.value.find((tab) => tab.name === selectedTab.value)?.name || tabs.value[0]?.name,
+)
 
 const age = computed(() => {
   if (!person.value?.birthday || person.value?.deathday) return null
   const birth = new Date(person.value.birthday)
   const now = new Date()
-  let a = now.getFullYear() - birth.getFullYear()
-  const m = now.getMonth() - birth.getMonth()
-  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) a--
-  return a
-})
-
-// Deduplicate credits by media_item.guid and merge roles
-function deduplicateCredits(filtered) {
-  const map = new Map()
-  for (const c of filtered) {
-    const key = c.media_item?.guid
-    if (!key) continue
-    if (map.has(key)) {
-      const existing = map.get(key)
-      // Merge roles
-      const role = c.character || c.job
-      if (role && !existing.roles.includes(role)) {
-        existing.roles.push(role)
-      }
-    } else {
-      map.set(key, {
-        ...c,
-        roles: [c.character || c.job].filter(Boolean),
-      })
-    }
-  }
-  return [...map.values()].sort((a, b) => {
-    const yearA = a.media_item?.release_date?.substring(0, 4) || '0000'
-    const yearB = b.media_item?.release_date?.substring(0, 4) || '0000'
-    return yearB.localeCompare(yearA)
-  })
-}
-
-const movieCredits = computed(() =>
-  deduplicateCredits(credits.value.filter((c) => c.media_item?.media_type === 'MOVIES')),
-)
-
-const showCredits = computed(() =>
-  deduplicateCredits(credits.value.filter((c) => c.media_item?.media_type === 'SHOWS')),
-)
-
-async function loadPerson() {
-  const guid = route.params.guid
-  if (!guid) return
-
-  loading.value = true
-  error.value = null
-
-  try {
-    // Load person details (auto-triggers filmography import on backend if needed)
-    const personData = await getPerson(guid)
-    // Bail if the user navigated to a different person while this was in flight,
-    // so a slower response can't overwrite the newer person's state.
-    if (route.params.guid !== guid) return
-    person.value = personData
-
-    // Load credits (includes media_item data now - no N+1)
-    await loadCredits(guid)
-    if (route.params.guid !== guid) return
-
-    // If filmography not yet imported, poll for updates
-    if (person.value.tmdb_id && !person.value.metadata_imported) {
-      startPolling(guid)
-    }
-  } catch (err) {
-    if (route.params.guid !== guid) return
-    logger.error('Failed to load person', err)
-    error.value = err.response?.data?.detail || 'Failed to load person'
-  } finally {
-    if (route.params.guid === guid) loading.value = false
-  }
-}
-
-async function loadCredits(guid) {
-  creditsLoading.value = true
-  try {
-    const creditsData = await getPersonCredits(guid)
-    if (route.params.guid !== guid) return
-    credits.value = creditsData
-  } catch (err) {
-    logger.error('Failed to load credits:', err)
-  } finally {
-    if (route.params.guid === guid) creditsLoading.value = false
-  }
-}
-
-function startPolling(guid) {
-  stopPolling()
-  let pollCount = 0
-  const maxPolls = 20 // Poll for max ~2 minutes
-
-  pollTimer = setInterval(async () => {
-    pollCount++
-    if (pollCount >= maxPolls) {
-      stopPolling()
-      return
-    }
-
-    try {
-      // Re-check person status
-      const personData = await getPerson(guid)
-      // Stop applying poll results once the user has navigated away.
-      if (route.params.guid !== guid) {
-        stopPolling()
-        return
-      }
-      person.value = personData
-
-      // Reload credits to pick up newly imported media
-      const newCredits = await getPersonCredits(guid)
-      if (route.params.guid !== guid) {
-        stopPolling()
-        return
-      }
-
-      if (newCredits.length > credits.value.length) {
-        credits.value = newCredits
-      }
-
-      // Stop polling once metadata is imported
-      if (person.value.metadata_imported) {
-        // Stop the interval first, then schedule one final reload to catch last
-        // imports. Tracking the timer lets stopPolling() cancel it on route
-        // change / unmount so it never writes state on a torn-down page.
-        stopPolling()
-        finalReloadTimer = setTimeout(async () => {
-          finalReloadTimer = null
-          try {
-            const finalCredits = await getPersonCredits(guid)
-            if (route.params.guid !== guid) return
-            credits.value = finalCredits
-          } catch {
-            // Ignore final reload errors
-          }
-        }, 3000)
-      }
-    } catch {
-      // Ignore polling errors
-    }
-  }, 6000) // Poll every 6 seconds
-}
-
-function stopPolling() {
-  if (pollTimer) {
-    clearInterval(pollTimer)
-    pollTimer = null
-  }
-  if (finalReloadTimer) {
-    clearTimeout(finalReloadTimer)
-    finalReloadTimer = null
-  }
-}
-
-async function refreshFilmography() {
-  if (!person.value?.guid) return
-  refreshing.value = true
-  try {
-    await importPersonFilmography(person.value.guid)
-    startPolling(person.value.guid)
-  } catch (err) {
-    logger.error('Failed to trigger filmography import:', err)
-  } finally {
-    refreshing.value = false
-  }
-}
-
-function navigateToMedia(credit) {
-  if (credit.media_item?.guid) {
-    router.push(`/media/${credit.media_item.guid}`)
-  }
-}
-
-const { subscribe, unsubscribe } = useWebSocket()
-let wsHandler = null
-// The guid we actually subscribed with, so unsubscribe always targets the same
-// key even if the person fetch failed or the route changed since.
-let wsSubscribedGuid = null
-
-function teardownWebSocket() {
-  if (wsHandler && wsSubscribedGuid) {
-    unsubscribe('person', wsSubscribedGuid, wsHandler)
-  }
-  wsHandler = null
-  wsSubscribedGuid = null
-}
-
-function setupWebSocket(guid) {
-  teardownWebSocket()
-  wsHandler = (event) => {
-    if (event === 'person_credits_updated') {
-      logger.debug('[PersonPage] Credits updated via WebSocket, reloading...')
-      loadCredits(guid)
-    }
-  }
-  subscribe('person', guid, wsHandler)
-  wsSubscribedGuid = guid
-}
-
-watch(
-  () => route.params.guid,
-  (newGuid) => {
-    stopPolling()
-    teardownWebSocket()
-    loadPerson()
-    if (newGuid) setupWebSocket(newGuid)
-  },
-  { immediate: true },
-)
-
-onUnmounted(() => {
-  stopPolling()
-  teardownWebSocket()
+  const month = now.getMonth() - birth.getUTCMonth()
+  const beforeBirthday = month < 0 || (month === 0 && now.getDate() < birth.getUTCDate())
+  return now.getFullYear() - birth.getUTCFullYear() - Number(beforeBirthday)
 })
 </script>
 
 <style lang="scss" scoped>
 .person-page {
-  min-height: 100vh;
-  background: $dark;
+  padding-top: clamp(12px, 2vw, 28px);
+  color: white;
 }
 
-.person-content {
-  max-width: 1400px;
-  margin: 0 auto;
+.person-back {
+  margin-bottom: 16px;
+}
+
+.person-header {
+  --portrait-width: clamp(78px, 23vw, 148px);
+  display: grid;
+  grid-template-columns: var(--portrait-width) minmax(0, 1fr);
+  gap: clamp(14px, 2.5vw, 32px);
+  align-items: center;
+  margin-bottom: clamp(14px, 2vw, 28px);
 }
 
 .person-photo-container {
-  width: 220px;
-  min-width: 220px;
-}
-
-.person-photo {
-  border-radius: 12px;
-}
-
-.person-photo-placeholder {
-  width: 100%;
+  position: relative;
+  line-height: 0;
   aspect-ratio: 2 / 3;
+  overflow: hidden;
   border-radius: 12px;
+  background: #222;
+  font-size: var(--portrait-width);
 }
 
-.person-biography {
-  line-height: 1.6;
-  white-space: pre-line;
+.person-heading {
+  overflow-wrap: anywhere;
+  h1 {
+    font-size: clamp(1.45rem, 3.2vw, 3.2rem);
+    font-weight: 650;
+    line-height: 1.12;
+    letter-spacing: -0.025em;
+    margin: 0;
+  }
 }
 
-.person-links {
+.person-department {
+  margin-top: 6px;
+  font-size: clamp(0.95rem, 1.3vw, 1.2rem);
+  color: #dedede;
+}
+
+.person-facts {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-}
-
-.biography-collapsed {
-  max-height: 120px;
-  overflow: hidden;
-  mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-  -webkit-mask-image: linear-gradient(to bottom, black 60%, transparent 100%);
-}
-
-.credits-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 1rem;
-}
-
-.credit-card {
-  border-radius: 8px;
-  overflow: hidden;
-  transition: transform 0.2s;
-
-  &:hover {
-    transform: translateY(-4px);
+  gap: 4px 20px;
+  font-size: clamp(0.85rem, 1.05vw, 1rem);
+  color: #bbb;
+  &:not(:empty) {
+    margin-top: 10px;
+  }
+  > span {
+    display: flex;
+    gap: 6px;
+    align-items: baseline;
+    min-width: 0;
+  }
+  .q-icon {
+    align-self: flex-start;
+    font-size: 1.2em;
+    margin-top: 0.13em;
   }
 }
 
-.credit-poster {
-  border-radius: 8px 8px 0 0;
+.person-tabs {
+  margin-bottom: 20px;
+  border-bottom: 1px solid #ffffff26;
+  color: #ccc;
+  :deep(.q-tab) {
+    padding: 0 clamp(7px, 1.4vw, 20px);
+    min-height: 44px;
+    min-width: auto;
+  }
+}
+.tab-count {
+  margin-left: 6px;
+  font-variant-numeric: tabular-nums;
+  color: #aaa;
+  font-size: 0.88em;
+}
+.credit-item {
+  min-width: 0;
+}
+.person-info {
+  max-width: 76ch;
+}
+.person-links {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+  .q-btn {
+    padding-inline: 12px;
+  }
+}
+.person-biography {
+  font-size: 1rem;
+  margin: 12px 0 0;
+  white-space: pre-line;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+  color: #ddd;
 }
 
-.credit-poster-placeholder {
-  width: 100%;
-  aspect-ratio: 2 / 3;
-  border-radius: 8px 8px 0 0;
+@media (max-height: 700px) {
+  .person-page {
+    padding-top: 6px;
+  }
+  .person-back,
+  .person-header {
+    margin-bottom: 8px;
+  }
+  .person-tabs {
+    margin-bottom: 12px;
+  }
 }
-
-@media (max-width: 768px) {
-  .person-photo-container {
-    width: 150px;
-    min-width: 150px;
+@media (max-height: 500px) and (orientation: landscape) {
+  .person-header {
+    --portrait-width: clamp(62px, 20vh, 96px);
   }
-
-  .person-content {
-    padding: 16px !important;
+  .person-heading h1 {
+    font-size: 1.4rem;
   }
-
-  .credits-grid {
-    grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  .person-facts:not(:empty) {
+    margin-top: 4px;
+  }
+  .person-department {
+    margin-top: 2px;
   }
 }
 </style>
