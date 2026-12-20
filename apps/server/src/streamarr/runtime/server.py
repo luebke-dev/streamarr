@@ -9,6 +9,7 @@ import os
 
 import uvicorn
 
+import streamarr.runtime.models  # noqa: F401  Register relationships before loading network settings.
 from streamarr.core.config import settings
 from streamarr.core.database import DatabaseSessionManager
 from streamarr.modules.settings.services.network_runtime import (
