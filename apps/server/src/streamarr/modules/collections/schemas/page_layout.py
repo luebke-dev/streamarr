@@ -88,6 +88,8 @@ class PageLayoutRenderedRead(PageLayoutBase):
     updated_at: datetime | None = None
     sections: list[PageSectionRendered] = Field(default_factory=list)
     cache_status: str = "fresh"
+    # Distinct from an empty custom layout or a row with no matches.
+    catalog_empty: bool = False
     # Count of sections the server skipped because they had no content
     # for this user. Surfaced for admin/debug tooling — frontend doesn't
     # need to react.

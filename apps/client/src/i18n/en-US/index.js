@@ -3072,8 +3072,18 @@ export default {
     scanTitle: 'Library scan',
     scanUnknown: 'Could not retrieve the scan status. Check Tasks before starting another scan.',
     scanFailed: 'The scan failed. Check the task history and folder permissions.',
-    scanEmpty:
-      'Scan finished. No local titles found. Check the mounted folders and read permissions, then run the scan again under Tasks.',
+    scanBusy: 'Another scan is already running. Check its progress in Tasks.',
+    scanEmpty: 'Scan finished. Streamarr found no local titles.',
+    scanCancelled: 'The scan was cancelled.',
+    emptyCatalog: 'No titles yet',
+    emptyCatalogUser: 'Titles will appear here as soon as they are available to your account.',
+    addFiles:
+      'Copy your media into the matching folders and check that Streamarr can read the files. Then scan again.',
+    composePath:
+      'With the default Docker Compose settings, /library in the container maps to data/library in your installation folder.',
+    enableLibrary: 'First enable a library and choose the folder for your media.',
+    manageLibraries: 'Manage libraries',
+    rescan: 'Scan again',
     scanReady: 'Scan finished. Choose a local title to open its details.',
     tasks: 'View tasks',
     title: 'Setup',

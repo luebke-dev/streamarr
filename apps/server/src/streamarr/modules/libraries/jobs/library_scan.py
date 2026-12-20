@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from streamarr.core.config import settings
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
 from streamarr.modules.admin.models.activity_log import ActivityLog
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
@@ -204,6 +205,8 @@ async def scan_libraries_impl(
                 await redis.aclose()
         else:
             await redis.aclose()
+        if totals["added"] or totals["removed"]:
+            await clear_rendered_layout_cache("library_scan")
 
 
 async def scan_all_libraries_impl(

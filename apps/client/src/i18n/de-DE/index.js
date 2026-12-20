@@ -2709,8 +2709,18 @@ export default {
     scanTitle: 'Bibliotheksscan',
     scanUnknown: 'Der Scanstatus ist nicht verfügbar. Prüfe die Aufgaben, bevor du erneut scannst.',
     scanFailed: 'Der Scan ist fehlgeschlagen. Prüfe den Aufgabenverlauf und die Ordnerrechte.',
-    scanEmpty:
-      'Scan beendet. Keine lokalen Titel gefunden. Prüfe die eingebundenen Ordner und Leserechte. Starte den Scan unter Aufgaben erneut.',
+    scanBusy: 'Ein anderer Scan läuft bereits. Du kannst seinen Fortschritt unter Aufgaben sehen.',
+    scanEmpty: 'Scan beendet. Streamarr hat keine lokalen Titel gefunden.',
+    scanCancelled: 'Der Scan wurde abgebrochen.',
+    emptyCatalog: 'Noch keine Titel',
+    emptyCatalogUser: 'Hier erscheinen Titel, sobald sie für dein Konto verfügbar sind.',
+    addFiles:
+      'Kopiere deine Medien in die passenden Ordner und prüfe, ob Streamarr die Dateien lesen kann. Starte danach einen neuen Scan.',
+    composePath:
+      'Bei einer Standardinstallation mit Docker Compose entspricht /library auf dem Server dem Ordner data/library im Installationsverzeichnis.',
+    enableLibrary: 'Aktiviere zuerst eine Bibliothek und lege den Ordner für deine Medien fest.',
+    manageLibraries: 'Bibliotheken verwalten',
+    rescan: 'Erneut scannen',
     scanReady: 'Scan beendet. Wähle einen lokalen Titel, um die Details zu öffnen.',
     tasks: 'Aufgaben anzeigen',
     title: 'Einrichtung',

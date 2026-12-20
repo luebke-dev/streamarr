@@ -186,13 +186,13 @@ it('expires preparation and rechecks missing files', async () => {
 })
 
 it('paints home from cache before layout or preferences return and isolates the editor', async () => {
-  const { loadHome } = await import('src/services/homeSections')
+  const { loadPageSections } = await import('src/services/homeSections')
   const layout = vi.fn()
   const preferences = vi.fn()
   mocks.get.mockImplementation(async (url) => ({
     data: url.includes('/page-layouts/') ? { guid: 'old' } : { custom: { hidden: ['a'] } },
   }))
-  await loadHome(false, layout, preferences)
+  await loadPageSections(false, layout, preferences)
   await flushPromises()
   layout.mockClear()
   preferences.mockClear()
@@ -200,7 +200,7 @@ it('paints home from cache before layout or preferences return and isolates the 
   mocks.get.mockImplementation((url) => new Promise((resolve) => {
     if (url.includes('/page-layouts/')) finish = resolve
   }))
-  await loadHome(false, layout, preferences)
+  await loadPageSections(false, layout, preferences)
   expect(layout).toHaveBeenCalledWith({ guid: 'old' })
   expect(preferences).toHaveBeenCalledWith({ hidden: ['a'] })
   finish({ data: { guid: 'new' } })
@@ -208,20 +208,34 @@ it('paints home from cache before layout or preferences return and isolates the 
   expect(layout).toHaveBeenLastCalledWith({ guid: 'new' })
   mocks.get.mockResolvedValue({ data: { guid: 'admin' } })
   layout.mockClear()
-  await loadHome(true, layout, preferences)
+  await loadPageSections(true, layout, preferences)
   expect(layout).toHaveBeenCalledExactlyOnceWith({ guid: 'admin' })
 })
 
-it('retains the last home when offline without sharing it with another account', async () => {
-  const { loadHome } = await import('src/services/homeSections')
+it('reuses the rendered layout for a library without loading home preferences', async () => {
+  const { loadPageSections } = await import('src/services/homeSections')
   const layout = vi.fn()
-  await loadHome(false, layout, vi.fn())
+  const preferences = vi.fn()
+  mocks.get.mockResolvedValue({ data: { catalog_empty: true } })
+  await loadPageSections(true, layout, preferences, 'MOVIES')
+  expect(mocks.get).toHaveBeenCalledExactlyOnceWith(
+    '/api/page-layouts/media-type/movies/rendered',
+    { params: { include_empty: true } },
+  )
+  expect(layout).toHaveBeenCalledExactlyOnceWith({ catalog_empty: true })
+  expect(preferences).not.toHaveBeenCalled()
+})
+
+it('retains the last home when offline without sharing it with another account', async () => {
+  const { loadPageSections } = await import('src/services/homeSections')
+  const layout = vi.fn()
+  await loadPageSections(false, layout, vi.fn())
   layout.mockClear()
   mocks.get.mockRejectedValue(new Error('offline'))
-  await loadHome(false, layout, vi.fn())
+  await loadPageSections(false, layout, vi.fn())
   expect(layout).toHaveBeenCalledExactlyOnceWith({ title: 'Old', guid: 'show' })
   mocks.user.guid = 'another'
   layout.mockClear()
-  await expect(loadHome(false, layout, vi.fn())).rejects.toThrow('offline')
+  await expect(loadPageSections(false, layout, vi.fn())).rejects.toThrow('offline')
   expect(layout).not.toHaveBeenCalled()
 })

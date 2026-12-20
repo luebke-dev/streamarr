@@ -241,10 +241,12 @@ import { useQuasar } from 'quasar'
 import { getInstallWizard, completeInstallWizard } from 'src/services/authService'
 import LinkSettings from './LinkSettings.vue'
 import SetupAcquisition from 'src/components/admin/SetupAcquisition.vue'
-import { getSystemSettings, saveSystemSettings, runTask } from 'src/services/systemAdminService'
+import { getSystemSettings, saveSystemSettings } from 'src/services/systemAdminService'
+import { useLibraryScan } from 'src/composables/useLibraryScan'
 import { publicOrigin } from 'src/utils/publicOrigin'
 
 const { t } = useI18n()
+const { startScan, scanFailed } = useLibraryScan()
 const route = useRoute(),
   router = useRouter(),
   q = useQuasar()
@@ -367,13 +369,12 @@ async function finish() {
   }
   wizard.value = null
   if (scan.value && libraries.value.length) {
-    try {
-      const job = await runTask('scan_media_libraries')
-      return router.replace({ path: '/admin/tasks/scan/' + encodeURIComponent(job.run_id) })
-    } catch {
+    await startScan({ replace: true })
+    if (scanFailed.value) {
       q.notify({ type: 'negative', message: t('setupGuide.scanFailed') })
       return router.replace('/admin/tasks')
     }
+    return
   }
   return router.replace('/')
 }

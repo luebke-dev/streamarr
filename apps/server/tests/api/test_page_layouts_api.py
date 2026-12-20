@@ -447,3 +447,59 @@ async def test_home_posters_preserve_ratings_for_favorites_and_for_you(
         assert item["content_rating"] == "FSK 0"
         assert item["min_age"] == 0
         assert item["updated_at"]
+
+
+async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_user):
+    from types import SimpleNamespace
+
+    from streamarr.modules.collections.models.page_layout import PageLayout, PageSection, SectionType
+    from streamarr.modules.collections.routes.page_layouts import _render_layout_payload
+    from streamarr.modules.media.models.media import MediaItem, MediaType
+
+    layout = PageLayout(name="Custom", slug="custom")
+    layout.sections = [PageSection(section_type=SectionType.ALL_GENRES, order_index=0)]
+    db_session.add(layout)
+    await db_session.flush()
+    permissions = SimpleNamespace(allowed_libraries=["movies", "music"])
+    test_user.parental_max_age = 12
+
+    async def empty(kind=None):
+        data = await _render_layout_payload(db_session, layout, kind, test_user, permissions)
+        return data["catalog_empty"]
+
+    assert await empty()
+    db_session.add_all([
+        MediaItem(title="Age restricted", media_type=MediaType.MOVIES, min_age=16),
+        MediaItem(title="Other library", media_type=MediaType.SHOWS),
+    ])
+    await db_session.flush()
+    assert await empty()
+    assert await empty("SHOWS")
+    db_session.add(MediaItem(title="Track", media_type=MediaType.SONGS))
+    await db_session.flush()
+    assert not await empty()
+    assert not await empty("MUSIC")
+    assert await empty("MOVIES")
+    # Leave an intentionally blank layout editable.
+    layout.sections[0].is_enabled = False
+    assert not await empty("MOVIES")
+
+
+async def test_rendered_titles_skip_the_catalog_lookup(monkeypatch, db_session, test_superuser):
+    from unittest.mock import AsyncMock
+
+    from streamarr.modules.collections.models.page_layout import PageLayout, PageSection, SectionType
+    from streamarr.modules.collections.routes import page_layouts
+
+    layout = PageLayout(name="Populated", slug="populated")
+    layout.sections = [PageSection(section_type=SectionType.LATEST_ITEMS, order_index=0)]
+    db_session.add(layout)
+    await db_session.flush()
+    monkeypatch.setattr(
+        page_layouts, "_render_section", AsyncMock(return_value={"rendered_items": [{"title": "First"}]})
+    )
+    lookup = AsyncMock()
+    monkeypatch.setattr(db_session, "scalar", lookup)
+    result = await page_layouts._render_layout_payload(db_session, layout, "MOVIES", test_superuser, None)
+    assert not result["catalog_empty"]
+    lookup.assert_not_awaited()

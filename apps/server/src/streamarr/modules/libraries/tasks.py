@@ -22,13 +22,20 @@ async def scan_media_libraries() -> dict:
         refresh_media_item_metadata,
     )
 
-    return await scan_all_libraries_impl(
+    result = await scan_all_libraries_impl(
         probe_media_file.kiq,
         enqueue_identify=identify_scanned_media.kiq,
         enqueue_metadata=refresh_media_item_metadata.kiq,
         enqueue_subtitles=download_missing_subtitles.kiq,
         enqueue_search_index=search_index_worker.reindex_media_item.kiq,
     )
+    # The task log reports a normal return as success. A manual scan must
+    # distinguish an empty catalog from a skipped or partially failed scan.
+    if result["status"] == "already_running":
+        raise RuntimeError("library_scan_already_running")
+    if result["failed"]:
+        raise RuntimeError("One or more library scans failed. Check the activity log.")
+    return result
 
 
 @broker.task(

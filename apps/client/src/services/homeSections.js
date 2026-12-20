@@ -12,7 +12,7 @@ export async function saveHomePreferences(custom) {
 }
 
 // The editor needs disabled and empty sections. Keep that variant in its own cache entry.
-export async function loadHome(admin, applyLayout, applyPreferences) {
+export async function loadPageSections(admin, applyLayout, applyPreferences, mediaType = null) {
   const options = { revalidate: true, staleTtlMs: 30 * 60_000 }
   async function load(url, config, apply) {
     let refreshed = false
@@ -26,9 +26,12 @@ export async function loadHome(admin, applyLayout, applyPreferences) {
     // An immediate network response may already have won the race with IndexedDB.
     if (!refreshed) apply(response.data)
   }
-  void load(path, {}, (data) => applyPreferences(data?.custom || {})).catch(() => {})
+  if (!mediaType)
+    void load(path, {}, (data) => applyPreferences(data?.custom || {})).catch(() => {})
   await load(
-    '/api/page-layouts/slug/home/rendered',
+    mediaType
+      ? '/api/page-layouts/media-type/' + mediaType.toLowerCase() + '/rendered'
+      : '/api/page-layouts/slug/home/rendered',
     admin ? { params: { include_empty: true } } : {},
     applyLayout,
   )

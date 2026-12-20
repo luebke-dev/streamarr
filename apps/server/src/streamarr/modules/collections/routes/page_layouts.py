@@ -64,7 +64,10 @@ from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
     max_age_for_user,
 )
-from streamarr.modules.media.services.media_visibility import visibility_conditions
+from streamarr.modules.media.services.media_visibility import (
+    media_types_for_library,
+    visibility_conditions,
+)
 from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.playback.services.trailer_browse import browse_trailers
 from streamarr.modules.search.schemas.search import SearchRequest
@@ -726,6 +729,18 @@ async def _render_layout_payload(
 
     payload["sections"] = rendered_sections
     payload["cache_status"] = "fresh"
+    # A missing recommendation or a filtered row alone says nothing about
+    # the catalog. Only query it when the layout returned no actual titles.
+    if any(s.is_enabled for s in layout.sections) and not any(
+        row["rendered_items"] or any(group.get("items") for group in row["rendered_prefix_lists"])
+        for row in rendered_sections
+    ):
+        conditions = visibility_conditions(current_user, permissions, None)
+        if media_type:
+            conditions.append(MediaItem.media_type.in_(media_types_for_library(media_type)))
+        payload["catalog_empty"] = not await db.scalar(
+            select(select(MediaItem.guid).where(*conditions).exists())
+        )
     if dropped:
         payload["empty_sections_dropped"] = dropped
     return PageLayoutRenderedRead.model_validate(payload).model_dump(mode="json")

@@ -1,10 +1,34 @@
 import uuid
 from datetime import UTC, datetime, timedelta
+from unittest.mock import AsyncMock
 
 import pytest
 
 from streamarr.modules.admin.models.activity_log import ActivityLog
+from streamarr.modules.libraries import tasks
 from streamarr.modules.libraries.jobs.library_scan import _scan_is_due
+
+
+@pytest.mark.parametrize(
+    ("status", "failed", "error"),
+    [
+        ("completed", 0, None),
+        ("completed", 1, "library scans failed"),
+        ("already_running", 0, "library_scan_already_running"),
+    ],
+)
+async def test_manual_scan_reports_the_actual_outcome(
+    monkeypatch, status, failed, error
+):
+    report = {"status": status, "failed": failed, "added": 0}
+    monkeypatch.setattr(
+        tasks, "scan_all_libraries_impl", AsyncMock(return_value=report)
+    )
+    if error:
+        with pytest.raises(RuntimeError, match=error):
+            await tasks.scan_media_libraries()
+    else:
+        assert await tasks.scan_media_libraries() == report
 
 
 @pytest.mark.asyncio

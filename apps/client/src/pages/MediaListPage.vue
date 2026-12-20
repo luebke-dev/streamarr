@@ -3,6 +3,10 @@
     <LocalMediaSection v-if="route.meta.localOnly" />
     <!-- Loading layout -->
     <MediaLoadingState v-else-if="loadingLayout" />
+    <LibraryEmptyState
+      v-else-if="catalogEmpty && !editor.editMode.value"
+      :media-type="mediaType"
+    />
 
     <!-- Render sections from layout config -->
     <template v-else-if="displaySections.length > 0">
@@ -130,12 +134,13 @@ import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { fetchPageLayoutViaApi, searchGamesIgdb } from 'src/services/userMediaService'
-import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
+import { searchGamesIgdb } from 'src/services/userMediaService'
+import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
+import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import { MediaTypes } from 'src/composables/useUnifiedMedia'
 import { useAuthStore } from 'src/stores/auth'
 import { useLayoutEditor, provideLayoutEditor } from 'src/composables/useLayoutEditor'
-import { arrangeHome, loadHome } from 'src/services/homeSections'
+import { arrangeHome, loadPageSections } from 'src/services/homeSections'
 import LocalMediaSection from 'src/components/sections/LocalMediaSection.vue'
 import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
@@ -156,6 +161,7 @@ provide('reloadPosterRows', () => {
 
 // Layout state
 const loadingLayout = ref(false)
+const catalogEmpty = ref(false)
 const layoutSections = ref([])
 const homePrefs = ref({})
 const { layoutExists } = editor
@@ -202,6 +208,7 @@ async function loadLayout() {
   function applyLayout(layout) {
     if (!current()) return
     layoutExists.value = true
+    catalogEmpty.value = layout.catalog_empty === true
     const expectedSlug = mediaType.value ? mediaType.value.toLowerCase() : 'home'
     isFallbackLayout.value = !!mediaType.value && layout.slug !== expectedSlug
     const allSections = [...(layout.sections || [])].sort((a, b) => a.order_index - b.order_index)
@@ -210,22 +217,12 @@ async function loadLayout() {
     loadingLayout.value = false
   }
   try {
-    if (!mediaType.value) {
-      await loadHome(authStore.isAdmin, applyLayout, (prefs) => {
-        if (current()) homePrefs.value = prefs
-      })
-    } else {
-      const fetchLayout = authStore.isAdmin ? fetchPageLayoutViaApi : cachedApiGet
-      const suffix = authStore.isAdmin ? '' : '/rendered'
-      const response = await fetchLayout(
-        `/api/page-layouts/media-type/${mediaType.value.toLowerCase()}${suffix}`,
-        {},
-        { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
-      )
-      applyLayout(response.data)
-    }
+    await loadPageSections(authStore.isAdmin, applyLayout, (prefs) => {
+      if (current()) homePrefs.value = prefs
+    }, mediaType.value)
   } catch (error) {
     if (!current()) return
+    catalogEmpty.value = false
     if (error.response?.status === 404) {
       layoutExists.value = false
       layoutSections.value = []
@@ -393,6 +390,7 @@ watch(
     }
     layoutGeneration++
     layoutExists.value = false
+    catalogEmpty.value = false
     editor.editMode.value = false
     editor.showConfigDialog.value = false
     isFallbackLayout.value = false

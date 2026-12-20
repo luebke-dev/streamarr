@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Install from 'src/pages/auth/InstallPage.vue'
 import Setup from 'src/pages/admin/SetupPage.vue'
 import Scan from 'src/pages/admin/SetupScan.vue'
+import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
 
 const svc = vi.hoisted(() =>
   Object.fromEntries(
@@ -24,6 +25,9 @@ const svc = vi.hoisted(() =>
       'runTask',
       'getTaskRun',
       'listMediaItems',
+      'fetchAvailableLibraries',
+      'invalidateApiCache',
+      'push',
       'replace',
     ].map((name) => [name, vi.fn()]),
   ),
@@ -32,7 +36,8 @@ const route = reactive({ query: {} })
 vi.mock('vue-router', () => ({ useRouter: () => svc, useRoute: () => route }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: ref('en-US') }) }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => svc }))
-vi.mock('src/stores/settings', () => ({ useSettingsStore: () => ({}) }))
+vi.mock('src/stores/settings', () => ({ useSettingsStore: () => svc }))
+vi.mock('src/composables/useApiResponseCache', () => svc)
 vi.mock('src/services/authService', () => svc)
 vi.mock('src/services/cloudService', () => svc)
 vi.mock('src/services/libraryAdminService', () => svc)
@@ -59,6 +64,12 @@ async function render(component, props = {}) {
 beforeEach(() => {
   vi.resetAllMocks()
   route.query = {}
+  svc.isAdmin = true
+  svc.availableLibrariesLoaded = true
+  svc.availableLibraries = [
+    { guid: 'local', type: 'MOVIES', enabled: true, path: '/library/movies' },
+  ]
+  svc.availableLibrariesError = null
   svc.getInstallStatus.mockResolvedValue({ installed: false })
   svc.getInstallWizard.mockResolvedValue({ steps: [], completed: false })
   svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'MOVIES', enabled: true }])
@@ -239,11 +250,75 @@ describe('first run', () => {
   })
   it.each([
     ['failed', 'scanFailed'],
+    ['failed', 'scanBusy', 'library_scan_already_running'],
     ['completed', 'scanEmpty'],
-  ])('reports %s scans without titles', async (status, label) => {
-    svc.getTaskRun.mockResolvedValue({ task_id: 'scan_media_libraries', status })
+    ['cancelled', 'scanCancelled'],
+  ])('reports %s scans without titles as %s', async (status, label, error) => {
+    svc.getTaskRun.mockResolvedValue({ task_id: 'scan_media_libraries', status, error })
     svc.listMediaItems.mockResolvedValue({ items: [] })
     await render(Scan, { runId: 'test-run' })
     expect(wrapper.text()).toContain('setupGuide.' + label)
+    if (label === 'scanBusy') expect(wrapper.text()).not.toContain('setupGuide.rescan')
+  })
+  it('only shows enabled folders and actions to admins', async () => {
+    svc.availableLibraries.push(
+      { guid: 'books', type: 'BOOKS', path: '/library/books', enabled: true },
+      { guid: 'shows', type: 'SHOWS', path: '/library/shows', enabled: false },
+    )
+    svc.isAdmin = false
+    await render(LibraryEmptyState)
+    expect(wrapper.text()).toContain('setupGuide.emptyCatalogUser')
+    expect(wrapper.text()).not.toContain('/library')
+    expect(wrapper.find('button').exists()).toBe(false)
+    wrapper.unmount()
+    svc.isAdmin = true
+    await render(LibraryEmptyState, { mediaType: 'BOOKS' })
+    expect(wrapper.text()).toContain('/library/books')
+    expect(wrapper.text()).not.toContain('/library/movies')
+    await wrapper.setProps({ mediaType: null })
+    expect(wrapper.text()).toContain('/library/movies')
+    expect(wrapper.text()).not.toContain('/library/shows')
+  })
+  it('opens library settings without offering a scan when all libraries are disabled', async () => {
+    svc.availableLibraries = []
+    await render(LibraryEmptyState)
+    expect(wrapper.text()).toContain('setupGuide.enableLibrary')
+    expect(wrapper.text()).not.toContain('setupGuide.rescan')
+    expect(wrapper.get('button').attributes('data-to')).toBe('/admin/libraries')
+  })
+  it('starts one new scan and follows the updated route without reopening setup', async () => {
+    svc.getTaskRun.mockResolvedValue({ task_id: 'scan_media_libraries', status: 'completed' })
+    svc.listMediaItems.mockResolvedValueOnce({ items: [] }).mockResolvedValueOnce({
+      items: [{ guid: '2', title: 'Motion Study' }],
+    })
+    svc.runTask.mockResolvedValue({ run_id: 'new-run' })
+    await render(Scan, { runId: 'old-run' })
+    const scan = wrapper.getComponent(LibraryEmptyState)
+    await Promise.all([scan.vm.startScan({ replace: true }), scan.vm.startScan({ replace: true })])
+    expect(svc.runTask).toHaveBeenCalledExactlyOnceWith('scan_media_libraries')
+    expect(svc.replace).toHaveBeenCalledWith({ path: '/admin/tasks/scan/new-run' })
+    await wrapper.setProps({ runId: 'new-run' })
+    await flushPromises()
+    expect(svc.invalidateApiCache).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).toContain('Motion Study')
+    expect(svc.getInstallWizard).not.toHaveBeenCalled()
+  })
+  it('discards late results of a previous scan and never treats unknown status as empty', async () => {
+    let finish
+    svc.getTaskRun
+      .mockResolvedValueOnce({ task_id: 'scan_media_libraries', status: 'completed' })
+      .mockResolvedValueOnce({ task_id: 'scan_media_libraries', status: 'unknown' })
+    svc.listMediaItems.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    await render(Scan, { runId: 'earlier' })
+    await wrapper.setProps({ runId: 'current' })
+    finish({ items: [{ guid: 'old', title: 'Old result' }] })
+    await flushPromises()
+    expect(wrapper.text()).toContain('setupGuide.scanUnknown')
+    expect(wrapper.text()).not.toContain('Old result')
+    expect(wrapper.findComponent(LibraryEmptyState).exists()).toBe(false)
   })
 })
