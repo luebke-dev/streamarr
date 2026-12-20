@@ -125,6 +125,23 @@ export function useVideoPlayerEvents({
     // Wire Watch Party host poller + inbound sync watcher
     partySync.attachToPlayer(vjsPlayer)
 
+    // A ready player can sit at frame zero indefinitely when the browser
+    // blocks autoplay. Only announce the session once playback actually starts.
+    let started = false
+    vjsPlayer.on('playing', () => {
+      if (disposed || toRaw(videoJsPlayer.value) !== toRaw(vjsPlayer)) return
+      const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
+      const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
+      playbackStatus.publish({
+        isPlaying: true,
+        position,
+        duration: mediaDuration,
+        volume: state.muted ? 0 : state.volume,
+      })
+      if (!started) reportPlaybackStarted?.(position, mediaDuration)
+      started = true
+    })
+
     vjsPlayer.on('play', () => {
       isPlaying.value = true
       partySync.pushPlayerState(vjsPlayer, true)
@@ -135,6 +152,7 @@ export function useVideoPlayerEvents({
       isPlaying.value = false
       const position = realPlayerTime(vjsPlayer, transcodeStartPosition, videoDuration.value)
       const mediaDuration = videoDuration.value || vjsPlayer.duration() || duration.value
+      if (!started && !position) return
       updateProgress(position, mediaDuration, { isPaused: true })
       playbackStatus.publish({
         isPlaying: false,
@@ -166,13 +184,6 @@ export function useVideoPlayerEvents({
     if (playToken.value && videoJsPlayer.value) {
       setTimeout(() => setupXhrAuth('Ready'), 100)
     }
-
-    playbackStatus.publish({
-      isPlaying: true,
-      position: lastPosition.value,
-      duration: videoDuration.value,
-    })
-    reportPlaybackStarted?.(lastPosition.value, videoDuration.value)
 
     // A transcode that starts at `start_position` already begins at the resume
     // point, so seeking to the absolute position again would skip that much

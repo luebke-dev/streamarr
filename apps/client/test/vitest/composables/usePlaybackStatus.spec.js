@@ -28,6 +28,17 @@ function setup() {
 }
 
 describe('playback status', () => {
+  it('distinguishes paused video at zero from a blocked start', () => {
+    const { wsStore, status } = setup()
+    const frame = { position: 0, duration: 60, volume: 1, isPlaying: false }
+    status.publish(frame)
+    expect(wsStore.updatePlaybackStatus).not.toHaveBeenCalled()
+    status.publish({ ...frame, isPlaying: true })
+    status.publish(frame)
+    expect(wsStore.updatePlaybackStatus).toHaveBeenCalledTimes(2)
+    expect(wsStore.currentPlayback.value.isPlaying).toBe(false)
+  })
+
   it('coalesces frames but sends seeks, volume, pause and episode changes', () => {
     const { status, wsStore, uuid } = setup()
     const frame = { position: 2, duration: 60, volume: 1, isPlaying: true }

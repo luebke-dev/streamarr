@@ -178,6 +178,21 @@ it.each(['game', 'GAMES', 'photo', 'home_video', 'unknown', null])(
   },
 )
 
+it('keeps the existing card during a failed refresh but clears it on revoked access', async () => {
+  const { publish } = run([{ ...device }])
+  await flushPromises()
+  expect(publish.mock.lastCall[0].sessions).toHaveLength(1)
+  publish.mockClear()
+  getMyDevices.mockRejectedValueOnce(new Error('timeout'))
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(publish).not.toHaveBeenCalled()
+  getMyDevices.mockRejectedValueOnce({ response: { status: 403 } })
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(publish).toHaveBeenLastCalledWith({})
+})
+
 it('keeps browser and tablet sessions separate even for the same episode', async () => {
   const { publish, event } = run(
     ['browser', 'tablet', 'phone'].map((device_id) => ({ ...device, device_id })),

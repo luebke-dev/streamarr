@@ -354,6 +354,29 @@ class TestReportPlaystate:
         assert extra_data["subtitle_stream_index"] == 2
         assert extra_data["playstate"]["last_event"]["event_name"] == "pause"
 
+        payload = {
+            "position_seconds": 120,
+            "duration_seconds": 3600,
+            "device_id": "external-client",
+        }
+        for session_id in ("previous-session", "session-1"):
+            result = await client.post(
+                f"/api/viewing-history/{movie.guid}/stopped",
+                headers=user_headers,
+                json={**payload, "play_session_id": session_id},
+            )
+            assert result.status_code == 200
+            assert result.json()["history"]["progress_seconds"] == 120
+            await db_session.refresh(device)
+            if session_id == "previous-session":
+                assert device.current_media_guid == movie.guid
+        assert device.current_media_guid is None
+        assert device.current_media_title is None
+        assert device.current_media_type is None
+        assert device.current_playback_position == 0
+        assert "playback_clock" not in device.device_info
+        assert "playback_ref" not in device.device_info
+
     async def test_playstate_sessions_surface_latest_client_session(
         self,
         client: AsyncClient,

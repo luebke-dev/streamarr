@@ -206,7 +206,7 @@ def history_entry(owner, title, reason, seconds):
     )
 
 
-def track_player(db, device, media, playing, now, reason="stopped"):
+def track_player(db, device, media, playing, now, reason="stopped", *, source=None):
     """Keep elapsed playing time across pauses, independent of seeks."""
     info = dict(device.device_info or {})
     clock = info.get("playback_clock") or {}
@@ -243,11 +243,43 @@ def track_player(db, device, media, playing, now, reason="stopped"):
             "since": (started or at) if playing else None,
             "seconds": elapsed,
         }
+        # A progress report from the HTTP player must preserve the socket
+        # that owns this item. Never carry it across a stop or item change.
+        owner = source or (clock.get("source") if not changed else None)
+        if owner:
+            info["playback_clock"]["source"] = owner
     else:
         info.pop("playback_clock", None)
         info.pop("playback_ref", None)
     if info != (device.device_info or {}):
         device.device_info = info
+
+
+def report_player(
+    db,
+    device,
+    media,
+    playing,
+    now,
+    *,
+    media_type,
+    title,
+    position,
+    duration,
+    source=None,
+    reason="stopped",
+):
+    """Keep HTTP progress and WebSocket heartbeats on the same live device state."""
+    changed = device.is_playing != playing or device.current_media_guid != media
+    track_player(db, device, media, playing, now, reason, source=source)
+    device.is_playing = playing
+    device.current_media_guid = media
+    device.current_media_type = media_type if media else None
+    device.current_media_title = title if media else None
+    device.current_playback_position = position if media else 0
+    device.current_playback_duration = duration if media else 0
+    device.playback_updated_at = device.last_activity = device.updated_at = now
+    return changed
 
 
 def _episode_title(item: MediaItem) -> str | None:

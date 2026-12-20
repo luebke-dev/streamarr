@@ -698,6 +698,9 @@ class WebSocketManager:
 
         # Extract status data
         status_data = {
+            # Browser tabs share a device ID. Only use the server's own
+            # connection nonce to identify the tab that owns playback.
+            "_source": connection.connection_id.rsplit(":", 1)[-1],
             "is_playing": message.get("is_playing", False),
             "media_type": message.get("media_type"),
             "media_guid": message.get("media_guid"),

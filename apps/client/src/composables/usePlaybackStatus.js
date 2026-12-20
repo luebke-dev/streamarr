@@ -14,6 +14,9 @@ export function usePlaybackStatus({
     const mediaTitle = contentInfo.value?.title || contentInfo.value?.name || null
     const mediaType = contentType.value
     const last = wsStore.currentPlayback.value
+    // Mounting, blocked autoplay and native buffering can all report a
+    // paused zero before the first frame. Keep real pauses at zero.
+    if (!isPlaying && !position && last?.mediaGuid !== mediaGuid) return
     if (
       last?.mediaGuid === mediaGuid &&
       last.mediaTitle === mediaTitle &&

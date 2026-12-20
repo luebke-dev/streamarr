@@ -121,6 +121,74 @@ class TestUpdateDeviceStatus:
     """Tests for the update_device_status callback in ws.py."""
 
     @pytest.mark.asyncio
+    async def test_shared_browser_tabs_publish_only_real_playback(self, db_session, test_user):
+        from datetime import timedelta
+
+        from streamarr.modules.devices.models.device import Device
+        from streamarr.modules.notifications.routes import ws
+
+        device = Device(user_id=test_user.guid, device_id="tabs", is_active=True)
+        db_session.add(device)
+        await db_session.commit()
+        item = uuid.uuid4()
+
+        async def session():
+            yield db_session
+
+        async def report(tab, media=None, playing=False, position=0):
+            await ws.update_device_status(
+                str(test_user.guid),
+                device.device_id,
+                {
+                    "_source": tab,
+                    "media_guid": str(media) if media else None,
+                    "media_type": "episode" if media else None,
+                    "is_playing": playing,
+                    "position": position,
+                },
+            )
+            await db_session.refresh(device)
+
+        with (
+            patch.object(ws, "get_db_session", session),
+            patch.object(ws, "get_websocket_manager") as manager,
+            patch.object(ws, "media_changed", new_callable=AsyncMock) as push,
+            patch.object(ws, "playback_changed", new_callable=AsyncMock) as changed,
+        ):
+            broadcast = manager.return_value.broadcast_to_resource = AsyncMock()
+            for _ in range(2):
+                await report("player", item)
+                assert device.current_media_guid is None
+                assert broadcast.await_args.args[-1]["media_guid"] is None
+                assert push.await_args.args[2] is None
+                await report("library")
+            changed.assert_not_awaited()
+
+            await report("player", item, True, 17)
+            for playing in (True, False):
+                await report("player", item, playing, 0)
+                count = broadcast.await_count
+                pushes = push.await_count
+                await report("library")
+                await report("preview", uuid.uuid4())
+                assert broadcast.await_count == count
+                assert push.await_count == pushes
+                assert device.current_media_guid == item
+                assert device.is_playing is playing
+            await report("player")
+            assert device.current_media_guid is None
+            assert "playback_clock" not in device.device_info
+
+            await report("player", item, False, 8)
+            other = uuid.uuid4()
+            await report("next", other, True, 1)
+            assert device.current_media_guid == other
+            device.playback_updated_at -= timedelta(seconds=16)
+            await db_session.commit()
+            await report("library")
+            assert device.current_media_guid is None
+
+    @pytest.mark.asyncio
     async def test_update_device_status_found(self, db_session, test_user):
         from streamarr.modules.devices.models.device import Device
 

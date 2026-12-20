@@ -451,6 +451,7 @@ class TestDeviceStatusHandling:
                 {
                     "action": "device_status",
                     "device_id": "another",
+                    "_source": "not-the-real-tab",
                     "is_playing": True,
                     "position": 42,
                     "volume": 0.73,
@@ -462,6 +463,7 @@ class TestDeviceStatusHandling:
             assert args[0] == "u1"  # user_id
             assert args[1] == "d1"  # device_id
             assert args[2]["volume"] == 0.73
+            assert args[2]["_source"] == conn.connection_id.split(":")[-1]
 
             # Clean up
             set_device_status_callback(None)

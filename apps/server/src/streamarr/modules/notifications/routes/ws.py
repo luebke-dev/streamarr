@@ -15,7 +15,7 @@ from streamarr.infrastructure.messaging.websocket import (
 )
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
-    track_player,
+    report_player,
 )
 from streamarr.modules.auth.security.dependencies import (
     enforce_user_policy,
@@ -74,6 +74,40 @@ def _update_client_info(device: Device, status_data: dict) -> None:
             device.device_info = {**info, **changes}
 
 
+def _playback_report(device, media, status, now):
+    """Resolve competing tabs under the device row lock on any API replica."""
+    source = status.get("_source")
+    current = (device.device_info or {}).get("playback_clock")
+    clock = current if isinstance(current, dict) else {}
+    playing = bool(status.get("is_playing", False))
+    owner = clock.get("source")
+    if source and owner and owner != source and device.playback_updated_at:
+        # Each live player sends a heartbeat every five seconds. Do not let
+        # another tab's idle report end it, even while the player is paused.
+        # A new play can supersede a pause. Abandoned owners expire.
+        updated = device.playback_updated_at
+        if updated.tzinfo is None:
+            updated = updated.replace(tzinfo=UTC)
+        fresh = (now - updated).total_seconds() < 15
+        if fresh and (not playing or device.is_playing):
+            return None
+
+    if (
+        not playing
+        and media
+        and status.get("media_type") in {"movie", "episode"}
+        and not status.get("position")
+        and not (
+            device.current_media_guid == media
+            and (device.is_playing or clock.get("seconds") or clock.get("since") or owner)
+        )
+    ):
+        # Legacy web players also announce a loaded, autoplay-blocked video
+        # every five seconds. A real pause, even after seeking to zero, stays.
+        return None, {"client_info": status.get("client_info")}
+    return media, status
+
+
 async def update_device_status(
     user_id: str, device_id: str, status_data: dict[str, Any]
 ):
@@ -99,26 +133,37 @@ async def update_device_status(
         except (ValueError, TypeError):
             media_guid_value = None
 
-    now = datetime.now(UTC)
-
     async for db in get_db_session():
         try:
-            device = await db.scalar(select(Device).where(
-                Device.user_id == UUID(user_id), Device.device_id == device_id, Device.is_active.is_(True)
-            ).with_for_update())
+            device = await db.scalar(
+                select(Device)
+                .where(
+                    Device.user_id == UUID(user_id),
+                    Device.device_id == device_id,
+                    Device.is_active.is_(True),
+                )
+                .with_for_update()
+            )
             if not device:
                 return
-            playing=bool(status_data.get("is_playing",False))
-            changed = device.is_playing != playing or device.current_media_guid != media_guid_value
-            track_player(db, device, media_guid_value, playing, now)
+            now = datetime.now(UTC)
+            report = _playback_report(device, media_guid_value, status_data, now)
+            if report is None:
+                return
+            media_guid_value, status_data = report
+            changed = report_player(
+                db,
+                device,
+                media_guid_value,
+                bool(status_data.get("is_playing")),
+                now,
+                media_type=status_data.get("media_type"),
+                title=status_data.get("media_title"),
+                position=status_data.get("position", 0),
+                duration=status_data.get("duration", 0),
+                source=status_data.get("_source"),
+            )
             _update_client_info(device, status_data)
-            device.is_playing=playing
-            device.current_media_type=status_data.get("media_type")
-            device.current_media_title=status_data.get("media_title")
-            device.current_media_guid=media_guid_value
-            device.current_playback_position=status_data.get("position",0)
-            device.current_playback_duration=status_data.get("duration",0)
-            device.playback_updated_at=device.last_activity=device.updated_at=now
             await db.commit()
         except Exception as e:
             logger.error("Error updating device status: %s", e)
@@ -128,7 +173,9 @@ async def update_device_status(
             await playback_changed()
         # The user channel is authenticated, private and shared across replicas.
         await get_websocket_manager().broadcast_to_resource(
-            "user", user_id, "device_playback",
+            "user",
+            user_id,
+            "device_playback",
             {
                 "device_id": device_id,
                 "media_guid": str(media_guid_value) if media_guid_value else None,

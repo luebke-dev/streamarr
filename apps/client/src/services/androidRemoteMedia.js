@@ -181,9 +181,12 @@ export function watchAndroidRemote(auth, ws, audio) {
           }
           for (const id of devices.keys()) if (!seen.has(id)) devices.delete(id)
           render()
-        } catch {
-          if (!disposed) {
+        } catch (error) {
+          // A timeout isn't a stop signal. Keep the last authoritative
+          // snapshot until a successful sync, logout or loss of permission.
+          if (!disposed && [401, 403].includes(error?.response?.status)) {
             devices.clear()
+            selected.value = null
             render()
           }
         } finally {

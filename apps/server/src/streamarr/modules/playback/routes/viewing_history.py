@@ -17,9 +17,10 @@ from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermiss
 from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
-    track_player,
+    report_player,
 )
 from streamarr.modules.devices.models.device import Device
+from streamarr.modules.gaming.services.game_push import media_changed
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.schemas.media import MediaItemRead
 from streamarr.modules.media.services.media_access import get_visible_media_item
@@ -592,17 +593,51 @@ async def _record_playstate(
         progress_percentage = 100.0
 
     item = await _save_history(
-        db, current_user, data.content_guid, data, progress_percentage,
+        db,
+        current_user,
+        data.content_guid,
+        data,
+        progress_percentage,
         lambda existing: _merge_playstate_extra_data(existing, data, now),
     )
 
     updated_device_guid = None
     if device:
+        # History persistence commits independently. Read the current player
+        # under the same row lock as the WebSocket reader before updating it.
+        await db.refresh(device, with_for_update=True)
         ended = data.event_name in {"stop", "finish"}
-        changed = device.is_playing != is_playing or device.current_media_guid != data.content_guid or ended
-        track_player(
-            db, device, None if ended else data.content_guid, is_playing, now,
-            "finished" if progress_percentage == 100 else "stopped",
+        active_ref = (device.device_info or {}).get("playback_ref")
+        # A late unload from an earlier tab can save its own history, but
+        # cannot stop a subsequent player on the same browser identity.
+        if (
+            not device.is_active
+            or device.user_id != current_user.guid
+            or (
+                ended
+                and (
+                    device.current_media_guid != data.content_guid
+                    or (
+                        active_ref
+                        and data.client_session_id
+                        and active_ref != playback_ref(data.client_session_id)
+                    )
+                )
+            )
+        ):
+            device = None
+    if device:
+        changed = report_player(
+            db,
+            device,
+            None if ended else data.content_guid,
+            is_playing,
+            datetime.now(UTC),
+            media_type=data.media_type or media_item.media_type.value.lower(),
+            title=data.media_title or media_item.title,
+            position=data.progress_seconds,
+            duration=data.duration_seconds or 0,
+            reason="finished" if progress_percentage == 100 else "stopped",
         )
         info = dict(device.device_info or {})
         if data.client_session_id and not ended:
@@ -611,19 +646,12 @@ async def _record_playstate(
             info.pop("playback_ref", None)
         if info != (device.device_info or {}):
             device.device_info = info
-        device.is_playing = is_playing
-        device.current_media_guid = data.content_guid
-        device.current_media_type = data.media_type or media_item.media_type.value.lower()
-        device.current_media_title = data.media_title or media_item.title
-        device.current_playback_position = data.progress_seconds
-        device.current_playback_duration = data.duration_seconds or 0
-        device.playback_updated_at = now
-        device.last_activity = now
-        device.updated_at = now
         updated_device_guid = device.guid
         await db.commit()
         if changed:
             await playback_changed()
+            if ended:
+                await media_changed(str(current_user.guid), device.device_id)
 
     history_data = ViewingHistoryCreate(
         content_type=data.media_type or "media",

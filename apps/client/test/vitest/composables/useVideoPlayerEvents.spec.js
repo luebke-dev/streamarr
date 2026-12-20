@@ -5,6 +5,61 @@ import { useVideoPlayerEvents } from 'src/composables/useVideoPlayerEvents'
 
 vi.mock('src/composables/usePlay', () => ({ getTrickplayManifest: vi.fn() }))
 
+it('waits for playback before announcing a ready video and starts history once', () => {
+  const handlers = {}
+  const player = {
+    on: (name, fn) => {
+      handlers[name] = fn
+    },
+    currentTime: () => 0,
+    duration: () => 700,
+  }
+  const publish = vi.fn()
+  const reportPlaybackStarted = vi.fn()
+  const wrapper = mount({
+    render: () => null,
+    setup() {
+      const events = useVideoPlayerEvents({
+        videoJsPlayer: ref(null),
+        playerState: ref(null),
+        videoElement: ref(null),
+        playToken: ref(''),
+        sessionId: ref(''),
+        playbackRefs: {
+          videoDuration: ref(700),
+          duration: ref(700),
+          transcodeStartPosition: ref(0),
+          isPlaying: ref(false),
+        },
+        progress: { updateProgress: vi.fn(), lastPosition: ref(0), reportPlaybackStarted },
+        playbackStatus: { publish },
+        setupMediaSession: vi.fn(),
+        partySync: {
+          attachToPlayer: vi.fn(),
+          pushPlayerState: vi.fn(),
+          requestLateJoinerSync: vi.fn(),
+        },
+      })
+      events.onPlayerMounted({ player, state: { volume: 1 } })
+      events.onPlayerReady()
+    },
+  })
+  handlers.pause()
+  expect(publish).not.toHaveBeenCalled()
+  expect(reportPlaybackStarted).not.toHaveBeenCalled()
+  handlers.playing()
+  handlers.playing()
+  expect(reportPlaybackStarted).toHaveBeenCalledTimes(1)
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isPlaying: true, position: 0 }),
+  )
+  handlers.pause()
+  expect(publish).toHaveBeenLastCalledWith(
+    expect.objectContaining({ isPlaying: false, position: 0 }),
+  )
+  wrapper.unmount()
+})
+
 it.each([
   [600, 425],
   [1000, 25],
