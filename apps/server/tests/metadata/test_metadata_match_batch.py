@@ -14,7 +14,12 @@ from streamarr.modules.media.models.media import (
     MediaItem,
     MediaType,
 )
+from streamarr.modules.media.services.person import PersonService
+from streamarr.modules.metadata import tasks
 from streamarr.modules.metadata.jobs import metadata_match as matcher
+from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
+from tests.metadata.tmdb_stub import tmdb_stub
 
 
 @pytest.fixture
@@ -57,7 +62,7 @@ async def test_batch_uses_two_reads_for_movies_and_nested_episodes(
     await db_session.commit()
     queries = []
 
-    def count(conn, cursor, statement, params, context, many):
+    def count(_conn, _cursor, statement, _params, _context, _many):
         queries.append(statement)
 
     event.listen(test_db_engine.sync_engine, "before_cursor_execute", count)
@@ -99,6 +104,7 @@ async def test_preview_and_write_agree_on_taken_and_duplicate_ids(db_session, tm
     assert report["considered"] == 5
     assert report["matched"] == enqueue.await_count == 2
     assert report["skipped"] == 3
+    tmdb.find_by_external_id.assert_not_awaited()
     assert sorted(await db_session.scalars(select(MediaExternalId.external_id))) == [
         "12",
         "17",
@@ -110,7 +116,7 @@ async def test_do_not_replace_assignment_made_during_lookup(db_session, tmdb):
     target = item(db_session, "Show", "/shows/[tvdbid-321]/test.mkv", MediaType.SHOWS)
     await db_session.commit()
 
-    async def manual_assignment(*args):
+    async def manual_assignment(*_args):
         db_session.add(
             MediaExternalId(media_item_guid=target, provider="tmdb", external_id="456")
         )
@@ -140,15 +146,38 @@ async def test_invalid_provider_results_are_not_stored(db_session, tmdb):
     assert not list(await db_session.scalars(select(MediaExternalId.external_id)))
 
 
-async def test_braced_imdb_id_is_identified_without_title_search(db_session, tmdb):
+async def test_braced_imdb_match_enriches_existing_continue_watching_entry(
+    db_session, tmdb, test_user, monkeypatch
+):
     guid = item(
         db_session, "Original", "/movies/Original (2001) {imdb-tt0000123}/movie.mkv"
+    )
+    db_session.add(
+        ViewingHistory(
+            user_guid=test_user.guid,
+            media_item_guid=guid,
+            progress_seconds=900,
+            duration_seconds=3600,
+            progress_percentage=25,
+        )
     )
     await db_session.commit()
     tmdb.find_by_external_id.return_value = {
         "movie_results": [{"id": 42, "title": "Translated"}]
     }
-    enqueue = AsyncMock()
+    provider = tmdb_stub()
+    provider.get_movie_details.return_value = {
+        "id": 42,
+        "title": "Translated",
+        "poster_path": "/poster.jpg",
+        "backdrop_path": "/background.jpg",
+        "credits": {"cast": [{"id": 3, "name": "Actor", "character": "Hero"}]},
+    }
+    monkeypatch.setattr(tasks, "sessionmanager", matcher.sessionmanager)
+    monkeypatch.setattr(
+        tasks, "_refresh_provider", AsyncMock(return_value=(provider, "tmdb"))
+    )
+    enqueue = AsyncMock(side_effect=tasks.refresh_media_item_metadata)
     report = await matcher.match_media_items_impl(
         dry_run=False, allow_search=False, enqueue_metadata=enqueue
     )
@@ -157,3 +186,16 @@ async def test_braced_imdb_id_is_identified_without_title_search(db_session, tmd
     tmdb.search_movies.assert_not_awaited()
     enqueue.assert_awaited_once_with(str(guid))
     assert (await db_session.scalars(select(MediaExternalId))).one().external_id == "42"
+
+    async with matcher.sessionmanager.session() as reader:
+        (entry,) = await ViewingHistoryService(reader).get_continue_watching(
+            test_user.guid, content_type="movie"
+        )
+        assert entry.media_item.guid == guid
+        assert entry.progress_seconds == 900
+        assert entry.media_item.title == "Translated"
+        assert entry.media_item.poster_path == "/poster.jpg"
+        assert entry.media_item.backdrop_path == "/background.jpg"
+        (role,) = await PersonService(reader).get_cast_for_media(guid)
+        assert role.character == "Hero"
+        assert (await reader.scalars(select(MediaFile))).one().media_item_guid == guid

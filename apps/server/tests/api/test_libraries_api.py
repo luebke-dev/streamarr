@@ -7,15 +7,16 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
-from tests.metadata.tmdb_stub import tmdb_stub
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.runtime.models import ActivityLog
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
+from streamarr.modules.media.models.person import MediaCast
 from streamarr.modules.users.models.user import User
+from streamarr.runtime.models import ActivityLog
+from tests.metadata.tmdb_stub import tmdb_stub
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -1395,7 +1396,10 @@ class TestGenericLibraryConfig:
 
 class TestPhotoLibraryPlugin:
     async def test_photo_plugin_registers_media_types(self):
-        from streamarr.modules.libraries.types import get_all_media_item_types, get_plugin_instance
+        from streamarr.modules.libraries.types import (
+            get_all_media_item_types,
+            get_plugin_instance,
+        )
 
         plugin = get_plugin_instance("PHOTOS")
         assert plugin is not None
@@ -1709,8 +1713,6 @@ class TestImportByExternalId:
         test_superuser: User,
         admin_headers,
     ):
-        from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
-
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
 
         # Create existing item with external ID
@@ -2282,9 +2284,6 @@ class TestImportTrendingShowsAndGames:
         assert resp.status_code == 202
         data = resp.json()
         assert data["imported_count"] == 2
-        from streamarr.modules.media.models.person import MediaCast
-        from streamarr.modules.media.models.media import MediaExternalId
-
         role = (await db_session.scalars(select(MediaCast))).one()
         assert role.character == "Neo"
         assert set(
@@ -2888,8 +2887,6 @@ class TestImportByExternalIdReImport:
         admin_headers,
     ):
         """Cover lines 1948-1955, 2007-2014: season/episode already exists."""
-        from streamarr.modules.media.models.media import MediaExternalId, MediaItem, MediaType
-
         lib = await _create_library(db_session, type="SHOWS", name="Shows Reimp", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
