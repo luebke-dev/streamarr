@@ -17,6 +17,7 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 
 from streamarr.api.dependencies import DatabaseSession
+from streamarr.core.environment import docker_socket_available
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user_optional,
@@ -189,7 +190,7 @@ def _installation_checks(admin: bool, preferences: dict) -> dict:
     if admin:
         details.update(
             free_bytes=shutil.disk_usage(storage).free,
-            docker_socket=os.access("/var/run/docker.sock", os.W_OK),
+            docker_socket=docker_socket_available(),
         )
     return details
 
@@ -275,7 +276,7 @@ async def get_install_wizard_status(
         gaming_ready(),
     )
     checks["graphics"]["gaming_ready"] = ready
-    checks["graphics"]["docker_ready"] = os.access("/var/run/docker.sock", os.W_OK)
+    checks["graphics"]["docker_ready"] = docker_socket_available()
     steps.append(
         InstallWizardStep(
             id="system",

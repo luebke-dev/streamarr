@@ -185,6 +185,7 @@ const isImporting = computed(() => ['importing', 'completed'].includes(props.dow
 const downloadStepLabel = computed(() => {
   const step = props.downloadPhase
 
+  if (step === 'probing') return t('playPage.probingFile')
   if (step === 'retrying_release' || step === 'retrying' || step === 'failed') {
     return t('playPage.downloadStatusRetryingRelease')
   }

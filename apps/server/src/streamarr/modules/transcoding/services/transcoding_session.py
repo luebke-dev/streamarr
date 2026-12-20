@@ -819,6 +819,8 @@ class TranscodingSessionService:
         import time
 
         sessions = await self.get_all_sessions()
+        if not sessions:
+            return 0
         cleaned_count = 0
 
         # Grace period: keep session for 5 minutes after last access even if container stopped.

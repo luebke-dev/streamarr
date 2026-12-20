@@ -11,10 +11,14 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.core.environment import get_computing_provider_domain
+from streamarr.core.environment import direct_play_only, get_computing_provider_domain
 from streamarr.modules.computing.providers.base import ComputingBase
 from streamarr.modules.computing.providers.docker import DockerComputingProvider
 from streamarr.modules.computing.providers.kubernetes import KubernetesComputingProvider
+from streamarr.modules.computing.services.media_probe import (
+    PROBE_OPTIONS,
+    probe_local_file,
+)
 from streamarr.modules.transcoding.services import ffmpeg_command
 
 logger = logging.getLogger(__name__)
@@ -675,7 +679,7 @@ class ComputingService:
         timeout_seconds: int = 120,
     ) -> dict[str, Any] | None:
         """
-        Run ffprobe against ``file_path`` via the configured compute provider.
+        Run ffprobe locally for base Compose or via the configured compute provider.
 
         This is the single entry point used by movie/show scanners and the
         playback pipeline. Returns the *raw* ffprobe JSON dict (with ``format``
@@ -691,10 +695,10 @@ class ComputingService:
         Returns:
             Parsed ffprobe JSON dict or ``None`` if the probe failed/timed out.
         """
-        import asyncio
-        import json as _json
-
         from streamarr.modules.settings.services.sections import SettingsSections
+
+        if direct_play_only():
+            return await probe_local_file(file_path, min(timeout_seconds, 30))
 
         try:
             settings_service = SettingsSections(self.db)
@@ -703,16 +707,7 @@ class ComputingService:
                 "ffmpeg_image", "lscr.io/linuxserver/ffmpeg:latest"
             )
 
-            command = [
-                "-v",
-                "error",
-                "-print_format",
-                "json",
-                "-show_format",
-                "-show_streams",
-                "-show_chapters",
-                file_path,
-            ]
+            command = [*PROBE_OPTIONS, file_path]
 
             volumes = build_media_volumes(
                 include_writable_temp=False,
@@ -754,8 +749,8 @@ class ComputingService:
                         )
                         return None
                     try:
-                        return _json.loads(stdout_output)
-                    except _json.JSONDecodeError as e:
+                        return json.loads(stdout_output)
+                    except json.JSONDecodeError as e:
                         logger.error(
                             "Failed to parse ffprobe output for %s: %s",
                             file_path,

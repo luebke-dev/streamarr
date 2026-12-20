@@ -1,6 +1,7 @@
 import logging
 
 from streamarr.core.database import sessionmanager
+from streamarr.core.environment import direct_play_only
 from streamarr.infrastructure.messaging.broker import broker
 from streamarr.modules.transcoding.jobs.playback import TranscodeMonitorWorker
 
@@ -26,6 +27,8 @@ async def cleanup_orphaned_transcode_containers() -> dict:
         get_transcoding_session_service,
     )
 
+    if direct_play_only():
+        return {"stopped": 0, "errors": 0}
     logger.info("Checking for orphaned transcode containers")
 
     try:

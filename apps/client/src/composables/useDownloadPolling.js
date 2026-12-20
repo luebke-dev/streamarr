@@ -55,7 +55,8 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
     )
     if (phase) downloadPhase.value = phase
     const progress = normalizeProgress(response.download_progress)
-    if (phase === 'importing' || phase === 'completed') downloadProgress.value = 100
+    if (phase === 'probing') downloadProgress.value = 0
+    else if (phase === 'importing' || phase === 'completed') downloadProgress.value = 100
     else if (progress != null) downloadProgress.value = progress
   }
 

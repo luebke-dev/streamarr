@@ -873,7 +873,8 @@ async function handlePlayAction(response) {
   } else {
     const missing = response.status === 'no-release' || response.availability === 'missing' || response.message?.includes('No releases')
     status.value = missing ? 'no-release' : 'error'
-    if (!missing) errorMessage.value = response.message || t('playPage.failedToStartPlayback')
+    if (response.download_phase === 'probe_failed') errorMessage.value = t('playPage.probeFailed')
+    else if (!missing) errorMessage.value = response.message || t('playPage.failedToStartPlayback')
     loading.value = false
   }
 }

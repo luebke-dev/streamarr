@@ -695,16 +695,56 @@ async def test_release_flags_are_scoped_to_the_requested_item(db_session):
     assert await release_flags(db_session, uuid.uuid4()) == (False, False)
 
 
+@pytest.fixture
+async def playback_probe_queue():
+    from fakeredis.aioredis import FakeRedis
+
+    from streamarr.modules.media import tasks
+
+    async with FakeRedis(decode_responses=True) as redis:
+        with (
+            patch.object(tasks, "get_redis", return_value=redis),
+            patch.object(tasks.probe_media_file, "kiq", new_callable=AsyncMock) as probe,
+        ):
+            yield probe
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("raw", ["[1]", '"text"', "invalid", "null"])
-async def test_invalid_probe_queues_refresh(raw):
+async def test_invalid_probe_queues_refresh(raw, playback_probe_queue):
+    from streamarr.modules.media import tasks
     from streamarr.modules.playback.services.play import _local_play_action
 
     source = MagicMock(probe_data=raw, guid=uuid.uuid4())
-    with patch("streamarr.modules.media.tasks.probe_media_file.kiq", new_callable=AsyncMock) as probe:
-        action = await _local_play_action(source)
-    assert action.download_phase == "importing"
-    probe.assert_awaited_once_with(str(source.guid))
+    guid = str(source.guid)
+    action = await _local_play_action(source)
+    assert action.download_phase == "probing"
+    assert action.download_progress is None
+    assert (await _local_play_action(source)).download_phase == "probing"
+    with patch.object(tasks, "_probe_media_file", return_value={"success": False}):
+        await tasks.probe_media_file(guid)
+    failed = await _local_play_action(source)
+    assert failed.status == "error"
+    assert failed.download_phase == "probe_failed"
+    playback_probe_queue.assert_awaited_once_with(guid)
+    # A rescan repairing the metadata should make the same file immediately playable.
+    source.probe_data = '{"video_streams":[{"codec_name":"vp9"}]}'
+    assert (await _local_play_action(source)).status == "ready"
+
+
+@pytest.mark.asyncio
+async def test_playback_probe_enqueue_failure_and_worker_timeout(playback_probe_queue):
+    from streamarr.modules.media import tasks
+
+    guid = str(uuid.uuid4())
+    playback_probe_queue.side_effect = [OSError, None]
+    with pytest.raises(OSError):
+        await tasks.request_playback_probe(guid)
+    assert await tasks.request_playback_probe(guid)
+    with patch.object(tasks, "time") as clock:
+        clock.time.return_value = 10**10
+        assert not await tasks.request_playback_probe(guid)
+    assert playback_probe_queue.await_count == 2
 
 
 def test_language_order_and_subtitle_fallback():

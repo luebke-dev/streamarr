@@ -176,11 +176,11 @@ export async function detectCodecCapabilities() {
     {
       codec: 'vp9',
       mimeType: 'video/webm; codecs="vp9"',
-      fallbackMimeType: 'video/webm; codecs="vp9"',
       config: {
         type: 'media-source',
         video: {
-          contentType: 'video/webm; codecs="vp9"',
+          // Chromium needs the profile, level and bit depth for decodingInfo.
+          contentType: 'video/webm; codecs="vp09.00.40.08"',
           width: 1920,
           height: 1080,
           bitrate: 5000000,

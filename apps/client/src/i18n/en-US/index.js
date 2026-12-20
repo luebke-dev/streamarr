@@ -2516,6 +2516,9 @@ export default {
     checkingAvailability: 'Checking availability...',
     startingPlayback: 'Starting playback...',
     preparingStream: 'Preparing stream…',
+    probingFile: 'Checking the local file…',
+    probeFailed:
+      'Streamarr could not inspect the file. Check that it plays and the server has permission to read it.',
     preparingDownload: 'Preparing download...',
     downloading: 'Downloading content',
     downloadStarted: 'Download started...',

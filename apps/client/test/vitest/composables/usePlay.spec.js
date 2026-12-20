@@ -76,6 +76,22 @@ describe('codec capability detection', () => {
     expect(caps.video_codecs).toEqual([])
   })
 
+  it('checks a concrete VP9 profile when Chromium can play a WebM file', async () => {
+    const decodingInfo = vi.fn(async ({ video }) => ({
+      supported: video?.contentType === 'video/webm; codecs="vp09.00.40.08"',
+    }))
+    vi.stubGlobal('MediaSource', { isTypeSupported: (mime) => mime.includes('video/webm') })
+    vi.stubGlobal('navigator', { mediaCapabilities: { decodingInfo } })
+    try {
+      const { detectCodecCapabilities } = await freshModule()
+      const caps = await detectCodecCapabilities()
+      expect(caps.video_codecs).toContain('vp9')
+      expect(caps.containers).toContain('webm')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   it('marks the browser result as coming from the browser', async () => {
     // The web build keeps its existing probe. Labelling the result makes the origin of
     // every value visible, so a bug report can tell a measurement from a guess.

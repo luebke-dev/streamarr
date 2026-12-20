@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.computing.services.media_probe import probe_local_file
 from streamarr.modules.libraries.types.base import LibraryBase
 
 logger = logging.getLogger(__name__)
@@ -348,26 +349,9 @@ class BookLibraryPlugin(LibraryBase):
 
         if ext in AUDIOBOOK_EXTENSIONS:
             result["is_audiobook"] = True
-            # ffprobe for audio metadata — run as an async subprocess so the
-            # (up to 30s) probe never blocks the event loop during a scan.
             try:
-
-                proc = await asyncio.create_subprocess_exec(
-                    "ffprobe", "-v", "quiet",
-                    "-print_format", "json",
-                    "-show_format", "-show_streams",
-                    file_path,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.DEVNULL,
-                )
-                try:
-                    stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=30)
-                except TimeoutError:
-                    proc.kill()
-                    await proc.communicate()
-                    raise
-                if proc.returncode == 0:
-                    data = json.loads(stdout.decode("utf-8", errors="replace"))
+                data = await probe_local_file(file_path)
+                if data:
                     fmt = data.get("format", {})
                     result["duration"] = float(fmt.get("duration", 0))
                     result["bitrate"] = int(fmt.get("bit_rate", 0))

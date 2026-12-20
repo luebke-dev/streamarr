@@ -2144,6 +2144,9 @@ export default {
     checkingAvailability: 'Verfügbarkeit wird geprüft...',
     startingPlayback: 'Wiedergabe wird gestartet...',
     preparingStream: 'Stream wird vorbereitet…',
+    probingFile: 'Die lokale Datei wird geprüft…',
+    probeFailed:
+      'Streamarr konnte die Datei nicht prüfen. Überprüfe, ob sie abspielbar ist und der Server sie lesen kann.',
     preparingDownload: 'Download wird vorbereitet...',
     downloading: 'Inhalt wird heruntergeladen',
     downloadStarted: 'Download gestartet...',

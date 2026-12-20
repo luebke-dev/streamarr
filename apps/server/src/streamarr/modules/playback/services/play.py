@@ -61,13 +61,13 @@ logger = logging.getLogger(__name__)
 @dataclass
 class PlayAction:
     """Result of resolving what action to take for a play request."""
-    status: str  # "ready", "downloading", "searching", "no-release"
+    status: str  # "ready", "downloading", "searching", "no-release", "error"
     message: str
     # Only when status == "ready"
     file: MediaFile | None = None
     file_path: str | None = None
     probe_data: dict | None = None
-    # Only when status == "downloading"
+    # Download or local file analysis state
     download_progress: float | None = None
     download_status: str | None = None
     download_phase: str | None = None
@@ -142,20 +142,26 @@ async def _local_play_action(file) -> PlayAction:
     if not probe_data or not any(
         probe_data.get(key) for key in ("video_streams", "audio_streams", "streams")
     ):
+        from streamarr.modules.media.tasks import request_playback_probe
+
         try:
-            from streamarr.modules.media.tasks import probe_media_file
-            await probe_media_file.kiq(str(file.guid))
+            pending = await request_playback_probe(str(file.guid))
         except Exception as e:
             logger.warning("Failed to queue re-probe for %s: %s", file.guid, e)
-        # Reuse the existing "downloading + importing" frontend state:
-        # it shows a spinner and polls, which is what we want while
-        # the re-probe finishes in the background.
+            pending = False
+        if not pending:
+            return PlayAction(
+                status="error",
+                message="Could not read the local media file. Check the file and server permissions.",
+                download_phase="probe_failed",
+            )
+        # Older clients already poll the downloading state. The phase tells
+        # current players to show file analysis without a download percentage.
         return PlayAction(
             status="downloading",
             message="Probe pending",
-            download_progress=100.0,
-            download_status="importing",
-            download_phase="importing",
+            download_status="probing",
+            download_phase="probing",
         )
     return PlayAction(
         status="ready",

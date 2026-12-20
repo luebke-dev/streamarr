@@ -16,6 +16,7 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import sessionmanager
+from streamarr.core.environment import direct_play_only
 from streamarr.modules.computing.services.computing import ComputingService
 
 logger = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ async def _get_base_library_path(db: AsyncSession) -> str:
 async def probe_video_full(file_path: str, db: AsyncSession) -> dict | None:
     """
     Probe video file and extract complete stream information using ffprobe.
-    Uses ComputingService to run ffprobe via Docker or Kubernetes provider.
+    Uses ComputingService to select a local or containerized probe.
     Returns a dict with all streams (video, audio, subtitle) including language metadata.
     This data is stored in the database for stream selection during playback.
 
@@ -184,9 +185,9 @@ async def start_trickplay_container(
     Returns:
         Task ID or None if failed
     """
+    if direct_play_only():
+        return None
     try:
-        from streamarr.core.database import sessionmanager
-
         async with sessionmanager.session() as db:
             base_path = await _get_base_library_path(db)
 

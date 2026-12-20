@@ -1,6 +1,8 @@
 import logging
+import time
 
 from streamarr.core.database import sessionmanager
+from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.messaging.broker import broker
 
 # Unified media models
@@ -11,14 +13,40 @@ from streamarr.modules.media.models.media import (
 logger = logging.getLogger(__name__)
 
 
+def _playback_probe_key(guid: str) -> str:
+    return f"streamarr:playback_probe:{guid}"
+
+
+async def request_playback_probe(guid: str) -> bool:
+    """Share one repair job across players polling the same unprobed file."""
+    redis = await get_redis()
+    key = _playback_probe_key(guid)
+    now = int(time.time())
+    # A provider probe can take 120 seconds. Leave time for the worker queue,
+    # then report a failed attempt even if the worker has disappeared.
+    deadline = await redis.set(key, now + 150, nx=True, ex=180, get=True)
+    if deadline is not None:
+        return int(deadline) > now
+    try:
+        await probe_media_file.kiq(guid)
+    except Exception:
+        await redis.delete(key)
+        raise
+    return True
+
+
 @broker.task(task_name="streamarr.worker:probe_media_file")
 async def probe_media_file(media_file_guid: str) -> dict:
-    """
-    Worker task to probe a unified MediaFile and update its probe_data.
+    """Persist metadata and notify waiting players if the probe fails."""
+    result = await _probe_media_file(media_file_guid)
+    if not result["success"]:
+        # An unattended scan must not allocate a status key for every bad file.
+        redis = await get_redis()
+        await redis.set(_playback_probe_key(media_file_guid), 0, xx=True, ex=30)
+    return result
 
-    This is the new unified probe task that works with the MediaFile model
-    from the unified media system.
-    """
+
+async def _probe_media_file(media_file_guid: str) -> dict:
     from streamarr.modules.artwork.tasks import render_overlay_for_item
 
     try:
@@ -36,7 +64,9 @@ async def probe_media_file(media_file_guid: str) -> dict:
             logger.info("Probing media file: %s", file.file_path)
             probe_data = await probe_video_full(file.file_path, db)
 
-            if not probe_data:
+            if not probe_data or not (
+                probe_data.get("audio_streams") or probe_data.get("video_streams")
+            ):
                 logger.error("Failed to probe media file: %s", file.file_path)
                 return {"success": False, "error": "Probe failed"}
 

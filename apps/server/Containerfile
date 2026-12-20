@@ -3,8 +3,9 @@ FROM docker.io/library/python:3.13-slim
 # postgresql-client ships pg_dump/pg_restore, which the disaster-recovery backup
 # endpoint and the nightly scheduled task shell out to. Without them the feature
 # could only report that it is unavailable.
+# ffprobe reads local media on installations without a container runtime socket.
 RUN apt-get update && \
-    apt-get install -y --no-install-recommends postgresql-client && \
+    apt-get install -y --no-install-recommends postgresql-client ffmpeg && \
     rm -rf /var/lib/apt/lists/*
 
 # Create a non-root user

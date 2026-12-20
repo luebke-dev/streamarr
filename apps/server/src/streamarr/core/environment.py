@@ -15,6 +15,20 @@ class Environment:
     UNKNOWN = "unknown"
 
 
+def docker_socket_available() -> bool:
+    return os.access("/var/run/docker.sock", os.W_OK)
+
+
+def direct_play_only() -> bool:
+    """The base Compose install has library mounts but no sibling containers."""
+    return bool(
+        os.getenv("STREAMARR_COMPOSE")
+        and not os.getenv("DOCKER_HOST", "").strip()
+        and not docker_socket_available()
+        and get_computing_provider_domain() == Environment.DOCKER
+    )
+
+
 def detect_environment() -> str:
     """
     Detect the current runtime environment.
