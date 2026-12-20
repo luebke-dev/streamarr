@@ -1,5 +1,5 @@
 <template>
-  <q-btn flat dense round icon="mdi-remote" color="grey-7" :aria-label="$t('remoteControl.title')">
+  <q-btn flat dense round icon="mdi-remote" :aria-label="$t('remoteControl.title')">
     <q-menu @before-show="loadDevices">
       <q-list style="width: 320px">
         <q-item-label header>{{ $t('remoteControl.title') }}</q-item-label>
