@@ -28,7 +28,7 @@ Choose the matching Linux or Windows installer from [GitHub Releases](https://gi
 tag=v2026.12.0-beta.2
 file="Streamarr_${tag#v}_amd64.deb"  # Use the exact name of the downloaded installer
 cosign verify-blob --bundle "$file.sigstore.json" \
-  --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@$tag" \
+  --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@refs/tags/$tag" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"
 ```
 
