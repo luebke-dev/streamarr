@@ -426,3 +426,36 @@ class TestListFavorites:
         guids = {item["media_item_guid"] for item in data["items"]}
         assert str(movie.guid) in guids
         assert str(show.guid) in guids
+
+
+async def test_episode_favorite_matches_series_across_endpoints(
+    client, user_headers, show, episode, monkeypatch
+):
+    from unittest.mock import AsyncMock
+
+    invalidate = AsyncMock()
+    monkeypatch.setattr("streamarr.infrastructure.cache.control.clear_rendered_layout_cache", invalidate)
+    episode_url = f"/api/media/{episode.guid}"
+    series_url = f"/api/favorites/shows/{show.guid}"
+    for _ in range(2):
+        response = await client.post(f"{episode_url}/favorite", headers=user_headers)
+        assert response.status_code == 200
+        assert response.json()["is_favorite"] is True
+    invalidate.assert_awaited_once_with("favorites_changed")
+    status = await client.get(f"{series_url}/status", headers=user_headers)
+    assert status.json()["is_favorited"] is True
+    removed = await client.post(series_url, headers=user_headers)
+    assert removed.json()["is_favorited"] is False
+    data = await client.get(f"{episode_url}/user-data", headers=user_headers)
+    assert data.json()["is_favorite"] is False
+
+
+async def test_favorite_reads_do_not_create_empty_list(client, test_user, user_headers, movie, db_session):
+    from streamarr.modules.collections.services.list import ListService
+
+    query = ListService.favorites_id(test_user.guid)
+    assert await db_session.scalar(query) is None
+    for url in ("/api/favorites", f"/api/favorites/movies/{movie.guid}/status"):
+        response = await client.get(url, headers=user_headers)
+        assert response.status_code == 200
+    assert await db_session.scalar(query) is None

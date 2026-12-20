@@ -113,23 +113,12 @@ class FavoriteService:
 
         cte = anchor.union_all(recursive)
 
-        # Fetch the ancestor with the highest depth (closest to root)
-        root_query = (
-            select(cte.c.guid)
+        root_item = await self.db.scalar(
+            select(MediaItem)
+            .join(cte, MediaItem.guid == cte.c.guid)
             .order_by(cte.c.depth.desc())
             .limit(1)
         )
-        result = await self.db.execute(root_query)
-        root_guid = result.scalar_one_or_none()
-
-        if root_guid is None:
-            return media_item
-
-        # Load the full MediaItem for the root
-        result = await self.db.execute(
-            select(MediaItem).where(MediaItem.guid == root_guid)
-        )
-        root_item = result.scalar_one_or_none()
         return root_item if root_item is not None else media_item
 
     def _get_item_type(self, media_item: MediaItem) -> str:
@@ -146,6 +135,9 @@ class FavoriteService:
     ) -> FavoriteStatusResponse:
         """Check whether a user has favorited a given media item."""
         media_item = await self.get_media_item(type_prefix, item_guid)
+        return await self.status_for_item(media_item, user_guid)
+
+    async def status_for_item(self, media_item: MediaItem, user_guid: uuid.UUID) -> FavoriteStatusResponse:
         root_item = await self.resolve_root_item(media_item)
 
         is_fav = await self.list_service.is_in_favorites(user_guid, root_item.guid)
@@ -159,12 +151,21 @@ class FavoriteService:
     ) -> FavoriteStatusResponse:
         """Toggle the favorite status for a media item."""
         media_item = await self.get_media_item(type_prefix, item_guid)
+        status, _ = await self.change_for_item(media_item, user_guid)
+        return status
+
+    async def change_for_item(
+        self, media_item: MediaItem, user_guid: uuid.UUID, desired: bool | None = None
+    ) -> tuple[FavoriteStatusResponse, bool]:
         root_item = await self.resolve_root_item(media_item)
         item_type = self._get_item_type(root_item)
-
-        is_now_favorited = await self.list_service.toggle_favorite(
-            user_guid, root_item.guid, item_type,
+        is_now_favorited, changed = await self.list_service.change_favorite(
+            user_guid, root_item.guid, item_type, desired
         )
+        if not changed:
+            return FavoriteStatusResponse(
+                is_favorited=is_now_favorited, monitored=bool(root_item.monitored)
+            ), False
         action = "favorited" if is_now_favorited else "unfavorited"
         logger.info("User %s %s item %s (%s)", user_guid, action, root_item.guid, item_type)
 
@@ -227,7 +228,7 @@ class FavoriteService:
         return FavoriteStatusResponse(
             is_favorited=is_now_favorited,
             monitored=bool(getattr(root_item, "monitored", False)),
-        )
+        ), True
 
     async def _apply_translations(
         self, items: list[FavoriteListItem], ui_language: str | None
@@ -255,7 +256,7 @@ class FavoriteService:
         ui_language: str | None = None,
     ) -> FavoriteListResponse:
         """Return all favorites for a user, optionally filtered by media type."""
-        fav_list = await self.list_service.get_or_create_favorites_list(user_guid)
+        list_guid = self.list_service.favorites_id(user_guid).scalar_subquery()
 
         ParentItem = aliased(MediaItem)
         RootItem = aliased(MediaItem)
@@ -271,7 +272,7 @@ class FavoriteService:
             .join(MediaItem, ListItem.item_guid == MediaItem.guid)
             .outerjoin(ParentItem, MediaItem.parent_guid == ParentItem.guid)
             .outerjoin(RootItem, ParentItem.parent_guid == RootItem.guid)
-            .where(ListItem.list_guid == fav_list.guid)
+            .where(ListItem.list_guid == list_guid)
             .order_by(ListItem.created_at.desc())
         )
 

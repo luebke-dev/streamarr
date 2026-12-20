@@ -1190,76 +1190,22 @@ class ListService:
 
         await self.db.commit()
 
-    async def get_or_create_favorites_list(self, user_guid: str | uuid.UUID) -> List:
-        """Get or create the user's undeletable Favorites list.
-
-        Each user has exactly one Favorites list (list_type=FAVORITES).
-        It is auto-created on first access and cannot be deleted.
-        """
-        user_uuid = _convert_to_uuid(user_guid)
-
-        result = await self.db.execute(
-            select(List)
-            .options(selectinload(List.items))
-            .where(
-                List.owner_guid == user_uuid,
-                List.list_type == ListType.FAVORITES,
-            )
-            .limit(1)
+    @staticmethod
+    def favorites_id(user_guid: str | uuid.UUID):
+        """One Favorites list per owner, backed by the partial unique index."""
+        return select(List.guid).where(
+            List.owner_guid == _convert_to_uuid(user_guid),
+            List.list_type == ListType.FAVORITES,
         )
-        favorites_list = result.scalars().first()
-
-        if favorites_list is not None:
-            return favorites_list
-
-        # Create the Favorites list
-        favorites_list = List(
-            name="Favorites",
-            description=None,
-            list_type=ListType.FAVORITES,
-            owner_guid=user_uuid,
-            visibility=ListVisibility.PRIVATE,
-            is_active=True,
-        )
-        self.db.add(favorites_list)
-        try:
-            await self.db.commit()
-        except IntegrityError:
-            await self.db.rollback()
-            result = await self.db.execute(
-                select(List)
-                .options(selectinload(List.owner), selectinload(List.items))
-                .where(
-                    List.owner_guid == user_uuid,
-                    List.list_type == ListType.FAVORITES,
-                )
-                .limit(1)
-            )
-            return result.scalars().one()
-        await self.db.refresh(favorites_list)
-
-        # Re-query with eager loading
-        result = await self.db.execute(
-            select(List)
-            .options(selectinload(List.owner), selectinload(List.items))
-            .where(List.guid == favorites_list.guid)
-        )
-        return result.scalar_one()
 
     async def is_in_favorites(
         self, user_guid: str | uuid.UUID, media_item_guid: uuid.UUID
     ) -> bool:
-        """Check if a media item is in the user's Favorites list."""
-        fav_list = await self.get_or_create_favorites_list(user_guid)
-        result = await self.db.execute(
-            select(ListItem)
-            .where(
-                ListItem.list_guid == fav_list.guid,
-                ListItem.item_guid == media_item_guid,
-            )
-            .limit(1)
-        )
-        return result.scalars().first() is not None
+        exists = select(ListItem.guid).where(
+            ListItem.list_guid == self.favorites_id(user_guid).scalar_subquery(),
+            ListItem.item_guid == media_item_guid,
+        ).exists()
+        return bool(await self.db.scalar(select(exists)))
 
     async def toggle_favorite(
         self,
@@ -1267,31 +1213,54 @@ class ListService:
         media_item_guid: uuid.UUID,
         item_type: str,
     ) -> bool:
-        """Toggle a media item in/out of the user's Favorites list.
+        state, _ = await self.change_favorite(user_guid, media_item_guid, item_type)
+        return state
 
-        Returns True if now favorited, False if removed.
-        """
+    async def change_favorite(
+        self,
+        user_guid: str | uuid.UUID,
+        media_item_guid: uuid.UUID,
+        item_type: str,
+        desired: bool | None = None,
+    ) -> tuple[bool, bool]:
+        """Return (current state, changed). An omitted target toggles the item."""
         from sqlalchemy import delete as sa_delete
 
-        fav_list = await self.get_or_create_favorites_list(user_guid)
-
-        result = await self.db.execute(
-            select(ListItem)
-            .where(
-                ListItem.list_guid == fav_list.guid,
-                ListItem.item_guid == media_item_guid,
+        # Serialize writes to both the membership and its denormalized count.
+        query = self.favorites_id(user_guid).with_for_update()
+        list_guid = await self.db.scalar(query)
+        if list_guid is None:
+            if desired is False:
+                return False, False
+            favorites = List(
+                name="Favorites", list_type=ListType.FAVORITES,
+                owner_guid=_convert_to_uuid(user_guid),
+                visibility=ListVisibility.PRIVATE, is_active=True,
             )
-            .limit(1)
-        )
-        existing = result.scalars().first()
+            try:
+                async with self.db.begin_nested():
+                    self.db.add(favorites)
+                    await self.db.flush()
+                list_guid = favorites.guid
+            except IntegrityError:
+                list_guid = await self.db.scalar(query)
+                if list_guid is None:
+                    raise
+
+        existing = await self.db.scalar(select(ListItem.guid).where(
+            ListItem.list_guid == list_guid,
+            ListItem.item_guid == media_item_guid,
+        ))
+        if desired is not None and desired == (existing is not None):
+            return desired, False
 
         if existing is not None:
             await self.db.execute(
-                sa_delete(ListItem).where(ListItem.guid == existing.guid)
+                sa_delete(ListItem).where(ListItem.guid == existing)
             )
             await self.db.execute(
                 sa_update(List)
-                .where(List.guid == fav_list.guid)
+                .where(List.guid == list_guid)
                 .values(
                     item_count=case(
                         (List.item_count > 0, List.item_count - 1),
@@ -1300,10 +1269,10 @@ class ListService:
                 )
             )
             await self.db.commit()
-            return False
+            return False, True
 
         new_item = ListItem(
-            list_guid=fav_list.guid,
+            list_guid=list_guid,
             item_type=item_type,
             item_guid=media_item_guid,
             added_by_guid=_convert_to_uuid(user_guid),
@@ -1311,14 +1280,11 @@ class ListService:
         self.db.add(new_item)
         await self.db.execute(
             sa_update(List)
-            .where(List.guid == fav_list.guid)
+            .where(List.guid == list_guid)
             .values(item_count=List.item_count + 1)
         )
-        try:
-            await self.db.commit()
-        except IntegrityError:
-            await self.db.rollback()
-        return True
+        await self.db.commit()
+        return True, True
 
     # Liked-media (per-user SYSTEM list) operations
     async def get_or_create_likes_list(

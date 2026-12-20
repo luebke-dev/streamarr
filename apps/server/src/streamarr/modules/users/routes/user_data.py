@@ -3,12 +3,13 @@
 import uuid
 from datetime import datetime
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
-from streamarr.modules.collections.services.favorite import MEDIA_TYPE_TO_ITEM_TYPE
+from streamarr.infrastructure.cache import control
+from streamarr.modules.collections.services.favorite import FavoriteService
 from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
@@ -83,10 +84,15 @@ async def _build_user_data(
     db: DatabaseSession,
     current_user: CurrentUser,
     media_item: MediaItem,
+    is_favorite: bool | None = None,
 ) -> MediaUserData:
     list_service = ListService(db)
     history = await _get_history(db, current_user.guid, media_item.guid)
-    is_favorite = await list_service.is_in_favorites(current_user.guid, media_item.guid)
+    if is_favorite is None:
+        status = await FavoriteService(db).status_for_item(
+            media_item, current_user.guid
+        )
+        is_favorite = status.is_favorited
     like_item = await list_service.get_like_item(current_user.guid, media_item.guid)
     playback_preferences = _get_playback_preferences(history)
     return MediaUserData(
@@ -112,19 +118,17 @@ async def _apply_media_user_data_update(
     current_user: CurrentUser,
     media_item: MediaItem,
     body: MediaUserDataUpdate,
+    background_tasks: BackgroundTasks | None = None,
 ) -> MediaUserData:
     list_service = ListService(db)
 
     if body.is_favorite is not None:
-        current_favorite = await list_service.is_in_favorites(
-            current_user.guid, media_item.guid
+        _, changed = await FavoriteService(db).change_for_item(
+            media_item, current_user.guid, body.is_favorite
         )
-        if current_favorite != body.is_favorite:
-            media_type = media_item.media_type.value
-            await list_service.toggle_favorite(
-                current_user.guid,
-                media_item.guid,
-                MEDIA_TYPE_TO_ITEM_TYPE.get(media_type, "MOVIE"),
+        if changed and background_tasks is not None:
+            background_tasks.add_task(
+                control.clear_rendered_layout_cache, "favorites_changed"
             )
 
     if body.is_liked is not None:
@@ -178,7 +182,7 @@ async def _apply_media_user_data_update(
             history=history,
         )
 
-    return await _build_user_data(db, current_user, media_item)
+    return await _build_user_data(db, current_user, media_item, body.is_favorite)
 
 
 @router.get("/{item_guid}/user-data", response_model=MediaUserData)
@@ -195,6 +199,7 @@ async def get_media_user_data(
 
 @router.put("/{item_guid}/user-data", response_model=MediaUserData)
 async def update_media_user_data(
+    background_tasks: BackgroundTasks,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -203,7 +208,9 @@ async def update_media_user_data(
 ):
     """Update the current user's per-item favorite and playstate data."""
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
-    return await _apply_media_user_data_update(db, current_user, media_item, body)
+    return await _apply_media_user_data_update(
+        db, current_user, media_item, body, background_tasks
+    )
 
 
 @router.post("/{item_guid}/played", response_model=MediaUserData)
@@ -236,6 +243,7 @@ async def mark_media_unplayed(
 
 @router.post("/{item_guid}/favorite", response_model=MediaUserData)
 async def mark_media_favorite(
+    background_tasks: BackgroundTasks,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -244,12 +252,17 @@ async def mark_media_favorite(
     """Add an item to the current user's favorites."""
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
     return await _apply_media_user_data_update(
-        db, current_user, media_item, MediaUserDataUpdate(is_favorite=True)
+        db,
+        current_user,
+        media_item,
+        MediaUserDataUpdate(is_favorite=True),
+        background_tasks,
     )
 
 
 @router.delete("/{item_guid}/favorite", response_model=MediaUserData)
 async def mark_media_unfavorite(
+    background_tasks: BackgroundTasks,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -258,7 +271,11 @@ async def mark_media_unfavorite(
     """Remove an item from the current user's favorites."""
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
     return await _apply_media_user_data_update(
-        db, current_user, media_item, MediaUserDataUpdate(is_favorite=False)
+        db,
+        current_user,
+        media_item,
+        MediaUserDataUpdate(is_favorite=False),
+        background_tasks,
     )
 
 
