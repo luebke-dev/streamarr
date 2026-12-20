@@ -141,7 +141,7 @@ export async function getMediaUserData(guid) {
 }
 
 export async function setMediaLike(guid, liked) {
-  const method = liked ? 'delete' : 'post'
+  const method = liked ? 'post' : 'delete'
   const response = await api[method](`/api/media/${guid}/like`)
   return response.data
 }

@@ -18,9 +18,14 @@ You can toggle a favorite in two places:
 
 ## Adjusting personal recommendations
 
-On a movie or series page, select the thumbs-down button **Not interested** to remove that title from your own recommendations and similar titles. You can still find it in search. Select it again to allow the title in future recommendations. This leaves your library, favorites and other accounts unchanged.
+Use the two thumbs on a detail page or open a poster’s action menu. You can rate movies, shows, seasons, episodes, games, music, books and audiobooks, even before downloading them.
 
-When Streamarr rebuilds your profile, favorites and likes contribute one positive signal per title. An excluded title contributes neither a positive genre signal nor a new recommendation based on that title.
+- **Like** saves a positive vote for the selected item.
+- **Not interested** removes the item from your personal recommendations. It stays in your library and search results.
+
+Choose the other thumb to switch your vote or press the selected thumb again to clear it. A vote on an episode belongs to that episode. Your favorites, playback progress and other people’s recommendations stay unchanged.
+
+Streamarr currently builds personalized recommendations for movies and shows. It groups episode activity by show and counts favorites and likes once per title. Other libraries also save your votes.
 
 ## Viewing Your Favorites
 

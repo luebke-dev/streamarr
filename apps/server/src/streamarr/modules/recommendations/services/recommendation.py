@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 import redis.asyncio as redis
-from sqlalchemy import case, delete, func, or_, select, update
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, selectinload
 
@@ -122,7 +122,7 @@ class RecommendationService:
         self._list_service = ListService(db)
         self._tmdb: TmdbClient | None = None
 
-    EXCLUSIONS = "feedback:excluded"
+    EXCLUSIONS = ListService.EXCLUDED_MEDIA_UPDATE_SOURCE
 
     def excluded(self, owner: uuid.UUID):
         return (
@@ -130,46 +130,18 @@ class RecommendationService:
             .join(List, List.guid == ListItem.list_guid)
             .where(
                 List.owner_guid == owner,
+                List.list_type == ListType.SYSTEM,
                 List.update_source == self.EXCLUSIONS,
                 List.deleted_at.is_(None),
             )
         )
 
-    async def set_excluded(self, owner: uuid.UUID, item: MediaItem, hidden: bool) -> None:
-        feedback = await self._list_service.get_or_create_system_list(
-            owner, update_source=self.EXCLUSIONS, name="Not interested"
+    async def set_excluded(
+        self, owner: uuid.UUID, item: MediaItem, hidden: bool
+    ) -> tuple[bool, bool]:
+        return await self._list_service.set_media_feedback(
+            owner, item, source=self.EXCLUSIONS, enabled=hidden
         )
-        # Serialize edits for this account, including retries from a second device.
-        await self.db.scalar(select(List.guid).where(List.guid == feedback.guid).with_for_update())
-        existing = await self.db.scalar(self.excluded(owner).where(ListItem.item_guid == item.guid))
-        affected = {feedback.guid}
-        if hidden:
-            if not existing:
-                self.db.add(ListItem(
-                    list_guid=feedback.guid, item_guid=item.guid,
-                    added_by_guid=owner, item_type=self._list_item_type(item.media_type.value),
-                ))
-            # Invalidate materialized recommendations without touching shared lists.
-            removed = await self.db.scalars(
-                delete(ListItem).where(
-                    ListItem.item_guid == item.guid,
-                    ListItem.list_guid.in_(select(List.guid).where(
-                        List.owner_guid == owner, List.list_type == ListType.SYSTEM,
-                        List.update_source.startswith("rec:"),
-                    )),
-                ).returning(ListItem.list_guid)
-            )
-            affected.update(removed)
-        elif existing:
-            await self.db.execute(delete(ListItem).where(
-                ListItem.list_guid == feedback.guid, ListItem.item_guid == item.guid,
-            ))
-        await self.db.flush()
-        count = select(func.count()).where(ListItem.list_guid == List.guid).correlate(List)
-        await self.db.execute(update(List).where(List.guid.in_(affected)).values(
-            item_count=count.scalar_subquery()
-        ).execution_options(synchronize_session=False))
-        await self.db.commit()
 
     # ------------------------------------------------------------------
     # Redis + external caching

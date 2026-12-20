@@ -3066,7 +3066,7 @@ export default {
     actionFailed: 'Aktion fehlgeschlagen',
     // Generic labels
     like: 'Gefällt mir',
-    unlike: 'Gefällt mir nicht mehr',
+    unlike: 'Gefällt mir entfernen',
     markPlayed: 'Als abgespielt markieren',
     markUnplayed: 'Als nicht abgespielt markieren',
     status: 'Status',

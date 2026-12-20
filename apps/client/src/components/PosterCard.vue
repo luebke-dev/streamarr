@@ -111,7 +111,7 @@
       :media="media"
       :title="title"
       :image-url="imageUrl"
-      :type="type"
+      :library="actionLibrary"
       @details="handleClick"
       @close="actionsOpen = false"
     />
@@ -120,6 +120,7 @@
 
 <script>
 import { usePosterBadges } from 'src/composables/usePosterBadges'
+import { libraryForType } from 'src/composables/useMediaFormatters'
 import ArtworkImage from 'src/components/ArtworkImage.vue'
 import { localMediaGuid, isMediaGuid } from 'src/utils/posters'
 import { computed, ref, defineAsyncComponent, watch } from 'vue'
@@ -227,12 +228,13 @@ export default {
 
     const card = ref(null)
     const actionsOpen = ref(false)
-    const actionGuid = computed(() => {
+    const actionLibrary = computed(() => {
       const item = props.media
-      if (!props.clickable || props.couchDecorative || item?.parent_guid) return null
-      const kind = (item?.media_type || item?.type || item?.item_type || '').toUpperCase()
-      if (!['SHOWS', 'SHOW', 'MOVIES', 'MOVIE'].includes(kind)) return null
-      const guid = localMediaGuid(item)
+      return libraryForType(item?.media_type || item?.type || item?.item_type)
+    })
+    const actionGuid = computed(() => {
+      if (!props.clickable || props.couchDecorative || !actionLibrary.value) return null
+      const guid = localMediaGuid(props.media)
       return isMediaGuid(guid) ? guid : null
     })
     watch(actionGuid, () => {
@@ -348,6 +350,7 @@ export default {
       card,
       actionsOpen,
       actionGuid,
+      actionLibrary,
       openActions,
       badges,
       failedUrl,

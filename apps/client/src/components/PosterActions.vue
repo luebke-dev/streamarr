@@ -21,7 +21,7 @@
           v-close-popup
         />
         <q-btn
-          v-if="ready"
+          v-if="userData"
           flat
           no-caps
           :icon="isFavorited ? 'mdi-heart' : 'mdi-heart-outline'"
@@ -30,41 +30,54 @@
           :label="$t(isFavorited ? 'common.removeFromFavorites' : 'common.addToFavorites')"
           @click="favorite"
         />
-        <RecommendationButton :guid="guid" with-label @changed="changed" />
+        <MediaFeedbackButtons
+          v-if="userData"
+          :guid="guid"
+          :user-data="userData"
+          with-label
+          @changed="changed"
+        />
       </div>
     </q-card>
   </q-dialog>
 </template>
 <script setup>
-import { inject, onMounted, ref } from 'vue'
+import { inject } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { useFavorite } from 'src/composables/useFavorite'
 import ArtworkImage from './ArtworkImage.vue'
-import RecommendationButton from './RecommendationButton.vue'
+import MediaFeedbackButtons from './MediaFeedbackButtons.vue'
+import { useAsyncResource } from 'src/composables/useAsyncResource'
+import { getMediaUserData } from 'src/services/mediaService'
 
 const props = defineProps({
   guid: String,
   title: String,
   media: Object,
   imageUrl: String,
-  type: String,
+  library: { type: String, required: true },
 })
 const emit = defineEmits(['details', 'close'])
 const q = useQuasar()
 const { t } = useI18n()
 const reload = inject('reloadPosterRows', null)
-const { isFavorited, toggling, checkStatus, toggle } = useFavorite(() => ({
-  typePrefix: props.type === 'show' ? 'shows' : 'movies',
+const { isFavorited, toggling, toggle } = useFavorite(() => ({
+  typePrefix: props.library.toLowerCase(),
   guid: props.guid,
 }))
-const ready = ref(false)
+const { data: userData } = useAsyncResource(
+  async () => {
+    const data = await getMediaUserData(props.guid)
+    isFavorited.value = data.is_favorite
+    return data
+  },
+  { immediate: true },
+)
 let dirty = false
 let closed = false
-onMounted(async () => {
-  ready.value = await checkStatus()
-})
-function changed() {
+function changed(feedback) {
+  if (feedback) userData.value = { ...userData.value, ...feedback }
   dirty = true
   if (closed) reload?.()
 }

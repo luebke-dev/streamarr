@@ -46,19 +46,7 @@
       <q-tooltip>{{ isFavorited ? removeFromFavoritesLabel : addToFavoritesLabel }}</q-tooltip>
     </q-btn>
 
-    <!-- Like Button -->
-    <q-btn
-      v-if="showLike"
-      :color="isLiked ? 'primary' : 'grey-7'"
-      :icon="isLiked ? 'mdi-thumb-up' : 'mdi-thumb-up-outline'"
-      :aria-label="isLiked ? unlikeLabel : likeLabel"
-      :outline="!isLiked"
-      size="md"
-      @click="$emit('toggleLike')"
-      :loading="likeLoading"
-    >
-      <q-tooltip>{{ isLiked ? unlikeLabel : likeLabel }}</q-tooltip>
-    </q-btn>
+    <slot name="feedback" />
 
     <!-- Played Button -->
     <q-btn
@@ -138,7 +126,6 @@ const props = defineProps({
   showPlay: { type: Boolean, default: true },
   showAddToList: { type: Boolean, default: true },
   showFavorite: { type: Boolean, default: true },
-  showLike: { type: Boolean, default: false },
   showPlayed: { type: Boolean, default: false },
   showSearchReleases: { type: Boolean, default: false },
   showInstantMix: { type: Boolean, default: false },
@@ -149,7 +136,6 @@ const props = defineProps({
   // State props
   isFavorited: { type: Boolean, default: false },
   monitored: { type: Boolean, default: false },
-  isLiked: { type: Boolean, default: false },
   isPlayed: { type: Boolean, default: false },
 
   // Play button customization
@@ -160,7 +146,6 @@ const props = defineProps({
   // Loading props
   playLoading: { type: Boolean, default: false },
   favoriteLoading: { type: Boolean, default: false },
-  likeLoading: { type: Boolean, default: false },
   playedLoading: { type: Boolean, default: false },
   searchReleasesLoading: { type: Boolean, default: false },
   instantMixLoading: { type: Boolean, default: false },
@@ -171,8 +156,6 @@ const props = defineProps({
   addToListLabel: { type: String, default: null },
   addToFavoritesLabel: { type: String, default: null },
   removeFromFavoritesLabel: { type: String, default: null },
-  likeLabel: { type: String, default: null },
-  unlikeLabel: { type: String, default: null },
   markPlayedLabel: { type: String, default: null },
   markUnplayedLabel: { type: String, default: null },
   searchReleasesLabel: { type: String, default: null },
@@ -186,8 +169,6 @@ const playLabel = computed(() => props.playLabel || t('common.play'))
 const addToListLabel = props.addToListLabel || t('common.addToList')
 const addToFavoritesLabel = props.addToFavoritesLabel || t('common.addToFavorites')
 const removeFromFavoritesLabel = props.removeFromFavoritesLabel || t('common.removeFromFavorites')
-const likeLabel = props.likeLabel || t('common.like')
-const unlikeLabel = props.unlikeLabel || t('common.unlike')
 const markPlayedLabel = props.markPlayedLabel || t('common.markPlayed')
 const markUnplayedLabel = props.markUnplayedLabel || t('common.markUnplayed')
 const searchReleasesLabel = props.searchReleasesLabel || t('common.searchReleases')
@@ -199,7 +180,6 @@ defineEmits([
   'play',
   'addToList',
   'toggleFavorite',
-  'toggleLike',
   'togglePlayed',
   'searchReleases',
   'instantMix',
@@ -214,7 +194,7 @@ defineEmits([
   gap: 8px;
   align-items: center;
   // Custom actions in the slot share the same size, focus ring and shape.
-  > :deep(.q-btn) {
+  :deep(.q-btn) {
     min-height: 44px;
     border-radius: 12px;
   }
@@ -223,7 +203,7 @@ defineEmits([
     min-height: 48px;
     font-size: 16px !important;
   }
-  > :deep(.q-btn[aria-label]:not([data-tv-default])) {
+  :deep(.q-btn[aria-label]:not([data-tv-default])) {
     width: 44px;
     padding: 0;
     border-radius: 50%;
@@ -235,7 +215,7 @@ defineEmits([
       }
     }
   }
-  > :deep(.q-btn:focus-visible) {
+  :deep(.q-btn:focus-visible) {
     outline: 3px solid white;
     outline-offset: 3px;
   }

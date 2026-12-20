@@ -12,7 +12,10 @@ from streamarr.modules.collections.schemas.favorite import (
     FavoriteListResponse,
     FavoriteStatusResponse,
 )
-from streamarr.modules.collections.services.list import ListService
+from streamarr.modules.collections.services.list import (
+    MEDIA_TYPE_TO_ITEM_TYPE,
+    ListService,
+)
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_visibility import media_types_for_library
@@ -29,22 +32,6 @@ TYPE_PREFIX_MAP = {
     "books": "BOOKS",
     "audiobooks": "AUDIOBOOKS",
 }
-
-# Mapping from MediaType to ListItemType
-MEDIA_TYPE_TO_ITEM_TYPE = {
-    "MOVIES": "MOVIE",
-    "SHOWS": "SHOW",
-    "GAMES": "GAME",
-    "MUSIC": "MUSIC",
-    "BOOKS": "BOOK",
-    "AUDIOBOOKS": "AUDIOBOOK",
-    "EPISODES": "EPISODE",
-    "SEASONS": "SHOW",
-    "ARTISTS": "MUSIC",
-    "ALBUMS": "MUSIC",
-    "SONGS": "MUSIC",
-}
-
 
 class FavoriteService:
     def __init__(self, db: AsyncSession):

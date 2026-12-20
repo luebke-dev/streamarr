@@ -131,8 +131,7 @@
           <MediaActionButtons
             :show-play="hasPlayableContent || isUnavailable"
             :show-add-to-list="true"
-            :show-favorite="true"
-            :show-like="!isContainerType && !isUnavailable"
+            :show-favorite="feedbackSupported"
             :show-played="!isGame && !isContainerType && !isUnavailable"
             :show-instant-mix="!isGame && !isContainerType && !isUnavailable"
             :show-refresh-metadata="authStore.isSuperuser"
@@ -140,10 +139,8 @@
             @admin="adminOpen = true"
             :is-favorited="isFavorited"
             :monitored="favoriteMonitored"
-            :is-liked="isLiked"
             :is-played="isPlayed"
             :favorite-loading="togglingFavorite"
-            :like-loading="togglingLiked"
             :played-loading="togglingPlayed"
             :instant-mix-loading="loadingInstantMix"
             :refresh-metadata-loading="refreshingMetadata"
@@ -169,11 +166,19 @@
             @play="isUnavailable ? toggleWatch() : playMedia()"
             @add-to-list="addToList"
             @toggle-favorite="toggleFavorite"
-            @toggle-like="toggleLike"
             @toggle-played="togglePlayed"
             @instant-mix="playInstantMix"
             @refresh-metadata="refreshMetadata"
           >
+            <template #feedback>
+              <MediaFeedbackButtons
+                v-if="mediaItem.guid && feedbackSupported"
+                :key="mediaItem.guid"
+                :guid="mediaItem.guid"
+                :user-data="playbackData"
+                @changed="playbackData = { ...playbackData, ...$event }"
+              />
+            </template>
             <template #custom-actions>
               <q-btn
                 v-if="showOffline"
@@ -207,8 +212,6 @@
                   </q-list>
                 </q-menu>
               </q-btn>
-              <RecommendationButton v-if="mediaItem?.guid && (isMovie || isShow)"
-                :key="mediaItem.guid" :guid="mediaItem.guid" />
               <MediaReview
                 :key="availability?.target_guid || mediaItem.guid"
                 :item="mediaItem"
@@ -351,7 +354,7 @@ import { getViewingHistory } from 'src/services/userMediaService'
 import MediaHeroSection from 'src/components/MediaHeroSection.vue'
 import PlaybackChoices from 'src/components/PlaybackChoices.vue'
 import MediaReview from 'src/components/MediaReview.vue'
-import RecommendationButton from 'src/components/RecommendationButton.vue'
+import MediaFeedbackButtons from 'src/components/MediaFeedbackButtons.vue'
 import MediaActionButtons from 'src/components/MediaActionButtons.vue'
 import MediaMetaChips from 'src/components/MediaMetaChips.vue'
 import MediaAdminPanel from 'src/components/admin/MediaAdminPanel.vue'
@@ -370,7 +373,7 @@ export default {
     PlaybackChoices,
     MediaReview,
     MediaActionButtons,
-    RecommendationButton,
+    MediaFeedbackButtons,
     MediaMetaChips,
     MediaAdminPanel,
     SimilarMediaRow,
@@ -443,8 +446,6 @@ export default {
     const externalLinks = ref([])
     const downloads = ref([])
     const playingMedia = ref(false) // Prevent double-play
-    const isLiked = ref(false)
-    const togglingLiked = ref(false)
     const lastPlayed = ref(null)
     const isPlayed = ref(false)
     const togglingPlayed = ref(false)
@@ -841,7 +842,8 @@ export default {
             })
             .catch((e) => logger.debug('Game history unavailable', e))
         }
-        playbackData.value={}
+        playbackData.value = {}
+        isPlayed.value = isFavorited.value = favoriteMonitored.value = false
         playQuery.value={}
         files.value = data.files || []
         releases.value = data.releases || []
@@ -899,9 +901,6 @@ export default {
         await refreshAvailability()
         if (isStale()) return
 
-        // Check favorite status
-        await checkFavoriteStatus()
-        if (isStale()) return
         await loadUserDataStatus()
         if (isStale()) return
 
@@ -1072,16 +1071,6 @@ export default {
 
     // Resolve the GUID and type prefix to use for favoriting.
     // Seasons and episodes always favorite their top-level show.
-    const FAVORITE_TYPE_PREFIX = {
-      [MediaTypes.MOVIES]: 'movies',
-      [MediaTypes.SERIES]: 'shows',
-      [MediaTypes.GAMES]: 'games',
-      [MediaTypes.MUSIC]: 'music',
-      [MediaTypes.ARTISTS]: 'music',
-      [MediaTypes.ALBUMS]: 'music',
-      [MediaTypes.SONGS]: 'music',
-      [MediaTypes.BOOKS]: 'books',
-    }
     function getFavoriteTarget() {
       if (isSeason.value || isEpisode.value) {
         // Walk up to the show: prefer loaded showItem, fall back to parent_guid.
@@ -1090,7 +1079,7 @@ export default {
         return { typePrefix: 'shows', guid: showGuid || mediaItem.value?.guid }
       }
       return {
-        typePrefix: FAVORITE_TYPE_PREFIX[mediaType.value] || 'movies',
+        typePrefix: libraryForType(mediaType.value)?.toLowerCase(),
         guid: mediaItem.value?.guid,
       }
     }
@@ -1099,39 +1088,23 @@ export default {
       isFavorited,
       monitored: favoriteMonitored,
       toggling: togglingFavorite,
-      checkStatus: checkFavoriteStatus,
       toggle: toggleFavorite,
     } = useFavorite(getFavoriteTarget)
 
+    const feedbackSupported = computed(() => Boolean(libraryForType(mediaType.value)))
+
     async function loadUserDataStatus() {
-      if (!mediaItem.value?.guid || isContainerType.value) {
-        isLiked.value = false
-        isPlayed.value = false
-        return
-      }
+      const guid = mediaItem.value?.guid
+      if (!guid) return
       try {
-        const guid=mediaItem.value.guid
         const data = await mediaService.getMediaUserData(guid)
-        if(mediaItem.value?.guid!==guid)return
-        playbackData.value=data||{}
-        isLiked.value = Boolean(data?.is_liked)
-        isPlayed.value = Boolean(data?.is_played)
+        if (mediaItem.value?.guid !== guid) return
+        playbackData.value = data
+        isFavorited.value = data.is_favorite
+        favoriteMonitored.value = data.favorite_monitored
+        isPlayed.value = data.is_played
       } catch (err) {
         logger.debug('[MediaDetail] Could not load user data:', err)
-      }
-    }
-
-    async function toggleLike() {
-      if (!mediaItem.value?.guid || isContainerType.value) return
-      togglingLiked.value = true
-      try {
-        const data = await mediaService.setMediaLike(mediaItem.value.guid, isLiked.value)
-        isLiked.value = Boolean(data?.is_liked)
-      } catch (err) {
-        logger.error('Error toggling like state:', err)
-        $q.notify({ type: 'negative', message: t('common.actionFailed') })
-      } finally {
-        togglingLiked.value = false
       }
     }
 
@@ -1221,8 +1194,7 @@ export default {
       children,
       releases,
       externalLinks,
-      isLiked,
-      togglingLiked,
+      feedbackSupported,
       lastPlayed,
       gameSession,
       playingMedia,
@@ -1307,7 +1279,6 @@ export default {
       refreshMetadata,
       addToList,
       toggleFavorite,
-      toggleLike,
       togglePlayed,
       playInstantMix,
       formatTrackDuration,

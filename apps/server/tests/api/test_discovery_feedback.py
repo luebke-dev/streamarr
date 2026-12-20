@@ -1,11 +1,12 @@
+import pytest
 from sqlalchemy import select
 
-from streamarr.modules.collections.models.list import ListItem, ListItemType
+from streamarr.modules.collections.models.list import List, ListItem, ListItemType
+from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.models.person import Person
-from streamarr.modules.recommendations.models.recommendation import UserProfileVector
-from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.media.services.person import PersonService
+from streamarr.modules.recommendations.models.recommendation import UserProfileVector
 from streamarr.modules.recommendations.services.recommendation import (
     RecommendationService,
 )
@@ -167,3 +168,159 @@ async def test_scoring_handles_naive_dates_and_respects_exclusions(
         friend_hits={other.guid: 3},
     )
     assert [row.guid for row in scored] == [other.guid, anchor.guid]
+
+
+@pytest.mark.parametrize(
+    ("kind", "category"),
+    [
+        (MediaType.MOVIES, ListItemType.MOVIE),
+        (MediaType.SHOWS, ListItemType.SHOW),
+        (MediaType.SEASONS, ListItemType.SHOW),
+        (MediaType.EPISODES, ListItemType.EPISODE),
+        (MediaType.GAMES, ListItemType.GAME),
+        (MediaType.ARTISTS, ListItemType.MUSIC),
+        (MediaType.ALBUMS, ListItemType.MUSIC),
+        (MediaType.SONGS, ListItemType.MUSIC),
+        (MediaType.AUTHORS, ListItemType.BOOK),
+        (MediaType.BOOKS, ListItemType.BOOK),
+        (MediaType.AUDIOBOOK_CHAPTERS, ListItemType.AUDIOBOOK),
+    ],
+)
+async def test_two_thumb_states_for_each_catalog_type(
+    client, db_session, test_user, user_headers, kind, category
+):
+    """Feedback addresses this item, independent of playable files and parents."""
+    parent_type = {
+        MediaType.SEASONS: MediaType.SHOWS,
+        MediaType.EPISODES: MediaType.SEASONS,
+        MediaType.ALBUMS: MediaType.ARTISTS,
+        MediaType.SONGS: MediaType.ALBUMS,
+        MediaType.BOOKS: MediaType.AUTHORS,
+        MediaType.AUDIOBOOK_CHAPTERS: MediaType.BOOKS,
+    }.get(kind)
+    parent = None
+    if parent_type:
+        parent = MediaItem(title="Parent", media_type=parent_type)
+        db_session.add(parent)
+        await db_session.flush()
+    item = MediaItem(
+        title="Title", media_type=kind, parent_guid=parent.guid if parent else None
+    )
+    db_session.add(item)
+    await db_session.commit()
+    url = f"/api/media/{item.guid}"
+
+    async def verify(liked, hidden):
+        result = await client.get(url + "/user-data", headers=user_headers)
+        assert result.status_code == 200, result.text
+        data = result.json()
+        assert data["is_liked"] == liked
+        assert data["is_recommendation_hidden"] == hidden
+        assert bool(data["liked_at"]) == liked
+        assert not data["is_played"]
+        votes = (
+            await db_session.execute(
+                select(
+                    List.update_source,
+                    List.item_count,
+                    ListItem.item_type,
+                    ListItem.item_guid,
+                )
+                .outerjoin(ListItem, ListItem.list_guid == List.guid)
+                .where(
+                    List.owner_guid == test_user.guid,
+                    List.update_source.in_(
+                        [
+                            ListService.LIKED_MEDIA_UPDATE_SOURCE,
+                            ListService.EXCLUDED_MEDIA_UPDATE_SOURCE,
+                        ]
+                    ),
+                )
+            )
+        ).all()
+        assert sum(count for _, count, _, _ in votes) == int(liked or hidden)
+        assert all(
+            (guid == item.guid and entry_type == category) if count else guid is None
+            for _, count, entry_type, guid in votes
+        )
+
+    await verify(False, False)
+    for vote in ("up", "down", "down", "up", "up", "clear", "down", "restore"):
+        if vote in ("down", "restore"):
+            response = await client.put(
+                url + "/recommendation",
+                params={"hidden": vote == "down"},
+                headers=user_headers,
+            )
+        else:
+            send = client.delete if vote == "clear" else client.post
+            response = await send(url + "/like", headers=user_headers)
+        assert response.status_code == 200, response.text
+        await verify(vote == "up", vote == "down")
+
+
+async def test_removing_exclusion_clears_superseded_like_but_keeps_new_vote(
+    client, db_session, test_user, user_headers
+):
+    item = MediaItem(title="Movie", media_type=MediaType.MOVIES)
+    db_session.add(item)
+    await db_session.commit()
+    lists = ListService(db_session)
+    for source in (lists.LIKED_MEDIA_UPDATE_SOURCE, lists.EXCLUDED_MEDIA_UPDATE_SOURCE):
+        votes = await lists.get_or_create_system_list(
+            test_user.guid, update_source=source
+        )
+        await lists.replace_items(votes.guid, [(item.guid, ListItemType.MOVIE, 0)])
+
+    url = f"/api/media/{item.guid}/recommendation"
+    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, True)
+    cleared = await client.put(url, params={"hidden": False}, headers=user_headers)
+    assert cleared.json() == {"is_liked": False, "hidden": False}
+    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, False)
+
+    await lists.set_liked(user_guid=test_user.guid, media_item=item, liked=True)
+    duplicate = await client.put(url, params={"hidden": False}, headers=user_headers)
+    assert duplicate.json() == {"is_liked": True, "hidden": False}
+
+
+@pytest.mark.parametrize("kind", [MediaType.PHOTOS, MediaType.HOME_VIDEOS])
+async def test_personal_files_do_not_accept_votes(
+    client, db_session, user_headers, admin_headers, kind
+):
+    item = MediaItem(title="Personal", media_type=kind)
+    db_session.add(item)
+    await db_session.commit()
+    url = f"/api/media/{item.guid}"
+    for headers, status in ((user_headers, 403), (admin_headers, 422)):
+        assert (await client.post(url + "/like", headers=headers)).status_code == status
+        response = await client.put(
+            url + "/recommendation?hidden=true", headers=headers
+        )
+        assert response.status_code == status
+    assert not await db_session.scalar(
+        select(ListItem).where(ListItem.item_guid == item.guid)
+    )
+
+
+async def test_feedback_is_private_and_does_not_change_favorites(
+    db_session, test_user, test_user2
+):
+    item = MediaItem(title="Game", media_type=MediaType.GAMES)
+    db_session.add(item)
+    await db_session.commit()
+    lists = ListService(db_session)
+    service = RecommendationService(db_session)
+    favorite, _ = await lists.change_favorite(test_user.guid, item.guid, "GAME", True)
+    assert favorite
+    await lists.set_liked(user_guid=test_user2.guid, media_item=item, liked=True)
+    await service.set_excluded(test_user.guid, item, True)
+    await lists.set_liked(user_guid=test_user.guid, media_item=item, liked=False)
+    assert await lists.get_media_feedback(test_user.guid, item.guid) == (None, True)
+    positive, excluded = await lists.get_media_feedback(test_user2.guid, item.guid)
+    assert positive and not excluded
+    assert await db_session.scalar(
+        select(ListItem.guid).where(
+            ListItem.list_guid.in_(lists.favorites_id(test_user.guid)),
+            ListItem.item_guid == item.guid,
+        )
+    )

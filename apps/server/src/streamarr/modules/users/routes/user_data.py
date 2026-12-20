@@ -9,8 +9,12 @@ from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession, UserPermissionsDep
 from streamarr.infrastructure.cache import control
+from streamarr.modules.collections.schemas.favorite import FavoriteStatusResponse
 from streamarr.modules.collections.services.favorite import FavoriteService
-from streamarr.modules.collections.services.list import ListService
+from streamarr.modules.collections.services.list import (
+    ListService,
+    require_feedback_type,
+)
 from streamarr.modules.media.models.media import MediaItem
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
@@ -38,7 +42,9 @@ _PLAYBACK_PREFERENCE_FIELD_MAP = {
 class MediaUserData(BaseModel):
     media_item_guid: uuid.UUID
     is_favorite: bool = False
+    favorite_monitored: bool = False
     is_liked: bool = False
+    is_recommendation_hidden: bool = False
     is_played: bool = False
     playback_position_seconds: int = 0
     duration_seconds: int | None = None
@@ -84,21 +90,24 @@ async def _build_user_data(
     db: DatabaseSession,
     current_user: CurrentUser,
     media_item: MediaItem,
-    is_favorite: bool | None = None,
+    favorite: FavoriteStatusResponse | None = None,
 ) -> MediaUserData:
     list_service = ListService(db)
     history = await _get_history(db, current_user.guid, media_item.guid)
-    if is_favorite is None:
-        status = await FavoriteService(db).status_for_item(
+    if favorite is None:
+        favorite = await FavoriteService(db).status_for_item(
             media_item, current_user.guid
         )
-        is_favorite = status.is_favorited
-    like_item = await list_service.get_like_item(current_user.guid, media_item.guid)
+    like_item, hidden = await list_service.get_media_feedback(
+        current_user.guid, media_item.guid
+    )
     playback_preferences = _get_playback_preferences(history)
     return MediaUserData(
         media_item_guid=media_item.guid,
-        is_favorite=is_favorite,
+        is_favorite=favorite.is_favorited,
+        favorite_monitored=favorite.monitored,
         is_liked=like_item is not None,
+        is_recommendation_hidden=hidden,
         is_played=bool(history.is_completed) if history else False,
         playback_position_seconds=history.progress_seconds if history else 0,
         duration_seconds=history.duration_seconds if history else None,
@@ -122,8 +131,12 @@ async def _apply_media_user_data_update(
 ) -> MediaUserData:
     list_service = ListService(db)
 
+    if body.is_liked is not None:
+        require_feedback_type(media_item)
+
+    favorite = None
     if body.is_favorite is not None:
-        _, changed = await FavoriteService(db).change_for_item(
+        favorite, changed = await FavoriteService(db).change_for_item(
             media_item, current_user.guid, body.is_favorite
         )
         if changed and background_tasks is not None:
@@ -137,6 +150,7 @@ async def _apply_media_user_data_update(
             media_item=media_item,
             liked=body.is_liked,
         )
+        await control.clear_rendered_layout_cache("recommendation_changed")
 
     should_update_history = any(
         value is not None
@@ -182,7 +196,7 @@ async def _apply_media_user_data_update(
             history=history,
         )
 
-    return await _build_user_data(db, current_user, media_item, body.is_favorite)
+    return await _build_user_data(db, current_user, media_item, favorite)
 
 
 @router.get("/{item_guid}/user-data", response_model=MediaUserData)

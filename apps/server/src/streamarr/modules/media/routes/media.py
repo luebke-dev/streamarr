@@ -24,6 +24,10 @@ from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.modules.acquisition.models.media_watch import MediaWatch
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
+from streamarr.modules.collections.services.list import (
+    ListService,
+    require_feedback_type,
+)
 from streamarr.modules.libraries.services.library import (
     LibraryService,
 )
@@ -64,6 +68,7 @@ from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
     can_read_media,
+    get_visible_media_item,
     max_age_for_user,
     require_library_access_for_media_type,
     require_media_mutation_access,
@@ -698,14 +703,6 @@ async def search_media_items(
 # ==================== Hierarchical Operations ====================
 
 
-async def _feedback_item(db, current_user, permissions, item_guid):
-    item = await MediaService(db).get_media_item(item_guid)
-    if item is None:
-        raise HTTPException(status_code=404, detail="Media item not found")
-    require_media_read_access(current_user, permissions, item, hide_age_denials=True)
-    return item
-
-
 @router.put("/{item_guid}/recommendation")
 async def update_recommendation_preference(
     db: DatabaseSession,
@@ -714,12 +711,13 @@ async def update_recommendation_preference(
     item_guid: uuid.UUID,
     hidden: bool,
 ):
-    item = await _feedback_item(db, current_user, permissions, item_guid)
-    if item.media_type.value not in ("MOVIES", "SHOWS") or item.parent_guid:
-        raise HTTPException(status_code=422, detail="Expected a movie or series")
-    await RecommendationService(db).set_excluded(current_user.guid, item, hidden)
+    item = await get_visible_media_item(db, item_guid, current_user, permissions)
+    require_feedback_type(item)
+    liked, hidden = await RecommendationService(db).set_excluded(
+        current_user.guid, item, hidden
+    )
     await clear_rendered_layout_cache("recommendation_changed")
-    return {"hidden": hidden}
+    return {"hidden": hidden, "is_liked": liked}
 
 
 @router.get("/{item_guid}/recommendation")
@@ -729,12 +727,9 @@ async def recommendation_preference(
     permissions: UserPermissionsDep,
     item_guid: uuid.UUID,
 ):
-    await _feedback_item(db, current_user, permissions, item_guid)
-    excluded = RecommendationService(db).excluded(current_user.guid)
-    found = await db.scalar(
-        excluded.where(excluded.selected_columns.item_guid == item_guid)
-    )
-    return {"hidden": found is not None}
+    await get_visible_media_item(db, item_guid, current_user, permissions)
+    _, hidden = await ListService(db).get_media_feedback(current_user.guid, item_guid)
+    return {"hidden": hidden}
 
 
 @router.get("/{item_guid}/similar", response_model=list[MediaItemSummary])

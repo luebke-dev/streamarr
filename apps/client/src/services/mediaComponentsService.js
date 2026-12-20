@@ -5,10 +5,6 @@ export async function getContinueWatching(params = {}) {
   return response.data
 }
 
-export async function getRecommendationPreference(guid) {
-  return (await api.get(`/api/media/${guid}/recommendation`)).data
-}
-
 export async function setRecommendationPreference(guid, hidden) {
   return (await api.put(`/api/media/${guid}/recommendation`, null, { params: { hidden } })).data
 }

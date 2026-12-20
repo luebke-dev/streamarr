@@ -3,7 +3,9 @@
 import logging
 import uuid
 
+from fastapi import HTTPException
 from sqlalchemy import and_, case, func, or_, select, true
+from sqlalchemy import delete as sa_delete
 from sqlalchemy import update as sa_update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -33,6 +35,29 @@ from streamarr.modules.media.services.media_visibility import media_types_for_li
 logger = logging.getLogger(__name__)
 
 
+# Mapping from MediaType to ListItemType
+MEDIA_TYPE_TO_ITEM_TYPE = {
+    "MOVIES": "MOVIE",
+    "SHOWS": "SHOW",
+    "GAMES": "GAME",
+    "MUSIC": "MUSIC",
+    "AUTHORS": "BOOK",
+    "BOOKS": "BOOK",
+    "AUDIOBOOK_CHAPTERS": "AUDIOBOOK",
+    "AUDIOBOOKS": "AUDIOBOOK",
+    "EPISODES": "EPISODE",
+    "SEASONS": "SHOW",
+    "ARTISTS": "MUSIC",
+    "ALBUMS": "MUSIC",
+    "SONGS": "MUSIC",
+}
+
+
+def require_feedback_type(item: MediaItem) -> None:
+    if item.media_type.value not in MEDIA_TYPE_TO_ITEM_TYPE:
+        raise HTTPException(status_code=422, detail="This item does not support feedback")
+
+
 def _convert_to_uuid(value: str | uuid.UUID) -> uuid.UUID:
     """Convert a string UUID to a UUID object if needed."""
     return uuid.UUID(value) if isinstance(value, str) else value
@@ -46,6 +71,7 @@ class ListService:
 
     # update_source key of the per-user SYSTEM list backing "liked media".
     LIKED_MEDIA_UPDATE_SOURCE = "user:liked_media"
+    EXCLUDED_MEDIA_UPDATE_SOURCE = "feedback:excluded"
 
     def __init__(self, db: AsyncSession):
         """Initialize the list service.
@@ -1090,6 +1116,29 @@ class ListService:
             current_user_guid=requester_guid,
         )
 
+    async def _insert_system_list(
+        self, owner_uuid: uuid.UUID, update_source: str, **attributes
+    ) -> None:
+        stmt = (
+            pg_insert(List)
+            .values(
+                list_type=ListType.SYSTEM,
+                owner_guid=owner_uuid,
+                visibility=ListVisibility.PRIVATE,
+                is_active=True,
+                auto_update=True,
+                update_source=update_source,
+                **attributes,
+            )
+            .on_conflict_do_nothing(
+                index_elements=["owner_guid", "update_source"],
+                index_where=(
+                    List.owner_guid.isnot(None) & List.update_source.isnot(None)
+                ),
+            )
+        )
+        await self.db.execute(stmt)
+
     async def get_or_create_system_list(
         self,
         owner_guid: str | uuid.UUID,
@@ -1109,28 +1158,14 @@ class ListService:
         """
         owner_uuid = _convert_to_uuid(owner_guid)
 
-        stmt = (
-            pg_insert(List)
-            .values(
-                name=name or update_source,
-                description=description,
-                name_translations=name_translations,
-                list_type=ListType.SYSTEM,
-                owner_guid=owner_uuid,
-                visibility=ListVisibility.PRIVATE,
-                is_active=True,
-                auto_update=True,
-                update_source=update_source,
-                context_item_guid=context_item_guid,
-            )
-            .on_conflict_do_nothing(
-                index_elements=["owner_guid", "update_source"],
-                index_where=(
-                    List.owner_guid.isnot(None) & List.update_source.isnot(None)
-                ),
-            )
+        await self._insert_system_list(
+            owner_uuid,
+            update_source,
+            name=name or update_source,
+            description=description,
+            name_translations=name_translations,
+            context_item_guid=context_item_guid,
         )
-        await self.db.execute(stmt)
         await self.db.commit()
 
         result = await self.db.execute(
@@ -1176,8 +1211,6 @@ class ListService:
         Updates list.item_count, last_auto_update, updated_at.
         """
         from datetime import UTC, datetime
-
-        from sqlalchemy import delete as sa_delete
 
         list_uuid = _convert_to_uuid(list_guid)
 
@@ -1238,7 +1271,6 @@ class ListService:
         desired: bool | None = None,
     ) -> tuple[bool, bool]:
         """Return (current state, changed). An omitted target toggles the item."""
-        from sqlalchemy import delete as sa_delete
 
         # Serialize writes to both the membership and its denormalized count.
         query = self.favorites_id(user_guid).with_for_update()
@@ -1300,82 +1332,134 @@ class ListService:
         await self.db.commit()
         return True, True
 
-    # Liked-media (per-user SYSTEM list) operations
-    async def get_or_create_likes_list(
-        self, user_guid: str | uuid.UUID
-    ) -> List:
-        """Get or create the user's per-user SYSTEM "Liked Media" list."""
-        return await self.get_or_create_system_list(
-            user_guid,
-            update_source=self.LIKED_MEDIA_UPDATE_SOURCE,
-            name="Liked Media",
-            description="Media items liked by the user",
-        )
-
-    async def get_likes_list(self, user_guid: str | uuid.UUID) -> List | None:
-        """Return the user's "Liked Media" list, or None if not yet created."""
-        result = await self.db.execute(
-            select(List).where(
-                List.owner_guid == _convert_to_uuid(user_guid),
-                List.update_source == self.LIKED_MEDIA_UPDATE_SOURCE,
+    async def get_media_feedback(
+        self, user_guid: uuid.UUID, media_item_guid: uuid.UUID
+    ) -> tuple[ListItem | None, bool]:
+        """Read both votes in one query. A legacy exclusion takes precedence."""
+        rows = await self.db.execute(
+            select(List.update_source, ListItem)
+            .join(ListItem, ListItem.list_guid == List.guid)
+            .where(
+                List.owner_guid == user_guid,
                 List.list_type == ListType.SYSTEM,
                 self._NOT_DELETED,
-            )
-        )
-        return result.scalar_one_or_none()
-
-    async def get_like_item(
-        self, user_guid: str | uuid.UUID, media_item_guid: uuid.UUID
-    ) -> ListItem | None:
-        """Return the like ListItem for a media item, or None if not liked."""
-        likes_list = await self.get_likes_list(user_guid)
-        if likes_list is None:
-            return None
-        result = await self.db.execute(
-            select(ListItem).where(
-                ListItem.list_guid == likes_list.guid,
+                List.update_source.in_(
+                    (self.LIKED_MEDIA_UPDATE_SOURCE, self.EXCLUDED_MEDIA_UPDATE_SOURCE)
+                ),
                 ListItem.item_guid == media_item_guid,
             )
         )
-        return result.scalar_one_or_none()
+        votes = dict(rows.tuples().all())
+        if self.EXCLUDED_MEDIA_UPDATE_SOURCE in votes:
+            return None, True
+        return votes.get(self.LIKED_MEDIA_UPDATE_SOURCE), False
 
     async def set_liked(
-        self,
-        *,
-        user_guid: uuid.UUID,
-        media_item: MediaItem,
-        liked: bool,
+        self, *, user_guid: uuid.UUID, media_item: MediaItem, liked: bool
     ) -> None:
-        """Add or remove a media item from the user's "Liked Media" list."""
-        from sqlalchemy import delete as sa_delete
-
-        from streamarr.modules.collections.services.favorite import (
-            MEDIA_TYPE_TO_ITEM_TYPE,
+        await self.set_media_feedback(
+            user_guid, media_item, source=self.LIKED_MEDIA_UPDATE_SOURCE, enabled=liked
         )
 
-        existing = await self.get_like_item(user_guid, media_item.guid)
-        likes_list: List | None
-        if liked and existing is None:
-            likes_list = await self.get_or_create_likes_list(user_guid)
-            media_type = media_item.media_type.value
-            self.db.add(
-                ListItem(
-                    list_guid=likes_list.guid,
-                    item_type=MEDIA_TYPE_TO_ITEM_TYPE.get(media_type, "MOVIE"),
-                    item_guid=media_item.guid,
-                    added_by_guid=user_guid,
+    async def set_media_feedback(
+        self, owner: uuid.UUID, item: MediaItem, *, source: str, enabled: bool
+    ) -> tuple[bool, bool]:
+        """Commit both votes and their counts together. Return (liked, hidden)."""
+        from streamarr.modules.users.models.user import User
+
+        liked = self.LIKED_MEDIA_UPDATE_SOURCE
+        excluded = self.EXCLUDED_MEDIA_UPDATE_SOURCE
+        if source not in (liked, excluded):
+            raise ValueError("Invalid media feedback source")
+        item_type = MEDIA_TYPE_TO_ITEM_TYPE[item.media_type.value]
+
+        # A first like and a first exclusion can arrive simultaneously when neither
+        # list exists yet. Lock the owner before creating or reading either list.
+        await self.db.scalar(
+            select(User.guid).where(User.guid == owner).with_for_update(key_share=True)
+        )
+        if enabled:
+            await self._insert_system_list(
+                owner,
+                source,
+                name="Liked Media" if source == liked else "Not interested",
+                description="Media items liked by the user"
+                if source == liked
+                else None,
+            )
+        rows = await self.db.execute(
+            select(List.update_source, List.guid, ListItem.guid)
+            .outerjoin(
+                ListItem,
+                (ListItem.list_guid == List.guid) & (ListItem.item_guid == item.guid),
+            )
+            .where(
+                List.owner_guid == owner,
+                List.list_type == ListType.SYSTEM,
+                self._NOT_DELETED,
+                List.update_source.in_((liked, excluded)),
+            )
+        )
+        lists = {name: (guid, membership) for name, guid, membership in rows}
+        # Older clients could save both. Match get_media_feedback's precedence
+        # and never resurrect a superseded like when the exclusion is removed.
+        current = next(
+            (name for name in (excluded, liked) if name in lists and lists[name][1]),
+            None,
+        )
+        desired = source if enabled else (None if source == current else current)
+        affected = set()
+        for name, (list_guid, membership) in lists.items():
+            if name == desired:
+                if membership is None:
+                    self.db.add(
+                        ListItem(
+                            list_guid=list_guid,
+                            item_guid=item.guid,
+                            added_by_guid=owner,
+                            item_type=item_type,
+                        )
+                    )
+                    affected.add(list_guid)
+            elif membership:
+                await self.db.execute(
+                    sa_delete(ListItem).where(ListItem.guid == membership)
+                )
+                affected.add(list_guid)
+
+        if source == excluded and enabled:
+            # Drop this item only from the viewer's materialized suggestions.
+            affected.update(
+                await self.db.scalars(
+                    sa_delete(ListItem)
+                    .where(
+                        ListItem.item_guid == item.guid,
+                        ListItem.list_guid.in_(
+                            select(List.guid).where(
+                                List.owner_guid == owner,
+                                List.list_type == ListType.SYSTEM,
+                                List.update_source.startswith("rec:"),
+                            )
+                        ),
+                    )
+                    .returning(ListItem.list_guid)
                 )
             )
-            likes_list.item_count += 1
-            await self.db.commit()
-        elif not liked and existing is not None:
-            likes_list = await self.get_likes_list(user_guid)
-            await self.db.execute(
-                sa_delete(ListItem).where(ListItem.guid == existing.guid)
+        if affected:
+            await self.db.flush()
+            count = (
+                select(func.count())
+                .where(ListItem.list_guid == List.guid)
+                .correlate(List)
             )
-            if likes_list is not None:
-                likes_list.item_count = max(0, likes_list.item_count - 1)
-            await self.db.commit()
+            await self.db.execute(
+                sa_update(List)
+                .where(List.guid.in_(affected))
+                .values(item_count=count.scalar_subquery())
+                .execution_options(synchronize_session=False)
+            )
+        await self.db.commit()
+        return desired == liked, desired == excluded
 
     async def get_user_liked_lists(
         self, user_guid: str, skip: int = 0, limit: int = 20
