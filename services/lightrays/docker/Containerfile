@@ -76,10 +76,10 @@ RUN curl -fsSL https://static.crates.io/crates/gst-plugin-rtp/gst-plugin-rtp-0.1
     && cargo build --locked --release --lib \
     && strip target/release/libgstrsrtp.so
 
-# Copy Rust source
-COPY ./ /build/lightrays-stream/
-
+# Keep local desktop assets out of the exported builder cache.
 WORKDIR /build/lightrays-stream
+COPY Cargo.toml Cargo.lock ./
+COPY src/ ./src/
 
 RUN cargo build --release \
     && strip target/release/lightrays
