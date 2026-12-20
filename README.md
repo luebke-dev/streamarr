@@ -47,8 +47,8 @@ The native apps support media playback and native game streaming. On Windows, in
 ## What's inside
 
 - **One library.** Search across movies, TV series, music, games, books and audiobooks. Save favourites and build lists across libraries.
-- **Media playback.** Play files directly on compatible devices or let the server transcode them. Cast to another screen with Chromecast, AirPlay or DLNA.
-- **Game streaming.** Pick a game from your library and play over Lightrays with a controller, mouse and keyboard or touch controls.
+- **Media playback.** Play HDR video directly on compatible devices. When transcoding to H.264, Streamarr can tone-map HDR to SDR. Cast to another screen with Chromecast, AirPlay or DLNA.
+- **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Lightrays. Play with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
 - **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
 - **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet, BitTorrent and Spotify downloaders in one queue. Start watching while a download is in progress.
@@ -93,9 +93,9 @@ Pick a title and press **Play** to stream it from your server. Streamarr uses Li
 
 ### Playing on Android
 
-Stream games with touch controls or a gamepad in the experimental Android client. Watch movies and shows in picture-in-picture or listen to music while you play.
+Customize your [touch controls](docs/docs/assets/screenshots/rdr-android-touch.jpg) or hide them when you use a gamepad. Watch a movie or episode in picture-in-picture while you play. The [desktop app shows both streams together](docs/docs/assets/screenshots/paired-session.jpg) so you can pick up the same session.
 
-![Live gameplay on a Google Pixel with a TV episode playing in the upper right and media controls above it](docs/docs/assets/screenshots/rdr-android-pip.jpg)
+![A live game on a Google Pixel with the episode in the upper right and media controls below the game toolbar](docs/docs/assets/screenshots/rdr-android-pip.jpg)
 
 ### Compact layout
 

@@ -49,7 +49,7 @@ Open a title to see its poster, synopsis and playback options. The page also sho
 
 - **Overview** — the plot summary
 - **External Links** — buttons that open the title on external sites in a new tab
-- **Cast** shows each person’s name and role below their portrait. Select the portrait or name to browse their movies and shows. The **Info** tab contains their biography and external links when available.
+- **Cast** lists names and roles beside the synopsis on wide screens. On smaller screens, swipe through the portraits to see the names and roles below them. Select a person to browse their movies and shows. The **Info** tab contains their biography and external links when available.
 - **Similar to …** — a row of related movies and shows
 
 Shows add a season/episode browser on top of this — see [Shows in Detail](shows.md).

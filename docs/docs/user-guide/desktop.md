@@ -8,9 +8,9 @@ The Streamarr desktop app plays your media with a native player instead of a bro
 video element, and streams games from the same server. It exists because the browser
 cannot do two things the server can serve:
 
-- **HDR and high-bitrate video.** Browsers restrict what they will decode and how they
-  render it. The desktop app hands the file to [mpv](https://mpv.io/), which supports
-  `gpu-next`, HDR passthrough and hardware decoding.
+- **High-bitrate video.** The desktop app uses [mpv](https://mpv.io/) for hardware
+  decoding. The embedded Linux player currently uses an SDR surface, even on an HDR
+  monitor. The server can tone-map HDR video when transcoding to H.264.
 - **Game streaming over WebRTC.** Browser WebRTC imposes its own jitter buffer and
   decoder sandboxing and gives no access to hardware decoder interop.
 

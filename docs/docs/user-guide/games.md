@@ -78,7 +78,9 @@ For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-sc
 
 ### Switch devices during a game
 
-Open **Continue Watching** on another device signed in to the same account. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
+Open **Continue Watching** on another device signed in to the same account. A game and its picture-in-picture video share a colored frame with a link icon in the middle. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
+
+[![A single frame connects a live game on the left with its episode on the right](../assets/screenshots/previews/paired-session-800.webp)](../assets/screenshots/paired-session.jpg)
 
 A pulsing multicolor frame marks a running game. With reduced motion enabled the frame stays still. Selecting the card keeps the first device connected and moves sound and picture-in-picture playback to the joining device. Open **Connected devices** in the game toolbar to move sound and PiP back or disconnect the other player. Both devices must run a compatible version. The other player needs to be reachable to process a disconnect. If contact is lost, the remaining player can recover audio after about 12 seconds.
 
@@ -112,6 +114,14 @@ Android automatically registers for media session updates at sign-in and for gam
 If push is unavailable, the app continues periodic checks. Android may defer these in the background. After a force stop, open the app again.
 
 ## Controls During a Session
+
+On supported hardware, choose up to **120 FPS** in the game stream settings. The status area shows the current frame rate, latency and bitrate. A high refresh rate display, a fast decoder and enough bandwidth help maintain the target.
+
+[![A Pixel showing the touch gamepad and a 120 FPS game stream](../assets/screenshots/previews/rdr-android-touch-800.webp)](../assets/screenshots/rdr-android-touch.jpg)
+
+Tap the gamepad icon to hide the touch controls. When a movie or episode is playing alongside the game, its playback controls sit just below the main toolbar.
+
+[![An episode plays over the game with the touch controls hidden](../assets/screenshots/previews/rdr-android-pip-800.webp)](../assets/screenshots/rdr-android-pip.jpg)
 
 In a desktop browser, click the video to capture the mouse. **Lock Mouse** captures relative movement and **Esc** releases it. **Fullscreen** changes the local view. **Match resolution** asks the host to resize the stream and can briefly interrupt the picture.
 

@@ -24,7 +24,7 @@ The [Books library](books.jpg) shows two reading lists in a separate Streamarr l
 
 ## Android gameplay
 
-The [touch controls](rdr-android-touch.jpg) and [picture-in-picture](rdr-android-pip.jpg) captures come from a Google Pixel connected to a live Lightrays session. They show Rockstar Games’ *Red Dead Redemption*. The video playing alongside the game is an episode of *11.22.63*.
+The [touch controls](rdr-android-touch.jpg) and [picture-in-picture](rdr-android-pip.jpg) captures show Rockstar Games’ *Red Dead Redemption 2* running over Lightrays on a Google Pixel. The episode in the corner is from *Gomorrha – Wie alles begann*. The [paired cards](paired-session.jpg) show the same session in the Linux desktop app.
 
 ## Artwork
 
