@@ -953,3 +953,89 @@ async def test_runner_inventory_matches_shared_home(
             path, headers=admin_headers, json={"env": {"STREAMARR_MAX_FPS": "0"}}
         )
     ).status_code == 422
+
+
+async def test_game_history_keeps_one_duration_across_devices_and_records_stop(
+    client, test_user, user_headers, game_media
+):
+    from streamarr.infrastructure.cache.redis_client import get_redis
+    from streamarr.modules.gaming.services import lightrays, session_control
+
+    sid = str(uuid.uuid4())
+    owner = str(test_user.guid)
+    media = str(game_media.guid)
+    with patch(
+        "streamarr.modules.gaming.routes.lightrays.launch_session",
+        return_value={"session_id": sid, "websocket_url": "/socket", "ice_servers": []},
+    ):
+        result = await client.post(
+            f"/api/lightrays/launch/{media}",
+            json={"width": 1920, "height": 1080, "fps": 60, "bitrate_kbps": 10000},
+            headers=user_headers,
+        )
+        assert result.status_code == 200
+    with patch.object(lightrays, "time") as clock:
+        clock.time.return_value = time.time() - 70
+        await lightrays.record_session(user_id=owner, session_id=sid, media_id=media)
+
+    async def game_time():
+        response = await client.get(
+            "/api/viewing-history?content_type=game", headers=user_headers
+        )
+        assert response.status_code == 200
+        (history,) = response.json()["items"]
+        assert not history["is_completed"]
+        assert history["progress_percentage"] == 0
+        assert history["duration_seconds"] is None
+        return history["progress_seconds"]
+
+    async def pulse(device, action):
+        response = await client.post(
+            "/api/lightrays/sessions/context",
+            headers=user_headers,
+            json={
+                "session_id": sid, "fps": 60, "ping": 12, "loss": 0.1, "resolution": "1920x1080",
+                "device": {"id": device, "kind": "desktop", "action": action},
+            },
+        )
+        assert response.status_code == 200
+
+    assert await game_time() == 0
+    pc, phone = str(uuid.uuid4()), str(uuid.uuid4())
+    await pulse(pc, "join")
+    saved = await game_time()
+    assert 70 <= saved < 80
+    cache = await get_redis()
+    await cache.hset(lightrays._session_key(sid), "started_at", str(time.time() - 95))
+    await pulse(phone, "join")
+    assert await game_time() == saved
+    await pulse(pc, "leave")
+    assert 95 <= await game_time() < 105
+    await cache.hset(lightrays._session_key(sid), "started_at", str(time.time() - 3723))
+    with patch.object(session_control, "stop_session", return_value={"status": "stopped"}):
+        result = await client.post(
+            "/api/lightrays/stop", headers=user_headers, json={"session_id": sid}
+        )
+        assert result.status_code == 200
+    assert 3723 <= await game_time() < 3733
+
+
+async def test_game_time_never_revives_deleted_history_or_overwrites_new_session(
+    db_session, test_user, game_media
+):
+    from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
+
+    service = ViewingHistoryService(db_session)
+    user, game = test_user.guid, game_media.guid
+    await service.start_game(user, game, "old-session")
+    await service.save_game_time(user, game, "old-session", 218)
+    await service.start_game(user, game, "new-session")
+    await service.save_game_time(user, game, "new-session", 34)
+    await service.save_game_time(user, game, "old-session", 950)
+    await service.save_game_time(user, game, "new-session", 20)
+    row = await service.get_history_entry(user, game)
+    assert row.progress_seconds == 34
+    await db_session.delete(row)
+    await db_session.commit()
+    await service.save_game_time(user, game, "new-session", 70)
+    assert await service.get_history_entry(user, game) is None

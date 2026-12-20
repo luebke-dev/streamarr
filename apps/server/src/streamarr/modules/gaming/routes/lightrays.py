@@ -417,10 +417,8 @@ async def lightrays_launch(
     # Surface the stream in viewing history so games appear in
     # recently-watched / continue-watching alongside other media.
     try:
-        await ViewingHistoryService(db).create_or_update(
-            user_guid=current_user.guid,
-            media_item_guid=media_item.guid,
-            progress_seconds=0.0,
+        await ViewingHistoryService(db).start_game(
+            current_user.guid, media_item.guid, playback_ref(session_id)
         )
     except Exception as exc:
         logger.warning("Failed to write game stream history: %s", exc)
@@ -541,7 +539,7 @@ class SessionContext(SessionRequest):
 
 
 @router.post("/sessions/context")
-async def report_context(body: SessionContext, current_user: CurrentUser):
+async def report_context(body: SessionContext, current_user: CurrentUser, db: DatabaseSession):
     record = await get_session_record(body.session_id)
     if not record or record["user_id"] != str(current_user.guid):
         raise HTTPException(status_code=404, detail="Session not found")
@@ -555,6 +553,11 @@ async def report_context(body: SessionContext, current_user: CurrentUser):
         await playback_changed()
     started_at = record.get("started_at")
     elapsed = max(0, time.time() - float(started_at)) if started_at else None
+    if elapsed and record.get("media_id"):
+        await session_control.checkpoint_game(
+            db, body.session_id, record, int(elapsed),
+            leaving=bool(body.device and body.device.action == "leave"),
+        )
     return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
 
 

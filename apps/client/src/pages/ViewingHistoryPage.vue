@@ -71,7 +71,9 @@
               type="button"
               class="watch"
               :data-couch-item="entry.row.guid"
-              :aria-label="entry.action + ' · ' + entry.accessibleTitle"
+              :aria-label="
+                [entry.action, entry.accessibleTitle, entry.gameTime].filter(Boolean).join(' · ')
+              "
               @click="navigateToPlay(entry.row)"
               @tv-play.stop="navigateToPlay(entry.row)"
             >
@@ -91,7 +93,11 @@
                 <span v-if="entry.subtitle" class="secondary">{{ entry.subtitle }}</span>
                 <span class="meta"
                   ><time :datetime="entry.row.last_watched_at">{{ entry.time }}</time>
-                  <span v-if="entry.completed" class="completed"
+                  <span v-if="entry.gameTime" class="game-time">
+                    <q-icon name="mdi-timer-outline" size="15px" aria-hidden="true" />
+                    {{ entry.gameTime }}
+                  </span>
+                  <span v-else-if="entry.completed" class="completed"
                     ><q-icon name="mdi-check" size="15px" />{{
                       t('viewingHistory.completed')
                     }}</span
@@ -263,6 +269,10 @@ function describe(row, time) {
         .filter(Boolean)
         .join(' · ')
   const completed = row.is_completed
+  const gameTime =
+    type === 'game' && Number.isFinite(row.progress_seconds) && row.progress_seconds > 0
+      ? t('viewingHistory.gameTime', { duration: formatTime(row.progress_seconds) })
+      : ''
   const progress =
     type === 'game' ? 0 : Math.min(100, Math.max(0, Math.round(row.progress_percentage || 0)))
   const label =
@@ -281,6 +291,7 @@ function describe(row, time) {
     accessibleTitle,
     subtitle,
     completed,
+    gameTime,
     progress,
     label,
     action: t('viewingHistory.' + action),
@@ -525,6 +536,11 @@ ul {
   gap: 12px;
   flex-wrap: wrap;
   row-gap: 2px;
+}
+.game-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
 }
 .meta time:not(:last-child)::after {
   content: '·';

@@ -11,7 +11,12 @@ vi.mock('src/services/userMediaService', () => ({
   getViewingHistory: vi.fn(),
   deleteViewingHistoryItem: vi.fn(),
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ locale: { value: 'en-US' }, t: (key) => key }) }))
+vi.mock('vue-i18n', () => ({
+  useI18n: () => ({
+    locale: { value: 'en-US' },
+    t: (key, values) => (values?.duration ? key + ' ' + values.duration : key),
+  }),
+}))
 vi.mock('src/components/ArtworkImage.vue', () => ({
   default: { props: ['src'], template: '<img :src="src">' },
 }))
@@ -83,6 +88,26 @@ it('groups by calendar day and reuses episode navigation and display titles', as
   expect(wrapper.find('.meta').text()).toContain('15:00 / 30:00')
   await wrapper.find('.watch').trigger('click')
   expect(push).toHaveBeenLastCalledWith({ path: '/play/ep-0', query: { type: 'episode' } })
+})
+it('shows the last game duration without a percentage or an invented time', async () => {
+  getViewingHistory.mockResolvedValueOnce({
+    items: [3723, 43, 0, null].map((progress_seconds, index) => ({
+      ...sample(index),
+      media_item: { guid: 'game-' + index, title: 'Game', media_type: 'GAMES' },
+      content_type: index ? 'game' : 'games',
+      duration_seconds: null,
+      progress_seconds,
+    })),
+    total: 4,
+  })
+  mountPage()
+  await flushPromises()
+  expect(wrapper.findAll('.game-time').map((el) => el.text())).toEqual([
+    'viewingHistory.gameTime 1:02:03',
+    'viewingHistory.gameTime 0:43',
+  ])
+  expect(wrapper.get('.watch').attributes('aria-label')).toContain('1:02:03')
+  expect(wrapper.find('.progress').exists()).toBe(false)
 })
 it('discards late results after changing filters and distinguishes errors from empty lists', async () => {
   let end

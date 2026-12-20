@@ -6,9 +6,11 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.admin.services.admin_playbacks import (
     history_entry,
     playback_changed,
+    playback_ref,
 )
 from streamarr.modules.gaming.services.lightrays import (
     get_session_record,
@@ -70,6 +72,27 @@ async def check_session_access(
             )
 
 
+async def checkpoint_game(
+    db, session_id: str, record: dict, elapsed: int, *, leaving: bool
+):
+    """Keep the last confirmed duration even if the runner ends a disconnected game."""
+    if not leaving and elapsed < 10:
+        return
+    try:
+        reference = playback_ref(session_id)
+        # Devices report every 2.5 seconds. Coalesce writes across all of them.
+        if not leaving and not await (await get_redis()).set(
+            f"streamarr:game-time:{reference}", 1, nx=True, ex=30
+        ):
+            return
+        await ViewingHistoryService(db).save_game_time(
+            UUID(record["user_id"]), UUID(record["media_id"]), reference, elapsed
+        )
+    except Exception as exc:
+        await db.rollback()
+        logger.warning("Failed to save game duration: %s", exc)
+
+
 async def stop_game(
     session_id: str, db, current_user, *, end: bool, admin_owner: UUID | None = None
 ):
@@ -105,7 +128,9 @@ async def stop_game(
 
     if meta and meta.get("media_id") and meta.get("started_at"):
         try:
-            elapsed = max(0.0, time.time() - float(meta["started_at"]))
+            elapsed = max(0, int(time.time() - float(meta["started_at"])))
+            if meta.get("user_id"):
+                owner = UUID(meta["user_id"])
             from streamarr.modules.media.models.media import MediaItem as GameItem
 
             title = await db.scalar(
@@ -116,10 +141,8 @@ async def stop_game(
                     owner, title, "admin" if admin_owner else "game_ended", elapsed
                 )
             )
-            await ViewingHistoryService(db).create_or_update(
-                user_guid=owner,
-                media_item_guid=UUID(meta["media_id"]),
-                progress_seconds=elapsed,
+            await ViewingHistoryService(db).save_game_time(
+                owner, UUID(meta["media_id"]), playback_ref(session_id), elapsed
             )
         except Exception as exc:
             logger.warning("Failed to update game stream history on stop: %s", exc)

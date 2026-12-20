@@ -329,6 +329,37 @@ class ViewingHistoryService:
             await _enqueue_rec_rebuilds_for_watcher_and_friends(self.db, user_guid)
         return history
 
+    async def start_game(
+        self, user_guid: uuid.UUID, media_item_guid: uuid.UUID, reference: str
+    ):
+        """One resumable row per game. A new launch replaces its previous duration."""
+        await self.create_or_update(
+            user_guid=user_guid,
+            media_item_guid=media_item_guid,
+            progress_seconds=0,
+            progress_percentage=0,
+            extra_data=lambda row: json.dumps(
+                {**_load_history_extra_data(row), "game_session": reference}
+            ),
+        )
+
+    async def save_game_time(
+        self,
+        user_guid: uuid.UUID,
+        media_item_guid: uuid.UUID,
+        reference: str,
+        elapsed: int,
+    ) -> None:
+        """A delayed heartbeat must not overwrite a newer launch or undo deletion."""
+        row = await self.get_history_entry(user_guid, media_item_guid, lock=True)
+        if (
+            row
+            and _load_history_extra_data(row).get("game_session", reference)
+            == reference
+        ):
+            row.progress_seconds = max(row.progress_seconds, elapsed)
+        await self.db.commit()
+
     async def update_playback_preferences(
         self,
         *,
@@ -648,15 +679,16 @@ class ViewingHistoryService:
         ]
 
     async def get_history_entry(
-        self, user_guid: uuid.UUID, media_item_guid: uuid.UUID
+        self, user_guid: uuid.UUID, media_item_guid: uuid.UUID, *, lock: bool = False
     ) -> ViewingHistory | None:
         """The user's history row for a single item, or ``None``."""
-        result = await self.db.execute(
-            select(ViewingHistory).where(
-                ViewingHistory.user_guid == user_guid,
-                ViewingHistory.media_item_guid == media_item_guid,
-            )
+        query = select(ViewingHistory).where(
+            ViewingHistory.user_guid == user_guid,
+            ViewingHistory.media_item_guid == media_item_guid,
         )
+        if lock:
+            query = query.with_for_update().execution_options(populate_existing=True)
+        result = await self.db.execute(query)
         return result.scalar_one_or_none()
 
     async def list_recent_sessions(

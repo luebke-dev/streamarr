@@ -1279,6 +1279,7 @@ export default {
     retry: 'Try again',
     gameDownload: 'Download available',
     gameUnknown: 'Status unknown',
+    gameTime: 'Session length {duration}',
     title: 'Viewing History',
     subtitle: 'Everything you have watched so far',
     drawerTitle: 'History',
