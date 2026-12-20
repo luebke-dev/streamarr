@@ -8,8 +8,8 @@
 //! of the host-sensitive Docker fields (image, mounts, devices, …) flow
 //! through the client; they're decided here from the runtime profile.
 
-use crate::config::ServerConfig;
 use crate::docker::ContainerConfig;
+use crate::runner_settings::RunnerSettings;
 
 use std::collections::HashMap;
 
@@ -23,7 +23,7 @@ pub type JsonError = (StatusCode, Json<serde_json::Value>);
 /// the privileged streaming container. This is deliberately a distinct,
 /// structured type — NOT the deprecated raw `mounts: Vec<String>` field, which
 /// is still rejected outright by [`reject_raw_docker_fields`]. Every field is
-/// re-validated server-side against [`ServerConfig::allowed_mount_prefixes`]
+/// re-validated server-side against the deployment mount allowlist
 /// and a fixed deny-list of critical container paths before it can ever reach
 /// the Docker bind list. (S-C1)
 #[derive(Debug, Clone, Deserialize)]
@@ -316,7 +316,7 @@ fn validate_render_node(value: &str) -> Result<(), JsonError> {
     Ok(())
 }
 
-fn validate_docker_image(value: &str) -> Result<String, JsonError> {
+pub(crate) fn validate_docker_image(value: &str) -> Result<String, JsonError> {
     let image = value.trim();
     if image.is_empty() || image.len() > 255 {
         return Err(bad_request("docker_image must be 1..255 characters"));
@@ -498,7 +498,8 @@ pub fn forbidden(message: &str) -> JsonError {
 }
 
 pub fn build_container_config(
-    config: &ServerConfig,
+    config: &RunnerSettings,
+    allowed_mount_prefixes: &[String],
     launch: &ValidatedLaunch,
     owner_sub: &str,
 ) -> Result<Option<ContainerConfig>, JsonError> {
@@ -522,8 +523,7 @@ pub fn build_container_config(
         "gow-app" => {
             // Strict, security-critical validation of the admin-gated mounts
             // against the config allow-list (fail-closed when it is empty).
-            let app_mount_binds =
-                validate_app_mounts(&launch.app_mounts, &config.allowed_mount_prefixes)?;
+            let app_mount_binds = validate_app_mounts(&launch.app_mounts, allowed_mount_prefixes)?;
             Ok(Some(build_gow_container_config(
                 config,
                 launch,
@@ -543,7 +543,7 @@ pub fn build_container_config(
 /// `app_mount_binds` are already-validated Docker bind strings (empty for
 /// gow-steam) appended to the container's mount list after the standard binds.
 fn build_gow_container_config(
-    config: &ServerConfig,
+    config: &RunnerSettings,
     launch: &ValidatedLaunch,
     owner_sub: &str,
     app_env: &HashMap<String, String>,
@@ -570,14 +570,8 @@ fn build_gow_container_config(
     // Steam UI re-lays-out live when its output resolution changes (games can
     // still run in a per-game gamescope via Steam launch options). Both reuse
     // GAMESCOPE_WIDTH/HEIGHT for the initial size. Selected via
-    // LIGHTRAYS_GOW_COMPOSITOR=gamescope|sway (default gamescope). Both
-    // compositor variables are contract-managed: the selected one is forced on
-    // and the other removed, so app_env can never toggle the compositor.
-    let (compositor_key, other_key) = match std::env::var("LIGHTRAYS_GOW_COMPOSITOR")
-        .unwrap_or_default()
-        .to_ascii_lowercase()
-        .as_str()
-    {
+    // the runner. Per-game overrides cannot enable a second compositor.
+    let (compositor_key, other_key) = match config.gow_compositor.as_str() {
         "sway" => ("RUN_SWAY", "RUN_GAMESCOPE"),
         _ => ("RUN_GAMESCOPE", "RUN_SWAY"),
     };
@@ -644,7 +638,7 @@ fn gow_base_create_json() -> String {
 }
 
 /// Build the ICE servers array for the browser RTCPeerConnection.
-pub fn build_ice_servers(config: &ServerConfig) -> Vec<serde_json::Value> {
+pub fn build_ice_servers(config: &RunnerSettings) -> Vec<serde_json::Value> {
     let mut servers = Vec::new();
     if !config.stun_server.is_empty() {
         // Convert from GStreamer format (stun://host:port) to browser format (stun:host:port)
@@ -666,37 +660,7 @@ pub fn build_ice_servers(config: &ServerConfig) -> Vec<serde_json::Value> {
 mod tests {
     use super::*;
 
-    fn test_config() -> ServerConfig {
-        ServerConfig {
-            runtime_backend: crate::config::RuntimeBackend::Docker,
-            k8s_session_namespace: "lightrays-sessions".into(),
-            k8s_session_node_selector: String::new(),
-            hostname: "x".into(),
-            api_bind_addr: "0.0.0.0".into(),
-            api_port: 8080,
-            streaming_bind_addr: "0.0.0.0".into(),
-            streaming_port: 8081,
-            metrics_bind_addr: "127.0.0.1".into(),
-            metrics_port: 9090,
-            stun_server: String::new(),
-            turn_server: String::new(),
-            turn_username: String::new(),
-            turn_password: String::new(),
-            cors_origins: vec!["*".into()],
-            jwt_secret: String::new(),
-            session_timeout_secs: 3600,
-            reconnect_grace_secs: 3600,
-            twitch_grace_secs: 3600,
-            ws_ticket_ttl_secs: 120,
-            gow_image: "image:tag".into(),
-            gow_compositor: "gamescope".into(),
-            allowed_registries: vec![],
-            allowed_mount_prefixes: vec![],
-            jwt_audience: String::new(),
-            max_sessions_global: 0,
-            max_sessions_per_user: 0,
-        }
-    }
+    use crate::runner_settings::test_config;
 
     fn base_launch() -> LaunchRequest {
         LaunchRequest {
@@ -770,39 +734,11 @@ mod tests {
 
     #[test]
     fn build_container_config_none_profile_returns_none() {
-        let config = ServerConfig {
-            runtime_backend: crate::config::RuntimeBackend::Docker,
-            k8s_session_namespace: "lightrays-sessions".into(),
-            k8s_session_node_selector: String::new(),
-            hostname: "x".into(),
-            api_bind_addr: "0.0.0.0".into(),
-            api_port: 8080,
-            streaming_bind_addr: "0.0.0.0".into(),
-            streaming_port: 8081,
-            metrics_bind_addr: "127.0.0.1".into(),
-            metrics_port: 9090,
-            stun_server: String::new(),
-            turn_server: String::new(),
-            turn_username: String::new(),
-            turn_password: String::new(),
-            cors_origins: vec!["*".into()],
-            jwt_secret: String::new(),
-            session_timeout_secs: 3600,
-            reconnect_grace_secs: 3600,
-            twitch_grace_secs: 3600,
-            ws_ticket_ttl_secs: 120,
-            gow_image: "image:tag".into(),
-            gow_compositor: "gamescope".into(),
-            allowed_registries: vec![],
-            allowed_mount_prefixes: vec![],
-            jwt_audience: String::new(),
-            max_sessions_global: 0,
-            max_sessions_per_user: 0,
-        };
+        let config = test_config();
         let mut req = base_launch();
         req.runtime_profile = Some("none".to_string());
         let launch = validate_launch_request(&req).expect("valid");
-        let result = build_container_config(&config, &launch, "alice").expect("valid");
+        let result = build_container_config(&config, &[], &launch, "alice").expect("valid");
         assert!(result.is_none());
     }
 
@@ -812,7 +748,6 @@ mod tests {
 
     #[test]
     fn gow_app_merges_app_env_but_contract_vars_win() {
-        std::env::remove_var("LIGHTRAYS_GOW_COMPOSITOR");
         let config = test_config();
         let mut app_env = std::collections::HashMap::new();
         // An extra, unmanaged game variable is passed through untouched.
@@ -830,7 +765,7 @@ mod tests {
         req.runtime_profile = Some("gow-app".to_string());
         req.app_env = Some(app_env);
         let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &launch, "alice")
+        let cfg = build_container_config(&config, &[], &launch, "alice")
             .expect("valid")
             .expect("some container");
 
@@ -864,7 +799,6 @@ mod tests {
 
     #[test]
     fn gow_steam_env_is_unchanged_and_has_no_app_env() {
-        std::env::remove_var("LIGHTRAYS_GOW_COMPOSITOR");
         let config = test_config();
         // Even if a caller supplies app_env, the established gow-steam profile
         // ignores it and produces the exact historical env vector.
@@ -874,7 +808,7 @@ mod tests {
         req.runtime_profile = Some("gow-steam".to_string());
         req.app_env = Some(app_env);
         let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &launch, "alice")
+        let cfg = build_container_config(&config, &[], &launch, "alice")
             .expect("valid")
             .expect("some container");
         assert_eq!(
@@ -987,9 +921,7 @@ mod tests {
 
     #[test]
     fn gow_app_appends_validated_mounts() {
-        std::env::remove_var("LIGHTRAYS_GOW_COMPOSITOR");
-        let mut config = test_config();
-        config.allowed_mount_prefixes = vec!["/srv/games".to_string()];
+        let config = test_config();
         let mut req = base_launch();
         req.runtime_profile = Some("gow-app".to_string());
         req.app_mounts = Some(vec![mount(
@@ -998,7 +930,7 @@ mod tests {
             true,
         )]);
         let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &launch, "alice")
+        let cfg = build_container_config(&config, &["/srv/games".to_string()], &launch, "alice")
             .expect("valid")
             .expect("some container");
         assert_eq!(
@@ -1009,13 +941,14 @@ mod tests {
 
     #[test]
     fn gow_app_rejects_mount_outside_allowlist() {
-        let mut config = test_config();
-        config.allowed_mount_prefixes = vec!["/srv/games".to_string()];
+        let config = test_config();
         let mut req = base_launch();
         req.runtime_profile = Some("gow-app".to_string());
         req.app_mounts = Some(vec![mount("/etc", "/mnt/x", false)]);
         let launch = validate_launch_request(&req).expect("valid");
-        assert!(build_container_config(&config, &launch, "alice").is_err());
+        assert!(
+            build_container_config(&config, &["/srv/games".to_string()], &launch, "alice").is_err()
+        );
     }
 
     #[test]
@@ -1025,21 +958,19 @@ mod tests {
         req.runtime_profile = Some("gow-app".to_string());
         req.app_mounts = Some(vec![mount("/srv/games/x", "/mnt/x", false)]);
         let launch = validate_launch_request(&req).expect("valid");
-        assert!(build_container_config(&config, &launch, "alice").is_err());
+        assert!(build_container_config(&config, &[], &launch, "alice").is_err());
     }
 
     #[test]
     fn gow_steam_ignores_app_mounts_and_stays_identical() {
-        std::env::remove_var("LIGHTRAYS_GOW_COMPOSITOR");
-        let mut config = test_config();
+        let config = test_config();
         // Even with a permissive allow-list AND requested mounts, the
         // established gow-steam profile never adds app_mounts.
-        config.allowed_mount_prefixes = vec!["/srv/games".to_string()];
         let mut req = base_launch();
         req.runtime_profile = Some("gow-steam".to_string());
         req.app_mounts = Some(vec![mount("/srv/games/x", "/mnt/x", false)]);
         let launch = validate_launch_request(&req).expect("valid");
-        let cfg = build_container_config(&config, &launch, "alice")
+        let cfg = build_container_config(&config, &["/srv/games".to_string()], &launch, "alice")
             .expect("valid")
             .expect("some container");
         // No app_mounts leak into the steam profile.
@@ -1083,34 +1014,12 @@ mod tests {
 
     #[test]
     fn build_ice_servers_with_turn_credentials() {
-        let config = ServerConfig {
-            runtime_backend: crate::config::RuntimeBackend::Docker,
-            k8s_session_namespace: "lightrays-sessions".into(),
-            k8s_session_node_selector: String::new(),
-            hostname: "x".into(),
-            api_bind_addr: "0.0.0.0".into(),
-            api_port: 8080,
-            streaming_bind_addr: "0.0.0.0".into(),
-            streaming_port: 8081,
-            metrics_bind_addr: "127.0.0.1".into(),
-            metrics_port: 9090,
+        let config = RunnerSettings {
             stun_server: "stun://stun.l.google.com:19302".into(),
             turn_server: "turn.example.com:3478".into(),
             turn_username: "user".into(),
             turn_password: "pass".into(),
-            cors_origins: vec!["*".into()],
-            jwt_secret: String::new(),
-            session_timeout_secs: 3600,
-            reconnect_grace_secs: 3600,
-            twitch_grace_secs: 3600,
-            ws_ticket_ttl_secs: 120,
-            gow_image: "image:tag".into(),
-            gow_compositor: "gamescope".into(),
-            allowed_registries: vec![],
-            allowed_mount_prefixes: vec![],
-            jwt_audience: String::new(),
-            max_sessions_global: 0,
-            max_sessions_per_user: 0,
+            ..test_config()
         };
         let servers = build_ice_servers(&config);
         assert_eq!(servers.len(), 2);

@@ -10,6 +10,7 @@ use crate::launch::{
 };
 use crate::metrics;
 use crate::pulse;
+use crate::runner_settings::{RunnerSettings, SaveFailure};
 use crate::runtime::Runtime;
 use crate::session_store::{self, AppState, Session};
 use crate::stream::{SignalingMessage, StreamSession};
@@ -22,7 +23,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
     Json, Router,
 };
 use futures::{SinkExt, StreamExt};
@@ -107,6 +108,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     }
 
     let state = Arc::new(AppState {
+        launches: Default::default(),
         config,
         sessions: Mutex::new(HashMap::new()),
         twitch_control: Mutex::new(()),
@@ -120,6 +122,7 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/runner-inventory", get(handle_runner_inventory))
+        .route("/api/runner-settings", put(handle_runner_settings))
         .route("/api/gpu-samples", get(handle_gpu_samples))
         .route("/api/stats/:session_id", get(handle_container_stats))
         .route("/api/twitch/:session_id", post(crate::twitch::control))
@@ -174,15 +177,8 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let n2 = notify.clone();
     let n3 = notify.clone();
 
-    // Spawn session timeout reaper if configured
-    let session_timeout = state.config.session_timeout_secs;
-    if session_timeout > 0 {
-        let state_clone = state.clone();
-        tokio::spawn(async move {
-            session_timeout_reaper(state_clone, session_timeout).await;
-        });
-        log::info!("Session timeout enabled: {}s", session_timeout);
-    }
+    // Keep sweeping orphans even if idle expiry is disabled at runtime.
+    tokio::spawn(session_timeout_reaper(state.clone()));
 
     // Drive shutdown notification from the signal
     tokio::spawn({
@@ -309,11 +305,14 @@ const ORPHAN_SWEEP_MIN_AGE_SECS: i64 = 120;
 /// running `lightrays-*` containers against the in-memory session map so a
 /// workload the map has lost track of (e.g. after a partial failure) can't
 /// leak indefinitely.
-async fn session_timeout_reaper(state: Arc<AppState>, timeout_secs: u64) {
-    let timeout = Duration::from_secs(timeout_secs);
+async fn session_timeout_reaper(state: Arc<AppState>) {
     loop {
         tokio::time::sleep(Duration::from_secs(60)).await;
-        let expired: Vec<String> = {
+        let timeout_secs = state.config.runner.get().session_timeout_secs;
+        let timeout = Duration::from_secs(timeout_secs);
+        let expired: Vec<String> = if timeout_secs == 0 {
+            Vec::new()
+        } else {
             let sessions: Vec<(String, Arc<Session>)> = state
                 .sessions
                 .lock()
@@ -412,7 +411,7 @@ async fn handle_relay(
     if session.owner_sub != owner.subject {
         return Err(StatusCode::NOT_FOUND);
     }
-    let mut ice = build_ice_servers(&state.config);
+    let mut ice = build_ice_servers(&state.config.runner.get());
     if let Some(relay) = relay {
         let endpoint = relay
             .urls
@@ -436,7 +435,7 @@ async fn handle_relay(
         {
             return Err(StatusCode::BAD_REQUEST);
         }
-        let uri = ServerConfig::relay_uri(endpoint, &relay.username, &relay.credential);
+        let uri = RunnerSettings::relay_uri("turn", endpoint, &relay.username, &relay.credential);
         *session.cloud_relay.lock().await = Some((Instant::now() + Duration::from_secs(ttl), uri));
         // A scoped lease replaces the LAN relay for this connection only.
         ice.retain(|entry| {
@@ -512,78 +511,56 @@ async fn handle_launch(
             .into_response();
     }
 
-    let container_config = match build_container_config(&state.config, &launch, &principal.subject)
-    {
+    let runner = state.config.runner.get();
+    let container_config = match build_container_config(
+        &runner,
+        &state.config.allowed_mount_prefixes,
+        &launch,
+        &principal.subject,
+    ) {
         Ok(config) => config,
         Err(e) => return e.into_response(),
     };
 
-    // Stop existing sessions conflicting with this launch. When the caller
-    // supplies `app_id`, match on that (keeps per-user sessions isolated
-    // even if two users share the same visible title). Otherwise fall
-    // back to title-based matching for legacy clients.
-    {
+    // Reserve capacity before stopping a previous copy. A rejected relaunch
+    // must not kill the existing game if a new limit is lower than current use.
+    let (to_stop, slot) = {
         let sessions = state.sessions.lock().await;
-        let to_stop: Vec<String> = match launch.app_id.as_ref() {
-            Some(id) => sessions
-                .iter()
-                .filter(|(_, s)| {
-                    s.owner_sub == principal.subject && s.app_id.as_deref() == Some(id.as_str())
-                })
-                .map(|(sid, _)| sid.clone())
-                .collect(),
-            None => sessions
-                .iter()
-                .filter(|(_, s)| {
-                    s.owner_sub == principal.subject
-                        && s.title == launch.title
-                        && s.app_id.is_none()
-                })
-                .map(|(sid, _)| sid.clone())
-                .collect(),
+        let mut to_stop = Vec::new();
+        let mut other_owned = 0;
+        for (sid, session) in sessions
+            .iter()
+            .filter(|(_, s)| s.owner_sub == principal.subject)
+        {
+            if session.app_id == launch.app_id
+                && (launch.app_id.is_some() || session.title == launch.title)
+            {
+                to_stop.push(sid.clone());
+            } else {
+                other_owned += 1;
+            }
+        }
+        let slot = match state.launches.reserve(
+            &principal.subject,
+            launch.app_id.as_deref(),
+            &launch.title,
+            (sessions.len() - to_stop.len(), other_owned),
+            &runner,
+        ) {
+            Ok(slot) => slot,
+            Err(error) => {
+                return (
+                    StatusCode::CONFLICT,
+                    Json(serde_json::json!({"error": error})),
+                )
+                    .into_response()
+            }
         };
-        drop(sessions);
-        for sid in to_stop {
-            log::info!(
-                "Stopping existing session {} (title='{}' app_id={:?})",
-                sid,
-                launch.title,
-                launch.app_id,
-            );
-            session_store::stop_session(&state, &sid).await;
-        }
-    }
-
-    // S-H4: enforce concurrency limits (after conflicting sessions have
-    // been stopped so a relaunch of one's own app never trips the cap).
-    {
-        let sessions = state.sessions.lock().await;
-        let global = sessions.len();
-        let per_user = sessions
-            .values()
-            .filter(|s| s.owner_sub == principal.subject)
-            .count();
-        drop(sessions);
-        let max_global = state.config.max_sessions_global;
-        let max_user = state.config.max_sessions_per_user;
-        if max_global > 0 && global >= max_global {
-            return (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "error": "global concurrent session limit reached"
-                })),
-            )
-                .into_response();
-        }
-        if max_user > 0 && per_user >= max_user {
-            return (
-                StatusCode::CONFLICT,
-                Json(serde_json::json!({
-                    "error": "per-user concurrent session limit reached"
-                })),
-            )
-                .into_response();
-        }
+        (to_stop, slot)
+    };
+    for sid in to_stop {
+        log::info!("Stopping existing session {} before relaunch", sid);
+        session_store::stop_session(&state, &sid).await;
     }
 
     // Generate session ID (16 hex chars = 64 bits of entropy)
@@ -795,6 +772,7 @@ async fn handle_launch(
     let (errors, compositor_error) = tokio::sync::watch::channel(false);
     stream.set_error_sender(errors);
     let session = Arc::new(Session {
+        uses_sway: runner.gow_compositor == "sway",
         twitch: Mutex::new(None),
         cloud_relay: Mutex::new(None),
         stream,
@@ -818,11 +796,11 @@ async fn handle_launch(
         had_first_connect: std::sync::atomic::AtomicBool::new(false),
     });
 
-    state
-        .sessions
-        .lock()
-        .await
-        .insert(session_id.clone(), session);
+    {
+        let mut sessions = state.sessions.lock().await;
+        sessions.insert(session_id.clone(), session);
+        drop(slot);
+    }
 
     // Spawn workload lifecycle monitor
     if let (Some(runtime), Some(ref cname)) = (state.runtime.clone(), &container_name) {
@@ -885,13 +863,13 @@ async fn handle_launch(
         "ws_url": format!("/api/lightrays-ws/{session_id}"),
         "ws_ticket": auth::create_ws_ticket(
             &state.config.jwt_secret,
-            state.config.ws_ticket_ttl_secs,
+            state.config.runner.get().ws_ticket_ttl_secs,
             &state.config.jwt_audience,
             &principal,
             &session_id,
         ),
         "streaming_port": state.config.streaming_port,
-        "ice_servers": build_ice_servers(&state.config),
+        "ice_servers": build_ice_servers(&state.config.runner.get()),
     }))
     .into_response()
 }
@@ -914,6 +892,32 @@ fn monitoring_is_read_only_and_normal_lists_remain_private() {
     assert!(!viewer.can_access("other"));
 }
 
+async fn handle_runner_settings(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(settings): Json<RunnerSettings>,
+) -> impl IntoResponse {
+    let cfg = &state.config;
+    match auth::verify_bearer(&headers, &cfg.jwt_secret, &cfg.jwt_audience) {
+        Ok(p) if !cfg.jwt_secret.is_empty() && p.has_scope("lightrays:configure") => (),
+        Ok(_) => return forbidden("Missing runner settings scope").into_response(),
+        Err(e) => return e.into_response(),
+    }
+    match tokio::task::spawn_blocking(move || {
+        state
+            .config
+            .runner
+            .save(settings, &state.config.allowed_registries)
+    })
+    .await
+    {
+        Ok(Ok(response)) => Json(response).into_response(),
+        Ok(Err(SaveFailure::Stale)) => StatusCode::CONFLICT.into_response(),
+        Ok(Err(SaveFailure::Invalid)) => StatusCode::UNPROCESSABLE_ENTITY.into_response(),
+        _ => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
+}
+
 async fn handle_runner_inventory(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -927,6 +931,7 @@ async fn handle_runner_inventory(
         Ok(_) => return forbidden("Missing inventory scope").into_response(),
         Err(e) => return e.into_response(),
     }
+    let runner = cfg.runner.get();
     let apps = if cfg.runtime_backend == RuntimeBackend::Docker {
         match tokio::task::spawn_blocking(crate::local_apps::inventory).await {
             Ok(Ok(rows)) => rows,
@@ -938,12 +943,13 @@ async fn handle_runner_inventory(
     let (memory, cpu, _) = crate::docker::resource_limits();
     Json(serde_json::json!({
         "runtime": format!("{:?}", cfg.runtime_backend),
-        "compositor": cfg.gow_compositor,
+        "compositor": runner.gow_compositor,
+        "settings": runner.public(),
         "memory_mb": memory.map(|n| n / 1048576),
         "cpu_millis": cpu.map(|n| n / 1000000),
-        "max_sessions": cfg.max_sessions_global,
-        "per_user": cfg.max_sessions_per_user,
-        "grace_seconds": cfg.reconnect_grace_secs,
+        "max_sessions": runner.max_sessions_global,
+        "per_user": runner.max_sessions_per_user,
+        "grace_seconds": runner.reconnect_grace_secs,
         "apps": apps
     }))
     .into_response()
@@ -991,7 +997,7 @@ async fn handle_sessions(
     if monitor {
         return Json(serde_json::json!({"sessions":sessions})).into_response();
     }
-    Json(serde_json::json!({"sessions":sessions,"ice_servers":build_ice_servers(&state.config)}))
+    Json(serde_json::json!({"sessions":sessions,"ice_servers":build_ice_servers(&state.config.runner.get())}))
         .into_response()
 }
 
@@ -1353,7 +1359,8 @@ async fn handle_websocket(
     let gcc = query.gcc.unwrap_or(false);
     let motion = query.motion.unwrap_or(false);
     let busy = server_gpu_percent().await.is_some_and(|p| p >= 90);
-    let stun_server = state.config.stun_server.clone();
+    let runner = state.config.runner.get();
+    let stun_server = runner.stun_server.clone();
     let turn_server = session
         .cloud_relay
         .lock()
@@ -1361,7 +1368,7 @@ async fn handle_websocket(
         .take()
         .filter(|(until, _)| *until > Instant::now())
         .map(|(_, uri)| uri)
-        .unwrap_or_else(|| state.config.turn_gstreamer_url());
+        .unwrap_or_else(|| runner.turn_gstreamer_url());
 
     let webrtc_result = tokio::task::spawn_blocking(move || {
         stream.set_video_preference(
@@ -1661,8 +1668,9 @@ async fn finish_peer(
     *session.last_activity_at.lock().await = Instant::now();
     session.stream.release_gamepad();
     drop(peers);
-    let game = exit.cleanup_delay(state.config.reconnect_grace_secs);
-    let twitch = state.config.twitch_grace_secs;
+    let runner = state.config.runner.get();
+    let game = exit.cleanup_delay(runner.reconnect_grace_secs);
+    let twitch = runner.twitch_grace_secs;
     let (delay, twitch_delay) = limits.map_or((game, twitch), |l| l.delays(game, twitch));
     // Stop only this broadcast if the last device stays away. Rejoining
     // invalidates both timers, even if it immediately disconnects again.
@@ -1737,7 +1745,7 @@ fn handle_ws_message(text: &str, session: &Session, state: &Arc<AppState>, peer:
                 // gamescope pins -W/-H at launch and can't. Fire-and-forget:
                 // if it fails the UI just keeps its previous layout while the
                 // stream rebuild below still applies.
-                if state.config.gow_compositor == "sway" {
+                if session.uses_sway {
                     if let (Some(runtime), Some(container)) =
                         (state.runtime.clone(), session.container_name.clone())
                     {

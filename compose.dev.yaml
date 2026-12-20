@@ -69,7 +69,6 @@ services:
       - LIGHTRAYS_PUBLIC_URL=${LIGHTRAYS_PUBLIC_URL:-}
       - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
       - LIGHTRAYS_DEFAULT_RUNTIME_PROFILE=${LIGHTRAYS_DEFAULT_RUNTIME_PROFILE:-gow-steam}
-      - LIGHTRAYS_SESSION_TIMEOUT_SECS=${LIGHTRAYS_SESSION_TIMEOUT_SECS:-3600}
       # Lets the Steam library import read a user's persistent Steam state
       # (apps_state/<user>-steam) written by the Lightrays session container.
       - LIGHTRAYS_STATE_DIR=/state/lightrays
@@ -77,8 +76,8 @@ services:
       # launch can bind-mount a game's ROM into the sibling game container.
       - LIGHTRAYS_GAMES_LIBRARY_HOST=${GAMES_DIR:-${DATA_DIR:-./data}/library/games}
       - LIGHTRAYS_GAMING_STORAGE_CONTAINER=/user-data
-      - LIGHTRAYS_GAMING_STORAGE_HOST=${PROJECT_ROOT:-/root/streamarr.media}/data/users
-      - PROJECT_ROOT=${PROJECT_ROOT:-/root/streamarr.media/}
+      - LIGHTRAYS_GAMING_STORAGE_HOST=${DATA_DIR:-${PROJECT_ROOT:-${PWD}}/data}/users
+      - PROJECT_ROOT=${PROJECT_ROOT:-${PWD}}
       # Host paths of the library mounts below, so sibling FFmpeg containers
       # bind the same directories this service does. Same expressions as the
       # volumes, so the two can never drift apart.
@@ -147,7 +146,7 @@ services:
       - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
       - STREAMARR_PUSH_BRIDGE_URL=${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
       - SECRET_KEY=${SECRET_KEY}
-      - PROJECT_ROOT=${PROJECT_ROOT:-/root/streamarr.media/}
+      - PROJECT_ROOT=${PROJECT_ROOT:-${PWD}}
       # Host paths of the library mounts below, so sibling FFmpeg containers
       # bind the same directories this service does. Same expressions as the
       # volumes, so the two can never drift apart.
@@ -199,7 +198,7 @@ services:
       - ELASTICSEARCH_HOST=elasticsearch
       - ELASTICSEARCH_PORT=9200
       - SECRET_KEY=${SECRET_KEY}
-      - PROJECT_ROOT=${PROJECT_ROOT:-/root/streamarr.media/}
+      - PROJECT_ROOT=${PROJECT_ROOT:-${PWD}}
     # The scheduler only dispatches tasks, so it needs neither the library
     # mounts nor the data volumes - but it does own the schedules, and those
     # are read from the task labels at startup. With the source mounted a
@@ -239,18 +238,12 @@ services:
       dockerfile: docker/Containerfile
     restart: unless-stopped
     privileged: true
-    env_file: .env
     environment:
       - LIGHTRAYS_HOSTNAME=${LIGHTRAYS_HOSTNAME:-lightrays}
       - LIGHTRAYS_API_PORT=8080
       - LIGHTRAYS_STREAMING_PORT=8081
       - LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
-      - LIGHTRAYS_STUN_SERVER=${LIGHTRAYS_STUN_SERVER:-stun://stun.l.google.com:19302}
       - LIGHTRAYS_CORS_ORIGINS=${LIGHTRAYS_CORS_ORIGINS:-*}
-      - LIGHTRAYS_TURN_SERVER=${LIGHTRAYS_TURN_SERVER:-}
-      - LIGHTRAYS_TURN_USERNAME=${LIGHTRAYS_TURN_USERNAME:-}
-      - LIGHTRAYS_TURN_PASSWORD=${LIGHTRAYS_TURN_PASSWORD:-}
-      - LIGHTRAYS_GOW_IMAGE=${LIGHTRAYS_GOW_IMAGE:-ghcr.io/games-on-whales/steam:edge}
       # GOW/gamescope requires the DRM *primary* node (/dev/dri/card*), not just
       # the render node — Vulkan aborts with "physical device has no primary
       # node" otherwise. So card nodes are exposed by default for the Docker
@@ -264,11 +257,7 @@ services:
       # Host-path prefixes an admin-gated app_mounts bind may expose inside a
       # game container (e.g. a downloaded Wine game dir). Empty = feature off
       # (fail-closed). Comma-separated absolute host paths.
-      - LIGHTRAYS_ALLOWED_MOUNT_PREFIXES=${LIGHTRAYS_ALLOWED_MOUNT_PREFIXES:-/root/streamarr.media/data/deluge/downloads,/root/streamarr.media/data/games,/root/streamarr.media/data/library/games}
-      - LIGHTRAYS_RECONNECT_GRACE_SECS=${LIGHTRAYS_RECONNECT_GRACE_SECS:-3600}
-      - LIGHTRAYS_TWITCH_GRACE_SECS=${LIGHTRAYS_TWITCH_GRACE_SECS:-3600}
-      - LIGHTRAYS_WS_TICKET_TTL_SECS=${LIGHTRAYS_WS_TICKET_TTL_SECS:-120}
-      - LIGHTRAYS_SESSION_TIMEOUT_SECS=${LIGHTRAYS_SESSION_TIMEOUT_SECS:-3600}
+      - LIGHTRAYS_ALLOWED_MOUNT_PREFIXES=${LIGHTRAYS_ALLOWED_MOUNT_PREFIXES:-}
       # Network session containers join. Unset = lightrays detects its own
       # compose network; browser controllers need UDP to reach the game
       # container (RetroArch remote gamepad), so both ends must share one.

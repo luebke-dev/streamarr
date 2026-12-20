@@ -215,8 +215,6 @@ Pulls passwords from the Secret produced by secrets.yaml.
   value: {{ include "streamarr.lightraysPublicUrl" . | quote }}
 - name: LIGHTRAYS_DEFAULT_RUNTIME_PROFILE
   value: {{ .Values.lightrays.defaultRuntimeProfile | quote }}
-- name: LIGHTRAYS_SESSION_TIMEOUT_SECS
-  value: {{ .Values.lightrays.sessionTimeoutSeconds | quote }}
 # PVC names spawned compute Jobs reuse for /library, /downloads,
 # /cache, /temp. Backend's services/computing.py:build_media_volumes
 # reads these and routes the values to the Kubernetes computing

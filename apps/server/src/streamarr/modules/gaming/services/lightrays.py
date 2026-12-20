@@ -26,33 +26,10 @@ def _breaker_key() -> str:
     return f"lightrays:{host_key(LIGHTRAYS_URL)}"
 
 
-# Sessions older than this are considered abandoned (e.g. backend crashed
-# before it could record the stop). Used to garbage-collect stale entries
-# from the per-user active-session set on read.
-#
-# Reads from ``LIGHTRAYS_SESSION_TIMEOUT_SECS`` so Streamarr's bookkeeping
-# ages out on the same schedule as the Lightrays-side idle reaper. A
-# small ``GRACE`` is added so Streamarr doesn't prune a session that the
-# Lightrays reaper is still finalising. Falls back to one hour (the
-# Lightrays default) when the env var is missing.
-_LIGHTRAYS_TTL_GRACE_SECS = 60
-
-
-def _load_session_max_seconds() -> int:
-    raw = os.environ.get("LIGHTRAYS_SESSION_TIMEOUT_SECS")
-    if raw is None:
-        return 3600 + _LIGHTRAYS_TTL_GRACE_SECS
-    try:
-        value = int(raw)
-    except ValueError:
-        logger.warning(
-            "Invalid LIGHTRAYS_SESSION_TIMEOUT_SECS=%r; falling back to 3600", raw
-        )
-        return 3600 + _LIGHTRAYS_TTL_GRACE_SECS
-    return max(value, 0) + _LIGHTRAYS_TTL_GRACE_SECS
-
-
-LIGHTRAYS_SESSION_MAX_SECONDS = _load_session_max_seconds()
+# Lightrays owns the actual timeout. Keep the Redis record for the longest
+# supported reconnect window plus one reaper interval after the last live
+# observation. This is a cache TTL, never a limit on the length of a game.
+SESSION_BOOKKEEPING_SECONDS = 3600 + 60
 
 LIGHTRAYS_URL = os.environ.get("LIGHTRAYS_URL", "http://lightrays:8080")
 LIGHTRAYS_PUBLIC_URL = os.environ.get("LIGHTRAYS_PUBLIC_URL", "")
@@ -430,8 +407,8 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                     payload["media_updated_at"] = time.time()
                 if payload:
                     pipe.hset(key, mapping={k: json.dumps(v) for k, v in payload.items()})
-                pipe.expire(_session_key(sid), LIGHTRAYS_SESSION_MAX_SECONDS + 60)
-                pipe.expire(key, LIGHTRAYS_SESSION_MAX_SECONDS if device else 120)
+                pipe.expire(_session_key(sid), SESSION_BOOKKEEPING_SECONDS + 60)
+                pipe.expire(key, SESSION_BOOKKEEPING_SECONDS if device else 120)
                 media = payload.get("media") or {}
                 playback_id = media.get("playback_id")
                 if state and playback_id:
@@ -548,10 +525,21 @@ async def owned_sessions(
     # Only reconcile after a successful live snapshot. Exclude launches in flight.
     live = {row["session_id"] for row in data["sessions"]}
     key = _user_set_key(user_id)
-    for value in await redis.zrangebyscore(key, "-inf", time.time() - 60):
+    now = time.time()
+    for value in await redis.zrangebyscore(key, "-inf", now - 60):
         sid = value.decode() if isinstance(value, bytes) else value
-        if sid not in live and not sid.startswith("reserve:"):
+        if sid.startswith("reserve:"):
+            continue
+        if sid not in live:
             await redis.zrem(key, sid)
+        else:
+            # Keep long-running sessions in the concurrency count. XX and
+            # EXPIRE cannot resurrect a stop that raced the live snapshot.
+            pipe = redis.pipeline()
+            pipe.zadd(key, {sid: now}, xx=True)
+            pipe.expire(key, SESSION_BOOKKEEPING_SECONDS + 60)
+            pipe.expire(_session_key(sid), SESSION_BOOKKEEPING_SECONDS + 60)
+            await pipe.execute()
     return items, data.get("ice_servers", [])
 
 
@@ -658,11 +646,11 @@ async def reserve_session_slot(user_id: str, max_streams: int) -> str | None:
         _RESERVE_SLOT_LUA,
         1,
         _user_set_key(user_id),
-        now - LIGHTRAYS_SESSION_MAX_SECONDS,
+        now - SESSION_BOOKKEEPING_SECONDS,
         max_streams,
         now,
         token,
-        LIGHTRAYS_SESSION_MAX_SECONDS + 60,
+        SESSION_BOOKKEEPING_SECONDS + 60,
     )
     if int(result) < 0:
         return None
@@ -692,7 +680,7 @@ async def record_session(*, user_id: str, session_id: str, media_id: str) -> flo
 
     pipe = r.pipeline()
     pipe.zadd(user_key, {session_id: started_at})
-    pipe.expire(user_key, LIGHTRAYS_SESSION_MAX_SECONDS + 60)
+    pipe.expire(user_key, SESSION_BOOKKEEPING_SECONDS + 60)
     pipe.hset(
         sess_key,
         mapping={
@@ -701,7 +689,7 @@ async def record_session(*, user_id: str, session_id: str, media_id: str) -> flo
             "started_at": str(started_at),
         },
     )
-    pipe.expire(sess_key, LIGHTRAYS_SESSION_MAX_SECONDS + 60)
+    pipe.expire(sess_key, SESSION_BOOKKEEPING_SECONDS + 60)
     await pipe.execute()
     return started_at
 
@@ -761,14 +749,25 @@ def _browser_websocket_url(ws_url: str) -> str:
     return urlunparse(parsed._replace(scheme=scheme))
 
 
-async def runner_inventory(admin_id: str) -> dict:
-    """Read live runner bindings without exposing the signing secret to the UI."""
+async def _runner_request(admin_id: str, *, settings: dict | None = None) -> dict:
     if not LIGHTRAYS_JWT_SECRET:
-        raise RuntimeError("Runner inventory requires signed requests")
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        response = await client.get(
-            f"{LIGHTRAYS_URL}/api/runner-inventory",
-            headers=_auth_headers(admin_id, scope="lightrays:inventory"),
+        raise RuntimeError("Runner administration requires signed requests")
+    write = settings is not None
+    action, scope = ("settings", "configure") if write else ("inventory", "inventory")
+    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+        response = await client.request(
+            "PUT" if write else "GET",
+            f"{LIGHTRAYS_URL}/api/runner-{action}",
+            headers=_auth_headers(admin_id, scope=f"lightrays:{scope}"),
+            json=settings,
         )
         response.raise_for_status()
         return response.json()
+
+
+async def runner_inventory(admin_id: str) -> dict:
+    return await _runner_request(admin_id)
+
+
+async def save_runner_settings(admin_id: str, settings: dict) -> dict:
+    return await _runner_request(admin_id, settings=settings)

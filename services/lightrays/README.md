@@ -215,7 +215,7 @@ stable because renaming it changes that ID.
 
 In Streamarr, open **Settings → Gaming → Twitch** and save your Twitch stream key over HTTPS. Streamarr encrypts the key per account using the server secret. Changing `SECRET_KEY` requires entering the key again. Keep GStreamer debug logging disabled during public broadcasts because protocol traces can include credentials.
 
-Select the Twitch icon in the game toolbar to start a public broadcast. Select the red stop button to end it. The game server sends the session compositor and its PulseAudio monitor to Twitch over RTMPS. Anything displayed inside the game container is visible to viewers. Client controls, companion media and the phone microphone stay local. The broadcast ends when the session closes or no player is connected for 15 seconds.
+Select the Twitch icon in the game toolbar to start a public broadcast. Select the red stop button to end it. The game server sends the session compositor and its PulseAudio monitor to Twitch over RTMPS. Anything displayed inside the game container is visible to viewers. Client controls, companion media and the phone microphone stay local. The broadcast ends when the session closes or the configured broadcast grace period expires after the last device disconnects.
 
 The independent output uses H.264 at 1080p60 and 6 Mbps with stereo AAC at 160 kbps. It requires a spare encoder and adequate server upload bandwidth. The game server needs GStreamer with `rtmp2sink`, TLS support, `flvmux`, `voaacenc`, `aacparse`, `h264parse`, `videorate` and the session audio source. CUDA capture uses NVENC. System-memory capture can also use x264.
 
@@ -245,7 +245,11 @@ Open `http://localhost:8080` in your browser (dev mode).
 
 ## Configuration
 
-All configuration is via environment variables:
+Open **Administration → Game Runtimes → Network and server limits** in Streamarr to manage the default game image, compositor, WebRTC servers, session limits and timers while Lightrays is running. See [relay setup and upgrades](../../docs/docs/getting-started/installation.md#your-own-turn-server). The admin API returns a flag indicating whether a TURN password exists. WebRTC clients receive credentials to use the relay.
+
+Keep `LIGHTRAYS_STATE_DIR` writable and persistent. The first save creates `runner-settings.json` with mode `0600`. Treat it as a secret. Saving checks the configuration revision to prevent concurrent overwrites. Reload the form if another administrator saved first.
+
+Deployment options and initial values are listed below. After the first save, the file takes precedence for all settings in the admin form.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -257,15 +261,18 @@ All configuration is via environment variables:
 | `LIGHTRAYS_METRICS_BIND_ADDR` | `127.0.0.1` | Metrics bind address (localhost-only by default) |
 | `LIGHTRAYS_METRICS_PORT` | `9090` | Prometheus metrics listen port |
 | `LIGHTRAYS_STUN_SERVER` | `stun://stun.l.google.com:19302` | STUN server for WebRTC ICE |
-| `LIGHTRAYS_TURN_SERVER` | *(empty)* | Your own TURN endpoint, e.g. `relay.example.org:3478`. [Setup](../docs/docs/getting-started/installation.md#your-own-turn-server) |
+| `LIGHTRAYS_TURN_SERVER` | *(empty)* | Your own TURN endpoint, e.g. `relay.example.org:3478`. [Setup](../../docs/docs/getting-started/installation.md#your-own-turn-server) |
 | `LIGHTRAYS_TURN_USERNAME` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_TURN_PASSWORD` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_CORS_ORIGINS` | `*` | Comma-separated allowed CORS origins |
 | `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker socket path |
 | `LIGHTRAYS_STATE_DIR` | `/etc/lightrays` | Persistent state directory |
 | `LIGHTRAYS_GOW_IMAGE` | `ghcr.io/games-on-whales/steam:edge` | Image used by the built-in `gow-steam` runtime profile |
+| `LIGHTRAYS_GOW_COMPOSITOR` | `gamescope` | Default compositor for new sessions (`gamescope` or `sway`) |
 | `LIGHTRAYS_JWT_SECRET` | *(empty)* | HS256 secret for JWT verification (required unless explicitly disabled) |
 | `LIGHTRAYS_AUTH_DISABLED` | `false` | Must be `true` to start without `LIGHTRAYS_JWT_SECRET` |
+| `LIGHTRAYS_MAX_SESSIONS` | `0` | Host session cap (0 = unlimited) |
+| `LIGHTRAYS_MAX_SESSIONS_PER_USER` | `0` | Per-user host session cap (0 = unlimited) |
 | `LIGHTRAYS_SESSION_TIMEOUT_SECS` | `3600` | Idle-based session timeout (0 = disabled) |
 | `LIGHTRAYS_RECONNECT_GRACE_SECS` | `3600` | Time to reconnect after the last device disconnects. Explicit parking uses the session timeout. |
 | `LIGHTRAYS_TWITCH_GRACE_SECS` | `3600` | Maximum time a public broadcast continues without any connected player, including parked games. Set to 0 to stop immediately. Ending the game always stops Twitch. |
@@ -308,8 +315,8 @@ a valid HS256 token:
 - **WebSocket** (`/api/lightrays-ws/:session_id`): browsers connect with
   `["lightrays", ws_ticket]` as the `Sec-WebSocket-Protocol` value. The
   ticket comes from the launch response, is scoped to `lightrays:ws`,
-  bound to the `session_id`, and lives for `LIGHTRAYS_WS_TICKET_TTL_SECS`
-  seconds. Query-string `?token=` is rejected.
+  bound to the `session_id`, and lives for the configured WebSocket ticket
+  lifetime. Query-string `?token=` is rejected.
 - **Disabling auth**: set `LIGHTRAYS_AUTH_DISABLED=true` to start without
   a secret. All callers are then treated as anonymous admins; this is
   intended for local development and clearly logged at startup.
@@ -341,7 +348,7 @@ Prometheus metrics are exposed on `LIGHTRAYS_METRICS_BIND_ADDR:LIGHTRAYS_METRICS
 
 Start a streaming session. Mount, device, capability, and container-name policy
 are resolved server-side from `runtime_profile`. `gow-steam` uses
-`LIGHTRAYS_GOW_IMAGE` by default and may receive a single validated
+the configured default game image and may receive a single validated
 `docker_image` override from a trusted backend.
 
 ```json

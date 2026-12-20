@@ -250,20 +250,9 @@ services:
     # Host networking required for WebRTC UDP media streams
     network_mode: host
     environment:
-      - LIGHTRAYS_MAX_SESSIONS=${LIGHTRAYS_MAX_SESSIONS:-0}
-      - LIGHTRAYS_MAX_SESSIONS_PER_USER=${LIGHTRAYS_MAX_SESSIONS_PER_USER:-0}
-      - LIGHTRAYS_HOSTNAME=${LIGHTRAYS_HOSTNAME:-lightrays}
       - LIGHTRAYS_API_PORT=${LIGHTRAYS_PORT:-8009}
-      - LIGHTRAYS_STUN_SERVER=${LIGHTRAYS_STUN_SERVER:-stun://stun.l.google.com:19302}
       - LIGHTRAYS_CORS_ORIGINS=${LIGHTRAYS_CORS_ORIGINS:-*}
-      - LIGHTRAYS_TURN_SERVER=${LIGHTRAYS_TURN_SERVER:-}
-      - LIGHTRAYS_TURN_USERNAME=${LIGHTRAYS_TURN_USERNAME:-}
-      - LIGHTRAYS_TURN_PASSWORD=${LIGHTRAYS_TURN_PASSWORD:-}
-      - LIGHTRAYS_GOW_IMAGE=${LIGHTRAYS_GOW_IMAGE:-ghcr.io/games-on-whales/steam:edge}
-      - LIGHTRAYS_RECONNECT_GRACE_SECS=${LIGHTRAYS_RECONNECT_GRACE_SECS:-3600}
-      - LIGHTRAYS_TWITCH_GRACE_SECS=${LIGHTRAYS_TWITCH_GRACE_SECS:-3600}
-      - LIGHTRAYS_WS_TICKET_TTL_SECS=${LIGHTRAYS_WS_TICKET_TTL_SECS:-120}
-      - LIGHTRAYS_SESSION_TIMEOUT_SECS=${LIGHTRAYS_SESSION_TIMEOUT_SECS:-3600}
+      # Admin-managed relay and session settings live in the state directory.
       # Host paths for game container bind mounts (Docker-in-Docker).
       # These MUST be absolute paths because they are passed to the Docker API
       # from inside the lightrays container.
@@ -347,12 +336,6 @@ services:
     user: "${MEDIA_UID:-1001}:${MEDIA_GID:-1001}"
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/usenet
-      USENET_HOST: ${USENET_HOST:-}
-      USENET_PORT: ${USENET_PORT:-563}
-      USENET_USERNAME: ${USENET_USERNAME:-}
-      USENET_PASSWORD: ${USENET_PASSWORD:-}
-      USENET_TLS: ${USENET_TLS:-true}
-      USENET_CONNECTIONS: ${USENET_CONNECTIONS:-100}
       # pipeline=1 fans segments across all connections (sequential mode);
       # pipeline>1 bottlenecks at pipeline-depth × file_semaphore (~10 conns).
       NNTP_PIPELINE_REQUESTS: ${NNTP_PIPELINE_REQUESTS:-1}

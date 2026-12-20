@@ -86,24 +86,24 @@ spec:
                 secretKeyRef:
                   name: {{ include "streamarr.secretName" . }}
                   key: lightrays-jwt-secret
-            - name: LIGHTRAYS_STUN_SERVER
-              value: {{ .Values.lightrays.stunServer | quote }}
-            - name: LIGHTRAYS_TURN_SERVER
-              value: {{ .Values.lightrays.turnServer | quote }}
-            - name: LIGHTRAYS_TURN_USERNAME
-              value: {{ .Values.lightrays.turnUsername | quote }}
-            - name: LIGHTRAYS_TURN_PASSWORD
-              value: {{ .Values.lightrays.turnPassword | quote }}
-            - name: LIGHTRAYS_GOW_IMAGE
-              value: {{ .Values.lightrays.gowImage | quote }}
-            - name: LIGHTRAYS_RECONNECT_GRACE_SECS
-              value: {{ .Values.lightrays.reconnectGraceSeconds | quote }}
-            - name: LIGHTRAYS_TWITCH_GRACE_SECS
-              value: {{ .Values.lightrays.twitchGraceSeconds | quote }}
-            - name: LIGHTRAYS_WS_TICKET_TTL_SECS
-              value: {{ .Values.lightrays.wsTicketTtlSeconds | quote }}
-            - name: LIGHTRAYS_SESSION_TIMEOUT_SECS
-              value: {{ .Values.lightrays.sessionTimeoutSeconds | quote }}
+            {{- /* Existing installations can retain explicit bootstrap overrides until the first admin save. */}}
+            {{- $bootstrap := dict
+              "LIGHTRAYS_STUN_SERVER" "stunServer"
+              "LIGHTRAYS_TURN_SERVER" "turnServer"
+              "LIGHTRAYS_TURN_USERNAME" "turnUsername"
+              "LIGHTRAYS_TURN_PASSWORD" "turnPassword"
+              "LIGHTRAYS_GOW_IMAGE" "gowImage"
+              "LIGHTRAYS_RECONNECT_GRACE_SECS" "reconnectGraceSeconds"
+              "LIGHTRAYS_TWITCH_GRACE_SECS" "twitchGraceSeconds"
+              "LIGHTRAYS_WS_TICKET_TTL_SECS" "wsTicketTtlSeconds"
+              "LIGHTRAYS_SESSION_TIMEOUT_SECS" "sessionTimeoutSeconds"
+            -}}
+            {{- range $name, $key := $bootstrap }}
+            {{- if hasKey $.Values.lightrays $key }}
+            - name: {{ $name }}
+              value: {{ index $.Values.lightrays $key | quote }}
+            {{- end }}
+            {{- end }}
             - name: LIGHTRAYS_CORS_ORIGINS
               value: {{ .Values.lightrays.corsOrigins | quote }}
             - name: LIGHTRAYS_DOCKER_SOCKET

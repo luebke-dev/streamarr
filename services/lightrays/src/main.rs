@@ -4,6 +4,7 @@ mod aura;
 mod auth;
 mod clipboard;
 mod config;
+mod runner_settings;
 mod docker;
 mod encoder;
 mod gamepad;
@@ -64,12 +65,11 @@ async fn main() -> Result<()> {
     // Load config from environment
     let config = config::ServerConfig::from_env()?;
     log::info!(
-        "Config: host {}, API port {}, Streaming port {}, Metrics port {}, STUN {}",
+        "Config: host {}, API port {}, Streaming port {}, Metrics port {}",
         config.hostname,
         config.api_port,
         config.streaming_port,
-        config.metrics_port,
-        config.stun_server
+        config.metrics_port
     );
 
     // Ensure runtime directory

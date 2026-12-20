@@ -13,17 +13,20 @@ game launches with).
 
 import logging
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 from uuid import UUID
 
 import httpx
-from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field, ValidationError
+from fastapi import APIRouter, HTTPException, Response
+from pydantic import BaseModel, Field, SecretStr, ValidationError
 from sqlalchemy import select
 
 from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.modules.gaming.services import container_profiles as profiles
-from streamarr.modules.gaming.services.lightrays import runner_inventory
+from streamarr.modules.gaming.services.lightrays import (
+    runner_inventory,
+    save_runner_settings,
+)
 from streamarr.modules.media.models.media import MediaItem, MediaType
 
 logger = logging.getLogger(__name__)
@@ -141,6 +144,31 @@ class Binding(BaseModel):
     games: list[RunnerGame] = Field(default_factory=list)
 
 
+class RunnerDefaults(BaseModel):
+    revision: int = Field(ge=0)
+    stun_server: str = Field(max_length=320)
+    turn_server: str = Field(max_length=320)
+    turn_username: str = Field(max_length=256)
+    max_sessions_global: int = Field(ge=0, le=65535)
+    max_sessions_per_user: int = Field(ge=0, le=65535)
+    session_timeout_secs: int = Field(ge=0, le=86400)
+    reconnect_grace_secs: int = Field(ge=0, le=3600)
+    twitch_grace_secs: int = Field(ge=0, le=3600)
+    ws_ticket_ttl_secs: int = Field(ge=10, le=600)
+    gow_image: str = Field(min_length=1, max_length=255)
+    gow_compositor: Literal["sway", "gamescope"]
+
+
+class RunnerSettings(RunnerDefaults):
+    """Public projection of the runner's settings, including legacy environment defaults."""
+
+    turn_password_set: bool
+
+
+class RunnerUpdate(RunnerDefaults, extra="forbid"):
+    turn_password: SecretStr = SecretStr("")
+
+
 class Inventory(BaseModel):
     runtime: str
     compositor: str
@@ -149,6 +177,7 @@ class Inventory(BaseModel):
     max_sessions: int
     per_user: int
     grace_seconds: int
+    settings: RunnerSettings | None = None
     apps: list[Binding]
 
 
@@ -173,8 +202,9 @@ async def audit_games(db: DatabaseSession, _admin: CurrentSuperuser, verify: boo
 
 
 @router.get("/inventory", response_model=Inventory)
-async def inventory(db: DatabaseSession, admin: CurrentSuperuser):
+async def inventory(db: DatabaseSession, admin: CurrentSuperuser, response: Response):
     """Match private state keys without copying host paths into shared profiles."""
+    response.headers["Cache-Control"] = "private, no-store"
     try:
         result = Inventory.model_validate(await runner_inventory(str(admin.guid)))
     except (httpx.HTTPError, RuntimeError, ValidationError, ValueError) as exc:
@@ -214,6 +244,24 @@ def validated_env(env: dict[str, str]) -> dict[str, str]:
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
     return env
+
+
+@router.put("/settings", response_model=RunnerSettings)
+async def configure_runner(body: RunnerUpdate, admin: CurrentSuperuser, response: Response):
+    """Apply one versioned update on the runner. Never return the TURN password."""
+    response.headers["Cache-Control"] = "private, no-store"
+    payload = body.model_dump(exclude={"turn_password"})
+    payload["turn_password"] = body.turn_password.get_secret_value()
+    try:
+        return RunnerSettings.model_validate(await save_runner_settings(str(admin.guid), payload))
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            raise HTTPException(409, "Runner settings have changed. Reload first.") from None
+        if exc.response.status_code == 422:
+            raise HTTPException(422, "Invalid runner settings") from None
+    except (httpx.HTTPError, RuntimeError, ValueError):
+        pass
+    raise HTTPException(503, "Runner settings unavailable")
 
 
 @router.get("", response_model=list[RuntimeResponse])

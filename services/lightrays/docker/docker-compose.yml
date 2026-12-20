@@ -38,12 +38,6 @@ services:
       # Metrics stay on localhost by default; production scraping should
       # ride on a sidecar or a network policy, not a public listener.
       LIGHTRAYS_METRICS_BIND_ADDR: "127.0.0.1"
-      LIGHTRAYS_STUN_SERVER: "stun://stun.l.google.com:19302"
-      LIGHTRAYS_GOW_IMAGE: "ghcr.io/games-on-whales/steam:edge"
-      LIGHTRAYS_RECONNECT_GRACE_SECS: "3600"
-      LIGHTRAYS_TWITCH_GRACE_SECS: "3600"
-      LIGHTRAYS_WS_TICKET_TTL_SECS: "120"
-      LIGHTRAYS_SESSION_TIMEOUT_SECS: "3600"
       LIGHTRAYS_STATE_DIR: /etc/lightrays
       XDG_RUNTIME_DIR: /tmp/lightrays-runtime
       RUST_LOG: info

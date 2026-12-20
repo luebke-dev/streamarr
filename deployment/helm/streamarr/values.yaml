@@ -337,17 +337,7 @@ lightrays:
   # ingress (e.g. you route Lightrays via a separate hostname).
   publicUrl: ""
   defaultRuntimeProfile: gow-steam
-  gowImage: ghcr.io/games-on-whales/steam:edge
-  reconnectGraceSeconds: 3600
-  twitchGraceSeconds: 3600
-  wsTicketTtlSeconds: 120
-  # Idle-based session timeout (seconds). Streamarr aligns its Redis TTL
-  # with this value so both sides garbage-collect stale sessions together.
-  sessionTimeoutSeconds: 3600
-  stunServer: stun://stun.l.google.com:19302
-  turnServer: ""
-  turnUsername: ""
-  turnPassword: ""
+  # Configure the default image, relay and session limits in Admin > Game Runtimes.
   corsOrigins: "*"
   gpu:
     enabled: false

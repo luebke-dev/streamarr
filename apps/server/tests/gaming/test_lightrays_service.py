@@ -282,42 +282,34 @@ class TestGetStats:
         assert result["memory_mb"] == 512
 
 
-class TestSessionTimeoutAlignment:
-    """Streamarr's Redis TTL must align with Lightrays' idle-session timeout.
+@pytest.mark.asyncio
+async def test_live_games_extend_their_slot_without_resetting_start_time(monkeypatch):
+    import httpx
+    import redis.asyncio
 
-    The Lightrays-side reaper drops sessions after
-    ``LIGHTRAYS_SESSION_TIMEOUT_SECS``; Streamarr's bookkeeping should age
-    out on the same schedule plus a 60s grace so we don't prune a
-    session that Lightrays is still finalising.
-    """
+    from streamarr.modules.gaming.services import lightrays as lr
 
-    def test_defaults_to_one_hour_plus_grace(self):
-        from streamarr.modules.gaming.services import lightrays as lr_module
-
-        with patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("LIGHTRAYS_SESSION_TIMEOUT_SECS", None)
-            assert lr_module._load_session_max_seconds() == 3600 + 60
-
-    def test_picks_up_configured_value(self):
-        from streamarr.modules.gaming.services import lightrays as lr_module
-
-        with patch.dict(os.environ, {"LIGHTRAYS_SESSION_TIMEOUT_SECS": "1800"}):
-            assert lr_module._load_session_max_seconds() == 1800 + 60
-
-    def test_falls_back_on_invalid_value(self):
-        from streamarr.modules.gaming.services import lightrays as lr_module
-
-        with patch.dict(os.environ, {"LIGHTRAYS_SESSION_TIMEOUT_SECS": "not-a-number"}):
-            assert lr_module._load_session_max_seconds() == 3600 + 60
-
-    def test_negative_values_clamped_to_zero(self):
-        """A non-positive timeout disables the Lightrays reaper; Streamarr
-        should still keep at least the grace window so reads don't prune
-        actively-live entries."""
-        from streamarr.modules.gaming.services import lightrays as lr_module
-
-        with patch.dict(os.environ, {"LIGHTRAYS_SESSION_TIMEOUT_SECS": "-1"}):
-            assert lr_module._load_session_max_seconds() == 0 + 60
+    cache = redis.asyncio.from_url(os.environ["REDIS_URL"], decode_responses=True)
+    monkeypatch.setattr(lr, "get_redis", AsyncMock(return_value=cache))
+    response = httpx.Response(200, request=httpx.Request("GET", "http://runner/api/sessions"), json={
+        "sessions": [{"session_id": "game", "media_id": "app", "title": "Game", "devices": []}]
+    })
+    try:
+        started = await lr.record_session(user_id="me", session_id="game", media_id="app")
+        initial = started - lr.SESSION_BOOKKEEPING_SECONDS + 10
+        key = lr._user_set_key("me")
+        await cache.zadd(key, {"game": initial, "gone": initial, "reserve:loading": started - 61})
+        await cache.expire(lr._session_key("game"), 10)
+        with patch.object(httpx.AsyncClient, "get", return_value=response):
+            await lr.owned_sessions("me")
+        assert await cache.zscore(key, "game") >= started
+        assert await cache.zscore(key, "gone") is None
+        assert await cache.zscore(key, "reserve:loading") is not None
+        assert await cache.ttl(lr._session_key("game")) > 3600
+        assert float((await lr.get_session_record("game"))["started_at"]) == started
+        assert await lr.reserve_session_slot("me", 2) is None
+    finally:
+        await cache.aclose()
 
 
 @pytest.mark.asyncio

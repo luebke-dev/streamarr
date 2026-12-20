@@ -43,17 +43,11 @@ PublishPort=8009:8080
 Environment=LIGHTRAYS_HOSTNAME=lightrays
 Environment=LIGHTRAYS_API_PORT=8080
 Environment=LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
-Environment=LIGHTRAYS_STUN_SERVER=stun://stun.l.google.com:19302
 Environment=LIGHTRAYS_CORS_ORIGINS=*
 Environment=XDG_RUNTIME_DIR=/run/lightrays
 Environment=LIGHTRAYS_STATE_DIR=/state/lightrays
 Environment=LIGHTRAYS_HOST_XDG_RUNTIME_DIR=/srv/streamarr/lightrays/runtime
 Environment=LIGHTRAYS_HOST_STATE_DIR=/srv/streamarr/lightrays/state
-
-# Optional TURN server for NAT traversal (uncomment and configure if needed)
-# Environment=LIGHTRAYS_TURN_SERVER=
-# Environment=LIGHTRAYS_TURN_USERNAME=
-# Environment=LIGHTRAYS_TURN_PASSWORD=
 
 [Service]
 Restart=unless-stopped

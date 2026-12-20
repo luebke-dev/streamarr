@@ -11,13 +11,70 @@ use crate::pulse;
 use crate::runtime::Runtime;
 use crate::stream::StreamSession;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::Mutex;
 
+/// Account for the interval between accepting a launch and inserting the
+/// finished session. Docker and Kubernetes can both take seconds to start.
+#[derive(Default)]
+pub struct Launches(std::sync::Mutex<HashSet<(String, String)>>);
+
+pub struct LaunchSlot<'a> {
+    launches: &'a Launches,
+    key: (String, String),
+}
+
+impl Drop for LaunchSlot<'_> {
+    fn drop(&mut self) {
+        self.launches
+            .0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.key);
+    }
+}
+
+impl Launches {
+    /// Called while holding the session map. The guard owns no lock across
+    /// awaits and releases the reservation on error or task cancellation.
+    pub fn reserve(
+        &self,
+        user: &str,
+        app_id: Option<&str>,
+        title: &str,
+        (global, per_user): (usize, usize),
+        limits: &crate::runner_settings::RunnerSettings,
+    ) -> Result<LaunchSlot<'_>, &'static str> {
+        let key = (
+            user.to_owned(),
+            app_id.map_or_else(|| format!("title:{title}"), |id| format!("id:{id}")),
+        );
+        let mut pending = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if pending.contains(&key) {
+            return Err("this game is already starting");
+        }
+        if limits.max_sessions_global > 0 && global + pending.len() >= limits.max_sessions_global {
+            return Err("global concurrent session limit reached");
+        }
+        if limits.max_sessions_per_user > 0
+            && per_user + pending.iter().filter(|(who, _)| who == user).count()
+                >= limits.max_sessions_per_user
+        {
+            return Err("per-user concurrent session limit reached");
+        }
+        pending.insert(key.clone());
+        Ok(LaunchSlot {
+            launches: self,
+            key,
+        })
+    }
+}
+
 pub struct AppState {
+    pub launches: Launches,
     pub twitch_control: Mutex<()>,
     pub config: ServerConfig,
     pub sessions: Mutex<HashMap<String, Arc<Session>>>,
@@ -28,6 +85,8 @@ pub struct AppState {
 }
 
 pub struct Session {
+    /// A later admin change only affects newly launched games.
+    pub uses_sway: bool,
     pub twitch: Mutex<Option<crate::twitch::Broadcast>>,
     /// Temporary URI for future peers only. Never written to the session listing.
     pub cloud_relay: Mutex<Option<(Instant, String)>>,
@@ -267,4 +326,36 @@ mod tests {
         assert!(peers.expire(current));
         assert!(peers.enter(true).is_none());
     }
+}
+
+#[test]
+fn reservations_cover_launches_in_progress_and_release_on_cancel() {
+    let launching = Launches::default();
+    let mut limits = crate::runner_settings::test_config();
+    limits.max_sessions_per_user = 1;
+    limits.max_sessions_global = 2;
+    let first = launching
+        .reserve("a", Some("1"), "first", (0, 0), &limits)
+        .unwrap();
+    assert!(launching
+        .reserve("a", None, "second", (0, 0), &limits)
+        .is_err());
+    let second = launching
+        .reserve("b", Some("1"), "first", (0, 0), &limits)
+        .unwrap();
+    assert!(launching
+        .reserve("c", None, "title", (0, 0), &limits)
+        .is_err());
+    drop(second);
+    assert!(launching
+        .reserve("c", None, "title", (1, 0), &limits)
+        .is_err());
+    limits.max_sessions_per_user = 0;
+    assert!(launching
+        .reserve("a", Some("1"), "renamed", (0, 0), &limits)
+        .is_err());
+    drop(first);
+    assert!(launching
+        .reserve("a", Some("1"), "first", (1, 0), &limits)
+        .is_ok());
 }

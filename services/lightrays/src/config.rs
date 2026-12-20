@@ -1,4 +1,5 @@
-//! Configuration for lightrays — loaded entirely from environment variables.
+//! Deployment constraints and startup configuration for Lightrays.
+use crate::runner_settings::{RunnerSettings, RunnerStore};
 
 use anyhow::{bail, Result};
 
@@ -11,8 +12,7 @@ pub enum RuntimeBackend {
     Kubernetes,
 }
 
-/// Server configuration, read from environment variables.
-#[derive(Debug, Clone)]
+/// Immutable deployment configuration with a live runner settings store.
 pub struct ServerConfig {
     /// Which backend spawns the session workloads.
     pub runtime_backend: RuntimeBackend,
@@ -35,10 +35,7 @@ pub struct ServerConfig {
     pub metrics_bind_addr: String,
     /// Port for Prometheus metrics (`/metrics`).
     pub metrics_port: u16,
-    pub stun_server: String,
-    pub turn_server: String,
-    pub turn_username: String,
-    pub turn_password: String,
+    pub runner: RunnerStore,
     /// Allowed CORS origins.  Each entry is a full origin string, e.g.
     /// `https://streamarr.example.com`.  The special value `*` permits any origin.
     /// Multiple origins are separated by commas.
@@ -49,19 +46,6 @@ pub struct ServerConfig {
     /// ticket passed through `Sec-WebSocket-Protocol`. When empty, auth is disabled
     /// unless `LIGHTRAYS_AUTH_DISABLED=true` is explicitly set.
     pub jwt_secret: String,
-    /// Maximum idle session lifetime in seconds (0 = disabled).
-    pub session_timeout_secs: u64,
-    /// Grace period after WebSocket disconnect before the session is stopped.
-    pub reconnect_grace_secs: u64,
-    pub twitch_grace_secs: u64,
-    /// Short-lived WebSocket ticket lifetime in seconds.
-    pub ws_ticket_ttl_secs: u64,
-    /// Server-side image used by the built-in Games on Whales Steam profile.
-    pub gow_image: String,
-    /// In-container compositor for the GOW profile: `gamescope` (default,
-    /// pins the resolution at launch) or `sway` (a real WM whose output can
-    /// be resized live via `swaymsg`, so the Steam UI re-lays-out).
-    pub gow_compositor: String,
     /// Registry hosts a client-supplied `docker_image` override may pull
     /// from. Empty disables the check. Defaults to the registry host of
     /// `gow_image`. (S-C1)
@@ -75,45 +59,9 @@ pub struct ServerConfig {
     /// Expected JWT audience (`aud`). When non-empty, tokens must carry a
     /// matching `aud` claim. Empty disables audience validation. (S-M3)
     pub jwt_audience: String,
-    /// Maximum number of concurrent sessions across all users (0 = unlimited).
-    pub max_sessions_global: usize,
-    /// Maximum number of concurrent sessions per authenticated user
-    /// (`owner_sub`) (0 = unlimited).
-    pub max_sessions_per_user: usize,
 }
 
 impl ServerConfig {
-    /// Accept the Compose host:port form and both WebRTC and GStreamer prefixes.
-    fn turn_endpoint(&self) -> &str {
-        let value = self.turn_server.trim();
-        value
-            .strip_prefix("turn://")
-            .or_else(|| value.strip_prefix("turn:"))
-            .unwrap_or(value)
-    }
-
-    pub fn turn_ice_url(&self) -> Option<String> {
-        let endpoint = self.turn_endpoint();
-        (!endpoint.is_empty()).then(|| format!("turn:{endpoint}"))
-    }
-
-    pub fn turn_gstreamer_url(&self) -> String {
-        Self::relay_uri(self.turn_endpoint(), &self.turn_username, &self.turn_password)
-    }
-
-    pub fn relay_uri(endpoint: &str, username: &str, credential: &str) -> String {
-        use percent_encoding::{utf8_percent_encode, NON_ALPHANUMERIC};
-        if endpoint.is_empty() {
-            return String::new();
-        }
-        if username.is_empty() {
-            return format!("turn://{endpoint}");
-        }
-        let user = utf8_percent_encode(username, NON_ALPHANUMERIC);
-        let password = utf8_percent_encode(credential, NON_ALPHANUMERIC);
-        format!("turn://{user}:{password}@{endpoint}")
-    }
-
     /// Build config from environment variables with sensible defaults.
     pub fn from_env() -> Result<Self> {
         let cors_origins = std::env::var("LIGHTRAYS_CORS_ORIGINS")
@@ -151,10 +99,7 @@ impl ServerConfig {
             }
         }
 
-        let gow_image = std::env::var("LIGHTRAYS_GOW_IMAGE")
-            .or_else(|_| std::env::var("LIGHTRAYS_DEFAULT_IMAGE"))
-            .unwrap_or_else(|_| "ghcr.io/games-on-whales/steam:edge".into());
-
+        let defaults = RunnerSettings::from_env();
         // Registry allowlist for client image overrides. Default: the
         // registry host of the configured GOW image, so overrides can only
         // pull from the same trusted registry unless an operator widens it.
@@ -166,20 +111,19 @@ impl ServerConfig {
                     .filter(|s| !s.is_empty())
                     .collect()
             })
-            .unwrap_or_else(|| vec![crate::launch::image_registry_host(&gow_image)]);
+            .unwrap_or_else(|| vec![crate::launch::image_registry_host(&defaults.gow_image)]);
 
         // Host-path prefixes that admin-gated app_mounts may bind from. Empty
         // (the default) keeps the feature off — fail-closed.
-        let allowed_mount_prefixes: Vec<String> =
-            std::env::var("LIGHTRAYS_ALLOWED_MOUNT_PREFIXES")
-                .ok()
-                .map(|v| {
-                    v.split(',')
-                        .map(|s| s.trim().to_string())
-                        .filter(|s| !s.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default();
+        let allowed_mount_prefixes: Vec<String> = std::env::var("LIGHTRAYS_ALLOWED_MOUNT_PREFIXES")
+            .ok()
+            .map(|v| {
+                v.split(',')
+                    .map(|s| s.trim().to_string())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
 
         let config = Self {
             runtime_backend,
@@ -206,45 +150,20 @@ impl ServerConfig {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(9090),
-            stun_server: std::env::var("LIGHTRAYS_STUN_SERVER")
-                .unwrap_or_else(|_| "stun://stun.l.google.com:19302".into()),
-            turn_server: std::env::var("LIGHTRAYS_TURN_SERVER").unwrap_or_default(),
-            turn_username: std::env::var("LIGHTRAYS_TURN_USERNAME").unwrap_or_default(),
-            turn_password: std::env::var("LIGHTRAYS_TURN_PASSWORD").unwrap_or_default(),
+            runner: RunnerStore::open(
+                std::path::Path::new(
+                    &std::env::var("LIGHTRAYS_STATE_DIR")
+                        .unwrap_or_else(|_| "/etc/lightrays".into()),
+                ),
+                defaults,
+                &allowed_registries,
+            )?,
             cors_origins,
             jwt_secret,
-            session_timeout_secs: std::env::var("LIGHTRAYS_SESSION_TIMEOUT_SECS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(3600),
-            reconnect_grace_secs: std::env::var("LIGHTRAYS_RECONNECT_GRACE_SECS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(3600),
-            twitch_grace_secs: std::env::var("LIGHTRAYS_TWITCH_GRACE_SECS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(3600),
-            ws_ticket_ttl_secs: std::env::var("LIGHTRAYS_WS_TICKET_TTL_SECS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(120),
-            gow_image,
-            gow_compositor: std::env::var("LIGHTRAYS_GOW_COMPOSITOR")
-                .unwrap_or_else(|_| "gamescope".into())
-                .to_ascii_lowercase(),
             allowed_registries,
             allowed_mount_prefixes,
             jwt_audience: std::env::var("LIGHTRAYS_JWT_AUDIENCE")
                 .unwrap_or_else(|_| "lightrays".into()),
-            max_sessions_global: std::env::var("LIGHTRAYS_MAX_SESSIONS")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
-            max_sessions_per_user: std::env::var("LIGHTRAYS_MAX_SESSIONS_PER_USER")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .unwrap_or(0),
         };
 
         config.validate()?;
@@ -276,9 +195,6 @@ impl ServerConfig {
             if *port == 0 {
                 bail!("Invalid port 0 for {} server", name);
             }
-        }
-        if self.gow_image.trim().is_empty() {
-            bail!("LIGHTRAYS_GOW_IMAGE must not be empty");
         }
         Ok(())
     }

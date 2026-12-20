@@ -9,7 +9,6 @@ mkdir -p "$XDG_RUNTIME_DIR"
 echo "☀️  Lightrays starting..."
 echo "   State dir:   $STATE_DIR"
 echo "   HTTP port:   ${LIGHTRAYS_HTTP_PORT:-8080}"
-echo "   STUN:        ${LIGHTRAYS_STUN_SERVER:-stun://stun.l.google.com:19302}"
 echo "   Log level:   ${RUST_LOG:-info}"
 
 # ── Verify GStreamer ─────────────────────────────────────────────────────────
