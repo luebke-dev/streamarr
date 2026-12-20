@@ -20,10 +20,15 @@ describe('activeMobileTab', () => {
     }
   })
 
-  it('leaves every tab unhighlighted away from the four destinations', () => {
+  it('keeps the library tab active after opening viewing history from its sheet', () => {
+    expect(activeMobileTab({ path: '/history' })).toBe('library')
+    expect(activeMobileTab({ path: '/history', searchOpen: true })).toBe('search')
+  })
+
+  it('leaves other pages unhighlighted', () => {
     // A media detail or play page is not one of the four; claiming otherwise would send the
     // user back to a page they are not on.
-    for (const path of ['/media/abc', '/play/abc', '/settings', '/lists/abc', '/admin/users', '/history']) {
+    for (const path of ['/media/abc', '/play/abc', '/settings', '/lists/abc', '/admin/users']) {
       expect(activeMobileTab({ path }), `${path} is not a tab destination`).toBe(null)
     }
   })

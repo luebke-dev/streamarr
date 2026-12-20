@@ -167,17 +167,6 @@ export function formatTime(seconds) {
 }
 
 /**
- * Format seconds into compact watch-time string (Xh Ym).
- */
-export function formatWatchTime(seconds) {
-  if (!seconds || seconds === 0) return '0m'
-  const hours = Math.floor(seconds / 3600)
-  const minutes = Math.floor((seconds % 3600) / 60)
-  if (hours > 0) return `${hours}h ${minutes}m`
-  return `${minutes}m`
-}
-
-/**
  * Format runtime in minutes to "Xh Ym" (for movie/episode metadata).
  */
 export function formatRuntime(minutes) {

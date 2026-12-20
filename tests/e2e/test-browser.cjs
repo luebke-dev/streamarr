@@ -55,6 +55,24 @@ async function checkController(page) {
   await page.locator('.library-nav:visible').first().waitFor()
 }
 
+async function checkMobileHistory(page) {
+  await page.setViewportSize({ width: 393, height: 852 })
+  const library = page.locator('.mobile-nav__item').last()
+  const sheet = page.locator('.mobile-sheet')
+  // Open history from home, then select it again while already on the page.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await library.click()
+    const history = sheet.locator('a').last()
+    await history.waitFor({ state: 'visible' })
+    assert.equal(await history.getAttribute('href'), '/history')
+    await history.click()
+    await sheet.waitFor({ state: 'detached' })
+    await page.waitForURL(base + '/history')
+    await page.locator('.history h1').waitFor()
+    assert.equal(await library.getAttribute('aria-current'), 'page')
+  }
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ locale: 'de-DE' })
@@ -158,6 +176,7 @@ async function main() {
       await checkTab(endpoint, () => tabs.nth(index + 1).click())
     }
     await checkController(page)
+    await checkMobileHistory(page)
     console.log('Gamepad hotplug, offline recovery, login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
     console.error(new URL(page.url()).pathname, error.name, error.message.split('\n').slice(0,5).join(' ').replaceAll(password,'[redacted]'))

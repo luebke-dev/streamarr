@@ -106,11 +106,20 @@
     </q-header>
 
     <CouchSearch v-model="tvSearch" />
-    <q-drawer v-if="!isMobile" v-model="leftDrawerOpen" :data-tv-drawer="String(leftDrawerOpen)" bordered>
+    <q-drawer
+      v-if="!isMobile"
+      v-model="leftDrawerOpen"
+      :data-tv-drawer="String(leftDrawerOpen)"
+      bordered
+    >
       <q-list dense>
         <q-item-label header>{{ $t('drawer.menu') }}</q-item-label>
         <DrawerItem icon="mdi-home" :title="$t('home')" link="/" />
-        <DrawerItem icon="mdi-history" :title="$t('viewingHistory.drawerTitle')" link="/history" />
+        <DrawerItem
+          icon="mdi-history"
+          :title="$t('viewingHistory.drawerTitle')"
+          :link="HISTORY_PATH"
+        />
         <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
         <DrawerItem v-for="link in linksList" :key="link.title" v-bind="link" />
       </q-list>
@@ -195,12 +204,18 @@
       <GlobalBanners />
       <FriendRequestBanner />
 
-      <router-view v-if="playerRoute" :route="playerRoute" v-slot="{Component}">
-        <component :is="Component" :playback-route="playerRoute" :mini="mini"
-          @minimize="minimize" @expand="router.push(playerRoute.fullPath)" @dismiss="pinned=null"
-          @advance="pinned=router.resolve($event)" />
+      <router-view v-if="playerRoute" :route="playerRoute" v-slot="{ Component }">
+        <component
+          :is="Component"
+          :playback-route="playerRoute"
+          :mini="mini"
+          @minimize="minimize"
+          @expand="router.push(playerRoute.fullPath)"
+          @dismiss="pinned = null"
+          @advance="pinned = router.resolve($event)"
+        />
       </router-view>
-      <router-view v-if="route.name!=='play'" />
+      <router-view v-if="route.name !== 'play'" />
     </q-page-container>
 
     <!-- Quasar reserves the measured height of the whole stack, including the safe area. -->
@@ -231,14 +246,7 @@
         <q-card-section class="row items-center q-pb-none">
           <div class="text-subtitle1">{{ $t('mobileNav.library') }}</div>
           <q-space />
-          <q-btn
-            flat
-            dense
-            round
-            icon="mdi-close"
-            :aria-label="$t('common.close')"
-            v-close-popup
-          />
+          <q-btn flat dense round icon="mdi-close" :aria-label="$t('common.close')" v-close-popup />
         </q-card-section>
         <q-list dense>
           <q-item-label header>{{ $t('drawer.libraries') }}</q-item-label>
@@ -271,6 +279,15 @@
             </q-item-section>
           </q-item>
         </q-list>
+        <div v-if="authStore.isLoggedIn" class="mobile-sheet__history bg-dark">
+          <q-separator dark />
+          <DrawerItem
+            v-close-popup
+            icon="mdi-history"
+            :title="$t('viewingHistory.title')"
+            :link="HISTORY_PATH"
+          />
+        </div>
       </q-card>
     </q-dialog>
   </q-layout>
@@ -297,7 +314,7 @@ import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
 import { provideLayoutToolbar } from 'src/composables/useLayoutEditor'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
-import { activeMobileTab } from 'src/composables/mobileNav'
+import { activeMobileTab, HISTORY_PATH } from 'src/composables/mobileNav'
 import { useHeaderSearch } from 'src/composables/useHeaderSearch'
 
 import { useCouchDrawer, useCouchMode } from 'src/composables/useCouchMode'
@@ -320,18 +337,30 @@ const listsStore = useListsStore()
 const settingsStore = useSettingsStore()
 const audioPlayerStore = useAudioPlayerStore()
 // Keep the player in one DOM position so the browser retains the decoder and buffer.
-const pinned=shallowRef(null)
-const mini=computed(()=>route.name!=='play' && !!pinned.value)
-const playerRoute=computed(()=>route.name==='play'?router.currentRoute.value:pinned.value)
-async function minimize(){
-  if(document.fullscreenElement) await document.exitFullscreen()
-  pinned.value=router.currentRoute.value
-  const back=router.options.history.state.back
-  if(back && !back.startsWith('/play/'))router.back()
+const pinned = shallowRef(null)
+const mini = computed(() => route.name !== 'play' && !!pinned.value)
+const playerRoute = computed(() =>
+  route.name === 'play' ? router.currentRoute.value : pinned.value,
+)
+async function minimize() {
+  if (document.fullscreenElement) await document.exitFullscreen()
+  pinned.value = router.currentRoute.value
+  const back = router.options.history.state.back
+  if (back && !back.startsWith('/play/')) router.back()
   else await router.replace('/')
 }
-watch(()=>route.fullPath,()=>{if(route.name==='play')pinned.value=null})
-watch(()=>audioPlayerStore.isPlaying,playing=>{if(playing && mini.value)pinned.value=null})
+watch(
+  () => route.fullPath,
+  () => {
+    if (route.name === 'play') pinned.value = null
+  },
+)
+watch(
+  () => audioPlayerStore.isPlaying,
+  (playing) => {
+    if (playing && mini.value) pinned.value = null
+  },
+)
 
 const {
   searchMode,
@@ -509,7 +538,6 @@ const filteredUserLists = computed(() => {
   )
 })
 const listsLoading = computed(() => listsStore.isLoading)
-
 
 function navigateToList(listGuid) {
   router.push(`/lists/${listGuid}`)
@@ -793,5 +821,12 @@ onUnmounted(() => {
   max-height: 70vh;
   overflow-y: auto;
   border-radius: 16px 16px 0 0;
+
+  &__history {
+    position: sticky;
+    bottom: 0;
+    z-index: 1;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
 }
 </style>

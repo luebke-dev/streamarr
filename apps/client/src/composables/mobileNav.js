@@ -10,6 +10,7 @@
 
 /** Routes that are libraries; they share one tab. */
 export const LIBRARY_PATHS = ['/movies', '/shows', '/games', '/music', '/books']
+export const HISTORY_PATH = '/history'
 
 /**
  * @param {object} state
@@ -26,10 +27,7 @@ export function activeMobileTab({ path, searchOpen = false, sheetOpen = false })
 
   if (path === '/') return 'home'
   if (path === '/search') return 'search'
-  if (LIBRARY_PATHS.includes(path)) return 'library'
+  if (path === HISTORY_PATH || LIBRARY_PATHS.includes(path)) return 'library'
 
-  // A detail page, a play page, settings, **history**: none of the bar's destinations. No tab
-  // is highlighted, which is the truthful answer. History lost its tab on request and is
-  // reached from the drawer on larger screens.
   return null
 }
