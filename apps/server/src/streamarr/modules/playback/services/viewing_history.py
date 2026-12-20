@@ -29,6 +29,8 @@ from streamarr.modules.media.services.media_hierarchy import (
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.show_resume import select_next_episode
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
+from streamarr.modules.users.models.user import User
+from streamarr.modules.users.schemas.group import EffectivePermissions
 
 
 def _episode_filter():
@@ -38,6 +40,33 @@ def _episode_filter():
         and_(
             MediaItem.media_type == MediaType.SHOWS,
             MediaItem.parent.has(MediaItem.parent_guid.isnot(None)),
+        ),
+    )
+
+
+def _history_type(content_type: str | None):
+    """Use one type filter for complete history and the continue row."""
+    if content_type in {"episode", "episodes"}:
+        return _episode_filter()
+    groups = {
+        "movie": (MediaType.MOVIES,),
+        "game": (MediaType.GAMES,),
+        "music": (MediaType.SONGS,),
+        "book": (MediaType.BOOKS, MediaType.AUDIOBOOK_CHAPTERS),
+    }
+    kind = (content_type or "").lower().removesuffix("s")
+    if kind == "song":
+        kind = "music"
+    return MediaItem.media_type.in_(groups[kind]) if kind in groups else None
+
+
+def _in_progress():
+    # A game has no duration but can still be continued.
+    return and_(
+        ViewingHistory.is_completed.is_(False),
+        or_(
+            ViewingHistory.progress_percentage > 0,
+            ViewingHistory.media_item.has(MediaItem.media_type == MediaType.GAMES),
         ),
     )
 
@@ -75,6 +104,7 @@ async def _enqueue_rec_rebuilds_for_watcher_and_friends(
         logging.getLogger(__name__).warning(
             "Failed to enqueue rec rebuilds for %s: %s", user_guid, e
         )
+
 
 logger = logging.getLogger(__name__)
 
@@ -127,9 +157,7 @@ def _extract_episode_hierarchy(media_item: MediaItem | None) -> dict:
 
     result["content_type"] = "episode"
     result["episode_guid"] = media_item.guid
-    result.update(
-        hierarchy_labels(media_item, parent, getattr(parent, "parent", None))
-    )
+    result.update(hierarchy_labels(media_item, parent, getattr(parent, "parent", None)))
     return result
 
 
@@ -154,7 +182,9 @@ def _clamp_progress(progress_seconds: float, duration_seconds: float | None) -> 
     return position
 
 
-def _calculate_progress(progress_seconds: float, duration_seconds: float | None) -> tuple[float, bool]:
+def _calculate_progress(
+    progress_seconds: float, duration_seconds: float | None
+) -> tuple[float, bool]:
     """Calculate progress percentage and completion status.
     Returns (progress_percentage, is_completed).
     """
@@ -164,7 +194,9 @@ def _calculate_progress(progress_seconds: float, duration_seconds: float | None)
     return pct, pct >= COMPLETION_THRESHOLD
 
 
-def _apply_progress(history: ViewingHistory, percentage: float | None, *, is_new: bool) -> None:
+def _apply_progress(
+    history: ViewingHistory, percentage: float | None, *, is_new: bool
+) -> None:
     """Explicit progress (e.g. book pages) takes precedence over elapsed time."""
     if percentage is not None:
         history.progress_percentage = percentage
@@ -172,7 +204,9 @@ def _apply_progress(history: ViewingHistory, percentage: float | None, *, is_new
         return
     if not is_new and not (history.duration_seconds and history.duration_seconds > 0):
         return
-    pct, completed = _calculate_progress(history.progress_seconds, history.duration_seconds)
+    pct, completed = _calculate_progress(
+        history.progress_seconds, history.duration_seconds
+    )
     history.progress_percentage = pct
     if is_new or completed or pct < UNCOMPLETE_THRESHOLD:
         history.is_completed = completed
@@ -202,30 +236,41 @@ class ViewingHistoryService:
 
     async def get_paginated(
         self,
-        user_guid: uuid.UUID,
+        user: User,
+        permissions: EffectivePermissions,
         content_guid: uuid.UUID | None = None,
         page: int = 1,
         per_page: int = 20,
+        *,
+        content_type: str | None = None,
+        status: str | None = None,
     ) -> dict:
-        """Get paginated viewing history for a user. Returns dict with items, total, page, per_page, total_pages."""
+        """Filter before pagination so the result count and every page agree."""
         skip = (page - 1) * per_page
-
-        query = (
+        base = (
             select(ViewingHistory)
-            .where(ViewingHistory.user_guid == user_guid)
-            .options(*_MEDIA_ITEM_LOAD_OPTIONS)
-            .order_by(ViewingHistory.last_watched_at.desc())
+            .join(ViewingHistory.media_item)
+            .where(ViewingHistory.user_guid == user.guid)
         )
-
-        count_query = select(func.count(ViewingHistory.guid)).where(
-            ViewingHistory.user_guid == user_guid
-        )
-
+        base = visible_items(base, user, permissions)
         if content_guid:
-            query = query.where(ViewingHistory.media_item_guid == content_guid)
-            count_query = count_query.where(ViewingHistory.media_item_guid == content_guid)
-
-        total = await self.db.scalar(count_query) or 0
+            base = base.where(ViewingHistory.media_item_guid == content_guid)
+        kind = _history_type(content_type)
+        if kind is not None:
+            base = base.where(kind)
+        if status == "completed":
+            base = base.where(ViewingHistory.is_completed.is_(True))
+        elif status == "in_progress":
+            base = base.where(_in_progress())
+        query = base.options(*_MEDIA_ITEM_LOAD_OPTIONS).order_by(
+            ViewingHistory.last_watched_at.desc(), ViewingHistory.guid.desc()
+        )
+        total = (
+            await self.db.scalar(
+                base.with_only_columns(func.count(ViewingHistory.guid))
+            )
+            or 0
+        )
         total_pages = math.ceil(total / per_page) if total > 0 else 1
 
         result = await self.db.execute(query.offset(skip).limit(per_page))
@@ -255,11 +300,16 @@ class ViewingHistoryService:
         """
         media_item = await self.db.get(MediaItem, media_item_guid)
         if not media_item:
-            logger.debug("Media item not found for viewing history: media_item_guid=%s", media_item_guid)
+            logger.debug(
+                "Media item not found for viewing history: media_item_guid=%s",
+                media_item_guid,
+            )
             raise ValueError("media_item_not_found")
 
         existing = await self.get_history_entry(user_guid, media_item_guid)
-        history = existing or ViewingHistory(user_guid=user_guid, media_item_guid=media_item_guid)
+        history = existing or ViewingHistory(
+            user_guid=user_guid, media_item_guid=media_item_guid
+        )
         was_completed = bool(history.is_completed)
         if callable(extra_data):
             extra_data = extra_data(existing)
@@ -267,7 +317,9 @@ class ViewingHistoryService:
             history.extra_data = extra_data
         if duration_seconds or existing is None:
             history.duration_seconds = duration_seconds
-        history.progress_seconds = _clamp_progress(progress_seconds, history.duration_seconds)
+        history.progress_seconds = _clamp_progress(
+            progress_seconds, history.duration_seconds
+        )
         _apply_progress(history, progress_percentage, is_new=existing is None)
         if existing is None:
             self.db.add(history)
@@ -353,42 +405,16 @@ class ViewingHistoryService:
             select(ViewingHistory)
             .where(
                 ViewingHistory.user_guid == user_guid,
-                ViewingHistory.is_completed == False,  # noqa: E712
-                # Games never accumulate a progress_percentage (Lightrays
-                # sessions have no duration), so gate them on "not completed"
-                # alone — a game you launched is always continuable.
-                or_(
-                    ViewingHistory.progress_percentage > 0,
-                    ViewingHistory.media_item.has(
-                        MediaItem.media_type == MediaType.GAMES
-                    ),
-                ),
+                _in_progress(),
             )
             .options(*_MEDIA_ITEM_LOAD_OPTIONS)
             .order_by(ViewingHistory.last_watched_at.desc())
             .limit(fetch_limit)
         )
 
-        if content_type == "movie":
-            query = query.where(
-                ViewingHistory.media_item.has(MediaItem.media_type == MediaType.MOVIES)
-            )
-        elif content_type == "episode":
-            query = query.where(
-                ViewingHistory.media_item.has(_episode_filter())
-            )
-        elif content_type == "game":
-            query = query.where(
-                ViewingHistory.media_item.has(MediaItem.media_type == MediaType.GAMES)
-            )
-        elif content_type == "music":
-            query = query.where(
-                ViewingHistory.media_item.has(MediaItem.media_type == MediaType.SONGS)
-            )
-        elif content_type == "book":
-            query = query.where(
-                ViewingHistory.media_item.has(MediaItem.media_type == MediaType.BOOKS)
-            )
+        kind = _history_type(content_type)
+        if kind is not None:
+            query = query.where(ViewingHistory.media_item.has(kind))
 
         result = await self.db.execute(query)
         history_items = result.scalars().all()
@@ -427,52 +453,70 @@ class ViewingHistoryService:
 
     async def get_stats(self, user_guid: uuid.UUID) -> dict:
         """Get viewing statistics for a user."""
-        total_watched = await self.db.scalar(
-            select(func.count(ViewingHistory.guid)).where(
-                ViewingHistory.user_guid == user_guid
+        total_watched = (
+            await self.db.scalar(
+                select(func.count(ViewingHistory.guid)).where(
+                    ViewingHistory.user_guid == user_guid
+                )
             )
-        ) or 0
+            or 0
+        )
 
-        total_movies_watched = await self.db.scalar(
-            select(func.count(ViewingHistory.guid))
-            .join(MediaItem)
-            .where(
-                ViewingHistory.user_guid == user_guid,
-                MediaItem.media_type == MediaType.MOVIES,
-                ViewingHistory.is_completed == True,  # noqa: E712
+        total_movies_watched = (
+            await self.db.scalar(
+                select(func.count(ViewingHistory.guid))
+                .join(MediaItem)
+                .where(
+                    ViewingHistory.user_guid == user_guid,
+                    MediaItem.media_type == MediaType.MOVIES,
+                    ViewingHistory.is_completed == True,  # noqa: E712
+                )
             )
-        ) or 0
+            or 0
+        )
 
-        total_episodes_watched = await self.db.scalar(
-            select(func.count(ViewingHistory.guid))
-            .join(MediaItem)
-            .where(
-                ViewingHistory.user_guid == user_guid,
-                _episode_filter(),
-                ViewingHistory.is_completed == True,  # noqa: E712
+        total_episodes_watched = (
+            await self.db.scalar(
+                select(func.count(ViewingHistory.guid))
+                .join(MediaItem)
+                .where(
+                    ViewingHistory.user_guid == user_guid,
+                    _episode_filter(),
+                    ViewingHistory.is_completed == True,  # noqa: E712
+                )
             )
-        ) or 0
+            or 0
+        )
 
-        total_watch_time_seconds = await self.db.scalar(
-            select(func.sum(ViewingHistory.progress_seconds)).where(
-                ViewingHistory.user_guid == user_guid
+        total_watch_time_seconds = (
+            await self.db.scalar(
+                select(func.sum(ViewingHistory.progress_seconds)).where(
+                    ViewingHistory.user_guid == user_guid
+                )
             )
-        ) or 0
+            or 0
+        )
 
-        completed_content = await self.db.scalar(
-            select(func.count(ViewingHistory.guid)).where(
-                ViewingHistory.user_guid == user_guid,
-                ViewingHistory.is_completed == True,  # noqa: E712
+        completed_content = (
+            await self.db.scalar(
+                select(func.count(ViewingHistory.guid)).where(
+                    ViewingHistory.user_guid == user_guid,
+                    ViewingHistory.is_completed == True,  # noqa: E712
+                )
             )
-        ) or 0
+            or 0
+        )
 
-        in_progress_content = await self.db.scalar(
-            select(func.count(ViewingHistory.guid)).where(
-                ViewingHistory.user_guid == user_guid,
-                ViewingHistory.is_completed == False,  # noqa: E712
-                ViewingHistory.progress_seconds > 0,
+        in_progress_content = (
+            await self.db.scalar(
+                select(func.count(ViewingHistory.guid)).where(
+                    ViewingHistory.user_guid == user_guid,
+                    ViewingHistory.is_completed == False,  # noqa: E712
+                    ViewingHistory.progress_seconds > 0,
+                )
             )
-        ) or 0
+            or 0
+        )
 
         return {
             "total_watched": total_watched,
@@ -519,7 +563,11 @@ class ViewingHistoryService:
         )
         if show_guid:
             query = query.where(MediaItem.guid == show_guid)
-        query = visible_items(query, user, permissions).order_by(MediaItem.title, MediaItem.guid).limit(limit)
+        query = (
+            visible_items(query, user, permissions)
+            .order_by(MediaItem.title, MediaItem.guid)
+            .limit(limit)
+        )
         result = await self.db.execute(query)
         return list(result.scalars().all())
 
@@ -571,9 +619,15 @@ class ViewingHistoryService:
             entries = grouped.get(show.guid)
             if not entries:
                 continue
-            ordered = sorted(entries, key=lambda row: (
-                numbers[row.episode_guid] or 0, row.episode_number or 0, row.created_at, row.episode_guid,
-            ))
+            ordered = sorted(
+                entries,
+                key=lambda row: (
+                    numbers[row.episode_guid] or 0,
+                    row.episode_number or 0,
+                    row.created_at,
+                    row.episode_guid,
+                ),
+            )
             target, action, seconds = select_next_episode(
                 [row.episode_guid for row in ordered], entries, furthest_completed=True
             )
@@ -582,12 +636,15 @@ class ViewingHistoryService:
         if not choices:
             return []
         episodes = await self.db.scalars(
-            select(MediaItem).where(MediaItem.guid.in_([choice[1] for choice in choices]))
+            select(MediaItem).where(
+                MediaItem.guid.in_([choice[1] for choice in choices])
+            )
         )
         by_id = {episode.guid: episode for episode in episodes}
         return [
             (show, by_id[target], numbers[target], action, seconds)
-            for show, target, action, seconds in choices if target in by_id
+            for show, target, action, seconds in choices
+            if target in by_id
         ]
 
     async def get_history_entry(
@@ -609,7 +666,11 @@ class ViewingHistoryService:
         result = await self.db.execute(
             select(ViewingHistory)
             .where(ViewingHistory.user_guid == user_guid)
-            .options(joinedload(ViewingHistory.media_item).load_only(MediaItem.title, MediaItem.media_type))
+            .options(
+                joinedload(ViewingHistory.media_item).load_only(
+                    MediaItem.title, MediaItem.media_type
+                )
+            )
             .order_by(ViewingHistory.updated_at.desc())
             .limit(limit)
         )

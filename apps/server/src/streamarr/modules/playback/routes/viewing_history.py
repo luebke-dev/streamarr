@@ -209,7 +209,9 @@ def _item_playstate_report(
     if progress_percentage is None and duration_seconds and duration_seconds > 0:
         progress_percentage = min(100.0, (progress_seconds / duration_seconds) * 100)
 
-    normalized_event_name = "pause" if event_name == "progress" and data.is_paused else event_name
+    normalized_event_name = (
+        "pause" if event_name == "progress" and data.is_paused else event_name
+    )
 
     return PlaystateReport(
         content_guid=content_guid,
@@ -339,7 +341,9 @@ def _media_item_read_shallow(item: MediaItem) -> MediaItemRead:
 def _history_to_content(item) -> ViewingHistoryWithContent:
     """Convert a ViewingHistory model to ViewingHistoryWithContent schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
-    media_item_data = MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    media_item_data = (
+        MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    )
     extra = _load_extra_data(item.extra_data)
     playlist_guid, playlist_index = _playlist_context(extra)
     is_book = hierarchy["content_type"] == "books"
@@ -355,7 +359,9 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
             and isinstance(mark.get("position"), str)
             and len(mark["position"]) <= 4096
             and isinstance(mark.get("label"), str)
-        ] if isinstance(marks, list) else None,
+        ]
+        if isinstance(marks, list)
+        else None,
         guid=item.guid,
         user_guid=item.user_guid,
         content_type=hierarchy["content_type"],
@@ -381,7 +387,9 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
 def _history_to_continue_watching(item) -> ContinueWatchingItem:
     """Convert a ViewingHistory model to ContinueWatchingItem schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
-    media_item_data = MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    media_item_data = (
+        MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    )
     playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
 
     return ContinueWatchingItem(
@@ -406,7 +414,9 @@ def _history_to_continue_watching(item) -> ContinueWatchingItem:
 def _history_to_recently_watched(item) -> RecentlyWatchedItem:
     """Convert a ViewingHistory model to RecentlyWatchedItem schema."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
-    media_item_data = MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    media_item_data = (
+        MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    )
     playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
 
     return RecentlyWatchedItem(
@@ -484,7 +494,9 @@ def _history_to_playstate_session(
         playlist_guid=playlist_guid,
         playlist_index=playlist_index,
         device_guid=device_guid,
-        progress_seconds=int(last_event.get("progress_seconds") or item.progress_seconds or 0),
+        progress_seconds=int(
+            last_event.get("progress_seconds") or item.progress_seconds or 0
+        ),
         duration_seconds=last_event.get("duration_seconds") or item.duration_seconds,
         progress_percentage=last_event.get("progress_percentage")
         if last_event.get("progress_percentage") is not None
@@ -500,7 +512,9 @@ def _history_to_playstate_session(
 async def list_viewing_history(
     db: DatabaseSession,
     current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     content_type: str | None = Query(None, description="Filter by content type"),
+    status: Literal["completed", "in_progress"] | None = None,
     content_guid: uuid.UUID | None = Query(None, description="Filter by content GUID"),
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(20, ge=1, le=100, description="Items per page"),
@@ -508,8 +522,11 @@ async def list_viewing_history(
     """List viewing history for the current user."""
     service = ViewingHistoryService(db)
     result = await service.get_paginated(
-        user_guid=current_user.guid,
+        user=current_user,
+        permissions=permissions,
         content_guid=content_guid,
+        content_type=content_type,
+        status=status,
         page=page,
         per_page=per_page,
     )
@@ -554,7 +571,9 @@ async def create_or_update_viewing_history(
     data: ViewingHistoryCreate,
 ):
     """Create or update viewing history for a media item."""
-    media_item_guid = data.content_guid or data.movie_guid or data.episode_guid or data.song_guid
+    media_item_guid = (
+        data.content_guid or data.movie_guid or data.episode_guid or data.song_guid
+    )
 
     if not media_item_guid:
         raise HTTPException(
@@ -565,7 +584,12 @@ async def create_or_update_viewing_history(
     await get_visible_media_item(db, media_item_guid, current_user, permissions)
 
     item = await _save_history(
-        db, current_user, media_item_guid, data, data.progress_percentage, data.extra_data
+        db,
+        current_user,
+        media_item_guid,
+        data,
+        data.progress_percentage,
+        data.extra_data,
     )
     return _history_to_read(item, data)
 
@@ -576,7 +600,9 @@ async def _record_playstate(
     permissions: UserPermissionsDep,
     data: PlaystateReport,
 ) -> PlaystateReportResponse:
-    media_item = await get_visible_media_item(db, data.content_guid, current_user, permissions)
+    media_item = await get_visible_media_item(
+        db, data.content_guid, current_user, permissions
+    )
 
     device = None
     if data.device_guid:
@@ -705,7 +731,9 @@ async def report_item_playing(
     permissions: UserPermissionsDep,
 ):
     """Report a playback start event for an item."""
-    return await _report_item_event(content_guid, data, db, current_user, permissions, "start")
+    return await _report_item_event(
+        content_guid, data, db, current_user, permissions, "start"
+    )
 
 
 @router.post("/{content_guid}/progress", response_model=PlaystateReportResponse)
@@ -717,7 +745,9 @@ async def report_item_progress(
     permissions: UserPermissionsDep,
 ):
     """Report a playback progress or pause event for an item."""
-    return await _report_item_event(content_guid, data, db, current_user, permissions, "progress")
+    return await _report_item_event(
+        content_guid, data, db, current_user, permissions, "progress"
+    )
 
 
 @router.post("/{content_guid}/stopped", response_model=PlaystateReportResponse)
@@ -729,7 +759,9 @@ async def report_item_stopped(
     permissions: UserPermissionsDep,
 ):
     """Report a playback stop event for an item."""
-    return await _report_item_event(content_guid, data, db, current_user, permissions, "stop")
+    return await _report_item_event(
+        content_guid, data, db, current_user, permissions, "stop"
+    )
 
 
 @router.get("/playstate/sessions", response_model=PlaystateSessionsResponse)
@@ -768,7 +800,9 @@ async def delete_viewing_history(
     service = ViewingHistoryService(db)
     try:
         await service.delete(user_guid=current_user.guid, history_guid=history_guid)
-        logger.debug("User %s deleted viewing history %s", current_user.guid, history_guid)
+        logger.debug(
+            "User %s deleted viewing history %s", current_user.guid, history_guid
+        )
     except ValueError as e:
         if str(e) == "not_found":
             raise HTTPException(status_code=404, detail="Viewing history not found")
@@ -805,7 +839,9 @@ async def get_next_up(
 ):
     """Return one next actionable episode per show."""
     service = ViewingHistoryService(db)
-    shows = await service.list_top_level_shows(current_user, permissions, show_guid, limit)
+    shows = await service.list_top_level_shows(
+        current_user, permissions, show_guid, limit
+    )
     if show_guid and not shows:
         raise HTTPException(status_code=404, detail="Show not found")
     choices = await service.next_up_for_shows(
