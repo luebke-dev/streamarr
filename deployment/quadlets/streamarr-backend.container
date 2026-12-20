@@ -16,7 +16,7 @@ Network=streamarr.network
 # owned by root. See deployment/README.md.
 EnvironmentFile=/etc/streamarr/streamarr.env
 
-Exec=uv run uvicorn streamarr.web:app --host 0.0.0.0 --port 8000 --workers 2
+Exec=uv run uvicorn streamarr.runtime.api:app --host 0.0.0.0 --port 8000 --workers 2
 
 SecurityLabelDisable=true
 PodmanArgs=--privileged

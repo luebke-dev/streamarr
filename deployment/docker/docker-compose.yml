@@ -175,23 +175,23 @@ services:
 
   backend:
     <<: *app
-    command: ["uvicorn","streamarr.web:app","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
+    command: ["uvicorn","streamarr.runtime.api:app","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
     healthcheck:
       <<: *check
       test: ["CMD","python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/install/status',timeout=4)"]
 
   worker:
     <<: *app
-    command: ["python","-m","streamarr.taskiq_worker"]
+    command: ["python","-m","streamarr.runtime.worker"]
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
     healthcheck: &queue-check
       <<: *check
-      test: ["CMD","/app/.venv/bin/python","-c","import redis; assert redis.Redis(host='redis',socket_timeout=3).ping() and b'taskiq' in open('/proc/1/cmdline','rb').read()"]
+      test: ["CMD","/app/.venv/bin/python","-c","import redis; assert redis.Redis(host='redis',socket_timeout=3).ping() and any(arg.endswith((b'taskiq',b'streamarr.runtime.worker')) for arg in open('/proc/1/cmdline','rb').read().split(bytes(1)))"]
 
   scheduler:
     <<: *app
-    command: ["taskiq","scheduler","streamarr.worker:scheduler"]
+    command: ["taskiq","scheduler","streamarr.runtime.tasks:scheduler"]
     volumes:
       - ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
     healthcheck: *queue-check

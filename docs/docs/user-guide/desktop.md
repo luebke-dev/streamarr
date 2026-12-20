@@ -41,7 +41,7 @@ In a directory containing only the selected package, run `sudo apt install ./Str
 The `.deb` and `.rpm` declare the libraries the app links directly, including
 `libudev1` and `libgudev-1.0-0` for controller support. A build that forgets one
 installs cleanly and crashes on start — which is why
-`frontend/src-tauri/scripts/check_bundle_deps.sh` compares the package's declarations against
+`apps/client/src-tauri/scripts/check_bundle_deps.sh` compares the package's declarations against
 the binary's `DT_NEEDED` entries and fails if anything is missing.
 
 ### Windows
@@ -95,13 +95,13 @@ silently into nothing.
 
 ## Building from source
 
-From `frontend/`, `tauri build` does everything: it builds the interface, embeds it
+From `apps/client/`, `tauri build` does everything: it builds the interface, embeds it
 into the binary and writes the packages. That is the path the releases are made with.
 
 If you build the Rust part yourself, **enable the `custom-protocol` feature**:
 
 ```bash
-cd frontend/src-tauri
+cd apps/client/src-tauri
 cargo build --release --features custom-protocol
 ```
 
@@ -532,7 +532,7 @@ What has been **measured**, and what has not:
   equivalent of `curl --resolve`.
 - Bundles: `.deb` and `.rpm` built, their contents inspected, and every directly
   linked library declared — checked mechanically by
-  `frontend/src-tauri/scripts/check_bundle_deps.sh`, which found eight undeclared
+  `apps/client/src-tauri/scripts/check_bundle_deps.sh`, which found eight undeclared
   dependencies the first time it ran.
 - The extracted AppImage starts. `check_versions.sh` holds the three product
   versions together.

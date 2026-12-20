@@ -44,7 +44,7 @@ case ${1:-} in
                 export STREAMARR_BACKUP_DIR=/recovered
                 export SECRET_KEY="$(tar -xOf /snapshot.tar secrets/app/SECRET_KEY)"
                 tar -xOf /snapshot.tar secrets/cloud/identity > "$STREAMARR_CLOUD_DIR/identity"
-                exec /app/.venv/bin/python -m streamarr.services.link_backup
+                exec /app/.venv/bin/python -m streamarr.modules.link.services.link_backup
             '
         ;;
     restore)

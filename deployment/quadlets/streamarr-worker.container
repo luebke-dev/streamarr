@@ -16,7 +16,7 @@ Network=streamarr.network
 # owned by root. See deployment/README.md.
 EnvironmentFile=/etc/streamarr/streamarr.env
 
-Exec=uv run python -m streamarr.taskiq_worker
+Exec=uv run python -m streamarr.runtime.worker
 
 SecurityLabelDisable=true
 PodmanArgs=--privileged

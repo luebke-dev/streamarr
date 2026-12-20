@@ -24,7 +24,7 @@ Use the admin area to check current activity and recent resource usage. You can 
 **Activity Logs** — a filterable table of application events with columns **Created**, **Severity**, **Event Type**, **Entity Type**, and **Message**. Filter by event type, severity (`info` / `warning` / `error`), entity type, and date range.
 
 !!! tip
-    Full process logs go to the container's stdout — use `docker compose logs backend-python` (or `kubectl logs`). Set `LOG_LEVEL` and `LOG_FORMAT=json` on the backend/worker for structured log shipping; every API request is logged with a request ID that is also returned in the `X-Request-ID` response header.
+    Full process logs go to the container's stdout — use `docker compose logs backend-python` (or `kubectl logs`). Set `LOG_LEVEL` and `LOG_FORMAT=json` on the apps/server/worker for structured log shipping; every API request is logged with a request ID that is also returned in the `X-Request-ID` response header.
 
 ## Health endpoints
 
@@ -42,7 +42,7 @@ The backend serves two unauthenticated probes at the application root (not under
 !!! warning "Metrics are fail-closed"
     `/metrics` returns **404** until you set the `METRICS_TOKEN` environment variable on the backend, and then requires `Authorization: Bearer <token>`. The endpoint reveals route names, user counts, and latency data — keep it off the public internet even with a token.
 
-**Worker** — each worker container uses `python -m streamarr.taskiq_worker` to aggregate Taskiq process metrics on port `9100` (`WORKER_METRICS_PORT`): task throughput and failures (`streamarr_worker_task_events_total`), indexer and download counters, and a `streamarr_worker_up` gauge that reads 1 when any worker is ready. Counter files are private to each run. This port is unauthenticated, so expose it only on the internal container network.
+**Worker** — each worker container uses `python -m streamarr.runtime.worker` to aggregate Taskiq process metrics on port `9100` (`WORKER_METRICS_PORT`): task throughput and failures (`streamarr_worker_task_events_total`), indexer and download counters, and a `streamarr_worker_up` gauge that reads 1 when any worker is ready. Counter files are private to each run. This port is unauthenticated, so expose it only on the internal container network.
 
 ```yaml
 scrape_configs:
@@ -62,7 +62,7 @@ scrape_configs:
 
 ## Grafana dashboard
 
-Run Prometheus and Grafana separately if you want external monitoring. Use `backend:8000` for production Compose and `backend-python:8000` for the development stack. Import `observability/grafana/dashboards/pyrate-overview.json` into your own Grafana instance.
+Run Prometheus and Grafana separately if you want external monitoring. Use `backend:8000` for production Compose and `backend-python:8000` for the development stack. Import `deployment/monitoring/grafana/dashboards/pyrate-overview.json` into your own Grafana instance.
 
 | Panel group | Panels |
 |-------------|--------|

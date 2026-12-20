@@ -16,7 +16,7 @@ google-services*.json
 /data/
 /deployment/docker/data/
 /deployment/docker/snapshots/
-/observability/**/data/
+/deployment/monitoring/**/data/
 
 # --- Fremde Referenz-Repos (bewusst nicht Teil des Monorepos) ---
 /references/
@@ -46,10 +46,10 @@ venv/
 # --- Build-/Tooling-Artefakte ---
 *.tmp
 .DS_Store
-frontend/src-tauri/target/
-frontend/src-tauri/gen/apple/
-frontend/src-capacitor/android/
-frontend/src-capacitor/ios/
+apps/client/src-tauri/target/
+apps/client/src-tauri/gen/apple/
+apps/client/src-capacitor/android/
+apps/client/src-capacitor/ios/
 
 # --- Editor ---
 .idea/
@@ -67,8 +67,10 @@ BESTANDSAUFNAHME*.md
 
 # Lokale Compose-Overrides (Hardware, Pfade dieser Maschine)
 docker-compose.override.yml
+compose.override.yaml
+compose.override.yml
 
 # Private experiments and working plans. Keep architecture decisions public.
 /docs/plans/*
 !/docs/plans/adr-*.md
-/backend/SEARCH_BACKEND_EVALUATION.md
+/apps/server/SEARCH_BACKEND_EVALUATION.md

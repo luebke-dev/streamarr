@@ -1,0 +1,1310 @@
+"""
+Unified Media API Endpoints
+
+Provides a single set of endpoints for all media types (movies, shows, games, music, books).
+Uses MediaType parameter to filter and handle different content types.
+"""
+
+import json
+import logging
+import math
+import uuid
+from datetime import UTC, datetime
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
+
+from streamarr.api.dependencies import (
+    CurrentSuperuser,
+    CurrentUser,
+    DatabaseSession,
+    UserPermissionsDep,
+)
+from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
+from streamarr.modules.acquisition.models.media_watch import MediaWatch
+from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
+from streamarr.modules.admin.services.activity_log import ActivityLogService
+from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaItem,
+    MediaType,
+)
+from streamarr.modules.media.routes._media_normalizers import (
+    _parse_datetime,
+    _provider_media_type,
+    _trailer_candidates,
+)
+from streamarr.modules.media.routes.media_filters import (
+    MediaListQuery,
+    media_type_for_library,
+)
+from streamarr.modules.media.schemas.media import (
+    AlbumWithTracks,
+    MediaItemCreate,
+    MediaItemDetail,
+    MediaItemRead,
+    MediaItemSummary,
+    MediaItemUpdate,
+    MediaSearchResponse,
+    PaginatedMediaSummaryResponse,
+    SeasonWithEpisodes,
+    ShowWithHierarchy,
+)
+from streamarr.modules.media.schemas.media_edit import (
+    ManualMetadataUpdate,
+    MediaExternalLinksResponse,
+    MediaTrailer,
+    MediaTrailersResponse,
+    MediaTrailersUpdate,
+    MetadataIdentifyApply,
+    MetadataIdentifyResponse,
+    MetadataIdentifyResult,
+)
+from streamarr.modules.media.services.media import MediaService
+from streamarr.modules.media.services.media_access import (
+    allowed_media_types_for_permissions,
+    can_read_media,
+    max_age_for_user,
+    require_library_access_for_media_type,
+    require_media_mutation_access,
+    require_media_read_access,
+)
+from streamarr.modules.media.services.media_detail import MediaDetailService
+from streamarr.modules.media.services.media_serializer import (
+    external_links_for_media as _external_links_for_media,
+)
+from streamarr.modules.media.services.media_serializer import (
+    minimal_media_item_detail as _minimal_media_item_detail,
+)
+from streamarr.modules.metadata.services.metadata import MetadataService
+from streamarr.modules.metadata.services.translation import TranslationService
+from streamarr.modules.metadata.tasks import refresh_media_item_metadata
+from streamarr.modules.playback.services import availability as availability_service
+from streamarr.modules.playback.services.media_streams import MediaStreamOptionsService
+from streamarr.modules.recommendations.services.recommendation import (
+    RecommendationService,
+)
+from streamarr.shared.extra_data import load_extra_data
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter()
+
+
+def _normalize_identify_result(raw: dict) -> dict | None:
+    title = raw.get("title") or raw.get("name")
+    provider_id = raw.get("provider_id") or raw.get("id") or raw.get("guid")
+    if not isinstance(title, str) or not title.strip() or not provider_id:
+        return None
+    provider = (
+        raw.get("provider") if isinstance(raw.get("provider"), str) else "metadata"
+    )
+    score = raw.get("score")
+    if not isinstance(score, (int, float)):
+        score = None
+    return {
+        "provider": provider.strip(),
+        "provider_id": str(provider_id),
+        "title": title.strip(),
+        "original_title": raw.get("original_title")
+        if isinstance(raw.get("original_title"), str)
+        else None,
+        "description": raw.get("description")
+        if isinstance(raw.get("description"), str)
+        else raw.get("overview")
+        if isinstance(raw.get("overview"), str)
+        else None,
+        "tagline": raw.get("tagline") if isinstance(raw.get("tagline"), str) else None,
+        "release_date": _parse_datetime(
+            raw.get("release_date") or raw.get("first_air_date") or raw.get("date")
+        ),
+        "poster_path": raw.get("poster_path")
+        if isinstance(raw.get("poster_path"), str)
+        else raw.get("poster")
+        if isinstance(raw.get("poster"), str)
+        else None,
+        "backdrop_path": raw.get("backdrop_path")
+        if isinstance(raw.get("backdrop_path"), str)
+        else raw.get("backdrop")
+        if isinstance(raw.get("backdrop"), str)
+        else None,
+        "score": score,
+    }
+
+
+def _identify_candidates(media_item: MediaItem) -> list[dict]:
+    extra_data = load_extra_data(media_item)
+    candidates: list[dict] = []
+    for key in ("identify_results", "remote_metadata_results"):
+        raw_candidates = extra_data.get(key)
+        if isinstance(raw_candidates, list):
+            candidates.extend(raw for raw in raw_candidates if isinstance(raw, dict))
+
+    normalized = [_normalize_identify_result(raw) for raw in candidates]
+    return [candidate for candidate in normalized if candidate is not None]
+
+
+def _find_identify_candidate(
+    media_item: MediaItem,
+    *,
+    provider: str,
+    provider_id: str,
+) -> dict | None:
+    provider_key = provider.strip().lower()
+    provider_id_key = provider_id.strip()
+    for candidate in _identify_candidates(media_item):
+        if (
+            candidate["provider"].lower() == provider_key
+            and candidate["provider_id"] == provider_id_key
+        ):
+            return candidate
+    return None
+
+
+@router.get("", response_model=PaginatedMediaSummaryResponse)
+async def list_media_items(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    filters: MediaListQuery = Depends(),
+):
+    """List media items with filtering and pagination."""
+    if not filters.media_type and filters.library_guid:
+        library = await LibraryService(db).get_library(filters.library_guid)
+        if library:
+            filters.media_type = media_type_for_library(library.type)
+            logger.info(
+                "Inferred media_type %s from library %s",
+                filters.media_type,
+                library.name,
+            )
+
+    return await media_page(
+        db,
+        current_user,
+        permissions,
+        filters.service_kwargs(),
+        page=filters.page,
+        per_page=filters.per_page,
+        order_by=filters.order_by,
+        order_desc=filters.order_desc,
+    )
+
+
+async def media_page(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    filters: dict,
+    *,
+    page: int,
+    per_page: int,
+    order_by: str = "created_at",
+    order_desc: bool = True,
+) -> PaginatedMediaSummaryResponse:
+    """Apply identical access, age and translation rules for HTTP and MCP."""
+    service = LibraryService(db)
+    if filters.get("media_type"):
+        require_library_access_for_media_type(
+            current_user, permissions, filters["media_type"]
+        )
+    filter_kwargs = {
+        **filters,
+        "user_guid": current_user.guid,
+        "max_age": max_age_for_user(current_user),
+        "allowed_media_types": allowed_media_types_for_permissions(
+            current_user, permissions
+        ),
+    }
+    items = await service.list_media_items(
+        **filter_kwargs,
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        order_by=order_by,
+        order_desc=order_desc,
+        slim=True,
+    )
+    total = await service.count_media_items(**filter_kwargs)
+    total_pages = math.ceil(total / per_page) if total > 0 else 1
+    items_read = [MediaItemSummary.model_validate(item) for item in items]
+
+    await TranslationService(db).apply_translations(
+        items_read,
+        current_user.ui_language,
+    )
+
+    return PaginatedMediaSummaryResponse(
+        items=items_read,
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+    )
+
+
+class LocalMetadata(MediaItemSummary):
+    """Display fields only. Never include filesystem paths or download links."""
+
+    parent_guid: uuid.UUID | None
+    sequence_number: int | None
+    description: str | None
+    tagline: str | None
+    updated_at: datetime
+
+
+class LocalMetadataPage(BaseModel):
+    items: list[LocalMetadata]
+    next_cursor: uuid.UUID | None
+
+
+@router.get("/local/metadata/versions")
+async def local_metadata_versions(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+) -> list[str]:
+    return await LibraryService(db).local_metadata_versions(
+        allowed_media_types_for_permissions(current_user, permissions),
+        max_age_for_user(current_user),
+        current_user.ui_language,
+    )
+
+
+@router.get("/local/metadata")
+async def local_metadata(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    after: uuid.UUID | None = None,
+    limit: int = Query(500, ge=1, le=500),
+    bucket: int | None = Query(None, ge=0, le=15),
+) -> LocalMetadataPage:
+    """Page through visible file-backed titles and their parent containers."""
+    items = await LibraryService(db).local_metadata_page(
+        allowed_media_types_for_permissions(current_user, permissions),
+        max_age_for_user(current_user),
+        bucket,
+        after,
+        limit + 1,
+    )
+    page = [LocalMetadata.model_validate(item) for item in items[:limit]]
+    await TranslationService(db).apply_translations(page, current_user.ui_language)
+    return LocalMetadataPage(
+        items=page,
+        next_cursor=page[-1].guid if len(items) > limit else None,
+    )
+
+
+@router.post("", response_model=MediaItemRead)
+async def create_media_item(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item: MediaItemCreate,
+):
+    """Create a new media item."""
+    service = LibraryService(db)
+
+    media_item = await service.create_media_item(
+        title=item.title,
+        media_type=item.media_type,
+        parent_guid=item.parent_guid,
+        sequence_number=item.sequence_number,
+        original_title=item.original_title,
+        description=item.description,
+        tagline=item.tagline,
+        release_date=item.release_date,
+        poster_path=item.poster_path,
+        backdrop_path=item.backdrop_path,
+        availability_status=item.availability_status,
+        extra_data=item.extra_data,
+    )
+
+    # Re-fetch with relationships to avoid lazy-loading in async context
+    media_item = await service.get_media_item(
+        media_item.guid,
+        load_files=True,
+        load_releases=True,
+        load_external_ids=True,
+    )
+
+    await clear_rendered_layout_cache("media_changed")
+    return MediaItemRead.model_validate(media_item)
+
+
+@router.get("/{item_guid}", response_model=MediaItemDetail)
+async def get_media_item(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    load_files: bool = Query(True, description="Load associated files"),
+    load_releases: bool = Query(True, description="Load available releases"),
+    load_external_ids: bool = Query(True, description="Load external IDs"),
+):
+    """Get a specific media item by GUID."""
+    service = LibraryService(db)
+
+    media_item = await service.get_media_item(
+        item_guid,
+        load_files=load_files,
+        load_releases=load_releases,
+        load_external_ids=load_external_ids,
+    )
+
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    item_dict = await MediaDetailService(db).build_detail_payload(
+        media_item,
+        library_service=service,
+        ui_language=current_user.ui_language,
+        load_files=load_files,
+        load_releases=load_releases,
+        load_external_ids=load_external_ids,
+    )
+    return MediaItemDetail(**item_dict)
+
+
+@router.get("/{item_guid}/trailers", response_model=MediaTrailersResponse)
+async def get_media_trailers(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Return metadata-backed trailers for a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    trailers = [
+        MediaTrailer(**candidate)
+        for candidate in sorted(
+            _trailer_candidates(media_item),
+            key=lambda item: (
+                item.get("published_at") or datetime.min.replace(tzinfo=UTC),
+                item.get("official") is True,
+            ),
+            reverse=True,
+        )
+    ]
+    return MediaTrailersResponse(items=trailers, total=len(trailers))
+
+
+@router.put("/{item_guid}/trailers", response_model=MediaTrailersResponse)
+async def update_media_trailers(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    update: MediaTrailersUpdate,
+):
+    """Replace manually managed trailers for a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    extra_data = dict(load_extra_data(media_item))
+    extra_data["trailers"] = [
+        item.model_dump(mode="json", exclude_none=True) for item in update.items
+    ]
+    media_item.extra_data = extra_data
+    media_item.updated_at = datetime.now(UTC)
+    await db.flush()
+    await db.refresh(media_item)
+
+    await ActivityLogService(db).create(
+        ActivityLogCreate(
+            event_type="metadata.trailers_update",
+            message=f"Updated trailers for {media_item.title}",
+            entity_type="media_item",
+            entity_guid=media_item.guid,
+            extra_data=json.dumps({"count": len(update.items)}, sort_keys=True),
+        ),
+        actor_guid=current_user.guid,
+        commit=False,
+    )
+    await service.media.commit_metadata(media_item)
+
+    await clear_rendered_layout_cache("media_changed")
+    trailers = [
+        MediaTrailer(**candidate) for candidate in _trailer_candidates(media_item)
+    ]
+    return MediaTrailersResponse(items=trailers, total=len(trailers))
+
+
+@router.patch("/{item_guid}", response_model=MediaItemRead)
+async def update_media_item(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    update: MediaItemUpdate,
+):
+    """Update a media item."""
+    service = LibraryService(db)
+
+    # Build update dict from non-None fields
+    update_data = update.model_dump(exclude_unset=True)
+
+    extra = update_data.get("extra_data")
+    if isinstance(extra, dict) and isinstance(extra.get("lightrays"), dict):
+        from streamarr.modules.gaming.services.container_profiles import runner_limits
+
+        env = extra["lightrays"].get("env")
+        if isinstance(env, dict):
+            try:
+                runner_limits(env)
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from exc
+
+    media_item = await service.update_media_item(item_guid, **update_data)
+
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    # Re-fetch with relationships to avoid lazy-loading in async context
+    media_item = await service.get_media_item(
+        media_item.guid,
+        load_files=True,
+        load_releases=True,
+        load_external_ids=True,
+    )
+
+    await clear_rendered_layout_cache("media_changed")
+    return MediaItemRead.model_validate(media_item)
+
+
+@router.put("/{item_guid}/metadata/manual", response_model=MediaItemRead)
+async def update_media_item_manual_metadata(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    update: ManualMetadataUpdate,
+):
+    """Apply audited manual metadata edits to a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    update_data = update.model_dump(exclude_unset=True)
+    custom_metadata = update_data.pop("custom_metadata", None)
+    changed_fields: list[str] = []
+
+    for field_name, value in update_data.items():
+        if getattr(media_item, field_name) != value:
+            setattr(media_item, field_name, value)
+            changed_fields.append(field_name)
+
+    if custom_metadata is not None:
+        extra_data = dict(load_extra_data(media_item))
+        manual_metadata = extra_data.get("manual_metadata")
+        if not isinstance(manual_metadata, dict):
+            manual_metadata = {}
+        manual_metadata.update(custom_metadata)
+        extra_data["manual_metadata"] = manual_metadata
+        media_item.extra_data = extra_data
+        changed_fields.append("custom_metadata")
+
+    media_item.last_metadata_updated_at = datetime.now(UTC)
+    media_item.updated_at = datetime.now(UTC)
+    await db.flush()
+    await db.refresh(media_item)
+
+    await ActivityLogService(db).create(
+        ActivityLogCreate(
+            event_type="metadata.manual_update",
+            message=f"Manually updated metadata for {media_item.title}",
+            entity_type="media_item",
+            entity_guid=media_item.guid,
+            extra_data=json.dumps(
+                {
+                    "changed_fields": sorted(set(changed_fields)),
+                },
+                sort_keys=True,
+            ),
+        ),
+        actor_guid=current_user.guid,
+        commit=False,
+    )
+    await service.media.commit_metadata(media_item)
+
+    media_item = await service.get_media_item(
+        media_item.guid,
+        load_files=True,
+        load_releases=True,
+        load_external_ids=True,
+    )
+    await clear_rendered_layout_cache("media_changed")
+    return MediaItemRead.model_validate(media_item)
+
+
+@router.get("/{item_guid}/metadata/identify", response_model=MetadataIdentifyResponse)
+async def search_media_identify_candidates(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,  # noqa: ARG001
+    item_guid: uuid.UUID,
+    provider: str | None = Query(None),
+):
+    """Return provider identification candidates stored for a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    provider_filter = provider.strip().lower() if provider else None
+    candidates = []
+    for candidate in _identify_candidates(media_item):
+        if provider_filter and candidate["provider"].lower() != provider_filter:
+            continue
+        candidates.append(candidate)
+
+    candidates.sort(
+        key=lambda item: item.get("score") if item.get("score") is not None else 0,
+        reverse=True,
+    )
+    items = [MetadataIdentifyResult(**candidate) for candidate in candidates]
+    return MetadataIdentifyResponse(items=items, total=len(items))
+
+
+@router.get(
+    "/{item_guid}/metadata/identify/live",
+    response_model=MetadataIdentifyResponse,
+)
+async def search_live_media_identify_candidates(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,  # noqa: ARG001
+    item_guid: uuid.UUID,
+    provider: str,
+    query: str | None = Query(None, min_length=1),
+    limit: int = Query(10, ge=1, le=25),
+):
+    """Query a configured metadata provider for live identification candidates."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    try:
+        candidates = await MetadataService(db).search_identify_candidates(
+            domain=provider.strip().lower(),
+            query=query or media_item.title,
+            media_type=_provider_media_type(media_item),
+            year=media_item.release_date.year if media_item.release_date else None,
+            limit=limit,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    normalized = [_normalize_identify_result(candidate) for candidate in candidates]
+    items = [
+        MetadataIdentifyResult(**candidate)
+        for candidate in normalized
+        if candidate is not None
+    ]
+    return MetadataIdentifyResponse(items=items, total=len(items))
+
+
+@router.put("/{item_guid}/metadata/identify", response_model=MediaItemRead)
+async def apply_media_identify_candidate(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    item_guid: uuid.UUID,
+    body: MetadataIdentifyApply,
+):
+    """Apply a stored provider identification candidate to a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    candidate = _find_identify_candidate(
+        media_item,
+        provider=body.provider,
+        provider_id=body.provider_id,
+    )
+    if not candidate:
+        raise HTTPException(
+            status_code=404, detail="Metadata identify result not found"
+        )
+
+    fields = (
+        "title",
+        "original_title",
+        "description",
+        "tagline",
+        "release_date",
+        "poster_path",
+        "backdrop_path",
+    )
+    changed_fields: list[str] = []
+    for field_name in fields:
+        value = candidate.get(field_name)
+        if value is not None and getattr(media_item, field_name) != value:
+            setattr(media_item, field_name, value)
+            changed_fields.append(field_name)
+
+    extra_data = dict(load_extra_data(media_item))
+    external_ids = extra_data.get("external_ids")
+    if not isinstance(external_ids, dict):
+        external_ids = {}
+    external_ids[candidate["provider"]] = candidate["provider_id"]
+    extra_data["external_ids"] = external_ids
+    media_item.extra_data = extra_data
+    changed_fields.append("external_ids")
+
+    media_item.last_metadata_updated_at = datetime.now(UTC)
+    media_item.updated_at = datetime.now(UTC)
+    await db.flush()
+    await db.refresh(media_item)
+
+    await ActivityLogService(db).create(
+        ActivityLogCreate(
+            event_type="metadata.identify_apply",
+            message=f"Applied {candidate['provider']} metadata to {media_item.title}",
+            entity_type="media_item",
+            entity_guid=media_item.guid,
+            extra_data=json.dumps(
+                {
+                    "provider": candidate["provider"],
+                    "provider_id": candidate["provider_id"],
+                    "changed_fields": sorted(set(changed_fields)),
+                },
+                sort_keys=True,
+            ),
+        ),
+        actor_guid=current_user.guid,
+        commit=False,
+    )
+    await service.media.commit_metadata(media_item)
+
+    media_item = await service.get_media_item(
+        media_item.guid,
+        load_files=True,
+        load_releases=True,
+        load_external_ids=True,
+    )
+    await clear_rendered_layout_cache("media_changed")
+    return MediaItemRead.model_validate(media_item)
+
+
+@router.delete("/{item_guid}")
+async def delete_media_item(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    item_guid: uuid.UUID,
+):
+    """Delete a media item (cascades to files, releases, etc.)."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_mutation_access(current_user, media_item)
+
+    await service.delete_media_item(item_guid)
+    await clear_rendered_layout_cache("media_changed")
+    return {"message": "Media item deleted successfully"}
+
+
+# ==================== Search ====================
+
+
+@router.get("/search/query", response_model=MediaSearchResponse)
+async def search_media_items(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    # 1..200 chars — long enough for real titles, short enough to keep LIKE
+    # patterns cheap even without an index.
+    q: str = Query(..., min_length=1, max_length=200, description="Search query"),
+    media_type: MediaType | None = Query(None, description="Filter by media type"),
+    library_guid: uuid.UUID | None = Query(None, description="Filter by library"),
+    limit: int = Query(50, ge=1, le=100, description="Max results"),
+):
+    """Search media items by title."""
+    # Check library access for filtered media type
+    if media_type:
+        require_library_access_for_media_type(current_user, permissions, media_type)
+
+    service = LibraryService(db)
+
+    results = await service.search_media_items(
+        query_string=q,
+        media_type=media_type,
+        limit=limit,
+        slim=True,
+        allowed_media_types=allowed_media_types_for_permissions(
+            current_user, permissions
+        ),
+        max_age=max_age_for_user(current_user),
+    )
+
+    results_read = [MediaItemSummary.model_validate(item) for item in results]
+
+    ts = TranslationService(db)
+    await ts.apply_translations(results_read, current_user.ui_language)
+
+    return MediaSearchResponse(results=results_read, total=len(results_read))
+
+
+# ==================== Hierarchical Operations ====================
+
+
+async def _feedback_item(db, current_user, permissions, item_guid):
+    item = await MediaService(db).get_media_item(item_guid)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Media item not found")
+    require_media_read_access(current_user, permissions, item, hide_age_denials=True)
+    return item
+
+
+@router.put("/{item_guid}/recommendation")
+async def update_recommendation_preference(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    hidden: bool,
+):
+    item = await _feedback_item(db, current_user, permissions, item_guid)
+    if item.media_type.value not in ("MOVIES", "SHOWS") or item.parent_guid:
+        raise HTTPException(status_code=422, detail="Expected a movie or series")
+    await RecommendationService(db).set_excluded(current_user.guid, item, hidden)
+    await clear_rendered_layout_cache("recommendation_changed")
+    return {"hidden": hidden}
+
+
+@router.get("/{item_guid}/recommendation")
+async def recommendation_preference(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    await _feedback_item(db, current_user, permissions, item_guid)
+    excluded = RecommendationService(db).excluded(current_user.guid)
+    found = await db.scalar(
+        excluded.where(excluded.selected_columns.item_guid == item_guid)
+    )
+    return {"hidden": found is not None}
+
+
+@router.get("/{item_guid}/similar", response_model=list[MediaItemSummary])
+async def get_media_item_similar(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    limit: int = Query(20, ge=1, le=50),
+):
+    """Return items similar to the given movie or show.
+
+    Item-anchored; computed on demand (not list-backed). Uses TMDB
+    similar + recommendations merged with an internal genre-overlap fallback.
+    """
+    item = await MediaService(db).get_media_item(item_guid)
+    if item is None:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        item,
+        hide_age_denials=True,
+    )
+
+    svc = RecommendationService(db)
+    try:
+        similar_items = await svc.get_similar_items(
+            item,
+            user_uuid=current_user.guid,
+            limit=limit,
+        )
+    finally:
+        await svc.close()
+
+    out: list[MediaItemSummary] = []
+    for mi in similar_items:
+        if not can_read_media(current_user, permissions, mi):
+            continue
+        out.append(
+            MediaItemSummary(
+                guid=mi.guid,
+                media_type=mi.media_type,
+                title=mi.title,
+                original_title=mi.original_title,
+                description=mi.description,
+                release_date=mi.release_date,
+                poster_path=mi.poster_path,
+                backdrop_path=mi.backdrop_path,
+                availability_status=mi.availability_status,
+                parent_guid=mi.parent_guid,
+                sequence_number=mi.sequence_number,
+            )
+        )
+    return out
+
+
+@router.get("/{item_guid}/children", response_model=list[MediaItemRead])
+async def get_media_item_children(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    order_by_sequence: bool = Query(
+        True, description="Order by sequence number (season #, episode #, track #)"
+    ),
+):
+    """
+    Get child media items.
+
+    Examples:
+    - Seasons of a show
+    - Episodes of a season
+    - Tracks of an album
+    """
+    service = LibraryService(db)
+
+    parent = await service.get_media_item(item_guid)
+    if not parent:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        parent,
+        hide_age_denials=True,
+    )
+
+    children = [
+        child
+        for child in await service.get_children(
+            parent_guid=item_guid, order_by_sequence=order_by_sequence
+        )
+        if can_read_media(current_user, permissions, child)
+    ]
+
+    child_guids = [child.guid for child in children]
+    grandchild_counts = await MediaService(db).get_child_counts(child_guids)
+
+    result = []
+    for child in children:
+        child_read = MediaItemRead.model_validate(child)
+        child_read.children_count = grandchild_counts.get(child.guid, 0)
+        result.append(child_read)
+
+    ts = TranslationService(db)
+    await ts.apply_translations(result, current_user.ui_language)
+
+    return result
+
+
+@router.get("/shows/{show_guid}/hierarchy", response_model=ShowWithHierarchy)
+async def get_show_hierarchy(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    show_guid: uuid.UUID,
+):
+    """
+    Get complete show hierarchy with all seasons and episodes.
+
+    Returns structured data with show → seasons → episodes.
+    """
+    service = LibraryService(db)
+
+    # Get show
+    show = await service.get_media_item(
+        show_guid, load_files=True, load_releases=True, load_external_ids=True
+    )
+    if not show or show.media_type not in [MediaType.SHOWS, "SHOWS"]:
+        raise HTTPException(status_code=404, detail="Show not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        show,
+        hide_age_denials=True,
+    )
+
+    seasons = [
+        season
+        for season in await service.get_children(show_guid, order_by_sequence=True)
+        if can_read_media(current_user, permissions, season)
+    ]
+    episodes_by_season = await service.get_children_bulk(
+        [season.guid for season in seasons], order_by_sequence=True
+    )
+
+    hierarchy = ShowWithHierarchy(show=MediaItemRead.model_validate(show), seasons=[])
+    for season in seasons:
+        episodes = [
+            ep
+            for ep in episodes_by_season.get(season.guid, [])
+            if can_read_media(current_user, permissions, ep)
+        ]
+        hierarchy.seasons.append(
+            SeasonWithEpisodes(
+                season=MediaItemRead.model_validate(season),
+                episodes=[MediaItemRead.model_validate(ep) for ep in episodes],
+            )
+        )
+
+    return hierarchy
+
+
+@router.get("/albums/{album_guid}/tracks", response_model=AlbumWithTracks)
+async def get_album_tracks(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    album_guid: uuid.UUID,
+):
+    """Get album with all tracks."""
+    service = LibraryService(db)
+
+    # Get album
+    album = await service.get_media_item(
+        album_guid, load_files=True, load_releases=True, load_external_ids=True
+    )
+    if not album or album.media_type not in [MediaType.ALBUMS, "ALBUMS", "album"]:
+        raise HTTPException(status_code=404, detail="Album not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        album,
+        hide_age_denials=True,
+    )
+
+    # Get tracks
+    tracks = [
+        track
+        for track in await service.get_children(album_guid, order_by_sequence=True)
+        if can_read_media(current_user, permissions, track)
+    ]
+
+    return AlbumWithTracks(
+        album=MediaItemRead.model_validate(album),
+        tracks=[MediaItemRead.model_validate(track) for track in tracks],
+    )
+
+
+# ==================== Releases ====================
+
+
+@router.get("/{item_guid}/external-links", response_model=MediaExternalLinksResponse)
+async def get_media_external_links(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Return normalized provider URLs for a media item's stored external IDs."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(
+        item_guid,
+        load_files=False,
+        load_releases=False,
+        load_external_ids=True,
+    )
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    items = _external_links_for_media(media_item)
+    return MediaExternalLinksResponse(items=items, total=len(items))
+
+
+@router.get("/external/{provider}/{external_id}", response_model=MediaItemDetail | None)
+async def get_by_external_id(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    provider: str,
+    external_id: str,
+    media_type: MediaType | None = Query(None, description="Filter by media type"),
+):
+    """Get media item by external ID (e.g., TMDB, IGDB)."""
+    service = LibraryService(db)
+
+    media_item = await service.get_by_external_id(
+        provider=provider, external_id=external_id, media_type=media_type
+    )
+
+    if not media_item:
+        raise HTTPException(
+            status_code=404, detail="Media item not found with that external ID"
+        )
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    media_item = await service.get_media_item(
+        media_item.guid,
+        load_files=False,
+        load_releases=False,
+        load_external_ids=True,
+    )
+    return _minimal_media_item_detail(media_item)
+
+
+# ==================== Availability Status ====================
+
+
+@router.patch("/{item_guid}/availability")
+async def update_availability_status(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    item_guid: uuid.UUID,
+    status: AvailabilityStatus,
+):
+    """Update the availability status of a media item."""
+    service = LibraryService(db)
+
+    media_item = await service.get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_mutation_access(current_user, media_item)
+
+    media_item = await service.update_availability_status(item_guid, status)
+
+    return {"message": "Availability status updated", "status": status}
+
+
+# ==================== Stream Information ====================
+
+
+@router.get("/{item_guid}/streams")
+async def get_media_streams(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+    media_source_id: uuid.UUID | None = None,
+):
+    """
+    Get audio, subtitle, and quality options for a media item.
+
+    Returns the available audio streams, subtitle streams, and quality options
+    based on the media item's files and probe data.
+    """
+    service = LibraryService(db)
+    media_item = await service.get_media_item(
+        item_guid, load_files=True, load_releases=True
+    )
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    selected = None
+    if media_source_id is not None:
+        selected = next(
+            (f for f in media_item.files if f.guid == media_source_id), None
+        )
+        if selected is None:
+            raise HTTPException(status_code=404, detail="Media source not found")
+    return MediaStreamOptionsService().build_options(media_item, selected)
+
+
+@router.get("/{item_guid}/media-sources")
+async def get_media_sources(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Return concrete selectable media sources for a media item."""
+    service = LibraryService(db)
+    media_item = await service.get_media_item(item_guid, load_files=True)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    sources = []
+    sorted_files = sorted(
+        media_item.files or [],
+        key=lambda file: (
+            -(file.height or 0),
+            -(file.bitrate or 0),
+            file.file_name or file.file_path,
+        ),
+    )
+    for index, media_file in enumerate(sorted_files):
+        sources.append(
+            {
+                "id": str(media_file.guid),
+                "file_guid": str(media_file.guid),
+                "name": media_file.file_name or media_file.file_path.rsplit("/", 1)[-1],
+                "path": media_file.file_path,
+                "container": media_file.format,
+                "codec": media_file.codec,
+                "quality": media_file.quality,
+                "width": media_file.width,
+                "height": media_file.height,
+                "bitrate": media_file.bitrate,
+                "duration_seconds": media_file.duration,
+                "file_size": media_file.file_size,
+                "is_default": index == 0,
+                "supports_direct_play": True,
+                "supports_direct_stream": True,
+                "download_url": f"/api/media/{media_item.guid}/files/{media_file.guid}/download",
+                "stream_url": f"/api/stream/{media_item.guid}?file_guid={media_file.guid}",
+            }
+        )
+
+    return {
+        "item_guid": str(media_item.guid),
+        "title": media_item.title,
+        "media_type": media_item.media_type.value,
+        "items": sources,
+        "total": len(sources),
+    }
+
+
+@router.post("/{item_guid}/refresh-metadata")
+async def refresh_media_metadata(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    item_guid: uuid.UUID,
+):
+    """
+    Trigger a metadata refresh for a media item.
+
+    This queues a background task to fetch updated metadata from external providers
+    (TMDB for movies/shows, IGDB for games, etc.).
+    """
+    service = LibraryService(db)
+
+    # Verify item exists
+    media_item = await service.get_media_item(
+        item_guid, load_files=False, load_releases=False
+    )
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_mutation_access(current_user, media_item)
+
+    # Queue the refresh task
+    await refresh_media_item_metadata.kiq(str(item_guid))
+
+    return {"message": "Metadata refresh queued", "item_guid": item_guid}
+
+
+# ==================== Availability ====================
+
+
+@router.get("/{item_guid}/availability")
+async def get_media_availability(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Get availability status for a media item. Triggers auto-search if needed."""
+    media_item = await MediaService(db).get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    avail = await availability_service.check_availability(
+        db,
+        media_item,
+        current_user.guid,
+    )
+    return {
+        "status": avail.status,
+        "target_guid": str(avail.target_guid) if avail.target_guid else None,
+        "target_action": avail.target_action,
+        "progress_seconds": avail.progress_seconds,
+        "download_progress": avail.download_progress,
+        "download_status": avail.download_status,
+        "download_phase": getattr(avail, "download_phase", None),
+        "download_status_detail": getattr(avail, "download_status_detail", None),
+        "is_watched": avail.is_watched,
+    }
+
+
+@router.post("/{item_guid}/watch")
+async def toggle_media_watch(
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    item_guid: uuid.UUID,
+):
+    """Toggle watch status for a media item (notify when available)."""
+    # Check media item exists
+    media_item = await MediaService(db).get_media_item(item_guid)
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    # Check if already watching
+    watch = await MediaService(db).get_watch(current_user.guid, item_guid)
+
+    if watch:
+        await db.delete(watch)
+        await db.commit()
+        return {"is_watched": False}
+    else:
+        new_watch = MediaWatch(user_guid=current_user.guid, media_item_guid=item_guid)
+        db.add(new_watch)
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+        return {"is_watched": True}
+
+
+# ==================== Show Resume ====================

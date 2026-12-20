@@ -171,7 +171,7 @@ networks and the automatic choice is wrong.
 
 The pad must be connected **after** the stream starts, or picked up on the next
 frame. Button layout follows the W3C "standard gamepad" mapping; lightrays
-translates it to RetroPad ids in one place (`lightrays/src/input.rs`).
+translates it to RetroPad ids in one place (`services/lightrays/src/input.rs`).
 
 ### Deadzone and D-pad
 
@@ -228,7 +228,7 @@ These systems have no core in the bundled image. There are two distinct cases, a
 
 Neo Geo sets are the exception that works: `neogeo` resolves to `arcade` and runs on FBNeo, provided the `neogeo.zip` BIOS is present.
 
-Adding a system is a code change: register the platform and its aliases, map its ROM extensions, add the core to the retro image, and add a BIOS folder to `_BIOS_DIRS` if the core requires firmware. See `backend/src/streamarr/services/game_platforms.py` and `containers/retro/Containerfile`.
+Adding a system is a code change: register the platform and its aliases, map its ROM extensions, add the core to the retro image, and add a BIOS folder to `_BIOS_DIRS` if the core requires firmware. See `apps/server/src/streamarr/modules/gaming/services/game_platforms.py` and `images/retroarch/Containerfile`.
 
 Two things are easy to get wrong when doing so:
 

@@ -16,7 +16,7 @@ Network=streamarr.network
 # owned by root. See deployment/README.md.
 EnvironmentFile=/etc/streamarr/streamarr.env
 
-Exec=uv run taskiq scheduler streamarr.worker:scheduler
+Exec=uv run taskiq scheduler streamarr.runtime.tasks:scheduler
 
 Environment=DATABASE_URL=postgresql+asyncpg://streamarr:${POSTGRES_PASSWORD}@streamarr-postgres:5432/streamarr
 Environment=REDIS_URL=redis://streamarr-redis:6379/0

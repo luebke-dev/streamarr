@@ -92,6 +92,8 @@ The whole stack builds from the repository root — after a `.env` with at least
 docker compose up -d --build
 ```
 
+The [repository layout](docs/docs/developer-guide/overview.md#monorepo-layout) separates the [server](apps/server/), [client](apps/client/), [Rust services](services/) and [deployment files](deployment/).
+
 Backend is Python (FastAPI) with background workers, frontend is Vue/Quasar, and the downloader and game-streaming services are Rust. The [developer guide](https://streamarr.luebke.dev/developer-guide/overview/) covers running the parts individually, the monorepo layout, tests, and linting.
 
 Follow the [development setup](docs/docs/developer-guide/overview.md#git-hooks) and run `prek install` once per clone. Use [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(setup): keep library edits in the wizard`.

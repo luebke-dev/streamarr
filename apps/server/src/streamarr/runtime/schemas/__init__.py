@@ -1,0 +1,159 @@
+__all__ = [
+    "GenreRead",
+    "AddItemToListRequest",
+    "ListCreate",
+    "ListInteractionRequest",
+    "ListItemCreate",
+    "ListItemRead",
+    "ListItemWithData",
+    "ListRead",
+    "ListStatsResponse",
+    "ListSummaryRead",
+    "ListUpdate",
+    "ListWithUserInteraction",
+    "PaginatedListItemsResponse",
+    "PaginatedListItemsWithDataResponse",
+    "PaginatedListsResponse",
+    "SystemListCreate",
+    "SystemListUpdate",
+    "UserListInteractionCreate",
+    "UserListInteractionRead",
+    "UserListInteractionSummary",
+    "MediaItemRead",
+    "PlayToken",
+    "PlayTokenCreate",
+    "PlayTokenRead",
+    "SearchFacet",
+    "SearchFacets",
+    "SearchHit",
+    "SearchHitsResponse",
+    "SearchRequest",
+    "SearchResponse",
+    "SearchSortBy",
+    "SearchSuggestion",
+    "SearchSuggestionsRequest",
+    "SearchType",
+    "SortOrder",
+    "PaymentHistoryResponse",
+    "StripeWebhookEvent",
+    "SubscriptionPackageCreate",
+    "SubscriptionPackageResponse",
+    "SubscriptionPackageUpdate",
+    "SubscriptionStatsResponse",
+    "SubscriptionValidationResponse",
+    "UserSessionCreate",
+    "UserSessionResponse",
+    "UserSubscriptionCreate",
+    "UserSubscriptionResponse",
+    "UserSubscriptionWithUsage",
+    "UserRead",
+    "ContinueWatchingItem",
+    "PaginatedContinueWatchingResponse",
+    "PaginatedRecentlyWatchedResponse",
+    "PaginatedViewingHistoryResponse",
+    "RecentlyWatchedItem",
+    "UserViewingStats",
+    "ViewingHistoryBase",
+    "ViewingHistoryCreate",
+    "ViewingHistoryRead",
+    "ViewingHistoryUpdate",
+    "ViewingHistoryWithContent",
+]
+
+from streamarr.modules.billing.schemas.subscription import (
+    PaymentHistoryResponse,
+    StripeWebhookEvent,
+    SubscriptionPackageCreate,
+    SubscriptionPackageResponse,
+    SubscriptionPackageUpdate,
+    SubscriptionStatsResponse,
+    SubscriptionValidationResponse,
+    UserSessionCreate,
+    UserSessionResponse,
+    UserSubscriptionCreate,
+    UserSubscriptionResponse,
+    UserSubscriptionWithUsage,
+)
+from streamarr.modules.collections.schemas.list import (
+    AddItemToListRequest,
+    ListCreate,
+    ListInteractionRequest,
+    ListItemCreate,
+    ListItemRead,
+    ListItemWithData,
+    ListRead,
+    ListStatsResponse,
+    ListSummaryRead,
+    ListUpdate,
+    ListWithUserInteraction,
+    PaginatedListItemsResponse,
+    PaginatedListItemsWithDataResponse,
+    PaginatedListsResponse,
+    SystemListCreate,
+    SystemListUpdate,
+    UserListInteractionCreate,
+    UserListInteractionRead,
+    UserListInteractionSummary,
+)
+from streamarr.modules.media.schemas.genre import GenreRead
+from streamarr.modules.media.schemas.media import MediaItemRead
+from streamarr.modules.playback.schemas.play_token import (
+    PlayToken,
+    PlayTokenCreate,
+    PlayTokenRead,
+)
+from streamarr.modules.playback.schemas.viewing_history import (
+    ContinueWatchingItem,
+    PaginatedContinueWatchingResponse,
+    PaginatedRecentlyWatchedResponse,
+    PaginatedViewingHistoryResponse,
+    RecentlyWatchedItem,
+    UserViewingStats,
+    ViewingHistoryBase,
+    ViewingHistoryCreate,
+    ViewingHistoryRead,
+    ViewingHistoryUpdate,
+    ViewingHistoryWithContent,
+)
+from streamarr.modules.search.schemas.search import (
+    SearchFacet,
+    SearchFacets,
+    SearchHit,
+    SearchHitsResponse,
+    SearchRequest,
+    SearchResponse,
+    SearchSortBy,
+    SearchSuggestion,
+    SearchSuggestionsRequest,
+    SearchType,
+    SortOrder,
+)
+from streamarr.modules.users.schemas.user import UserRead
+
+# Rebuild models to resolve forward references
+UserRead.model_rebuild()
+MediaItemRead.model_rebuild()
+ListRead.model_rebuild()
+ListSummaryRead.model_rebuild()
+ListItemRead.model_rebuild()
+ListItemWithData.model_rebuild()
+UserListInteractionRead.model_rebuild()
+PaginatedListsResponse.model_rebuild()
+PaginatedListItemsResponse.model_rebuild()
+PaginatedListItemsWithDataResponse.model_rebuild()
+ListWithUserInteraction.model_rebuild()
+SubscriptionPackageResponse.model_rebuild()
+UserSubscriptionResponse.model_rebuild()
+UserSubscriptionWithUsage.model_rebuild()
+PaymentHistoryResponse.model_rebuild()
+UserSessionResponse.model_rebuild()
+SubscriptionValidationResponse.model_rebuild()
+SubscriptionStatsResponse.model_rebuild()
+ViewingHistoryRead.model_rebuild()
+ViewingHistoryWithContent.model_rebuild()
+ContinueWatchingItem.model_rebuild()
+RecentlyWatchedItem.model_rebuild()
+PaginatedViewingHistoryResponse.model_rebuild()
+PaginatedContinueWatchingResponse.model_rebuild()
+PaginatedRecentlyWatchedResponse.model_rebuild()
+SearchHitsResponse.model_rebuild()

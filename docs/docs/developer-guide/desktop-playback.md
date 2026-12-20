@@ -23,9 +23,9 @@ rather than registering a raw executable that cannot load host native libraries.
 
 ## Embedded Linux build
 
-Linux desktop releases use `frontend/src-tauri/tauri.linux.conf.json`, which adds
+Linux desktop releases use `apps/client/src-tauri/tauri.linux.conf.json`, which adds
 `libmpv` alongside `gamestream`. Other platform configurations are unchanged.
-The explicit build entry is `frontend/src-tauri/scripts/build-embedded-linux.sh`.
+The explicit build entry is `apps/client/src-tauri/scripts/build-embedded-linux.sh`.
 It builds the Quasar assets and the release binary with `custom-protocol`;
 without that feature a binary still points at the development URL.
 
@@ -46,7 +46,7 @@ unless an explicit `STREAMARR_RENDER_FRAME_PATH` is supplied for the isolated te
 exercise HTTPS media with `STREAMARR_CHECK_SERVER` set to the server URL. `STREAMARR_CHECK_START` sets its resume position.
 No credentials or stream URL are printed. Property observers use native numeric
 and boolean formats, independent of GTK/MPV locale.
-Run the local check from `frontend/src-tauri` with FFmpeg and libmpv installed.
+Run the local check from `apps/client/src-tauri` with FFmpeg and libmpv installed.
 
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=960x540:rate=30 \

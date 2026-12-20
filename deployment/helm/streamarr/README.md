@@ -35,7 +35,7 @@ To use the production nginx routing config from this repo:
 ```bash
 helm install streamarr ./deployment/helm/streamarr \
   ... \
-  --set-file backend.proxy.nginxConfig=backend/proxy/nginx.conf
+  --set-file backend.proxy.nginxConfig=images/proxy/nginx.conf
 ```
 
 ## Production: CloudNativePG + transcode pool
@@ -97,7 +97,7 @@ ingress:
 
 The backend's computing service auto-detects Kubernetes when it sees a
 ServiceAccount token at `/var/run/secrets/kubernetes.io/serviceaccount`
-and uses `KubernetesComputingProvider` (`backend/src/streamarr/computing/kubernetes.py`)
+and uses `KubernetesComputingProvider` (`apps/server/src/streamarr/modules/computing/providers/kubernetes.py`)
 to create one Job per task. The chart wires this up with:
 
 * a `ServiceAccount` (`<release>-compute` by default) bound to a `Role`

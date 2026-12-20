@@ -7,15 +7,15 @@ on:
   push:
     branches: [main]
     paths:
-      - "backend/**"
-      - "downloaders/common/**"
-      - "downloaders/usenet/**"
+      - "apps/server/**"
+      - "services/downloaders/common/**"
+      - "services/downloaders/usenet/**"
       - ".github/workflows/backend.yml"
   pull_request:
     paths:
-      - "backend/**"
-      - "downloaders/common/**"
-      - "downloaders/usenet/**"
+      - "apps/server/**"
+      - "services/downloaders/common/**"
+      - "services/downloaders/usenet/**"
       - ".github/workflows/backend.yml"
   workflow_dispatch:
 
@@ -33,36 +33,85 @@ jobs:
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: backend
+        working-directory: apps/server
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
+          cache-dependency-glob: "apps/server/uv.lock"
       - name: Install Python
-        # Reads backend/.python-version (3.13).
+        # Reads apps/server/.python-version (3.13).
         run: uv python install
       - name: Sync dependencies
         run: uv sync --locked --all-groups
       - name: Media architecture checks
         run: >-
           uv run ruff check --isolated --target-version py313 --select C901,F,B006,B023,ASYNC,S110
-          src/streamarr/services/{acquisition_queries,show_resume,media_files,media_hierarchy,play,library_filters,playback_queries,release_rules}.py
-          src/streamarr/worker.py src/streamarr/taskiq_worker.py src/streamarr/workers/{runtime,library_monitor,metadata_match_worker,favorites_monitor_worker,tick_lock}.py src/streamarr/services/{metadata_refresh,playback_session,playback_decision,download,ffmpeg_command}.py
-          src/streamarr/services/{acquisition,auto_download,monitoring,settings,chromaprint,game_platforms,game_platform_backfill}.py
-          src/streamarr/api/v1/ws.py src/streamarr/computing/{docker,kubernetes}.py
-          src/streamarr/libraries/{base,games,quality,video_scoring}.py src/streamarr/services/release_matcher.py src/streamarr/utils/dates.py
-          src/streamarr/indexers/nab.py
-          src/streamarr/api/v1/{acquisition,backups,lightrays,viewing_history,webhooks}.py
-          src/streamarr/services/{recommendation,setup_graphics,media_serializer,viewing_history,media_access}.py
-          src/streamarr/smart_collections/resolver.py src/streamarr/overlays/conditions.py
-          src/streamarr/config.py src/streamarr/services/{metrics_sampler,observability,group,permission,system_settings,websocket,release_search}.py
+          src/streamarr/core/config.py
+          src/streamarr/infrastructure/messaging/broker.py
+          src/streamarr/infrastructure/messaging/tick_lock.py
+          src/streamarr/infrastructure/messaging/websocket.py
+          src/streamarr/infrastructure/observability/listener.py
+          src/streamarr/infrastructure/observability/metrics.py
+          src/streamarr/infrastructure/observability/monitoring.py
+          src/streamarr/infrastructure/observability/sampler.py
+          src/streamarr/modules/*/tasks.py
+          src/streamarr/modules/acquisition/queries.py
+          src/streamarr/modules/acquisition/routes/acquisition.py
+          src/streamarr/modules/acquisition/services/acquisition.py
+          src/streamarr/modules/acquisition/services/auto_download.py
+          src/streamarr/modules/acquisition/services/release_matcher.py
+          src/streamarr/modules/acquisition/services/release_rules.py
+          src/streamarr/modules/acquisition/services/release_search.py
+          src/streamarr/modules/artwork/overlays/conditions.py
+          src/streamarr/modules/collections/jobs/favorites_monitor.py
+          src/streamarr/modules/computing/providers/docker.py
+          src/streamarr/modules/computing/providers/kubernetes.py
+          src/streamarr/modules/downloads/routes/webhooks.py
+          src/streamarr/modules/downloads/services/download.py
+          src/streamarr/modules/gaming/routes/lightrays.py
+          src/streamarr/modules/gaming/services/game_platform_backfill.py
+          src/streamarr/modules/gaming/services/game_platforms.py
+          src/streamarr/modules/indexers/clients/nab.py
+          src/streamarr/modules/libraries/jobs/library_monitor.py
+          src/streamarr/modules/libraries/services/library_filters.py
+          src/streamarr/modules/libraries/types/base.py
+          src/streamarr/modules/libraries/types/games.py
+          src/streamarr/modules/libraries/types/video_scoring.py
+          src/streamarr/modules/libraries/types/quality.py
+          src/streamarr/modules/collections/smart/resolver.py
+          src/streamarr/modules/media/services/media_access.py
+          src/streamarr/modules/media/services/media_hierarchy.py
+          src/streamarr/modules/media/services/media_serializer.py
+          src/streamarr/modules/metadata/jobs/metadata_match.py
+          src/streamarr/modules/metadata/services/metadata_refresh.py
+          src/streamarr/modules/music/services/chromaprint.py
+          src/streamarr/modules/notifications/routes/ws.py
+          src/streamarr/modules/playback/queries.py
+          src/streamarr/modules/playback/routes/viewing_history.py
+          src/streamarr/modules/playback/services/decision.py
+          src/streamarr/modules/playback/services/play.py
+          src/streamarr/modules/playback/services/session.py
+          src/streamarr/modules/playback/services/show_resume.py
+          src/streamarr/modules/playback/services/source_selection.py
+          src/streamarr/modules/playback/services/viewing_history.py
+          src/streamarr/modules/recommendations/services/recommendation.py
+          src/streamarr/modules/settings/services/sections.py
+          src/streamarr/modules/settings/services/store.py
+          src/streamarr/modules/setup/services/setup_graphics.py
+          src/streamarr/modules/storage/routes/backups.py
+          src/streamarr/modules/transcoding/services/ffmpeg_command.py
+          src/streamarr/modules/users/services/group.py
+          src/streamarr/modules/users/services/permission.py
+          src/streamarr/runtime/tasks.py
+          src/streamarr/runtime/worker.py
+          src/streamarr/shared/dates.py
       - name: Ruff production sources
         run: uv run ruff check --output-format=github src
       - name: Ruff tests and migrations
         continue-on-error: true
-        run: uv run ruff check --output-format=github tests alembic
+        run: uv run ruff check --output-format=github tests migrations
       - name: Type-check media services and worker boundaries
         run: uv run mypy @mypy-core.txt
       - name: mypy
@@ -75,12 +124,12 @@ jobs:
     timeout-minutes: 60
     defaults:
       run:
-        working-directory: backend
+        working-directory: apps/server
     services:
       # tests/conftest.py points DATABASE_URL at in-memory SQLite, but a large
       # part of the suite talks to a real Redis (db 15) and fails with
       # "Error 111 connecting to localhost:6379" without one. Image matches the
-      # redis service in docker-compose.yml.
+      # redis service in compose.dev.yaml.
       redis:
         image: docker.io/library/redis:7-alpine@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
         ports:
@@ -95,7 +144,7 @@ jobs:
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
-          cache-dependency-glob: "backend/uv.lock"
+          cache-dependency-glob: "apps/server/uv.lock"
       - name: Install Python
         run: uv python install
       - name: Sync dependencies
@@ -104,26 +153,26 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
-          cargo build --locked --manifest-path ../downloaders/usenet/Cargo.toml
+          cargo build --locked --manifest-path ../../services/downloaders/usenet/Cargo.toml
       - name: Media regression suite
         env:
           SECRET_KEY: github-actions-throwaway-secret-not-used-for-anything
           PYTEST_REDIS_URL: redis://localhost:6379/15
         run: >-
-          uv run pytest -q tests/api/test_media_invariants.py tests/test_architecture.py tests/test_tick_lock.py
-          tests/test_acquisition.py tests/test_acquisition_flow.py
-          tests/test_media_hierarchy.py tests/test_metadata_refresh_service.py
-          tests/test_playback_session_start_position.py tests/test_ffmpeg_command.py
-          tests/test_video_scoring.py tests/test_newznab.py
-          tests/test_library_service.py::test_media_page_and_count_share_filters_and_stable_order
-          tests/test_service_play.py::test_release_flags_are_scoped_to_the_requested_item
-          tests/test_service_play.py::test_invalid_probe_queues_refresh
-          tests/test_service_play.py::test_language_order_and_subtitle_fallback
-          tests/test_service_media.py::test_scoring_is_request_local_and_preserves_equal_rank_order
-          tests/test_service_media.py::test_missing_plugin_still_respects_required_links
+          uv run pytest -q tests/api/test_media_invariants.py tests/architecture/test_architecture.py tests/runtime/test_tick_lock.py
+          tests/acquisition/test_acquisition.py tests/acquisition/test_acquisition_flow.py
+          tests/media/test_media_hierarchy.py tests/metadata/test_metadata_refresh_service.py
+          tests/playback/test_playback_session_start_position.py tests/transcoding/test_ffmpeg_command.py
+          tests/libraries/test_video_scoring.py tests/indexers/test_newznab.py
+          tests/libraries/test_library_service.py::test_media_page_and_count_share_filters_and_stable_order
+          tests/playback/test_service_play.py::test_release_flags_are_scoped_to_the_requested_item
+          tests/playback/test_service_play.py::test_invalid_probe_queues_refresh
+          tests/playback/test_service_play.py::test_language_order_and_subtitle_fallback
+          tests/media/test_service_media.py::test_scoring_is_request_local_and_preserves_equal_rank_order
+          tests/media/test_service_media.py::test_missing_plugin_still_respects_required_links
       - name: pytest
         env:
-          # streamarr.config calls sys.exit(1) at import time without this.
+          # streamarr.core.config calls sys.exit(1) at import time without this.
           # CI-only throwaway value; the real key lives in the deployment env.
           SECRET_KEY: github-actions-throwaway-secret-not-used-for-anything
           PYTEST_REDIS_URL: redis://localhost:6379/15

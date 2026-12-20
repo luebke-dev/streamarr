@@ -14,8 +14,8 @@ fest (libmpv bzw. GStreamer), aber nicht die *Shell* darum.
 
 | Randbedingung | Wert | Quelle |
 |---|---|---|
-| Bestehende UI | 41 511 Zeilen `.vue`, 15 570 Zeilen `.js`, 7 310 Zeilen i18n | `frontend/src` |
-| Medien müssen nativ dekodiert werden | WebView-`<video>` kann kein HEVC (WebKitGTK), kein HDR, kein Audio-Passthrough | Tauri/WebKitGTK-Issues, `lightrays/src/encoder.rs`-Notiz |
+| Bestehende UI | 41 511 Zeilen `.vue`, 15 570 Zeilen `.js`, 7 310 Zeilen i18n | `apps/client/src` |
+| Medien müssen nativ dekodiert werden | WebView-`<video>` kann kein HEVC (WebKitGTK), kein HDR, kein Audio-Passthrough | Tauri/WebKitGTK-Issues, `services/lightrays/src/encoder.rs`-Notiz |
 | Spiele brauchen nativen WebRTC-Stack | WebKitGTK-WebRTC nur experimentell | webkit.org #274711, wry #85 |
 | Spiele brauchen rohe Gamepads | WebKitGTK nutzt libmanette, unzuverlässig | tauri-plugin-gamepad README |
 | Zielsystem des Entwicklers | **Wayland**, AMD Strix Halo | `XDG_SESSION_TYPE=wayland` |
@@ -132,7 +132,7 @@ Die naheliegende Annahme ist die umgekehrte — „self-hosted, also liefert der
 Server auch die App aus". Sie trägt nicht:
 
 - **Die App ist ein Client, kein Bestandteil einer Instanz.** `ProfileStore`
-  hält eine *Liste* von Servern (`frontend/src-tauri/player/src/profile.rs`); keiner davon
+  hält eine *Liste* von Servern (`apps/client/src-tauri/player/src/profile.rs`); keiner davon
   ist der „Hauptserver". Welcher sollte den Update-Feed bestimmen?
 - **Es wäre eine Codeverteilung durch Dritte.** Wer die Adresse eintippt, deren
   Feed die App folgt, könnte beliebigen Code auf das Gerät schieben. Das ist
@@ -140,7 +140,7 @@ Server auch die App aus". Sie trägt nicht:
 - **Jede Instanz müsste Bundles mitpflegen.** Für ein selbstgehostetes Projekt
   wäre das eine dauerhafte Last ohne Gegenwert.
 - **Es gibt nicht einmal eine Versionskopplung.** Gemessen: der Server prüft die
-  Client-Version nicht (kein `X-Client-Version` in `backend/src/streamarr`).
+  Client-Version nicht (kein `X-Client-Version` in `apps/server/src/streamarr`).
   App- und Serverversion sind unabhängig; beide lesen heute zufällig
   `2026.2.1`, aber nichts verbindet sie. Ein instanzgebundener Feed würde eine
   Abhängigkeit erfinden, die es nicht gibt.

@@ -1,0 +1,839 @@
+"""Elasticsearch service for full-text search of movies, shows and books."""
+
+import asyncio
+import logging
+import os
+import socket
+import time
+from collections.abc import Callable
+from typing import Any
+from uuid import UUID
+
+from elasticsearch import AsyncElasticsearch
+from elasticsearch.exceptions import ConnectionError, NotFoundError
+from sqlalchemy import inspect as sa_inspect
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import async_object_session
+from sqlalchemy.orm import selectinload
+
+from streamarr.core.config import settings
+from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.search.schemas.search import SearchRequest, SearchType
+
+logger = logging.getLogger(__name__)
+
+# Max items per bulk request. Keeps memory and request size predictable when a
+# caller passes a "full library" list (tens of thousands of rows).
+_BULK_CHUNK_SIZE = 500
+
+
+def _safe_related(obj: Any, attr: str) -> list:
+    """Return a relationship collection, or ``[]`` when it is not loaded.
+
+    Accessing an unloaded lazy relationship raises in an async context, and
+    test doubles may not carry the attribute at all — either way we treat it
+    as empty rather than letting a single item blow up a whole bulk request.
+    """
+    try:
+        value = getattr(obj, attr)
+    except Exception:
+        return []
+    if value is None:
+        return []
+    try:
+        return list(value)
+    except TypeError:
+        return []
+
+
+def _genres_doc(item: MediaItem) -> list[dict[str, Any]]:
+    """Build the nested ``genres`` sub-document (drives the genre facet filter)."""
+    return [{"id": g.id, "name": g.name} for g in _safe_related(item, "genres")]
+
+
+def _external_ids_doc(item: MediaItem) -> dict[str, Any]:
+    """Build the ``external_ids`` sub-document (drives TMDB/IMDb ID lookups)."""
+    ids: dict[str, Any] = {}
+    for ext in _safe_related(item, "external_ids"):
+        provider = getattr(ext, "provider", None)
+        if provider == "tmdb":
+            ids["tmdb_id"] = ext.external_id
+        elif provider == "imdb":
+            ids["imdb_id"] = ext.external_id
+    return ids
+
+
+async def _ensure_facets_loaded(items: list[MediaItem]) -> None:
+    """Eager-load ``genres`` + ``external_ids`` onto ORM items sharing a session.
+
+    The full-reindex path hands us items fetched without these relationships.
+    Loading them here — one selectin round-trip per chunk — is what makes genre
+    filters and ID lookups work after a bulk reindex. No-op for detached
+    objects or non-ORM test doubles.
+    """
+    try:
+        pending: list[MediaItem] = []
+        for item in items:
+            try:
+                unloaded = sa_inspect(item).unloaded
+            except Exception:
+                # Not an ORM instance (e.g. a MagicMock in tests).
+                return
+            if "genres" in unloaded or "external_ids" in unloaded:
+                pending.append(item)
+        if not pending:
+            return
+        session = async_object_session(pending[0])
+        if session is None:
+            return
+        guids = [item.guid for item in pending]
+        # Re-querying the same session with selectinload populates the
+        # identity-mapped instances in place, so the objects the caller holds
+        # gain their genres/external_ids collections.
+        await session.execute(
+            select(MediaItem)
+            .where(MediaItem.guid.in_(guids))
+            .options(
+                selectinload(MediaItem.genres),
+                selectinload(MediaItem.external_ids),
+            )
+        )
+    except Exception as exc:
+        logger.debug("Facet preload skipped: %s", exc)
+
+
+def _book_doc(book: MediaItem) -> dict[str, Any]:
+    work = next(
+        (ext.external_id for ext in _safe_related(book, "external_ids") if ext.provider == "openlibrary"),
+        None,
+    )
+    return {
+        "id": str(book.guid),
+        "title": book.title,
+        "description": book.description,
+        "release_date": book.release_date.isoformat() if book.release_date else None,
+        "poster_path": book.poster_path,
+        "genres": _genres_doc(book),
+        "external_ids": {"openlibrary_id": work} if work else {},
+        "created_at": book.created_at.isoformat() if book.created_at else None,
+        "updated_at": book.updated_at.isoformat() if book.updated_at else None,
+    }
+
+
+def _movie_doc(movie: MediaItem) -> dict[str, Any]:
+    """Build the Elasticsearch document for a movie (shared by single + bulk)."""
+    return {
+        "id": str(movie.guid),
+        "title": movie.title,
+        "original_title": movie.original_title,
+        "description": movie.description,
+        "tagline": movie.tagline,
+        "release_date": movie.release_date.isoformat()
+        if movie.release_date
+        else None,
+        "poster_path": movie.poster_path,
+        "backdrop_path": movie.backdrop_path,
+        "availability_status": movie.availability_status,
+        "genres": _genres_doc(movie),
+        "external_ids": _external_ids_doc(movie),
+        "created_at": movie.created_at.isoformat() if movie.created_at else None,
+        "updated_at": movie.updated_at.isoformat() if movie.updated_at else None,
+    }
+
+
+def _show_doc(show: MediaItem) -> dict[str, Any]:
+    """Build the Elasticsearch document for a show (shared by single + bulk).
+
+    The unified ``MediaItem`` stores the air date in ``release_date``; it is
+    mapped onto the ``first_air_date`` field the show index/query expect.
+    """
+    return {
+        "id": str(show.guid),
+        "title": show.title,
+        "original_title": show.original_title,
+        "description": show.description,
+        "tagline": show.tagline,
+        "first_air_date": show.release_date.isoformat()
+        if show.release_date
+        else None,
+        "poster_path": show.poster_path,
+        "backdrop_path": show.backdrop_path,
+        "genres": _genres_doc(show),
+        "external_ids": _external_ids_doc(show),
+        "created_at": show.created_at.isoformat() if show.created_at else None,
+        "updated_at": show.updated_at.isoformat() if show.updated_at else None,
+    }
+
+
+class ElasticsearchService:
+    """Service wrapping Elasticsearch operations."""
+
+    def __init__(self):
+        self.client: AsyncElasticsearch | None = None
+        self.index_prefix = settings.elasticsearch.index_prefix
+
+    async def initialize(self) -> None:
+        """Initialise the Elasticsearch connection.
+
+        On any ping failure (transport error or non-2xx response — for
+        example a 400 from a version-mismatched server) the client is set
+        to ``None``. Every search call site already short-circuits when
+        ``self.client is None`` and falls back to the local DB; leaving a
+        zombie client behind otherwise lets every search 500 silently.
+        """
+        if os.getenv("STREAMARR_COMPOSE") and settings.elasticsearch.host == "elasticsearch":
+            try:
+                await asyncio.get_running_loop().getaddrinfo("elasticsearch", 9200)
+            except socket.gaierror:
+                logger.info("Search profile absent, using PostgreSQL")
+                return
+        client: AsyncElasticsearch | None = None
+        try:
+            client = AsyncElasticsearch(
+                hosts=[
+                    f"http://{settings.elasticsearch.host}:{settings.elasticsearch.port}"
+                ],
+                verify_certs=settings.elasticsearch.verify_certs,
+                request_timeout=settings.elasticsearch.timeout,
+                max_retries=settings.elasticsearch.max_retries,
+            )
+
+            ping_ok = False
+            try:
+                ping_ok = await client.ping()
+            except Exception as ping_err:
+                logger.error("Elasticsearch ping raised: %s", ping_err)
+
+            if ping_ok:
+                self.client = client
+                logger.info("Elasticsearch connection established")
+                await self._create_indices()
+            else:
+                logger.error(
+                    "Elasticsearch ping failed; disabling client. "
+                    "Search will fall back to local DB."
+                )
+                try:
+                    await client.close()
+                except Exception as exc:
+                    logger.debug("Search client close failed (%s)", type(exc).__name__)
+                self.client = None
+
+        except ConnectionError as e:
+            logger.error("Elasticsearch connection error: %s", e)
+            self.client = None
+            if client is not None:
+                try:
+                    await client.close()
+                except Exception as exc:
+                    logger.debug("Search client close failed (%s)", type(exc).__name__)
+
+    async def close(self) -> None:
+        """Close the Elasticsearch connection."""
+        if self.client:
+            await self.client.close()
+
+    async def _create_indices(self) -> None:
+        """Create the Elasticsearch indices for movies and shows."""
+        movie_mapping = {
+            "mappings": {
+                "properties": {
+                    "id": {"type": "keyword"},
+                    "title": {
+                        "type": "text",
+                        "analyzer": "standard",
+                        "fields": {
+                            "keyword": {"type": "keyword"},
+                            "suggest": {"type": "completion"},
+                        },
+                    },
+                    "original_title": {
+                        "type": "text",
+                        "analyzer": "standard",
+                        "fields": {"keyword": {"type": "keyword"}},
+                    },
+                    "description": {"type": "text", "analyzer": "standard"},
+                    "tagline": {"type": "text", "analyzer": "standard"},
+                    "release_date": {"type": "date"},
+                    "runtime": {"type": "integer"},
+                    "rating": {"type": "float"},
+                    "vote_count": {"type": "integer"},
+                    "popularity": {"type": "float"},
+                    "genres": {
+                        "type": "nested",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name": {"type": "keyword"},
+                        },
+                    },
+                    "external_ids": {
+                        "type": "object",
+                        "properties": {
+                            "tmdb_id": {"type": "integer"},
+                            "imdb_id": {"type": "keyword"},
+                        },
+                    },
+                    "created_at": {"type": "date"},
+                    "updated_at": {"type": "date"},
+                }
+            }
+        }
+
+        show_mapping = {
+            "mappings": {
+                "properties": {
+                    "id": {"type": "keyword"},
+                    "title": {
+                        "type": "text",
+                        "analyzer": "standard",
+                        "fields": {
+                            "keyword": {"type": "keyword"},
+                            "suggest": {"type": "completion"},
+                        },
+                    },
+                    "original_title": {
+                        "type": "text",
+                        "analyzer": "standard",
+                        "fields": {"keyword": {"type": "keyword"}},
+                    },
+                    "description": {"type": "text", "analyzer": "standard"},
+                    "tagline": {"type": "text", "analyzer": "standard"},
+                    "first_air_date": {"type": "date"},
+                    "last_air_date": {"type": "date"},
+                    "status": {"type": "keyword"},
+                    "rating": {"type": "float"},
+                    "vote_count": {"type": "integer"},
+                    "popularity": {"type": "float"},
+                    "number_of_seasons": {"type": "integer"},
+                    "number_of_episodes": {"type": "integer"},
+                    "genres": {
+                        "type": "nested",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name": {"type": "keyword"},
+                        },
+                    },
+                    "external_ids": {
+                        "type": "object",
+                        "properties": {
+                            "tmdb_id": {"type": "integer"},
+                            "imdb_id": {"type": "keyword"},
+                        },
+                    },
+                    "created_at": {"type": "date"},
+                    "updated_at": {"type": "date"},
+                }
+            }
+        }
+
+        book_mapping = {
+            "mappings": {
+                "properties": {
+                    "id": {"type": "keyword"},
+                    "title": {
+                        "type": "text",
+                        "analyzer": "standard",
+                        "fields": {
+                            "keyword": {"type": "keyword"},
+                            "suggest": {"type": "completion"},
+                        },
+                    },
+                    "description": {"type": "text", "analyzer": "standard"},
+                    "release_date": {"type": "date"},
+                    "poster_path": {"type": "keyword"},
+                    "genres": {
+                        "type": "nested",
+                        "properties": {
+                            "id": {"type": "integer"},
+                            "name": {"type": "keyword"},
+                        },
+                    },
+                    "external_ids": {
+                        "type": "object",
+                        "properties": {
+                            "openlibrary_id": {"type": "keyword"},
+                        },
+                    },
+                    "created_at": {"type": "date"},
+                    "updated_at": {"type": "date"},
+                }
+            }
+        }
+
+        # Indizes erstellen falls sie nicht existieren
+        movie_index = f"{self.index_prefix}_movies"
+        show_index = f"{self.index_prefix}_shows"
+        book_index = f"{self.index_prefix}_books"
+
+        try:
+            if not await self.client.indices.exists(index=movie_index):
+                await self.client.indices.create(index=movie_index, body=movie_mapping)
+                logger.info("Movie-Index '%s' erstellt", movie_index)
+
+            if not await self.client.indices.exists(index=show_index):
+                await self.client.indices.create(index=show_index, body=show_mapping)
+                logger.info("Show-Index '%s' erstellt", show_index)
+
+            if not await self.client.indices.exists(index=book_index):
+                await self.client.indices.create(index=book_index, body=book_mapping)
+                logger.info("Book-Index '%s' erstellt", book_index)
+
+        except Exception as e:
+            logger.error("Fehler beim Erstellen der Indizes: %s", e)
+
+    async def _index_one(
+        self, kind: str, item: MediaItem, document: Callable[[MediaItem], dict[str, Any]]
+    ) -> bool:
+        if not self.client:
+            return False
+        try:
+            await _ensure_facets_loaded([item])
+            await self.client.index(
+                index=f"{self.index_prefix}_{kind}", id=str(item.guid), body=document(item)
+            )
+            return True
+        except Exception:
+            logger.exception("Failed to index %s item %s", kind, item.guid)
+            return False
+
+    async def index_movie(self, movie: MediaItem) -> bool:
+        return await self._index_one("movies", movie, _movie_doc)
+
+    async def index_show(self, show: MediaItem) -> bool:
+        return await self._index_one("shows", show, _show_doc)
+
+    async def index_book(self, book: MediaItem) -> bool:
+        return await self._index_one("books", book, _book_doc)
+
+    async def index_media_item(self, item: MediaItem) -> bool:
+        """Index a single media item into the index matching its media type.
+
+        Only the media types that have an index (movies, shows, books) are
+        handled; anything else (episodes, games, music, ...) is a no-op.
+        """
+        media_type = getattr(item.media_type, "value", str(item.media_type))
+        if media_type == "MOVIES":
+            return await self.index_movie(item)
+        if media_type == "SHOWS":
+            return await self.index_show(item)
+        if media_type == "BOOKS":
+            return await self.index_book(item)
+        return False
+
+    async def delete_media_item(self, item_guid: UUID, media_type: Any) -> bool:
+        """Remove a single item from the index matching its media type."""
+        media_type = getattr(media_type, "value", str(media_type))
+        if media_type == "MOVIES":
+            return await self.delete_movie(item_guid)
+        if media_type == "SHOWS":
+            return await self.delete_show(item_guid)
+        if media_type == "BOOKS":
+            return await self._delete_document("books", item_guid)
+        return False
+
+    # ── Shared query-building helpers ────────────────────────────────────
+    #
+    # ``search_movies``, ``search_shows`` and ``search_all`` used to each
+    # rebuild the same match/fuzzy query, genre + year filters, sort array and
+    # hit post-processing. They now share these helpers; only the index name,
+    # the date field (release_date vs first_air_date) and single- vs
+    # multi-index specifics differ.
+
+    @staticmethod
+    def _empty_result(search_request: SearchRequest, took: int = 0) -> dict[str, Any]:
+        """Uniform empty / zero-hit response payload."""
+        return {
+            "hits": [],
+            "total": 0,
+            "page": search_request.page,
+            "per_page": search_request.per_page,
+            "total_pages": 0,
+            "query": search_request.query,
+            "search_type": search_request.search_type,
+            "took": took,
+        }
+
+    @staticmethod
+    def _base_match_query(search_request: SearchRequest) -> dict[str, Any]:
+        """Multi-field boosted match query (+ optional fuzzy expansion)."""
+        search_query = {
+            "bool": {
+                "should": [
+                    {"match": {"title": {"query": search_request.query, "boost": 3.0}}},
+                    {
+                        "match": {
+                            "original_title": {
+                                "query": search_request.query,
+                                "boost": 2.0,
+                            }
+                        }
+                    },
+                    {
+                        "match": {
+                            "description": {
+                                "query": search_request.query,
+                                "boost": 1.0,
+                            }
+                        }
+                    },
+                    {
+                        "match": {
+                            "tagline": {"query": search_request.query, "boost": 1.5}
+                        }
+                    },
+                ],
+                "minimum_should_match": 1,
+            }
+        }
+        if search_request.fuzzy:
+            search_query["bool"]["should"].extend(
+                [
+                    {
+                        "fuzzy": {
+                            "title": {
+                                "value": search_request.query,
+                                "fuzziness": "AUTO",
+                                "boost": 0.5,
+                            }
+                        }
+                    },
+                    {
+                        "fuzzy": {
+                            "original_title": {
+                                "value": search_request.query,
+                                "fuzziness": "AUTO",
+                                "boost": 0.3,
+                            }
+                        }
+                    },
+                ]
+            )
+        return search_query
+
+    @staticmethod
+    def _genres_filter(genres) -> dict[str, Any] | None:
+        """Nested genre-name terms filter, or None when no genres requested."""
+        if not genres:
+            return None
+        return {
+            "nested": {
+                "path": "genres",
+                "query": {"terms": {"genres.name": genres}},
+            }
+        }
+
+    @staticmethod
+    def _date_range(search_request: SearchRequest) -> dict[str, str] | None:
+        """gte/lte date-range dict from the year_from/year_to filters."""
+        if not (search_request.year_from or search_request.year_to):
+            return None
+        date_range: dict[str, str] = {}
+        if search_request.year_from:
+            date_range["gte"] = f"{search_request.year_from}-01-01"
+        if search_request.year_to:
+            date_range["lte"] = f"{search_request.year_to}-12-31"
+        return date_range
+
+    @staticmethod
+    def _highlight_config() -> dict[str, Any]:
+        return {
+            "fields": {
+                "title": {},
+                "original_title": {},
+                "description": {"fragment_size": 150},
+            }
+        }
+
+    @staticmethod
+    def _single_index_sort(search_request: SearchRequest, date_field: str) -> list:
+        """Sort array for a single-index search (movies or shows)."""
+        sort_field = "_score"
+        sort_order = "desc"
+
+        if search_request.sort_by:
+            if search_request.sort_by == "title":
+                sort_field = "title.keyword"
+            elif search_request.sort_by == "rating":
+                sort_field = "rating"
+            elif search_request.sort_by == "release_date":
+                sort_field = date_field
+            elif search_request.sort_by == "popularity":
+                sort_field = "_score"
+
+        if search_request.sort_order:
+            sort_order = search_request.sort_order
+
+        sort_array = [{"_score": {"order": "desc"}}]
+        if sort_field != "_score":
+            sort_array.append(
+                {sort_field: {"order": sort_order, "unmapped_type": "float"}}
+            )
+        sort_array.append({date_field: {"order": "desc", "unmapped_type": "date"}})
+        return sort_array
+
+    @staticmethod
+    def _process_hits(response: dict, *, include_index: bool = False) -> list[dict]:
+        """Normalise ES hits: rename id→guid, attach score/index/highlight."""
+        hits = []
+        for hit in response["hits"]["hits"]:
+            data = hit["_source"]
+            # Rename "id" field to "guid" for schema compatibility.
+            if "id" in data:
+                data["guid"] = data.pop("id")
+            data["score"] = hit["_score"]
+            if include_index:
+                data["_index"] = hit["_index"]  # index info for the frontend
+            if "highlight" in hit:
+                data["highlight"] = hit["highlight"]
+            hits.append(data)
+        return hits
+
+    def _search_response(
+        self,
+        response: dict,
+        search_request: SearchRequest,
+        start_time: float,
+        *,
+        include_index: bool = False,
+    ) -> dict[str, Any]:
+        """Assemble the paginated response dict from a raw ES response."""
+        hits = self._process_hits(response, include_index=include_index)
+        total = response["hits"]["total"]["value"]
+        total_pages = (
+            total + search_request.per_page - 1
+        ) // search_request.per_page
+        took = int((time.time() - start_time) * 1000)
+        return {
+            "hits": hits,
+            "total": total,
+            "page": search_request.page,
+            "per_page": search_request.per_page,
+            "total_pages": total_pages,
+            "query": search_request.query,
+            "search_type": search_request.search_type,
+            "took": took,
+        }
+
+    async def _search_single_index(
+        self,
+        index_name: str,
+        search_request: SearchRequest,
+        date_field: str,
+    ) -> dict[str, Any]:
+        """Run a single-index full-text search (shared by movies + shows)."""
+        start_time = time.time()
+
+        if not self.client:
+            return self._empty_result(search_request)
+
+        try:
+            offset = (search_request.page - 1) * search_request.per_page
+
+            search_query = self._base_match_query(search_request)
+
+            filter_clauses = []
+            genres_filter = self._genres_filter(search_request.genres)
+            if genres_filter:
+                filter_clauses.append(genres_filter)
+            date_range = self._date_range(search_request)
+            if date_range is not None:
+                filter_clauses.append({"range": {date_field: date_range}})
+            if filter_clauses:
+                search_query["bool"]["filter"] = filter_clauses
+
+            response = await self.client.search(
+                index=index_name,
+                body={
+                    "query": search_query,
+                    "from": offset,
+                    "size": search_request.per_page,
+                    "sort": self._single_index_sort(search_request, date_field),
+                    "highlight": self._highlight_config(),
+                },
+            )
+            return self._search_response(response, search_request, start_time)
+
+        except Exception as e:
+            logger.error("Fehler bei der Suche (%s): %s", index_name, e)
+            return self._empty_result(
+                search_request, int((time.time() - start_time) * 1000)
+            )
+
+    async def search_movies(self, search_request: SearchRequest) -> dict[str, Any]:
+        """Sucht nach Filmen mit Full-Text-Search."""
+        return await self._search_single_index(
+            f"{self.index_prefix}_movies", search_request, "release_date"
+        )
+
+    async def search_shows(self, search_request: SearchRequest) -> dict[str, Any]:
+        """Sucht nach Serien mit Full-Text-Search."""
+        return await self._search_single_index(
+            f"{self.index_prefix}_shows", search_request, "first_air_date"
+        )
+
+    async def _delete_document(self, kind: str, guid: UUID) -> bool:
+        if not self.client:
+            return False
+        try:
+            await self.client.delete(index=f"{self.index_prefix}_{kind}", id=str(guid))
+        except NotFoundError:
+            return True
+        except Exception:
+            logger.exception("Failed to delete %s item %s", kind, guid)
+            return False
+        return True
+
+    async def delete_movie(self, movie_id: UUID) -> bool:
+        return await self._delete_document("movies", movie_id)
+
+    async def delete_show(self, show_id: UUID) -> bool:
+        return await self._delete_document("shows", show_id)
+
+    async def _bulk_index(
+        self, kind: str, items: list[MediaItem], document: Callable[[MediaItem], dict[str, Any]]
+    ) -> dict[str, int]:
+        if not self.client or not items:
+            return {"success": 0, "failed": 0}
+        index_name = f"{self.index_prefix}_{kind}"
+        success = 0
+        for offset in range(0, len(items), _BULK_CHUNK_SIZE):
+            chunk = items[offset : offset + _BULK_CHUNK_SIZE]
+            try:
+                await _ensure_facets_loaded(chunk)
+                actions: list[Any] = []
+                for item in chunk:
+                    actions.append({"index": {"_index": index_name, "_id": str(item.guid)}})
+                    actions.append(document(item))
+                response = await self.client.bulk(operations=actions)
+                success += sum(
+                    row.get("index", {}).get("status") in (200, 201)
+                    for row in response["items"][:len(chunk)]
+                )
+            except Exception:
+                logger.exception("Failed to index %s at offset %d", kind, offset)
+        failed = len(items) - success
+        if failed:
+            logger.warning("%s: %d of %d documents failed indexing", kind, failed, len(items))
+        return {"success": success, "failed": failed}
+
+    async def bulk_index_movies(self, movies: list[MediaItem]) -> dict[str, int]:
+        return await self._bulk_index("movies", movies, _movie_doc)
+
+    async def bulk_index_shows(self, shows: list[MediaItem]) -> dict[str, int]:
+        return await self._bulk_index("shows", shows, _show_doc)
+
+    async def bulk_index_books(self, books: list[MediaItem]) -> dict[str, int]:
+        return await self._bulk_index("books", books, _book_doc)
+
+    @staticmethod
+    def _multi_index_sort(search_request: SearchRequest) -> list:
+        """Sort array for the multi-index search (movies + shows + books)."""
+        sort_field: Any = "_score"
+        sort_order = "desc"
+
+        if search_request.sort_by:
+            if search_request.sort_by == "title":
+                sort_field = "title.keyword"
+            elif search_request.sort_by == "rating":
+                sort_field = "rating"
+            elif search_request.sort_by == "release_date":
+                # For multi-index search, use a script that considers both date fields.
+                sort_field = {
+                    "_script": {
+                        "type": "number",
+                        "script": {
+                            "source": "doc.containsKey('release_date') && !doc['release_date'].empty ? doc['release_date'].value.millis : (doc.containsKey('first_air_date') && !doc['first_air_date'].empty ? doc['first_air_date'].value.millis : 0)"
+                        },
+                        "order": sort_order,
+                    }
+                }
+            elif search_request.sort_by == "popularity":
+                sort_field = "_score"
+
+        if search_request.sort_order:
+            sort_order = search_request.sort_order
+
+        sort_array = [{"_score": {"order": "desc"}}]
+        if sort_field != "_score":
+            if isinstance(sort_field, str):
+                sort_array.append(
+                    {sort_field: {"order": sort_order, "unmapped_type": "float"}}
+                )
+            else:
+                sort_array.append(sort_field)
+        return sort_array
+
+    async def search_all(self, search_request: SearchRequest) -> dict[str, Any]:
+        """Unified search across all content (movies and shows)."""
+        start_time = time.time()
+
+        if not self.client:
+            return self._empty_result(search_request)
+
+        try:
+            # Delegate the single-type searches to their dedicated builders.
+            if search_request.search_type == SearchType.MOVIES:
+                return await self.search_movies(search_request)
+            if search_request.search_type == SearchType.SHOWS:
+                return await self.search_shows(search_request)
+
+            if search_request.search_type == SearchType.BOOKS:
+                return await self._search_single_index(
+                    f"{self.index_prefix}_books", search_request, "release_date"
+                )
+
+            # ALL (and any unexpected type): search every index.
+            indices = [
+                f"{self.index_prefix}_movies",
+                f"{self.index_prefix}_shows",
+                f"{self.index_prefix}_books",
+            ]
+
+            offset = (search_request.page - 1) * search_request.per_page
+
+            search_query = self._base_match_query(search_request)
+
+            filter_clauses = []
+            genres_filter = self._genres_filter(search_request.genres)
+            if genres_filter:
+                filter_clauses.append(genres_filter)
+            date_range = self._date_range(search_request)
+            if date_range is not None:
+                # For multi-index search, consider both date fields.
+                filter_clauses.append(
+                    {
+                        "bool": {
+                            "should": [
+                                {"range": {"release_date": date_range}},
+                                {"range": {"first_air_date": date_range}},
+                            ]
+                        }
+                    }
+                )
+            if filter_clauses:
+                search_query["bool"]["filter"] = filter_clauses
+
+            # Execute the Elasticsearch query across multiple indices.
+            response = await self.client.search(
+                index=indices,
+                body={
+                    "query": search_query,
+                    "from": offset,
+                    "size": search_request.per_page,
+                    "sort": self._multi_index_sort(search_request),
+                    "highlight": self._highlight_config(),
+                },
+            )
+            return self._search_response(
+                response, search_request, start_time, include_index=True
+            )
+
+        except Exception as e:
+            logger.error("Fehler bei der einheitlichen Suche: %s", e)
+            return self._empty_result(
+                search_request, int((time.time() - start_time) * 1000)
+            )
+
+
+# Singleton instance for module-level use.
+elasticsearch_service = ElasticsearchService()

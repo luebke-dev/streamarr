@@ -1,8 +1,8 @@
 {{/*
 nginx proxy that fronts backend-python. Override the default config by
-loading backend/proxy/nginx.conf via:
+loading images/proxy/nginx.conf via:
 
-    helm install ... --set-file backend.proxy.nginxConfig=backend/proxy/nginx.conf
+    helm install ... --set-file backend.proxy.nginxConfig=images/proxy/nginx.conf
 
 When unset we render a minimal default that forwards everything to
 backend-python.

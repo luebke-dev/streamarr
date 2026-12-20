@@ -7,7 +7,7 @@
 ## Kontext
 
 Die App startet mpv heute als **eigenen Prozess** und steuert ihn über JSON-IPC
-(`frontend/src-tauri/player/src/mpv.rs`). Das Video erscheint in einem **eigenen Vollbild-Fenster**,
+(`apps/client/src-tauri/player/src/mpv.rs`). Das Video erscheint in einem **eigenen Vollbild-Fenster**,
 die Oberfläche verschwindet dahinter. Gemessen und belegt: Direct Play über
 `GET /api/stream/file?token=…`, `VO: [gpu-next]`, Positions- und Spurmeldungen kommen
 zurück.

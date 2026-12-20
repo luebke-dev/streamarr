@@ -54,7 +54,7 @@ spec:
             - run
             - python
             - -m
-            - streamarr.taskiq_worker
+            - streamarr.runtime.worker
           env:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL

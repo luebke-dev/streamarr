@@ -1,0 +1,347 @@
+"""Unified availability check for all media types."""
+
+import json
+import logging
+import uuid
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+
+from sqlalchemy import select
+from sqlalchemy.exc import ProgrammingError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.modules.acquisition.models.media_watch import MediaWatch
+from streamarr.modules.downloads.services.download_status import download_phase
+from streamarr.modules.media.models.media import (
+    MediaFile,
+    MediaItem,
+    MediaRelease,
+)
+from streamarr.modules.media.services.media_hierarchy import (
+    SEASON,
+    is_episode_candidate,
+    show_level,
+)
+from streamarr.modules.playback.queries import (
+    current_download,
+    release_flags,
+    song_sources_failed,
+)
+from streamarr.modules.playback.services.show_resume import (
+    ShowResumeError,
+    ShowResumeService,
+    find_next_episode,
+)
+from streamarr.modules.playback.services.source_selection import local_source
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class AvailabilityResult:
+    """Result of an availability check."""
+
+    status: str  # "available", "downloading", "searching", "unavailable"
+    target_guid: uuid.UUID | None = None
+    target_action: str | None = None  # "resume", "next", "start", "replay"
+    progress_seconds: int = 0
+    download_progress: float | None = None
+    download_status: str | None = None
+    download_phase: str | None = None
+    download_status_detail: str | None = None
+    is_watched: bool = False
+
+
+async def check_availability(
+    db: AsyncSession,
+    media_item: MediaItem,
+    user_guid: uuid.UUID,
+) -> AvailabilityResult:
+    """Check availability for any media type.
+
+    - Movies/Episodes/Songs: check files → downloads → releases → trigger search
+    - Shows: find next unplayed episode across all seasons, check its availability
+    - Seasons: find next unplayed episode in this season, check its availability
+    - Games: always available (Lightrays streaming)
+    - Artists/Albums: check if any child has files
+    """
+    media_type = media_item.media_type.value
+    logger.info("Checking availability for %s (%s, type=%s, parent=%s)",
+                media_item.title, media_item.guid, media_type, media_item.parent_guid)
+
+    # Games: a streaming game (Steam, admin-configured Wine runtime — any
+    # explicit non-retro profile) launches via Lightrays with no local file and
+    # is always available. A retro/ROM game is file-based like a movie:
+    # available only once its ROM is downloaded, downloading/downloadable while
+    # it isn't — so it flows through the SAME acquisition path as other media.
+    if media_type == "GAMES":
+        raw = media_item.extra_data
+        if isinstance(raw, str):
+            try:
+                raw = json.loads(raw)
+            except json.JSONDecodeError:
+                raw = None
+        lr = raw.get("lightrays") if isinstance(raw, dict) else None
+        explicit_profile = lr.get("profile") if isinstance(lr, dict) else None
+        if explicit_profile and explicit_profile != "retro":
+            return AvailabilityResult(status="available", target_guid=media_item.guid)
+        return await _check_leaf_availability(db, media_item, user_guid)
+
+    # Shows (top-level, no parent) — find next unplayed episode
+    if media_type == "SHOWS" and media_item.parent_guid is None:
+        return await _check_show_availability(db, media_item, user_guid)
+
+    # Explicit seasons never own a video file, even while metadata is syncing.
+    # Legacy SHOWS children can be either seasons or individual episodes.
+    if media_type in ("SEASONS", "SHOWS"):
+        parent = await db.get(MediaItem, media_item.parent_guid) if media_type == "SHOWS" else None
+        if media_type == "SEASONS" or show_level(media_item, parent) == SEASON:
+            children = await _get_children(db, media_item.guid)
+            return await _check_season_availability(db, media_item, children, user_guid)
+
+    # Artists/Albums — check if any child track has files
+    if media_type in ("ARTISTS", "ALBUMS"):
+        return await _check_collection_availability(db, media_item, user_guid)
+
+    # Leaf items: Movies, Episodes, Songs, Music
+    return await _check_leaf_availability(db, media_item, user_guid)
+
+
+async def _check_leaf_availability(
+    db: AsyncSession,
+    media_item: MediaItem,
+    user_guid: uuid.UUID,
+) -> AvailabilityResult:
+    """Check availability for a single playable item (movie, episode, song)."""
+    item_guid = media_item.guid
+
+    # 1. Check if file exists on disk
+    if await local_source(db, item_guid):
+        return AvailabilityResult(status="available", target_guid=item_guid)
+
+    # 2. Check if download in progress
+    download = await current_download(db, item_guid)
+    if download:
+        return AvailabilityResult(
+            status="downloading",
+            target_guid=item_guid,
+            download_progress=download.progress or 0.0,
+            download_status=download.status,
+            download_phase=download_phase(download.status),
+            download_status_detail=download.error_reason,
+        )
+
+    from streamarr.modules.acquisition.services.acquisition import instant
+
+    if not await instant(db, media_item):
+        return AvailabilityResult(
+            status="request",
+            target_guid=item_guid,
+            is_watched=await _is_watched(db, item_guid, user_guid),
+        )
+
+    if media_item.media_type == "SONGS" and await song_sources_failed(db, item_guid):
+        return AvailabilityResult(status="unavailable", target_guid=item_guid, download_status="failed")
+
+    # 3. Check for releases with download links
+    has_releases, has_releases_with_links = await release_flags(db, item_guid)
+    if has_releases_with_links:
+        # Releases exist with download links — can be downloaded
+        return AvailabilityResult(
+            status="downloading",
+            target_guid=item_guid,
+            download_progress=0.0,
+            download_status="preparing",
+            download_phase="preparing",
+        )
+
+    # 4. Trigger auto-search if needed (24h cooldown)
+    searched = await _maybe_trigger_search(db, media_item, user_guid)
+
+    if has_releases or searched:
+        return AvailabilityResult(
+            status="searching",
+            target_guid=item_guid,
+            download_status="searching",
+            download_phase="searching",
+            is_watched=await _is_watched(db, item_guid, user_guid),
+        )
+
+    # 5. Nothing found
+    return AvailabilityResult(
+        status="unavailable",
+        target_guid=item_guid,
+        is_watched=await _is_watched(db, item_guid, user_guid),
+    )
+
+
+async def _check_show_availability(
+    db: AsyncSession,
+    show: MediaItem,
+    user_guid: uuid.UUID,
+) -> AvailabilityResult:
+    """Check availability for a show — finds next unplayed episode across all seasons."""
+    try:
+        resume = await ShowResumeService(db).get_resume_episode(
+            show.guid, user_guid=user_guid, load_details=False
+        )
+    except ShowResumeError:
+        return AvailabilityResult(
+            status="unavailable",
+            is_watched=await _is_watched(db, show.guid, user_guid),
+        )
+    target, action, progress = resume.episode, resume.action, resume.progress_seconds
+
+    # Check the target episode's availability
+    leaf_result = await _check_leaf_availability(db, target, user_guid)
+    leaf_result.target_action = action
+    leaf_result.progress_seconds = progress
+    return leaf_result
+
+
+async def _check_season_availability(
+    db: AsyncSession,
+    season: MediaItem,
+    episodes: list[MediaItem],
+    user_guid: uuid.UUID,
+) -> AvailabilityResult:
+    """Check availability for a season — finds next unplayed episode in this season."""
+    # Sort by sequence number
+    episodes.sort(key=lambda ep: ep.sequence_number or 0)
+
+    target, action, progress = await find_next_episode(db, episodes, user_guid)
+    if not target:
+        return AvailabilityResult(
+            status="unavailable",
+            is_watched=await _is_watched(db, season.guid, user_guid),
+        )
+
+    leaf_result = await _check_leaf_availability(db, target, user_guid)
+    leaf_result.target_action = action
+    leaf_result.progress_seconds = progress
+    return leaf_result
+
+
+async def _check_collection_availability(
+    db: AsyncSession,
+    item: MediaItem,
+    _user_guid: uuid.UUID,
+) -> AvailabilityResult:
+    """Check availability for artists/albums.
+
+    - Any child with files → available
+    - Any child with releases (e.g. Spotify links) → downloadable
+    - Otherwise → unavailable
+    """
+    children = await _get_children(db, item.guid)
+    if not children:
+        return AvailabilityResult(status="unavailable")
+
+    # Resolve the leaf items (tracks) in ONE query instead of a get_children per
+    # child: for an artist the leaves are the albums' tracks, for an album the
+    # leaves are the album's own tracks. A child with no children IS a leaf.
+    child_guids = [c.guid for c in children]
+    grandchildren = list(
+        (
+            await db.execute(
+                select(MediaItem).where(MediaItem.parent_guid.in_(child_guids))
+            )
+        ).scalars().all()
+    )
+    parents_with_children = {gc.parent_guid for gc in grandchildren}
+    leaf_guids = [gc.guid for gc in grandchildren]
+    leaf_guids += [c.guid for c in children if c.guid not in parents_with_children]
+    if not leaf_guids:
+        return AvailabilityResult(status="unavailable")
+
+    # Two batched existence checks over all leaves (was O(albums×tracks) N+1).
+    has_file = (
+        await db.execute(
+            select(MediaFile.media_item_guid)
+            .where(MediaFile.media_item_guid.in_(leaf_guids))
+            .limit(1)
+        )
+    ).scalars().first()
+    if has_file:
+        return AvailabilityResult(status="available", target_guid=item.guid)
+
+    from streamarr.modules.acquisition.services.acquisition import instant
+
+    if not await instant(db, item):
+        return AvailabilityResult(status="request", target_guid=leaf_guids[0])
+    has_releases = (
+        await db.execute(
+            select(MediaRelease.media_item_guid)
+            .where(MediaRelease.media_item_guid.in_(leaf_guids))
+            .where(MediaRelease.blacklisted_reason.is_(None))
+            .limit(1)
+        )
+    ).scalars().first()
+    if has_releases:
+        return AvailabilityResult(status="downloadable", target_guid=item.guid)
+
+    return AvailabilityResult(status="unavailable")
+
+
+async def _get_children(db: AsyncSession, parent_guid: uuid.UUID) -> list[MediaItem]:
+    """Get child media items ordered by sequence number."""
+    result = await db.execute(
+        select(MediaItem)
+        .where(MediaItem.parent_guid == parent_guid)
+        .order_by(MediaItem.sequence_number)
+    )
+    return list(result.scalars().all())
+
+
+async def _maybe_trigger_search(
+    db: AsyncSession,
+    media_item: MediaItem,
+    user_guid: uuid.UUID,
+) -> bool:
+    """Trigger release search if not searched in the last 24 hours. Returns True if search was triggered."""
+    from streamarr.modules.acquisition.tasks import search_media_item_releases
+
+    media_type = media_item.media_type.value
+
+    # Only search for leaf content types
+    is_searchable = media_type in ("MOVIES", "SONGS") or is_episode_candidate(media_item)
+    if not is_searchable:
+        logger.debug("Skipping search for %s: type=%s parent=%s", media_item.title, media_type, media_item.parent_guid)
+        return False
+
+    if media_item.last_searched_at is not None:
+        last = media_item.last_searched_at
+        time_since = datetime.now(UTC) - (last if last.tzinfo else last.replace(tzinfo=UTC))
+        if time_since <= timedelta(hours=24):
+            logger.debug("Skipping search for %s: searched %s ago", media_item.title, time_since)
+            return False
+
+    await search_media_item_releases.kiq(str(media_item.guid), str(user_guid))
+    media_item.last_searched_at = datetime.now(UTC)
+    await db.commit()
+    logger.info("Triggered release search for %s (%s)", media_item.title, media_item.guid)
+    return True
+
+
+async def _is_watched(
+    db: AsyncSession,
+    media_item_guid: uuid.UUID,
+    user_guid: uuid.UUID,
+) -> bool:
+    """Check if user has a watch entry for this media item."""
+    try:
+        result = await db.execute(
+            select(MediaWatch.guid)
+            .where(
+                MediaWatch.user_guid == user_guid,
+                MediaWatch.media_item_guid == media_item_guid,
+            )
+            .limit(1)
+        )
+        return result.scalars().first() is not None
+    except ProgrammingError:
+        # The media_watch table may not exist yet (migration not run) — recover
+        # the session and treat as not-watched. Any OTHER error propagates
+        # rather than being silently reported as "not watched".
+        await db.rollback()
+        return False

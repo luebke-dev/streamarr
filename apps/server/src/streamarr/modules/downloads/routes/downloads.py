@@ -1,0 +1,169 @@
+import uuid
+from datetime import datetime
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, ConfigDict
+
+from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_status import retry_receipts
+
+router = APIRouter()
+
+
+class DownloadResponse(BaseModel):
+    """Enhanced download response with media details"""
+
+    guid: str
+    title: str
+    display_title: str
+    type: str
+    status: str
+    status_phase: str | None = None
+    status_detail: str | None = None
+    retry_action: str | None = None
+    progress: float | None
+    # Live download speed in bytes/sec (None when not downloading)
+    speed_bps: int | None = None
+    # Downloader-side job id, to join live queue state onto this row
+    external_id: str | None = None
+    # Release size in bytes (None when the link/release is gone)
+    size_bytes: int | None = None
+    # Navigation info
+    media_item_guid: str | None
+    media_title: str | None
+    # Episode-specific info
+    show_title: str | None
+    season_number: int | None
+    episode_number: int | None
+    # Downloader info
+    downloader_name: str | None
+    downloader_type: str | None
+    # User who started the download
+    user_guid: str | None
+    started_by_name: str | None
+    created_at: datetime | None
+    # Error info for failed downloads
+    error_reason: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+@router.get("")
+async def list_downloads(
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+    user_guid: uuid.UUID | None = None,
+    limit: int | None = Query(None, ge=1, le=100),
+):
+    """List all downloads with media information"""
+    service = DownloadService(db)
+    downloads = await service.list_downloads(user_guid=user_guid, limit=limit)
+    await retry_receipts(downloads)
+    return [DownloadResponse(**d) for d in downloads]
+
+
+# ---------------------------------------------------------------------------
+# Queue control (operator-facing "pause everything" / "cap the rate")
+# ---------------------------------------------------------------------------
+
+
+class QueueSpeedLimitRequest(BaseModel):
+    # Kilobytes per second; 0 or null removes the cap.
+    kbps: int | None = None
+
+
+@router.get("/overview")
+async def downloads_overview(
+    db: DatabaseSession, current_user: CurrentSuperuser, limit: int | None = Query(None, ge=1, le=100),
+):
+    """Live queue state: counts, aggregate rate, per-job progress, pause state."""
+    from streamarr.modules.downloads.services.download_control import (
+        DownloadControlService,
+    )
+
+    return await DownloadControlService(db).overview(limit=limit)
+
+
+@router.post("/control/pause")
+async def pause_download_queue(db: DatabaseSession, current_user: CurrentSuperuser):
+    """Pause every configured downloader queue."""
+    from streamarr.modules.downloads.services.download_control import (
+        DownloadControlService,
+    )
+
+    return await DownloadControlService(db).pause_all()
+
+
+async def _ensure_storage():
+    from streamarr.modules.storage.services.storage_cleanup import download_blockers
+
+    if await download_blockers():
+        raise HTTPException(409, "Check storage before resuming the download queue")
+
+
+@router.post("/control/resume")
+async def resume_download_queue(db: DatabaseSession, current_user: CurrentSuperuser):
+    """Resume every configured downloader queue."""
+    from streamarr.modules.downloads.services.download_control import (
+        DownloadControlService,
+    )
+    await _ensure_storage()
+    return await DownloadControlService(db).resume_all()
+
+
+@router.post("/control/speedlimit")
+async def set_download_speed_limit(
+    payload: QueueSpeedLimitRequest,
+    db: DatabaseSession,
+    current_user: CurrentSuperuser,
+):
+    """Cap the queue's download rate (kB/s); null or 0 removes the cap."""
+    from streamarr.modules.downloads.services.download_control import (
+        DownloadControlService,
+    )
+
+    return await DownloadControlService(db).set_speed_limit(payload.kbps)
+
+
+@router.delete("/{download_id}")
+async def delete_download(
+    download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
+):
+    """Delete a download"""
+    service = DownloadService(db)
+    download = await service.delete(download_id)
+    if not download:
+        raise HTTPException(status_code=404, detail="Download not found")
+    return {"detail": "Download deleted"}
+
+
+@router.post("/{download_id}/pause")
+async def pause_download(
+    download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
+):
+    """Pause an in-progress or queued download."""
+    service = DownloadService(db)
+    try:
+        download = await service.pause(download_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Downloader error: {exc}")
+    if not download:
+        raise HTTPException(status_code=404, detail="Download not found")
+    return {"detail": "Download paused", "status": download.status}
+
+
+@router.post("/{download_id}/resume")
+async def resume_download(
+    download_id: uuid.UUID, db: DatabaseSession, current_user: CurrentSuperuser
+):
+    """Resume a paused download."""
+    await _ensure_storage()
+    service = DownloadService(db)
+    try:
+        download = await service.resume(download_id)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Downloader error: {exc}")
+    if not download:
+        raise HTTPException(status_code=404, detail="Download not found")
+    return {"detail": "Download resumed", "status": download.status}

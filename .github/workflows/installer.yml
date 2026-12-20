@@ -11,7 +11,7 @@ on:
     paths:
       - deployment/install.sh
       - deployment/docker/**
-      - deployment/test-*
+      - tests/**
       - .github/workflows/installer.yml
 
 permissions:
@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - run: bash deployment/test-installer.sh
+      - run: bash tests/installation/test-installer.sh
   upgrade:
     if: github.event_name != 'pull_request'
     needs: config
@@ -35,7 +35,7 @@ jobs:
         with:
           fetch-depth: 0
       - name: Verify upgrade and rollback with the previous Compose release
-        run: bash deployment/test-upgrade.sh "$IMAGE_TAG"
+        run: bash tests/installation/test-upgrade.sh "$IMAGE_TAG"
 
   install:
     if: github.event_name != 'pull_request'
@@ -63,7 +63,7 @@ jobs:
             sudo env IMAGE_TAG="$IMAGE_TAG" TORRENT_ENABLE_DHT=false docker compose --profile usenet --profile torrent up -d --wait --wait-timeout 300
             network=$(sudo docker inspect "$(sudo docker compose ps -q backend)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
             sudo docker run -d --rm --name streamarr-test-indexer --network "$network" --network-alias fixture-indexer \
-              -v "$GITHUB_WORKSPACE/deployment/test-indexer.py:/fixture.py:ro" --entrypoint /app/.venv/bin/python \
+              -v "$GITHUB_WORKSPACE/tests/installation/test-indexer.py:/fixture.py:ro" --entrypoint /app/.venv/bin/python \
               "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-backend:$IMAGE_TAG" /fixture.py
             echo CHECK_INDEXER=1 >> "$GITHUB_ENV"
             echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
@@ -72,7 +72,7 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.56.1
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
-          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node deployment/test-browser.cjs
+          NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/e2e/test-browser.cjs
       - name: Verify that setup survives a restart and restore
         run: |
           cd /opt/streamarr
@@ -81,7 +81,7 @@ jobs:
             sudo systemctl restart streamarr.service
           else
             sudo docker stop streamarr-test-indexer
-            sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/deployment/test-downloader-restart.sh"
+            sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/test-downloader-restart.sh"
             sudo env IMAGE_TAG="$IMAGE_TAG" bash manage.sh backup
             sudo env IMAGE_TAG="$IMAGE_TAG" docker compose --profile usenet --profile torrent down
             snapshot=$(sudo find snapshots -mindepth 1 -maxdepth 1 -type d | head -1)

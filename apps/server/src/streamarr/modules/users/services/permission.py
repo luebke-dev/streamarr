@@ -1,0 +1,406 @@
+"""Permission Service - Central permission resolver with Global > Group > User-Override priority."""
+
+import logging
+import uuid
+from datetime import datetime
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.modules.libraries.types.categories import MEDIA_TYPE_TO_CATEGORY
+from streamarr.modules.settings.services.store import SettingsService
+from streamarr.modules.users.models.user import User
+from streamarr.modules.users.schemas.group import EffectivePermissions
+from streamarr.modules.users.services.group import (
+    AUDIO_QUALITY_RANKS,
+    RATE_PERIODS,
+    VIDEO_QUALITY_RANKS,
+    GroupService,
+    quality_allowed,
+)
+
+logger = logging.getLogger(__name__)
+
+# Mapping from library names used in groups to plugin setting keys
+LIBRARY_TO_PLUGIN = {
+    "movies": "movies",
+    "series": "shows",
+    "games": "games",
+    "books": "books",
+    "music": "music",
+    "photos": "photos",
+}
+
+# Parent library category -> library permission name (SHOWS is exposed as
+# "series" for historical reasons).
+_CATEGORY_TO_LIBRARY = {
+    "MOVIES": "movies",
+    "SHOWS": "series",
+    "MUSIC": "music",
+    "BOOKS": "books",
+    "GAMES": "games",
+    "PHOTOS": "photos",
+}
+
+# Mapping from MediaType enum values to library permission names, derived from
+# the canonical category map so subtypes stay in sync automatically.
+MEDIA_TYPE_TO_LIBRARY = {
+    mt: _CATEGORY_TO_LIBRARY[cat] for mt, cat in MEDIA_TYPE_TO_CATEGORY.items()
+}
+
+class PermissionService:
+    """Resolves effective permissions: Global > Group > User-Override."""
+
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.settings = SettingsService(db)
+        self.group_service = GroupService(db)
+
+    async def _get_global_permissions(self) -> dict:
+        """Load global permission settings."""
+        settings = await self.settings.get_all("permissions.")
+        settings.update(await self.settings.get_many(["network.remote_access_enabled", "favorites.permanent"]))
+        rates = {}
+        for name, period in RATE_PERIODS.items():
+            rates[f"{name}_limit"] = settings.get(f"permissions.{name}_limit")
+            rates[f"{name}_period_minutes"] = settings.get(f"permissions.{name}_period_minutes", period)
+        return {
+            "allowed_libraries": settings.get(
+                "permissions.allowed_libraries",
+                ["movies", "series", "games", "books", "music", "photos"],
+            ),
+            "max_concurrent_streams": settings.get(
+                "permissions.max_concurrent_streams", 3
+            ),
+            "max_game_streams": settings.get("permissions.max_game_streams", 1),
+            "max_video_quality": settings.get("permissions.max_video_quality", "uhd"),
+            "max_audio_quality": settings.get(
+                "permissions.max_audio_quality", "lossless"
+            ),
+            "max_concurrent_transcodings": settings.get(
+                "permissions.max_concurrent_transcodings", 2
+            ),
+            **rates,
+            "favorites_permanent": settings.get(
+                "favorites.permanent", False
+            ),
+            "remote_access_enabled": settings.get(
+                "network.remote_access_enabled", True
+            ),
+        }
+
+    async def _get_enabled_libraries(self) -> set[str]:
+        """Get set of globally enabled libraries (checking plugin.X.enabled)."""
+        keys = {name: f"plugin.{plugin}.enabled" for name, plugin in LIBRARY_TO_PLUGIN.items()}
+        values = await self.settings.get_many(list(keys.values()), default=True)
+        return {name for name, key in keys.items() if values[key]}
+
+    async def _get_user(self, user_id: uuid.UUID) -> User | None:
+        result = await self.db.execute(select(User).where(User.guid == user_id))
+        return result.scalar_one_or_none()
+
+    async def resolve_user_permissions(
+        self, user_id: uuid.UUID
+    ) -> EffectivePermissions:
+        """
+        Compute effective permissions for a user.
+
+        Priority: Global (cap) > Group (merged) > User-Override
+        - User-Override fields (when not None) take precedence over group
+        - Group permissions are merged from all user groups
+        - Global settings are always the upper bound (cap)
+        - Disabled libraries (plugin.X.enabled=False) are always removed
+        """
+        user = await self._get_user(user_id)
+        if not user:
+            logger.warning("Permission resolution for non-existent user_id=%s, returning empty permissions", user_id)
+            return self._empty_permissions(user_id)
+
+        # Superusers get maximum permissions
+        if user.is_superuser:
+            logger.debug("Superuser permissions granted for user_id=%s", user_id)
+            return await self._superuser_permissions(user_id)
+
+        global_perms = await self._get_global_permissions()
+        enabled_libraries = await self._get_enabled_libraries()
+        group_perms = await self.group_service.compute_user_permissions(user_id)
+
+        has_groups = len(group_perms.group_names) > 0
+        source = "global"
+
+        # Resolve each field: user-override → group → global
+        # Libraries
+        if user.allowed_libraries is not None:
+            allowed_libraries = user.allowed_libraries
+            source = "user_override"
+        elif has_groups:
+            allowed_libraries = group_perms.allowed_libraries
+            source = "group"
+        else:
+            allowed_libraries = global_perms["allowed_libraries"]
+
+        # Cap by global + enabled libraries
+        global_libs = set(global_perms["allowed_libraries"])
+        allowed_libraries = sorted(
+            set(allowed_libraries) & global_libs & enabled_libraries
+        )
+
+        # Integer fields: user-override → group → global, capped by global
+        max_concurrent_streams = self._resolve_int(
+            user.max_concurrent_streams,
+            group_perms.max_concurrent_streams if has_groups else None,
+            global_perms["max_concurrent_streams"],
+            cap=global_perms["max_concurrent_streams"],
+        )
+        max_game_streams = self._resolve_int(
+            user.max_game_streams,
+            group_perms.max_game_streams if has_groups else None,
+            global_perms["max_game_streams"],
+            cap=global_perms["max_game_streams"],
+        )
+        max_concurrent_transcodings = self._resolve_int(
+            user.max_concurrent_transcodings,
+            group_perms.max_concurrent_transcodings if has_groups else None,
+            global_perms["max_concurrent_transcodings"],
+            cap=global_perms["max_concurrent_transcodings"],
+        )
+
+        # Quality fields: user-override → group → global, capped by global
+        max_video_quality = self._resolve_quality(
+            user.max_video_quality,
+            group_perms.max_video_quality if has_groups else None,
+            global_perms["max_video_quality"],
+            VIDEO_QUALITY_RANKS,
+        )
+        max_audio_quality = self._resolve_quality(
+            user.max_audio_quality,
+            group_perms.max_audio_quality if has_groups else None,
+            global_perms["max_audio_quality"],
+            AUDIO_QUALITY_RANKS,
+        )
+
+        rates = {}
+        for name in RATE_PERIODS:
+            limit, period = f"{name}_limit", f"{name}_period_minutes"
+            rates[limit], rates[period] = self._resolve_rate_limit(
+                getattr(user, limit), getattr(user, period),
+                getattr(group_perms, limit) if has_groups else None,
+                getattr(group_perms, period) if has_groups else None,
+                global_perms[limit], global_perms[period],
+            )
+
+        # Personal preferences override groups, but cannot disable global permanence.
+        permanent = user.favorites_permanent
+        if permanent is None:
+            permanent = has_groups and group_perms.favorites_permanent
+        favorites_permanent = global_perms["favorites_permanent"] or permanent
+
+        remote_access_enabled = bool(global_perms["remote_access_enabled"])
+        if user.remote_access_enabled is not None:
+            remote_access_enabled = remote_access_enabled and bool(
+                user.remote_access_enabled
+            )
+
+        access_schedules = user.access_schedules or []
+        access_schedule_active = self._access_schedule_active(access_schedules)
+
+        logger.debug(
+            "Resolved permissions for user_id=%s source=%s libraries=%s groups=%s",
+            user_id, source, allowed_libraries, group_perms.group_names,
+        )
+
+        return EffectivePermissions(
+            user_id=user_id,
+            allowed_libraries=allowed_libraries,
+            max_concurrent_streams=max_concurrent_streams,
+            max_game_streams=max_game_streams,
+            max_video_quality=max_video_quality,
+            max_audio_quality=max_audio_quality,
+            max_concurrent_transcodings=max_concurrent_transcodings,
+            **rates,
+            favorites_permanent=favorites_permanent,
+            remote_access_enabled=remote_access_enabled,
+            access_schedules=access_schedules,
+            access_schedule_active=access_schedule_active,
+            group_names=group_perms.group_names,
+            source=source,
+        )
+
+    def _resolve_int(
+        self,
+        user_override: int | None,
+        group_value: int | None,
+        global_value: int,
+        cap: int,
+    ) -> int:
+        """Resolve an integer permission: user-override → group → global, capped by global."""
+        if user_override is not None:
+            return min(user_override, cap)
+        if group_value is not None:
+            return min(group_value, cap)
+        return global_value
+
+    def _resolve_quality(
+        self,
+        user_override: str | None,
+        group_value: str | None,
+        global_value: str | None,
+        ranks: dict[str, int],
+    ) -> str | None:
+        """Resolve a quality permission, capped by global."""
+        if global_value is None:
+            return None
+
+        global_rank = ranks.get(global_value, 0)
+
+        if user_override is not None:
+            override_rank = ranks.get(user_override, 0)
+            return user_override if override_rank <= global_rank else global_value
+
+        if group_value is not None:
+            group_rank = ranks.get(group_value, 0)
+            return group_value if group_rank <= global_rank else global_value
+
+        return global_value
+
+    def _resolve_rate_limit(
+        self,
+        user_limit: int | None,
+        user_period: int | None,
+        group_limit: int | None,
+        group_period: int | None,
+        global_limit: int | None,
+        global_period: int,
+    ) -> tuple[int | None, int]:
+        """Resolve a rate limit: user-override → group → global, capped by global."""
+        # Determine the effective limit and period
+        if user_limit is not None:
+            limit = user_limit
+            period = user_period if user_period is not None else global_period
+        elif group_limit is not None:
+            limit = group_limit
+            period = group_period if group_period is not None else global_period
+        else:
+            return global_limit, global_period
+
+        # Cap by global if global is set (not None = not unlimited)
+        if global_limit is not None:
+            # Normalize both to per-minute rate for comparison
+            effective_rate = limit / period if period > 0 else float("inf")
+            global_rate = (
+                global_limit / global_period if global_period > 0 else float("inf")
+            )
+            if effective_rate > global_rate:
+                return global_limit, global_period
+
+        return limit, period
+
+    def _empty_permissions(self, user_id: uuid.UUID) -> EffectivePermissions:
+        """Return minimal permissions for non-existent user."""
+        return EffectivePermissions(
+            user_id=user_id,
+            allowed_libraries=[],
+            max_concurrent_streams=0,
+            max_game_streams=0,
+            max_video_quality=None,
+            max_audio_quality=None,
+            max_concurrent_transcodings=0,
+            offline_download_limit=0,
+            offline_download_period_minutes=1440,
+            prefetch_limit=0,
+            prefetch_period_minutes=1440,
+            on_demand_fetch_limit=0,
+            on_demand_fetch_period_minutes=1440,
+            indexer_api_requests_limit=0,
+            indexer_api_requests_period_minutes=60,
+            indexer_downloads_limit=0,
+            indexer_downloads_period_minutes=1440,
+            playback_limit=0,
+            playback_period_minutes=1440,
+            favorites_permanent=False,
+            remote_access_enabled=False,
+            access_schedules=[],
+            access_schedule_active=False,
+            group_names=[],
+            source="global",
+        )
+
+    async def _superuser_permissions(
+        self, user_id: uuid.UUID
+    ) -> EffectivePermissions:
+        """Return maximum permissions for superuser."""
+        enabled_libraries = await self._get_enabled_libraries()
+        return EffectivePermissions(
+            user_id=user_id,
+            allowed_libraries=sorted(enabled_libraries),
+            max_concurrent_streams=999,
+            max_game_streams=999,
+            max_video_quality="uhd",
+            max_audio_quality="lossless",
+            max_concurrent_transcodings=999,
+            offline_download_limit=None,
+            offline_download_period_minutes=1,
+            prefetch_limit=None,
+            prefetch_period_minutes=1,
+            on_demand_fetch_limit=None,
+            on_demand_fetch_period_minutes=1,
+            indexer_api_requests_limit=None,
+            indexer_api_requests_period_minutes=1,
+            indexer_downloads_limit=None,
+            indexer_downloads_period_minutes=1,
+            playback_limit=None,
+            playback_period_minutes=1,
+            favorites_permanent=False,
+            remote_access_enabled=True,
+            access_schedules=[],
+            access_schedule_active=True,
+            group_names=[],
+            source="superuser",
+        )
+
+    def _access_schedule_active(self, schedules: list[dict]) -> bool:
+        """Return True when there is no schedule or now falls inside one."""
+        if not schedules:
+            return True
+        now = datetime.now()
+        current_day = now.strftime("%A").lower()
+        current_hour = now.hour
+        for schedule in schedules:
+            if not isinstance(schedule, dict):
+                continue
+            if schedule.get("day_of_week") != current_day:
+                continue
+            start_hour = schedule.get("start_hour", 0)
+            end_hour = schedule.get("end_hour", 24)
+            if start_hour <= current_hour < end_hour:
+                return True
+        return False
+
+    # Convenience check methods
+
+    async def check_library_access(
+        self, user_id: uuid.UUID, library_type: str
+    ) -> bool:
+        perms = await self.resolve_user_permissions(user_id)
+        allowed = library_type in perms.allowed_libraries
+        if not allowed:
+            logger.warning("Library access denied: user_id=%s library=%s", user_id, library_type)
+        return allowed
+
+    async def check_video_quality(
+        self, user_id: uuid.UUID, requested_quality: str
+    ) -> bool:
+        perms = await self.resolve_user_permissions(user_id)
+        allowed = quality_allowed(requested_quality, perms.max_video_quality, VIDEO_QUALITY_RANKS)
+        if not allowed:
+            logger.warning("Video quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_video_quality)
+        return allowed
+
+    async def check_audio_quality(
+        self, user_id: uuid.UUID, requested_quality: str
+    ) -> bool:
+        perms = await self.resolve_user_permissions(user_id)
+        allowed = quality_allowed(requested_quality, perms.max_audio_quality, AUDIO_QUALITY_RANKS)
+        if not allowed:
+            logger.warning("Audio quality denied: user_id=%s requested=%s max=%s", user_id, requested_quality, perms.max_audio_quality)
+        return allowed

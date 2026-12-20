@@ -74,7 +74,7 @@ spec:
             - uv
             - run
             - uvicorn
-            - streamarr.web:app
+            - streamarr.runtime.api:app
             - --host
             - 0.0.0.0
             - --port

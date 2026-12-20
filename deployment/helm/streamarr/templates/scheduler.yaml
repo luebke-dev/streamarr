@@ -54,7 +54,7 @@ spec:
             - run
             - taskiq
             - scheduler
-            - streamarr.worker:scheduler
+            - streamarr.runtime.tasks:scheduler
           env:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL

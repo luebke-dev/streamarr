@@ -18,7 +18,7 @@ repo = "local"
 [[repos.hooks]]
 id = "conventional-commits"
 name = "Conventional Commits"
-entry = "python3 scripts/check_commits.py"
+entry = "python3 tools/quality/check_commits.py"
 language = "system"
 stages = ["commit-msg"]
 always_run = true
@@ -33,7 +33,7 @@ pass_filenames = false
 [[repos.hooks]]
 id = "versions"
 name = "Check release versions"
-entry = "python3 scripts/version.py check"
+entry = "python3 tools/release/version.py check"
 language = "system"
 pass_filenames = false
 always_run = true
@@ -41,47 +41,47 @@ always_run = true
 [[repos.hooks]]
 id = "ruff"
 name = "Ruff"
-entry = "backend/.venv/bin/ruff check --no-fix"
+entry = "apps/server/.venv/bin/ruff check --no-fix"
 language = "system"
-files = '^(backend/src|scripts|deployment/docker)/.*\.py$'
+files = '^(apps/server/src|tools|deployment/docker)/.*\.py$'
 
 [[repos.hooks]]
 id = "ruff-tests"
 name = "Ruff (test syntax and undefined names)"
-entry = "backend/.venv/bin/ruff check --no-fix --select E9,F63,F7,F82"
+entry = "apps/server/.venv/bin/ruff check --no-fix --select E9,F63,F7,F82"
 language = "system"
-files = '^backend/tests/.*\.py$'
+files = '^apps/server/tests/.*\.py$'
 
 [[repos.hooks]]
 id = "eslint"
 name = "ESLint"
-entry = "python3 scripts/check_format.py --eslint"
+entry = "python3 tools/quality/check_format.py --eslint"
 language = "system"
-files = '^frontend/(src|test)/.*\.(vue|[cm]?js)$'
+files = '^apps/client/(src|test)/.*\.(vue|[cm]?js)$'
 require_serial = true
 
 [[repos.hooks]]
 id = "format"
 name = "Ruff format, Prettier and rustfmt"
-entry = "python3 scripts/check_format.py"
+entry = "python3 tools/quality/check_format.py"
 language = "system"
-files = '^((backend/(src|tests)|scripts|deployment/docker)/.*\.py|frontend/(src|test)/.*\.(vue|[cm]?js)|((frontend/src-tauri|lightrays|downloaders/[^/]+)/(src|tests|player)/.*\.rs))$'
+files = '^((apps/server/(src|tests)|tools|deployment/docker)/.*\.py|apps/client/(src|test)/.*\.(vue|[cm]?js)|((apps/client/src-tauri|services/lightrays|services/downloaders/[^/]+)/(src|tests|player)/.*\.rs))$'
 exclude = '/(target|vendor|node_modules)/'
 require_serial = true
 
 [[repos.hooks]]
 id = "core-types"
 name = "Backend core types"
-entry = "sh -c 'cd backend && exec .venv/bin/mypy @mypy-core.txt'"
+entry = "sh -c 'cd apps/server && exec .venv/bin/mypy @mypy-core.txt'"
 language = "system"
-files = '^backend/'
+files = '^apps/server/'
 pass_filenames = false
 stages = ["pre-push"]
 
 [[repos.hooks]]
 id = "check-scripts"
 name = "Repository unit tests"
-entry = "python3 -m unittest discover -s scripts -p test_*.py"
+entry = "python3 -m unittest discover -s tools -p test_*.py"
 language = "system"
 pass_filenames = false
 always_run = true
@@ -90,18 +90,18 @@ stages = ["pre-push"]
 [[repos.hooks]]
 id = "ui-smoke"
 name = "Setup, game sessions and metadata tests"
-entry = "sh -c 'cd frontend && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js test/vitest/services/gameSessions.spec.js test/vitest/services/localMetadata.spec.js test/vitest/composables/quality.spec.js'"
+entry = "sh -c 'cd apps/client && exec node_modules/.bin/vitest run test/vitest/components/setupGuide.spec.js test/vitest/services/gameSessions.spec.js test/vitest/services/localMetadata.spec.js test/vitest/composables/quality.spec.js'"
 language = "system"
-files = '^frontend/'
+files = '^apps/client/'
 pass_filenames = false
 stages = ["pre-push"]
 
 [[repos.hooks]]
 id = "compose"
 name = "Validate Compose configurations"
-entry = "bash scripts/check_compose.sh"
+entry = "bash tools/quality/check_compose.sh"
 language = "system"
-files = '^(deployment/|docker-compose\.yml$|scripts/check_compose\.sh$|prek\.toml$)'
+files = '^(deployment/|compose(?:\.dev)?\.yaml$|tools/quality/check_compose\.sh$|prek\.toml$)'
 pass_filenames = false
 stages = ["pre-push"]
 
@@ -110,13 +110,13 @@ id = "internal-notes"
 name = "Keep internal working notes out of Git"
 language = "fail"
 entry = "Keep internal reviews local. Remove the listed files from the Git index."
-files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|backend/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
+files = '(?i)^([.]local-notes/|docs/plans/(?!adr-[0-9]+-[^/]+\.md$)|apps/server/SEARCH_BACKEND_EVALUATION\.md$|(.*/)?(bestandsaufnahme[^/]*|[^/]*[-_]review[-_]findings)\.md$)'
 stages = ["pre-commit"]
 
 [[repos.hooks]]
 id = "duplicates"
 name = "Check copied production code"
-entry = "python3 scripts/check_duplicates.py"
+entry = "python3 tools/quality/check_duplicates.py"
 language = "system"
 pass_filenames = false
 always_run = true

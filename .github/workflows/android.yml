@@ -4,11 +4,11 @@ on:
   push:
     branches: [main]
     paths:
-      - "frontend/**"
+      - "apps/client/**"
       - ".github/workflows/android.yml"
   pull_request:
     paths:
-      - "frontend/**"
+      - "apps/client/**"
       - ".github/workflows/android.yml"
   workflow_dispatch:
   workflow_call:
@@ -48,8 +48,8 @@ jobs:
             test -n "$GOOGLE_SERVICES_JSON"
             args+=(--secret id=google_services,env=GOOGLE_SERVICES_JSON)
           fi
-          docker build -f frontend/Containerfile.android -t "streamarr-$PUSH_MODE" \
-            --build-arg STREAMARR_PUSH="$PUSH_MODE" --build-arg APK_BUILD="$APK_BUILD" "${args[@]}" frontend
+          docker build -f apps/client/Containerfile.android -t "streamarr-$PUSH_MODE" \
+            --build-arg STREAMARR_PUSH="$PUSH_MODE" --build-arg APK_BUILD="$APK_BUILD" "${args[@]}" apps/client
       - name: Extract APK
         run: |
           mkdir -p dist

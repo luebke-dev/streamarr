@@ -20,7 +20,7 @@ name: Build and publish images
 #   names ghcr.io/luebke-dev/streamarr-retro, so a deployment that never built
 #   it locally has a profile pointing at nothing.
 #
-#   wine: build-on-demand only, and never pushed. containers/wine/README.md
+#   wine: build-on-demand only, and never pushed. images/wine/README.md
 #   states it explicitly ("Do not push ... is never pulled"); its ghcr.io tag
 #   exists only to satisfy lightrays' registry allowlist.
 #
@@ -32,29 +32,31 @@ on:
     tags: ["v*"]
     paths:
       - "VERSION"
-      - "scripts/version.py"
-      - "backend/**"
-      - "frontend/**"
-      - "lightrays/**"
-      - "downloaders/**"
-      - "containers/**"
+      - "compose*.yaml"
+      - "tools/release/version.py"
+      - "apps/server/**"
+      - "apps/client/**"
+      - "services/lightrays/**"
+      - "services/downloaders/**"
+      - "images/**"
       - "deployment/docker/**"
       - "deployment/install.sh"
-      - "deployment/test-*"
+      - "tests/**"
       - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
   pull_request:
     paths:
       - "VERSION"
-      - "scripts/version.py"
-      - "backend/**"
-      - "frontend/**"
-      - "lightrays/**"
-      - "downloaders/**"
-      - "containers/**"
+      - "compose*.yaml"
+      - "tools/release/version.py"
+      - "apps/server/**"
+      - "apps/client/**"
+      - "services/lightrays/**"
+      - "services/downloaders/**"
+      - "images/**"
       - "deployment/docker/**"
       - "deployment/install.sh"
-      - "deployment/test-*"
+      - "tests/**"
       - ".github/workflows/installer.yml"
       - ".github/workflows/images.yml"
   workflow_dispatch:
@@ -89,8 +91,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Check version, tag and release rules
         run: |
-          python3 scripts/version.py check
-          python3 -m unittest discover -s scripts -p 'test_*.py'
+          python3 tools/release/version.py check
+          python3 -m unittest discover -s tools -p 'test_*.py'
       - name: Every Compose build target resolves to an existing Containerfile
         run: |
           python3 - <<'PY'
@@ -100,7 +102,7 @@ jobs:
           # `docker compose config`: that command needs a populated .env (it
           # exits non-zero without one) and would make this check depend on
           # deployment secrets for no reason.
-          files = ["docker-compose.yml", "deployment/docker/docker-compose.yml"]
+          files = ["compose.dev.yaml", "deployment/docker/docker-compose.yml"]
           failures = []
           checked = 0
           for f in files:
@@ -131,9 +133,9 @@ jobs:
           # ctnprof005 renamed this from pyrate-retro to streamarr-retro. The
           # two must agree again, or a deployment pulls a tag nobody publishes.
           seeded=$(grep -rhoE 'ghcr\.io/luebke-dev/streamarr-retro:latest' \
-                     backend/alembic/versions/ | sort -u | head -1)
+                     apps/server/migrations/versions/ | sort -u | head -1)
           documented=$(grep -oE 'ghcr\.io/luebke-dev/streamarr-retro:latest' \
-                         containers/retro/README.md | head -1)
+                         images/retroarch/README.md | head -1)
           echo "seeded:     ${seeded:-<none>}"
           echo "documented: ${documented:-<none>}"
           test -n "$seeded" && test -n "$documented"
@@ -141,10 +143,10 @@ jobs:
           # The pre-rename name must survive only inside the migration that
           # retires it; anywhere else means a rename was applied one-sided.
           if grep -rl 'pyrate-retro' --include='*.py' --include='*.md' \
-               backend containers docs 2>/dev/null \
+               apps/server images docs 2>/dev/null \
                | grep -v 'ctnprof005_rename_retro_image.py' | grep -q .; then
             echo "pyrate-retro referenced outside its retirement migration:"
-            grep -rn 'pyrate-retro' --include='*.py' --include='*.md' backend containers docs \
+            grep -rn 'pyrate-retro' --include='*.py' --include='*.md' apps/server images docs \
               | grep -v 'ctnprof005_rename_retro_image.py'
             exit 1
           fi
@@ -161,45 +163,45 @@ jobs:
         include:
           - image: backend
             name: streamarr-backend
-            context: backend
-            file: backend/Containerfile
+            context: apps/server
+            file: apps/server/Containerfile
           - image: fingerprint
             name: streamarr-fingerprint
-            context: deployment/docker/ffmpeg
-            file: deployment/docker/ffmpeg/Containerfile
+            context: images/ffmpeg
+            file: images/ffmpeg/Containerfile
             target: fingerprint
           - image: frontend
             name: streamarr-frontend
-            context: frontend
-            file: frontend/Containerfile
+            context: apps/client
+            file: apps/client/Containerfile
             build-args: |
               VITE_ARTWORK_CACHE_ENABLED=true
           - image: lightrays
             name: streamarr-lightrays
-            context: lightrays
-            file: lightrays/docker/Containerfile
+            context: services/lightrays
+            file: services/lightrays/docker/Containerfile
           - image: downloaders/torrent
             name: streamarr-torrent
-            context: downloaders
-            file: downloaders/torrent/Containerfile
+            context: services/downloaders
+            file: services/downloaders/torrent/Containerfile
           - image: downloaders/usenet
             name: streamarr-usenet
-            context: downloaders
-            file: downloaders/usenet/Containerfile
+            context: services/downloaders
+            file: services/downloaders/usenet/Containerfile
           - image: downloaders/spotify
             name: streamarr-spotify
-            context: downloaders
-            file: downloaders/spotify/Containerfile
+            context: services/downloaders
+            file: services/downloaders/spotify/Containerfile
           - image: retro
             name: streamarr-retro
-            context: containers/retro
-            file: containers/retro/Containerfile
-          # Local-only per containers/wine/README.md. Buildable on demand so a
+            context: images/retroarch
+            file: images/retroarch/Containerfile
+          # Local-only per images/wine/README.md. Buildable on demand so a
           # change here is still validated, but never published.
           - image: wine
             name: streamarr-wine
-            context: containers/wine
-            file: containers/wine/Containerfile
+            context: images/wine
+            file: images/wine/Containerfile
             publish: "false"
             manual: "true"
     steps:
@@ -384,7 +386,7 @@ jobs:
               echo "Release already published. Preserving its images."
               exit 0
             fi
-            tags=$(python3 scripts/version.py channels < published.txt)
+            tags=$(python3 tools/release/version.py channels < published.txt)
           else
             tags="dev main"
           fi

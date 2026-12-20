@@ -17,7 +17,7 @@ Both workflow artifacts are debug builds. For production, sign both variants wit
 From the repository root, build and extract the direct APK.
 
 ```sh
-podman build -t streamarr-direct -f frontend/Containerfile.android frontend
+podman build -t streamarr-direct -f apps/client/Containerfile.android frontend
 mkdir -p dist/apks
 podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-direct
 ```
@@ -25,7 +25,7 @@ podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-direct
 For the Firebase build, register the Android app ID in Firebase. Download the Android client configuration and provide it as a build secret. Only the public Android configuration belongs in the APK. Both examples build debug packages. Use the same release signing identity for published packages.
 
 ```sh
-podman build -t streamarr-firebase -f frontend/Containerfile.android \
+podman build -t streamarr-firebase -f apps/client/Containerfile.android \
   --build-arg STREAMARR_PUSH=firebase \
   --secret id=google_services,src="$HOME/.config/streamarr/google-services.json" frontend
 mkdir -p dist/apks

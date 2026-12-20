@@ -17,7 +17,7 @@ The runtime is auto-detected and shown as a chip next to the page title under **
     FFmpeg runs as short-lived **Jobs** using a dedicated ServiceAccount (created by the Helm chart's RBAC). The chart's `transcoding.*` values control the Job namespace, TTL, node selector, tolerations, and an optional GPU request (`transcoding.gpuLimit`). See the [Deployment Overview](../deployment/overview.md).
 
 !!! tip "The bundled FFmpeg image"
-    The **FFmpeg Docker Image** setting accepts any image with `ffmpeg`/`ffprobe` on its PATH (default: `lscr.io/linuxserver/ffmpeg:latest`). streamarr.media also ships its own image based on **jellyfin-ffmpeg** (`deployment/docker/ffmpeg/Containerfile`) with VA-API, Vulkan, and OpenCL libraries plus chromaprint for audio fingerprinting.
+    The **FFmpeg Docker Image** setting accepts any image with `ffmpeg`/`ffprobe` on its PATH (default: `lscr.io/linuxserver/ffmpeg:latest`). streamarr.media also ships its own image based on **jellyfin-ffmpeg** (`images/ffmpeg/Containerfile`) with VA-API, Vulkan, and OpenCL libraries plus chromaprint for audio fingerprinting.
 
 ## Direct play vs. transcoding
 
@@ -56,7 +56,7 @@ Per-user and per-group limits — **Max Concurrent Streams**, **Max Concurrent T
 When enabled, the backend looks for GPU render nodes (`/dev/dri/renderD128`, `/dev/dri/card0`) and passes them into each FFmpeg container, using Intel QuickSync (QSV) encoders when found. You can pin a specific device path in the **Hardware Device** field.
 
 !!! warning "The GPU must be visible to the backend"
-    On Docker, `/dev/dri` has to be passed through to the backend/worker containers for detection to work, and `ENABLE_HARDWARE_ACCEL` must not be `false` in the environment. On Kubernetes, request GPUs for transcode Jobs via `transcoding.gpuLimit` and a matching device plugin.
+    On Docker, `/dev/dri` has to be passed through to the apps/server/worker containers for detection to work, and `ENABLE_HARDWARE_ACCEL` must not be `false` in the environment. On Kubernetes, request GPUs for transcode Jobs via `transcoding.gpuLimit` and a matching device plugin.
 
 ## Trickplay
 
@@ -78,7 +78,7 @@ The worker uses a separate Chromaprint container to compare the first ten minute
 To build it locally on the Docker host, run the following command from the repository root.
 
 ```sh
-docker build --target fingerprint -f deployment/docker/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:stable deployment/docker/ffmpeg
+docker build --target fingerprint -f images/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:stable images/ffmpeg
 ```
 
 For existing seasons, the admin endpoint `POST /api/media/seasons/{season_id}/detect-markers` queues analysis and fills missing fingerprints. Check the detected times before enabling automatic skipping.

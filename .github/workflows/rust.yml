@@ -1,6 +1,6 @@
 name: Rust CI
 
-# There is no cargo workspace: lightrays/ and the three downloaders/ services are
+# There is no cargo workspace: services/lightrays/ and the three services/downloaders/ services are
 # four independent crates, each with its own Cargo.toml and committed Cargo.lock.
 # Hence a matrix rather than one `cargo --workspace` invocation.
 #
@@ -8,7 +8,7 @@ name: Rust CI
 # `*-sys` crates in its Cargo.lock:
 #
 #   lightrays   gstreamer-{,app,sdp,video,webrtc}-sys, glib/gobject/gio-sys
-#               -> exactly the apt list from lightrays/docker/Containerfile's
+#               -> exactly the apt list from services/lightrays/docker/Containerfile's
 #                  ubuntu:24.04 builder stage, which is what ubuntu-latest is.
 #   torrent     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
 #   spotify     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
@@ -25,13 +25,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "lightrays/**"
-      - "downloaders/**"
+      - "services/lightrays/**"
+      - "services/downloaders/**"
       - ".github/workflows/rust.yml"
   pull_request:
     paths:
-      - "lightrays/**"
-      - "downloaders/**"
+      - "services/lightrays/**"
+      - "services/downloaders/**"
       - ".github/workflows/rust.yml"
   workflow_dispatch:
 
@@ -52,7 +52,7 @@ jobs:
       matrix:
         include:
           - name: lightrays
-            path: lightrays
+            path: services/lightrays
             apt: >-
               pkg-config
               libssl-dev
@@ -64,16 +64,16 @@ jobs:
               gstreamer1.0-nice
               gstreamer1.0-plugins-bad
           - name: downloader-common
-            path: downloaders/common
+            path: services/downloaders/common
             apt: ""
           - name: torrent-downloader
-            path: downloaders/torrent
+            path: services/downloaders/torrent
             apt: pkg-config libssl-dev
           - name: usenet-downloader
-            path: downloaders/usenet
+            path: services/downloaders/usenet
             apt: ""
           - name: spotify-downloader
-            path: downloaders/spotify
+            path: services/downloaders/spotify
             apt: pkg-config libssl-dev
     defaults:
       run:

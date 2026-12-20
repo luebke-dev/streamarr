@@ -6,11 +6,11 @@ on:
   push:
     branches: [main]
     paths:
-      - "frontend/**"
+      - "apps/client/**"
       - ".github/workflows/frontend.yml"
   pull_request:
     paths:
-      - "frontend/**"
+      - "apps/client/**"
       - ".github/workflows/frontend.yml"
   workflow_dispatch:
 
@@ -28,7 +28,7 @@ jobs:
     timeout-minutes: 30
     defaults:
       run:
-        working-directory: frontend
+        working-directory: apps/client
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -37,9 +37,9 @@ jobs:
           # quasar.config.js targets node20 for the build. 22 is the LTS in range.
           node-version: "22.24.0"
           cache: yarn
-          cache-dependency-path: frontend/yarn.lock
+          cache-dependency-path: apps/client/yarn.lock
       - name: Install dependencies
-        # frontend/yarn.lock is a Yarn classic (v1) lockfile, so --frozen-lockfile
+        # apps/client/yarn.lock is a Yarn classic (v1) lockfile, so --frozen-lockfile
         # is the right immutability flag. `postinstall` runs `quasar prepare`.
         run: yarn install --frozen-lockfile
       - name: ESLint

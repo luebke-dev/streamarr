@@ -12,19 +12,19 @@ Use the existing version script from the repository root. Choose one command for
 
 | Command | Result |
 | --- | --- |
-| `python3 scripts/version.py next beta` | Start the current calendar month or increment its beta number. |
-| `python3 scripts/version.py next stable` | Finalize the current beta. |
-| `python3 scripts/version.py next patch` | Increment the current stable patch, even after the month changes. |
-| `python3 scripts/version.py set 2027.1.0-beta.1` | Prepare a specific version, for example a preview for next month. |
+| `python3 tools/release/version.py next beta` | Start the current calendar month or increment its beta number. |
+| `python3 tools/release/version.py next stable` | Finalize the current beta. |
+| `python3 tools/release/version.py next patch` | Increment the current stable patch, even after the month changes. |
+| `python3 tools/release/version.py set 2027.1.0-beta.1` | Prepare a specific version, for example a preview for next month. |
 
 `VERSION` is the source of truth. The script updates the Python, web, Capacitor and Tauri manifests, the Rust and Python lockfiles and Helm’s `appVersion`. Internal crates and the Helm chart itself have independent versions. Python package metadata normalizes `-beta.1` to `b1`. The system API displays the original form. Android derives a numeric code with space for successive betas before the final release.
 
-1. Record operator actions under **Upgrade notes** in `CHANGELOG.md`. Review the version changes with `python3 scripts/version.py check`.
+1. Record operator actions under **Upgrade notes** in `CHANGELOG.md`. Review the version changes with `python3 tools/release/version.py check`.
 2. Commit and review the release changes. For a maintenance fix, start from the previous release of that month.
 3. When CI passes, tag the exact commit and push that tag.
 
 ```bash
-version=$(python3 scripts/version.py show)
+version=$(python3 tools/release/version.py show)
 git tag -a "v$version" -m "Streamarr $version"
 git push origin "v$version"
 ```
@@ -50,7 +50,7 @@ GitHub creates release notes from changes and attaches the production Compose fi
 - Every release that adds a migration says so under **Upgrade notes** in the
   CHANGELOG, because an operator reading a list of fixes will not guess it.
 - Enum and column drift between the plugin-generated models and PostgreSQL is
-  caught by a test (`backend/tests/test_mediatype_enum_migrations.py`) rather than
+  caught by a test (`apps/server/tests/migrations/test_mediatype_enum_migrations.py`) rather than
   by a 500 on a live instance: a `mediatype` value that no migration adds is the
   exact failure that produced three broken endpoints.
 - A release never requires a manual data fix. If a change cannot be expressed as a

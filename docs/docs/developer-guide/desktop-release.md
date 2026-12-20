@@ -11,10 +11,10 @@ Follow [Versioning and releases](releases.md) to set the product version. The we
 Run these checks at the repository root with the desktop dependencies installed.
 
 ```bash
-./frontend/src-tauri/scripts/check_versions.sh
-(cd frontend/src-tauri/player && cargo test --locked)
-(cd frontend/src-tauri && cargo test --locked)
-(cd frontend && yarn test:unit && yarn build)
+./apps/client/src-tauri/scripts/check_versions.sh
+(cd apps/client/src-tauri/player && cargo test --locked)
+(cd apps/client/src-tauri && cargo test --locked)
+(cd apps/client && yarn test:unit && yarn build)
 ```
 
 Check the desktop CI jobs for each supported target. Install the candidate on a clean profile and upgrade an existing installation. Verify login, [embedded playback](desktop-playback.md), game streaming, input capture and restoration of the previous profile.

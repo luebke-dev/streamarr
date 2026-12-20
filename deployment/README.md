@@ -8,7 +8,7 @@ Follow the [installation guide](../docs/docs/getting-started/installation.md) fo
 - [install.sh](install.sh) optionally sets up Docker and systemd around the same production file.
 - [Deployment overview](../docs/docs/deployment/overview.md) covers Kubernetes and Podman. The repository root Compose file is for development.
 
-Run `bash deployment/test-installer.sh` from the repository root for offline configuration checks. Run `node deployment/test-browser.cjs` with Playwright and Chromium only against a fresh disposable instance. It creates an administrator and a library.
+Run `bash tests/installation/test-installer.sh` from the repository root for offline configuration checks. Run `node tests/e2e/test-browser.cjs` with Playwright and Chromium only against a fresh disposable instance. It creates an administrator and a library.
 
 ## Quadlets: SABnzbd-only variant
 
