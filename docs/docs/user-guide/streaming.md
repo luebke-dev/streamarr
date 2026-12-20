@@ -29,6 +29,8 @@ The player detects which video and audio formats your device can play. Compatibl
 
 ## Player controls
 
+[![Sintel playing with a gold intro, white chapter ticks and a purple outro on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
+
 The top bar shows a back button, the title (for episodes: show name, season/episode number, and episode title) and the time the video will end ("Ends at …"). The bottom bar contains:
 
 - **Play/Pause** — also by clicking the video, plus 10-second skip buttons in both directions
@@ -51,7 +53,17 @@ Pick any embedded audio track from the **Audio Track** menu — switching may br
 
 ### Skip intro, outro & credits
 
-When a title has markers, **Skip Intro**, **Skip Outro**, and **Skip Credits** buttons appear at the right moments. Under [User Settings](settings.md) → Playback Preferences you can choose per marker type whether to *show a skip button*, *skip automatically*, or disable skipping.
+The web player shows intros in gold and outros in purple. A separate credits marker appears in teal. White ticks show where each new chapter starts.
+
+Hover over the timeline to preview another scene while the film keeps playing. During a marked intro, select **Skip Intro** to jump to the end of the opening sequence.
+
+[![Skip Intro beside the timeline with a thumbnail preview of chapter three](../assets/screenshots/previews/player-intro-800.webp)](../assets/screenshots/player-intro.jpg)
+
+The **Skip Credits** button covers both outros and closing credits. In [Playback settings](settings.md#playback), choose whether to see a button, skip automatically or play through each type of segment.
+
+[![Skip Credits during the purple outro segment of Sintel](../assets/screenshots/previews/player-outro-800.webp)](../assets/screenshots/player-outro.jpg)
+
+*Sintel* © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/sharing/) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [Screenshot credits](../assets/screenshots/credits.md#web-player)
 
 ## Next episode & playlists
 

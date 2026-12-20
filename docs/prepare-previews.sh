@@ -6,11 +6,14 @@ mkdir -p previews
 encode() {
   cwebp -quiet -m 6 -q "$3" -resize "$2" 0 "$1.jpg" -o "previews/$1-$2.webp"
 }
-for image in home party movie series audio reader games rdr-android-pip rdr-android-touch; do
+large=(rdr-android-pip player player-intro player-outro books epub)
+for image in home party movie series audio reader games rdr-android-touch "${large[@]}"; do
   encode "$image" 800 83
   if [[ $image != home && $image != party ]]; then
     encode "$image" 320 75
   fi
 done
 encode phone 320 83
-encode rdr-android-pip 1600 83
+for image in "${large[@]}"; do
+  encode "$image" 1600 83
+done

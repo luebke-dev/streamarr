@@ -1,14 +1,24 @@
 ---
-description: Where Streamarr’s desktop and Android screenshots were captured and who owns the artwork they show.
+description: Where Streamarr’s web, desktop and Android screenshots were captured and who owns the artwork they show.
 ---
 
 # Screenshot credits
 
 ## Desktop and compact layouts
 
-The [wide home screen](desktop-home.jpg), [library home](home.jpg) and screenshots in the user guides come from the Linux desktop app using the German interface and a personal library. The [compact home screen](phone.jpg), [movie details](charge-detail.jpg) and [games library](phone-games.jpg) show the same app at a narrower window width.
+The [wide home screen](desktop-home.jpg) and [library home](home.jpg) come from the Linux desktop app using the German interface and a personal library. The [compact home screen](phone.jpg), [movie details](charge-detail.jpg) and [games library](phone-games.jpg) show the same app at a narrower window width.
 
 The guides show [movie details](movie.jpg), [season tabs and episodes](series.jpg), [an album and its tracks](audio.jpg), [book search results](reader.jpg), [recent games](games.jpg) and [the watch party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
+
+## Web player
+
+The [player](player.jpg), [scene preview](player-intro.jpg) and [closing credits](player-outro.jpg) show *Sintel* playing in Streamarr. We marked the first and last chapters as the intro and outro for these captures. The white ticks come from the film’s chapter list.
+
+*Sintel* © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/sharing/). The film frames appear with Streamarr’s playback controls under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/).
+
+## Books and EPUB reader
+
+The [Books library](books.jpg) shows two reading lists in a separate Streamarr library with fourteen EPUBs from [Standard Ebooks](https://standardebooks.org/about/standard-ebooks-and-the-public-domain). The [reader](epub.jpg) shows the first chapter of [*Alice’s Adventures in Wonderland*](https://standardebooks.org/ebooks/lewis-carroll/alices-adventures-in-wonderland/john-tenniel) by Lewis Carroll, illustrated by John Tenniel. Both screenshots come from the web app.
 
 ## Android gameplay
 

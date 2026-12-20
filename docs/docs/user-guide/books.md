@@ -4,11 +4,13 @@ description: Read EPUBs in Streamarr, find book details through Open Library and
 
 # Books
 
-Streamarr includes a books library with metadata from **Open Library** and a built-in reader — you can read EPUBs right in your browser, with your reading position synced across all your devices.
+Read EPUBs in Streamarr and pick up where you left off on another device. Streamarr can fetch covers and book details from **Open Library**.
 
 ## The Books Library
 
-Open **Books** in the navigation. Like the home page, the books page is built from configurable sections — for example a hero carousel, genre rows with a **See All** option, your favorite books, and a continue-reading row. In the library, books are grouped by author.
+Open **Books** in the navigation. Your library can show favorites, unfinished books and reading lists. Select **See All** to open a full list.
+
+[![The Books library with fourteen covers in two rows for adventures, mysteries and classic novels](../assets/screenshots/previews/books-800.webp)](../assets/screenshots/books.jpg)
 
 In [search](search.md), enter a title or author and select **Books** to see only book results. Open a cover to view its details, add the book to a [list](lists.md) or mark it as a [favorite](favorites.md).
 
@@ -49,16 +51,20 @@ Open a book's detail page and press **Read**. What happens next depends on the f
 
 | Format | How it opens |
 |--------|--------------|
-| **EPUB** | streamarr.media's built-in reader |
-| **PDF** | Your browser's built-in PDF viewer |
-| Anything else (MOBI, AZW3, comic archives, …) | A **Download** button — save the file and open it in your favorite reading app |
+| **EPUB** | Streamarr’s built-in reader with adjustable text and margins |
+| **PDF, CBZ, CBR** | Streamarr’s page viewer with zoom and page navigation |
+| Other formats such as MOBI or AZW3 | Select **Download** to open the file in another reading app |
 
 !!! note "Book not on the server yet?"
     Just like movies and episodes, pressing **Read** on a book that has no file yet lets streamarr.media search the server's indexers and download it — you'll see the familiar waiting screen, and the book opens automatically once the download finishes. This depends on your administrator having download automation set up. See [Streaming & Playback](streaming.md) for how this works.
 
 ### The EPUB reader
 
-The reader shows the book as pages on a dark, reading-friendly background. A bar along the bottom holds the page controls:
+Use **Chapters** to jump to a chapter. The appearance menu lets you adjust the text size and margins, or switch between dark, light and sepia backgrounds.
+
+[![Down the Rabbit-Hole in the EPUB reader with John Tenniel’s White Rabbit illustration](../assets/screenshots/previews/epub-800.webp)](../assets/screenshots/epub.jpg)
+
+The [illustrated edition of *Alice’s Adventures in Wonderland*](../assets/screenshots/credits.md#books-and-epub-reader) shows two pages side by side on a wide screen. The controls below the book stay visible as you read.
 
 - The **‹** and **›** buttons turn to the previous or next page.
 - Between them you'll see your position as a percentage, with a small progress bar underneath.
@@ -74,12 +80,11 @@ The keys work even while your cursor is inside the book text.
 
 ### Reading progress
 
-Your position is saved automatically — every 30 seconds while you read, and again when you close the reader. When you come back to the book, it reopens at the exact spot where you left off, on any device you sign in from.
+Streamarr saves your position when you turn a page or jump to a chapter. Open the book on another device with the same account to continue reading. The text may wrap differently on a smaller screen.
 
-Books you've started also count toward your [viewing history](history.md), and appear in **Continue Watching** rows so you can jump back in with one click.
+Select **Bookmarks** and then **Add bookmark** to save a passage. Open **Bookmarks** again to return to a saved spot or remove it.
 
-!!! tip
-    Reading progress is stored per user on the server, not in your browser — so you can start a book on your desktop and pick it up on your phone or tablet.
+Books you start appear in your [viewing history](history.md) and in the **Continue Reading** row when your library includes it.
 
 ## Downloading Book Files
 

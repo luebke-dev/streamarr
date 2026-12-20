@@ -63,6 +63,28 @@ The interface is available in English and German. For a feature-by-feature tour,
 
 ![Interstellar with its poster, synopsis and playback controls in Streamarr](docs/docs/assets/screenshots/movie.jpg)
 
+### Video player
+
+The timeline marks the intro in gold, the outro in purple and chapter breaks in white. Hover to preview a scene without interrupting playback.
+
+[![Sintel playing in Streamarr with chapter ticks and both ends of the timeline highlighted](docs/docs/assets/screenshots/player.jpg)](https://streamarr.luebke.dev/#player)
+
+<p align="center">
+  <a href="docs/docs/assets/screenshots/player-intro.jpg"><img src="docs/docs/assets/screenshots/previews/player-intro-800.webp" width="49%" alt="Skip Intro and a scene preview above the timeline" /></a>
+  <a href="docs/docs/assets/screenshots/player-outro.jpg"><img src="docs/docs/assets/screenshots/previews/player-outro-800.webp" width="49%" alt="Skip Credits during the purple outro segment" /></a>
+</p>
+
+*Sintel* © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/sharing/) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+### Books and EPUB reader
+
+Organize books into reading lists, open an EPUB from its cover and resume on another device.
+
+<p align="center">
+  <a href="docs/docs/assets/screenshots/books.jpg"><img src="docs/docs/assets/screenshots/previews/books-800.webp" width="49%" alt="Books library with two reading lists and fourteen covers" /></a>
+  <a href="docs/docs/assets/screenshots/epub.jpg"><img src="docs/docs/assets/screenshots/previews/epub-800.webp" width="49%" alt="Alice’s Adventures in Wonderland open on two pages with an illustration of the White Rabbit" /></a>
+</p>
+
 ### Games
 
 Pick a title and press **Play** to stream it from your server. Streamarr uses Lightrays for game streaming and supports Steam, Wine and RetroArch.
@@ -85,7 +107,7 @@ On smaller screens, the navigation moves to the bottom so you can switch between
   <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Compact games library with recent games, new additions and platforms" />
 </p>
 
-Captured in the Linux desktop app at wide and compact widths, with live gameplay on a Google Pixel. [Screenshot credits](docs/docs/assets/screenshots/credits.md)
+Captured in the web app, the Linux desktop app and on a Google Pixel. [Screenshot credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 
