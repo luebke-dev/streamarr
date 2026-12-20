@@ -6,9 +6,11 @@ description: Where Streamarr’s web, desktop and Android screenshots were captu
 
 ## Desktop and compact layouts
 
-The [wide home screen](desktop-home.jpg) and [library home](home.jpg) come from the Linux desktop app using the German interface and a personal library. The [compact home screen](phone.jpg), [movie details](charge-detail.jpg) and [games library](phone-games.jpg) show the same app at a narrower window width.
+The [wide home screen](desktop-home.jpg) and [library home](home.jpg) come from the Linux desktop app using the German interface and a personal library. The [compact home screen](phone.jpg) and [games library](phone-games.jpg) show the same app at a narrower window width.
 
-The guides show [movie details](movie.jpg), [season tabs and episodes](series.jpg), [an album and its tracks](audio.jpg), [book search results](reader.jpg), [recent games](games.jpg) and [the watch party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
+The web app shows the cast alongside [Interstellar](movie.jpg) in a wide window and below the synopsis of [The Wild Robot](charge-detail.jpg) in a compact window. The [season tabs and episodes](series.jpg) and [album tracks](audio.jpg) also use the web app. These captures use catalog data from the same library.
+
+The guides also show [book search results](reader.jpg), [recent games](games.jpg) and [the watch party dialog](party.jpg). Select a screenshot in a guide to open the full-size capture.
 
 ## Web player
 

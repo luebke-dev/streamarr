@@ -61,7 +61,7 @@ The interface is available in English and German. For a feature-by-feature tour,
 
 ### Movie details
 
-![Interstellar with its poster, synopsis and playback controls in Streamarr](docs/docs/assets/screenshots/movie.jpg)
+![Interstellar with the Watch button and movie actions in one row and the cast beside the synopsis](docs/docs/assets/screenshots/movie.jpg)
 
 ### Video player
 
@@ -103,7 +103,7 @@ On smaller screens, the navigation moves to the bottom so you can switch between
 
 <p align="center">
   <img src="docs/docs/assets/screenshots/phone.jpg" width="31%" alt="Compact home screen with Spider-Man, unfinished titles and recommendations" />
-  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="The Wild Robot with its synopsis and similar films" />
+  <img src="docs/docs/assets/screenshots/charge-detail.jpg" width="31%" alt="The Wild Robot with compact playback controls and the voice cast" />
   <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Compact games library with recent games, new additions and platforms" />
 </p>
 

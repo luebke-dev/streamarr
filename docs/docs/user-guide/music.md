@@ -18,7 +18,7 @@ Open **Music** from the Libraries section of the sidebar. Like every library pag
 
     Select **Play** to queue the whole album. Select a track to start there and queue the rest of the album. On multi-disc releases, tracks are grouped by disc.
 
-    [![Daft Punk’s Random Access Memories with cover art, a track list and durations](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
+    [![Daft Punk’s Random Access Memories with album controls above the tracks and their durations](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
 
 === "Song"
 

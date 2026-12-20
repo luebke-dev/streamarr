@@ -10,7 +10,7 @@ Shows use the same detail page, Smart Play, and player as everything else — th
 
 Choose a season below the show summary to see its episodes. Use the play button beside an episode to start it directly, or open the episode for more details.
 
-[![The Last of Us with season tabs, episode stills, play buttons and cast](../assets/screenshots/previews/series-800.webp)](../assets/screenshots/series.jpg)
+[![The Last of Us with the next episode and show actions above the season tabs, episode list and cast](../assets/screenshots/previews/series-800.webp)](../assets/screenshots/series.jpg)
 
 | Level | What you see |
 |-------|--------------|

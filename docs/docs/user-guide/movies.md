@@ -25,7 +25,7 @@ Media appear as **poster cards** showing the artwork, title, an age-rating badge
 
 Open a title to see its poster, synopsis and playback options. The page also shows the release year, runtime, age rating and genres when available.
 
-[![Interstellar with the Watch button, list and favorite controls, and a German synopsis](../assets/screenshots/previews/movie-800.webp)](../assets/screenshots/movie.jpg)
+[![Interstellar with the Watch button, movie actions and cast beside the synopsis](../assets/screenshots/previews/movie-800.webp)](../assets/screenshots/movie.jpg)
 
 ### Actions
 
@@ -36,6 +36,8 @@ Open a title to see its poster, synopsis and playback options. The page also sho
 | **Add to List** | Opens a dialog to pick one of your [lists](lists.md) |
 | **Favorite** | Heart icon — adds the title to your [favorites](favorites.md) |
 | **Like** / **Mark played** | Feed your recommendations and viewing state |
+| **Report Problem** | Select the flag to report an issue with the movie. |
+| **Acquisition** | Admins can select the sliders to review release decisions for this movie. |
 | **Instant Mix** | Starts playback of a mix of similar items |
 | **Refresh Metadata** | Admin only — fetches fresh metadata from the providers |
 
