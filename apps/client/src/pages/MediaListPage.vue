@@ -128,32 +128,24 @@
 <script setup>
 import MediaLoadingState from 'src/components/MediaLoadingState.vue'
 import { ref, computed, onMounted, onUnmounted, watch, provide } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import {
-  getShowResume,
-  fetchPageLayoutViaApi,
-  searchGamesIgdb,
-} from 'src/services/userMediaService'
+import { fetchPageLayoutViaApi, searchGamesIgdb } from 'src/services/userMediaService'
 import { cachedApiGet, invalidateApiCache } from 'src/composables/useApiResponseCache'
-import { MediaTypes, getMediaItemChildren } from 'src/composables/useUnifiedMedia'
+import { MediaTypes } from 'src/composables/useUnifiedMedia'
 import { useAuthStore } from 'src/stores/auth'
-import {
-  useLayoutEditor,
-  provideLayoutEditor,
-  layoutExists as sharedLayoutExists,
-} from 'src/composables/useLayoutEditor'
+import { useLayoutEditor, provideLayoutEditor } from 'src/composables/useLayoutEditor'
 import { arrangeHome, loadHome } from 'src/services/homeSections'
 import LocalMediaSection from 'src/components/sections/LocalMediaSection.vue'
 import SectionRenderer from 'src/components/sections/SectionRenderer.vue'
 import SectionEditOverlay from 'src/components/sections/SectionEditOverlay.vue'
 import AddSectionButton from 'src/components/sections/AddSectionButton.vue'
 import SectionConfigDialog from 'src/components/sections/SectionConfigDialog.vue'
-import { getItemType } from 'src/composables/useMediaFormatters'
+import { useMediaRowActions } from 'src/composables/useMediaSection'
 import { logger } from 'src/utils/logger'
 
 const route = useRoute()
-const router = useRouter()
+const { navigateToItem, playItem } = useMediaRowActions()
 useI18n()
 const authStore = useAuthStore()
 const editor = useLayoutEditor()
@@ -166,7 +158,7 @@ provide('reloadPosterRows', () => {
 const loadingLayout = ref(false)
 const layoutSections = ref([])
 const homePrefs = ref({})
-const layoutExists = sharedLayoutExists
+const { layoutExists } = editor
 const isFallbackLayout = ref(false)
 const creatingLayout = ref(false)
 
@@ -199,59 +191,6 @@ const searchingIgdb = ref(false)
 // Deferred layout refresh after an IGDB import; tracked so it can be cancelled
 // on unmount / route change instead of writing state on a departed page.
 let igdbRefreshTimer = null
-
-// Navigate to item detail page
-function navigateToItem(guidOrItem) {
-  const guid =
-    typeof guidOrItem === 'string'
-      ? guidOrItem
-      : guidOrItem.guid || (guidOrItem.in_library && guidOrItem.id)
-  if (!guid) return
-  router.push(`/media/${guid}`)
-}
-
-// Play item
-async function playItem(item) {
-  if (!item || !item.guid) return
-
-  if (/^episodes?$/i.test(item.media_type || item.type)) {
-    router.push('/play/' + item.guid + '?type=episode')
-    return
-  }
-  const type = getItemType(item)
-
-  if (type === 'show') {
-    try {
-      const resumeData = await getShowResume(item.guid)
-      if (resumeData?.episode?.guid) {
-        router.push(`/play/${resumeData.episode.guid}?type=episode`)
-        return
-      }
-    } catch {
-      // fallback below
-    }
-
-    try {
-      const seasons = (await getMediaItemChildren(item.guid, true)) || []
-      if (seasons.length === 0) {
-        return
-      }
-      const firstSeason = seasons.find((s) => s.sequence_number === 1) || seasons[0]
-      const episodes = (await getMediaItemChildren(firstSeason.guid, true)) || []
-      if (episodes.length === 0) {
-        return
-      }
-      const firstEpisode = episodes.find((e) => e.sequence_number === 1) || episodes[0]
-      router.push(`/play/${firstEpisode.guid}?type=episode`)
-    } catch (err) {
-      logger.error('Error starting show playback:', err)
-    }
-    return
-  }
-
-  const playType = type === 'game' ? 'game' : 'movie'
-  router.push(`/play/${item.guid}?type=${playType}`)
-}
 
 let layoutGeneration = 0
 
@@ -453,6 +392,10 @@ watch(
       igdbRefreshTimer = null
     }
     layoutGeneration++
+    layoutExists.value = false
+    editor.editMode.value = false
+    editor.showConfigDialog.value = false
+    isFallbackLayout.value = false
     layoutSections.value = []
     homePrefs.value = {}
     if (authStore.user && !route.meta.localOnly) loadLayout()

@@ -36,17 +36,16 @@
           <UserMenu />
 
           <q-btn
-            v-if="authStore.isAdmin && layoutExists"
+            v-if="authStore.isAdmin && layoutEditor?.layoutExists.value && !route.meta.localOnly"
             flat
             dense
             round
             :icon="layoutEditMode ? 'mdi-pencil-off' : 'mdi-pencil'"
             :color="layoutEditMode ? 'positive' : undefined"
-            @click="layoutEditMode = !layoutEditMode"
+            :aria-label="layoutEditLabel"
+            @click="layoutEditor.toggleEditMode()"
           >
-            <q-tooltip>{{
-              layoutEditMode ? $t('pageLayouts.exitEditMode') : $t('pageLayouts.editLayout')
-            }}</q-tooltip>
+            <q-tooltip>{{ layoutEditLabel }}</q-tooltip>
           </q-btn>
 
           <q-btn
@@ -296,7 +295,7 @@ import FriendRequestBanner from 'components/FriendRequestBanner.vue'
 import AudioPlayer from 'components/AudioPlayer.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { logger } from 'src/utils/logger'
-import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
+import { provideLayoutToolbar } from 'src/composables/useLayoutEditor'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
 import { useHeaderSearch } from 'src/composables/useHeaderSearch'
@@ -311,6 +310,11 @@ const router = useRouter()
 const route = useRoute()
 const $q = useQuasar()
 const { t } = useI18n()
+const layoutEditor = provideLayoutToolbar()
+const layoutEditMode = computed(() => layoutEditor.value?.editMode.value)
+const layoutEditLabel = computed(() =>
+  t(layoutEditMode.value ? 'pageLayouts.exitEditMode' : 'pageLayouts.editLayout'),
+)
 const authStore = useAuthStore()
 const listsStore = useListsStore()
 const settingsStore = useSettingsStore()

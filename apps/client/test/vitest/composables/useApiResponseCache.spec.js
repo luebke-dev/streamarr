@@ -6,7 +6,8 @@ import {
   getMediaItemChildren,
   getShowHierarchy,
 } from 'src/composables/useUnifiedMedia'
-import { getPersonCredits, getShowResume } from 'src/services/userMediaService'
+import { getPersonCredits } from 'src/services/userMediaService'
+import { getShowResume } from 'src/services/mediaComponentsService'
 import { invalidateChildren, refreshMetadata } from 'src/services/mediaService'
 
 const mocks = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn(), user: null, server: '' }))

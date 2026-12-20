@@ -1,3 +1,7 @@
+import { useRouter } from 'vue-router'
+import { getShowResume } from 'src/services/mediaComponentsService'
+import { getMediaItemChildren } from 'src/composables/useUnifiedMedia'
+import { logger } from 'src/utils/logger'
 import { getItemType, getMediaImageUrl, formatYear } from 'src/composables/useMediaFormatters'
 
 export function useMediaSection() {
@@ -11,4 +15,61 @@ export function useMediaSection() {
   }
 
   return { getItemType, getPosterUrl, getItemSubtitle }
+}
+
+export function useMediaRowActions() {
+  const router = useRouter()
+
+  function navigateToItem(guidOrItem) {
+    const guid =
+      typeof guidOrItem === 'string'
+        ? guidOrItem
+        : guidOrItem.guid || (guidOrItem.in_library && guidOrItem.id)
+    if (!guid) return
+    router.push(`/media/${guid}`)
+  }
+
+  async function playItem(item) {
+    if (!item || !item.guid) return
+
+    if (/^episodes?$/i.test(item.media_type || item.type)) {
+      router.push('/play/' + item.guid + '?type=episode')
+      return
+    }
+    const type = getItemType(item)
+
+    if (type === 'show') {
+      try {
+        const resumeData = await getShowResume(item.guid)
+        if (resumeData?.episode?.guid) {
+          router.push(`/play/${resumeData.episode.guid}?type=episode`)
+          return
+        }
+      } catch {
+        // fallback below
+      }
+
+      try {
+        const seasons = (await getMediaItemChildren(item.guid, true)) || []
+        if (seasons.length === 0) {
+          return
+        }
+        const firstSeason = seasons.find((s) => s.sequence_number === 1) || seasons[0]
+        const episodes = (await getMediaItemChildren(firstSeason.guid, true)) || []
+        if (episodes.length === 0) {
+          return
+        }
+        const firstEpisode = episodes.find((e) => e.sequence_number === 1) || episodes[0]
+        router.push(`/play/${firstEpisode.guid}?type=episode`)
+      } catch (err) {
+        logger.error('Error starting show playback:', err)
+      }
+      return
+    }
+
+    const playType = type === 'game' ? 'game' : 'movie'
+    router.push(`/play/${item.guid}?type=${playType}`)
+  }
+
+  return { navigateToItem, playItem }
 }

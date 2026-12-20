@@ -20,11 +20,6 @@ export async function importPersonFilmography(guid) {
 }
 
 // --- Media list / page layouts ---
-export async function getShowResume(guid) {
-  const response = await api.get(`/api/media/shows/${guid}/resume`)
-  return response.data
-}
-
 // Returns the full axios response to mirror cachedApiGet's return shape, since
 // callers read `response.data`. Extra args (cache options) are ignored, matching
 // the previous `api.get` usage.

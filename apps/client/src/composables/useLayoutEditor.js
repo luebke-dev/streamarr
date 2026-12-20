@@ -1,4 +1,4 @@
-import { ref, provide, inject, watch } from 'vue'
+import { ref, shallowRef, provide, inject, onMounted, onBeforeUnmount, watch } from 'vue'
 import { logger } from 'src/utils/logger'
 import {
   getGenres,
@@ -13,13 +13,17 @@ import {
 } from 'src/services/contentAdminService'
 
 const LAYOUT_EDITOR_KEY = Symbol('layoutEditor')
+const LAYOUT_TOOLBAR_KEY = Symbol('layoutToolbar')
 
-// Shared module-level state so MainLayout toolbar can read/toggle edit mode
-export const layoutEditMode = ref(false)
-export const layoutExists = ref(false)
+export function provideLayoutToolbar() {
+  const activeEditor = shallowRef(null)
+  provide(LAYOUT_TOOLBAR_KEY, activeEditor)
+  return activeEditor
+}
 
 export function useLayoutEditor() {
-  const editMode = layoutEditMode
+  const editMode = ref(false)
+  const layoutExists = ref(false)
   const layoutGuid = ref(null)
   const allSections = ref([])
   const genreOptions = ref([])
@@ -178,6 +182,7 @@ export function useLayoutEditor() {
 
   const editor = {
     editMode,
+    layoutExists,
     layoutGuid,
     allSections,
     genreOptions,
@@ -204,6 +209,14 @@ export function useLayoutEditor() {
 
 export function provideLayoutEditor(editor) {
   provide(LAYOUT_EDITOR_KEY, editor)
+  const activeEditor = inject(LAYOUT_TOOLBAR_KEY, null)
+  if (!activeEditor) return
+  onMounted(() => {
+    activeEditor.value = editor
+  })
+  onBeforeUnmount(() => {
+    if (activeEditor.value === editor) activeEditor.value = null
+  })
 }
 
 export function useLayoutEditorInject() {
