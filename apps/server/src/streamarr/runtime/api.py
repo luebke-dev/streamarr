@@ -9,12 +9,14 @@ from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
 import streamarr.runtime.models  # noqa: F401  Register SQLAlchemy relationships.
 import streamarr.runtime.schemas  # noqa: F401  Resolve cross-module schema references.
+from streamarr.api.dependencies import CurrentSuperuser
 from streamarr.api.router import router as api_router
 from streamarr.core.config import (
     connection_settings,
@@ -143,9 +145,9 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="Streamarr",
-    docs_url="/api/docs",
+    docs_url=None,
     redoc_url=None,
-    openapi_url="/api/openapi.json",
+    openapi_url=None,
     lifespan=lifespan,
 )
 
@@ -317,3 +319,17 @@ app.mount("/static", StaticFiles(directory=str(static_dir)), name="static")
 app.include_router(health_router)
 app.include_router(api_router, prefix="/api")
 app.include_router(mcp_router, prefix="/api")
+
+
+@app.get("/api/openapi.json", include_in_schema=False)
+async def admin_schema(_admin: CurrentSuperuser):
+    return JSONResponse(app.openapi(), headers={"Cache-Control": "private, no-store"})
+
+
+@app.get("/api/docs", include_in_schema=False)
+async def admin_docs(_admin: CurrentSuperuser):
+    response = get_swagger_ui_html(
+        openapi_url="/api/openapi.json", title="Streamarr API"
+    )
+    response.headers["Cache-Control"] = "private, no-store"
+    return response

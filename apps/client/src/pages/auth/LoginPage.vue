@@ -1,8 +1,5 @@
 <template>
-  <q-page class="flex flex-center login-page" :style="backgroundStyle">
-    <div v-if="backgroundTitle" class="bg-title-overlay">
-      {{ backgroundTitle }}
-    </div>
+  <q-page class="flex flex-center login-page">
     <div class="login-wrapper q-pa-md">
       <div class="text-center q-mb-xl">
         <img src="/icons/streamarr.svg" width="72" height="72" alt="Streamarr" />
@@ -175,7 +172,6 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
-import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import { getConfiguredServerUrl, setServerUrl } from 'src/utils/authStorage'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
@@ -207,8 +203,6 @@ export default defineComponent({
       (isDesktopApp() && !serverUrl.value) ||
         /SmartTV|Smart-TV|Android TV|HbbTV|Tizen|webOS/i.test(navigator.userAgent),
     )
-
-    const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
     const lockServerUrl = (url, source = 'manual') => {
       const normalized = url.replace(/\/+$/, '')
@@ -341,8 +335,6 @@ export default defineComponent({
       showQr,
       handleQrLogin,
       authStore,
-      backgroundStyle,
-      backgroundTitle,
       handleLocalLogin,
       handleOidcLogin,
       isValidUrl,

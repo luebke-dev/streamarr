@@ -1202,3 +1202,20 @@ class TestOptimizedEndpointWithMedia:
         assert len(data) >= 1
         assert len(data[0]["genres"]) >= 1
         assert data[0]["genres"][0]["name"] == "Action"
+
+
+async def test_private_lists_require_the_owner_even_with_visibility_filter(client, user_headers, admin_headers):
+    created = await client.post("/api/lists", headers=user_headers, json={
+        "name": "Personal", "list_type": "user", "visibility": "private",
+    })
+    assert created.is_success
+    url = "/api/lists"
+    for headers in ({}, admin_headers, user_headers):
+        response = await client.get(url, params={"visibility": "PRIVATE"}, headers=headers)
+        assert response.status_code == 200
+        result = response.json()
+        if headers == user_headers:
+            assert any(row["name"] == "Personal" for row in result["items"])
+        else:
+            assert result["total"] == 0
+            assert not result["items"]

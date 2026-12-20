@@ -27,10 +27,7 @@ class TestSystemHealth:
 
         assert resp.status_code == 200
         data = resp.json()
-        assert data["remote_address"] == "192.168.1.20"
-        assert data["forwarded_for"] == "192.168.1.20, 203.0.113.10"
-        assert data["is_local"] is False
-        assert data["is_in_network"] is True
+        assert set(data) == {"is_local", "is_in_network"}
 
     async def test_utc_time_does_not_require_auth(self, client: AsyncClient):
         resp = await client.get("/api/system/utc-time")
@@ -49,7 +46,8 @@ class TestPublicSystemInfo:
         assert resp.status_code == 200
         data = resp.json()
         assert data["product_name"] == "Streamarr"
-        assert "version" in data
+        assert "version" not in data
+        assert "app_url" not in data
         assert data["site_name"] == "Streamarr"
         assert data["locale"]
         assert "database_configured" not in data
@@ -77,6 +75,8 @@ class TestSystemInfo:
         assert data["authenticated_as"] == str(test_superuser.guid)
         assert data["database_configured"] is True
         assert data["redis_configured"] is True
+        assert "version" in data
+        assert "app_url" in data
         assert "python_version" in data
         assert "platform" in data
         assert "elasticsearch" in data
@@ -96,3 +96,14 @@ class TestSystemInfo:
         assert "database_configured" in data
         assert "redis_configured" in data
         assert "database_url" not in data
+
+
+async def test_api_documentation_requires_admin(client, user_headers, admin_headers):
+    for path in ("/api/docs", "/api/openapi.json"):
+        assert (await client.get(path)).status_code == 401
+        assert (await client.get(path, headers=user_headers)).status_code == 403
+        response = await client.get(path, headers=admin_headers)
+        assert response.status_code == 200
+        assert "no-store" in response.headers["cache-control"]
+    assert "/api/install/status" in response.json()["paths"]
+    assert (await client.get("/docs/oauth2-redirect")).status_code == 404

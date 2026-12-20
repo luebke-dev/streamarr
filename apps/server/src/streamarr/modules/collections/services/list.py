@@ -128,7 +128,9 @@ class ListService:
             ):
                 filters.append(List.list_type != ListType.SYSTEM)
 
-        # Handle visibility - private lists only visible to owner
+        # A filter may narrow the caller's visibility, never grant it.
+        if visibility == ListVisibility.PRIVATE and not current_user_guid:
+            return [], 0
         if visibility:
             if visibility == ListVisibility.PRIVATE and current_user_guid:
                 filters.append(

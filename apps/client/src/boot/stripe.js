@@ -29,6 +29,7 @@ function fetchStripeConfig() {
     .get('/api/subscriptions/stripe-config')
     .then((r) => r.data)
     .catch((err) => {
+      if (err.response?.status === 404) return { publishable_key: null }
       // Reset so a later retry can succeed (e.g. backend was down at boot).
       _configPromise = null
       throw err

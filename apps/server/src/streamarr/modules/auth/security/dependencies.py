@@ -86,7 +86,9 @@ async def resolve_verified_user(payload: dict, session: AsyncSession) -> User | 
     return user
 
 
-async def device_session_valid(session: AsyncSession, user_id: UUID, claims: dict) -> bool:
+async def device_session_valid(
+    session: AsyncSession, user_id: UUID, claims: dict
+) -> bool:
     """Old device-bound tokens are valid only until the first revocation."""
     from streamarr.modules.devices.models.device import Device
 
@@ -94,15 +96,19 @@ async def device_session_valid(session: AsyncSession, user_id: UUID, claims: dic
     if not device_id:
         return "device_session" not in claims
     try:
-        generation = UUID(str(claims["device_session"])) if "device_session" in claims else None
+        generation = (
+            UUID(str(claims["device_session"])) if "device_session" in claims else None
+        )
     except ValueError:
         return False
-    result = await session.scalar(select(Device.guid).where(
-        Device.user_id == user_id,
-        Device.device_id == device_id,
-        Device.is_active.is_(True),
-        Device.session_id == generation,
-    ))
+    result = await session.scalar(
+        select(Device.guid).where(
+            Device.user_id == user_id,
+            Device.device_id == device_id,
+            Device.is_active.is_(True),
+            Device.session_id == generation,
+        )
+    )
     return result is not None
 
 
@@ -133,6 +139,13 @@ async def _resolve_user_from_api_key(
     return user
 
 
+def via_link(request: HTTPConnection | None) -> bool:
+    return (
+        request is not None
+        and getattr(request, "headers", {}).get("x-streamarr-remote") == "1"
+    )
+
+
 def _is_remote_request(request: HTTPConnection | None) -> bool:
     """Best-effort remote/local classifier for user remote-access policy.
 
@@ -140,7 +153,7 @@ def _is_remote_request(request: HTTPConnection | None) -> bool:
     proxy's own address — otherwise every request would look local and the
     per-user remote-access gate would never trigger.
     """
-    if request and getattr(request, "headers", {}).get("x-streamarr-remote") == "1":
+    if via_link(request):
         return True
     host = real_client_ip(request)
     if not host:
@@ -221,7 +234,9 @@ async def get_current_user(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    user, claims = await _resolve_user_from_token(credentials.credentials, "access", session)
+    user, claims = await _resolve_user_from_token(
+        credentials.credentials, "access", session
+    )
     if request is not None:
         request.state.login_device = (claims or {}).get("device_id")
     if not user:
@@ -246,7 +261,9 @@ async def get_pairing_session(
     """Only interactive access tokens may approve new sessions, never API keys."""
     if not credentials:
         raise HTTPException(401, "Sign in required")
-    user, claims = await _resolve_user_from_token(credentials.credentials, "access", session)
+    user, claims = await _resolve_user_from_token(
+        credentials.credentials, "access", session
+    )
     if not user or not claims or not isinstance(claims.get("iat"), int):
         raise HTTPException(401, "Interactive sign-in required")
     await enforce_user_policy(user, session, request)
@@ -265,9 +282,13 @@ async def get_mcp_user(
     """MCP credentials and general API credentials are mutually exclusive."""
     user = None
     if credentials:
-        user = await _resolve_user_from_api_key(credentials.credentials, session, mcp=True)
+        user = await _resolve_user_from_api_key(
+            credentials.credentials, session, mcp=True
+        )
     if not user:
-        raise HTTPException(401, "MCP key required", headers={"WWW-Authenticate": "Bearer"})
+        raise HTTPException(
+            401, "MCP key required", headers={"WWW-Authenticate": "Bearer"}
+        )
     await enforce_user_policy(user, session, request)
     return user
 
@@ -276,7 +297,7 @@ async def get_current_superuser(
     current_user: User = Depends(get_current_user), request: Request = None
 ) -> User:
     """Superuser authentication — only for administrators."""
-    if request and request.headers.get("x-streamarr-remote") == "1":
+    if via_link(request):
         raise HTTPException(403, "Use your local server address for administration")
     if not current_user.is_superuser:
         raise HTTPException(

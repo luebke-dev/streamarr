@@ -332,3 +332,13 @@ async def test_item_proxy_and_renderer_share_the_warmed_provider_variants(
     assert response.headers["x-streamarr-artwork-cache"] == "hit"
     assert "private" in response.headers["cache-control"]
     assert "authorization" in response.headers["vary"].lower()
+
+
+async def test_public_proxy_requires_limiter_on_miss(client, monkeypatch):
+    async def unavailable(*args):
+        raise ConnectionError("Redis unavailable")
+
+    monkeypatch.setenv("STREAMARR_ARTWORK_CACHE_ENABLED", "false")
+    monkeypatch.setattr("streamarr.modules.media.routes.images.check_and_record", unavailable)
+    response = await client.get("/api/media/images/proxy", params={"url": _TMDB_URL})
+    assert response.status_code == 503

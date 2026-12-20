@@ -1,8 +1,5 @@
 <template>
-  <q-page class="flex flex-center login-page" :style="backgroundStyle">
-    <div v-if="backgroundTitle" class="bg-title-overlay">
-      {{ backgroundTitle }}
-    </div>
+  <q-page class="flex flex-center login-page">
     <div class="q-pa-md" style="max-width: 800px; width: 100%">
       <div class="text-center q-mb-lg">
         <q-icon name="mdi-account-plus" size="4rem" color="primary" />
@@ -319,7 +316,6 @@ import { defineComponent, ref, onMounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
-import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import * as authService from 'src/services/authService'
 import {
   MEDIA_LANGUAGES,
@@ -338,8 +334,6 @@ export default defineComponent({
     const route = useRoute()
     const { t } = useI18n()
     const $q = useQuasar()
-
-    const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
     const validating = ref(true)
     const loading = ref(false)
@@ -458,7 +452,6 @@ export default defineComponent({
     })
 
     return {
-      backgroundStyle,
       validating,
       loading,
       error,
@@ -471,7 +464,6 @@ export default defineComponent({
       formatDate,
       handleRegister,
       handleResend,
-      backgroundTitle,
       availableUiLanguages,
       availableMediaLanguages,
       availableSubtitleLanguages,

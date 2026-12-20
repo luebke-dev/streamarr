@@ -4,28 +4,7 @@
 .login-page {
   background-color: #0f0f0f;
   min-height: 100vh;
-  transition: background-image 0.6s ease;
   position: relative;
-}
-
-.bg-title-overlay {
-  position: absolute;
-  bottom: 20px;
-  right: 24px;
-  color: rgba(255, 255, 255, 0.7);
-  font-size: 1.6rem;
-  font-style: italic;
-  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
-  pointer-events: none;
-  z-index: 1;
-}
-
-@media (max-width: 599px) {
-  .bg-title-overlay {
-    font-size: 1rem;
-    bottom: 12px;
-    right: 12px;
-  }
 }
 
 .login-card {

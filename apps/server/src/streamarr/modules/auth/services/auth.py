@@ -249,29 +249,6 @@ class AuthService:
         expires_in = settings.oidc.jwt_access_token_expire_minutes * 60
         return access_token, refresh_token, expires_in
 
-    # ── Background Image ─────────────────────────────────────────────────
-
-    async def get_random_background(self) -> dict[str, Any]:
-        """Return a random media backdrop for the login page."""
-        from streamarr.modules.media.models.media import MediaItem
-
-        result = await self.db.execute(
-            select(MediaItem.backdrop_path, MediaItem.title, MediaItem.release_date)
-            .where(MediaItem.backdrop_path.isnot(None))
-            .order_by(func.random())
-            .limit(1)
-        )
-        row = result.one_or_none()
-        if not row:
-            return {"url": None, "title": None, "year": None}
-        backdrop_path, title, release_date = row
-        year = release_date.year if release_date else None
-        return {
-            "url": f"https://image.tmdb.org/t/p/original{backdrop_path}",
-            "title": title,
-            "year": year,
-        }
-
     # ── Local Login ──────────────────────────────────────────────────────
 
     async def complete_device_login(

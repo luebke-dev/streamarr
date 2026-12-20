@@ -229,10 +229,8 @@ class TestBackground:
         resp = await client.get("/api/auth/background")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["url"] is not None
-        assert "testbackdrop.jpg" in data["url"]
-        assert data["title"] == "Test Movie"
-        assert data["year"] == 2024
+        assert data == {"url": None, "title": None, "year": None}
+        assert resp.headers["cache-control"] == "no-store"
 
     async def test_background_empty_db(self, client: AsyncClient):
         resp = await client.get("/api/auth/background")
@@ -271,8 +269,7 @@ class TestBackground:
         resp = await client.get("/api/auth/background")
         assert resp.status_code == 200
         data = resp.json()
-        assert data["url"] is not None
-        assert data["year"] is None
+        assert data == {"url": None, "title": None, "year": None}
 
 
 # ---------------------------------------------------------------------------

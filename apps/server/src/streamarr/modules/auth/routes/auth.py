@@ -223,9 +223,10 @@ async def get_auth_status(
 
 
 @router.get("/background", response_model=BackgroundImageResponse)
-async def get_background_image(session: AsyncSession = Depends(get_db_session)):
-    """Returns a random media item backdrop URL and title for the login/register pages."""
-    return await AuthService(session).get_random_background()
+async def get_background_image(response: Response):
+    """Compatibility response for older sign-in screens. Never query the library."""
+    response.headers["Cache-Control"] = "no-store"
+    return BackgroundImageResponse(url=None, title=None, year=None)
 
 
 @router.get("/login")

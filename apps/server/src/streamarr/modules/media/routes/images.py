@@ -108,7 +108,7 @@ _MAX_UPLOADED_IMAGE_BYTES = 10 * 1024 * 1024
 # cannot send the bearer token. Guard it instead with a per-client request rate
 # limit and an output-resolution cap so anonymous callers cannot use it for
 # CPU/bandwidth amplification.
-_ARTWORK_PROXY_RATE_LIMIT = 600  # upstream fetches per minute per client
+_ARTWORK_PROXY_RATE_LIMIT = 240  # upstream fetches per minute per client
 _ARTWORK_PROXY_RATE_PERIOD_MINUTES = 1
 _MAX_PROXY_OUTPUT_PIXELS = 4096 * 4096
 
@@ -358,11 +358,9 @@ async def _artwork_response(
                 _ARTWORK_PROXY_RATE_LIMIT,
                 _ARTWORK_PROXY_RATE_PERIOD_MINUTES,
             )
-        except (
-            Exception
-        ) as exc:  # best-effort: never break <img> rendering on Redis hiccups
-            logger.debug("Artwork proxy rate-limit check failed open: %s", exc)
-            within_limit = True
+        except Exception as exc:
+            # Cached artwork stays available while the shared limiter is unavailable.
+            raise HTTPException(503, "Artwork rate limiter unavailable") from exc
         if not within_limit:
             raise HTTPException(
                 status_code=429,

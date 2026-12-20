@@ -25,6 +25,7 @@ from streamarr.infrastructure.cache.control import (
     clear_rendered_layout_cache,
     rendered_layout_cache_stats,
 )
+from streamarr.infrastructure.http.client_ip import real_client_ip
 from streamarr.modules.collections.services.page_layout import PageLayoutService
 from streamarr.modules.link.services import cloud, link_remote
 from streamarr.modules.settings.services.sections import SettingsSections
@@ -35,8 +36,6 @@ router = APIRouter()
 class SystemEndpointInfo(BaseModel):
     is_local: bool
     is_in_network: bool
-    remote_address: str | None = None
-    forwarded_for: str | None = None
 
 
 class UtcTimeResponse(BaseModel):
@@ -129,20 +128,13 @@ async def ping_system():
 @router.get("/endpoint", response_model=SystemEndpointInfo)
 async def get_system_endpoint(request: Request):
     """Return public client endpoint information without exposing server secrets."""
-    forwarded_for = request.headers.get("x-forwarded-for")
-    remote_address = None
-    if forwarded_for:
-        remote_address = forwarded_for.split(",", 1)[0].strip()
-    elif request.client:
-        remote_address = request.client.host
-
+    remote_address = real_client_ip(request)
     is_local, is_in_network = _is_private_or_local(remote_address)
 
     return SystemEndpointInfo(
         is_local=is_local,
         is_in_network=is_in_network,
-        remote_address=remote_address,
-        forwarded_for=forwarded_for,
+
     )
 
 
@@ -165,26 +157,25 @@ async def get_utc_time():
 @router.get("/info/public")
 async def get_public_system_info(db: DatabaseSession):
     """Return public, non-sensitive server identity information."""
-    return await _public_system_info(db)
+    return _public_system_info(await SettingsSections(db).get_system_settings())
 
 
-async def _public_system_info(db: DatabaseSession):
-    system_settings = await SettingsSections(db).get_system_settings()
+def _public_system_info(system_settings: dict):
     return {
         "product_name": "Streamarr",
-        "version": _app_version(),
         "site_name": system_settings["site_name"],
         "locale": system_settings["locale"],
-        "app_url": system_settings["app_url"],
     }
 
 
 @router.get("/info")
 async def get_system_info(db: DatabaseSession, current_user: CurrentSuperuser):
     """Return admin-only runtime information without secrets."""
-    public_info = await _public_system_info(db)
+    system_settings = await SettingsSections(db).get_system_settings()
     return {
-        **public_info,
+        **_public_system_info(system_settings),
+        "version": _app_version(),
+        "app_url": system_settings["app_url"],
         "python_version": platform.python_version(),
         "platform": platform.platform(),
         "database_configured": bool(connection_settings.database_url),

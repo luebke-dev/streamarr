@@ -138,6 +138,15 @@ async def _create_payment(
 # ---------------------------------------------------------------------------
 # GET /api/subscriptions/packages
 # ---------------------------------------------------------------------------
+@pytest.fixture
+async def payments_enabled(monkeypatch, db_session):
+    from streamarr.modules.settings.services.store import SettingsService
+
+    await SettingsService(db_session).set("subscriptions.enabled", True)
+    monkeypatch.setattr(settings.payment, "enabled", True)
+
+
+@pytest.mark.usefixtures("payments_enabled")
 class TestGetPackages:
     async def test_list_packages_empty(self, client: AsyncClient):
         resp = await client.get("/api/subscriptions/packages")
@@ -163,11 +172,11 @@ class TestGetPackages:
         assert len(data) == 1
         assert data[0]["name"] == "Active"
 
-    async def test_list_all_packages(self, client: AsyncClient, db_session):
+    async def test_list_all_packages(self, client: AsyncClient, db_session, admin_headers):
         await _create_package(db_session, name="Active", is_active=True)
         await _create_package(db_session, name="Inactive", is_active=False)
 
-        resp = await client.get("/api/subscriptions/packages?active_only=false")
+        resp = await client.get("/api/subscriptions/packages?active_only=false", headers=admin_headers)
         assert resp.status_code == 200
         data = resp.json()
         assert len(data) == 2
@@ -176,6 +185,7 @@ class TestGetPackages:
 # ---------------------------------------------------------------------------
 # GET /api/subscriptions/packages/{id}
 # ---------------------------------------------------------------------------
+@pytest.mark.usefixtures("payments_enabled")
 class TestGetPackage:
     async def test_get_package(self, client: AsyncClient, db_session):
         pkg = await _create_package(db_session, name="Premium")
@@ -1150,3 +1160,24 @@ class TestSubscribeAlreadySubscribed:
             assert "already has an active" in resp.json()["detail"]
         finally:
             app.dependency_overrides.pop(get_payment_service, None)
+
+
+async def test_public_billing_routes_hidden_when_disabled(client, monkeypatch):
+    monkeypatch.setattr(settings.payment, "enabled", False)
+    for endpoint in ("packages", f"packages/{uuid.uuid4()}", "stripe-config"):
+        assert (await client.get(f"/api/subscriptions/{endpoint}")).status_code == 404
+
+
+async def test_draft_packages_are_admin_only(client, db_session, payments_enabled, admin_headers):
+    from streamarr.modules.settings.services.store import SettingsService
+
+    package = await _create_package(db_session, is_active=False)
+    path = f"/api/subscriptions/packages/{package.guid}"
+    assert (await client.get(path)).status_code == 404
+    assert (await client.get("/api/subscriptions/packages?active_only=false")).json() == []
+    await SettingsService(db_session).set("subscriptions.enabled", False)
+    assert (await client.get("/api/subscriptions/packages")).status_code == 404
+    assert (await client.get("/api/subscriptions/stripe-config")).status_code == 404
+    assert (await client.get(path, headers=admin_headers)).status_code == 200
+    remote = await client.get(path, headers={**admin_headers, "X-Streamarr-Remote": "1"})
+    assert remote.status_code == 404

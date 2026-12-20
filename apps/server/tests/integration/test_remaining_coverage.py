@@ -792,11 +792,11 @@ class TestWebApp:
         assert app is not None
         assert app.title == "Streamarr"
 
-    def test_app_has_docs_url(self):
+    def test_builtin_public_docs_are_disabled(self):
         from streamarr.runtime.api import app
-        assert app.docs_url == "/api/docs"
+        assert app.docs_url is None
         assert app.redoc_url is None
-        assert app.openapi_url == "/api/openapi.json"
+        assert app.openapi_url is None
 
     def test_app_has_cors_middleware(self):
         from streamarr.runtime.api import app

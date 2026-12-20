@@ -1,8 +1,5 @@
 <template>
-  <q-page class="flex flex-center login-page" :style="backgroundStyle">
-    <div v-if="backgroundTitle" class="bg-title-overlay">
-      {{ backgroundTitle }}
-    </div>
+  <q-page class="flex flex-center login-page">
     <div class="q-pa-md" style="max-width: 400px; width: 100%">
       <div class="text-center q-mb-xl">
         <q-icon name="mdi-lock-question" size="4rem" color="primary" />
@@ -62,12 +59,10 @@
 <script setup>
 import { ref } from 'vue'
 import { forgotPassword } from 'src/services/authService'
-import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 
 const email = ref('')
 const loading = ref(false)
 const submitted = ref(false)
-const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
 async function handleSubmit() {
   try {

@@ -1,8 +1,5 @@
 <template>
-  <q-page class="flex flex-center login-page" :style="backgroundStyle">
-    <div v-if="backgroundTitle" class="bg-title-overlay">
-      {{ backgroundTitle }}
-    </div>
+  <q-page class="flex flex-center login-page">
     <div class="q-pa-md" style="max-width: 400px; width: 100%">
       <div class="text-center q-mb-xl">
         <q-icon name="mdi-lock-reset" size="4rem" color="primary" />
@@ -79,12 +76,10 @@
 import { ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { resetPassword } from 'src/services/authService'
-import { useBackgroundRotation } from 'src/composables/useBackgroundRotation'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
 import { logger } from 'src/utils/logger'
 
 const route = useRoute()
-const { backgroundStyle, backgroundTitle } = useBackgroundRotation()
 
 const token = ref(route.query.token || '')
 const password = ref('')

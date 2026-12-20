@@ -4,12 +4,17 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.api.dependencies import PaymentServiceDep
+from streamarr.api.dependencies import (
+    CurrentUserOptional,
+    DatabaseSession,
+    PaymentServiceDep,
+)
 from streamarr.core.config import settings
 from streamarr.core.database import get_db_session
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user,
+    via_link,
 )
 from streamarr.modules.billing.schemas.subscription import (
     PaymentHistoryResponse,
@@ -29,6 +34,7 @@ from streamarr.modules.billing.schemas.subscription import (
     UserSubscriptionWithUsage,
 )
 from streamarr.modules.billing.services.subscription import SubscriptionService
+from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
@@ -67,7 +73,10 @@ async def create_subscription_package(
 
         if payment_service is not None:
             try:
-                stripe_product, stripe_price = await payment_service.create_product_and_price(
+                (
+                    stripe_product,
+                    stripe_price,
+                ) = await payment_service.create_product_and_price(
                     name=package_data.name,
                     description=package_data.description,
                     price=package_data.price,
@@ -105,17 +114,36 @@ async def create_subscription_package(
         )
 
 
+async def _require_payments(db: DatabaseSession) -> None:
+    if (
+        not settings.payment.enabled
+        or not await SettingsService(db).is_subscriptions_enabled()
+    ):
+        raise HTTPException(404, "Not found")
+
+
+async def _package_admin(
+    request: Request, db: DatabaseSession, user: CurrentUserOptional
+) -> bool:
+    """Admins may still manage drafts when the public catalog is disabled."""
+    if user and user.is_superuser and not via_link(request):
+        return True
+    await _require_payments(db)
+    return False
+
+
 @router.get(
     "/packages",
     response_model=list[SubscriptionPackageResponse],
 )
 async def get_subscription_packages(
+    admin: bool = Depends(_package_admin),
     active_only: bool = True,
     db: AsyncSession = Depends(get_db_session),
 ) -> list[SubscriptionPackageResponse]:
     """Get all subscription packages"""
     service = SubscriptionService(db)
-    packages = await service.get_packages(active_only=active_only)
+    packages = await service.get_packages(active_only=active_only or not admin)
     return [SubscriptionPackageResponse.model_validate(package) for package in packages]
 
 
@@ -125,13 +153,14 @@ async def get_subscription_packages(
 )
 async def get_subscription_package(
     package_id: UUID,
+    admin: bool = Depends(_package_admin),
     db: AsyncSession = Depends(get_db_session),
 ) -> SubscriptionPackageResponse:
     """Get a specific subscription package"""
     service = SubscriptionService(db)
     package = await service.get_package(package_id)
 
-    if not package:
+    if not package or (not package.is_active and not admin):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Subscription package not found",
@@ -226,7 +255,9 @@ async def create_user_subscription(
         )
 
     # Check if user already has an active subscription
-    existing_subscription = await service.get_user_active_subscription(current_user.guid)
+    existing_subscription = await service.get_user_active_subscription(
+        current_user.guid
+    )
     if existing_subscription:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -276,7 +307,9 @@ async def get_my_subscription(
 
     # Get active session count
     active_sessions = await service.get_active_session_count(current_user.guid)
-    can_start_session = active_sessions < subscription.package.group.max_concurrent_streams
+    can_start_session = (
+        active_sessions < subscription.package.group.max_concurrent_streams
+    )
 
     # Convert to response model with usage info
     subscription_dict = subscription.__dict__.copy()
@@ -642,16 +675,11 @@ async def extend_subscription(
 
 @router.get(
     "/stripe-config",
+    dependencies=[Depends(_require_payments)],
     response_model=StripeConfigResponse,
 )
 async def get_stripe_config() -> StripeConfigResponse:
-    """
-    Public endpoint returning the Stripe publishable key the frontend
-    needs to boot Stripe.js. Returns ``publishable_key=null`` when payments
-    are disabled or not configured, so the frontend can hide payment UI.
-    """
-    if not settings.payment.enabled:
-        return StripeConfigResponse(publishable_key=None)
+    """Return only the publishable key when payments are enabled."""
     return StripeConfigResponse(
         publishable_key=settings.payment.stripe_publishable_key,
     )
@@ -770,9 +798,7 @@ async def delete_payment_method(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(
-            "Failed to detach payment method %s: %s", payment_method_id, e
-        )
+        logger.error("Failed to detach payment method %s: %s", payment_method_id, e)
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Failed to detach payment method",
@@ -854,4 +880,3 @@ async def list_my_invoices(
         )
 
     return [StripeInvoiceResponse(**inv) for inv in invoices]
-
