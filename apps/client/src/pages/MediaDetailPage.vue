@@ -209,6 +209,13 @@
               </q-btn>
               <RecommendationButton v-if="mediaItem?.guid && (isMovie || isShow)"
                 :key="mediaItem.guid" :guid="mediaItem.guid" />
+              <MediaReview
+                :key="availability?.target_guid || mediaItem.guid"
+                :item="mediaItem"
+                :admin="authStore.isSuperuser"
+                :target="availability?.target_guid || mediaItem.guid"
+                :requestable="availability?.status === 'request' && downloadStatus !== 'ready'"
+              />
               <q-btn
                 v-if="gameSession"
                 outline
@@ -222,8 +229,6 @@
           <div v-if="showOffline && downloadError" class="text-negative text-caption" role="alert">
             {{ downloadError }}
           </div>
-          <MediaReview :key="availability?.target_guid || mediaItem.guid" :item="mediaItem" :admin="authStore.isSuperuser"
-            :target="availability?.target_guid || mediaItem.guid" :requestable="availability?.status === 'request' && downloadStatus !== 'ready'" />
           <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
         </template>
       </MediaHeroSection>

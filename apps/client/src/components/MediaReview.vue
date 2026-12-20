@@ -1,5 +1,5 @@
 <template>
-  <div v-if="requestable || admin || reportable" class="row q-gutter-xs items-center q-mt-sm">
+  <template v-if="requestable || admin || reportable">
     <q-btn
       v-if="requestable && !sent"
       color="primary"
@@ -17,20 +17,25 @@
     />
     <q-btn
       v-if="reportable"
-      flat
-      dense
+      outline
+      color="grey-7"
       icon="mdi-flag-outline"
-      :label="$t('player.reportProblem')"
+      :aria-label="$t('player.reportProblem')"
       @click="report = true"
-    />
+    >
+      <q-tooltip>{{ $t('player.reportProblem') }}</q-tooltip>
+    </q-btn>
     <q-btn
       v-if="admin"
-      flat
-      dense
+      outline
+      color="grey-7"
       icon="mdi-tune"
-      :label="t('acquisition.acquisition')"
+      :aria-label="t('acquisition.acquisition')"
+      :loading="busy && !view"
       @click="inspect"
-    />
+    >
+      <q-tooltip>{{ t('acquisition.acquisition') }}</q-tooltip>
+    </q-btn>
     <ReportProblemDialog v-model="report" :media-uuid="target" />
     <q-dialog :model-value="!!view" @hide="view = ''">
       <q-card style="width: 640px; max-width: 96vw">
@@ -148,7 +153,7 @@
         </q-card-section>
       </q-card>
     </q-dialog>
-  </div>
+  </template>
 </template>
 <script setup>
 import { ref, computed } from 'vue'

@@ -16,13 +16,14 @@ vi.mock('vue-i18n', async (original) => {
 })
 vi.mock('src/components/ReportProblemDialog.vue', () => ({ default: { template: '<span />' } }))
 
-function review(requestable) {
+function review(requestable, props = {}) {
   const box = { template: '<div><slot /></div>' }
   return mount(MediaReview, {
     props: {
       item: { guid: 'series', media_type: 'SHOWS', title: 'Show' },
       target: 'episode',
       requestable,
+      ...props,
     },
     global: {
       mocks: { $t: (key) => key },
@@ -37,6 +38,7 @@ function review(requestable) {
         QItemSection: true,
         QItemLabel: true,
         QChip: true,
+        QTooltip: true,
         QDialog: { props: ['modelValue'], template: '<div v-if="modelValue"><slot /></div>' },
         QBtn: { props: ['label'], template: '<button>{{label}}</button>' },
       },
@@ -45,6 +47,22 @@ function review(requestable) {
 }
 it('hides the request action during instant playback', () => {
   expect(review(false).find('button').exists()).toBe(false)
+})
+it('keeps report and admin actions as accessible buttons in the shared action row', async () => {
+  const props = { item: { guid: 'movie', media_type: 'MOVIES', title: 'Movie' }, target: 'movie' }
+  const view = review(false, props)
+  expect(view.findAll('button')).toHaveLength(1)
+  expect(view.get('[aria-label="player.reportProblem"]').attributes('outline')).toBeDefined()
+  await view.setProps({ admin: true })
+  expect(view.findAll('button')).toHaveLength(2)
+  const manage = view.get('[aria-label="Beschaffung"]')
+  expect(manage.element.parentElement).toBe(view.get('button').element.parentElement)
+  expect(manage.attributes('outline')).toBeDefined()
+  await manage.trigger('click')
+  await flushPromises()
+  expect(request).toHaveBeenCalledWith(
+    expect.objectContaining({ url: '/api/acquisition/item/movie' }),
+  )
 })
 it('submits the selected episode and links to the inbox', async () => {
   const view = review(true)
