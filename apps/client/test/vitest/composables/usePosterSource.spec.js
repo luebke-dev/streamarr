@@ -4,6 +4,7 @@ import { flushPromises } from '@vue/test-utils'
 import { usePosterSource } from 'src/composables/usePosterSource'
 
 const get = vi.hoisted(() => vi.fn())
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn(), isTauri: () => true }))
 vi.mock('boot/axios', () => ({ api: { get } }))
 vi.mock('src/utils/authStorage', () => ({
   getServerUrl: () => 'https://server.example',
@@ -78,4 +79,76 @@ it('authenticates only matching API origins even for absolute native URLs', asyn
   expect(src.value).toBe(source.value)
   expect(get).toHaveBeenCalledTimes(1)
   scope.stop()
+})
+
+const overlayPath = '/api/overlays/serve/abcd-1234?target=BACKDROP'
+const proxy = '/api/media/images/proxy?url=https%3A%2F%2Fimage.tmdb.org%2Foriginal.jpg'
+
+it.each([proxy, '/api/media/abcd-1234/images/backdrop/content/abcd-1234-backdrop-123.jpg'])(
+  'loads a desktop overlay cache miss once through %s',
+  async (location) => {
+    get
+      .mockReset()
+      .mockResolvedValueOnce({ status: 302, headers: { location } })
+      .mockResolvedValueOnce({ data: new Blob(['ok'], { type: 'image/jpeg' }) })
+    const scope = effectScope()
+    const src = scope.run(() => usePosterSource(overlayPath))
+    await flushPromises()
+    const { validateStatus, signal } = get.mock.calls[0][1]
+    expect(validateStatus(302)).toBe(true)
+    expect(validateStatus(401)).toBe(false)
+    expect(get).toHaveBeenNthCalledWith(2, location, { responseType: 'blob', signal })
+    expect(src.value).toMatch(/^blob:/)
+    scope.stop()
+  },
+)
+
+it.each([
+  'https://outside.example/image',
+  '//outside.example',
+  '/api/admin',
+  '/api/media/dead/images/poster/content/test.jpg',
+  undefined,
+])('rejects unexpected overlay destinations %s', async (location) => {
+  get.mockReset().mockResolvedValueOnce({ status: 302, headers: { location } })
+  const scope = effectScope()
+  const failed = vi.fn()
+  scope.run(() => usePosterSource(overlayPath, failed))
+  await flushPromises()
+  expect(get).toHaveBeenCalledTimes(1)
+  expect(failed).toHaveBeenCalledOnce()
+  scope.stop()
+})
+
+it('resolves a 302 from the desktop shell through the Axios fetch adapter', async () => {
+  const { default: axios } = await import('axios')
+  const { shellFetch } = await import('src/utils/shellTransport')
+  const { invoke } = await import('@tauri-apps/api/core')
+  vi.mocked(invoke)
+    .mockResolvedValueOnce({
+      status: 302,
+      status_text: 'Found',
+      headers: [['Location', proxy]],
+      body: '',
+    })
+    .mockResolvedValueOnce({
+      status: 200,
+      status_text: 'OK',
+      headers: [['Content-Type', 'image/jpeg']],
+      body_base64: '/9j/2Q==',
+    })
+  const client = axios.create({
+    adapter: 'fetch',
+    baseURL: 'https://server.example',
+    env: { fetch: shellFetch },
+  })
+  get.mockReset().mockImplementation((...args) => client.get(...args))
+  const scope = effectScope()
+  try {
+    const src = scope.run(() => usePosterSource(overlayPath))
+    await vi.waitFor(() => expect(src.value).toMatch(/^blob:/))
+    expect(invoke.mock.calls.map(([, request]) => request.path)).toEqual([overlayPath, proxy])
+  } finally {
+    scope.stop()
+  }
 })

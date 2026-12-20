@@ -7,6 +7,26 @@ import { getArtworkImageUrl } from './useMediaFormatters'
 // revalidation and eviction. Never persist credentials or temporary blob URLs.
 const pending = new Map()
 
+// WebKit's desktop transport deliberately disables HTTP redirects. An overlay
+// cache miss returns a 302 to the original artwork. Only follow that one hop
+// to the proxy or an uploaded image belonging to the same media item.
+async function fetchArtwork(path, signal) {
+  const options = { responseType: 'blob', signal }
+  const overlay = /^\/api\/overlays\/serve\/([a-f0-9-]+)(?:\?|$)/i.exec(path)
+  if (overlay) options.validateStatus = (status) => status === 200 || status === 302
+  let response = await api.get(path, options)
+  if (overlay && response.status === 302) {
+    const target = response.headers?.get?.('location') ?? response.headers?.location
+    if (signal.aborted || typeof target !== 'string') return null
+    const upload = /^\/api\/media\/([a-f0-9-]+)\/images\/\w+\/content\/[\w-]+\.\w+$/i.exec(target)
+    if (!target.startsWith('/api/media/images/proxy?url=') && upload?.[1] !== overlay[1])
+      return null
+    response = await api.get(target, { responseType: 'blob', signal })
+  }
+  const { data } = response
+  return data?.type?.startsWith('image/') ? data : null
+}
+
 function acquire(path) {
   const server = getServerUrl()
   const token = getAccessToken()
@@ -15,9 +35,7 @@ function acquire(path) {
     const controller = new AbortController()
     entry = { server, token, controller, readers: 0 }
     pending.set(path, entry)
-    entry.result = api
-      .get(path, { responseType: 'blob', signal: controller.signal })
-      .then(({ data }) => (data?.type?.startsWith('image/') ? data : null))
+    entry.result = fetchArtwork(path, controller.signal)
       .catch(() => null)
       .finally(() => {
         if (pending.get(path) === entry) pending.delete(path)
