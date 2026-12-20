@@ -1,24 +1,7 @@
 import { computed, ref } from 'vue'
 import { api } from 'boot/axios'
+import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
-
-function queueItemToPlayType(item) {
-  switch (item?.item_type) {
-    case 'episode':
-    case 'show':
-      return 'episode'
-    case 'game':
-      return 'game'
-    case 'music':
-      return 'music'
-    case 'book':
-    case 'audiobook':
-      return 'book'
-    case 'movie':
-    default:
-      return 'movie'
-  }
-}
 
 function queueItemToNavigationData(item) {
   if (!item) return null
@@ -49,7 +32,7 @@ export function usePlaylistNavigation({
     return {
       path: `/play/${item.media_item_guid || item.guid}`,
       query: {
-        type: queueItemToPlayType(item),
+        type: playbackTypeFor(item.item_type),
         playlist: playlistId.value,
         playlist_index: item.queue_index,
       },

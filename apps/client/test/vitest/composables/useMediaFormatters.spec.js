@@ -8,7 +8,32 @@ import {
   formatYear,
   formatRelativeTime,
   formatRelativeDate,
+  playbackTypeFor,
 } from 'src/composables/useMediaFormatters.js'
+
+describe('playbackTypeFor', () => {
+  it.each([
+    ['BOOKS', 'book'],
+    ['book', 'book'],
+    ['audiobook', 'book'],
+    ['AUDIOBOOK_CHAPTERS', 'book'],
+    ['SHOWS', 'episode'],
+    ['episode', 'episode'],
+    ['EPISODES', 'episode'],
+    ['game', 'game'],
+    ['ALBUMS', 'music'],
+    ['music', 'music'],
+    ['MOVIES', 'movie'],
+  ])('opens %s with the %s player', (type, expected) => {
+    expect(playbackTypeFor(type)).toBe(expected)
+  })
+
+  it('leaves mixed rows unfiltered and inherits a missing child type from the parent', () => {
+    expect(playbackTypeFor(null, null)).toBeNull()
+    expect(playbackTypeFor(undefined, 'book')).toBe('book')
+    expect(playbackTypeFor('unknown')).toBe('movie')
+  })
+})
 
 describe('formatFileSize', () => {
   it('returns "0 B" for zero', () => {

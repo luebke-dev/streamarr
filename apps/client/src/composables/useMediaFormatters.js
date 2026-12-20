@@ -385,6 +385,20 @@ export function libraryForType(type) {
   return libraryByKind[itemKind(type)] || null
 }
 
+// Library rows, queue entries and detail pages use different spellings for
+// the same media. The player route always expects one of these five types.
+const playbackByLibrary = {
+  MOVIES: 'movie',
+  SHOWS: 'episode',
+  GAMES: 'game',
+  MUSIC: 'music',
+  BOOKS: 'book',
+}
+
+export function playbackTypeFor(type, fallback = 'movie') {
+  return playbackByLibrary[libraryForType(type)] ?? fallback
+}
+
 export function itemsForLibrary(items, mediaType) {
   if (!mediaType) return items
   const library = libraryForType(mediaType)

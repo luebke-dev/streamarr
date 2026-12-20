@@ -1,4 +1,4 @@
-import { MediaTypes } from 'src/composables/useUnifiedMedia'
+import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { startPlayback, getDirectFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { getServerUrl } from 'src/utils/authStorage'
 import { playbackMimeType } from 'src/utils/playbackSource'
@@ -32,7 +32,7 @@ export function useMediaCastPlayback({
   remoteControlStore,
   getPosterUrl,
 }) {
-  const { mediaType, isMovie, isShow, isEpisode, isGame, isSong, isMusicType } = typeFlags
+  const { mediaType, isSong, isMusicType } = typeFlags
 
   function absoluteUrl(url) {
     if (!url) return null
@@ -113,27 +113,11 @@ export function useMediaCastPlayback({
 
   // Get play type for route parameter
   function getPlayType() {
-    if (isMovie.value) return 'movie'
-    if (isShow.value || isEpisode.value) return 'episode'
-    if (isGame.value) return 'game'
-    if (isMusicType.value) return 'music'
-    return 'movie'
+    return playbackTypeFor(mediaType.value)
   }
 
   function getPlayTypeForItem(item) {
-    const itemType = item?.media_type
-    if (itemType === MediaTypes.MOVIES) return 'movie'
-    if (itemType === MediaTypes.SERIES) return 'episode'
-    if (itemType === MediaTypes.GAMES) return 'game'
-    if (
-      itemType === MediaTypes.MUSIC ||
-      itemType === MediaTypes.ARTISTS ||
-      itemType === MediaTypes.ALBUMS ||
-      itemType === MediaTypes.SONGS
-    ) {
-      return 'music'
-    }
-    return getPlayType()
+    return playbackTypeFor(item?.media_type, getPlayType())
   }
 
   // Convert a media item / child to audio player track format

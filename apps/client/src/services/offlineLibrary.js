@@ -1,4 +1,5 @@
 import { overlayServeUrl } from 'src/utils/posters'
+import { playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { catalogEntry, offlineCover, saveOfflineCover } from 'src/utils/apiCacheStorage'
 import { api } from 'src/boot/axios'
 import { getRefreshToken, getConfiguredServerUrl } from 'src/utils/authStorage'
@@ -99,6 +100,7 @@ export function rememberDownload(guid, item, automatic = false) {
   const items = data.items || {}
   // Never persist signed URLs, request headers or filesystem paths.
   const key = items[guid]?.key || crypto.randomUUID()
+  const type = playbackTypeFor(item.media_type, 'episode')
   items[guid] = {
     key,
     guid,
@@ -107,8 +109,8 @@ export function rememberDownload(guid, item, automatic = false) {
     title: item.media_title,
     duration: item.duration,
     expires: item.expires_at,
-    type: item.media_type === 'BOOKS' ? 'book' : item.media_type === 'MOVIES' ? 'movie' : 'episode',
-    ...(item.media_type === 'BOOKS' && {
+    type,
+    ...(type === 'book' && {
       reading: items[guid]?.fileGuid === item.file_guid ? items[guid]?.reading : undefined,
       format: item.file_name?.split('.').pop().toLowerCase(),
     }),

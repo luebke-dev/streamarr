@@ -371,7 +371,7 @@ import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { logger } from 'src/utils/logger'
-import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
+import { getTmdbImageUrl, playbackTypeFor } from 'src/composables/useMediaFormatters'
 import { overlayServeUrl } from 'src/utils/posters'
 import { useListTranslation } from 'src/composables/useListTranslation'
 import { useCouchMode } from 'src/composables/useCouchMode'
@@ -642,24 +642,6 @@ function queueItemToAudioTrack(item) {
   }
 }
 
-function queueItemToPlayType(item) {
-  switch (item.item_type) {
-    case 'episode':
-    case 'show':
-      return 'episode'
-    case 'game':
-      return 'game'
-    case 'music':
-      return 'music'
-    case 'book':
-    case 'audiobook':
-      return 'book'
-    case 'movie':
-    default:
-      return 'movie'
-  }
-}
-
 async function playPlaylist() {
   if (!list.value || playingPlaylist.value) return
 
@@ -683,7 +665,7 @@ async function playPlaylist() {
     router.push({
       path: `/play/${current.media_item_guid}`,
       query: {
-        type: queueItemToPlayType(current),
+        type: playbackTypeFor(current.item_type),
         playlist: list.value.guid,
         playlist_index: queue.start_index || 0,
       },

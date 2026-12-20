@@ -1,8 +1,19 @@
 import { expect, it, vi } from 'vitest'
 import { ref } from 'vue'
 import { playbackMetadata, usePlaybackBootstrap } from 'src/composables/usePlaybackBootstrap'
+import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: vi.fn() }))
+
+it('opens an EPUB from its detail page with the same book route as a reading list', () => {
+  const mediaType = ref('BOOKS')
+  const playback = useMediaCastPlayback({ typeFlags: { mediaType } })
+  expect(playback.getPlayType()).toBe('book')
+  expect(playback.getPlayTypeForItem({})).toBe('book')
+  mediaType.value = 'MOVIES'
+  expect(playback.getPlayTypeForItem({ media_type: 'BOOKS' })).toBe('book')
+  expect(playback.getPlayType()).toBe('movie')
+})
 
 it('loads resume and track data in parallel and does not wait for favorites', async () => {
   const metadata = Promise.withResolvers()
