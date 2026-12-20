@@ -169,13 +169,14 @@ async def recover_offline():
         print(  # noqa: T201
             number, datetime.fromtimestamp(item["created"], UTC), item["size"], "bytes"
         )
-    choice = input("Choose a dump number (Enter to cancel) ")
+    choice = await asyncio.to_thread(input, "Choose a dump number (Enter to cancel) ")
     if choice not in {str(i) for i in range(1, len(items) + 1)}:
         return
     from uuid import UUID
 
     uid = str(UUID(items[int(choice) - 1]["id"]))
-    result = await recover(private, getpass("Recovery key: ").strip(), uid)
+    recovery_key = await asyncio.to_thread(getpass, "Recovery key: ")
+    result = await recover(private, recovery_key.strip(), uid)
     print("Recovered", result["file"])  # noqa: T201
 
 

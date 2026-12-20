@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -81,8 +82,9 @@ async def get_network_runtime_config(db: AsyncSession) -> NetworkRuntimeConfig:
         enable_https
         and cert_path
         and key_path
-        and Path(cert_path).is_file()
-        and Path(key_path).is_file()
+        and await asyncio.to_thread(
+            lambda: Path(cert_path).is_file() and Path(key_path).is_file()
+        )
     )
 
     return NetworkRuntimeConfig(

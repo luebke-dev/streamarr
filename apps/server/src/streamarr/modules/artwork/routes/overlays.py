@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import time
@@ -367,8 +368,8 @@ async def serve_overlay_artwork(
         )
     ).scalars().first()
 
-    if application and application.output_path and os.path.exists(
-        application.output_path
+    if application and application.output_path and await asyncio.to_thread(
+        os.path.exists, application.output_path
     ):
         return FileResponse(
             application.output_path,

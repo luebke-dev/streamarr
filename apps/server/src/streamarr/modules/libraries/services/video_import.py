@@ -184,6 +184,19 @@ def place(src: Path, dest: Path, link: bool) -> Path:
         tmp.unlink(missing_ok=True)
 
 
+def _regular_file(path: Path) -> bool:
+    return not path.is_symlink() and path.is_file()
+
+
+def _restore_available(path: Path, stored: Path) -> bool:
+    return (
+        stored.parent == path.parent
+        and not path.exists()
+        and not path.is_symlink()
+        and _regular_file(stored)
+    )
+
+
 async def archive(db, old):
     path = Path(old.file_path)
     if await db.scalar(
@@ -193,7 +206,7 @@ async def archive(db, old):
     ):
         # Other episodes still need the same physical file.
         return False
-    if path.is_symlink() or not path.is_file():
+    if not await asyncio.to_thread(_regular_file, path):
         return False
     stored = path.with_name(f".streamarr-{uuid.uuid4().hex}.trash")
     data = {
@@ -243,13 +256,7 @@ async def archive(db, old):
 async def restore(db, record):
     path = Path(record.original)
     stored = Path(record.stored)
-    if (
-        path.exists()
-        or path.is_symlink()
-        or stored.is_symlink()
-        or not stored.is_file()
-        or stored.parent != path.parent
-    ):
+    if not await asyncio.to_thread(_restore_available, path, stored):
         raise ValueError("Restore path unavailable")
     data = dict(record.metadata_snapshot)
     if data.get("source_release_guid"):

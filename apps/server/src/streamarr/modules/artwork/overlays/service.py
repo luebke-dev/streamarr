@@ -180,7 +180,7 @@ class OverlayService:
         if (
             existing is not None
             and existing.source_hash == precomputed_hash
-            and os.path.isfile(existing.output_path)
+            and await asyncio.to_thread(os.path.isfile, existing.output_path)
         ):
             return OverlayApplyResult(
                 media_guid=media_guid,

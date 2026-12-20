@@ -22,6 +22,8 @@ from streamarr.modules.playback.services import trickplay
 from streamarr.modules.playback.services.tokens import get_play_token_service
 from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
+    hls_playlist_path,
+    hls_status,
 )
 
 logger = logging.getLogger(__name__)
@@ -134,15 +136,23 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
     await session_service.update_session_access(session_id)
 
     # Serve playlist file
-    playlist_path = Path(f"/temp/{session_id}.m3u8")
+    playlist_path = hls_playlist_path(session_id)
 
-    if not playlist_path.exists():
-        deadline = asyncio.get_running_loop().time() + _PLAYLIST_STARTUP_WAIT_SECONDS
-        # FFmpeg runs outside this process and cannot signal an asyncio.Event.
-        while not playlist_path.exists() and asyncio.get_running_loop().time() < deadline:  # noqa: ASYNC110
+    loop = asyncio.get_running_loop()
+    content = None
+    deadline = loop.time() + _PLAYLIST_STARTUP_WAIT_SECONDS
+    # FFmpeg publishes the playlist outside this process. Reading directly avoids
+    # a gap between a successful stat and a playlist replacement or deletion.
+    while True:
+        try:
+            content = await asyncio.to_thread(playlist_path.read_text)
+            break
+        except FileNotFoundError:
+            if loop.time() >= deadline:
+                break
             await asyncio.sleep(_PLAYLIST_STARTUP_POLL_SECONDS)
 
-    if not playlist_path.exists():
+    if content is None:
         logger.debug(
             "Playlist not found for session %s after %.1fs startup wait",
             session_id,
@@ -153,7 +163,6 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
             detail="Playlist not found. Transcoding may not have started yet.",
         )
 
-    content = playlist_path.read_text()
 
     return Response(
         content=content,
@@ -171,19 +180,12 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
 async def get_stream_status(session_id: str, request: Request, db: DatabaseSession):
     """Get streaming session status."""
     _validate_session_id(session_id)
-    import glob
-
     play_token, _raw_token, _token_service = await _verify_play_token(
         request, session_id
     )
 
     # Check playlist
-    playlist_path = Path(f"/temp/{session_id}.m3u8")
-    playlist_exists = playlist_path.exists()
-
-    # Count segments
-    segment_files = glob.glob(f"/temp/{session_id}_*.ts")
-    segment_count = len(segment_files)
+    playlist_exists, segment_count, _ = await hls_status(session_id)
 
     # Check if transcoding container is running using ComputingService
     is_transcoding = False
@@ -253,7 +255,7 @@ async def check_position_available(
     segment_index = int(relative_position / segment_duration)
     segment_file = Path(f"/temp/{session_id}_{segment_index:03d}.ts")
 
-    if segment_file.exists():
+    if await asyncio.to_thread(segment_file.exists):
         return {
             "available": True,
             "segment_index": segment_index,
@@ -334,7 +336,7 @@ async def _resolve_token_file(request: Request, token: str | None = None) -> tup
     if not file_path:
         raise HTTPException(status_code=404, detail="No file path associated with token")
 
-    resolved_path = _resolve_media_file(file_path)
+    resolved_path = await asyncio.to_thread(_resolve_media_file, file_path)
     await token_service.extend_ttl(token)
     return resolved_path, token, play_token
 
@@ -544,7 +546,7 @@ async def get_segment(
     # Serve segment file
     segment_path = Path(f"/temp/{segment_file}")
 
-    if not segment_path.exists():
+    if not await asyncio.to_thread(segment_path.exists):
         logger.warning("Segment not found: %s", segment_file)
         raise HTTPException(
             status_code=404, detail="Segment not found. It may not be transcoded yet."

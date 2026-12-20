@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import (
     LibraryBase,
     extract_naming_metadata,
@@ -19,11 +20,9 @@ from streamarr.modules.libraries.types.base import (
 )
 from streamarr.modules.libraries.types.video_helpers import (
     VIDEO_EXTENSIONS,
-    iter_video_files,
-    library_video_stats,
     safe_library_child_path,
-    validate_library_path,
-    video_file_info,
+    scan_video_files,
+    valid_video_file,
 )
 from streamarr.modules.metadata.providers.local import (
     clean_provider_ids,
@@ -45,57 +44,19 @@ class MovieLibraryPlugin(LibraryBase):
     async def get_default_path(self) -> str:
         return "/library/movies"
 
-    async def validate_path(self, path: str) -> bool:
-        """Validate movie library path."""
-        return validate_library_path(path)
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
-        """Get statistics about the movie library."""
-        return library_video_stats(path)
-
-    # ==================== Media-Specific Operations ====================
-
-    def _get_video_extensions(self) -> set[str]:
-        """Get supported video extensions for movies."""
-        return set(VIDEO_EXTENSIONS)
+        return await asyncio.to_thread(
+            library_file_stats, path, VIDEO_EXTENSIONS
+        )
 
     async def get_supported_extensions(self) -> list[str]:
-        """Get list of supported file extensions for movies."""
-        return list(self._get_video_extensions())
+        return sorted(VIDEO_EXTENSIONS)
 
     async def scan_library(self, path: str) -> list[dict[str, Any]]:
-        """
-        Scan library path for movie files.
-
-        Args:
-            path: The library path to scan
-
-        Returns:
-            list[dict]: List of discovered movie files with metadata
-        """
-        discovered: list[dict[str, Any]] = []
-
-        try:
-            path_obj = Path(path)
-            if not path_obj.exists():
-                logger.warning("Library path does not exist: %s", path)
-                return discovered
-
-            for file_path in iter_video_files(path_obj):
-                file_info = video_file_info(file_path)
-
-                # Extract metadata from filename
-                metadata = await self.extract_metadata_from_filename(file_path.name)
-                file_info.update(metadata)
-
-                discovered.append(file_info)
-
-            logger.info("Found %s movie files in %s", len(discovered), path)
-
-        except Exception as e:
-            logger.error("Error scanning movie library %s: %s", path, e)
-
-        return discovered
+        files = await asyncio.to_thread(scan_video_files, path)
+        for info in files:
+            info.update(await self.extract_metadata_from_filename(info["filename"]))
+        return files
 
     async def extract_metadata_from_filename(self, filename: str) -> dict[str, Any]:
         """
@@ -212,35 +173,8 @@ class MovieLibraryPlugin(LibraryBase):
         return os.path.join(library_path, folder_name)
 
     async def validate_media_file(self, file_path: str) -> bool:
-        """
-        Validate that a file is a valid movie file.
-
-        Args:
-            file_path: Path to the file to validate
-
-        Returns:
-            bool: True if file is valid movie file
-        """
-        try:
-            path = Path(file_path)
-            if not path.is_file():
-                return False
-
-            # Check extension
-            if path.suffix.lower() not in self._get_video_extensions():
-                return False
-
-            # Check minimum file size (avoid sample files)
-            # Minimum 50MB
-            if path.stat().st_size < 50 * 1024 * 1024:
-                logger.warning("File %s is too small to be a movie", file_path)
-                return False
-
-            return True
-
-        except Exception as e:
-            logger.error("Error validating movie file %s: %s", file_path, e)
-            return False
+        path = Path(file_path)
+        return await asyncio.to_thread(valid_video_file, path, 50)
 
     async def get_metadata_provider(self) -> str | None:
         """Get the preferred metadata provider for movies."""
@@ -737,7 +671,7 @@ class MovieLibraryPlugin(LibraryBase):
         )
         if str(src).startswith(library_path):
             return {"success": True, "already_in_library": True}
-        if not src.exists():
+        if not await asyncio.to_thread(src.exists):
             return {"success": False, "error": f"Source missing: {src}"}
 
         media_item = await db.get(MediaItem, media_file.media_item_guid)

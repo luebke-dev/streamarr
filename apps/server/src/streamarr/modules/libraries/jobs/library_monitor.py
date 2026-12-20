@@ -24,12 +24,18 @@ async def _configured_roots() -> dict[str, list[str]]:
         if not enabled:
             return {}
         libraries = await LibraryService(db).list_libraries(enabled_only=True)
-        return {
-            str(library.guid): [
-                root for root in library_root_paths(library) if Path(root).is_dir()
-            ]
+        roots = {
+            str(library.guid): await library_root_paths(library)
             for library in libraries
         }
+    return await asyncio.to_thread(_existing_roots, roots)
+
+
+def _existing_roots(roots: dict[str, list[str]]) -> dict[str, list[str]]:
+    return {
+        guid: [root for root in paths if Path(root).is_dir()]
+        for guid, paths in roots.items()
+    }
 
 
 def _affected_libraries(roots_by_library, changes) -> set[str]:
@@ -64,7 +70,9 @@ async def monitor_library_changes() -> None:
                 # take effect without restarting the worker.
                 if not changes:
                     break
-                affected = _affected_libraries(roots_by_library, changes)
+                affected = await asyncio.to_thread(
+                    _affected_libraries, roots_by_library, changes
+                )
                 if affected:
                     from streamarr.modules.libraries.tasks import scan_changed_library
 

@@ -1200,10 +1200,16 @@ class DownloadService:
 
     async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
         books = get_library_type_for_media_item_type(media_type) == "BOOKS"
-        if await asyncio.to_thread(folder.is_file):
+        def single_file() -> list[Path] | None:
+            if not folder.is_file():
+                return None
             if books and (folder.is_symlink() or not self.is_valid_book_file(folder)):
                 return []
             return [folder]
+
+        single = await asyncio.to_thread(single_file)
+        if single is not None:
+            return single
 
         whitelist = {Path(n) for n in (expected_files or []) if n}
 

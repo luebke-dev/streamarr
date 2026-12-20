@@ -36,8 +36,8 @@ class SongIdentificationService:
         tmp_path = f"/temp/shazam_{uuid_module.uuid4().hex}.wav"
 
         task_status, output = await self._extract_audio(file.file_path, start, duration, tmp_path)
-        if task_status != "completed" or not os.path.exists(tmp_path):
-            self._remove_tmp(tmp_path)
+        if task_status != "completed" or not await asyncio.to_thread(os.path.exists, tmp_path):
+            await asyncio.to_thread(self._remove_tmp, tmp_path)
             logger.warning(
                 "Audio extraction failed: status=%s output=%s",
                 task_status,
@@ -142,7 +142,7 @@ class SongIdentificationService:
 
             return await ShazamProvider().identify(tmp_path)
         finally:
-            self._remove_tmp(tmp_path)
+            await asyncio.to_thread(self._remove_tmp, tmp_path)
 
     @staticmethod
     def _remove_tmp(tmp_path: str) -> None:

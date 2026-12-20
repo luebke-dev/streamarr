@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, ClassVar
 
+from streamarr.modules.libraries.services.library_paths import validate_library_path
 from streamarr.shared.dates import publication_time
 
 logger = logging.getLogger(__name__)
@@ -376,18 +377,9 @@ class LibraryBase(ABC):
         """
         pass
 
-    @abstractmethod
     async def validate_path(self, path: str) -> bool:
-        """
-        Validate that a library path is accessible and properly formatted.
-
-        Args:
-            path: The path to validate
-
-        Returns:
-            bool: True if path is valid and accessible
-        """
-        pass
+        """Check an existing or creatable directory without stalling the event loop."""
+        return await asyncio.to_thread(validate_library_path, path)
 
     # ==================== UI Configuration ====================
 
@@ -553,9 +545,7 @@ class LibraryBase(ABC):
         Returns:
             bool: True if file is valid for this media type
         """
-        import os
-
-        return os.path.isfile(file_path)
+        return await asyncio.to_thread(Path(file_path).is_file)
 
     async def get_supported_extensions(self) -> list[str]:
         """

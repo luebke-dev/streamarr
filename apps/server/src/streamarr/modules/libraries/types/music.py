@@ -1,5 +1,6 @@
 """Music library plugin."""
 
+import asyncio
 import json
 import logging
 import os
@@ -9,9 +10,24 @@ import uuid
 from pathlib import Path
 from typing import Any
 
+from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
 
 logger = logging.getLogger(__name__)
+
+
+_AUDIO_EXTENSIONS = {
+    ".mp3",
+    ".flac",
+    ".m4a",
+    ".aac",
+    ".ogg",
+    ".opus",
+    ".wav",
+    ".wma",
+    ".ape",
+    ".alac",
+}
 
 
 class MusicLibraryPlugin(LibraryBase):
@@ -33,89 +49,23 @@ class MusicLibraryPlugin(LibraryBase):
     async def get_default_path(self) -> str:
         return "/library/music"
 
-    async def validate_path(self, path: str) -> bool:
-        """Validate music library path."""
-        try:
-            path_obj = Path(path)
-            if path_obj.exists():
-                return path_obj.is_dir()
-            return path_obj.parent.exists() and os.access(path_obj.parent, os.W_OK)
-        except Exception as e:
-            logger.error("Error validating music library path %s: %s", path, e)
-            return False
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
-        """Get statistics about the music library."""
-        stats = {
-            "path": path,
-            "file_count": 0,
-            "total_size": 0,
-            "file_types": {},
-            "artist_count": 0,
-            "album_count": 0,
-        }
-
-        try:
-            path_obj = Path(path)
-            if not path_obj.exists():
-                return stats
-
-            audio_extensions = {
-                ".mp3",
-                ".flac",
-                ".m4a",
-                ".aac",
-                ".ogg",
-                ".opus",
-                ".wav",
-                ".wma",
-                ".ape",
-                ".alac",
-            }
-
-            # Count artists (first level) and albums (second level)
-            artist_dirs = [d for d in path_obj.iterdir() if d.is_dir()]
-            stats["artist_count"] = len(artist_dirs)
-
-            album_count = 0
-            for artist_dir in artist_dirs:
-                albums = [d for d in artist_dir.iterdir() if d.is_dir()]
-                album_count += len(albums)
-            stats["album_count"] = album_count
-
-            for file_path in path_obj.rglob("*"):
-                if file_path.is_file():
-                    ext = file_path.suffix.lower()
-                    if ext in audio_extensions:
-                        stats["file_count"] += 1
-                        stats["total_size"] += file_path.stat().st_size
-                        stats["file_types"][ext] = stats["file_types"].get(ext, 0) + 1
-
-        except Exception as e:
-            logger.error("Error getting music library stats for %s: %s", path, e)
-
-        return stats
+        return await asyncio.to_thread(
+            library_file_stats,
+            path,
+            _AUDIO_EXTENSIONS,
+            directory_counts=("artist_count", "album_count"),
+        )
 
     async def scan_library(self, path: str) -> list[dict[str, Any]]:
+        return await asyncio.to_thread(self._scan_tracks, Path(path))
+
+    @staticmethod
+    def _scan_tracks(root: Path) -> list[dict[str, Any]]:
         """Discover Artist/Album/Track layouts for periodic reconciliation."""
-        root = Path(path)
-        if not root.exists():
-            return []
-        extensions = {
-            ".mp3",
-            ".flac",
-            ".m4a",
-            ".aac",
-            ".ogg",
-            ".opus",
-            ".wav",
-            ".wma",
-            ".ape",
-            ".alac",
-        }
         items = []
         for file_path in sorted(root.rglob("*")):
-            if file_path.is_file() and file_path.suffix.lower() in extensions:
+            if file_path.suffix.lower() in _AUDIO_EXTENSIONS and file_path.is_file():
                 stat = file_path.stat()
                 relative = file_path.relative_to(root)
                 artist = (
@@ -184,7 +134,7 @@ class MusicLibraryPlugin(LibraryBase):
 
         library_path = await self.get_default_path()
         dest_folder = f"{library_path}/{artist_name}/{album_name}"
-        os.makedirs(dest_folder, exist_ok=True)
+        await asyncio.to_thread(os.makedirs, dest_folder, exist_ok=True)
 
         files_imported = 0
         for file in files:
@@ -199,11 +149,11 @@ class MusicLibraryPlugin(LibraryBase):
                 new_file_name = song_title
 
             new_file_path = f"{dest_folder}/{new_file_name}{extension}"
-            shutil.copy2(str(file), new_file_path)
+            await asyncio.to_thread(shutil.copy2, str(file), new_file_path)
 
             probe_data = await self.probe_media_file(new_file_path)
 
-            file_size = os.path.getsize(new_file_path)
+            file_size = await asyncio.to_thread(os.path.getsize, new_file_path)
             duration = None
             bitrate = None
             if probe_data:

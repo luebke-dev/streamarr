@@ -1,5 +1,6 @@
 """Unified media service for all content types (movies, shows, games, music, etc.)."""
 
+import asyncio
 import glob
 import logging
 import uuid
@@ -1031,6 +1032,10 @@ class MediaService:
         Returns:
             dict with cleanup results
         """
+        return await asyncio.to_thread(self._cleanup_temp_files, session_id)
+
+    @staticmethod
+    def _cleanup_temp_files(session_id: str) -> dict:
         result = {
             "temp_files_deleted": 0,
             "temp_files_failed": 0,
@@ -1209,6 +1214,10 @@ class MediaService:
         Returns:
             dict with cleanup results
         """
+        return await asyncio.to_thread(self._cleanup_orphaned_temp_files, max_age_hours)
+
+    @staticmethod
+    def _cleanup_orphaned_temp_files(max_age_hours: int) -> dict:
         import time
 
         result = {

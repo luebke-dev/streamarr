@@ -1,16 +1,25 @@
 """Game library plugin."""
 
+import asyncio
 import logging
-import os
 import re
 import uuid
 from pathlib import Path
 from typing import Any
 
 from streamarr.modules.gaming.services.game_platforms import ROM_EXTENSIONS
+from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
 
 logger = logging.getLogger(__name__)
+
+_GAME_EXTENSIONS = {
+    ".iso", ".bin", ".cue", ".nsp", ".xci", ".cia",
+    ".3ds", ".nds", ".gba", ".gb", ".gbc",
+    ".z64", ".n64", ".v64", ".sfc", ".smc",
+    ".zip", ".7z", ".exe", ".msi",
+}
+
 
 def _rom_targets(files: list[Any], root: Path) -> dict[Path, Path]:
     from streamarr.modules.gaming.services.game_platforms import (
@@ -104,17 +113,6 @@ class GameLibraryPlugin(LibraryBase):
 
     async def get_default_path(self) -> str:
         return "/library/games"
-
-    async def validate_path(self, path: str) -> bool:
-        """Validate game library path."""
-        try:
-            path_obj = Path(path)
-            if path_obj.exists():
-                return path_obj.is_dir()
-            return path_obj.parent.exists() and os.access(path_obj.parent, os.W_OK)
-        except Exception as e:
-            logger.error("Error validating game library path %s: %s", path, e)
-            return False
 
     async def extract_release_metadata(self, release_title: str) -> dict[str, Any]:
         """Extract game-specific metadata from a release title."""
@@ -221,38 +219,7 @@ class GameLibraryPlugin(LibraryBase):
         return min(100.0, max(0.0, score))
 
     async def get_library_stats(self, path: str) -> dict[str, Any]:
-        """Get statistics about the game library."""
-        stats = {
-            "path": path,
-            "file_count": 0,
-            "total_size": 0,
-            "file_types": {},
-        }
-
-        try:
-            path_obj = Path(path)
-            if not path_obj.exists():
-                return stats
-
-            game_extensions = {
-                ".iso", ".bin", ".cue", ".nsp", ".xci", ".cia",
-                ".3ds", ".nds", ".gba", ".gb", ".gbc",
-                ".z64", ".n64", ".v64", ".sfc", ".smc",
-                ".zip", ".7z", ".exe", ".msi",
-            }
-
-            for file_path in path_obj.rglob("*"):
-                if file_path.is_file():
-                    ext = file_path.suffix.lower()
-                    if ext in game_extensions:
-                        stats["file_count"] += 1
-                        stats["total_size"] += file_path.stat().st_size
-                        stats["file_types"][ext] = stats["file_types"].get(ext, 0) + 1
-
-        except Exception as e:
-            logger.error("Error getting game library stats for %s: %s", path, e)
-
-        return stats
+        return await asyncio.to_thread(library_file_stats, path, _GAME_EXTENSIONS)
 
     async def get_supported_extensions(self) -> list[str]:
         """Retro ROM extensions this library ingests."""
@@ -295,6 +262,13 @@ class GameLibraryPlugin(LibraryBase):
         not playable titles — ingesting them filled the library with entries
         like "scph1001".
         """
+        discovered = await asyncio.to_thread(self._scan_rom_files, path)
+        for info in discovered:
+            info.update(await self.extract_metadata_from_path(info["path"]))
+        return discovered
+
+    @staticmethod
+    def _scan_rom_files(path: str) -> list[dict[str, Any]]:
         from streamarr.modules.gaming.services.game_platforms import (
             PC_SUPPORT_FILE,
             is_non_game_path,
@@ -324,7 +298,6 @@ class GameLibraryPlugin(LibraryBase):
                     "size": file_path.stat().st_size,
                     "extension": file_path.suffix.lower(),
                 }
-                file_info.update(await self.extract_metadata_from_path(str(file_path)))
                 discovered.append(file_info)
 
             logger.info(
@@ -376,7 +349,6 @@ class GameLibraryPlugin(LibraryBase):
         translates to a host bind mount, so a downloaded game is immediately
         launchable in the retro container.
         """
-        import asyncio
 
         from streamarr.modules.libraries.services.library_scanner import lock_game_files
         from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile

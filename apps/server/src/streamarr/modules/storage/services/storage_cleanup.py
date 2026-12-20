@@ -163,6 +163,33 @@ def cleanup_session_temp_files(
     return result
 
 
+def _unlink_media(path: Path, size: int | None, *, purge: bool) -> int | None:
+    if not path.exists():
+        return None
+    freed = size or path.stat().st_size
+    path.unlink()
+    if purge:
+        trickplay.purge(str(path))
+    return freed
+
+
+def _download_directories(root: Path) -> list[Path]:
+    if not root.is_dir():
+        return []
+    return [
+        child for child in root.iterdir()
+        if child.name != ".tmp" and not child.is_symlink() and child.is_dir()
+    ]
+
+
+def _purge_orphan(path: Path, cutoff: float) -> int | None:
+    if path.is_symlink() or path.stat().st_mtime > cutoff:
+        return None
+    size = sum(f.stat().st_size for f in path.rglob("*") if not f.is_symlink() and f.is_file())
+    shutil.rmtree(str(path))
+    return size
+
+
 class StorageCleanupService:
     """Service for monitoring and managing disk space across storage paths."""
 
@@ -300,6 +327,14 @@ class StorageCleanupService:
         Returns:
             Cleanup result dict
         """
+        return await asyncio.to_thread(
+            self._cleanup_transcode_temp, temp_path, max_age_hours, max_size_gb
+        )
+
+    @staticmethod
+    def _cleanup_transcode_temp(
+        temp_path: str, max_age_hours: float, max_size_gb: float | None
+    ) -> _Cleanup:
         result: _Cleanup = {
             "files_scanned": 0,
             "files_deleted": 0,
@@ -610,10 +645,10 @@ class StorageCleanupService:
                 for dup in files[1:]:
                     try:
                         dup_path = Path(dup.file_path)
-                        freed = dup.file_size or 0
-
-                        if dup_path.exists():
-                            dup_path.unlink()
+                        freed = await asyncio.to_thread(
+                            _unlink_media, dup_path, dup.file_size, purge=False
+                        )
+                        if freed is not None:
                             result["bytes_freed"] += freed
                             logger.info(
                                 "Deleted duplicate: %s (kept: %s)",
@@ -705,10 +740,8 @@ class StorageCleanupService:
 
             path = Path(mf.file_path)
             try:
-                if path.exists():
-                    size = mf.file_size or path.stat().st_size
-                    path.unlink()  # rclone SFTP → deletes on remote
-                    trickplay.purge(str(path))
+                size = await asyncio.to_thread(_unlink_media, path, mf.file_size, purge=True)
+                if size is not None:
                     files_deleted += 1
                     bytes_freed += size
                 await self.db.delete(mf)
@@ -762,11 +795,8 @@ class StorageCleanupService:
         """
         result: dict = {"dirs_deleted": 0, "bytes_freed": 0, "errors": []}
         root = Path(mount_prefix)
-        if not root.exists() or not root.is_dir():
-            return result
-
         try:
-            top_level = [p for p in root.iterdir() if p.is_dir() and p.name != ".tmp"]
+            top_level = await asyncio.to_thread(_download_directories, root)
         except OSError as exc:
             result["errors"].append(f"iter {root}: {exc}")
             return result
@@ -799,12 +829,9 @@ class StorageCleanupService:
             if dir_path.name in referenced_top_level:
                 continue
             try:
-                if dir_path.stat().st_mtime > cutoff_seconds:
-                    continue  # too fresh, may be mid-import
-                size_bytes = sum(
-                    f.stat().st_size for f in dir_path.rglob("*") if f.is_file()
-                )
-                shutil.rmtree(str(dir_path))
+                size_bytes = await asyncio.to_thread(_purge_orphan, dir_path, cutoff_seconds)
+                if size_bytes is None:
+                    continue
                 result["dirs_deleted"] += 1
                 result["bytes_freed"] += size_bytes
                 logger.info(

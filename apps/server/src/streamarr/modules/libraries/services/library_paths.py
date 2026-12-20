@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
+import os
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 def parse_library_settings(raw_settings: object) -> dict[str, Any]:
@@ -21,7 +26,7 @@ def parse_library_settings(raw_settings: object) -> dict[str, Any]:
     return {}
 
 
-def library_root_paths(library: object) -> list[str]:
+async def library_root_paths(library: object) -> list[str]:
     """Return normalized, de-duplicated physical roots for a library."""
     settings = parse_library_settings(getattr(library, "settings", None))
     candidates = [str(getattr(library, "path", ""))]
@@ -29,6 +34,10 @@ def library_root_paths(library: object) -> list[str]:
     if isinstance(media_folders, list):
         candidates.extend(str(path) for path in media_folders if path)
 
+    return await asyncio.to_thread(_resolve_roots, candidates)
+
+
+def _resolve_roots(candidates: list[str]) -> list[str]:
     roots: list[str] = []
     seen: set[str] = set()
     for candidate in candidates:
@@ -46,3 +55,48 @@ def library_processing_options(library: object) -> dict[str, Any]:
     settings = parse_library_settings(getattr(library, "settings", None))
     options = settings.get("options")
     return dict(options) if isinstance(options, dict) else {}
+
+
+def validate_library_path(path: str) -> bool:
+    """Validate that a library path exists as a dir or can be created below its parent."""
+    try:
+        path_obj = Path(path)
+        if path_obj.exists():
+            return path_obj.is_dir()
+        return path_obj.parent.exists() and os.access(path_obj.parent, os.W_OK)
+    except OSError as e:
+        logger.error("Error validating library path %s: %s", path, e)
+        return False
+
+
+def library_file_stats(
+    path: str,
+    extensions: set[str],
+    *,
+    directory_counts: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Collect file sizes, types and optional per-depth folder counts in one walk."""
+    root = Path(path)
+    stats: dict[str, Any] = {
+        "path": path,
+        "file_count": 0,
+        "total_size": 0,
+        "file_types": {},
+        **dict.fromkeys(directory_counts, 0),
+    }
+    counts = stats["file_types"]
+    try:
+        for entry in root.rglob("*"):
+            depth = len(entry.parts) - len(root.parts)
+            if depth <= len(directory_counts) and entry.is_dir():
+                stats[directory_counts[depth - 1]] += 1
+                continue
+            suffix = entry.suffix.lower()
+            if suffix not in extensions or not entry.is_file():
+                continue
+            stats["total_size"] += entry.stat().st_size
+            stats["file_count"] += 1
+            counts[suffix] = counts.get(suffix, 0) + 1
+    except OSError as exc:
+        logger.error("Error reading library stats for %s: %s", path, exc)
+    return stats

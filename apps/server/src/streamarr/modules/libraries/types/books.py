@@ -8,7 +8,6 @@ Audiobook chapters are tracked as AUDIOBOOK_CHAPTERS children.
 import asyncio
 import json
 import logging
-import os
 import re
 import xml.etree.ElementTree as ET
 import zipfile
@@ -17,6 +16,7 @@ from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.computing.services.media_probe import probe_local_file
+from streamarr.modules.libraries.services.library_paths import library_file_stats
 from streamarr.modules.libraries.types.base import LibraryBase
 
 logger = logging.getLogger(__name__)
@@ -153,48 +153,11 @@ class BookLibraryPlugin(LibraryBase):
     async def get_default_path(self) -> str:
         return "/library/books"
 
-    async def validate_path(self, path: str) -> bool:
-        try:
-            p = Path(path)
-            if p.exists():
-                return p.is_dir()
-            return p.parent.exists() and os.access(p.parent, os.W_OK)
-        except Exception as e:
-            logger.error("Error validating book library path %s: %s", path, e)
-            return False
-
-    # ------------------------------------------------------------------
-    # Stats
-    # ------------------------------------------------------------------
-
     async def get_library_stats(self, path: str) -> dict[str, Any]:
-        stats: dict[str, Any] = {
-            "path": path,
-            "file_count": 0,
-            "total_size": 0,
-            "ebook_count": 0,
-            "audiobook_count": 0,
-            "file_types": {},
-        }
-        try:
-            p = Path(path)
-            if not p.exists():
-                return stats
-            for f in p.rglob("*"):
-                if not f.is_file():
-                    continue
-                ext = f.suffix.lower()
-                if ext not in ALL_EXTENSIONS:
-                    continue
-                stats["file_count"] += 1
-                stats["total_size"] += f.stat().st_size
-                stats["file_types"][ext] = stats["file_types"].get(ext, 0) + 1
-                if ext in EBOOK_EXTENSIONS:
-                    stats["ebook_count"] += 1
-                else:
-                    stats["audiobook_count"] += 1
-        except Exception as e:
-            logger.error("Error getting book library stats: %s", e)
+        stats = await asyncio.to_thread(library_file_stats, path, ALL_EXTENSIONS)
+        ebooks = sum(stats["file_types"].get(ext, 0) for ext in EBOOK_EXTENSIONS)
+        stats["ebook_count"] = ebooks
+        stats["audiobook_count"] = stats["file_count"] - ebooks
         return stats
 
     # ------------------------------------------------------------------
@@ -341,10 +304,14 @@ class BookLibraryPlugin(LibraryBase):
         """Extract metadata from book file."""
         p = Path(file_path)
         ext = p.suffix.lower()
+        try:
+            file_size = (await asyncio.to_thread(p.stat)).st_size
+        except FileNotFoundError:
+            file_size = 0
         result: dict[str, Any] = {
             "file_path": file_path,
             "format": ext.lstrip("."),
-            "file_size": p.stat().st_size if p.exists() else 0,
+            "file_size": file_size,
         }
 
         if ext in AUDIOBOOK_EXTENSIONS:

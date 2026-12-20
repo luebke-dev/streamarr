@@ -1129,7 +1129,7 @@ class PlaybackSessionService:
             if request.media_source_id is not None:
                 raise HTTPException(status_code=404, detail="Media source not found")
             raise HTTPException(status_code=404, detail="No file found for this media")
-        if not Path(file.file_path).exists():
+        if not await asyncio.to_thread(Path(file.file_path).exists):
             raise HTTPException(status_code=404, detail="File not found on disk")
         return media_item, file
 

@@ -1,5 +1,6 @@
 """User review threads and administration of the existing acquisition pipeline."""
 
+import asyncio
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Literal
@@ -165,10 +166,10 @@ async def manual(guid: UUID, body: Manual, db: DatabaseSession, user: CurrentSup
     item = await db.get(MediaItem, guid)
     if not item or item.media_type.value not in ("EPISODES", "MOVIES"):
         raise HTTPException(422)
-    path = Path(body.path).resolve()
+    path = await asyncio.to_thread(Path(body.path).resolve)
     if not is_under_allowed(path, await get_allowed_roots(SettingsService(db))):
         raise HTTPException(403)
-    if not path.is_file() or not DownloadService(db).is_valid_video_file(path):
+    if not await asyncio.to_thread(DownloadService(db).is_valid_video_file, path):
         raise HTTPException(422, "Invalid file")
     if await db.scalar(select(MediaFile.guid).filter_by(file_path=str(path))):
         raise HTTPException(409, "Already imported")

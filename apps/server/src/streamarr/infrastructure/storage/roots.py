@@ -15,41 +15,53 @@ unreadable.
 
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 from fastapi import HTTPException, status
 
 from streamarr.modules.settings.services.store import SettingsService
 
-# (setting key, default) pairs mirroring get_environment_paths — the directories
-# streamarr is actually configured to manage.
-_ROOT_SETTING_DEFAULTS: tuple[tuple[str, str], ...] = (
-    ("downloads.path", "/downloads"),
-    ("transcoding.temp_path", "/temp"),
-    ("plugin.movies.library_path", "/library/movies"),
-    ("plugin.shows.library_path", "/library/shows"),
-    ("plugin.music.library_path", "/library/music"),
-    ("plugin.books.library_path", "/library/books"),
-    ("plugin.games.library_path", "/library/games"),
-)
+# The admin path inspector and confinement checks share one set of settings.
+_STORAGE_PATHS = {
+    "downloads": ("downloads.path", "/downloads"),
+    "transcoding_temp": ("transcoding.temp_path", "/temp"),
+    "movies_library": ("plugin.movies.library_path", "/library/movies"),
+    "shows_library": ("plugin.shows.library_path", "/library/shows"),
+    "music_library": ("plugin.music.library_path", "/library/music"),
+    "books_library": ("plugin.books.library_path", "/library/books"),
+    "games_library": ("plugin.games.library_path", "/library/games"),
+    "subtitle_fallback_font": ("subtitles.fallback_font_path", None),
+}
+
+
+async def configured_paths(service: SettingsService) -> dict[str, str]:
+    """Fetch once. An explicitly empty setting must not authorize its default."""
+    missing = object()
+    values = await service.get_many(
+        [key for key, _ in _STORAGE_PATHS.values()], default=missing
+    )
+    paths = {}
+    for name, (key, default) in _STORAGE_PATHS.items():
+        value = values.get(key, missing)
+        if value is missing:
+            value = default
+        if value:
+            paths[name] = value
+    return paths
+
+
+def _resolve_roots(paths: dict[str, str]) -> list[Path]:
+    roots = []
+    for name, value in paths.items():
+        path = Path(value).expanduser().resolve()
+        roots.append(path.parent if name == "subtitle_fallback_font" else path)
+    return list(dict.fromkeys(roots))
 
 
 async def get_allowed_roots(settings_service: SettingsService) -> list[Path]:
     """Return the resolved set of directories admins may browse/operate within."""
-    roots: list[Path] = []
-    for key, default in _ROOT_SETTING_DEFAULTS:
-        value = await settings_service.get(key, default)
-        if value:
-            roots.append(Path(value).expanduser().resolve())
-    font = await settings_service.get("subtitles.fallback_font_path")
-    if font:
-        roots.append(Path(font).expanduser().resolve().parent)
-
-    unique: list[Path] = []
-    for root in roots:
-        if root not in unique:
-            unique.append(root)
-    return unique
+    return await asyncio.to_thread(_resolve_roots, await configured_paths(settings_service))
 
 
 def is_within_allowed(target: Path, roots: list[Path]) -> bool:

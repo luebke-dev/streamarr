@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
+import tempfile
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Response, status
@@ -12,6 +14,7 @@ from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
 from streamarr.core.config import settings
 from streamarr.infrastructure.storage.roots import (
     assert_within_allowed,
+    configured_paths,
     get_allowed_roots,
 )
 from streamarr.modules.settings.services.store import SettingsService
@@ -86,31 +89,12 @@ async def get_environment_paths(
     current_user: CurrentSuperuser,  # noqa: ARG001
 ):
     """Return configured runtime/storage paths without exposing secrets."""
-    settings_service = SettingsService(db)
-    configured = {
-        "cwd": str(Path.cwd()),
-        "app_url": settings.app_url or "",
-        "downloads": await settings_service.get("downloads.path", "/downloads"),
-        "transcoding_temp": await settings_service.get("transcoding.temp_path", "/temp"),
-        "movies_library": await settings_service.get(
-            "plugin.movies.library_path", "/library/movies"
-        ),
-        "shows_library": await settings_service.get(
-            "plugin.shows.library_path", "/library/shows"
-        ),
-        "music_library": await settings_service.get(
-            "plugin.music.library_path", "/library/music"
-        ),
-        "books_library": await settings_service.get(
-            "plugin.books.library_path", "/library/books"
-        ),
-        "games_library": await settings_service.get(
-            "plugin.games.library_path", "/library/games"
-        ),
-        "subtitle_fallback_font": await settings_service.get(
-            "subtitles.fallback_font_path"
-        ),
-    }
+    paths = await configured_paths(SettingsService(db))
+    return await asyncio.to_thread(_inspect_paths, paths)
+
+
+def _inspect_paths(paths: dict[str, str]) -> list[EnvironmentPathInfo]:
+    configured = {"cwd": str(Path.cwd()), "app_url": settings.app_url or "", **paths}
     return [
         _path_info(key, value)
         for key, value in configured.items()
@@ -126,11 +110,20 @@ async def list_environment_directory(
     include_hidden: bool = Query(False),
 ):
     """List entries in a server directory (admin only)."""
-    target = Path(path).expanduser().resolve()
-    assert_within_allowed(target, await get_allowed_roots(SettingsService(db)))
-    if not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail="Directory not found")
+    roots = await get_allowed_roots(SettingsService(db))
+    return await asyncio.to_thread(_directory_listing, path, roots, include_hidden)
 
+
+def _checked_directory(path: str, roots: list[Path]) -> Path:
+    target = Path(path).expanduser().resolve()
+    assert_within_allowed(target, roots)
+    if not target.is_dir():
+        raise HTTPException(status_code=404, detail="Directory not found")
+    return target
+
+
+def _directory_listing(path: str, roots: list[Path], include_hidden: bool) -> DirectoryListing:
+    target = _checked_directory(path, roots)
     entries: list[DirectoryEntry] = []
     try:
         children = sorted(target.iterdir(), key=lambda entry: (not entry.is_dir(), entry.name.lower()))
@@ -166,11 +159,16 @@ async def get_directory_contents(
     include_directories: bool = Query(False),
 ):
     """Return directory contents with explicit file/directory filtering."""
-    target = Path(path).expanduser().resolve()
-    assert_within_allowed(target, await get_allowed_roots(SettingsService(db)))
-    if not target.exists() or not target.is_dir():
-        raise HTTPException(status_code=404, detail="Directory not found")
+    roots = await get_allowed_roots(SettingsService(db))
+    return await asyncio.to_thread(
+        _directory_contents, path, roots, include_files, include_directories
+    )
 
+
+def _directory_contents(
+    path: str, roots: list[Path], include_files: bool, include_directories: bool
+) -> list[FileSystemEntryInfo]:
+    target = _checked_directory(path, roots)
     try:
         children = sorted(target.iterdir(), key=lambda entry: str(entry).lower())
     except OSError as exc:
@@ -190,8 +188,14 @@ async def validate_path(
     current_user: CurrentSuperuser,  # noqa: ARG001
 ):
     """Validate that a file or directory exists and optionally is writable."""
+    roots = await get_allowed_roots(SettingsService(db))
+    await asyncio.to_thread(_validate_path, request, roots)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+def _validate_path(request: PathValidationRequest, roots: list[Path]) -> None:
     target = Path(request.path).expanduser().resolve()
-    assert_within_allowed(target, await get_allowed_roots(SettingsService(db)))
+    assert_within_allowed(target, roots)
     if request.is_file is True and not target.is_file():
         raise HTTPException(status_code=404, detail="File not found")
     if request.is_file is False and not target.is_dir():
@@ -201,18 +205,11 @@ async def validate_path(
 
     if request.validate_writable:
         directory = target if target.is_dir() else target.parent
-        probe = directory / f".streamarr-write-test-{id(request)}"
         try:
-            probe.write_text("", encoding="utf-8")
+            with tempfile.NamedTemporaryFile(dir=directory, prefix=".streamarr-write-test-"):
+                pass
         except OSError as exc:
             raise HTTPException(status_code=403, detail=f"Path is not writable: {exc}") from exc
-        finally:
-            try:
-                probe.unlink(missing_ok=True)
-            except OSError:
-                pass
-
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/drives", response_model=list[FileSystemEntryInfo])
@@ -222,7 +219,9 @@ async def get_drives(
 ):
     """Return the configured media/storage roots the server may browse."""
     roots = await get_allowed_roots(SettingsService(db))
-    return [_entry_info(root) for root in roots if root.exists()]
+    return await asyncio.to_thread(
+        lambda: [_entry_info(root) for root in roots if root.exists()]
+    )
 
 
 @router.get("/parent-path", response_model=str | None)
@@ -233,10 +232,14 @@ async def get_parent_path(
 ):
     """Return the parent path for a supplied path (confined to media roots)."""
     allowed_roots = await get_allowed_roots(SettingsService(db))
-    resolved = Path(path).expanduser().resolve()
-    assert_within_allowed(resolved, allowed_roots)
-    parent = Path(path).expanduser().parent
-    if str(parent) == str(Path(path).expanduser()):
+    return await asyncio.to_thread(_parent_path, path, allowed_roots)
+
+
+def _parent_path(path: str, allowed_roots: list[Path]) -> str | None:
+    target = Path(path).expanduser()
+    assert_within_allowed(target.resolve(), allowed_roots)
+    parent = target.parent
+    if parent == target:
         return None
     # Never hand back a parent outside the allowed roots (e.g. climbing above
     # the shallowest configured root).

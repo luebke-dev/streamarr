@@ -17,6 +17,7 @@ are backed up at the file level by whatever the operator already uses.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import shutil
 import uuid
@@ -504,12 +505,13 @@ async def export_media_manifest_backup(
     entries: list[MediaManifestEntry] = []
     total_bytes = 0
     missing_files = 0
-    for media_file, media_item in manifest_rows:
-        exists = None
-        if check_exists:
-            exists = Path(media_file.file_path).is_file()
-            if not exists:
-                missing_files += 1
+    presence = None
+    if check_exists:
+        paths = [media_file.file_path for media_file, _ in manifest_rows]
+        presence = await asyncio.to_thread(lambda: [Path(path).is_file() for path in paths])
+        missing_files = presence.count(False)
+    for index, (media_file, media_item) in enumerate(manifest_rows):
+        exists = presence[index] if presence is not None else None
         if media_file.file_size:
             total_bytes += media_file.file_size
 
@@ -563,14 +565,33 @@ async def copy_media_manifest_files(
     current_user: CurrentSuperuser,
 ):
     """Dry-run or copy files from a media manifest into a destination root."""
+    allowed_roots = await get_allowed_roots(SettingsService(db))
+    result = await asyncio.to_thread(_copy_manifest, request, allowed_roots)
+    await ActivityLogService(db).create(
+        ActivityLogCreate(
+            event_type="backup.media_manifest_copy",
+            message=(
+                "Planned media manifest copy"
+                if request.dry_run
+                else f"Copied {result.copied_count} media files from manifest"
+            ),
+            entity_type="backup",
+            extra_data=json.dumps(result.model_dump(exclude={"items"}), sort_keys=True),
+        ),
+        actor_guid=current_user.guid,
+    )
+    return result
+
+
+def _copy_manifest(
+    request: MediaManifestCopyRequest, allowed_roots: list[Path]
+) -> MediaManifestCopyResponse:
     destination_root = Path(request.destination_root).expanduser().resolve()
     preserve_relative_to = (
         Path(request.preserve_relative_to).expanduser()
         if request.preserve_relative_to
         else None
     )
-
-    allowed_roots = await get_allowed_roots(SettingsService(db))
 
     items: list[MediaManifestCopyItem] = []
     copied_count = skipped_count = missing_count = error_count = total_bytes = 0
@@ -627,31 +648,6 @@ async def copy_media_manifest_files(
         )
 
     planned_count = sum(1 for item in items if item.status == "planned")
-    await ActivityLogService(db).create(
-        ActivityLogCreate(
-            event_type="backup.media_manifest_copy",
-            message=(
-                "Planned media manifest copy"
-                if request.dry_run
-                else f"Copied {copied_count} media files from manifest"
-            ),
-            entity_type="backup",
-            extra_data=json.dumps(
-                {
-                    "dry_run": request.dry_run,
-                    "planned_count": planned_count,
-                    "copied_count": copied_count,
-                    "skipped_count": skipped_count,
-                    "missing_count": missing_count,
-                    "error_count": error_count,
-                    "total_bytes": total_bytes,
-                },
-                sort_keys=True,
-            ),
-        ),
-        actor_guid=current_user.guid,
-    )
-
     return MediaManifestCopyResponse(
         dry_run=request.dry_run,
         planned_count=planned_count,

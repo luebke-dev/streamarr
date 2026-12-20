@@ -5,6 +5,7 @@ import json
 import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
+from pathlib import Path
 
 import redis.asyncio as redis
 from aiodocker import Docker
@@ -18,6 +19,33 @@ from streamarr.modules.transcoding.schemas.transcoding import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+HLS_ROOT = Path("/temp")
+
+
+def hls_playlist_path(session_id: str) -> Path:
+    return HLS_ROOT / f"{session_id}.m3u8"
+
+
+def _inspect_hls(session_id: str, *, read_playlist: bool) -> tuple[bool, int, int]:
+    playlist = hls_playlist_path(session_id)
+    count = sum(1 for _ in HLS_ROOT.glob(f"{session_id}_*.ts"))
+    if not read_playlist:
+        return playlist.exists(), count, 0
+    try:
+        return True, count, playlist.read_text().count("#EXTINF:")
+    except FileNotFoundError:
+        return False, count, 0
+
+
+async def hls_status(
+    session_id: str, *, read_playlist: bool = False
+) -> tuple[bool, int, int]:
+    """Report playlist presence, available segments and optional manifest total."""
+    return await asyncio.to_thread(
+        _inspect_hls, session_id, read_playlist=read_playlist
+    )
 
 
 @asynccontextmanager
@@ -394,26 +422,15 @@ class TranscodingSessionService:
             for session in response.sessions:
                 session.container_status = "unknown"
 
-        # Enrich with transcode progress (count generated segments)
-        import glob
-        from pathlib import Path
-
         for session in response.sessions:
             try:
-                segment_pattern = f"/temp/{session.session_id}_*.ts"
-                segments = glob.glob(segment_pattern)
-                session.transcoded_segments = len(segments)
-
-                # Read m3u8 to get expected segment count
-                m3u8_path = Path(f"/temp/{session.session_id}.m3u8")
-                if m3u8_path.exists():
-                    content = m3u8_path.read_text()
-                    extinf_count = content.count("#EXTINF:")
-                    if extinf_count > 0:
-                        session.total_segments = extinf_count
-                        session.transcode_progress = min(
-                            len(segments) / extinf_count, 1.0
-                        )
+                _, count, total = await hls_status(
+                    session.session_id, read_playlist=True
+                )
+                session.transcoded_segments = count
+                if total:
+                    session.total_segments = total
+                    session.transcode_progress = min(count / total, 1.0)
             except Exception as e:
                 logger.debug(
                     "Failed to compute transcode progress for session %s: %s",

@@ -16,11 +16,11 @@ so a same-rung proper can still be treated as an upgrade.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 from typing import Any
 
 
-class QualityKind(str, Enum):
+class QualityKind(StrEnum):
     VIDEO = "video"
     AUDIO = "audio"
     BOOK = "book"

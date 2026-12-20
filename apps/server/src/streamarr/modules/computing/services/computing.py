@@ -145,6 +145,18 @@ def _running_in_kubernetes() -> bool:
     return os.path.isdir("/var/run/secrets/kubernetes.io/serviceaccount")
 
 
+def _temp_directory(root: str) -> str:
+    return "/temp" if os.path.exists("/.dockerenv") else f"{root}/temp"
+
+
+def _restrict_temp_directory() -> None:
+    temp_dir = _temp_directory(_data_root())
+    try:
+        os.chmod(temp_dir, 0o700)
+    except OSError as exc:
+        logger.warning("Failed to set permissions on %s: %s", temp_dir, exc)
+
+
 def _data_root() -> str:
     """Return the host-side path to the project's ``data/`` directory.
 
@@ -257,7 +269,7 @@ def build_media_volumes(
         # Make sure the bind target exists on disk before docker tries to
         # mount it, otherwise the daemon will create a root-owned dir.
         try:
-            os.makedirs("/temp" if os.path.exists("/.dockerenv") else f"{root}/temp", exist_ok=True)
+            os.makedirs(_temp_directory(root), exist_ok=True)
         except Exception as exc:  # pragma: no cover - best effort
             logger.warning("Failed to create temp dir: %s", exc)
     return volumes
@@ -834,7 +846,6 @@ class ComputingService:
         Returns:
             Task ID of the transcoding task
         """
-        import os
         import uuid
 
         from streamarr.modules.settings.services.sections import SettingsSections
@@ -924,11 +935,7 @@ class ComputingService:
 
         # Tighten temp directory perms so only the backend's UID can write
         # there (the ffmpeg sibling runs with the same UID via PUID/PGID).
-        temp_dir = "/temp" if os.path.exists("/.dockerenv") else f"{_data_root()}/temp"
-        try:
-            os.chmod(temp_dir, 0o700)
-        except Exception as e:
-            logger.warning("Failed to set permissions on %s: %s", temp_dir, e)
+        await asyncio.to_thread(_restrict_temp_directory)
 
         # Run the sibling container as the same UID/GID as the backend so the
         # generated HLS segments and trickplay assets are owned by the
@@ -1092,19 +1099,21 @@ class ComputingService:
 
         # A stale, incomplete directory from an aborted run must not survive:
         # FFmpeg would keep its sheets and only overwrite the ones it rewrites.
-        host_trickplay_dir = (
-            output_dir
-            if os.path.exists("/.dockerenv")
-            else trickplay.host_cache_dir(input_path, _data_root())
-        )
-        try:
-            if os.path.isdir(host_trickplay_dir):
-                shutil.rmtree(host_trickplay_dir)
-            os.makedirs(host_trickplay_dir, exist_ok=True)
-            os.chmod(host_trickplay_dir, 0o700)
-        except Exception as e:
-            logger.warning("Failed to create trickplay dir %s: %s", host_trickplay_dir, e)
+        def prepare_output() -> None:
+            host_trickplay_dir = (
+                output_dir
+                if os.path.exists("/.dockerenv")
+                else trickplay.host_cache_dir(input_path, _data_root())
+            )
+            try:
+                if os.path.isdir(host_trickplay_dir):
+                    shutil.rmtree(host_trickplay_dir)
+                os.makedirs(host_trickplay_dir, exist_ok=True)
+                os.chmod(host_trickplay_dir, 0o700)
+            except Exception as e:
+                logger.warning("Failed to create trickplay dir %s: %s", host_trickplay_dir, e)
 
+        await asyncio.to_thread(prepare_output)
         env = _ffmpeg_runtime_user()
 
         task_id = await provider.start_task(

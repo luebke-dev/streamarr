@@ -74,6 +74,7 @@ def _probe_folder_path(path_str: str) -> dict[str, Any]:
     parent = path_obj.parent
     parent_exists = parent.exists()
     return {
+        "path": str(path_obj),
         "name": path_obj.name,
         "exists": exists,
         "is_directory": is_directory,
@@ -389,11 +390,6 @@ class LibraryService:
         return parse_library_settings(raw_settings)
 
     @staticmethod
-    def media_folder_paths(library: Library) -> list[str]:
-        """Return the primary path plus configured media folders, de-duplicated."""
-        return library_root_paths(library)
-
-    @staticmethod
     def serialize_library(library: Library, *, is_admin: bool) -> dict:
         """Serialize a library to a response dict.
 
@@ -462,7 +458,7 @@ class LibraryService:
 
     async def media_folder_status(self, library: Library) -> list[dict[str, Any]]:
         """Configured media folders with existence/type flags, FS work threaded."""
-        paths = self.media_folder_paths(library)
+        paths = await library_root_paths(library)
         probes = (
             await asyncio.gather(
                 *(asyncio.to_thread(_probe_folder_path, path) for path in paths)
@@ -853,7 +849,7 @@ class LibraryService:
         combined = LibraryReconcileResult()
         scan_id = uuid.uuid4()
         scanner = LibraryScanner(self.db)
-        for root in library_root_paths(library):
+        for root in await library_root_paths(library):
             logger.info("Scanning library: %s at %s", library.name, root)
             root_files = await plugin.scan_library(root)
             root_result = await scanner.reconcile(

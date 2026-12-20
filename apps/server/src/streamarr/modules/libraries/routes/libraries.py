@@ -1,5 +1,6 @@
 """Library browsing, administration and scans."""
 
+import asyncio
 import json
 import logging
 import uuid
@@ -447,7 +448,7 @@ async def list_libraries(
 
 def _resolve_library_subpath(
     library_path: str, relative_path: str | None = None
-) -> Path:
+) -> tuple[Path, Path]:
     root = Path(library_path).expanduser().resolve()
     requested = root if not relative_path else (root / relative_path).resolve()
     if requested != root and root not in requested.parents:
@@ -455,7 +456,17 @@ def _resolve_library_subpath(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Path is outside the library root",
         )
-    return requested
+    if not requested.exists():
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Folder not found",
+        )
+    if not requested.is_dir():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Path is not a directory",
+        )
+    return root, requested
 
 
 def _parse_library_settings(raw_settings) -> dict:
@@ -478,10 +489,6 @@ def _library_folder_policy_from_settings(raw_settings) -> LibraryFolderPolicy:
     return LibraryFolderPolicy(**raw_policy)
 
 
-def _library_media_folder_paths(library) -> list[str]:
-    return library_root_paths(library)
-
-
 async def _media_folder_response(
     service: LibraryService, library
 ) -> LibraryMediaFoldersResponse:
@@ -497,14 +504,19 @@ async def _media_folder_response(
     )
 
 
-def _path_is_nested(path: Path, other: Path) -> bool:
-    try:
-        resolved_path = path.expanduser().resolve()
-        resolved_other = other.expanduser().resolve()
-    except OSError:
-        resolved_path = path.expanduser().absolute()
-        resolved_other = other.expanduser().absolute()
-    return resolved_path != resolved_other and resolved_other in resolved_path.parents
+def _expanded_paths(candidate: str, primary: str) -> tuple[str, str]:
+    return str(Path(candidate).expanduser()), str(Path(primary).expanduser())
+
+
+def _nested_folder(candidate: str, paths: list[str]) -> bool:
+    target = Path(candidate).resolve()
+    for path in paths:
+        existing = Path(path)
+        if target != existing and (
+            target in existing.parents or existing in target.parents
+        ):
+            return True
+    return False
 
 
 async def _validate_library_folder_path(
@@ -513,10 +525,10 @@ async def _validate_library_folder_path(
     candidate_path: str,
 ) -> LibraryFolderValidationResponse:
     policy = _library_folder_policy_from_settings(library.settings)
-    path_obj = Path(candidate_path).expanduser()
-    normalized_path = str(path_obj)
-    existing_paths = _library_media_folder_paths(library)
-    primary_path = str(Path(library.path).expanduser())
+    normalized_path, primary_path = await asyncio.to_thread(
+        _expanded_paths, candidate_path, library.path
+    )
+    existing_paths = await library_root_paths(library)
     is_primary = normalized_path == primary_path
     is_duplicate = normalized_path in existing_paths
 
@@ -533,15 +545,12 @@ async def _validate_library_folder_path(
     warnings: list[str] = []
     if is_duplicate:
         issues.append("Folder is already configured for this library")
-    if not policy.allow_nested_folders and not is_duplicate:
-        candidate = Path(normalized_path)
-        for existing_path in existing_paths:
-            existing = Path(existing_path)
-            if _path_is_nested(candidate, existing) or _path_is_nested(
-                existing, candidate
-            ):
-                issues.append("Nested media folders are not allowed")
-                break
+    if (
+        not policy.allow_nested_folders
+        and not is_duplicate
+        and await asyncio.to_thread(_nested_folder, normalized_path, existing_paths)
+    ):
+        issues.append("Nested media folders are not allowed")
     if not exists and policy.require_existing_paths:
         issues.append("Folder does not exist")
     elif not exists:
@@ -551,7 +560,7 @@ async def _validate_library_folder_path(
     else:
         if (
             policy.excluded_folder_names
-            and path_obj.name in policy.excluded_folder_names
+            and probe["name"] in policy.excluded_folder_names
         ):
             issues.append("Folder name is excluded by policy")
         if policy.require_readable_paths and not is_readable:
@@ -597,12 +606,12 @@ async def get_library_physical_path(
             status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
         )
 
-    root = Path(library.path).expanduser()
+    probe = await service.probe_path(library.path)
     return LibraryPhysicalPathResponse(
         library_guid=library.guid,
-        path=str(root),
-        exists=root.exists(),
-        is_directory=root.is_dir(),
+        path=probe["path"],
+        exists=probe["exists"],
+        is_directory=probe["is_directory"],
     )
 
 
@@ -623,7 +632,7 @@ async def migrate_library_path(
             status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
         )
 
-    previous_path = str(Path(library.path).expanduser())
+    previous_path = str(await asyncio.to_thread(Path(library.path).expanduser))
     validation = await _validate_library_folder_path(service, library, body.path)
     if validation.issues:
         raise HTTPException(
@@ -667,7 +676,7 @@ async def migrate_library_path(
             ),
             actor_guid=current_user.guid,
         )
-        folders = _library_media_folder_paths(library)[1:]
+        folders = (await library_root_paths(library))[1:]
 
     return LibraryPathMigrationResponse(
         library_guid=library.guid,
@@ -694,19 +703,9 @@ async def list_library_folder(
             status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
         )
 
-    root = Path(library.path).expanduser().resolve()
-    requested = _resolve_library_subpath(library.path, relative_path)
-    if not requested.exists():
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Folder not found",
-        )
-    if not requested.is_dir():
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Path is not a directory",
-        )
-
+    root, requested = await asyncio.to_thread(
+        _resolve_library_subpath, library.path, relative_path
+    )
     # The directory walk (iterdir/stat) is offloaded to a thread by the service.
     entries = [
         LibraryFolderEntry(**entry)
@@ -821,8 +820,10 @@ async def add_library_media_folder(
             status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
         )
 
-    new_path = str(Path(body.path).expanduser())
-    if new_path == str(Path(library.path).expanduser()):
+    new_path, primary = await asyncio.to_thread(
+        _expanded_paths, body.path, library.path
+    )
+    if new_path == primary:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Folder is already the primary library path",
@@ -866,8 +867,8 @@ async def remove_library_media_folder(
             status_code=status.HTTP_404_NOT_FOUND, detail="Library not found"
         )
 
-    remove_path = str(Path(path).expanduser())
-    if remove_path == str(Path(library.path).expanduser()):
+    remove_path, primary = await asyncio.to_thread(_expanded_paths, path, library.path)
+    if remove_path == primary:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot remove the primary library path",

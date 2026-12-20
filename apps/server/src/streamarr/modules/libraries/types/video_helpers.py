@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-import os
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -35,69 +35,38 @@ def safe_library_child_path(root: str | Path, *parts: str | Path) -> Path | None
     return resolved
 
 
-def validate_library_path(path: str) -> bool:
-    """Validate that a library path exists as a dir or can be created below its parent."""
+def scan_video_files(path: str) -> list[dict[str, Any]]:
+    """Read directory entries and sizes in the same worker thread."""
+    files = []
     try:
-        path_obj = Path(path)
-        if path_obj.exists():
-            return path_obj.is_dir()
-        return path_obj.parent.exists() and os.access(path_obj.parent, os.W_OK)
-    except OSError as e:
-        logger.error("Error validating library path %s: %s", path, e)
+        for entry in Path(path).rglob("*"):
+            ext = entry.suffix.lower()
+            if ext not in VIDEO_EXTENSIONS:
+                continue
+            try:
+                info = entry.stat()
+            except FileNotFoundError:
+                continue
+            if stat.S_ISREG(info.st_mode):
+                files.append(
+                    {
+                        "path": str(entry),
+                        "filename": entry.name,
+                        "size": info.st_size,
+                        "extension": ext,
+                    }
+                )
+    except OSError as exc:
+        logger.error("Error scanning video library %s: %s", path, exc)
+    return files
+
+
+def valid_video_file(path: Path, minimum_mib: int) -> bool:
+    """Check the format, type and sample size threshold with a single stat."""
+    if path.suffix.lower() not in VIDEO_EXTENSIONS:
         return False
-
-
-def iter_video_files(path: str | Path):
-    """Yield supported video files below a library path."""
-    path_obj = Path(path)
-    if not path_obj.exists():
-        return
-
-    for file_path in path_obj.rglob("*"):
-        if file_path.is_file() and file_path.suffix.lower() in VIDEO_EXTENSIONS:
-            yield file_path
-
-
-def library_video_stats(
-    path: str,
-    *,
-    include_top_level_dir_count: bool = False,
-    top_level_dir_count_key: str = "directory_count",
-) -> dict[str, Any]:
-    """Return common video-library file stats."""
-    stats: dict[str, Any] = {
-        "path": path,
-        "file_count": 0,
-        "total_size": 0,
-        "file_types": {},
-    }
     try:
-        path_obj = Path(path)
-        if not path_obj.exists():
-            if include_top_level_dir_count:
-                stats[top_level_dir_count_key] = 0
-            return stats
-
-        if include_top_level_dir_count:
-            stats[top_level_dir_count_key] = sum(
-                1 for child in path_obj.iterdir() if child.is_dir()
-            )
-
-        for file_path in iter_video_files(path_obj):
-            ext = file_path.suffix.lower()
-            stats["file_count"] += 1
-            stats["total_size"] += file_path.stat().st_size
-            stats["file_types"][ext] = stats["file_types"].get(ext, 0) + 1
-    except OSError as e:
-        logger.error("Error getting library stats for %s: %s", path, e)
-    return stats
-
-
-def video_file_info(file_path: Path) -> dict[str, Any]:
-    """Return common file fields for a discovered video file."""
-    return {
-        "path": str(file_path),
-        "filename": file_path.name,
-        "size": file_path.stat().st_size,
-        "extension": file_path.suffix.lower(),
-    }
+        info = path.stat()
+    except OSError:
+        return False
+    return stat.S_ISREG(info.st_mode) and info.st_size >= minimum_mib * 1024 * 1024
