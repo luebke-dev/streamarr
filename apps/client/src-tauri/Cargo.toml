@@ -4,7 +4,7 @@ name = "streamarr"
 # with two binaries and no `default-run`, `tauri build` stops with
 # "failed to find main binary" — measured, and it broke both bundle jobs.
 default-run = "streamarr"
-version = "2026.12.0-beta.1"
+version = "2026.12.0-beta.2"
 description = "A streaming media center."
 authors = ["Sebastian Lübke <streamarr@luebke.dev>"]
 edition = "2021"

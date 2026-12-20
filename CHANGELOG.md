@@ -1,25 +1,64 @@
 # Changelog
 
-All notable changes to Streamarr are recorded here. The format follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
-CalVer — `year.month.patch` — see
-[Releases](docs/docs/developer-guide/releases.md).
-
-Every released version has a matching `v<version>` tag and, once published, a
-GitHub Release with generated notes and deployment files. Changes that
-need operator action (a migration to run, a setting to revisit) are listed under
-**Upgrade notes**, not hidden in a list of fixes.
+Streamarr uses [calendar versions](docs/docs/developer-guide/releases.md).
+Check **Upgrade notes** before updating an existing installation. Each
+[GitHub release](https://github.com/luebke-dev/streamarr/releases) includes
+the matching Compose file, installation tools and signed clients.
 
 ## [Unreleased]
 
-Nothing released yet: this file starts with the first tag. The material below is
-the work that landed since the project became Streamarr, grouped the way a
-release note would group it. Everything before that is in `git log`.
+## [2026.12.0-beta.2] - 2026-12-20
 
 ### Upgrade notes
 
-- Docker Compose defaults to `stable`. The `latest` alias follows the same image.
-  Set `IMAGE_TAG=beta` to follow previews or `IMAGE_TAG=dev` for tested main builds.
+- Back up your database, configuration and keys. Use the new `compose.yaml`
+  with your existing data directory and set `IMAGE_TAG=2026.12.0-beta.2`
+  in your existing environment file. Keep your other settings and profiles.
+  Compose runs migration `tmdbscope001` before starting the API and workers.
+  It adds the media type to existing external IDs so a movie and a series
+  can share the same TMDB number. To roll back, restore the matching backup.
+- If you previously supplied TURN or Usenet credentials only through Compose,
+  enter them in **Game Runtimes** or the built-in Usenet downloader settings.
+  The new production Compose file no longer passes these values to the services.
+- New installations require a short-lived setup key. Run
+  `docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key`
+  on the server. The first administrator finishes setup once. Existing
+  installations use the administration pages for subsequent changes.
+- Streamarr no longer offers personal photo and home video libraries.
+  Poster artwork and backdrops remain available.
+
+### Added
+
+- Viewing history groups entries by day, filters by media type and progress,
+  and loads older entries automatically as you scroll. On phones, open
+  **Library** in the bottom bar and select **Viewing History**.
+- Play a game and watch a video side by side on desktop. Save streaming
+  preferences per game and check the connection latency in the game bar.
+- Rate titles from the detail page or poster menu. Explore a person's credits
+  and see names and roles below cast portraits.
+- Pair an optional Streamarr Link account during setup. Configure Lightrays
+  network settings and session limits from the administration interface.
+
+### Fixed
+
+- Background browser tabs no longer make remote media controls repeatedly
+  appear and disappear on Android.
+- Movie imports match existing files by provider ID, recover missing cast
+  and keep artwork and playback progress together.
+- Search results now stay on the search page. Recommendations and favorites
+  respect the selected library. Desktop artwork falls back to the original
+  image when the overlay cache misses.
+- The reader respects embedded EPUB styles and keeps text clear of the controls.
+  The desktop player waits for on-demand downloads to become playable.
+- Catalog and administration endpoints enforce access checks. The setup
+  wizard closes permanently after onboarding.
+
+## [2026.12.0-beta.1] - 2026-12-19
+
+### Upgrade notes
+
+- Docker Compose defaults to `main`, an alias for tested development builds.
+  Set `IMAGE_TAG=beta` to follow previews or pin the full release version.
   Keep the database and keys together when migrating. See the [installation guide](docs/docs/getting-started/installation.md).
 
 - **PostgreSQL `mediatype` enum.** `AUTHORS` is now part of the enum. The
@@ -46,7 +85,7 @@ release note would group it. Everything before that is in `git log`.
 - Cloud gaming through Lightrays: per-session WebRTC containers for Steam, Wine
   and RetroArch titles, playable in the browser or in the desktop app.
 - Desktop app (Tauri 2) with a native mpv player, game streaming, couch mode,
-  and `.deb`/`.rpm`/AppImage/NSIS/MSI bundles.
+  and `.deb`, `.rpm` and Windows NSIS installers.
 - Administration: groups and permissions, parental controls, invites, OIDC SSO,
   optional Stripe memberships, Prometheus metrics and a Grafana dashboard.
 - Artwork cache with a warmup that runs after scans and hourly, so posters are

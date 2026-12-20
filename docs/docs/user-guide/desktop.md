@@ -25,8 +25,8 @@ same interface, but the video and the game stream are decoded outside it.
 Choose the matching Linux or Windows installer from [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). Close Streamarr before installing. For a CalVer beta, download the matching `.sigstore.json` bundle alongside the installer. Use the exact release tag and downloaded filename with Cosign.
 
 ```bash
-tag=v2026.12.0-beta.1
-file=Streamarr.deb  # Replace with the downloaded filename
+tag=v2026.12.0-beta.2
+file="Streamarr_${tag#v}_amd64.deb"  # Use the exact name of the downloaded installer
 cosign verify-blob --bundle "$file.sigstore.json" \
   --certificate-identity "https://github.com/luebke-dev/streamarr/.github/workflows/images.yml@$tag" \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com "$file"

@@ -26,10 +26,11 @@ You can also copy `deployment/docker/docker-compose.yml` from the repository int
 Choose a version on [GitHub Releases](https://github.com/luebke-dev/streamarr/releases). For a clean installation, run these commands in a new, empty directory. Use the same version for the Compose file, server images and clients.
 
 ```bash
-version=2026.12.0-beta.1
+version=2026.12.0-beta.2
 curl -fsSLo compose.yaml "https://github.com/luebke-dev/streamarr/releases/download/v$version/compose.yaml" &&
   printf 'IMAGE_TAG=%s\n' "$version" > .env &&
-  docker compose up -d --wait --wait-timeout 300
+  docker compose up -d --wait --wait-timeout 300 &&
+  docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
 ```
 
 Android users can install the signed **direct** APK for a direct server connection or **firebase** for push delivery through Firebase. Both use the same application ID. Install one variant at a time. If Android rejects an upgrade from a development build, check the signing certificate before uninstalling. Removing the app deletes local downloads.

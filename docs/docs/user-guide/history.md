@@ -4,47 +4,24 @@ description: Review your playback history in Streamarr and manage your progress 
 
 # Viewing History
 
-Your viewing history shows everything you have watched, listened to, played, or read — with progress indicators and one-click resume, so you can continue exactly where you left off.
+Viewing History groups your movies, episodes, songs, games and books by day. Open an entry to resume it or play it again.
 
 ## Opening the History
 
-- **Side menu** → **History**
-- Or navigate directly to `/history`
+- On a phone, tap **Library** in the bottom bar. **Viewing History** stays at the bottom of the menu, below your personal lists.
+- On a wider screen, choose **History** in the side menu.
+- In a browser, you can also open `/history` directly.
 
-## What Gets Tracked
+## Find an older entry
 
-History is not limited to video. streamarr.media records progress for:
+Scroll down to see older entries. Streamarr loads the next 20 entries as you approach the end of the list. If the connection drops, the entries you already have stay on screen. Select **Try again** to retry the same page.
 
-| Media | Example |
-|-------|---------|
-| **Movies** | Playback position and completion |
-| **Episodes** | Shown as "Show - S02E05: Episode Title" |
-| **Songs** | Listening progress from the audio player |
-| **Games** | Cloud gaming sessions you launched |
-| **Books** | Your reading position in the EPUB reader |
+Use **All media** to narrow the list to a media type. Choose **In Progress** or **Completed** to filter by progress. For example, select **Shows** and **In Progress** to find unfinished episodes across all your series.
 
-Each entry carries a small colored icon badge indicating its media type.
+Each entry shows the time, artwork and title. Episodes include the series name, season and episode number. A progress bar shows how far you got when progress is available. Finished items have a **Completed** label.
 
 !!! note "Progress is saved automatically"
     While you watch, your position is reported to the server every few seconds and again when you close the player — there is nothing to save manually. An item counts as **Completed** once you have watched roughly 90% of it. If you start something you had nearly finished, playback restarts from the beginning instead of resuming in the credits.
-
-## The History Table
-
-| Column | Description |
-|--------|-------------|
-| **Title** | Title with thumbnail; episodes include the show name and episode code |
-| **Progress** | A green **Completed** badge, or a progress bar with percentage and watched/total time |
-| **Last Watched** | Relative time (e.g. "3 hours ago", "Yesterday", "5 days ago") |
-| Actions | **Continue** / **Watch Again** and **Remove** |
-
-Twenty entries are shown at a time — use **Load more** at the bottom for older ones.
-
-## Continue or Watch Again
-
-The play button next to each entry adapts to your progress:
-
-- **Continue** — the item is unfinished; playback resumes at your last position
-- **Watch Again** — the item is completed; playback starts from the beginning
 
 ## Removing an Entry
 
