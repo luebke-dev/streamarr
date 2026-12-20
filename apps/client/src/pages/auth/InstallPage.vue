@@ -33,6 +33,30 @@
       </q-card-section>
     </q-card>
 
+    <q-form v-else-if="!unlocked" class="q-gutter-md" @submit="unlockSetup">
+      <p>{{ t('installPage.setupKeyHint') }}</p>
+      <code class="block text-wrap" style="overflow-wrap: anywhere">
+        docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
+      </code>
+      <q-input
+        v-model.trim="setupKey"
+        type="password"
+        autocomplete="off"
+        :label="t('installPage.setupKey')"
+        outlined
+        dark
+        maxlength="128"
+      />
+      <FormBanner v-if="error" :message="error" />
+      <q-btn
+        type="submit"
+        color="primary"
+        :disable="!setupKey"
+        :loading="loading"
+        :label="t('installPage.continue')"
+      />
+    </q-form>
+
     <template v-else>
       <FormBanner v-if="error" :message="error" />
       <!-- Step 1: Site -->
@@ -336,16 +360,30 @@ export default defineComponent({
       settings.setLanguage(target)
     }
 
+    const setupKey = ref('')
+    const unlocked = ref(false)
+
+    const unlockSetup = async () => {
+      loading.value = true
+      error.value = ''
+      try {
+        const wizard = await getInstallWizard(setupKey.value)
+        checks.value = wizard.steps.find((item) => item.id === 'system')?.details || {}
+        unlocked.value = true
+      } catch (err) {
+        error.value =
+          err.response?.status === 403 ? t('installPage.invalidKey') : t('setupGuide.statusFailed')
+      } finally {
+        loading.value = false
+      }
+    }
+
     const checkInstallStatus = async () => {
       try {
         checkingStatus.value = true
         statusFailed.value = false
         const data = await getInstallStatus()
         alreadyInstalled.value = data.installed
-        if (!data.installed) {
-          const wizard = await getInstallWizard()
-          checks.value = wizard.steps.find((item) => item.id === 'system')?.details || {}
-        }
       } catch (err) {
         logger.error('Error checking install status:', err)
         statusFailed.value = true
@@ -359,20 +397,24 @@ export default defineComponent({
         loading.value = true
         error.value = ''
 
-        const data = await setupInstall({
-          email: form.value.email,
-          password: form.value.password,
-          first_name: form.value.first_name,
-          last_name: form.value.last_name,
-          site_name: form.value.site_name,
-          locale: form.value.locale,
-          graphics: form.value.graphics,
-        })
+        const data = await setupInstall(
+          {
+            email: form.value.email,
+            password: form.value.password,
+            first_name: form.value.first_name,
+            last_name: form.value.last_name,
+            site_name: form.value.site_name,
+            locale: form.value.locale,
+            graphics: form.value.graphics,
+          },
+          setupKey.value,
+        )
 
         if (!data.success) {
           error.value = t('installPage.error')
           return
         }
+        setupKey.value = ''
         // The account already exists even if signing in fails. Never submit setup twice.
         const { email, password } = form.value
         form.value.password = form.value.password_confirm = ''
@@ -384,6 +426,13 @@ export default defineComponent({
         }
         await router.replace('/admin/setup')
       } catch (err) {
+        if (err.response?.status === 403) {
+          unlocked.value = false
+          setupKey.value = ''
+          error.value = t('installPage.invalidKey')
+          await checkInstallStatus()
+          return
+        }
         logger.error('Installation error:', err.response?.status)
         error.value = err.response?.data?.detail || err.message || t('installPage.error')
       } finally {
@@ -396,6 +445,9 @@ export default defineComponent({
     })
 
     return {
+      setupKey,
+      unlocked,
+      unlockSetup,
       checks,
       installSteps,
       checkingStatus,

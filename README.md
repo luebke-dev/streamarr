@@ -29,7 +29,10 @@ For the current preview on Linux with Docker Compose 2.24 or newer, run
 mkdir streamarr && cd streamarr
 curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
 docker compose up -d --wait --wait-timeout 300
+docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
 ```
+
+Paste the setup key from the last command into the wizard. It expires after 30 minutes and stops working when the first account is created. Run the command again to replace an expired key. Keep it private.
 
 Open [Streamarr](http://localhost:3000/install) on the host to create your admin account and scan your first library. Streamarr generates its keys on first start and listens on localhost by default.
 

@@ -3122,6 +3122,10 @@ export default {
     failed: 'Setup failed. Check your connection and try again.',
   },
   installPage: {
+    setupKey: 'Setup key',
+    setupKeyHint:
+      'Run this command in the Compose directory on your server. The key expires after 30 minutes. Creating another key replaces it.',
+    invalidKey: 'Invalid or expired key. Generate a new one if needed.',
     title: 'Welcome to Streamarr',
     subtitle: 'Set up your media system in a few steps',
     checkingStatus: 'Checking installation status...',

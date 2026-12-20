@@ -2751,6 +2751,10 @@ export default {
     failed: 'Einrichtung fehlgeschlagen. Prüfe die Verbindung und versuche es erneut.',
   },
   installPage: {
+    setupKey: 'Einrichtungsschlüssel',
+    setupKeyHint:
+      'Führe diesen Befehl im Compose-Verzeichnis auf dem Server aus. Der Schlüssel gilt 30 Minuten. Ein neuer Schlüssel ersetzt den bisherigen.',
+    invalidKey: 'Der Schlüssel ist ungültig oder abgelaufen. Erzeuge bei Bedarf einen neuen.',
     title: 'Willkommen bei Streamarr',
     subtitle: 'Richte dein Mediensystem in wenigen Schritten ein',
     checkingStatus: 'Installationsstatus wird überprüft...',

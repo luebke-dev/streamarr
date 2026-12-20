@@ -12,7 +12,10 @@ The commands below track development builds. For a public beta, download the mat
 mkdir streamarr && cd streamarr
 curl -fsSLo compose.yaml https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/docker-compose.yml
 docker compose up -d --wait --wait-timeout 300
+docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key
 ```
+
+Paste the setup key from the last command into the wizard. It expires after 30 minutes and stops working when the first account is created. Run the command again to replace an expired key. Keep it private.
 
 Open [the setup wizard](http://localhost:3000/install) on the host. For a remote server, run `ssh -L 3000:127.0.0.1:3000 user@server` on your computer first. Keep setup private until the first administrator has signed in.
 

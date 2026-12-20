@@ -207,6 +207,7 @@ app.add_middleware(
         "Accept-Language",
         "X-Requested-With",
         "X-Device-Id",
+        "X-Streamarr-Setup-Key",
         "If-Modified-Since",
         "If-None-Match",
         "Range",

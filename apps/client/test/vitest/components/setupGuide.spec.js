@@ -92,12 +92,18 @@ describe('first run', () => {
       svc.setupInstall.mockResolvedValue({ success: true })
       if (!ok) svc.localLogin.mockRejectedValueOnce(new Error('offline'))
       const vm = await render(Install)
+      expect(svc.getInstallWizard).not.toHaveBeenCalled()
+      vm.setupKey = 'test-key'
+      await vm.unlockSetup()
+      expect(svc.getInstallWizard).toHaveBeenCalledWith('test-key')
       Object.assign(vm.form, {
         email: 'test@example.org',
         password: 'Example1',
         password_confirm: 'Example1',
       })
       await vm.handleInstall()
+      expect(svc.setupInstall).toHaveBeenCalledWith(expect.any(Object), 'test-key')
+      expect(vm.setupKey).toBe('')
       expect(svc.localLogin).toHaveBeenCalledWith('test@example.org', 'Example1')
       expect(vm.form.password).toBe('')
       expect(svc.replace).toHaveBeenCalledWith(

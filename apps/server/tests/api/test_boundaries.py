@@ -164,12 +164,20 @@ def test_nested_log_context_preserves_json():
     record = logging.makeLogRecord(
         {
             "msg": 'WebSocket "/api/ws?ticket=private-value"',
-            "context": [{"api_key": "private-value", "count": 42}],
+            "context": [
+                {
+                    "X-Streamarr-Setup-Key": "private-value",
+                    "api_key": "private-value",
+                    "count": 42,
+                }
+            ],
         }
     )
     output = JSONFormatter().format(record)
     assert "private-value" not in output
-    assert json.loads(output)["context"] == [{"api_key": "***", "count": 42}]
+    assert json.loads(output)["context"] == [
+        {"X-Streamarr-Setup-Key": "***", "api_key": "***", "count": 42}
+    ]
 
 
 @pytest.mark.asyncio

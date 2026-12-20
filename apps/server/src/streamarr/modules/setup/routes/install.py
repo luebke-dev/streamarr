@@ -11,16 +11,24 @@ import os
 import shutil
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
+from redis.exceptions import RedisError
 from sqlalchemy import func, select, text
 
 from streamarr.api.dependencies import DatabaseSession
-from streamarr.modules.auth.security.dependencies import get_current_user_optional
+from streamarr.modules.auth.security.dependencies import (
+    get_current_superuser,
+    get_current_user_optional,
+)
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.setup.services.installation import InstallationService
+from streamarr.modules.setup.services.setup_key import (
+    require_setup_key,
+    revoke_setup_key,
+)
 from streamarr.modules.users.models.user import User
 
 router = APIRouter()
@@ -112,18 +120,18 @@ async def _count_users(db: DatabaseSession) -> int:
 
 async def _require_install_wizard_access(
     db: DatabaseSession,
-    current_user: User | None,
-) -> None:
+    request: Request,
+    current_user: User | None = Depends(get_current_user_optional),
+) -> User | None:
     user_count = await _count_users(db)
     if user_count == 0:
-        return
+        await require_setup_key(request.headers.get("X-Streamarr-Setup-Key"))
+        return None
     if current_user is None:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
-    if not current_user.is_superuser:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not enough permissions",
+            status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
         )
+    return await get_current_superuser(current_user, request)
 
 
 async def _get_first_user(db: DatabaseSession) -> User | None:
@@ -165,7 +173,9 @@ def _installation_checks(admin: bool, preferences: dict) -> dict:
     storage = cache if cache.is_dir() else Path("/tmp")
     details = {
         "database": True,  # The wizard has already queried PostgreSQL.
-        "writable": all(os.access(p, os.W_OK | os.X_OK) for p in (cache, "/temp", "/backups")),
+        "writable": all(
+            os.access(p, os.W_OK | os.X_OK) for p in (cache, "/temp", "/backups")
+        ),
         "space_available": shutil.disk_usage(storage).free >= 1024**3,
         "gpu": any(row["accessible"] for row in graphics["devices"]),
         "graphics": graphics,
@@ -181,13 +191,14 @@ def _installation_checks(admin: bool, preferences: dict) -> dict:
 @router.get("/wizard", response_model=InstallWizardStatus)
 async def get_install_wizard_status(
     db: DatabaseSession,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Return setup checklist state for install/onboarding UIs."""
-    await _require_install_wizard_access(db, current_user)
     settings_service = SettingsService(db)
     user_count = await _count_users(db)
-    library_count_result = await db.execute(select(func.count()).select_from(Library).where(Library.enabled))
+    library_count_result = await db.execute(
+        select(func.count()).select_from(Library).where(Library.enabled)
+    )
     library_count = library_count_result.scalar() or 0
 
     site_name = await settings_service.get("system.site_name", "Streamarr")
@@ -244,32 +255,48 @@ async def get_install_wizard_status(
     from streamarr.modules.setup.services.setup_graphics import gaming_ready
 
     preferences = await settings_service.get_many(
-        ["transcoding.hardware_acceleration", "transcoding.hardware_acceleration_device"]
+        [
+            "transcoding.hardware_acceleration",
+            "transcoding.hardware_acceleration_device",
+        ]
     )
     checks, ready = await asyncio.gather(
-        asyncio.to_thread(_installation_checks, bool(current_user and current_user.is_superuser), preferences),
+        asyncio.to_thread(
+            _installation_checks,
+            bool(current_user and current_user.is_superuser),
+            preferences,
+        ),
         gaming_ready(),
     )
     checks["graphics"]["gaming_ready"] = ready
     checks["graphics"]["docker_ready"] = os.access("/var/run/docker.sock", os.W_OK)
-    steps.append(InstallWizardStep(
-        id="system", label="Check storage and runtime", required=False,
-        complete=checks["writable"], details=checks,
-    ))
+    steps.append(
+        InstallWizardStep(
+            id="system",
+            label="Check storage and runtime",
+            required=False,
+            complete=checks["writable"],
+            details=checks,
+        )
+    )
     incomplete_required = next(
         (step for step in steps if step.required and not step.complete),
         None,
     )
     return InstallWizardStatus(
         installed=user_count > 0,
-        completed=bool(await settings_service.get("system.install_wizard_completed", False)),
+        completed=bool(
+            await settings_service.get("system.install_wizard_completed", False)
+        ),
         current_step=incomplete_required.id if incomplete_required else None,
         steps=steps,
     )
 
 
 @router.post("/setup", response_model=InitialSetupResponse)
-async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
+async def initial_setup(
+    request: Request, db: DatabaseSession, setup_data: InitialSetupRequest
+):
     """
     Perform initial system setup.
 
@@ -292,6 +319,8 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
             detail="System is already installed. Initial setup cannot be performed again.",
         )
 
+    await require_setup_key(request.headers.get("X-Streamarr-Setup-Key"))
+
     # Check if email is already taken (shouldn't happen, but be safe)
     email_check = select(User).where(User.email == setup_data.email)
     existing_user = await db.execute(email_check)
@@ -304,7 +333,11 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
     from streamarr.modules.setup.services.setup_graphics import assignments
 
     try:
-        graphics = await asyncio.to_thread(assignments, setup_data.graphics) if setup_data.graphics else {}
+        graphics = (
+            await asyncio.to_thread(assignments, setup_data.graphics)
+            if setup_data.graphics
+            else {}
+        )
     except ValueError as exc:
         raise HTTPException(422, "Invalid graphics selection") from exc
 
@@ -318,6 +351,12 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
             locale=setup_data.locale,
             graphics=graphics,
         )
+
+        # Once the account exists the database gate blocks reuse even if Redis is down.
+        try:
+            await revoke_setup_key()
+        except RedisError:
+            logger.warning("Setup key cleanup deferred to expiry")
 
         return InitialSetupResponse(
             success=True,
@@ -338,17 +377,14 @@ async def initial_setup(db: DatabaseSession, setup_data: InitialSetupRequest):
 @router.get("/wizard/configuration", response_model=InstallWizardConfiguration)
 async def get_install_wizard_configuration(
     db: DatabaseSession,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Return initial server configuration through the install wizard route."""
-    await _require_install_wizard_access(db, current_user)
     settings_service = SettingsService(db)
     return InstallWizardConfiguration(
         server_name=await settings_service.get("system.site_name", "Streamarr"),
         ui_culture=await settings_service.get("system.locale", "de-DE"),
-        metadata_country_code=await settings_service.get(
-            "metadata.country_code", "DE"
-        ),
+        metadata_country_code=await settings_service.get("metadata.country_code", "DE"),
         preferred_metadata_language=await settings_service.get(
             "metadata.preferred_language", "de"
         ),
@@ -359,10 +395,9 @@ async def get_install_wizard_configuration(
 async def update_install_wizard_configuration(
     db: DatabaseSession,
     config: InstallWizardConfiguration,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Update initial server configuration through the install wizard route."""
-    await _require_install_wizard_access(db, current_user)
     settings_service = SettingsService(db)
     await settings_service.set_many(
         {
@@ -379,10 +414,9 @@ async def update_install_wizard_configuration(
 async def update_install_wizard_remote_access(
     db: DatabaseSession,
     config: InstallWizardRemoteAccess,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Update remote access through the install wizard route."""
-    await _require_install_wizard_access(db, current_user)
     await SettingsService(db).set(
         "network.remote_access_enabled", config.enable_remote_access
     )
@@ -392,10 +426,9 @@ async def update_install_wizard_remote_access(
 @router.get("/wizard/user", response_model=InstallWizardUser)
 async def get_install_wizard_user(
     db: DatabaseSession,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Return the first local user for install/onboarding UIs."""
-    await _require_install_wizard_access(db, current_user)
     user = await _get_first_user(db)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
@@ -406,10 +439,9 @@ async def get_install_wizard_user(
 async def update_install_wizard_user(
     db: DatabaseSession,
     user_data: InstallWizardUser,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Update the first local user's name and password."""
-    await _require_install_wizard_access(db, current_user)
     user = await _get_first_user(db)
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
@@ -431,9 +463,8 @@ async def update_install_wizard_user(
 @router.post("/wizard/complete", status_code=status.HTTP_204_NO_CONTENT)
 async def complete_install_wizard(
     db: DatabaseSession,
-    current_user: User | None = Depends(get_current_user_optional),
+    current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Mark the install wizard as completed in system settings."""
-    await _require_install_wizard_access(db, current_user)
     await SettingsService(db).set("system.install_wizard_completed", True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

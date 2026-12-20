@@ -15,6 +15,17 @@ from streamarr.modules.settings.services.store import SettingsService
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture
+async def setup_headers():
+    from streamarr.modules.setup.services.setup_key import issue_setup_key, revoke_setup_key
+
+    try:
+        yield {"X-Streamarr-Setup-Key": await issue_setup_key()}
+    finally:
+        await revoke_setup_key()
+
+
+
 # ---------------------------------------------------------------------------
 # GET /api/install/status
 # ---------------------------------------------------------------------------
@@ -50,8 +61,8 @@ class TestGetInstallationStatus:
 
 
 class TestInstallWizardStatus:
-    async def test_wizard_status_before_setup(self, client: AsyncClient):
-        resp = await client.get("/api/install/wizard")
+    async def test_wizard_status_before_setup(self, setup_headers, client: AsyncClient):
+        resp = await client.get("/api/install/wizard", headers=setup_headers)
 
         assert resp.status_code == 200
         data = resp.json()
@@ -105,10 +116,10 @@ class TestInstallWizardStatus:
 
 
 class TestInstallWizardRoutes:
-    async def test_wizard_configuration_before_setup_is_public(
-        self, client: AsyncClient
+    async def test_wizard_configuration_before_setup_with_key(
+        self, setup_headers, client: AsyncClient
     ):
-        resp = await client.get("/api/install/wizard/configuration")
+        resp = await client.get("/api/install/wizard/configuration", headers=setup_headers)
 
         assert resp.status_code == 200
         data = resp.json()
@@ -116,7 +127,7 @@ class TestInstallWizardRoutes:
         assert data["ui_culture"] == "de-DE"
 
     async def test_wizard_configuration_updates_existing_settings(
-        self, client: AsyncClient, db_session
+        self, setup_headers, client: AsyncClient, db_session
     ):
         payload = {
             "server_name": "New Server",
@@ -125,7 +136,7 @@ class TestInstallWizardRoutes:
             "preferred_metadata_language": "en",
         }
 
-        resp = await client.post("/api/install/wizard/configuration", json=payload)
+        resp = await client.post("/api/install/wizard/configuration", headers=setup_headers, json=payload)
 
         assert resp.status_code == 204
         service = SettingsService(db_session)
@@ -154,6 +165,12 @@ class TestInstallWizardRoutes:
 
         assert resp.status_code == 200
         assert resp.json()["server_name"] == "Streamarr"
+
+        remote = await client.get(
+            "/api/install/wizard/configuration",
+            headers={**admin_headers, "X-Streamarr-Remote": "1"},
+        )
+        assert remote.status_code == 403
 
     async def test_wizard_remote_access_updates_existing_network_setting(
         self, client: AsyncClient, test_superuser: User, admin_headers, db_session
@@ -228,28 +245,28 @@ class TestInitialSetup:
         "locale": "en-US",
     }
 
-    async def test_setup_success(self, client: AsyncClient):
+    async def test_setup_success(self, setup_headers, client: AsyncClient):
         """Creates the first admin user and returns success response."""
-        resp = await client.post("/api/install/setup", json=self._VALID_PAYLOAD)
+        resp = await client.post("/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD)
         assert resp.status_code == 200
         data = resp.json()
         assert data["success"] is True
         assert data["user_email"] == "admin@example.com"
         assert data["site_name"] == "My Media Server"
 
-    async def test_graphics_choices(self, client, db_session):
+    async def test_graphics_choices(self, setup_headers, client, db_session):
         from streamarr.modules.settings.services.store import SettingsService
 
         payload = dict(self._VALID_PAYLOAD, graphics={"gaming": "/dev/dri/renderD128"})
-        assert (await client.post("/api/install/setup", json=payload)).status_code == 422
+        assert (await client.post("/api/install/setup", headers=setup_headers, json=payload)).status_code == 422
         payload["graphics"] = {"gaming": "cpu", "video": "cpu", "ai": "cpu"}
-        assert (await client.post("/api/install/setup", json=payload)).status_code == 200
+        assert (await client.post("/api/install/setup", headers=setup_headers, json=payload)).status_code == 200
         service = SettingsService(db_session)
         assert await service.get("lightrays.render_node") == "software"
         assert await service.get("computing.ai_device") == "cpu"
         assert await service.get("transcoding.hardware_acceleration") is False
 
-    async def test_setup_success_default_site_name(self, client: AsyncClient):
+    async def test_setup_success_default_site_name(self, setup_headers, client: AsyncClient):
         """When site_name is omitted, defaults to 'Streamarr'."""
         payload = {
             "email": "admin@example.com",
@@ -257,7 +274,7 @@ class TestInitialSetup:
             "first_name": "Admin",
             "last_name": "User",
         }
-        resp = await client.post("/api/install/setup", json=payload)
+        resp = await client.post("/api/install/setup", headers=setup_headers, json=payload)
         assert resp.status_code == 200
         data = resp.json()
         assert data["site_name"] == "Streamarr"
@@ -311,7 +328,7 @@ class TestInitialSetup:
         resp = await client.post("/api/install/setup", json=payload)
         assert resp.status_code == 422
 
-    async def test_setup_email_already_in_use(self, client: AsyncClient):
+    async def test_setup_email_already_in_use(self, setup_headers, client: AsyncClient):
         """Returns 400 when the email is already taken (mocked duplicate check)."""
         from streamarr.core.database import get_db_session
         from streamarr.runtime.api import app
@@ -335,7 +352,7 @@ class TestInitialSetup:
         original = app.dependency_overrides.get(get_db_session)
         app.dependency_overrides[get_db_session] = _mock_db
         try:
-            resp = await client.post("/api/install/setup", json=self._VALID_PAYLOAD)
+            resp = await client.post("/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD)
             assert resp.status_code == 400
         finally:
             if original is not None:
@@ -343,7 +360,7 @@ class TestInitialSetup:
             else:
                 app.dependency_overrides.pop(get_db_session, None)
 
-    async def test_setup_db_exception_returns_500(self, client: AsyncClient):
+    async def test_setup_db_exception_returns_500(self, setup_headers, client: AsyncClient):
         """Returns 500 when an unexpected exception occurs during DB operations."""
         from streamarr.modules.setup.routes.install import jwt_handler
 
@@ -353,5 +370,24 @@ class TestInitialSetup:
                 "get_password_hash",
                 lambda v: (_ for _ in ()).throw(Exception("DB failure")),
             )
-            resp = await client.post("/api/install/setup", json=self._VALID_PAYLOAD)
+            resp = await client.post("/api/install/setup", headers=setup_headers, json=self._VALID_PAYLOAD)
         assert resp.status_code == 500
+
+async def test_setup_key_is_required_rotatable_and_revoked(client, setup_headers):
+    from streamarr.modules.setup.services.setup_key import issue_setup_key, require_setup_key
+    from fastapi import HTTPException
+
+    payload = TestInitialSetup._VALID_PAYLOAD
+    for headers in ({}, {"X-Streamarr-Setup-Key": "wrong"}):
+        assert (await client.get("/api/install/wizard", headers=headers)).status_code == 403
+        assert (await client.post("/api/install/wizard/complete", headers=headers)).status_code == 403
+        assert (await client.post("/api/install/setup", headers=headers, json=payload)).status_code == 403
+    new = await issue_setup_key()
+    assert (await client.get("/api/install/wizard", headers=setup_headers)).status_code == 403
+    headers = {"X-Streamarr-Setup-Key": new}
+    assert (await client.get("/api/install/wizard", headers=headers)).status_code == 200
+    assert (await client.post("/api/install/setup", headers=headers, json=payload)).status_code == 200
+    with pytest.raises(HTTPException):
+        await require_setup_key(new)
+    assert (await client.get("/api/install/wizard", headers=headers)).status_code == 401
+    assert (await client.post("/api/install/setup", headers=headers, json=payload)).status_code == 403

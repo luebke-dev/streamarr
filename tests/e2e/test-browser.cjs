@@ -65,13 +65,21 @@ async function main() {
   try {
     await page.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
     assert.equal((await (await page.request.get(base+'/api/install/status')).json()).installed, false)
-    const wizard = await (await page.request.get(base+'/api/install/wizard')).json()
+    const key = process.env.STREAMARR_TEST_SETUP_KEY
+    assert.ok(key, 'Generate a setup key in the disposable backend first')
+    assert.equal((await page.request.get(base+'/api/install/wizard')).status(), 403)
+    const wizard = await (await page.request.get(base+'/api/install/wizard', {
+      headers: { 'X-Streamarr-Setup-Key': key },
+    })).json()
     const system = wizard.steps.find(step => step.id === 'system').details
     assert.ok(system.database && system.writable && system.space_available)
     assert.equal(system.gpu, system.graphics.devices.some(device => device.accessible))
     assert.ok(!('free_bytes' in system))
     await page.goto(base)
     await page.waitForURL('**/install')
+    await page.locator('input[type=password]').fill(key)
+    await next()
+    await page.locator('input[maxlength="100"]').waitFor()
     await checkPadFocus(page)
     await page.locator('input:visible').first().fill('Launch test')
     await next()

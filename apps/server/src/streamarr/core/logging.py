@@ -33,6 +33,7 @@ _SENSITIVE_KEY_FRAGMENTS = (
     "secret",
     "token",
     "api_key",
+    "setup_key",
     "apikey",
     "authorization",
     "cookie",
@@ -45,7 +46,7 @@ _SENSITIVE_KEY_FRAGMENTS = (
 
 
 def _is_sensitive_key(key: str) -> bool:
-    k = key.lower()
+    k = key.lower().replace("-", "_")
     return any(fragment in k for fragment in _SENSITIVE_KEY_FRAGMENTS)
 
 

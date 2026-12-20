@@ -36,13 +36,17 @@ export async function getInstallStatus() {
   return response.data
 }
 
-export async function setupInstall(payload) {
-  const response = await api.post('/api/install/setup', payload)
+function setupHeaders(key) {
+  return key ? { headers: { 'X-Streamarr-Setup-Key': key } } : {}
+}
+
+export async function setupInstall(payload, key) {
+  const response = await api.post('/api/install/setup', payload, setupHeaders(key))
   return response.data
 }
 
-export async function getInstallWizard() {
-  return (await api.get('/api/install/wizard')).data
+export async function getInstallWizard(key) {
+  return (await api.get('/api/install/wizard', setupHeaders(key))).data
 }
 
 export async function completeInstallWizard() {
