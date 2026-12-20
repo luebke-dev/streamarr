@@ -175,6 +175,38 @@
             @refresh-metadata="refreshMetadata"
           >
             <template #custom-actions>
+              <q-btn
+                v-if="showOffline"
+                data-test="offline-download"
+                :outline="downloadStatus !== 'ready'"
+                :color="downloadStatus === 'ready' ? 'positive' : 'grey-7'"
+                :icon="downloadStatus === 'ready' ? 'mdi-download-circle-outline' : 'mdi-download'"
+                :aria-label="downloadLabel"
+                :loading="downloadBusy && downloadStatus !== 'downloading'"
+                :disable="downloadStatus === 'queued' || downloadStatus === 'downloading'"
+                size="md"
+                @click="downloadStatus !== 'ready' && startDownload()"
+              >
+                <q-circular-progress
+                  v-if="downloadStatus === 'downloading'"
+                  class="absolute-center"
+                  color="primary"
+                  track-color="grey-8"
+                  size="42px"
+                  :thickness="0.13"
+                  :value="downloadProgress"
+                  :aria-label="downloadLabel"
+                />
+                <q-tooltip>{{ downloadLabel }}</q-tooltip>
+                <q-menu v-if="downloadStatus === 'ready'" auto-close>
+                  <q-list>
+                    <q-item clickable @click="removeDownload()">
+                      <q-item-section avatar><q-icon name="mdi-delete-outline" /></q-item-section>
+                      <q-item-section>{{ $t('mediaDetail.removeDownload') }}</q-item-section>
+                    </q-item>
+                  </q-list>
+                </q-menu>
+              </q-btn>
               <RecommendationButton v-if="mediaItem?.guid && (isMovie || isShow)"
                 :key="mediaItem.guid" :guid="mediaItem.guid" />
               <q-btn
@@ -187,50 +219,14 @@
               />
             </template>
           </MediaActionButtons>
+          <div v-if="showOffline && downloadError" class="text-negative text-caption" role="alert">
+            {{ downloadError }}
+          </div>
           <MediaReview :key="availability?.target_guid || mediaItem.guid" :item="mediaItem" :admin="authStore.isSuperuser"
             :target="availability?.target_guid || mediaItem.guid" :requestable="availability?.status === 'request' && downloadStatus !== 'ready'" />
           <PlaybackChoices v-if="(isMovie || isEpisode) && !isUnavailable" :key="mediaItem.guid" :files="files" :runtime="mediaItem.runtime" :user-data="playbackData" @change="playQuery=$event" />
         </template>
       </MediaHeroSection>
-
-      <div
-        v-if="canDownload && allowed && (['MOVIES', 'BOOKS'].includes(mediaItem.media_type) || isEpisode)"
-        class="media-content offline-actions row items-center"
-        data-test="offline-download"
-      >
-        <q-btn
-          v-if="downloadStatus !== 'ready'"
-          outline
-          no-caps
-          icon="mdi-download"
-          color="primary"
-          :loading="downloadBusy"
-          :disable="downloadStatus === 'queued' || downloadStatus === 'downloading'"
-          :label="downloadLabel"
-          @click="startDownload()"
-        />
-        <template v-else>
-          <q-btn
-            outline
-            no-caps
-            icon="mdi-delete"
-            color="negative"
-            :label="$t('mediaDetail.removeDownload')"
-            :loading="downloadBusy"
-            @click="removeDownload()"
-          />
-          <span class="text-caption text-grey-5">{{ $t('mediaDetail.downloadReady') }}</span>
-        </template>
-
-        <q-linear-progress
-          v-if="downloadStatus === 'downloading'"
-          :value="downloadProgress / 100"
-          class="col"
-          rounded
-          size="8px"
-        />
-        <span v-if="downloadError" class="text-negative text-caption">{{ downloadError }}</span>
-      </div>
 
       <!-- Media Content -->
       <div class="media-content q-px-xl q-pt-md">
@@ -395,6 +391,7 @@ export default {
     } = useOfflineDownload(mediaGuidRef)
 
     const downloadLabel = computed(() => {
+      if (downloadStatus.value === 'ready') return t('mediaDetail.downloadReady')
       if (downloadStatus.value === 'queued') return t('mediaDetail.downloadQueued')
       if (downloadStatus.value === 'downloading') {
         return t('mediaDetail.downloading', { percent: downloadProgress.value })
@@ -503,6 +500,10 @@ export default {
       isBook,
       isContainerType,
     } = typeFlags
+
+    const showOffline = computed(() =>
+      canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value),
+    )
 
     // Multi-disc album support
     const groupedTracks = computed(() => {
@@ -1254,8 +1255,7 @@ export default {
       playButtonLabel,
       // Offline copy (Android): the composable's refs and actions, returned so the template
       // can reach them. `setup()` here is the Options API's, not `<script setup>`.
-      canDownload,
-      allowed,
+      showOffline,
       downloadStatus,
       downloadProgress,
       downloadError,
@@ -1359,16 +1359,7 @@ export default {
   }
 }
 
-.offline-actions {
-  gap: 8px;
-}
-
 @media (max-width: 768px) {
-  .offline-actions :deep(.q-btn) {
-    width: 100%;
-    border-radius: 12px;
-    min-height: 44px;
-  }
   .media-description {
     h5 {
       font-size: 1.2rem;

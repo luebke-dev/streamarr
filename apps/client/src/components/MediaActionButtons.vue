@@ -88,6 +88,8 @@
       <q-tooltip>{{ searchReleasesLabel }}</q-tooltip>
     </q-btn>
 
+    <slot name="custom-actions" />
+
     <q-btn
       v-if="showInstantMix || showRefreshMetadata || showAdmin"
       outline
@@ -122,9 +124,6 @@
     >
       <q-tooltip>{{ backLabel }}</q-tooltip>
     </q-btn>
-
-    <!-- Custom Actions Slot -->
-    <slot name="custom-actions"></slot>
   </div>
 </template>
 
@@ -214,7 +213,8 @@ defineEmits([
 .detail-actions {
   gap: 8px;
   align-items: center;
-  .q-btn {
+  // Custom actions in the slot share the same size, focus ring and shape.
+  > :deep(.q-btn) {
     min-height: 44px;
     border-radius: 12px;
   }
@@ -223,7 +223,7 @@ defineEmits([
     min-height: 48px;
     font-size: 16px !important;
   }
-  .q-btn[aria-label]:not([data-tv-default]) {
+  > :deep(.q-btn[aria-label]:not([data-tv-default])) {
     width: 44px;
     padding: 0;
     border-radius: 50%;
@@ -235,7 +235,7 @@ defineEmits([
       }
     }
   }
-  .q-btn:focus-visible {
+  > :deep(.q-btn:focus-visible) {
     outline: 3px solid white;
     outline-offset: 3px;
   }
