@@ -19,7 +19,7 @@
 
 Bring **movies, TV series, music, games, books and audiobooks** together on your own server. Play a game on your phone while a series runs in picture-in-picture. Queue an album while you browse, or open an EPUB right in your browser.
 
-![Streamarr home screen featuring Sintel and a row of Blender Open Movies](docs/docs/assets/screenshots/home.jpg)
+![Streamarr for Linux showing Resident Evil, games and episodes to resume, and recommended titles](docs/docs/assets/screenshots/desktop-home.jpg)
 
 ## Get started
 
@@ -85,7 +85,7 @@ Browse your library, check a movie’s details or start a game from a phone brow
   <img src="docs/docs/assets/screenshots/phone-games.jpg" width="31%" alt="Mobile games library with a featured game and a row of posters" />
 </p>
 
-The web screenshots use a sample library. The Android screenshot shows live gameplay. [Artwork credits](docs/docs/assets/screenshots/credits.md)
+The desktop and Android screenshots show Streamarr in use. The web screenshots use a sample library. [Artwork credits](docs/docs/assets/screenshots/credits.md)
 
 ## Development
 

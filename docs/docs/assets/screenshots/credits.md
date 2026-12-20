@@ -4,6 +4,8 @@ description: Find credits for the open films, artwork and sample content shown i
 
 # Screenshot credits
 
+The [desktop home screen](desktop-home.jpg) was captured in the Linux app with the German interface and a personal media library. It shows *Resident Evil*, a row of games and TV episodes to resume, and personalized recommendations.
+
 The original home, movie and game library screenshots were captured from the Streamarr web client at [3b9970f](https://github.com/luebke-dev/streamarr/commit/3b9970fcd6e38e1cc53c72886e7933f1a8f7c01c) using sample library responses. The mobile screenshots use a phone-sized browser viewport. The interface scales and crops artwork to fit its cards and backgrounds.
 
 The additional web client views use fictional titles and sample library data. The season and album examples reuse artwork from Spring and Sintel. The EPUB reader displays an original sample story, *The Lantern Keeper*. The device mockups illustrate a possible setup with a still from Sintel on the TV. The Android picture-in-picture screenshot was captured on a Google Pixel during a live Lightrays game stream with a video playing and the virtual gamepad hidden.
