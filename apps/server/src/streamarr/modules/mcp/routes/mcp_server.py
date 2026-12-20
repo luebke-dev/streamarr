@@ -16,7 +16,7 @@ from streamarr.api.dependencies import DatabaseSession, get_user_permissions
 from streamarr.core.config import get_app_url
 from streamarr.modules.auth.security.dependencies import get_mcp_user
 from streamarr.modules.media.models.media import MediaType
-from streamarr.modules.media.routes.media import get_media_item, media_page
+from streamarr.modules.media.services.catalog_queries import get_media_item, media_page
 from streamarr.modules.users.models.user import User
 
 router = APIRouter()

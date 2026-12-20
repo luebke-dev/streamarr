@@ -165,6 +165,10 @@ async def get_utc_time():
 @router.get("/info/public")
 async def get_public_system_info(db: DatabaseSession):
     """Return public, non-sensitive server identity information."""
+    return await _public_system_info(db)
+
+
+async def _public_system_info(db: DatabaseSession):
     system_settings = await SettingsSections(db).get_system_settings()
     return {
         "product_name": "Streamarr",
@@ -178,7 +182,7 @@ async def get_public_system_info(db: DatabaseSession):
 @router.get("/info")
 async def get_system_info(db: DatabaseSession, current_user: CurrentSuperuser):
     """Return admin-only runtime information without secrets."""
-    public_info = await get_public_system_info(db)
+    public_info = await _public_system_info(db)
     return {
         **public_info,
         "python_version": platform.python_version(),

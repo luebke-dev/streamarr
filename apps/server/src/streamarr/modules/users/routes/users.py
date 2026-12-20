@@ -930,7 +930,7 @@ async def get_user_friendships(
             status_code=status.HTTP_404_NOT_FOUND, detail="User not found"
         )
 
-    from streamarr.modules.users.routes.friends import FriendshipRead
+    from streamarr.modules.users.schemas.friendship import FriendshipRead
 
     friendship_service = FriendshipService(db)
     accepted = await friendship_service.get_friends(user_guid)

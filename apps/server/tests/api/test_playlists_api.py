@@ -266,7 +266,7 @@ class TestPlaylists:
         user_headers,
         monkeypatch,
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
+        from streamarr.infrastructure.messaging import websocket
         from streamarr.runtime.models import Device
 
         device = Device(
@@ -298,7 +298,7 @@ class TestPlaylists:
             json={"item_type": "movie", "item_guid": str(second.guid)},
         )
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/playlists/{playlist_id}/play-on-device",

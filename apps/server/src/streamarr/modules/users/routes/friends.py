@@ -6,6 +6,7 @@ from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, EmailStr
 
 from streamarr.api.dependencies import CurrentUser, DatabaseSession
+from streamarr.modules.users.schemas.friendship import FriendshipRead
 from streamarr.modules.users.services.friendship import FriendshipService
 
 router = APIRouter()
@@ -16,26 +17,6 @@ router = APIRouter()
 
 class FriendRequestCreate(BaseModel):
     email: EmailStr
-
-
-class FriendUserRead(BaseModel):
-    guid: uuid.UUID
-    email: str
-    first_name: str
-    last_name: str
-    preferred_username: str | None = None
-    picture: str | None = None
-
-    model_config = {"from_attributes": True}
-
-
-class FriendshipRead(BaseModel):
-    guid: uuid.UUID
-    status: str
-    requester: FriendUserRead
-    addressee: FriendUserRead
-
-    model_config = {"from_attributes": True}
 
 
 # --- Endpunkte ---

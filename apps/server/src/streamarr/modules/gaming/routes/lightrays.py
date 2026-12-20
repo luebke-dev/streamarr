@@ -19,12 +19,11 @@ from streamarr.api.dependencies import (
 from streamarr.integrations.steam.importer import import_steam_games
 from streamarr.integrations.steam.library import read_steam_library
 from streamarr.modules.admin.services.admin_playbacks import (
-    history_entry,
     playback_changed,
     playback_ref,
 )
-from streamarr.modules.gaming.routes.game_push import queue_sync, session_cards
 from streamarr.modules.gaming.routes.game_push import router as push_router
+from streamarr.modules.gaming.services import session_control
 from streamarr.modules.gaming.services.container_profiles import (
     available_platforms,
     compute_app_id,
@@ -42,15 +41,17 @@ from streamarr.modules.gaming.services.lightrays import (
     get_session_record,
     get_stats,
     launch_session,
-    monitored_sessions,
     owned_sessions,
-    release_session,
     release_session_slot,
     reserve_session_slot,
     session_websocket_url,
-    stop_session,
     update_session_context,
 )
+from streamarr.modules.gaming.services.session_control import (
+    check_session_access,
+    stop_game,
+)
+from streamarr.modules.gaming.services.session_updates import queue_sync, session_cards
 from streamarr.modules.link.services.cloud import game_ice
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
@@ -58,7 +59,6 @@ from streamarr.modules.media.services.media_access import require_media_play_acc
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.setup.services.setup_graphics import resolve_gpu
-from streamarr.modules.users.models.user import User
 
 logger = logging.getLogger(__name__)
 
@@ -459,20 +459,7 @@ async def admin_game_sessions(
     session: DatabaseSession, current_user: CurrentSuperuser, response: Response
 ):
     response.headers["Cache-Control"] = "private, no-store"
-    try:
-        games = await monitored_sessions(str(current_user.guid))
-    except Exception as exc:
-        raise HTTPException(503, "Game monitoring unavailable") from exc
-    if games:
-        owners = {UUID(game["user_id"]) for game in games}
-        users = await session.execute(
-            select(User.guid, User.preferred_username, User.first_name, User.last_name)
-            .where(User.guid.in_(owners))
-        )
-        names = {str(uid): login or f"{first} {last}".strip() for uid, login, first, last in users}
-        for game in games:
-            game["user_name"] = names.get(game["user_id"])
-    return games
+    return await session_control.admin_game_sessions(session, current_user)
 
 
 @router.get("/sessions")
@@ -512,7 +499,6 @@ async def active_sessions(
             if ticket:
                 card["preview_ticket"] = ticket
     return cards
-
 
 
 class CompanionMedia(BaseModel):
@@ -630,7 +616,7 @@ async def reconnect(
 async def lightrays_stop(
     body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
 ):
-    return await _stop_game(body, db, current_user, end=False)
+    return await stop_game(body.session_id, db, current_user, end=False)
 
 
 @router.post("/sessions/stop")
@@ -638,81 +624,13 @@ async def end_own_session(
     body: SessionRequest, db: DatabaseSession, current_user: CurrentUser
 ):
     """Notification actions are strictly owner-only, even for administrators."""
-    return await _stop_game(body, db, current_user, end=True)
-
-
-async def _check_session_access(session_id, current_user, *, end=False, admin_owner=None):
-    if admin_owner is not None and not current_user.is_superuser:
-        raise HTTPException(403, "Administrator required")
-    try:
-        record = await get_session_record(session_id)
-    except Exception as exc:
-        logger.warning("Failed to read lightrays session record: %s", exc)
-        record = None
-    # Fail closed: an unknown session (no Redis record) is treated as not
-    # found rather than proxied to Lightrays, so ownership no longer depends
-    # on Lightrays-side auth being active. Superusers may act on any session.
-    if admin_owner is not None and record and record.get("user_id") != str(admin_owner):
-        raise HTTPException(409, "Game owner changed")
-    if (end and admin_owner is None) or not current_user.is_superuser:
-        if record is None:
-            raise HTTPException(status_code=404, detail="Session not found")
-        if record.get("user_id") != str(current_user.guid):
-            raise HTTPException(
-                status_code=403, detail="Not authorized for this stream"
-            )
-
-
-async def _stop_game(body, db, current_user, *, end: bool, admin_owner: UUID | None = None):
-    await _check_session_access(body.session_id, current_user, end=end, admin_owner=admin_owner)
-    try:
-        result = await stop_session(
-            body.session_id,
-            user_id=str(current_user.guid),
-            admin=current_user.is_superuser and (not end or admin_owner is not None),
-            **({"end": True} if end else {}),
-        )
-    except Exception as exc:
-        logger.warning("Lightrays stop failed: %s", exc)
-        raise HTTPException(
-            status_code=502, detail="Failed to stop streaming session"
-        ) from exc
-
-    owner = admin_owner or current_user.guid
-    await playback_changed()
-    await queue_sync(str(owner))
-    if result.get("status") == "detached":
-        return result
-
-    # Release the Redis tracking entry and capture the start time so we
-    # can record final play duration in viewing history.
-    meta = None
-    try:
-        meta = await release_session(body.session_id)
-    except Exception as exc:
-        logger.warning("Failed to release lightrays session: %s", exc)
-
-    if meta and meta.get("media_id") and meta.get("started_at"):
-        try:
-            elapsed = max(0.0, time.time() - float(meta["started_at"]))
-            from streamarr.modules.media.models.media import MediaItem as GameItem
-            title = await db.scalar(select(GameItem.title).where(GameItem.guid==UUID(meta["media_id"])))
-            db.add(history_entry(owner, title,"admin" if admin_owner else "game_ended", elapsed))
-            await ViewingHistoryService(db).create_or_update(
-                user_guid=owner,
-                media_item_guid=UUID(meta["media_id"]),
-                progress_seconds=elapsed,
-            )
-        except Exception as exc:
-            logger.warning("Failed to update game stream history on stop: %s", exc)
-
-    return result
+    return await stop_game(body.session_id, db, current_user, end=True)
 
 
 @router.get("/stats/{session_id}")
 async def lightrays_stats(session_id: str, current_user: CurrentUser):
     """Proxy container stats from Lightrays."""
-    await _check_session_access(session_id, current_user)
+    await check_session_access(session_id, current_user)
     try:
         return await get_stats(
             session_id,

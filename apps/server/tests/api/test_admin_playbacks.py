@@ -23,7 +23,7 @@ def live(monkeypatch, test_user):
     ws.get_active_device_sessions.return_value = state.online
     monkeypatch.setattr(admin_playbacks, "get_websocket_manager", lambda: ws)
     state.monitor = AsyncMock(return_value=state.games)
-    monkeypatch.setattr(api.lightrays, "monitored_sessions", state.monitor)
+    monkeypatch.setattr(api.session_control, "monitored_sessions", state.monitor)
     state.encoder = AsyncMock()
     state.encoder.get_sessions_with_status.return_value = state
     state.encoder.terminate_session.return_value = {"success": True}
@@ -76,7 +76,7 @@ async def test_unified_active_only(
         ]
     )
     send = AsyncMock()
-    monkeypatch.setattr(api.devices, "send_device_command", send)
+    monkeypatch.setattr(api.commands, "send_device_command", send)
     selected = player(
         db_session,
         live,
@@ -149,7 +149,7 @@ async def test_direct_stop_rechecks_playback(
     assert data["unavailable"] == ["games"]
     target = URL + "/direct/" + data["sessions"][0]["session_id"]
     send = AsyncMock()
-    monkeypatch.setattr(api.devices, "send_device_command", send)
+    monkeypatch.setattr(api.commands, "send_device_command", send)
     assert (await client.delete(target, headers=admin_headers)).status_code == 200
     assert (
         send.await_args.args[0] == device.guid
@@ -166,13 +166,15 @@ async def test_shared_game_admin_stop(client, admin_headers, live, monkeypatch):
     stop = AsyncMock(return_value={"status": "stopped"})
     notify = AsyncMock()
     monkeypatch.setattr(
-        api.lightrays,
+        api.session_control,
         "get_session_record",
         AsyncMock(return_value={"user_id": live.owner}),
     )
-    monkeypatch.setattr(api.lightrays, "stop_session", stop)
-    monkeypatch.setattr(api.lightrays, "queue_sync", notify)
-    monkeypatch.setattr(api.lightrays, "release_session", AsyncMock(return_value=None))
+    monkeypatch.setattr(api.session_control, "stop_session", stop)
+    monkeypatch.setattr(api.session_control, "queue_sync", notify)
+    monkeypatch.setattr(
+        api.session_control, "release_session", AsyncMock(return_value=None)
+    )
     assert (
         await client.delete(URL + "/game/game1", headers=admin_headers)
     ).status_code == 200
@@ -191,7 +193,7 @@ async def test_controls_and_preview(
     device = player(db_session, live, current_media_type="movie")
     await db_session.commit()
     send = AsyncMock()
-    monkeypatch.setattr(api.devices, "send_device_command", send)
+    monkeypatch.setattr(api.commands, "send_device_command", send)
     row = (await client.get(URL, headers=admin_headers)).json()["sessions"][0]
     target = URL + "/player/" + row["player_id"]
     assert (
@@ -389,7 +391,7 @@ async def test_companion_only_merges_exact_encoder_and_stops_separately(
     assert media["encoder_ref"] not in str(data)
     path = URL + "/pip/" + pip["session_id"]
     scene = AsyncMock(return_value=api.Response(b"frame", media_type="image/jpeg"))
-    monkeypatch.setattr(api.devices, "video_scene_response", scene)
+    monkeypatch.setattr(api.scene_preview, "video_scene_response", scene)
     result = await client.get(path + "/scene", headers=admin_headers)
     assert result.content == b"frame"
     assert scene.await_args.args[1:] == (episode.guid, 40)

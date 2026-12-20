@@ -305,11 +305,11 @@ class TestLightraysStop:
         self, client: AsyncClient, test_user: User, user_headers
     ):
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.stop_session",
+            "streamarr.modules.gaming.services.session_control.stop_session",
             new_callable=AsyncMock,
             return_value={"status": "stopped"},
         ), patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(test_user.guid), "media_id": str(uuid.uuid4())},
         ):
@@ -324,11 +324,11 @@ class TestLightraysStop:
         self, client: AsyncClient, test_user: User, user_headers
     ):
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.stop_session",
+            "streamarr.modules.gaming.services.session_control.stop_session",
             new_callable=AsyncMock,
             side_effect=RuntimeError("Stop failed"),
         ), patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(test_user.guid), "media_id": str(uuid.uuid4())},
         ):
@@ -350,7 +350,7 @@ class TestLightraysStop:
         self, client: AsyncClient, test_user: User, user_headers
     ):
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(uuid.uuid4()), "media_id": str(uuid.uuid4())},
         ):
@@ -366,11 +366,11 @@ class TestLightraysStop:
     ):
         """No Redis record => unknown session => 404, never proxied on."""
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value=None,
         ), patch(
-            "streamarr.modules.gaming.routes.lightrays.stop_session", new_callable=AsyncMock
+            "streamarr.modules.gaming.services.session_control.stop_session", new_callable=AsyncMock
         ) as stop_mock:
             resp = await client.post(
                 "/api/lightrays/stop",
@@ -393,7 +393,7 @@ class TestLightraysStats:
             new_callable=AsyncMock,
             return_value={"cpu": 50.0, "memory": 1024},
         ), patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(test_user.guid), "media_id": str(uuid.uuid4())},
         ):
@@ -413,7 +413,7 @@ class TestLightraysStats:
             new_callable=AsyncMock,
             side_effect=RuntimeError("Stats failed"),
         ), patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(test_user.guid), "media_id": str(uuid.uuid4())},
         ):
@@ -431,7 +431,7 @@ class TestLightraysStats:
         self, client: AsyncClient, test_user: User, user_headers
     ):
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value={"user_id": str(uuid.uuid4()), "media_id": str(uuid.uuid4())},
         ):
@@ -446,7 +446,7 @@ class TestLightraysStats:
     ):
         """No Redis record => unknown session => 404, never proxied on."""
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             new_callable=AsyncMock,
             return_value=None,
         ), patch(
@@ -681,7 +681,7 @@ class TestLightraysReconnect:
 
     async def test_notification_stop_denies_foreign_session(self, client, user_headers):
         with patch(
-            "streamarr.modules.gaming.routes.lightrays.get_session_record",
+            "streamarr.modules.gaming.services.session_control.get_session_record",
             return_value={"user_id": "other"},
         ):
             result = await client.post(
@@ -694,9 +694,9 @@ class TestLightraysReconnect:
     async def test_admin_notification_is_owner_only(self, client, admin_headers, test_superuser):
         other = {"user_id": "someone-else", "media_id": str(uuid.uuid4())}
         with (
-            patch("streamarr.modules.gaming.routes.lightrays.get_session_record", return_value=other),
-            patch("streamarr.modules.gaming.routes.game_push.owned_sessions", return_value=([], [])) as owned,
-            patch("streamarr.modules.gaming.routes.lightrays.stop_session") as stop,
+            patch("streamarr.modules.gaming.services.session_control.get_session_record", return_value=other),
+            patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([], [])) as owned,
+            patch("streamarr.modules.gaming.services.session_control.stop_session") as stop,
         ):
             response = await client.get("/api/lightrays/sessions", headers=admin_headers)
             assert response.json() == []
@@ -732,7 +732,7 @@ class TestLightraysReconnect:
             assert result.json()[0]["year"] == 2018
 
     async def test_previews_opt_in_and_private(self, client, user_headers, test_user):
-        with patch("streamarr.modules.gaming.routes.game_push.owned_sessions", return_value=([], [])) as owned:
+        with patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([], [])) as owned:
             result = await client.get("/api/lightrays/sessions?previews=true", headers=user_headers)
             assert result.status_code == 200
             assert "no-store" in result.headers["cache-control"]
@@ -748,7 +748,7 @@ class TestLightraysReconnect:
             assert invalid.status_code == 422
 
         row = {"session_id": "mine", "input_idle_seconds": 600}
-        with patch("streamarr.modules.gaming.routes.game_push.owned_sessions", return_value=([row], [])):
+        with patch("streamarr.modules.gaming.services.session_updates.owned_sessions", return_value=([row], [])):
             for enabled, minutes in [(True, 10), (False, 10), (True, 30)]:
                 data = {"enabled": enabled, "minutes": minutes}
                 assert (await client.put(url, headers=admin_headers, json=data)).json() == data

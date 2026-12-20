@@ -64,10 +64,10 @@ from streamarr.modules.media.services.media_access import (
     max_age_for_user,
 )
 from streamarr.modules.media.services.media_visibility import visibility_conditions
-from streamarr.modules.playback.routes.trailers import browse_trailers
-from streamarr.modules.search.routes.search import search_local_content
-from streamarr.modules.search.routes.suggestions import _summaries
+from streamarr.modules.media.services.summaries import media_summaries
+from streamarr.modules.playback.services.trailer_browse import browse_trailers
 from streamarr.modules.search.schemas.search import SearchRequest
+from streamarr.modules.search.services.local_queries import search_local_content
 
 logger = logging.getLogger(__name__)
 
@@ -412,7 +412,7 @@ async def _render_latest_items(
         .order_by(desc(MediaItem.created_at), desc(MediaItem.release_date).nulls_last())
         .limit(limit)
     )
-    summaries = await _summaries(
+    summaries = await media_summaries(
         db,
         list(result.scalars().unique().all()),
         getattr(current_user, "ui_language", None),

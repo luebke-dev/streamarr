@@ -16,6 +16,7 @@ from streamarr.modules.media.services.media_access import require_media_read_acc
 from streamarr.modules.media.services.media_visibility import (
     visibility_conditions as _visibility_conditions,
 )
+from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.search.services.suggestion import SuggestionService
 
@@ -73,18 +74,6 @@ class TypedAutocompleteResponse(BaseModel):
     total: int
 
 
-async def _summaries(
-    db: DatabaseSession,
-    items: list[MediaItem],
-    user_language: str | None,
-) -> list[MediaItemSummary]:
-    summaries = [MediaItemSummary.model_validate(item) for item in items]
-    from streamarr.modules.metadata.services.translation import TranslationService
-
-    await TranslationService(db).apply_translations(summaries, user_language)
-    return summaries
-
-
 def _extra_data_studios(ed) -> list[str]:
     if not ed:
         return []
@@ -136,7 +125,7 @@ async def autocomplete_suggestions(
     )
     return AutocompleteResponse(
         query=term,
-        items=await _summaries(db, items, current_user.ui_language),
+        items=await media_summaries(db, items, current_user.ui_language),
         total=len(items),
     )
 
@@ -161,7 +150,7 @@ async def typed_autocomplete_suggestions(
     service = SuggestionService(db)
 
     media_items = await service.search_media(visibility, pattern, per_type_limit)
-    summaries = await _summaries(db, media_items, current_user.ui_language)
+    summaries = await media_summaries(db, media_items, current_user.ui_language)
 
     suggestions: list[TypedAutocompleteItem] = [
         TypedAutocompleteItem(
@@ -254,7 +243,7 @@ async def get_suggestions(
     reason = "because_of_your_activity" if seed_genre_ids else "recent"
     items = await service.recommended(conditions, seed_genre_ids, limit)
     return SuggestionsResponse(
-        items=await _summaries(db, items, current_user.ui_language),
+        items=await media_summaries(db, items, current_user.ui_language),
         total=len(items),
         reason=reason,
     )
@@ -278,7 +267,7 @@ async def get_latest_items(
 
     items = await SuggestionService(db).latest(conditions, limit)
     return LatestItemsResponse(
-        items=await _summaries(db, items, current_user.ui_language),
+        items=await media_summaries(db, items, current_user.ui_language),
         total=len(items),
     )
 
@@ -317,7 +306,7 @@ async def get_instant_mix(
 
     return InstantMixResponse(
         seed_guid=seed.guid,
-        items=await _summaries(db, items, current_user.ui_language),
+        items=await media_summaries(db, items, current_user.ui_language),
         total=len(items),
         reason="genre_and_album_match" if related_match else "same_media_type",
     )

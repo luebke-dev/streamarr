@@ -8,17 +8,17 @@ from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.permission import PermissionService
 
 
-def _can_control_device(user: User, device) -> bool:
+def can_control_device(user: User, device) -> bool:
     return user.is_superuser or device.user_id == user.guid
 
 
-async def _get_controllable_device(
+async def get_controllable_device(
     service: DeviceService,
     device_guid: UUID,
     current_user: User,
 ):
     device = await service.get_by_id(device_guid)
-    if not device or not _can_control_device(current_user, device):
+    if not device or not can_control_device(current_user, device):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Device not found",
@@ -26,7 +26,7 @@ async def _get_controllable_device(
     return device
 
 
-async def _get_device_permission_context(
+async def get_device_permission_context(
     session: AsyncSession,
     current_user: User,
     device,

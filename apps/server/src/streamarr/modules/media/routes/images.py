@@ -63,14 +63,6 @@ from streamarr.modules.artwork.services.image_cache import (
     write_artwork_cache_file as _write_artwork_cache_file,
 )
 from streamarr.modules.libraries.services.library import LibraryService
-from streamarr.modules.media.routes._media_normalizers import (
-    _find_remote_image,
-    _image_language_matches,
-    _normalize_remote_image,
-    _provider_id_for_media_item,
-    _provider_media_type,
-    _remote_image_candidates,
-)
 from streamarr.modules.media.schemas.media_edit import (
     ImageFormat,
     ImageType,
@@ -86,6 +78,14 @@ from streamarr.modules.media.schemas.media_edit import (
 )
 from streamarr.modules.media.services.media_access import (
     require_media_read_access,
+)
+from streamarr.modules.media.services.normalizers import (
+    _find_remote_image,
+    _image_language_matches,
+    _normalize_remote_image,
+    _provider_id_for_media_item,
+    _provider_media_type,
+    _remote_image_candidates,
 )
 from streamarr.modules.metadata.services.metadata import MetadataService
 
@@ -278,6 +278,33 @@ async def proxy_artwork_image(
     fetch path: a library page legitimately pulls hundreds of posters, and
     throttling those would just break images that are already on disk.
     """
+    return await _artwork_response(
+        request,
+        url=url,
+        width=width,
+        height=height,
+        max_width=max_width,
+        max_height=max_height,
+        quality=quality,
+        format=format,
+        fill_width=fill_width,
+        fill_height=fill_height,
+    )
+
+
+async def _artwork_response(
+    request: Request,
+    *,
+    url: str,
+    width: int | None,
+    height: int | None,
+    max_width: int | None,
+    max_height: int | None,
+    quality: int | None,
+    format: ImageFormat | None,
+    fill_width: int | None,
+    fill_height: int | None,
+):
     _validate_artwork_proxy_url(url)
     _enforce_proxy_output_limit(
         width=width,
@@ -584,7 +611,7 @@ async def proxy_media_image(
         )
 
     if is_provider_artwork(source_url):
-        response = await proxy_artwork_image(
+        response = await _artwork_response(
             request,
             url=source_url,
             width=width,

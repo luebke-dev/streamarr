@@ -19,10 +19,14 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_ref,
 )
 from streamarr.modules.admin.services.system_monitor import playback_resources
-from streamarr.modules.devices.routes import devices
 from streamarr.modules.devices.schemas.device import DeviceCommandCreate
-from streamarr.modules.gaming.routes import lightrays
-from streamarr.modules.gaming.services.lightrays import request_companion_stop
+from streamarr.modules.devices.services import commands
+from streamarr.modules.gaming.services import session_control
+from streamarr.modules.gaming.services.lightrays import (
+    create_lightrays_token,
+    request_companion_stop,
+)
+from streamarr.modules.playback.services import scene_preview
 from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
 )
@@ -38,7 +42,7 @@ async def active_playbacks(
     response.headers["Cache-Control"] = "private, no-store"
     # The DB session must not be used by concurrent coroutines.
     games, transcodes = await asyncio.gather(
-        lightrays.admin_game_sessions(db, admin, response),
+        session_control.admin_game_sessions(db, admin),
         get_transcoding_session_service().get_sessions_with_status(
             active_only=True, auto_cleanup=False
         ),
@@ -64,7 +68,7 @@ async def active_playbacks(
     await media_details(db, rows)
     for game in games:
         if (game.get("devices") or 0) > 0:
-            ticket = lightrays.create_lightrays_token(
+            ticket = create_lightrays_token(
                 game["user_id"],
                 expires_minutes=1,
                 scope="lightrays:ws",
@@ -89,7 +93,7 @@ async def active_playbacks(
 
 
 async def _live_game(session_id, db, admin):
-    games = await lightrays.admin_game_sessions(db, admin, Response())
+    games = await session_control.admin_game_sessions(db, admin)
     game = next(
         (
             g
@@ -143,8 +147,8 @@ async def stop_playback(
         await request_companion_stop(sid, playback_id, media["guid"])
     elif kind == "game":
         game = await _live_game(session_id, db, admin)
-        await lightrays._stop_game(
-            lightrays.SessionRequest(session_id=session_id),
+        await session_control.stop_game(
+            session_id,
             db,
             admin,
             end=True,
@@ -163,7 +167,7 @@ async def stop_playback(
             raise HTTPException(409, "Playback is no longer active")
         if kind == "direct":
             device = next(d for d, _ in players if direct_id(d) == session_id)
-            await devices.send_device_command(
+            await commands.send_device_command(
                 device.guid, DeviceCommandCreate(command="stop"), admin, db
             )
         else:
@@ -180,7 +184,7 @@ async def stop_playback(
             ]
             if len(matches) == 1:
                 try:
-                    await devices.send_device_command(
+                    await commands.send_device_command(
                         matches[0].guid, DeviceCommandCreate(command="stop"), admin, db
                     )
                 except HTTPException as error:
@@ -220,7 +224,7 @@ async def control_player(
         if not (action.text or "").strip():
             raise HTTPException(422, "Message required")
         payload = {"text": action.text.strip()}
-    await devices.send_device_command(
+    await commands.send_device_command(
         device.guid,
         DeviceCommandCreate(command=action.command, payload=payload),
         admin,
@@ -240,7 +244,7 @@ async def player_scene(player_id: UUID, db: DatabaseSession, admin: CurrentSuper
         "video",
     }:
         return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
-    return await devices.video_scene_response(
+    return await scene_preview.video_scene_response(
         db, device.current_media_guid, device.current_playback_position or 0
     )
 
@@ -256,6 +260,6 @@ async def companion_scene(
         media.get("playback_id") or media.get("guid")
     ):
         raise HTTPException(409, "Companion playback changed")
-    return await devices.video_scene_response(
+    return await scene_preview.video_scene_response(
         db, UUID(media["guid"]), int(media["position"])
     )

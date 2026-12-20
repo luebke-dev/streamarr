@@ -655,6 +655,19 @@ async def report_playstate(
     return await _record_playstate(db, current_user, permissions, data)
 
 
+async def _report_item_event(
+    content_guid: uuid.UUID,
+    data: ItemPlaystateReport,
+    db: DatabaseSession,
+    current_user: CurrentUser,
+    permissions: UserPermissionsDep,
+    event: Literal["start", "progress", "stop"],
+):
+    device_guid = await _resolve_item_playstate_device_guid(db, current_user, data)
+    report = _item_playstate_report(content_guid, data, event, device_guid)
+    return await _record_playstate(db, current_user, permissions, report)
+
+
 @router.post("/{content_guid}/playing", response_model=PlaystateReportResponse)
 async def report_item_playing(
     content_guid: uuid.UUID,
@@ -664,9 +677,7 @@ async def report_item_playing(
     permissions: UserPermissionsDep,
 ):
     """Report a playback start event for an item."""
-    device_guid = await _resolve_item_playstate_device_guid(db, current_user, data)
-    report = _item_playstate_report(content_guid, data, "start", device_guid)
-    return await _record_playstate(db, current_user, permissions, report)
+    return await _report_item_event(content_guid, data, db, current_user, permissions, "start")
 
 
 @router.post("/{content_guid}/progress", response_model=PlaystateReportResponse)
@@ -678,9 +689,7 @@ async def report_item_progress(
     permissions: UserPermissionsDep,
 ):
     """Report a playback progress or pause event for an item."""
-    device_guid = await _resolve_item_playstate_device_guid(db, current_user, data)
-    report = _item_playstate_report(content_guid, data, "progress", device_guid)
-    return await _record_playstate(db, current_user, permissions, report)
+    return await _report_item_event(content_guid, data, db, current_user, permissions, "progress")
 
 
 @router.post("/{content_guid}/stopped", response_model=PlaystateReportResponse)
@@ -692,9 +701,7 @@ async def report_item_stopped(
     permissions: UserPermissionsDep,
 ):
     """Report a playback stop event for an item."""
-    device_guid = await _resolve_item_playstate_device_guid(db, current_user, data)
-    report = _item_playstate_report(content_guid, data, "stop", device_guid)
-    return await _record_playstate(db, current_user, permissions, report)
+    return await _report_item_event(content_guid, data, db, current_user, permissions, "stop")
 
 
 @router.get("/playstate/sessions", response_model=PlaystateSessionsResponse)

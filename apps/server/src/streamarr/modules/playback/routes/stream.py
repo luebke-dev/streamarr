@@ -339,21 +339,29 @@ async def _resolve_token_file(request: Request, token: str | None = None) -> tup
     return resolved_path, token, play_token
 
 
+async def _direct_file_response(
+    request: Request, token: str | None, *, book: bool = False, audio: bool = False
+) -> FileResponse:
+    path, _, _ = await _resolve_token_file(request, token)
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Cache-Control": "private, max-age=3600" if book else "public, max-age=3600",
+    }
+    if not audio:
+        headers["Access-Control-Expose-Headers"] = "Content-Disposition"
+    return FileResponse(
+        path,
+        media_type=_media_type_for_path(path),
+        filename=None if audio else path.name,
+        content_disposition_type="inline" if book and path.suffix.lower() == ".pdf" else "attachment",
+        headers=headers,
+    )
+
+
 @router.get("/file")
 async def stream_direct_file(request: Request, token: str | None = None):
     """Serve any play-token-backed media file directly with range support."""
-    media_path, _raw_token, _play_token = await _resolve_token_file(request, token)
-
-    return FileResponse(
-        media_path,
-        media_type=_media_type_for_path(media_path),
-        filename=media_path.name,
-        headers={
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "public, max-age=3600",
-            "Access-Control-Expose-Headers": "Content-Disposition",
-        },
-    )
+    return await _direct_file_response(request, token)
 
 
 # ==================== Direct Audio Streaming ====================
@@ -368,34 +376,13 @@ async def stream_audio_file(request: Request, token: str | None = None):
     The browser's native <audio> element can play common formats (OGG, MP3, FLAC)
     directly. FileResponse supports HTTP Range requests for seeking.
     """
-    audio_path, _raw_token, _play_token = await _resolve_token_file(request, token)
-
-    return FileResponse(
-        audio_path,
-        media_type=_media_type_for_path(audio_path),
-        headers={
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "public, max-age=3600",
-        },
-    )
+    return await _direct_file_response(request, token, audio=True)
 
 
 @router.get("/book/file")
 async def stream_book_file(request: Request, token: str | None = None):
     """Serve a book file (EPUB, PDF, etc.) directly for in-browser reading."""
-    book_path, _raw_token, _play_token = await _resolve_token_file(request, token)
-
-    return FileResponse(
-        book_path,
-        media_type=_media_type_for_path(book_path),
-        filename=book_path.name,
-        content_disposition_type="inline" if book_path.suffix.lower() == ".pdf" else "attachment",
-        headers={
-            "Accept-Ranges": "bytes",
-            "Cache-Control": "private, max-age=3600",
-            "Access-Control-Expose-Headers": "Content-Disposition",
-        },
-    )
+    return await _direct_file_response(request, token, book=True)
 
 
 # ==================== Trickplay Sprites ====================

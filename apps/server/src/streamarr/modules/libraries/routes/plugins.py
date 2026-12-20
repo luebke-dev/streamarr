@@ -171,7 +171,7 @@ def _ensure_unique_ids(items: list[PluginRepository] | list[PluginPackage]) -> N
 
 
 def _core_notification_event_types() -> set[str]:
-    from streamarr.modules.notifications.routes.notifications import EVENT_DEFINITIONS
+    from streamarr.modules.notifications.schemas.events import EVENT_DEFINITIONS
 
     return {definition.event_type for definition in EVENT_DEFINITIONS}
 

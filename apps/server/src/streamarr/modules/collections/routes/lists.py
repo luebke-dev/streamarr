@@ -1149,7 +1149,9 @@ async def play_playlist_on_device(
     current_user=Depends(get_current_user),
 ):
     """Build a playlist queue and send it to one of the user's device sessions."""
-    from streamarr.modules.devices.routes.devices import send_device_session_play_queue
+    from streamarr.modules.devices.services.commands import (
+        send_device_session_play_queue,
+    )
 
     playlist = await _get_playlist_or_404(db, playlist_id)
     _ensure_playlist_access(playlist, current_user)

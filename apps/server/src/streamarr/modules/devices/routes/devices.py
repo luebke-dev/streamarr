@@ -10,10 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import get_db_session
-from streamarr.infrastructure.messaging.websocket import (
-    RemoteControlError,
-    get_websocket_manager,
-)
+from streamarr.infrastructure.messaging import websocket
 from streamarr.modules.admin.schemas.activity_log import (
     ActivityLogCreate,
     ActivityLogRead,
@@ -24,10 +21,6 @@ from streamarr.modules.auth.security.dependencies import (
     get_current_user,
 )
 from streamarr.modules.devices.models.device import Device
-from streamarr.modules.devices.routes.access import (
-    _can_control_device,
-    _get_controllable_device,
-)
 from streamarr.modules.devices.schemas.device import (
     DeviceActiveSessionRead,
     DeviceActiveSessionsResponse,
@@ -52,8 +45,13 @@ from streamarr.modules.devices.schemas.device import (
     DeviceSessionUsersResponse,
     DeviceUpdate,
 )
+from streamarr.modules.devices.services import commands
+from streamarr.modules.devices.services.access import (
+    get_controllable_device,
+)
 from streamarr.modules.devices.services.device import DeviceService
-from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.media.models.media import MediaItem, MediaType
+from streamarr.modules.playback.services.scene_preview import video_scene_response
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.services.permission import PermissionService
 
@@ -77,7 +75,7 @@ async def get_my_devices(
     total = await service.count_by_user(current_user.guid)
 
     # Enrich devices with WebSocket connection status
-    manager = get_websocket_manager()
+    manager = websocket.get_websocket_manager()
     connected_ids = manager.get_connected_device_ids_for_user(str(current_user.guid))
 
     items = [service.enrich_device_read(d, connected_ids) for d in devices]
@@ -317,7 +315,7 @@ async def _active_sessions_response(
     *,
     user_id: UUID | None = None,
 ) -> DeviceActiveSessionsResponse:
-    manager = get_websocket_manager()
+    manager = websocket.get_websocket_manager()
     raw_sessions = manager.get_active_device_sessions(
         str(user_id) if user_id else None,
     )
@@ -400,7 +398,7 @@ async def _active_session_for_device(
     user_guid: UUID,
     device_id: str,
 ) -> DeviceActiveSessionRead | None:
-    manager = get_websocket_manager()
+    manager = websocket.get_websocket_manager()
     for raw_session in manager.get_active_device_sessions(str(user_guid)):
         if raw_session.get("device_id") != device_id:
             continue
@@ -421,7 +419,7 @@ async def _device_session_contract_response(
         entity_type="device",
         entity_guid=device.guid,
     )
-    manager = get_websocket_manager()
+    manager = websocket.get_websocket_manager()
     connected_ids = manager.get_connected_device_ids_for_user(str(device.user_id))
 
     return DeviceSessionContractResponse(
@@ -435,38 +433,6 @@ async def _device_session_contract_response(
         now_playing=_now_playing_for_device(device),
         queue_state=_queue_state_for_device(device),
         recent_commands=[ActivityLogRead.model_validate(entry) for entry in entries],
-    )
-
-
-async def _log_device_command(
-    session: AsyncSession,
-    *,
-    actor: User,
-    device_guid: UUID,
-    device_id: str,
-    command: str,
-    payload: dict,
-    status_value: str,
-    message: str,
-):
-    await ActivityLogService(session).create(
-        ActivityLogCreate(
-            event_type="session.command",
-            severity="info" if status_value == "sent" else "warning",
-            message=message,
-            entity_type="device",
-            entity_guid=device_guid,
-            extra_data=json.dumps(
-                {
-                    "device_id": device_id,
-                    "command": command,
-                    "payload": payload,
-                    "status": status_value,
-                },
-                sort_keys=True,
-            ),
-        ),
-        actor_guid=actor.guid,
     )
 
 
@@ -506,16 +472,26 @@ async def list_device_session_users(
 ):
     """List users explicitly attached to a device session."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
-    users = []
-    for user_id in _get_session_user_ids(device):
+    device = await get_controllable_device(service, device_guid, current_user)
+    return await _session_users(session, device)
+
+
+async def _session_users(
+    session: AsyncSession, device: Device
+) -> DeviceSessionUsersResponse:
+    ids = []
+    for value in _get_session_user_ids(device):
         try:
-            user_guid = UUID(user_id)
+            ids.append(UUID(value))
         except ValueError:
             continue
-        user = await session.get(User, user_guid)
-        if user and user.is_active:
-            users.append(_session_user_read(user))
+    if not ids:
+        return DeviceSessionUsersResponse(items=[], total=0)
+    rows = await session.scalars(
+        select(User).where(User.guid.in_(ids), User.is_active.is_(True))
+    )
+    by_id = {user.guid: _session_user_read(user) for user in rows}
+    users = [by_id[guid] for guid in ids if guid in by_id]
     return DeviceSessionUsersResponse(items=users, total=len(users))
 
 
@@ -528,7 +504,7 @@ async def add_device_session_user(
 ):
     """Attach a user to a device session."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
+    device = await get_controllable_device(service, device_guid, current_user)
     target_user = await session.get(User, body.user_guid)
     if not target_user or not target_user.is_active:
         raise HTTPException(
@@ -554,7 +530,7 @@ async def add_device_session_user(
         target_user=target_user,
         action="add",
     )
-    return await list_device_session_users(device_guid, current_user, session)
+    return await _session_users(session, device)
 
 
 @router.delete(
@@ -569,7 +545,7 @@ async def remove_device_session_user(
 ):
     """Detach a user from a device session."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
+    device = await get_controllable_device(service, device_guid, current_user)
     target_user = await session.get(User, user_guid)
     if not target_user:
         raise HTTPException(
@@ -593,7 +569,7 @@ async def remove_device_session_user(
         target_user=target_user,
         action="remove",
     )
-    return await list_device_session_users(device_guid, current_user, session)
+    return await _session_users(session, device)
 
 
 @router.post("/{device_guid}/commands", response_model=DeviceCommandResponse)
@@ -604,62 +580,9 @@ async def send_device_command(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Send a remote-control command to a connected device."""
-    service = DeviceService(session)
-    device = await service.get_by_id(device_guid)
-
-    if not device or not _can_control_device(current_user, device):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found",
-        )
-    if not device.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="Device is inactive",
-        )
-
-    manager = get_websocket_manager()
-    try:
-        result = await manager.send_remote_control_command(
-            user_id=str(device.user_id),
-            target_device_id=device.device_id,
-            command=command_data.command,
-            payload=command_data.payload,
-            from_device_id=command_data.from_device_id,
-            actor_user_id=str(current_user.guid),
-        )
-    except RemoteControlError as e:
-        message = str(e)
-        await _log_device_command(
-            session,
-            actor=current_user,
-            device_guid=device.guid,
-            device_id=device.device_id,
-            command=command_data.command,
-            payload=command_data.payload,
-            status_value="failed",
-            message=f"Remote command {command_data.command} failed for {device.device_id}: {message}",
-        )
-        if "Rate limit" in message:
-            error_status = status.HTTP_429_TOO_MANY_REQUESTS
-        elif "not connected" in message:
-            error_status = status.HTTP_409_CONFLICT
-        else:
-            error_status = status.HTTP_422_UNPROCESSABLE_CONTENT
-        raise HTTPException(status_code=error_status, detail=message) from e
-
-    await _log_device_command(
-        session,
-        actor=current_user,
-        device_guid=device.guid,
-        device_id=device.device_id,
-        command=command_data.command,
-        payload=command_data.payload,
-        status_value="sent",
-        message=f"Remote command {command_data.command} sent to {device.device_id}",
+    return await commands.send_device_command(
+        device_guid, command_data, current_user, session
     )
-
-    return DeviceCommandResponse(**result)
 
 
 @router.get(
@@ -684,34 +607,6 @@ async def list_active_device_sessions(
 ):
     """List all live client sessions."""
     return await _active_sessions_response(session)
-
-
-def _video_scene(path: str, position: int) -> bytes | None:
-    """Read one cell from the existing 10x10 seek preview, never launch an encoder."""
-    from io import BytesIO
-
-    from PIL import Image
-
-    from streamarr.modules.playback.services import trickplay
-
-    sheet, cell = divmod(max(position, 0) // 10, 100)
-    try:
-        # ffmpeg's image2 sequence starts at one. Use the actual tile size
-        # since the generator preserves the aspect ratio of each video.
-        sprite = trickplay.cache_dir(path) / f"sprite_{sheet + 1:03d}.webp"
-        with Image.open(sprite, formats=["WEBP"]) as image:
-            if image.width > 6400 or image.height > 6400:
-                return None
-            w, h = image.width // 10, image.height // 10
-            if not w or not h or image.width % 10 or image.height % 10:
-                return None
-            y, x = divmod(cell, 10)
-            frame = image.crop((x * w, y * h, (x + 1) * w, (y + 1) * h))
-            out = BytesIO()
-            frame.convert("RGB").save(out, "JPEG", quality=88)
-            return out.getvalue()
-    except (OSError, ValueError, Image.DecompressionBombError):
-        return None
 
 
 @router.get("/by-id/{device_id}/scene/{media_guid}")
@@ -769,28 +664,6 @@ async def _current_video_scene(
     return await video_scene_response(session, media_guid, position)
 
 
-async def video_scene_response(session: AsyncSession, media_guid: UUID, position: int):
-    """Render a frame after the caller has verified the playback and permissions."""
-    import asyncio
-
-    from fastapi import Response
-
-    paths = (
-        await session.scalars(
-            select(MediaFile.file_path)
-            .where(MediaFile.media_item_guid == media_guid)
-            .limit(2)
-        )
-    ).all()
-    # Do not guess the edition when two different cuts are available.
-    headers = {"Cache-Control": "private, no-store"}
-    if len(paths) == 1:
-        frame = await asyncio.to_thread(_video_scene, paths[0], position)
-        if frame:
-            return Response(frame, media_type="image/jpeg", headers=headers)
-    return Response(status_code=204, headers=headers)
-
-
 @router.post("/by-id/{device_id}/commands", response_model=DeviceCommandResponse)
 async def send_device_command_by_device_id(
     device_id: str,
@@ -799,18 +672,8 @@ async def send_device_command_by_device_id(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Send a remote-control command by stable client device_id."""
-    service = DeviceService(session)
-    device = await service.get_by_device_id(current_user.guid, device_id)
-    if not device:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found",
-        )
-    return await send_device_command(
-        device.guid,
-        command_data,
-        current_user,
-        session,
+    return await commands.send_device_command_by_device_id(
+        device_id, command_data, current_user, session
     )
 
 
@@ -848,13 +711,9 @@ async def get_device_session_contract_by_guid(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Return the native session contract for a controllable device."""
-    service = DeviceService(session)
-    device = await service.get_by_id(device_guid)
-    if not device or not _can_control_device(current_user, device):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found",
-        )
+    device = await get_controllable_device(
+        DeviceService(session), device_guid, current_user
+    )
 
     return await _device_session_contract_response(
         session,
@@ -875,7 +734,7 @@ async def send_device_session_message(
         payload["title"] = body.title
     if body.timeout_seconds is not None:
         payload["timeout_seconds"] = body.timeout_seconds
-    return await send_device_command_by_device_id(
+    return await commands.send_device_command_by_device_id(
         device_id,
         DeviceCommandCreate(
             command="message",
@@ -902,7 +761,7 @@ async def send_device_session_play_media(
         payload["media_title"] = body.media_title
     if body.file_guid:
         payload["file_guid"] = str(body.file_guid)
-    return await send_device_command_by_device_id(
+    return await commands.send_device_command_by_device_id(
         device_id,
         DeviceCommandCreate(
             command="play_media",
@@ -922,28 +781,8 @@ async def send_device_session_play_queue(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Ask one of the current user's active device sessions to play a queue."""
-    if body.start_index >= len(body.items):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="start_index is outside the queue",
-        )
-    payload = {
-        "items": [
-            item.model_dump(mode="json", exclude_none=True) for item in body.items
-        ],
-        "start_index": body.start_index,
-    }
-    if body.start_position_seconds is not None:
-        payload["start_position_seconds"] = body.start_position_seconds
-    return await send_device_command_by_device_id(
-        device_id,
-        DeviceCommandCreate(
-            command="play_queue",
-            payload=payload,
-            from_device_id=body.from_device_id,
-        ),
-        current_user,
-        session,
+    return await commands.send_device_session_play_queue(
+        device_id, body, current_user, session
     )
 
 
@@ -984,7 +823,7 @@ async def send_device_session_play_command(
     if body.start_index is not None:
         payload["start_index"] = body.start_index
 
-    return await send_device_command_by_device_id(
+    return await commands.send_device_command_by_device_id(
         device_id,
         DeviceCommandCreate(
             command="play_command",
@@ -1005,14 +844,9 @@ async def get_device_command_history(
     session: AsyncSession = Depends(get_db_session),
 ):
     """Return recent remote-control command attempts for a device."""
-    service = DeviceService(session)
-    device = await service.get_by_id(device_guid)
-
-    if not device or not _can_control_device(current_user, device):
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="Device not found",
-        )
+    device = await get_controllable_device(
+        DeviceService(session), device_guid, current_user
+    )
 
     skip = (page - 1) * per_page
     entries, total = await ActivityLogService(session).list(
@@ -1052,7 +886,7 @@ async def list_all_devices(
         include_inactive=include_inactive,
     )
 
-    manager = get_websocket_manager()
+    manager = websocket.get_websocket_manager()
     connected_ids = manager.get_all_connected_device_ids()
 
     items = [

@@ -9,6 +9,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging import websocket
 from streamarr.runtime.models import ActivityLog, Device, User
 from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile, MediaItem, MediaType
 
@@ -263,11 +264,10 @@ class TestDeviceCommands:
     async def test_send_command_to_owned_device(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -286,11 +286,10 @@ class TestDeviceCommands:
     async def test_send_command_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/living-room/commands",
@@ -305,11 +304,10 @@ class TestDeviceCommands:
     async def test_send_command_by_device_id_hides_other_users_device(
         self, client: AsyncClient, db_session, test_superuser, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_superuser, "admin-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/admin-device/commands",
@@ -323,11 +321,10 @@ class TestDeviceCommands:
     async def test_send_session_message_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/living-room/message",
@@ -354,11 +351,10 @@ class TestDeviceCommands:
     async def test_send_session_message_by_device_id_hides_other_users_device(
         self, client: AsyncClient, db_session, test_superuser, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_superuser, "admin-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/admin-device/message",
@@ -372,11 +368,10 @@ class TestDeviceCommands:
     async def test_send_session_play_media_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
         media_guid = uuid.uuid4()
         file_guid = uuid.uuid4()
 
@@ -407,11 +402,10 @@ class TestDeviceCommands:
     async def test_send_session_play_media_by_device_id_hides_other_users_device(
         self, client: AsyncClient, db_session, test_superuser, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_superuser, "admin-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/admin-device/play-media",
@@ -425,11 +419,10 @@ class TestDeviceCommands:
     async def test_send_session_play_queue_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
         first_guid = uuid.uuid4()
         second_guid = uuid.uuid4()
 
@@ -467,11 +460,10 @@ class TestDeviceCommands:
     async def test_send_session_play_queue_rejects_out_of_range_start(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/living-room/play-queue",
@@ -488,11 +480,10 @@ class TestDeviceCommands:
     async def test_send_session_play_command_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
         first_guid = uuid.uuid4()
         second_guid = uuid.uuid4()
 
@@ -532,11 +523,10 @@ class TestDeviceCommands:
     async def test_send_session_play_command_rejects_out_of_range_start(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "living-room")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             "/api/devices/by-id/living-room/playing",
@@ -554,11 +544,10 @@ class TestDeviceCommands:
     async def test_send_command_to_other_users_device_is_hidden(
         self, client: AsyncClient, db_session, test_superuser, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_superuser, "admin-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -572,11 +561,10 @@ class TestDeviceCommands:
     async def test_admin_can_send_command_to_any_device(
         self, client: AsyncClient, db_session, test_user, admin_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "user-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -591,14 +579,13 @@ class TestDeviceCommands:
     async def test_send_command_to_disconnected_device_logs_failure(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
         from streamarr.infrastructure.messaging.websocket import RemoteControlError
 
         device = await _create_device(db_session, test_user, "offline-device")
         manager = _FakeRemoteControlManager(
             fail=RemoteControlError("Target device not connected")
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -618,12 +605,11 @@ class TestDeviceCommands:
     async def test_command_history_is_device_scoped(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "history-device")
         other_device = await _create_device(db_session, test_user, "other-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -648,11 +634,10 @@ class TestDeviceCommands:
     async def test_send_message_command(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "message-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.post(
             f"/api/devices/{device.guid}/commands",
@@ -670,11 +655,10 @@ class TestDeviceCommands:
     async def test_send_browse_command(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "browse-device")
         manager = _FakeRemoteControlManager()
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
         item_guid = uuid.uuid4()
 
         resp = await client.post(
@@ -700,7 +684,6 @@ class TestActiveDeviceSessions:
     async def test_list_my_active_sessions(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "living-room")
         device.is_playing = True
@@ -722,7 +705,7 @@ class TestActiveDeviceSessions:
                 }
             ]
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.get("/api/devices/sessions/active/me", headers=user_headers)
 
@@ -747,7 +730,6 @@ class TestActiveDeviceSessions:
         user_headers,
         monkeypatch,
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "user-device")
         await _create_device(db_session, test_superuser, "admin-device")
@@ -772,7 +754,7 @@ class TestActiveDeviceSessions:
                 },
             ]
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.get("/api/devices/sessions/active/me", headers=user_headers)
 
@@ -789,7 +771,6 @@ class TestActiveDeviceSessions:
         admin_headers,
         monkeypatch,
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         await _create_device(db_session, test_user, "user-device")
         await _create_device(db_session, test_superuser, "admin-device")
@@ -814,7 +795,7 @@ class TestActiveDeviceSessions:
                 },
             ]
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.get("/api/devices/sessions/active", headers=admin_headers)
 
@@ -833,7 +814,6 @@ class TestDeviceSessionContract:
     async def test_get_device_session_contract(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "living-room")
         media_guid = uuid.uuid4()
@@ -874,7 +854,7 @@ class TestDeviceSessionContract:
                 }
             ]
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.get(
             "/api/devices/by-id/living-room/session",
@@ -900,7 +880,6 @@ class TestDeviceSessionContract:
         admin_headers,
         monkeypatch,
     ):
-        from streamarr.modules.devices.routes import devices as devices_api
 
         device = await _create_device(db_session, test_user, "managed-living-room")
         device.is_playing = True
@@ -922,7 +901,7 @@ class TestDeviceSessionContract:
                 }
             ]
         )
-        monkeypatch.setattr(devices_api, "get_websocket_manager", lambda: manager)
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
 
         resp = await client.get(
             f"/api/devices/{device.guid}/session",

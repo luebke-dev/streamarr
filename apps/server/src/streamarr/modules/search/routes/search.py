@@ -21,23 +21,14 @@ from streamarr.api.dependencies import (
 from streamarr.modules.media.services.media_access import (
     max_age_for_user,
     require_library_access,
-    require_library_access_for_media_type,
 )
 from streamarr.modules.search.schemas.search import SearchRequest, SearchResponse
-from streamarr.modules.search.services.search import SearchService
+from streamarr.modules.search.services import local_queries, search
+from streamarr.modules.search.services.local_queries import SEARCH_TYPE_TO_LIBRARY
 
 router = APIRouter()
 
 logger = logging.getLogger(__name__)
-
-
-SEARCH_TYPE_TO_LIBRARY = {
-    "movies": "movies",
-    "shows": "series",
-    "games": "games",
-    "music": "music",
-    "books": "books",
-}
 
 
 @router.post("/", response_model=SearchResponse)
@@ -69,7 +60,7 @@ async def search_all_content(
     Raises:
         HTTPException: On hard failures.
     """
-    search_service = SearchService(db)
+    search_service = search.SearchService(db)
 
     try:
         # If no query but filters are present → browse local DB
@@ -118,24 +109,8 @@ async def search_all_content(
         # that browse_local and the suggestions endpoints correctly hide. For
         # gated accounts we serve the same age-filtered local results instead.
         if (not has_query and has_filters) or user_max_age is not None:
-            if search_request.media_type:
-                require_library_access_for_media_type(
-                    current_user,
-                    permissions,
-                    search_request.media_type,
-                )
-            if has_query:
-                # A keyword search still respects the search-type library gate
-                # the provider path enforces.
-                requested_library = SEARCH_TYPE_TO_LIBRARY.get(
-                    search_request.search_type.value
-                )
-                require_library_access(current_user, permissions, requested_library)
-            result = await search_service.browse_local(
-                search_request,
-                current_user.guid,
-                max_age=user_max_age,
-                allowed_libraries=permissions.allowed_libraries,
+            result = await local_queries.browse_visible(
+                search_service, search_request, current_user, permissions, check_search_type=has_query
             )
             if has_query:
                 list_hits = await search_service.search_lists(
@@ -211,33 +186,7 @@ async def search_local_content(
     Returns:
         SearchResponse: Search results from the local database.
     """
-    search_service = SearchService(db)
-    try:
-        requested_library = SEARCH_TYPE_TO_LIBRARY.get(search_request.search_type.value)
-        require_library_access(current_user, permissions, requested_library)
-        if search_request.media_type:
-            require_library_access_for_media_type(
-                current_user,
-                permissions,
-                search_request.media_type,
-            )
-        return await search_service.browse_local(
-            search_request,
-            current_user.guid,
-            max_age=max_age_for_user(current_user),
-            allowed_libraries=permissions.allowed_libraries,
-        )
-
-    except HTTPException:
-        raise
-    except Exception as e:
-        logger.error("Local search error: %s", e)
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Local search failed",
-        )
-    finally:
-        await search_service.close()
+    return await local_queries.search_local_content(db, search_request, current_user, permissions)
 
 
 class GetOrImportRequest(BaseModel):
@@ -308,7 +257,7 @@ async def get_or_import_media_item(
             detail="tmdb_id is required for media_type MOVIES/SHOWS",
         )
 
-    search_service = SearchService(db)
+    search_service = search.SearchService(db)
     try:
         result = await search_service.get_or_import_item(
             tmdb_id=request.tmdb_id,

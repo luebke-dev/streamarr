@@ -7,7 +7,6 @@ Uses MediaType parameter to filter and handle different content types.
 
 import json
 import logging
-import math
 import uuid
 from datetime import UTC, datetime
 
@@ -25,16 +24,13 @@ from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.modules.acquisition.models.media_watch import MediaWatch
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
-from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.libraries.services.library import (
+    LibraryService,
+)
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaItem,
     MediaType,
-)
-from streamarr.modules.media.routes._media_normalizers import (
-    _parse_datetime,
-    _provider_media_type,
-    _trailer_candidates,
 )
 from streamarr.modules.media.routes.media_filters import (
     MediaListQuery,
@@ -62,6 +58,8 @@ from streamarr.modules.media.schemas.media_edit import (
     MetadataIdentifyResponse,
     MetadataIdentifyResult,
 )
+from streamarr.modules.media.services import catalog_queries
+from streamarr.modules.media.services.catalog_queries import media_page
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
@@ -71,13 +69,18 @@ from streamarr.modules.media.services.media_access import (
     require_media_mutation_access,
     require_media_read_access,
 )
-from streamarr.modules.media.services.media_detail import MediaDetailService
 from streamarr.modules.media.services.media_serializer import (
     external_links_for_media as _external_links_for_media,
 )
 from streamarr.modules.media.services.media_serializer import (
     minimal_media_item_detail as _minimal_media_item_detail,
 )
+from streamarr.modules.media.services.normalizers import (
+    _parse_datetime,
+    _provider_media_type,
+    _trailer_candidates,
+)
+from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.metadata.services.metadata import MetadataService
 from streamarr.modules.metadata.services.translation import TranslationService
 from streamarr.modules.metadata.tasks import refresh_media_item_metadata
@@ -193,57 +196,6 @@ async def list_media_items(
     )
 
 
-async def media_page(
-    db: DatabaseSession,
-    current_user: CurrentUser,
-    permissions: UserPermissionsDep,
-    filters: dict,
-    *,
-    page: int,
-    per_page: int,
-    order_by: str = "created_at",
-    order_desc: bool = True,
-) -> PaginatedMediaSummaryResponse:
-    """Apply identical access, age and translation rules for HTTP and MCP."""
-    service = LibraryService(db)
-    if filters.get("media_type"):
-        require_library_access_for_media_type(
-            current_user, permissions, filters["media_type"]
-        )
-    filter_kwargs = {
-        **filters,
-        "user_guid": current_user.guid,
-        "max_age": max_age_for_user(current_user),
-        "allowed_media_types": allowed_media_types_for_permissions(
-            current_user, permissions
-        ),
-    }
-    items = await service.list_media_items(
-        **filter_kwargs,
-        limit=per_page,
-        offset=(page - 1) * per_page,
-        order_by=order_by,
-        order_desc=order_desc,
-        slim=True,
-    )
-    total = await service.count_media_items(**filter_kwargs)
-    total_pages = math.ceil(total / per_page) if total > 0 else 1
-    items_read = [MediaItemSummary.model_validate(item) for item in items]
-
-    await TranslationService(db).apply_translations(
-        items_read,
-        current_user.ui_language,
-    )
-
-    return PaginatedMediaSummaryResponse(
-        items=items_read,
-        total=total,
-        page=page,
-        per_page=per_page,
-        total_pages=total_pages,
-    )
-
-
 class LocalMetadata(MediaItemSummary):
     """Display fields only. Never include filesystem paths or download links."""
 
@@ -344,34 +296,15 @@ async def get_media_item(
     load_external_ids: bool = Query(True, description="Load external IDs"),
 ):
     """Get a specific media item by GUID."""
-    service = LibraryService(db)
-
-    media_item = await service.get_media_item(
-        item_guid,
-        load_files=load_files,
-        load_releases=load_releases,
-        load_external_ids=load_external_ids,
-    )
-
-    if not media_item:
-        raise HTTPException(status_code=404, detail="Media item not found")
-
-    require_media_read_access(
+    return await catalog_queries.get_media_item(
+        db,
         current_user,
         permissions,
-        media_item,
-        hide_age_denials=True,
+        item_guid,
+        load_files,
+        load_releases,
+        load_external_ids,
     )
-
-    item_dict = await MediaDetailService(db).build_detail_payload(
-        media_item,
-        library_service=service,
-        ui_language=current_user.ui_language,
-        load_files=load_files,
-        load_releases=load_releases,
-        load_external_ids=load_external_ids,
-    )
-    return MediaItemDetail(**item_dict)
 
 
 @router.get("/{item_guid}/trailers", response_model=MediaTrailersResponse)
@@ -748,6 +681,7 @@ async def search_media_items(
 
     results = await service.search_media_items(
         query_string=q,
+        library_guid=library_guid,
         media_type=media_type,
         limit=limit,
         slim=True,
@@ -757,11 +691,7 @@ async def search_media_items(
         max_age=max_age_for_user(current_user),
     )
 
-    results_read = [MediaItemSummary.model_validate(item) for item in results]
-
-    ts = TranslationService(db)
-    await ts.apply_translations(results_read, current_user.ui_language)
-
+    results_read = await media_summaries(db, results, current_user.ui_language)
     return MediaSearchResponse(results=results_read, total=len(results_read))
 
 

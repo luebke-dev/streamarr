@@ -42,6 +42,10 @@ async def remote(private, action, approval=""):
 
 @router.get("")
 async def status(current_user: CurrentSuperuser, response: Response):
+    return await _cloud_status(response)
+
+
+async def _cloud_status(response: Response):
     response.headers["Cache-Control"] = "no-store"
     if not os.getenv("STREAMARR_CLOUD_URL"):
         return {"configured": False}
@@ -130,7 +134,7 @@ async def change(body: Command, current_user: CurrentSuperuser, response: Respon
         cloud.set_relay(private, True)
     elif body.action == "disable":
         cloud.set_relay(private, False)
-    return await status(current_user, response)
+    return await _cloud_status(response)
 
 
 @router.get("/certificate", include_in_schema=False)

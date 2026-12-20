@@ -25,7 +25,7 @@ from streamarr.modules.auth.security.dependencies import enforce_user_policy
 from streamarr.modules.auth.security.token_revocation import assert_not_revoked
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services import game_push
-from streamarr.modules.gaming.services.lightrays import owned_sessions
+from streamarr.modules.gaming.services.session_updates import session_cards
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import require_media_read_access
 from streamarr.modules.users.models.user import User
@@ -109,20 +109,6 @@ async def _owner(request: HTTPConnection, session, scope: str | None = "games") 
 @router.delete("", status_code=204)
 async def unsubscribe(request: Request):
     await game_push.unregister(_token(request))
-
-
-async def session_cards(owner: str, session, previews: bool):
-    try:
-        items, _ = await owned_sessions(owner, previews=previews)
-        if items:
-            settings = await game_push.inactivity_settings(session)
-            for item in items:
-                item["inactivity_minutes"] = settings.minutes if settings.enabled else 0
-        return items
-    except Exception as exc:
-        raise HTTPException(
-            status_code=503, detail="Game sessions unavailable"
-        ) from exc
 
 
 @router.get("")
@@ -245,16 +231,3 @@ async def updates(websocket: WebSocket):
         await websocket.close(code=4001)
     except (WebSocketDisconnect, OSError):
         return
-
-
-async def queue_sync(owner: str):
-    """The game launch and stop paths never wait for the bridge or Lightrays polling."""
-    try:
-        async with asyncio.timeout(1):
-            redis = await get_redis()
-            if await redis.zscore(game_push.OWNERS, owner):
-                from streamarr.modules.gaming.jobs.game_push import sync_game_push
-
-                await sync_game_push.kiq(owner)
-    except Exception:
-        logger.warning("Android game updates deferred to scheduled reconciliation")

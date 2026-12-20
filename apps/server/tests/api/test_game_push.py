@@ -21,7 +21,7 @@ async def test_device_only_reads_own_cards_and_can_be_revoked(
     assert response.headers["cache-control"] == "no-store"
     auth = {"Authorization": "Push " + response.json()["token"]}
     with patch(
-        "streamarr.modules.gaming.routes.game_push.owned_sessions",
+        "streamarr.modules.gaming.services.session_updates.owned_sessions",
         return_value=([{"title": "Play"}], []),
     ) as owned:
         cards = await client.get(PATH, headers=auth)

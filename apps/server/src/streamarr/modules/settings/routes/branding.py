@@ -224,7 +224,7 @@ async def update_active_branding_theme(
 
 
 @router.get("/css")
-@router.get("/css.css")
+@router.get("/css.css", deprecated=True)
 async def get_branding_css(
     session: AsyncSession = Depends(get_db_session),
 ):

@@ -15,10 +15,6 @@ from streamarr.modules.auth.security.dependencies import (
     get_current_user,
 )
 from streamarr.modules.devices.models.device import Device
-from streamarr.modules.devices.routes.access import (
-    _get_controllable_device,
-    _get_device_permission_context,
-)
 from streamarr.modules.devices.schemas.device import (
     DeviceOfflineItemRead,
     DeviceOfflineItemsResponse,
@@ -27,6 +23,10 @@ from streamarr.modules.devices.schemas.device import (
     DeviceOfflineManifestResponse,
     DeviceOfflineManifestSubtitle,
     DeviceOfflineSyncRequest,
+)
+from streamarr.modules.devices.services.access import (
+    get_controllable_device,
+    get_device_permission_context,
 )
 from streamarr.modules.devices.services.device import DeviceService
 from streamarr.modules.media.models.media import MediaFile, MediaItem
@@ -274,7 +274,7 @@ async def list_device_offline_items(
 ):
     """List offline sync state for a device."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
+    device = await get_controllable_device(service, device_guid, current_user)
     return await _offline_items_response(session, device)
 
 
@@ -287,14 +287,14 @@ async def upsert_device_offline_item(
 ):
     """Create or update offline sync state for a media item on a device."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
+    device = await get_controllable_device(service, device_guid, current_user)
     media_item = await session.get(MediaItem, body.media_guid)
     if not media_item:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Media item not found",
         )
-    permission_user, permissions = await _get_device_permission_context(
+    permission_user, permissions = await get_device_permission_context(
         session,
         current_user,
         device,
@@ -345,8 +345,8 @@ async def request_device_offline_sync(
 ):
     """Queue media items for offline availability on a device."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
-    permission_user, permissions = await _get_device_permission_context(
+    device = await get_controllable_device(service, device_guid, current_user)
+    permission_user, permissions = await get_device_permission_context(
         session,
         current_user,
         device,
@@ -427,8 +427,8 @@ async def get_device_offline_manifest(
 ):
     """Return concrete media/subtitle URLs for a device offline queue."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
-    context = await _get_device_permission_context(session, current_user, device)
+    device = await get_controllable_device(service, device_guid, current_user)
+    context = await get_device_permission_context(session, current_user, device)
     return await _offline_manifest_response(session, device, *context)
 
 
@@ -444,7 +444,7 @@ async def remove_device_offline_item(
 ):
     """Remove offline sync state for a media item on a device."""
     service = DeviceService(session)
-    device = await _get_controllable_device(service, device_guid, current_user)
+    device = await get_controllable_device(service, device_guid, current_user)
     device_info = (
         dict(device.device_info) if isinstance(device.device_info, dict) else {}
     )

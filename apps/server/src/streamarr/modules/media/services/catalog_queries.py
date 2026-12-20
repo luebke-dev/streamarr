@@ -1,0 +1,107 @@
+import math
+import uuid
+
+from fastapi import HTTPException
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.media.schemas.media import (
+    MediaItemDetail,
+    PaginatedMediaSummaryResponse,
+)
+from streamarr.modules.media.services.media_access import (
+    allowed_media_types_for_permissions,
+    max_age_for_user,
+    require_library_access_for_media_type,
+    require_media_read_access,
+)
+from streamarr.modules.media.services.media_detail import MediaDetailService
+from streamarr.modules.media.services.summaries import media_summaries
+from streamarr.modules.users.models.user import User
+from streamarr.modules.users.schemas.group import EffectivePermissions
+
+
+async def media_page(
+    db: AsyncSession,
+    current_user: User,
+    permissions: EffectivePermissions,
+    filters: dict,
+    *,
+    page: int,
+    per_page: int,
+    order_by: str = "created_at",
+    order_desc: bool = True,
+) -> PaginatedMediaSummaryResponse:
+    """Apply identical access, age and translation rules for HTTP and MCP."""
+    service = LibraryService(db)
+    if filters.get("media_type"):
+        require_library_access_for_media_type(
+            current_user, permissions, filters["media_type"]
+        )
+    filter_kwargs = {
+        **filters,
+        "user_guid": current_user.guid,
+        "max_age": max_age_for_user(current_user),
+        "allowed_media_types": allowed_media_types_for_permissions(
+            current_user, permissions
+        ),
+    }
+    items = await service.list_media_items(
+        **filter_kwargs,
+        limit=per_page,
+        offset=(page - 1) * per_page,
+        order_by=order_by,
+        order_desc=order_desc,
+        slim=True,
+    )
+    total = await service.count_media_items(**filter_kwargs)
+    total_pages = math.ceil(total / per_page) if total > 0 else 1
+    items_read = await media_summaries(db, items, current_user.ui_language)
+
+    return PaginatedMediaSummaryResponse(
+        items=items_read,
+        total=total,
+        page=page,
+        per_page=per_page,
+        total_pages=total_pages,
+    )
+
+
+async def get_media_item(
+    db: AsyncSession,
+    current_user: User,
+    permissions: EffectivePermissions,
+    item_guid: uuid.UUID,
+    load_files: bool = True,
+    load_releases: bool = True,
+    load_external_ids: bool = True,
+):
+    """Get a specific media item by GUID."""
+    service = LibraryService(db)
+
+    media_item = await service.get_media_item(
+        item_guid,
+        load_files=load_files,
+        load_releases=load_releases,
+        load_external_ids=load_external_ids,
+    )
+
+    if not media_item:
+        raise HTTPException(status_code=404, detail="Media item not found")
+
+    require_media_read_access(
+        current_user,
+        permissions,
+        media_item,
+        hide_age_denials=True,
+    )
+
+    item_dict = await MediaDetailService(db).build_detail_payload(
+        media_item,
+        library_service=service,
+        ui_language=current_user.ui_language,
+        load_files=load_files,
+        load_releases=load_releases,
+        load_external_ids=load_external_ids,
+    )
+    return MediaItemDetail(**item_dict)
