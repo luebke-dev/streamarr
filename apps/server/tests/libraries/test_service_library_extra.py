@@ -93,7 +93,9 @@ class TestInitializeDefaultLibraries:
         [row] = await service.initialize_default_libraries()
         row.path = "/mnt/films"
         await db_session.commit()
-        assert await config.read_storage("plugin.movies") == ("/mnt/films", False)
+        assert await config.read_type_settings("plugin.movies", {}) == {
+            "library_path": "/mnt/films", "enable_library": False,
+        }
         await config.write_type_settings("plugin.movies", {"enable_library": True})
         assert await service.get_library_by_type("MOVIES") is row
         assert row.path == "/mnt/films"
@@ -102,7 +104,9 @@ class TestInitializeDefaultLibraries:
         await config.write_type_settings("plugin.movies", {"enable_library": False})
         assert await service.initialize_default_libraries() == []
         assert await service.get_library_by_type("MOVIES") is None
-        assert await config.read_storage("plugin.movies") == ("/new/films", False)
+        assert await config.read_type_settings("plugin.movies", {}) == {
+            "library_path": "/new/films", "enable_library": False,
+        }
 
     @pytest.mark.asyncio
     async def test_legacy_and_current_settings_share_permissions_and_path(self, db_session):
@@ -116,7 +120,9 @@ class TestInitializeDefaultLibraries:
         config = LibraryConfigService(db_session)
         assert not (await legacy.get_libraries_enabled())["books_enabled"]
         await legacy.update_library_settings("books", enabled=True, library_path="/mnt/books")
-        assert await config.read_storage("plugin.books") == ("/mnt/books", True)
+        assert await config.read_type_settings("plugin.books", {}) == {
+            "library_path": "/mnt/books", "enable_library": True,
+        }
         await service.update_library(books.guid, enabled=False)
         assert not (await legacy.get_library_settings("books"))["enable_library"]
         assert not (await legacy.get_libraries_enabled())["books_enabled"]

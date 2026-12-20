@@ -569,6 +569,22 @@ class TestMediaItemOperations:
         assert len(results) == 0
 
     @pytest.mark.asyncio
+    async def test_title_search_intersects_library_and_access(self, db_session):
+        service = LibraryService(db_session)
+        with patch.object(service, "get_plugin", return_value=MockPlugin("MOVIES")):
+            library = await service.create_library(
+                name="Movies", type="MOVIES", plugin_id="movies", path="/data/movies", enabled=True
+            )
+        movie = await service.create_media_item(title="Match", media_type=MediaType.MOVIES)
+        await service.create_media_item(title="Match", media_type=MediaType.SHOWS)
+        await service.create_media_item(title="Other", description="Match", media_type=MediaType.MOVIES)
+        assert await service.search_media_items("Match", library.guid) == [movie]
+        assert not await service.search_media_items(
+            "Match", library.guid, allowed_media_types=[MediaType.SHOWS]
+        )
+        assert not await service.search_media_items("Match", uuid.uuid4())
+
+    @pytest.mark.asyncio
     async def test_update_media_item(self, db_session: AsyncSession):
         """Test updating media item."""
         service = LibraryService(db_session)

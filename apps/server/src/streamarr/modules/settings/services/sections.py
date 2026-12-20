@@ -61,16 +61,18 @@ class SettingsSections:
             raise ValueError(f"Unknown library type: {library_type}")
 
         schema = plugin.get_settings_schema()
-        prefix = library_type.lower()
-        settings = {}
-        for field_name, field_def in schema.items():
-            kv_suffix = field_def.get("key", field_name)
-            settings[field_name] = await self._settings_service.get(
-                f"plugin.{prefix}.{kv_suffix}", field_def["default"]
-            )
-        path, enabled = await LibraryConfigService(self.session).read_storage(f"plugin.{prefix}")
-        settings.update(enable_library=enabled, library_path=path)
-        return settings
+        defaults = {
+            field.get("key", name): field["default"]
+            for name, field in schema.items()
+        }
+        values = await LibraryConfigService(self.session).read_type_settings(
+            f"plugin.{library_type.lower()}", defaults
+        )
+        return {
+            **{name: values[field.get("key", name)] for name, field in schema.items()},
+            "enable_library": values["enable_library"],
+            "library_path": values["library_path"],
+        }
 
     async def update_library_settings(
         self, library_type: str, **kwargs
@@ -117,31 +119,23 @@ class SettingsSections:
         if not plugin:
             raise ValueError(f"Unknown library type: {library_type}")
 
-        naming_schema = plugin.get_naming_schema()
-        prefix = library_type.lower()
-
-        settings = {}
-        for key, default_value in naming_schema.get("defaults", {}).items():
-            settings[key] = await self._settings_service.get(
-                f"plugin.{prefix}.naming.{key}", default_value
-            )
-        for key, default_value in naming_schema.get("options", {}).items():
-            settings[key] = await self._settings_service.get(
-                f"plugin.{prefix}.naming.{key}", default_value
-            )
-        return settings
+        return await LibraryConfigService(self.session).read_naming(
+            f"plugin.{library_type.lower()}", plugin.get_naming_schema()
+        )
 
     async def update_naming_settings(
         self, library_type: str, **kwargs
     ) -> dict[str, Any]:
-        """Update naming settings for any library type."""
-        prefix = library_type.lower()
-        for key, value in kwargs.items():
-            if value is not None:
-                await self._settings_service.set(
-                    f"plugin.{prefix}.naming.{key}", value
-                )
-        return await self.get_naming_settings(library_type)
+        """Validate before writing any keys for a caller-provided plugin."""
+        from streamarr.modules.libraries.types import get_plugin_instance
+
+        plugin = get_plugin_instance(library_type)
+        if not plugin:
+            raise ValueError(f"Unknown library type: {library_type}")
+        config = LibraryConfigService(self.session)
+        prefix = f"plugin.{library_type.lower()}"
+        await config.write_type_settings(prefix, {"naming": plugin.naming_values(kwargs)})
+        return await config.read_naming(prefix, plugin.get_naming_schema())
 
     async def preview_naming(self, library_type: str, **kwargs) -> dict[str, str]:
         """Preview naming with example or custom data."""
@@ -154,13 +148,7 @@ class SettingsSections:
         preview_data = plugin.get_preview_data()
         preview_data.update(kwargs)
 
-        folder = await plugin.suggest_folder_name(
-            media_info=preview_data, tmdb_id=None
-        )
-        filename = await plugin.suggest_file_name(
-            media_info=preview_data, probe_data=None
-        )
-
+        folder, filename = await plugin.preview_names(preview_data)
         return {
             "folder": folder,
             "file": filename,

@@ -814,3 +814,23 @@ class TestNamingPreview:
             json={"series_title": "Test Show", "season": 1, "episode": 1},
         )
         assert resp.status_code == 200
+
+
+async def test_naming_updates_are_shared_between_settings_and_library(client, admin_headers):
+    settings = "/api/settings/naming/shows"
+    config = "/api/libraries/shows/config"
+    response = await client.put(
+        settings, headers=admin_headers,
+        json={"file_template": "Example {episode_title}", "replace_illegal_characters": False},
+    )
+    assert response.status_code == 200
+    current = (await client.get(config, headers=admin_headers)).json()["naming"]["current"]
+    assert current["episode_file"] == "Example {episode_title}"
+    assert current["replace_illegal_characters"] is False
+    response = await client.put(
+        config, headers=admin_headers, json={"naming": {"season_folder": "S{season_number_2}"}}
+    )
+    assert response.status_code == 200
+    names = (await client.get(settings, headers=admin_headers)).json()
+    assert names["season_folder"] == "S{season_number_2}"
+    assert names["episode_file"] == current["episode_file"]

@@ -863,6 +863,45 @@ class LibraryBase(ABC):
         """
         return {"title": "Example Title", "year": 2023}
 
+    def naming_values(self, values: dict[str, Any]) -> dict[str, Any]:
+        """Normalize generic and legacy form keys before saving or previewing."""
+        defaults = self.get_naming_schema().get("defaults", {})
+        result = {key: value for key, value in values.items() if value is not None}
+        for role in ("folder", "file", "season_folder"):
+            target = next(
+                (key for key in defaults if key == role or (key.endswith(f"_{role}") and key != "season_folder")),
+                role,
+            )
+            for alias in (role, f"{role}_template"):
+                if alias != target and alias in result:
+                    result.setdefault(target, result.pop(alias))
+        return result
+
+    async def preview_names(
+        self,
+        media_info: dict[str, Any],
+        templates: dict[str, str | bool] | None = None,
+        *,
+        tmdb_id: int | None = None,
+        probe_data: dict[str, Any] | None = None,
+        release_group: str | None = None,
+    ) -> tuple[str, str]:
+        """Render the same templates for custom examples and the library editor."""
+        names = self.naming_values(templates or {})
+
+        def template(key: str) -> str | None:
+            value = names.get(key)
+            return value if isinstance(value, str) else None
+
+        folder = await self.suggest_folder_name(
+            media_info, template=template("folder") or template("series_folder") or template("author_folder"), tmdb_id=tmdb_id
+        )
+        file_name = await self.suggest_file_name(
+            media_info, template=template("file") or template("episode_file") or template("book_file"),
+            probe_data=probe_data, release_group=release_group,
+        )
+        return folder, file_name
+
     async def suggest_folder_name(
         self,
         media_info: dict[str, Any],

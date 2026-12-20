@@ -1017,39 +1017,30 @@ async def _run_library_scan(
     )
 
 
+@router.post(
+    "/{library_guid}/refresh",
+    response_model=LibraryScanResponse,
+    name="refresh_library",
+    deprecated=True,
+)
 @router.post("/{library_guid}/scan", response_model=LibraryScanResponse)
 async def scan_library(
+    request: Request,
     library_guid: uuid.UUID,
     db: DatabaseSession,
     body: LibraryScanRequest | None = None,
     current_user=Depends(get_current_superuser),
 ):
     """Scan one library path with its registered plugin. Superuser only."""
+    # Keep the original audit event and response for older clients.
+    refresh = request.scope["route"].name == "refresh_library"
     return await _run_library_scan(
         library_guid,
         body or LibraryScanRequest(),
         db,
         current_user,
-        event_type="library.scan",
-        status_value="scanned",
-    )
-
-
-@router.post("/{library_guid}/refresh", response_model=LibraryScanResponse)
-async def refresh_library(
-    library_guid: uuid.UUID,
-    db: DatabaseSession,
-    body: LibraryScanRequest | None = None,
-    current_user=Depends(get_current_superuser),
-):
-    """Refresh one library by rescanning its path. Superuser only."""
-    return await _run_library_scan(
-        library_guid,
-        body or LibraryScanRequest(),
-        db,
-        current_user,
-        event_type="library.refresh",
-        status_value="refreshed",
+        event_type="library.refresh" if refresh else "library.scan",
+        status_value="refreshed" if refresh else "scanned",
     )
 
 

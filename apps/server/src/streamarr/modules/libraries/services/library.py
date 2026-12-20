@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Unpack
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 from sqlmodel import col
@@ -689,45 +689,30 @@ class LibraryService:
             allowed_media_types: User-visible media types to include
             max_age: User parental-control maximum age
         """
-        if slim:
-            query = (
-                select(MediaItem)
-                .options(
-                    selectinload(MediaItem.genres),
-                )
-                .where(
-                    or_(
-                        MediaItem.title.ilike(f"%{query_string}%"),
-                        MediaItem.original_title.ilike(f"%{query_string}%"),
-                    )
-                )
-            )
-        else:
-            query = (
-                select(MediaItem)
-                .options(*_MEDIA_ITEM_LOAD_OPTIONS)
-                .where(
-                    or_(
-                        MediaItem.title.ilike(f"%{query_string}%"),
-                        MediaItem.original_title.ilike(f"%{query_string}%"),
-                    )
-                )
+        if library_guid is not None:
+            library = await self.get_library(library_guid)
+            if not library:
+                return []
+            from streamarr.modules.libraries.types import (
+                get_media_item_types_for_library,
             )
 
-        if media_type:
-            query = query.where(MediaItem.media_type == media_type)
-        if allowed_media_types is not None:
+            types = {item["name"] for item in get_media_item_types_for_library(library.type)}
+            allowed_media_types = [
+                kind for kind in MediaType
+                if kind.value in types and (allowed_media_types is None or kind in allowed_media_types)
+            ]
             if not allowed_media_types:
                 return []
-            query = query.where(MediaItem.media_type.in_(allowed_media_types))
-        if max_age is not None:
-            from streamarr.shared.age_rating import age_filter_clause
-            query = query.where(age_filter_clause(max_age))
-
-        query = query.limit(limit)
-
-        result = await self.db.execute(query)
-        return list(result.scalars().all())
+        return await self.list_media_items(
+            search_term=query_string,
+            title_only=True,
+            media_type=media_type,
+            limit=limit,
+            slim=slim,
+            allowed_media_types=allowed_media_types,
+            max_age=max_age,
+        )
 
     async def update_media_item(
         self,
@@ -1054,16 +1039,34 @@ class LibraryConfigService:
         self.db = db
         self.settings = SettingsService(db)
 
-    async def read_storage(self, prefix: str) -> tuple[str | None, bool]:
-        """Use the actual scan root and respect legacy plugin-level opt-outs."""
+    async def read_naming(self, prefix: str, schema: dict[str, Any]) -> dict[str, Any]:
+        """Resolve templates and options in one batch, preserving false options."""
+        defaults = {**schema.get("defaults", {}), **schema.get("options", {})}
+        keys = {key: f"{prefix}.naming.{key}" for key in defaults}
+        values = await self.settings.get_many(list(keys.values()))
+        return {
+            key: value if (value := values.get(setting)) is not None else defaults[key]
+            for key, setting in keys.items()
+        }
+
+    async def read_type_settings(self, prefix: str, defaults: dict[str, Any]) -> dict[str, Any]:
+        """Read plugin keys together and prefer the scanner's actual storage row."""
         row = await LibraryService(self.db).get_library_by_type(
             prefix.removeprefix("plugin."), include_disabled=True
         )
-        enabled = await self.settings.get(f"{prefix}.enable_library")
-        permitted = await self.settings.get(f"{prefix}.enabled", True)
-        if row is not None:
-            return row.path, row.enabled and permitted and enabled is not False
-        return await self.settings.get(f"{prefix}.library_path"), permitted and enabled is not False
+        keys = {*defaults, "enable_library", "enabled", "library_path"}
+        stored = await self.settings.get_many([f"{prefix}.{key}" for key in keys])
+        values = {
+            key: value if (value := stored.get(f"{prefix}.{key}")) is not None else default
+            for key, default in defaults.items()
+        }
+        values["library_path"] = row.path if row is not None else stored.get(f"{prefix}.library_path")
+        values["enable_library"] = (
+            (row is None or row.enabled)
+            and stored.get(f"{prefix}.enabled") is not False
+            and stored.get(f"{prefix}.enable_library") is not False
+        )
+        return values
 
     async def write_type_settings(
         self, prefix: str, values: dict[str, Any], *, row: Library | None = None
@@ -1073,11 +1076,17 @@ class LibraryConfigService:
         ``None`` values are skipped (partial update semantics), matching the
         ``if update.<field> is not None`` guards the handlers used before.
         """
-        if row is None:
+        if row is None and ("library_path" in values or "enable_library" in values):
             row = await LibraryService(self.db).get_library_by_type(
                 prefix.removeprefix("plugin."), include_disabled=True
             )
         updates = {f"{prefix}.{k}": v for k, v in values.items() if v is not None}
+        naming = updates.pop(f"{prefix}.naming", None)
+        if naming:
+            updates.update({
+                f"{prefix}.naming.{key}": value
+                for key, value in naming.items() if value is not None
+            })
         enabled = values.get("enable_library")
         path = values.get("library_path")
         if enabled is not None:

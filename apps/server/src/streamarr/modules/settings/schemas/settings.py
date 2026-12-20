@@ -270,6 +270,16 @@ class NamingSettingsUpdate(BaseModel):
     folder_template: str | None = None
     file_template: str | None = None
     season_folder_template: str | None = None
+    folder: str | None = None
+    file: str | None = None
+    series_folder: str | None = None
+    season_folder: str | None = None
+    episode_file: str | None = None
+    author_folder: str | None = None
+    book_file: str | None = None
+    replace_illegal_characters: bool | None = None
+    colon_replacement: str | None = None
+    multi_episode_style: str | None = None
 
 
 # Library settings (generic)
