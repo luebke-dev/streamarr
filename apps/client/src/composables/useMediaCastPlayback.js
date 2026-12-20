@@ -1,6 +1,7 @@
 import { MediaTypes } from 'src/composables/useUnifiedMedia'
 import { startPlayback, getDirectFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { getServerUrl } from 'src/utils/authStorage'
+import { playbackMimeType } from 'src/utils/playbackSource'
 
 /**
  * Cast / remote-target playback routing for the media detail page.
@@ -40,27 +41,6 @@ export function useMediaCastPlayback({
     return new URL(url, baseUrl).toString()
   }
 
-  function getCastMimeType(playResponse) {
-    if (playResponse?.session_id && !playResponse?.direct_play) {
-      return 'application/x-mpegURL'
-    }
-    if (isSong.value || isMusicType.value) {
-      return 'audio/mpeg'
-    }
-
-    const fileName = String(
-      files.value[0]?.file_path || files.value[0]?.path || files.value[0]?.filename || '',
-    ).toLowerCase()
-    if (fileName.endsWith('.mkv')) return 'video/x-matroska'
-    if (fileName.endsWith('.webm')) return 'video/webm'
-    if (fileName.endsWith('.m4v')) return 'video/mp4'
-    if (fileName.endsWith('.mp4')) return 'video/mp4'
-    if (fileName.endsWith('.mp3')) return 'audio/mpeg'
-    if (fileName.endsWith('.m4a')) return 'audio/mp4'
-    if (fileName.endsWith('.flac')) return 'audio/flac'
-    return 'video/mp4'
-  }
-
   function getCastMediaUrl(playResponse) {
     if (!playResponse?.token) return null
     if (playResponse.direct_file_url) {
@@ -87,7 +67,7 @@ export function useMediaCastPlayback({
     return await remoteControlStore.sendRemoteCommand('play', {
       media_url: mediaUrl,
       title: mediaItem.value?.title || '',
-      mime_type: getCastMimeType(playResponse),
+      mime_type: playbackMimeType(playResponse, files.value, isSong.value || isMusicType.value),
       start_position: playResponse.start_position || 0,
       artwork_url: absoluteUrl(heroPosterUrl.value),
       metadata: {
@@ -173,7 +153,6 @@ export function useMediaCastPlayback({
 
   return {
     absoluteUrl,
-    getCastMimeType,
     getCastMediaUrl,
     playNativeCastTarget,
     playSelectedRemoteTarget,

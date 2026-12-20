@@ -50,6 +50,7 @@ it('resumes a paused HLS companion at the stream offset and cleans up the media 
     await player.open({
       token: 'test-token',
       url: '/api/stream/media/playlist.m3u8',
+      mimeType: 'application/x-mpegURL',
       sessionId: 'media',
       isTranscode: true,
       streamOffset: 90,
@@ -58,6 +59,10 @@ it('resumes a paused HLS companion at the stream offset and cleans up the media 
       videoVolume: 0.6,
     })
     events.loadedmetadata()
+    expect(v.src).toHaveBeenCalledWith({
+      src: '/api/stream/media/playlist.m3u8',
+      type: 'application/x-mpegURL',
+    })
     expect(mocks.ready).toHaveBeenCalledWith('media', 'test-token')
     expect(xhr.beforeRequest({}).headers.Authorization).toBe('Bearer test-token')
     expect(player.state.value).toMatchObject({

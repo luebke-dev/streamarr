@@ -438,6 +438,7 @@
   </div>
 </template>
 <script setup>
+import { playbackMimeType } from 'src/utils/playbackSource'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { generateDeviceId } from 'src/utils/deviceIdentity'
 import { posterUrl } from 'src/utils/posters'
@@ -1352,7 +1353,9 @@ async function play(item, paused = false, recovering = false) {
     current = { guid, stream, item }
     emit('game-volume', levels.value.pipGameVolume / 100)
     await player.open({
-      ...(props.browser ? { token: stream.token, sessionId: stream.session_id } : {}),
+      ...(props.browser
+        ? { token: stream.token, sessionId: stream.session_id, mimeType: playbackMimeType(stream) }
+        : {}),
       gameOverlay: true,
       videoVolume: levels.value.pipVideoVolume / 100,
       startPaused: paused,

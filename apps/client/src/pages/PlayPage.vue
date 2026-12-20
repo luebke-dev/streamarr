@@ -136,7 +136,7 @@
       <video-player
         :key="webSourceVersion"
         class="video-container"
-        :src="videoSrc"
+        :sources="videoSources"
         :controls="false"
         :liveui="false"
         autoplay="play"
@@ -216,6 +216,7 @@ import { useI18n } from 'vue-i18n'
 import { useAuthStore } from 'stores/auth'
 import { useVideoPlayerStore } from 'stores/videoPlayer'
 import { usePlaybackMarkers } from 'src/composables/usePlaybackMarkers'
+import { playbackMimeType } from 'src/utils/playbackSource'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useFavorite } from 'src/composables/useFavorite'
 import { useOfflineStore } from 'stores/offline'
@@ -588,7 +589,7 @@ const streamControlState = computed(() => ({
 
 // Set once per playback bootstrap; stream swaps load their source directly
 // via player.src() so the reactive binding must not fire a second load.
-const videoSrc = ref('')
+const videoSources = ref([])
 
 /**
  * Whether this playback goes to the native decoder instead of the `<video>` element.
@@ -676,7 +677,7 @@ const setupStreamablePlayback = async (playResponse, webResume = null) => {
   // Native handover on Android. Placed here, not earlier, because everything above is the
   // page's own bookkeeping (session, token, markers, preferences) and the progress reporter
   // depends on it. Nothing below this point runs for the native path: no HLS readiness wait
-  // and no `videoSrc`, because the element it would feed never exists.
+  // and no browser sources, because the element they would feed never exists.
   if (nativeSurfaceRequested.value) {
     const nativeUrl = directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value)
     if (nativeUrl && !nativeUrl.startsWith('blob:')) {
@@ -704,7 +705,12 @@ const setupStreamablePlayback = async (playResponse, webResume = null) => {
   }
 
   if (webResume != null) webSourceVersion.value++
-  videoSrc.value = directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value)
+  videoSources.value = [
+    {
+      src: directStreamUrl.value || getPlaylistUrl(sessionId.value, playToken.value),
+      type: playbackMimeType(playResponse, contentInfo.value?.files),
+    },
+  ]
   status.value = 'streamable'
   loading.value = false
   lastPosition.value = webResume ?? requestedStartPosition.value
@@ -1698,7 +1704,7 @@ const resetState = () => {
     offlineObjectMediaGuid.value = ''
   }
   savedTrackPreferences.value = null
-  videoSrc.value = ''
+  videoSources.value = []
   videoJsPlayer.value = null
   playerState.value = null
   videoElement.value = null

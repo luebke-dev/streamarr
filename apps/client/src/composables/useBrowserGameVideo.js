@@ -69,7 +69,7 @@ export function useBrowserGameVideo(host, { onSeek, onProgress }) {
       if (!request.startPaused) setPaused(false)
     })
     v.volume(request.videoVolume)
-    v.src({ src: request.url, type: request.isTranscode ? 'application/x-mpegURL' : 'video/mp4' })
+    v.src({ src: request.url, type: request.mimeType })
     setupXhrAuth('Game')
   }
   function setPaused(paused) {
