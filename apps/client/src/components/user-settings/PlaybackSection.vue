@@ -2,14 +2,6 @@
   <div class="q-mb-lg">
     <q-card flat bordered>
       <q-card-section>
-        <div class="text-h6 q-mb-sm">
-          <q-icon name="mdi-skip-forward" class="q-mr-sm" />
-          {{ $t('settings.playback') }}
-        </div>
-        <div class="text-body2 text-grey-6 q-mb-lg">
-          {{ $t('settings.playbackDescription') }}
-        </div>
-
         <div class="q-gutter-md">
           <div v-for="field in skipFields" :key="field.key">
             <div class="text-subtitle2 q-mb-sm">

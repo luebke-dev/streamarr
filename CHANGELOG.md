@@ -32,6 +32,10 @@ the matching Compose file, installation tools and signed clients.
 - Viewing history groups entries by day, filters by media type and progress,
   and loads older entries automatically as you scroll. On phones, open
   **Library** in the bottom bar and select **Viewing History**.
+- Lists and playlists use the library poster grid with automatic loading.
+  Switch to a compact list to manage individual titles.
+- Cloud Gaming groups stream quality, controls and broadcast settings. See
+  the current values before opening each group.
 - Play a game and watch a video side by side on desktop. Save streaming
   preferences per game and check the connection latency in the game bar.
 - Rate titles from the detail page or poster menu. Explore a person's credits
@@ -41,6 +45,8 @@ the matching Compose file, installation tools and signed clients.
 
 ### Fixed
 
+- Editing a playlist keeps it playable, including when you clear its tags.
+  Its name and description can be translated in the editor.
 - Background browser tabs no longer make remote media controls repeatedly
   appear and disappear on Android.
 - Movie imports match existing files by provider ID, recover missing cast

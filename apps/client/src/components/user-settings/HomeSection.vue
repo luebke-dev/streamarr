@@ -1,8 +1,6 @@
 <template>
   <q-card class="q-mb-lg" flat bordered>
     <q-card-section>
-      <div class="text-h6">{{ t('settings.home') }}</div>
-      <p class="text-body2 text-grey-6 q-mt-sm">{{ t('settings.homeHint') }}</p>
       <q-linear-progress v-if="loading" indeterminate />
       <q-banner v-else-if="failed" class="text-negative">{{ t('settings.homeError') }}</q-banner>
       <p v-else-if="!rows.length">{{ t('settings.noHomeRows') }}</p>

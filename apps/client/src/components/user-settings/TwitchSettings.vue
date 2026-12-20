@@ -2,7 +2,6 @@
   <q-expansion-item
     icon="mdi-broadcast"
     :label="account.relay ? 'ContentCreatorr' : 'Twitch'"
-    class="rounded-borders q-mb-md"
     :caption="account.login || (account.configured ? t('twitch.saved') : t('twitch.setup'))"
   >
     <div class="q-pa-md">
@@ -141,7 +140,7 @@
           spread
           no-caps
           unelevated
-          toggle-color="deep-purple-7"
+          toggle-color="primary"
           :options="['yes', 'no', 'ask'].map((value) => ({ value, label: t('twitch.' + value) }))"
           @update:model-value="saveTwitchOptions(auth.user?.guid, options)"
         />
@@ -206,7 +205,6 @@
     v-if="!isDesktopApp()"
     icon="mdi-timer-outline"
     :label="t('twitch.idleSettings')"
-    class="rounded-borders q-mb-md"
   >
     <div class="q-pa-md">
       <p class="text-caption">

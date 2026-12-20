@@ -245,11 +245,11 @@ Open the game toolbar and select **Customize touch controls**. Switch from the d
 
 ### Camera and microphone
 
-Under **Settings → Cloud Gaming → ContentCreatorr**, choose a camera and microphone. **Test locally** shows a preview or a level meter for up to 30 seconds. Closing the panel stops capture. Streamarr uses your selection the next time you enable that source. If the device is unavailable, choose another device or the system default.
+Under **Settings → Cloud Gaming → Broadcast and session → Camera and microphone**, choose the devices to use. **Test locally** shows a preview or a level meter for up to 30 seconds. Closing the panel stops capture. Streamarr uses your selection the next time you enable that source. If the device is unavailable, choose another device or the system default.
 
 ### In-game shortcuts
 
-In **Settings → Cloud Gaming → In-game shortcuts**, change the final key of each shortcut. Picking a key that is already in use swaps the two assignments. Reconnect for changes to take effect. F11 remains available. The table shows the defaults.
+In **Settings → Cloud Gaming → Controls → In-game shortcuts**, change the final key of each shortcut. Picking a key that is already in use swaps the two assignments. Reconnect for changes to take effect. F11 remains available. The table shows the defaults.
 
 | Keys | Action |
 | --- | --- |

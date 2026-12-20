@@ -23,7 +23,7 @@ Click **Update Profile** to save, or **Reset** to discard your edits.
 
 ### Account Information
 
-The sidebar shows read-only details: your **User ID**, **Account Status** (Active/Inactive), an **Administrator** badge if you have admin rights, the **Authentication** method (an *OIDC Provider* badge for SSO accounts), and **Registered since**.
+Under **Account Information**, check your user ID, account status and registration date. Administrator accounts and accounts linked to an OIDC provider show those details here too.
 
 ## Language Settings
 
@@ -62,13 +62,13 @@ Each of **Skip Intro**, **Skip Outro**, and **Skip Credits** can be set independ
 
 ## Cloud Gaming
 
-Input preferences for game streaming sessions (see [Games](games.md)):
+Open **Settings → Cloud Gaming**. Expand any row to change its values. Available controls depend on your device.
 
-- **Keyboard Layout** — the layout passed into your game session (English US/UK, German, French, Spanish, Italian, Portuguese, Russian, Japanese)
-- **Mouse Speed** — sensitivity multiplier from 0.1x to 3.0x
-- **Controller** — gamepad behavior for retro game sessions:
-    - **Analog stick deadzone** (0–50%)
-    - **D-Pad mode** — keep the D-pad as a D-pad, or map it to the left or right analog stick
+- **Streaming on this device** shows the current video and audio settings. In **Video and connection**, choose a resolution, frame rate and bitrate. Android and desktop can use different profiles for different networks.
+- **Controls** includes the keyboard layout, mouse speed (0.1× to 3×), controller deadzone (0–50%) and D-pad mapping for retro games. Touch devices also offer a default on-screen layout. On desktop, you can reassign shortcuts here.
+- **Broadcast and session** contains your broadcast preferences and, on desktop, the camera and microphone selection. On Android and in the browser you can also set how long a disconnected session stays active.
+
+See [Games](games.md) for playing and switching devices.
 
 ## My Devices
 

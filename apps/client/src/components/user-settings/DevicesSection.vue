@@ -1,12 +1,8 @@
 <template>
   <div class="my-devices">
-    <header class="devices-heading">
-      <div>
-        <h2>{{ t('settings.devices') }}</h2>
-        <p>{{ t('settings.devicesDescription') }}</p>
-      </div>
+    <SettingsHeading :title="t('settings.devices')" :description="t('settings.devicesDescription')">
       <ApproveDevice @approved="scheduleReload" />
-    </header>
+    </SettingsHeading>
     <q-linear-progress v-if="loading" indeterminate color="primary" class="q-mt-md" />
     <q-banner v-if="failed" rounded class="bg-grey-10 q-mt-md" role="alert">
       {{ t('settings.deviceLoadError') }}
@@ -215,6 +211,7 @@
 </template>
 
 <script setup>
+import SettingsHeading from './SettingsHeading.vue'
 import ApproveDevice from './ApproveDevice.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { nextTick, computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
@@ -514,7 +511,6 @@ onMounted(() => {
 </script>
 
 <style scoped lang="scss">
-.devices-heading,
 .section-title,
 .actions,
 .ip {
@@ -522,21 +518,10 @@ onMounted(() => {
   align-items: center;
   gap: 12px;
 }
-.devices-heading {
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 18px;
-}
-h2,
 h3,
 p {
   margin: 0;
   line-height: 1.35;
-}
-h2 {
-  font-size: 24px;
-  letter-spacing: -0.4px;
-  font-weight: 650;
 }
 p {
   margin-top: 5px;

@@ -39,6 +39,11 @@
         >
           <q-icon name="mdi-chevron-left" size="22px" />{{ t('settings.title') }}
         </router-link>
+        <SettingsHeading
+          v-if="active !== 'devices'"
+          :title="t('settings.' + active)"
+          :description="sectionHints[active] ? t(sectionHints[active]) : undefined"
+        />
         <q-linear-progress v-if="fetchingProfile && needsAccount" indeterminate />
         <q-banner
           v-else-if="profileError && needsAccount"
@@ -60,7 +65,7 @@
           <template v-if="active === 'profile'">
             <q-card flat bordered>
               <q-card-section>
-                <h2 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h2>
+                <h3 class="text-h6 q-mt-none q-mb-lg">{{ t('settings.personalInfo') }}</h3>
                 <q-form @submit="updateProfile" class="profile-form">
                   <div class="row q-col-gutter-md">
                     <div class="col-12 col-sm-6">
@@ -100,7 +105,7 @@
                     :loading="updating"
                     :disable="updating || isOIDCUser"
                     :rules="[(val) => !!val || $t('settings.emailRequired')]"
-                    :hint="isOIDCUser ? $t('settings.emailReadonly') : ''"
+                    :hint="isOIDCUser ? $t('settings.emailReadonly') : undefined"
                   />
 
                   <q-input
@@ -138,7 +143,7 @@
             </q-card>
             <q-card flat bordered class="q-mt-md">
               <q-card-section>
-                <h2 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h2>
+                <h3 class="text-h6 q-mt-none q-mb-md">{{ t('settings.accountInfo') }}</h3>
                 <dl class="facts">
                   <div>
                     <dt>{{ t('settings.accountStatus') }}</dt>
@@ -170,14 +175,6 @@
             <div class="q-mb-lg">
               <q-card flat bordered>
                 <q-card-section>
-                  <div class="text-h6 q-mb-sm">
-                    <q-icon name="mdi-translate" class="q-mr-sm" />
-                    {{ $t('settings.language') }}
-                  </div>
-                  <div class="text-body2 text-grey-6 q-mb-lg">
-                    {{ $t('settings.languageDescription') }}
-                  </div>
-
                   <div class="q-gutter-md">
                     <!-- UI Language -->
                     <div>
@@ -514,6 +511,7 @@ import { logger } from 'src/utils/logger'
 import FormBanner from 'src/components/FormBanner.vue'
 import LanguagePrioritySelector from 'src/components/LanguagePrioritySelector.vue'
 import DevicesSection from 'src/components/user-settings/DevicesSection.vue'
+import SettingsHeading from 'src/components/user-settings/SettingsHeading.vue'
 import DesktopReportDialog from 'src/components/DesktopReportDialog.vue'
 import PlaybackSection from 'src/components/user-settings/PlaybackSection.vue'
 import HomeSection from 'src/components/user-settings/HomeSection.vue'
@@ -561,6 +559,12 @@ const selected = computed(() =>
   groups.some((group) => group.items.some((item) => item.key === route.query.section)),
 )
 const active = computed(() => (selected.value ? route.query.section : 'profile'))
+const sectionHints = {
+  home: 'settings.homeHint',
+  gaming: 'settings.gamingDescription',
+  playback: 'settings.playbackDescription',
+  language: 'settings.languageDescription',
+}
 const needsAccount = computed(() =>
   ['profile', 'security', 'language', 'playback'].includes(active.value),
 )
@@ -800,7 +804,7 @@ function saveDesktopServerUrl() {
 
 <style lang="scss" scoped>
 .account-page {
-  padding: clamp(20px, 3vw, 48px) clamp(16px, 4vw, 72px) 60px;
+  padding: clamp(18px, 3vw, 48px) var(--library-gutter) 60px;
   color: #f5f6f8;
   background: #000;
   --line: #ffffff17;
@@ -831,8 +835,10 @@ function saveDesktopServerUrl() {
   display: flex;
   align-items: center;
   gap: 13px;
-  padding-bottom: 22px;
-  border-bottom: 1px solid var(--line);
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #101113;
   .q-avatar {
     background: #182c45;
     color: var(--accent);
@@ -886,6 +892,10 @@ function saveDesktopServerUrl() {
       background: #14263c;
       color: var(--accent);
     }
+    &:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
   }
 }
 .return-link {
@@ -900,13 +910,13 @@ function saveDesktopServerUrl() {
     box-shadow: none;
   }
   :deep(.q-card__section--vert) {
-    padding: clamp(18px, 2.4vw, 30px);
+    padding: clamp(16px, 2vw, 24px);
   }
   :deep(.q-card__actions) {
     padding: 0 18px 18px;
   }
   :deep(.text-h6) {
-    font-size: 19px;
+    font-size: 17px;
     line-height: 1.4;
     font-weight: 600;
   }
@@ -921,6 +931,17 @@ function saveDesktopServerUrl() {
     border-radius: 10px;
     background: #ffffff03;
   }
+  :deep(.q-field--dense:not(.q-field--auto-height) .q-field__control),
+  :deep(.q-field--dense .q-field__marginal) {
+    height: 46px;
+  }
+  :deep(.q-field--dense.q-field--auto-height .q-field__control),
+  :deep(.q-field--dense.q-field--auto-height .q-field__native) {
+    min-height: 46px;
+  }
+  :deep(.q-field--dense .q-field__label) {
+    top: 13px;
+  }
   :deep(.q-field--outlined .q-field__control:before) {
     border-color: #ffffff30;
   }
@@ -931,15 +952,24 @@ function saveDesktopServerUrl() {
   :deep(.q-btn:not(.q-btn--round)) {
     border-radius: 9px;
     text-transform: none;
+    min-height: 40px;
+    letter-spacing: normal;
   }
-  :deep(.q-expansion-item) {
-    background: #ffffff04;
-    border: 1px solid var(--line);
-    border-radius: 10px;
+  :deep(.q-toggle__inner--truthy),
+  :deep(.q-checkbox__inner--truthy),
+  :deep(.q-slider) {
+    color: var(--accent);
   }
-  :deep(.q-list--bordered > .q-expansion-item) {
-    border: 0;
-    border-radius: 0;
+  :deep(.q-toggle__label) {
+    line-height: 1.4;
+  }
+  :deep(.q-toggle__inner--truthy .q-toggle__track) {
+    opacity: 0.42;
+  }
+  :deep(.q-btn.bg-primary:not(.q-btn--round)) {
+    background: var(--accent) !important;
+    color: #0c1522 !important;
+    box-shadow: none;
   }
   :deep(.text-negative .q-icon) {
     color: inherit;
@@ -1027,12 +1057,15 @@ function saveDesktopServerUrl() {
       background: #101113;
       min-height: 53px;
       padding: 13px 15px;
+      border-inline: 1px solid var(--line);
     }
     a:first-of-type {
       border-radius: 14px 14px 0 0;
+      border-top: 1px solid var(--line);
     }
     a:last-of-type {
       border-radius: 0 0 14px 14px;
+      border-bottom: 1px solid var(--line);
     }
     a + a {
       border-top: 1px solid var(--line);

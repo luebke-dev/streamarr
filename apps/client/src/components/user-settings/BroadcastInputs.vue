@@ -1,9 +1,7 @@
 <template>
   <q-expansion-item
     icon="mdi-video"
-    :label="
-      text('ContentCreatorr · Kamera und Mikrofon', 'ContentCreatorr · Camera and microphone')
-    "
+    :label="text('Kamera und Mikrofon', 'Camera and microphone')"
     @hide="stop"
     @show="refresh"
   >
