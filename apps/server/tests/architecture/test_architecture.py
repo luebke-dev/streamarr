@@ -129,3 +129,59 @@ def test_task_names_are_explicit_unique_and_registered():
             )
             owners[name] = module
     assert owners
+
+
+def test_routes_use_shared_logic_instead_of_calling_http_handlers():
+    """Only router composition may depend on another HTTP module."""
+    routers = {}
+    violations = []
+    for path in (ROOT / "streamarr/modules").glob("*/routes/**/*.py"):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if any(
+            isinstance(n, ast.Call) and getattr(n.func, "id", None) == "APIRouter"
+            for n in ast.walk(tree)
+        ):
+            routers[".".join(path.relative_to(ROOT).with_suffix("").parts)] = path
+            handlers = {
+                node.name
+                for node in tree.body
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and any(
+                    isinstance(decorator, ast.Call)
+                    and isinstance(decorator.func, ast.Attribute)
+                    and getattr(decorator.func.value, "id", None) == "router"
+                    for decorator in node.decorator_list
+                )
+            }
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and getattr(node.func, "id", None) in handlers
+                ):
+                    violations.append(
+                        (path.relative_to(ROOT), node.lineno, node.func.id)
+                    )
+    for path in routers.values():
+        for line, target in imports(path):
+            module, _, symbol = target.rpartition(".")
+            if target in routers or (module in routers and symbol != "router"):
+                violations.append((path.relative_to(ROOT), line, target))
+    assert not violations
+
+
+def test_route_method_and_path_are_unique():
+    """Parameter names cannot distinguish two routes at dispatch time."""
+    from fastapi.routing import APIRoute, APIWebSocketRoute, iter_route_contexts
+
+    from streamarr.runtime.api import app
+
+    seen = {}
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
+        if not isinstance(route, (APIRoute, APIWebSocketRoute)):
+            continue
+        path = re.sub(r"{[^}:]+(?::str)?(?=[:}])", "{param", context.path)
+        for method in getattr(route, "methods", {"WS"}):
+            key = method, path
+            assert key not in seen, (key, seen.get(key), route.name)
+            seen[key] = route.name
