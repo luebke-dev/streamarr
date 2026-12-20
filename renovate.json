@@ -166,7 +166,7 @@
       "dependencyDashboardApproval": true
     },
     {
-      "description": "Coordinate Tauri API and plugin minor upgrades on both sides of the desktop bridge.",
+      "description": "Review desktop SDK and Linux bindings together. Even plugin patches can require a new Tauri minor and WebKit major.",
       "matchManagers": [
         "npm",
         "cargo"
@@ -174,13 +174,12 @@
       "matchPackageNames": [
         "@tauri-apps/**",
         "tauri",
-        "tauri-*"
-      ],
-      "matchUpdateTypes": [
-        "minor",
-        "major"
+        "tauri-*",
+        "gtk",
+        "webkit2gtk"
       ],
       "groupName": "Tauri SDK",
+      "separateMajorMinor": false,
       "dependencyDashboardApproval": true
     },
     {
