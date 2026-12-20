@@ -453,9 +453,9 @@ class ViewingHistoryService:
         episode = MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES))
         # Typed episodes may belong directly to a show. A legacy SHOWS child
         # at that depth is a season, not a playable episode.
-        show_guid = func.coalesce(
-            parent.parent_guid,
-            case((MediaItem.media_type == MediaType.EPISODES, parent.guid)),
+        show_guid = case(
+            (episode & parent.parent_guid.isnot(None), parent.parent_guid),
+            (MediaItem.media_type == MediaType.EPISODES, parent.guid),
         )
         group = func.coalesce(show_guid, MediaItem.guid)
         rank = func.row_number().over(

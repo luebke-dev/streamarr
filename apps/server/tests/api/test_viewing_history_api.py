@@ -1580,28 +1580,36 @@ class TestContinueWatchingGameFilter:
         test_user: User,
         user_headers,
     ):
-        """Test content_type=music filter for continue watching."""
-        song = MediaItem(title="Test Song CW", media_type=MediaType.SONGS)
-        db_session.add(song)
+        """Only episodes share a continuation card with their grandparent."""
+        artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
+        album = MediaItem(title="Album", media_type=MediaType.ALBUMS, parent=artist)
+        songs = [
+            MediaItem(title=title, media_type=MediaType.SONGS, parent=album)
+            for title in ("First", "Second")
+        ]
+        db_session.add_all(songs)
         await db_session.commit()
-        await db_session.refresh(song)
-
-        await client.post(
-            "/api/viewing-history",
-            headers=user_headers,
-            json={
-                "content_type": "music",
-                "song_guid": str(song.guid),
-                "progress_seconds": 30,
-                "duration_seconds": 240,
-            },
-        )
+        for song in songs:
+            response = await client.post(
+                "/api/viewing-history",
+                headers=user_headers,
+                json={
+                    "content_type": "music",
+                    "song_guid": str(song.guid),
+                    "progress_seconds": 30,
+                    "duration_seconds": 240,
+                },
+            )
+            assert response.status_code == 200
 
         resp = await client.get(
             "/api/viewing-history/continue-watching?content_type=music",
             headers=user_headers,
         )
         assert resp.status_code == 200
+        assert {card["media_item"]["guid"] for card in resp.json()} == {
+            str(song.guid) for song in songs
+        }
 
     async def test_continue_watching_book_filter(
         self, client: AsyncClient, test_user: User, user_headers
