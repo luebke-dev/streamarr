@@ -18,7 +18,7 @@ fn recoverable(reason: WebProcessTerminationReason, elapsed: Option<Duration>) -
     matches!(
         reason,
         WebProcessTerminationReason::Crashed | WebProcessTerminationReason::ExceededMemoryLimit
-    ) && elapsed.is_none_or(|age| age >= Duration::from_secs(60))
+    ) && elapsed.map_or(true, |age| age >= Duration::from_secs(60))
 }
 
 pub fn install(window: &tauri::WebviewWindow) -> tauri::Result<()> {
@@ -110,7 +110,8 @@ mod tests {
             ExceededMemoryLimit,
             Some(Duration::from_secs(65))
         ));
-        assert!(!recoverable(Crashed, Some(Duration::from_secs(3))));
+        assert!(!recoverable(Crashed, Some(Duration::from_millis(59_999))));
+        assert!(recoverable(Crashed, Some(Duration::from_secs(60))));
         assert!(!recoverable(TerminatedByApi, None));
     }
 }
