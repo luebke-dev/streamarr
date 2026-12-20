@@ -1320,8 +1320,8 @@ export default {
 @media (min-width:1100px) {
   .detail-grid.with-cast {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
-    gap: clamp(24px, 3.2vw, 56px);
+    grid-template-columns: minmax(0, 1fr) clamp(270px, 22vw, 350px);
+    gap: min(5vw, 88px);
   }
 }
 .media-content {

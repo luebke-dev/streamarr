@@ -72,13 +72,42 @@ const credits = computed(() =>
   .cast-section.detail-cast {
     margin-top: 0;
   }
-  .detail-cast :deep(.media-item) {
-    width: calc((100% - 2rem) / 3);
+  .detail-cast :deep(.section-title) {
+    font-size: 1.2rem;
   }
-}
-@media (min-width: 1400px) {
+  .detail-cast :deep(.media-scrollable-row) {
+    flex-direction: column;
+    gap: 5px;
+    margin: 0;
+    padding: 0;
+    max-height: 420px;
+    overflow: hidden auto;
+    scrollbar-width: thin;
+  }
   .detail-cast :deep(.media-item) {
-    width: calc((100% - 3rem) / 4);
+    width: 100%;
+  }
+  .detail-cast .cast-card {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 4px;
+    outline-offset: -2px;
+  }
+  .detail-cast .cast-card:hover {
+    background: #ffffff0f;
+  }
+  .detail-cast .poster-card {
+    flex: none;
+    width: 48px;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    transform: none;
+    box-shadow: none;
+  }
+  .detail-cast .poster-caption {
+    padding: 0;
+    min-width: 0;
   }
 }
 </style>
