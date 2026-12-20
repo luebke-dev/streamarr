@@ -21,8 +21,8 @@ tauri-build = { version = "2", features = [] }
 base64 = "0.22"
 libc = "0.2.191"
 uuid = { version = "1.29.3", features = ["v4"] }
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-opener = "2"
+tauri = { version = "~2.12.0", features = ["tray-icon"] }
+tauri-plugin-opener = "~2.6.0"
 tauri-plugin-notification = "2"
 # Deep links (`streamarr://…`) are how an OIDC login returns from the system browser: the
 # provider redirects to a URL the operating system hands back to the app. That is the only
@@ -32,7 +32,7 @@ tauri-plugin-deep-link = "2"
 # 2.12.0, not the newest: 2.13.0 requires rustc 1.90 while this crate declares
 # `rust-version = "1.77.2"`. The check command in src/commands/update.rs is deliberately
 # separate, so an unconfigured build still builds.
-tauri-plugin-updater = "2.12.0"
+tauri-plugin-updater = "~2.12.0"
 # Window geometry is persisted per label by the plugin, which is why the player
 # window comes back where the user left it instead of centred every launch.
 tauri-plugin-window-state = "2"

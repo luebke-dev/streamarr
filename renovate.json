@@ -31,19 +31,22 @@
       "matchManagers": [
         "cargo"
       ],
-      "groupName": "Rust dependencies"
+      "groupName": "Rust dependencies",
+      "rangeStrategy": "update-lockfile"
     },
     {
       "matchManagers": [
         "pep621"
       ],
-      "groupName": "Python dependencies"
+      "groupName": "Python dependencies",
+      "rangeStrategy": "update-lockfile"
     },
     {
       "matchManagers": [
         "npm"
       ],
-      "groupName": "frontend dependencies"
+      "groupName": "frontend dependencies",
+      "rangeStrategy": "update-lockfile"
     },
     {
       "matchManagers": [
@@ -133,24 +136,62 @@
       "allowedVersions": "<8.8.0"
     },
     {
-      "description": "Match the Tauri minor in the desktop Cargo.lock.",
+      "description": "Supported Python versions are a runtime contract shared by the images, CI and documentation.",
       "matchManagers": [
-        "npm"
+        "pep621"
       ],
-      "matchPackageNames": [
-        "@tauri-apps/api"
+      "matchDepTypes": [
+        "requires-python"
       ],
-      "allowedVersions": "<2.13.0"
+      "enabled": false
     },
     {
-      "description": "Stay compatible with tauri-plugin-opener in Cargo.lock.",
+      "description": "Review breaking Rust upgrades separately, including incompatible 0.x releases.",
       "matchManagers": [
-        "npm"
+        "cargo"
+      ],
+      "matchIsBreaking": true,
+      "groupName": null,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Review changes to the Python build backend independently of application dependencies.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchDepTypes": [
+        "build-system.requires"
+      ],
+      "groupName": null,
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Coordinate Tauri API and plugin minor upgrades on both sides of the desktop bridge.",
+      "matchManagers": [
+        "npm",
+        "cargo"
       ],
       "matchPackageNames": [
-        "@tauri-apps/plugin-opener"
+        "@tauri-apps/**",
+        "tauri",
+        "tauri-*"
       ],
-      "allowedVersions": "<2.7.0"
+      "matchUpdateTypes": [
+        "minor",
+        "major"
+      ],
+      "groupName": "Tauri SDK",
+      "dependencyDashboardApproval": true
+    },
+    {
+      "description": "Keep the updater compatible with the minimum Rust version of the desktop app.",
+      "matchManagers": [
+        "cargo"
+      ],
+      "matchPackageNames": [
+        "tauri-plugin-updater"
+      ],
+      "allowedVersions": "<2.13.0"
     }
   ],
   "customManagers": [
