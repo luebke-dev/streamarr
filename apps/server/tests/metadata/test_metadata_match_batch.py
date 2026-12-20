@@ -19,6 +19,7 @@ from streamarr.modules.metadata import tasks
 from streamarr.modules.metadata.jobs import metadata_match as matcher
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
+from streamarr.modules.users.services.permission import PermissionService
 from tests.metadata.tmdb_stub import tmdb_stub
 
 
@@ -257,10 +258,12 @@ async def test_braced_imdb_match_enriches_existing_continue_watching_entry(
 
     async with matcher.sessionmanager.session() as reader:
         (entry,) = await ViewingHistoryService(reader).get_continue_watching(
-            test_user.guid, content_type="movie"
+            test_user,
+            await PermissionService(reader).resolve_user_permissions(test_user.guid),
+            content_type="movie",
         )
         assert entry.media_item.guid == guid
-        assert entry.progress_seconds == 900
+        assert entry.history.progress_seconds == 900
         assert entry.media_item.title == "Translated"
         assert entry.media_item.poster_path == "/poster.jpg"
         assert entry.media_item.backdrop_path == "/background.jpg"

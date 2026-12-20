@@ -35,6 +35,7 @@ from streamarr.modules.playback.schemas.viewing_history import (
     ViewingHistoryWithContent,
 )
 from streamarr.modules.playback.services.viewing_history import (
+    Continuation,
     ViewingHistoryService,
     _extract_episode_hierarchy,
 )
@@ -384,26 +385,26 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
     )
 
 
-def _history_to_continue_watching(item) -> ContinueWatchingItem:
-    """Convert a ViewingHistory model to ContinueWatchingItem schema."""
+def _history_to_continue_watching(item: Continuation) -> ContinueWatchingItem:
+    """New episodes never inherit a position, duration or playlist from the previous one."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
-    media_item_data = (
-        MediaItemRead.model_validate(item.media_item) if item.media_item else None
+    history = item.history
+    playlist_guid, playlist_index = _playlist_context(
+        _load_extra_data(history.extra_data if history else None)
     )
-    playlist_guid, playlist_index = _playlist_context(_load_extra_data(item.extra_data))
 
     return ContinueWatchingItem(
-        guid=item.guid,
+        guid=history.guid if history else item.media_item.guid,
         content_type=hierarchy["content_type"],
         movie_guid=hierarchy["movie_guid"],
         episode_guid=hierarchy["episode_guid"],
         playlist_guid=playlist_guid,
         playlist_index=playlist_index,
-        progress_seconds=item.progress_seconds,
-        duration_seconds=item.duration_seconds,
-        progress_percentage=item.progress_percentage,
+        progress_seconds=history.progress_seconds if history else 0,
+        duration_seconds=history.duration_seconds if history else None,
+        progress_percentage=history.progress_percentage if history else 0,
         last_watched_at=item.last_watched_at,
-        media_item=media_item_data,
+        media_item=MediaItemRead.model_validate(item.media_item),
         show_title=hierarchy["show_title"],
         show_guid=hierarchy.get("show_guid"),
         season_number=hierarchy["season_number"],
@@ -829,6 +830,7 @@ async def delete_viewing_history(
 async def get_continue_watching(
     db: DatabaseSession,
     current_user: CurrentUser,
+    permissions: UserPermissionsDep,
     content_type: str | None = Query(
         None, description="Filter by content type (movie, episode)"
     ),
@@ -837,7 +839,8 @@ async def get_continue_watching(
     """Get continue watching list for the current user."""
     service = ViewingHistoryService(db)
     items = await service.get_continue_watching(
-        user_guid=current_user.guid,
+        current_user,
+        permissions,
         content_type=content_type,
         limit=limit,
     )

@@ -62,6 +62,36 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
+it('plays an unstarted follow-up directly and shows no empty progress track', async () => {
+  mocks.get.mockResolvedValueOnce({
+    data: [
+      {
+        guid: 'episode',
+        episode_guid: 'episode',
+        content_type: 'episode',
+        show_title: 'Test Series',
+        season_number: 2,
+        episode_number: 1,
+        progress_percentage: 0,
+        media_item: { guid: 'episode', title: 'The Return', parent_guid: 'season' },
+      },
+    ],
+  })
+  await show({ contentType: 'episode' })
+  const card = wrapper.get('[data-couch-item="episode"]')
+  expect(card.text()).toContain('Test Series')
+  expect(card.text()).toContain('The Return')
+  expect(card.find('q-linear-progress-stub').exists()).toBe(false)
+  await card.trigger('tv-play')
+  expect(mocks.push).toHaveBeenCalledWith({ path: '/play/episode', query: { type: 'episode' } })
+})
+
+it('hides an empty series row after the finale', async () => {
+  mocks.get.mockResolvedValueOnce({ data: [] })
+  await show({ contentType: 'episode' })
+  expect(wrapper.find('.continue-watching-section').exists()).toBe(false)
+})
+
 it('promotes one live preview above history and joins the same session via TV play', async () => {
   await show()
   const cards = wrapper.findAll('[data-couch-item]')

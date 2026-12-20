@@ -1,5 +1,8 @@
 <template>
-  <div v-if="groups.length || !supportsGames" class="continue-watching-section">
+  <div
+    v-if="groups.length || (!supportsGames && contentType !== 'episode')"
+    class="continue-watching-section"
+  >
     <div v-if="showTitle" class="section-header">
       <h4 class="section-title">{{ sectionTitle }}</h4>
     </div>
@@ -59,7 +62,9 @@
               />
 
               <q-linear-progress
-                v-if="!['game', 'games'].includes(item.content_type)"
+                v-if="
+                  !['game', 'games'].includes(item.content_type) && item.progress_percentage !== 0
+                "
                 :value="item.progress_percentage / 100"
                 color="primary"
                 track-color="grey-8"
@@ -125,7 +130,7 @@ export default defineComponent({
     },
   },
   setup(props) {
-    const { getPosterUrl, getTitle, navigateToPlay: playHistory, removeItem } = useViewingHistory()
+    const { getPosterUrl, getTitle, navigateToPlay: playHistory } = useViewingHistory()
     const authStore = useAuthStore()
     const router = useRouter()
     const history = ref([])
@@ -320,10 +325,6 @@ export default defineComponent({
       }
     })
 
-    const removeFromContinueWatching = async (item) => {
-      await removeItem(item, history)
-    }
-
     watch(
       [() => props.contentType, () => authStore.user?.guid],
       () => {
@@ -396,7 +397,6 @@ export default defineComponent({
       loading,
       navigateToPlay,
       navigateToDetail,
-      removeFromContinueWatching,
       getPosterUrl,
       getCardPosterUrl,
       getTitle,

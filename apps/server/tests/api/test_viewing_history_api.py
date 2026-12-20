@@ -10,8 +10,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaItem, MediaType
-from streamarr.modules.users.models.user import User
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
+from streamarr.modules.users.models.user import User
 
 
 @pytest.fixture
@@ -862,9 +862,21 @@ class TestNextUp:
         assert item["progress_seconds"] == 600
         assert item["episode"]["guid"] == str(ep.guid)
 
+    @pytest.mark.parametrize("direct", [False, True])
     async def test_next_up_returns_next_after_completed_episode(
-        self, client: AsyncClient, test_user: User, user_headers, show_hierarchy
+        self,
+        client: AsyncClient,
+        db_session,
+        test_user: User,
+        user_headers,
+        show_hierarchy,
+        direct,
     ):
+        if direct:
+            for key in ("ep1", "ep2"):
+                show_hierarchy[key].parent_guid = show_hierarchy["show"].guid
+                show_hierarchy[key].media_type = MediaType.EPISODES
+            await db_session.commit()
         await client.post(
             "/api/viewing-history",
             headers=user_headers,
@@ -882,6 +894,111 @@ class TestNextUp:
         item = resp.json()[0]
         assert item["action"] == "next"
         assert item["episode"]["guid"] == str(show_hierarchy["ep2"].guid)
+
+        for suffix in ("", "?content_type=episode"):
+            resume = await client.get(
+                f"/api/viewing-history/continue-watching{suffix}", headers=user_headers
+            )
+            assert resume.status_code == 200
+            (card,) = resume.json()
+            assert (
+                card["episode_guid"]
+                == card["media_item"]["guid"]
+                == item["episode"]["guid"]
+            )
+            assert card["show_guid"] == str(show_hierarchy["show"].guid)
+            assert card["season_number"] == (None if direct else 1)
+            assert card["episode_number"] == 2
+            assert card["progress_percentage"] == card["progress_seconds"] == 0
+            assert card["duration_seconds"] is None
+            assert card["playlist_guid"] is None
+
+        history = await client.get("/api/viewing-history", headers=user_headers)
+        assert history.json()["total"] == 1
+        assert history.json()["items"][0]["episode_guid"] == str(
+            show_hierarchy["ep1"].guid
+        )
+
+    async def test_continue_crosses_season_and_keeps_real_position(
+        self,
+        client,
+        db_session,
+        test_user,
+        test_user2,
+        user_headers,
+        show_hierarchy,
+        movie,
+    ):
+        from datetime import datetime, timedelta
+
+        season = MediaItem(
+            title="Season 2",
+            media_type=MediaType.SEASONS,
+            parent_guid=show_hierarchy["show"].guid,
+            sequence_number=2,
+        )
+        db_session.add(season)
+        await db_session.flush()
+        episode = MediaItem(
+            title="Return",
+            media_type=MediaType.EPISODES,
+            parent_guid=season.guid,
+            sequence_number=1,
+        )
+        db_session.add(episode)
+        await db_session.flush()
+        now = datetime.now()
+        db_session.add_all(
+            [
+                ViewingHistory(
+                    user_guid=test_user.guid,
+                    media_item_guid=movie.guid,
+                    progress_seconds=60,
+                    progress_percentage=10,
+                    last_watched_at=now - timedelta(hours=1),
+                ),
+                ViewingHistory(
+                    user_guid=test_user.guid,
+                    media_item_guid=show_hierarchy["ep2"].guid,
+                    is_completed=True,
+                    last_watched_at=now,
+                ),
+                ViewingHistory(
+                    user_guid=test_user2.guid,
+                    media_item_guid=episode.guid,
+                    is_completed=True,
+                    last_watched_at=now,
+                ),
+            ]
+        )
+        await db_session.commit()
+        endpoint = "/api/viewing-history/continue-watching"
+        result = await client.get(endpoint + "?limit=1", headers=user_headers)
+        (card,) = result.json()
+        assert (card["season_number"], card["episode_number"]) == (2, 1)
+        assert card["episode_guid"] == str(episode.guid)
+        assert card["progress_seconds"] == 0
+        movies = await client.get(
+            endpoint + "?content_type=movie", headers=user_headers
+        )
+        assert [x["movie_guid"] for x in movies.json()] == [str(movie.guid)]
+
+        await client.post(
+            "/api/viewing-history",
+            headers=user_headers,
+            json={
+                "content_type": "episode",
+                "episode_guid": str(episode.guid),
+                "progress_seconds": 30,
+                "duration_seconds": 2400,
+            },
+        )
+        result = await client.get(
+            endpoint + "?content_type=episode", headers=user_headers
+        )
+        (card,) = result.json()
+        assert card["episode_guid"] == str(episode.guid)
+        assert card["progress_seconds"] == 30
 
     async def test_next_up_replays_finished_show(
         self, client: AsyncClient, test_user: User, user_headers, show_hierarchy
@@ -904,6 +1021,10 @@ class TestNextUp:
         item = resp.json()[0]
         assert item["action"] == "replay"
         assert item["episode"]["guid"] == str(show_hierarchy["ep1"].guid)
+        resume = await client.get(
+            "/api/viewing-history/continue-watching", headers=user_headers
+        )
+        assert resume.status_code == 200 and resume.json() == []
 
     async def test_next_up_show_filter_not_found(
         self, client: AsyncClient, test_user: User, user_headers
@@ -1603,10 +1724,10 @@ async def test_next_up_queries_are_bounded_and_progress_is_user_scoped(
 ):
     from sqlalchemy import event
 
-    from streamarr.modules.users.services.permission import PermissionService
     from streamarr.modules.playback.services.viewing_history import (
         ViewingHistoryService,
     )
+    from streamarr.modules.users.services.permission import PermissionService
 
     permissions = await PermissionService(db_session).resolve_user_permissions(
         test_user.guid
@@ -1667,6 +1788,13 @@ async def test_next_up_respects_access_at_every_level(
     blocked, client, db_session, test_user, user_headers, show_hierarchy
 ):
     test_user.parental_max_age = 12
+    db_session.add(
+        ViewingHistory(
+            user_guid=test_user.guid,
+            media_item_guid=show_hierarchy["ep1"].guid,
+            is_completed=True,
+        )
+    )
     if blocked == "library":
         test_user.allowed_libraries = []
     elif blocked == "episodes":
@@ -1676,3 +1804,7 @@ async def test_next_up_respects_access_at_every_level(
     await db_session.commit()
     response = await client.get("/api/viewing-history/next-up", headers=user_headers)
     assert response.status_code == 200 and response.json() == []
+    resume = await client.get(
+        "/api/viewing-history/continue-watching", headers=user_headers
+    )
+    assert resume.status_code == 200 and resume.json() == []

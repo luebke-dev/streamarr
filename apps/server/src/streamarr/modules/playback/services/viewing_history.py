@@ -10,6 +10,9 @@ import math
 import uuid
 from collections import defaultdict
 from collections.abc import Callable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import NamedTuple
 
 from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -31,6 +34,22 @@ from streamarr.modules.playback.services.show_resume import select_next_episode
 from streamarr.modules.users.models.friendship import Friendship, FriendshipStatus
 from streamarr.modules.users.models.user import User
 from streamarr.modules.users.schemas.group import EffectivePermissions
+
+
+@dataclass(slots=True)
+class Continuation:
+    """An unstarted follow-up has activity from its show, but no history of its own."""
+
+    media_item: MediaItem
+    last_watched_at: datetime
+    history: ViewingHistory | None
+
+
+class _EpisodeChoice(NamedTuple):
+    guid: uuid.UUID
+    season: int | None
+    action: str
+    seconds: int
 
 
 def _episode_filter():
@@ -424,49 +443,122 @@ class ViewingHistoryService:
         await self.db.delete(history)
         await self.db.commit()
 
-    async def get_continue_watching(
-        self,
-        user_guid: uuid.UUID,
-        content_type: str | None = None,
-        limit: int = 10,
-    ) -> list[ViewingHistory]:
-        """Get in-progress items for continue watching, deduplicated by show."""
-        fetch_limit = limit * 10
-        query = (
-            select(ViewingHistory)
-            .where(
-                ViewingHistory.user_guid == user_guid,
-                _in_progress(),
-            )
-            .options(*_MEDIA_ITEM_LOAD_OPTIONS)
-            .order_by(ViewingHistory.last_watched_at.desc())
-            .limit(fetch_limit)
+    @staticmethod
+    def _continue_candidates(
+        user: User, permissions: EffectivePermissions, content_type: str | None
+    ):
+        """Rank before limiting. Keep real resume positions, even in the first 5%."""
+        parent = aliased(MediaItem)
+        history = ViewingHistory
+        episode = MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES))
+        # Typed episodes may belong directly to a show. A legacy SHOWS child
+        # at that depth is a season, not a playable episode.
+        show_guid = func.coalesce(
+            parent.parent_guid,
+            case((MediaItem.media_type == MediaType.EPISODES, parent.guid)),
         )
-
+        group = func.coalesce(show_guid, MediaItem.guid)
+        rank = func.row_number().over(
+            partition_by=group,
+            order_by=(
+                history.is_completed,
+                history.last_watched_at.desc(),
+                history.guid.desc(),
+            ),
+        )
+        query = (
+            select(
+                history.guid.label("entry"),
+                show_guid.label("show_guid"),
+                rank.label("priority"),
+            )
+            .join(history.media_item)
+            .outerjoin(parent, MediaItem.parent_guid == parent.guid)
+            .where(history.user_guid == user.guid)
+        )
         kind = _history_type(content_type)
         if kind is not None:
-            query = query.where(ViewingHistory.media_item.has(kind))
+            query = query.where(kind)
+        candidates = _in_progress()
+        if kind is None or content_type in {"episode", "episodes"}:
+            # The next-up selector checks both the season and target. Also gate the
+            # original episode and its ancestors, including a newly restricted show.
+            visible = visible_items(select(MediaItem.guid), user, permissions)
+            query = query.where(
+                or_(
+                    ~episode,
+                    and_(
+                        parent.guid.in_(visible),
+                        or_(
+                            parent.parent_guid.is_(None),
+                            parent.parent_guid.in_(visible),
+                        ),
+                    ),
+                )
+            )
+            candidates = or_(
+                candidates,
+                and_(
+                    episode,
+                    show_guid.isnot(None),
+                    history.is_completed.is_(True),
+                ),
+            )
+        ranked = visible_items(query.where(candidates), user, permissions).subquery()
+        return (
+            select(history, ranked.c.show_guid)
+            .join(ranked, ranked.c.entry == history.guid)
+            .where(ranked.c.priority == 1)
+            .order_by(history.last_watched_at.desc(), history.guid.desc())
+        )
 
-        result = await self.db.execute(query)
-        history_items = result.scalars().all()
-
-        # Deduplicate: one entry per show/movie
-        deduplicated: list[ViewingHistory] = []
-        seen_keys: set[uuid.UUID] = set()
-
-        for item in history_items:
-            if len(deduplicated) >= limit:
+    async def get_continue_watching(
+        self,
+        user: User,
+        permissions: EffectivePermissions,
+        content_type: str | None = None,
+        limit: int = 10,
+    ) -> list[Continuation]:
+        """Resolve finished episodes in batches before loading artwork and files."""
+        query = self._continue_candidates(user, permissions, content_type)
+        selected = []
+        offset = 0
+        batch_size = max(20, limit)
+        while len(selected) < limit:
+            rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
+            finished = [show_id for entry, show_id in rows if entry.is_completed]
+            choices = await self._episode_choices(user, permissions, finished)
+            for entry, show_id in rows:
+                if entry.is_completed:
+                    choice = choices.get(show_id)
+                    if choice is None or choice.action != "next":
+                        continue  # Do not replay a finale or start an unrelated show.
+                    selected.append((choice.guid, entry.last_watched_at, None))
+                else:
+                    selected.append(
+                        (entry.media_item_guid, entry.last_watched_at, entry)
+                    )
+                if len(selected) == limit:
+                    break
+            if len(rows) < batch_size:
                 break
-
-            dedup_key = self._get_dedup_key(item)
-            if dedup_key and dedup_key in seen_keys:
-                continue
-            if dedup_key:
-                seen_keys.add(dedup_key)
-
-            deduplicated.append(item)
-
-        return deduplicated
+            offset += len(rows)
+        if not selected:
+            return []
+        media = await self.db.scalars(
+            select(MediaItem)
+            .where(MediaItem.guid.in_([item[0] for item in selected]))
+            .options(
+                *MEDIA_ITEM_LOAD_OPTIONS,
+                selectinload(MediaItem.parent).selectinload(MediaItem.parent),
+            )
+        )
+        by_id = {item.guid: item for item in media}
+        return [
+            Continuation(by_id[guid], watched_at, history)
+            for guid, watched_at, history in selected
+            if guid in by_id
+        ]
 
     async def get_recently_watched(
         self, user_guid: uuid.UUID, limit: int = 10
@@ -559,17 +651,6 @@ class ViewingHistoryService:
             "in_progress_content": in_progress_content,
         }
 
-    @staticmethod
-    def _get_dedup_key(item: ViewingHistory) -> uuid.UUID | None:
-        """Get deduplication key: show guid for episodes, media_item_guid for others."""
-        if not item.media_item:
-            return None
-        if item.media_item.parent_guid:
-            season = item.media_item.parent
-            if season and season.parent:
-                return season.parent.guid
-        return item.media_item_guid
-
     # ── Read helpers (moved out of the router; endpoints keep response building) ──
 
     async def get_user_device(
@@ -606,12 +687,42 @@ class ViewingHistoryService:
         self, user, permissions, shows: list[MediaItem], *, include_unwatched: bool
     ) -> list[tuple[MediaItem, MediaItem, int | None, str, int]]:
         """Load the sequence and progress in bulk, then only the selected episodes."""
-        if not shows:
+        choices = await self._episode_choices(
+            user, permissions, [show.guid for show in shows]
+        )
+        if not include_unwatched:
+            choices = {
+                guid: choice
+                for guid, choice in choices.items()
+                if choice.action != "start"
+            }
+        if not choices:
             return []
+        episodes = await self.db.scalars(
+            select(MediaItem).where(
+                MediaItem.guid.in_([choice.guid for choice in choices.values()])
+            )
+        )
+        by_id = {episode.guid: episode for episode in episodes}
+        result = []
+        for show in shows:
+            if show.guid in choices:
+                target, number, action, seconds = choices[show.guid]
+                if target in by_id:
+                    result.append((show, by_id[target], number, action, seconds))
+        return result
+
+    async def _episode_choices(
+        self, user: User, permissions: EffectivePermissions, show_guids: list[uuid.UUID]
+    ) -> dict[uuid.UUID, _EpisodeChoice]:
+        """Share one user-scoped, season-aware selection across Next Up and Continue."""
+        if not show_guids:
+            return {}
         season = aliased(MediaItem)
         query = (
             select(
-                season.parent_guid.label("show_guid"),
+                func.coalesce(season.parent_guid, season.guid).label("show_guid"),
+                season.parent_guid.label("season_parent"),
                 season.sequence_number,
                 season.title,
                 MediaItem.guid.label("episode_guid"),
@@ -632,7 +743,14 @@ class ViewingHistoryService:
                 ),
             )
             .where(
-                season.parent_guid.in_([show.guid for show in shows]),
+                or_(
+                    season.parent_guid.in_(show_guids),
+                    and_(
+                        season.guid.in_(show_guids),
+                        season.parent_guid.is_(None),
+                        MediaItem.media_type == MediaType.EPISODES,
+                    ),
+                ),
                 season.media_type.in_((MediaType.SHOWS, MediaType.SEASONS)),
                 MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES)),
             )
@@ -644,12 +762,11 @@ class ViewingHistoryService:
         numbers = {}
         for row in rows:
             grouped[row.show_guid].append(row)
-            numbers[row.episode_guid] = season_number(row)
-        choices = []
-        for show in shows:
-            entries = grouped.get(show.guid)
-            if not entries:
-                continue
+            numbers[row.episode_guid] = (
+                season_number(row) if row.season_parent else None
+            )
+        choices = {}
+        for show_guid, entries in grouped.items():
             ordered = sorted(
                 entries,
                 key=lambda row: (
@@ -662,21 +779,10 @@ class ViewingHistoryService:
             target, action, seconds = select_next_episode(
                 [row.episode_guid for row in ordered], entries, furthest_completed=True
             )
-            if include_unwatched or action != "start":
-                choices.append((show, target, action, seconds))
-        if not choices:
-            return []
-        episodes = await self.db.scalars(
-            select(MediaItem).where(
-                MediaItem.guid.in_([choice[1] for choice in choices])
+            choices[show_guid] = _EpisodeChoice(
+                target, numbers[target], action, seconds
             )
-        )
-        by_id = {episode.guid: episode for episode in episodes}
-        return [
-            (show, by_id[target], numbers[target], action, seconds)
-            for show, target, action, seconds in choices
-            if target in by_id
-        ]
+        return choices
 
     async def get_history_entry(
         self, user_guid: uuid.UUID, media_item_guid: uuid.UUID, *, lock: bool = False
