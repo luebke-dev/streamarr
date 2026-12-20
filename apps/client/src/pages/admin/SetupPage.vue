@@ -1,17 +1,22 @@
 <template>
-  <SetupFrame admin :step="scanRun ? 'finish' : step">
+  <q-page v-if="!wizard" class="flex flex-center">
+    <q-banner v-if="error" role="alert" class="bg-negative text-white">
+      {{ error }}
+      <q-btn flat icon="mdi-refresh" :aria-label="t('setupGuide.retry')" @click="load" />
+    </q-banner>
+    <q-spinner v-else size="32px" />
+  </q-page>
+  <SetupFrame v-else admin :step="step">
     <q-banner v-if="error" class="bg-negative text-white rounded-borders"
       >{{ error }}
       <q-btn
         flat
         icon="mdi-refresh"
         :aria-label="t('setupGuide.retry')"
-        @click="pendingRun ? finish() : load()"
+        @click="step === 'finish' ? finish() : load()"
       />
     </q-banner>
-    <q-spinner v-if="!scanRun && !wizard && !error" size="32px" />
-    <SetupScan v-if="scanRun" :key="scanRun" :run-id="scanRun" />
-    <template v-else-if="wizard">
+    <div>
       <p class="text-grey-5">{{ t('setupGuide.' + step + 'Text') }}</p>
       <template v-if="step === 'libraries' || step === 'finish'">
         <q-list dark separator>
@@ -166,6 +171,7 @@
           />
         </div>
       </template>
+      <LinkSettings v-if="step === 'link'" in-setup />
       <template v-if="step === 'network'">
         <q-input
           dark
@@ -216,7 +222,7 @@
           @click="finish"
         />
       </div>
-    </template>
+    </div>
   </SetupFrame>
 </template>
 <script setup>
@@ -228,15 +234,15 @@ import {
   getTranscodingSettings,
   saveTranscodingSettings,
 } from 'src/services/libraryAdminService'
-import { ref, computed, watch } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { getInstallWizard, completeInstallWizard } from 'src/services/authService'
-import { getSystemSettings, savePublicUrl } from 'src/services/acquisitionAdminService'
-import SetupScan from './SetupScan.vue'
+import LinkSettings from './LinkSettings.vue'
 import SetupAcquisition from 'src/components/admin/SetupAcquisition.vue'
-import { runTask } from 'src/services/systemAdminService'
+import { getSystemSettings, saveSystemSettings, runTask } from 'src/services/systemAdminService'
+import { publicOrigin } from 'src/utils/publicOrigin'
 
 const { t } = useI18n()
 const route = useRoute(),
@@ -244,11 +250,6 @@ const route = useRoute(),
   q = useQuasar()
 const index = computed(() => Math.max(0, steps.indexOf(route.query.step)))
 const step = computed(() => steps[index.value])
-const scanRun = computed(() =>
-  typeof route.query.run === 'string' && /^[a-zA-Z0-9_-]+$/.test(route.query.run)
-    ? route.query.run
-    : '',
-)
 const choices = ref([])
 const wizard = ref(null),
   libraries = computed(() => choices.value.filter((row) => row.enabled)),
@@ -302,21 +303,7 @@ async function saveLibrary() {
 const info = (key) => wizard.value?.steps.find((s) => s.id === key)
 const checks = computed(() => info('system')?.details || {})
 const providers = computed(() => info('metadata')?.details.configured_providers?.join(', '))
-const validUrl = computed(() => {
-  try {
-    const parsed = new URL(url.value)
-    return (
-      ['http:', 'https:'].includes(parsed.protocol) &&
-      !parsed.username &&
-      !parsed.password &&
-      parsed.pathname === '/' &&
-      !parsed.search &&
-      !parsed.hash
-    )
-  } catch {
-    return false
-  }
-})
+const validUrl = computed(() => publicOrigin(url.value))
 const transcoding = ref(null)
 async function toggleTranscoding(enabled) {
   busy.value = true
@@ -332,8 +319,9 @@ async function toggleTranscoding(enabled) {
 async function load() {
   error.value = ''
   try {
-    const [status, rows, settings, playback] = await Promise.all([
-      getInstallWizard(),
+    const status = await getInstallWizard()
+    if (status.completed) return router.replace('/admin/settings')
+    const [rows, settings, playback] = await Promise.all([
       listLibraries({ include_disabled: true }),
       getSystemSettings(),
       getTranscodingSettings().catch(() => null),
@@ -343,9 +331,10 @@ async function load() {
     savedUrl.value = settings.app_url || ''
     url.value =
       savedUrl.value || (['http:', 'https:'].includes(location.protocol) ? location.origin : '')
-    scan.value = !status.completed && !!libraries.value.length
+    scan.value = !!libraries.value.length
     wizard.value = status
-  } catch {
+  } catch (reason) {
+    if (reason.response?.status === 403) return router.replace('/admin/settings')
     error.value = t('setupGuide.failed')
   }
 }
@@ -354,7 +343,7 @@ async function save() {
   busy.value = true
   error.value = ''
   try {
-    const result = await savePublicUrl(new URL(url.value).origin)
+    const result = await saveSystemSettings({ app_url: validUrl.value })
     savedUrl.value = url.value = result.app_url
     q.notify({ type: 'positive', message: t('setupGuide.saved') })
   } catch {
@@ -363,48 +352,30 @@ async function save() {
     busy.value = false
   }
 }
-const pendingRun = ref('')
 async function finish() {
-  if (busy.value) return
+  if (busy.value || !wizard.value) return
   busy.value = true
   error.value = ''
   try {
-    if (scan.value && libraries.value.length && !pendingRun.value) {
-      const job = await runTask('scan_media_libraries')
-      pendingRun.value = job.run_id
-    }
+    // Only the tab that actually closes onboarding may queue the initial scan.
     await completeInstallWizard()
-    await router.replace(
-      pendingRun.value
-        ? { path: '/admin/setup', query: { step: 'finish', run: pendingRun.value } }
-        : '/',
-    )
-  } catch {
-    error.value = t('setupGuide.failed')
-  } finally {
+  } catch (reason) {
     busy.value = false
+    if (reason.response?.status === 403) return router.replace('/admin/settings')
+    error.value = t('setupGuide.failed')
+    return
   }
-}
-watch(
-  scanRun,
-  (run) => {
-    if (!run) {
-      pendingRun.value = ''
-      load()
+  wizard.value = null
+  if (scan.value && libraries.value.length) {
+    try {
+      const job = await runTask('scan_media_libraries')
+      return router.replace({ path: '/admin/tasks/scan/' + encodeURIComponent(job.run_id) })
+    } catch {
+      q.notify({ type: 'negative', message: t('setupGuide.scanFailed') })
+      return router.replace('/admin/tasks')
     }
-  },
-  { immediate: true },
-)
+  }
+  return router.replace('/')
+}
+onMounted(load)
 </script>
-
-<style scoped>
-.library-editor {
-  width: 460px;
-  max-width: 94vw;
-  border-radius: 16px;
-}
-
-.q-item__section--avatar {
-  min-width: 36px;
-}
-</style>

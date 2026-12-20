@@ -10,6 +10,9 @@ const svc = vi.hoisted(() =>
     [
       'getInstallStatus',
       'getInstallWizard',
+      'cloudConnection',
+      'cloudUsage',
+      'cloudBackup',
       'completeInstallWizard',
       'setupInstall',
       'localLogin',
@@ -31,6 +34,7 @@ vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: ref('en-
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => svc }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => ({}) }))
 vi.mock('src/services/authService', () => svc)
+vi.mock('src/services/cloudService', () => svc)
 vi.mock('src/services/libraryAdminService', () => svc)
 vi.mock('src/services/systemAdminService', () => svc)
 vi.mock('src/services/acquisitionAdminService', () => svc)
@@ -40,7 +44,7 @@ const global = {
   stubs: {
     QPage: { template: '<div><slot /></div>' },
     QItem: { props: ['to'], template: '<div :data-target="to?.path"><slot /></div>' },
-    QBtn: { props: ['label', 'to'], template: '<button>{{label}}</button>' },
+    QBtn: { props: ['label', 'to'], template: '<button :data-to="to">{{label}}</button>' },
     QStepper: { template: '<div><slot /></div>' },
     QStep: { template: '<div><slot /></div>' },
     QStepperNavigation: { template: '<div><slot /></div>' },
@@ -69,7 +73,7 @@ describe('first run', () => {
   it('continues the same progress after login and saves only the playback toggle', async () => {
     route.query = { step: 'playback' }
     const vm = await render(Setup)
-    expect(wrapper.findAll('nav li')).toHaveLength(10)
+    expect(wrapper.findAll('nav li')).toHaveLength(11)
     expect(wrapper.find('header button').exists()).toBe(false)
     expect(wrapper.find('nav [aria-current]').text()).toContain('7setupGuide.playback')
     svc.saveTranscodingSettings.mockResolvedValue({ enabled: true })
@@ -129,6 +133,23 @@ describe('first run', () => {
       )
     },
   )
+  it('offers Link between the server address and review without requiring a linked account', async () => {
+    svc.cloudConnection.mockResolvedValue({ configured: true, connected: false })
+    route.query = { step: 'network' }
+    const vm = await render(Setup)
+    expect(svc.cloudConnection).not.toHaveBeenCalled()
+    const next = () => wrapper.findAll('button[data-to]').map((b) => b.attributes('data-to'))
+    expect(next()).toContain('/admin/setup?step=link')
+    route.query = { step: 'link' }
+    await flushPromises()
+    expect(vm.step).toBe('link')
+    expect(wrapper.text()).toContain('setupGuide.linkServices')
+    expect(wrapper.text()).toContain('cloud.start')
+    expect(svc.cloudConnection).toHaveBeenCalledWith(undefined)
+    expect(svc.cloudUsage).not.toHaveBeenCalled()
+    expect(svc.cloudBackup).not.toHaveBeenCalled()
+    expect(next()).toContain('/admin/setup?step=finish')
+  })
   it('lists inactive types for configuration and excludes them from scans', async () => {
     svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'BOOKS', enabled: false }])
     const vm = await render(Setup)
@@ -160,17 +181,33 @@ describe('first run', () => {
     expect(vm.scan).toBe(true)
     expect(svc.replace).not.toHaveBeenCalled()
   })
-  it('will not queue a second scan when retrying completion', async () => {
+  it.each(['forbidden', 'legacy'])(
+    'redirects after completion without loading admin data (%s)',
+    async (reason) => {
+      route.query = { step: 'finish', run: 'old-run' }
+      if (reason === 'forbidden')
+        svc.getInstallWizard.mockRejectedValueOnce({ response: { status: 403 } })
+      else svc.getInstallWizard.mockResolvedValueOnce({ completed: true })
+      const vm = await render(Setup)
+      expect(svc.replace).toHaveBeenCalledWith('/admin/settings')
+      expect(wrapper.find('nav').exists()).toBe(false)
+      expect(svc.listLibraries).not.toHaveBeenCalled()
+      expect(svc.getTaskRun).not.toHaveBeenCalled()
+      await vm.finish()
+      expect(svc.runTask).not.toHaveBeenCalled()
+    },
+  )
+  it('only queues the initial scan after this tab completes onboarding', async () => {
     route.query = { step: 'finish' }
     svc.runTask.mockResolvedValue({ run_id: 'test-run' })
     svc.completeInstallWizard.mockRejectedValueOnce(new Error('offline'))
     const vm = await render(Setup)
     await vm.finish()
+    expect(svc.runTask).not.toHaveBeenCalled()
     await vm.finish()
     expect(svc.runTask).toHaveBeenCalledTimes(1)
     expect(svc.replace).toHaveBeenCalledWith({
-      path: '/admin/setup',
-      query: { step: 'finish', run: 'test-run' },
+      path: '/admin/tasks/scan/test-run',
     })
   })
   it('allows finishing without media or a scan', async () => {
@@ -184,12 +221,12 @@ describe('first run', () => {
   })
   it('follows the same job after reload and shows local items after completion', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-    route.query = { step: 'finish', run: 'test-run' }
     svc.getTaskRun
       .mockResolvedValueOnce({ task_id: 'scan_media_libraries', status: 'queued' })
       .mockResolvedValueOnce({ task_id: 'scan_media_libraries', status: 'completed' })
     svc.listMediaItems.mockResolvedValue({ items: [{ guid: '1', title: 'Spring' }] })
-    await render(Setup)
+    await render(Scan, { runId: 'test-run' })
+    expect(svc.getInstallWizard).not.toHaveBeenCalled()
     expect(wrapper.text()).toContain('setupGuide.queued')
     await vi.advanceTimersByTimeAsync(3100)
     expect(svc.getTaskRun).toHaveBeenCalledWith('test-run')

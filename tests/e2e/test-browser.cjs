@@ -107,7 +107,7 @@ async function main() {
     await editor.waitFor({state:'hidden'})
     assert.equal(new URL(page.url()).pathname, '/admin/setup')
     await page.getByText(folder,{exact:true}).first().waitFor()
-    for (const step of ['metadata', 'playback', 'extensions', 'network', 'finish']) {
+    for (const step of ['metadata', 'playback', 'extensions', 'network', 'link', 'finish']) {
       const discovery = step === 'extensions' && page.waitForResponse(r => r.url().endsWith('/api/downloaders/internal'))
       await page.getByRole('link',{name:/^(weiter|continue)$/i}).click()
       await page.waitForURL('**/admin/setup?step=' + step)
@@ -131,9 +131,15 @@ async function main() {
     const queued = page.waitForResponse(r=>r.url().endsWith('/api/tasks/scan_media_libraries/run'))
     await page.getByRole('button',{name:/Scan starten|start scan/i}).click()
     assert.ok((await queued).ok())
-    await page.waitForURL(url => url.pathname === '/admin/setup' && !!url.searchParams.get('run'))
+    await page.waitForURL(url => url.pathname.startsWith('/admin/tasks/scan/'))
     await page.getByRole('link',{name:/Zur Startseite|Go to home/i}).click()
     await page.waitForURL(base+'/')
+    await page.goto(base + '/admin/setup?step=libraries')
+    await page.waitForURL(base + '/admin/settings')
+    const siteName = page.locator('.settings-panel .q-input input:visible').first()
+    await siteName.waitFor()
+    assert.equal(await siteName.inputValue(), 'Launch test')
+    assert.equal(await page.locator('a[href^="/admin/setup"]').count(), 0)
     assert.equal((await page.request.post(base+'/api/install/setup',{data:{
       email,password,first_name:'Install',last_name:'Test'
     }})).status(),403)

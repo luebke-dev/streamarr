@@ -57,12 +57,12 @@ Each library type (Movies, Shows, Games, Music, Books) has its own settings page
 | **Banners** | System-wide announcements shown to users | [Banners](banners.md) |
 | **Subscription Packages** | Plans users can subscribe to via Stripe, with group assignments | [Membership & Vouchers](membership.md) |
 | **Vouchers** | Redeemable membership codes, batch creation and CSV export | [Membership & Vouchers](membership.md) |
-| **Settings** | Site name, OIDC SSO, subscription/invite/friends toggles, library toggles, favorites automation, global permission defaults, backup & restore | [System Settings](system-configuration.md) |
+| **Settings** | Site name, public URL, sign-in, subscriptions, invitations, friends, permissions, favorites automation and backups | [System Settings](system-configuration.md) |
 | **Transcoding** | FFmpeg transcoding configuration | [Transcoding](transcoding.md) |
 | **Downloaders** | Download client connections | [Download Clients](downloaders.md) |
 | **Indexers** | Newznab/Torznab indexer management | [Indexers](indexers.md) |
 | **Metadata** | Metadata provider configuration | [Plugins](plugins.md) |
-| **Game Runtimes** | Container images and environments that cloud-gaming sessions launch in | [System Settings](system-configuration.md); hosting: [Deployment](../deployment/overview.md) |
+| **Game Runtimes** | Game environments, default image, compositor, TURN and session limits | [System Settings](system-configuration.md); hosting: [Deployment](../deployment/overview.md) |
 | **Tasks** | Manually trigger background tasks and inspect run history | [Maintenance & Backups](maintenance.md) |
 | **Logs** | Transcoding session logs and filterable activity logs (event type, severity, entity, date) | [Monitoring](monitoring.md) |
 | **Parties** | Overview of active watch parties and connected users | [Monitoring](monitoring.md); user side: [Watch Parties](../user-guide/watch-parties.md) |

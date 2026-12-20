@@ -75,13 +75,13 @@
       <GlobalBanners />
       <FriendRequestBanner />
 
-      <q-banner v-if="typeof $route.query.setup === 'string'" class="bg-primary text-white">
+      <q-banner v-if="returnStep" class="bg-primary text-white">
         <q-btn
           flat
           no-caps
           icon="mdi-arrow-left"
           :label="$t('setupGuide.back')"
-          :to="{ path: '/admin/setup', query: { step: $route.query.setup } }"
+          :to="{ path: '/admin/setup', query: { step: returnStep } }"
         />
       </q-banner>
       <router-view />
@@ -90,7 +90,10 @@
 </template>
 
 <script setup>
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
+import { getInstallWizard } from 'src/services/authService'
+import { adminSteps } from 'src/components/setupSteps'
 import { useCouchDrawer } from 'src/composables/useCouchMode'
 import CouchModeButton from 'components/CouchModeButton.vue'
 import { useI18n } from 'vue-i18n'
@@ -105,6 +108,27 @@ const settingsStore = useSettingsStore()
 
 const { t } = useI18n()
 const filter = ref('')
+const route = useRoute()
+const returnStep = ref('')
+// A bookmarked query string is not proof that this is a first-run detour.
+watch(
+  () => route.query.setup,
+  async (step, _, onCleanup) => {
+    returnStep.value = ''
+    if (!adminSteps.includes(step)) return
+    let active = true
+    onCleanup(() => {
+      active = false
+    })
+    try {
+      const wizard = await getInstallWizard()
+      if (active && wizard?.completed === false) returnStep.value = step
+    } catch {
+      // A completed or unavailable wizard has no return link.
+    }
+  },
+  { immediate: true },
+)
 const groups = [
   {
     key: 'adminMenu.menu',
@@ -175,7 +199,6 @@ const groups = [
     key: 'adminMenu.system',
     items: [
       { to: '/admin/settings', label: 'adminMenu.settings', icon: 'mdi-cog' },
-      { to: '/admin/setup', label: 'setupGuide.title', icon: 'mdi-tune-variant' },
       { to: '/admin/downloaders', label: 'adminMenu.downloaders', icon: 'mdi-cloud-download' },
       { to: '/admin/indexers', label: 'adminMenu.indexers', icon: 'mdi-database-search' },
       { to: '/admin/metadata', label: 'adminMenu.metadata', icon: 'mdi-cloud-search' },
@@ -203,6 +226,7 @@ const visibleGroups = computed(() => {
 })
 
 onMounted(async () => {
+  if (route.path === '/admin/settings') return
   await Promise.all([settingsStore.fetchSiteName(), settingsStore.fetchSubscriptionSettings()])
 })
 </script>

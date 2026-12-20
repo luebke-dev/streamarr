@@ -41,6 +41,10 @@ export async function getRunnerInventory() {
   return (await api.get('/api/game-runtimes/inventory')).data
 }
 
+export async function saveRunnerSettings(settings) {
+  return (await api.put('/api/game-runtimes/settings', settings)).data
+}
+
 export async function getLastGameAudit(signal) {
   return (await api.get('/api/game-runtimes/audit', { signal })).data
 }

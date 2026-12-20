@@ -3,6 +3,7 @@ import { LocalStorage } from 'quasar'
 import { api } from 'src/boot/axios'
 import { logger } from 'src/utils/logger'
 import { listLibraries } from 'src/services/libraryAdminService'
+import { getSystemSettings, saveSystemSettings } from 'src/services/systemAdminService'
 
 // Shared libraries <-> API field mapping, used by both fetch and update so the
 // two directions can never drift apart.
@@ -35,6 +36,7 @@ export const useSettingsStore = defineStore('settings', {
     ],
     // System settings
     siteName: 'Streamarr',
+    publicUrl: '',
     siteNameLoaded: false,
     siteNameError: null,
     // Library settings
@@ -139,8 +141,9 @@ export const useSettingsStore = defineStore('settings', {
     async fetchSiteName() {
       this.siteNameError = null
       try {
-        const response = await api.get('/api/settings/system')
-        this.siteName = response.data.site_name || 'Streamarr'
+        const data = await getSystemSettings()
+        this.siteName = data.site_name || 'Streamarr'
+        this.publicUrl = data.app_url || ''
         this.siteNameLoaded = true
       } catch (error) {
         this.siteNameError = error
@@ -149,15 +152,16 @@ export const useSettingsStore = defineStore('settings', {
       }
     },
 
-    async updateSiteName(name) {
+    async updateSystemSettings(changes) {
       try {
-        const response = await api.put('/api/settings/system', {
-          site_name: name,
-        })
-        this.siteName = response.data.site_name || 'Streamarr'
+        const data = await saveSystemSettings(changes)
+        this.siteName = data.site_name || 'Streamarr'
+        this.publicUrl = data.app_url || ''
+        this.siteNameLoaded = true
+        this.siteNameError = null
         return true
       } catch (error) {
-        logger.error('Failed to update site name:', error)
+        logger.error('Failed to update system settings:', error)
         throw error
       }
     },
@@ -200,7 +204,11 @@ export const useSettingsStore = defineStore('settings', {
     },
 
     async fetchSubscriptionSettings() {
-      return this._fetchFlag('subscriptions', '/api/settings/subscriptions', 'subscriptions_enabled')
+      return this._fetchFlag(
+        'subscriptions',
+        '/api/settings/subscriptions',
+        'subscriptions_enabled',
+      )
     },
 
     async updateSubscriptionSettings(enabled) {

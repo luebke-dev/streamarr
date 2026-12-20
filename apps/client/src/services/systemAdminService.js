@@ -165,6 +165,14 @@ export async function getTaskRun(runId) {
 
 // --- Settings ---
 
+export async function getSystemSettings() {
+  return (await api.get('/api/settings/system')).data
+}
+
+export async function saveSystemSettings(changes) {
+  return (await api.put('/api/settings/system', changes)).data
+}
+
 export async function getFavoritesSettings() {
   const response = await api.get('/api/settings/favorites')
   return response.data

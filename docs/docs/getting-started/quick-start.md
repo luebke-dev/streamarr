@@ -10,8 +10,8 @@ After [installation](installation.md), open [the setup wizard](http://localhost:
 
 1. Choose a server name and language.
 2. Check storage and permissions. You can repeat the checks. A GPU is optional for direct playback.
-3. Enter the first administrator’s name, email and password. Review the details and complete setup.
-4. Streamarr signs you in and opens **Administration → Setup**. If prompted, sign in with the account you just created.
+3. Enter the first administrator’s name, email and password. Review the details and select **Create account and continue**.
+4. Streamarr signs you in and opens the library step. If prompted, sign in with the account you just created. While setup is in progress, an administrator can resume it at `/admin/setup`.
 
 ### Play your first file
 
@@ -20,7 +20,11 @@ After [installation](installation.md), open [the setup wizard](http://localhost:
 3. Select **Skip optional steps and review**. Leave the scan enabled and select **Finish and start scan**.
 4. Open a local title from the scan results and press **Watch**. If the results are empty, check the mount and permissions, then rerun the scan under **Administration → Tasks**.
 
-The scan continues in the background. You can reload the progress page or return to `/admin/setup` to configure additional libraries, playback, providers and the public address later.
+The scan runs in the background. Reload its progress page at any time. Finishing setup permanently closes the wizard and disables the setup key. Use **Administration** to add libraries, configure playback or providers, or connect **Streamarr Link** later. Change the public address under **Settings → General**.
+
+### Connect from another network
+
+After **Network**, the optional **Streamarr Link** step lets you pair this server. Sign in, compare the fingerprints, then choose whether to enable the game relay or remote access. The hosted pilot is free for everyone. Choose **Continue** if you only want local access. See [Link and the optional TLS gateway](installation.md#streamarr-link) for the gateway profile, permissions and backup options.
 
 ## 2. Configure metadata providers
 

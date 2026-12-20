@@ -225,11 +225,11 @@ describe('useSettingsStore', () => {
     })
   })
 
-  describe('updateSiteName', () => {
+  describe('updateSystemSettings', () => {
     it('calls PUT /api/settings/system and updates siteName', async () => {
       mockApi.put.mockResolvedValue({ data: { site_name: 'New Name' } })
       const store = useSettingsStore()
-      const result = await store.updateSiteName('New Name')
+      const result = await store.updateSystemSettings({ site_name: 'New Name' })
       expect(mockApi.put).toHaveBeenCalledWith('/api/settings/system', { site_name: 'New Name' })
       expect(store.siteName).toBe('New Name')
       expect(result).toBe(true)
@@ -238,7 +238,7 @@ describe('useSettingsStore', () => {
     it('throws on API error', async () => {
       mockApi.put.mockRejectedValue(new Error('Server error'))
       const store = useSettingsStore()
-      await expect(store.updateSiteName('Bad')).rejects.toThrow('Server error')
+      await expect(store.updateSystemSettings({ site_name: 'Bad' })).rejects.toThrow('Server error')
     })
   })
 

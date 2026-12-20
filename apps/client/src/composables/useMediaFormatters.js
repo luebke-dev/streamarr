@@ -65,7 +65,8 @@ function getArtworkProxyUrl(url) {
 export function getArtworkImageUrl(source, { provider = 'tmdb', size = 'w500' } = {}) {
   if (!source) return null
   if (source.startsWith('//')) source = 'https:' + source
-  if (source.startsWith('/api/media/images/proxy?')) return getServerUrl().replace(/\/$/, '') + source
+  if (source.startsWith('/api/media/images/proxy?'))
+    return getServerUrl().replace(/\/$/, '') + source
   if (
     source.startsWith('/api/') ||
     source.startsWith('/icons/') ||
@@ -111,7 +112,10 @@ export function getTmdbStillUrl(stillPath, size = 'w300') {
  * the browser receives a pre-rendered overlay on cache hit, transparently
  * falling back to the original poster URL on miss.
  */
-export function getMediaImageUrl(mediaItem, { preferBackdrop = true, width = 'w780', fallback = '/icons/favicon-128x128.png' } = {}) {
+export function getMediaImageUrl(
+  mediaItem,
+  { preferBackdrop = true, width = 'w780', fallback = '/icons/favicon-128x128.png' } = {},
+) {
   if (!mediaItem) return fallback
 
   const hasPoster = mediaItem.poster_path || mediaItem.poster_url
@@ -324,10 +328,12 @@ export function formatEpisodeTitle({
   episodeNumber,
   episodeTitle,
   fallback = '',
+  includeShow = true,
 }) {
-  if (showTitle && seasonNumber != null && episodeNumber != null) {
+  if ((showTitle || !includeShow) && seasonNumber != null && episodeNumber != null) {
     const label = `S${String(seasonNumber).padStart(2, '0')}E${String(episodeNumber).padStart(2, '0')}`
-    return episodeTitle ? `${showTitle} - ${label}: ${episodeTitle}` : `${showTitle} - ${label}`
+    const prefix = includeShow ? `${showTitle} - ${label}` : label
+    return episodeTitle ? `${prefix}: ${episodeTitle}` : prefix
   }
   return episodeTitle || fallback
 }
@@ -439,7 +445,11 @@ export function formatGenres(genres) {
   return genres.map((genre) => genre.name || genre).join(', ')
 }
 
-export function formatEndTime(seconds, locale, now=Date.now()){
-  if(!Number.isFinite(seconds)||seconds<0)return '--:--'
-  return new Date(now+seconds*1000).toLocaleTimeString(locale,{hour:'2-digit',minute:'2-digit',hour12:false})
+export function formatEndTime(seconds, locale, now = Date.now()) {
+  if (!Number.isFinite(seconds) || seconds < 0) return '--:--'
+  return new Date(now + seconds * 1000).toLocaleTimeString(locale, {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  })
 }

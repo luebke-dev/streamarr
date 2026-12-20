@@ -29,7 +29,8 @@ export default defineRouter(function (/* { store, ssrContext } */) {
       : createWebHashHistory
 
   const Router = createRouter({
-    scrollBehavior: (to, from, saved) => to.path === '/search' && saved ? saved : { left: 0, top: 0 },
+    scrollBehavior: (to, from, saved) =>
+      to.path === '/search' && saved ? saved : { left: 0, top: 0 },
     routes,
 
     // Leave this as is and make changes in quasar.conf.js instead!
@@ -91,6 +92,9 @@ export default defineRouter(function (/* { store, ssrContext } */) {
       // route to the install wizard. Once installed, the wizard is redundant so
       // send it to the login page. Skip this gate for authenticated users so a
       // stale/false negative can never lock out a working install.
+      if (authStore.isLoggedIn && to.path === '/install') {
+        return next({ path: authStore.isAdmin ? '/admin/settings' : '/', replace: true })
+      }
       if (!authStore.isLoggedIn) {
         const installed = await ensureInstalled()
         if (!installed) {

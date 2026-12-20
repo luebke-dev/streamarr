@@ -192,7 +192,7 @@ const routes = [
       },
       {
         path: 'libraries/create',
-        redirect: { path: '/admin/setup', query: { step: 'libraries' } },
+        redirect: '/admin/libraries/movies',
       },
       {
         path: 'libraries/:id',
@@ -210,6 +210,11 @@ const routes = [
       {
         path: 'monitor',
         component: () => import('src/pages/admin/SystemMonitorPage.vue'),
+      },
+      {
+        path: 'tasks/scan/:runId([a-zA-Z0-9_-]+)',
+        component: () => import('src/pages/admin/SetupScan.vue'),
+        props: true,
       },
       {
         path: 'tasks',

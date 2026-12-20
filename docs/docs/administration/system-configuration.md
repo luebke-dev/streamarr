@@ -11,17 +11,15 @@ Server-wide configuration lives in **Admin → Settings** (`/admin/settings`). A
 
 ## The Settings page
 
-| Card | What it configures |
-|------|--------------------|
-| **System Settings** | The **Site Name** shown in the toolbar |
-| **OIDC** | Single sign-on: enable OIDC, allow local login, auto-create users, client ID/secret, discovery URL, redirect URIs, scopes |
-| **Subscriptions & Payments** | Toggle the Stripe-backed membership system → [Membership & Vouchers](membership.md) |
-| **Invite System** | Toggle user invites → [Friends & Invites](../user-guide/friends.md) |
-| **Favorites** | **Protect Favorites from Cleanup** — media favorited by at least one user is skipped by automatic library cleanup |
-| **Favorites Automation** | Auto-download favorites, upgrade them to better releases, RSS sync, plus interval/batch/concurrency limits |
-| **Friends System** | Toggle friend requests between users |
-| **Global Permission Defaults** | Server-wide caps: allowed libraries, max concurrent streams / game streams / transcodings, max video and audio quality |
-| **Backup and Restore** | Export and restore settings or database snapshots → [Maintenance & Backups](maintenance.md) |
+Use the tabs at the top or the section selector on a phone. You can switch sections without losing unsaved changes. Save each form before leaving the page.
+
+| Section | What it configures |
+|---------|--------------------|
+| **General** | Site name, public URL, [invitations and friends](../user-guide/friends.md), [subscriptions](membership.md) and protection of favorites during cleanup |
+| **Sign-in** | OpenID Connect, local sign-in, user creation, discovery URL, redirect URIs, scopes and client credentials. An empty secret field keeps the existing secret. |
+| **Permissions** | Allowed libraries and server-wide limits for playback, game sessions, transcodes, video and audio quality |
+| **Automation** | Favorites downloads, upgrades, RSS sync, intervals, batch sizes and concurrency |
+| **Backups** | [Export and restore](maintenance.md) settings or database snapshots |
 
 !!! tip "Feature toggles hide UI"
     Disabling subscriptions gives all users unrestricted access and hides membership UI; disabling invites or friends hides those pages entirely.
@@ -32,7 +30,7 @@ The automation switches are all **off by default** and require "Protect Favorite
 
 - **System locale** (`de-DE` or `en-US`) is chosen in the setup wizard and controls the default metadata language (localized titles and descriptions). It can be changed later via `PUT /api/settings/system`.
 - **UI language** is a per-user preference (English/German) → [User Settings](../user-guide/settings.md).
-- **Public app URL** is the base for links in outbound emails and OIDC redirects. Set the `APP_URL` environment variable or the `app_url` field of `PUT /api/settings/system` (the database value wins). If neither is set, the server falls back to the first CORS origin and logs a warning at startup.
+- **Public app URL** is the base for links in outbound emails and OIDC redirects. Set it under **General**. The saved URL takes priority over `APP_URL`. If neither is set, the server falls back to the first CORS origin and logs a warning at startup.
 
 ## Branding and theming
 

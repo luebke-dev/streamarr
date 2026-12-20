@@ -1,16 +1,20 @@
 import { useRouter } from 'vue-router'
-import { api } from 'boot/axios'
-import { getMediaImageUrl, formatEpisodeTitle } from 'src/composables/useMediaFormatters'
+import { deleteViewingHistoryItem } from 'src/services/userMediaService'
+import {
+  getMediaImageUrl,
+  formatEpisodeTitle,
+  playbackTypeFor,
+} from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 import { historyPosterUrl } from 'src/utils/posters'
 
 export function useViewingHistory() {
   const router = useRouter()
 
-  function getPosterUrl(item) {
+  function getPosterUrl(item, options = {}) {
     const overlay = historyPosterUrl(item)
     if (overlay) return overlay
-    return getMediaImageUrl(item.media_item, { preferBackdrop: true })
+    return getMediaImageUrl(item.media_item, options)
   }
 
   function getTitle(item, fallback = '') {
@@ -27,8 +31,7 @@ export function useViewingHistory() {
   }
 
   function navigateToPlay(item) {
-    const contentType =
-      { games: 'game', songs: 'music', books: 'book' }[item.content_type] || item.content_type
+    const contentType = playbackTypeFor(item.content_type, item.content_type)
     const guid =
       (contentType === 'episode' ? item.episode_guid : item.movie_guid) || item.media_item?.guid
     if (!guid) return
@@ -40,10 +43,12 @@ export function useViewingHistory() {
 
   async function removeItem(item, itemsRef) {
     try {
-      await api.delete(`/api/viewing-history/${item.guid}`)
+      await deleteViewingHistoryItem(item.guid)
       itemsRef.value = itemsRef.value.filter((i) => i.guid !== item.guid)
+      return true
     } catch (error) {
       logger.error('Failed to remove viewing history item:', error)
+      return false
     }
   }
 

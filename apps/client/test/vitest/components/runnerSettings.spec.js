@@ -8,9 +8,88 @@ import {
   validLimits,
 } from 'src/components/admin/runnerSettings'
 import RunnerInventory from 'src/components/admin/RunnerInventory.vue'
-const service = vi.hoisted(() => ({ getRunnerInventory: vi.fn() }))
+import RunnerDefaults from 'src/components/admin/RunnerDefaults.vue'
+const service = vi.hoisted(() => ({ getRunnerInventory: vi.fn(), saveRunnerSettings: vi.fn() }))
 vi.mock('src/services/gameRuntimesService', () => service)
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+
+const settings = {
+  revision: 3,
+  stun_server: '',
+  turn_server: 'turn:relay.example.org:3478',
+  turn_username: 'player',
+  turn_password_set: true,
+  gow_compositor: 'gamescope',
+  gow_image: 'registry.example.org/base:latest',
+  max_sessions_global: 0,
+  max_sessions_per_user: 0,
+  reconnect_grace_secs: 3600,
+  twitch_grace_secs: 3600,
+  session_timeout_secs: 3600,
+  ws_ticket_ttl_secs: 120,
+}
+
+it('sends changes without a password placeholder and renders the new limits', async () => {
+  service.getRunnerInventory.mockResolvedValueOnce({ settings, apps: [] })
+  const wrapper = mount(RunnerInventory)
+  await flushPromises()
+  const form = wrapper.findComponent(RunnerDefaults).vm
+  expect(form.dirty).toBe(false)
+  form.form.max_sessions_global = 4
+  expect(form.body).not.toHaveProperty('turn_password_set')
+  expect(form.body).not.toHaveProperty('turn_password')
+  const updated = { ...settings, max_sessions_global: 4, revision: 4 }
+  service.saveRunnerSettings.mockResolvedValueOnce(updated)
+  await form.save()
+  await flushPromises()
+  expect(wrapper.vm.data.max_sessions).toBe(4)
+  expect(form.form.revision).toBe(4)
+  expect(form.dirty).toBe(false)
+  wrapper.unmount()
+})
+
+it('can persist inherited settings once without entering the existing TURN password', async () => {
+  const updated = { ...settings, revision: 1 }
+  const wrapper = mount(RunnerDefaults, { props: { settings: { ...settings, revision: 0 } } })
+  expect(wrapper.vm.dirty).toBe(false)
+  expect(wrapper.vm.canSave).toBe(true)
+  service.saveRunnerSettings.mockClear().mockResolvedValueOnce(updated)
+  await wrapper.vm.save()
+  expect(service.saveRunnerSettings.mock.lastCall[0]).not.toHaveProperty('turn_password')
+  expect(wrapper.emitted('saved')[0]).toEqual([updated])
+  await wrapper.setProps({ settings: updated })
+  expect(wrapper.vm.canSave).toBe(false)
+  await wrapper.vm.save()
+  expect(service.saveRunnerSettings).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
+
+it('guards credentials, clearing, timer order and stale writes', async () => {
+  const wrapper = mount(RunnerDefaults, { props: { settings } })
+  const vm = wrapper.vm
+  vm.form.turn_server = 'turn:other.example.org:3478'
+  expect(vm.problem).toBe('credentialPair')
+  vm.password = 'new-value'
+  expect(vm.body.turn_password).toBe('new-value')
+  vm.relay = false
+  expect(vm.body.turn_username).toBe('')
+  expect(vm.body.turn_server).toBe('')
+  expect(vm.body).not.toHaveProperty('turn_password')
+  vm.form.reconnect_grace_secs = 600
+  expect(vm.problem).toBe('order')
+  vm.form.twitch_grace_secs = 300
+  vm.form.ws_ticket_ttl_secs = 0
+  expect(vm.problem).toBe('range')
+  vm.form.ws_ticket_ttl_secs = 30
+  expect(vm.problem).toBe('')
+  service.saveRunnerSettings.mockClear().mockRejectedValueOnce({ response: { status: 409 } })
+  await vm.save()
+  expect(vm.issue).toBe('stale')
+  expect(vm.password).toBe('')
+  await vm.save()
+  expect(service.saveRunnerSettings).toHaveBeenCalledTimes(1)
+  wrapper.unmount()
+})
 
 it('preserves custom options and restores inheritance when cleared', () => {
   const original = { CUSTOM: '1' }

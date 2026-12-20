@@ -19,7 +19,7 @@
           <q-input outlined readonly :model-value="access.endpoint" label="Streamable HTTP" />
           <p v-if="!access.endpoint.startsWith('https://')" class="text-warning q-mt-sm">
             {{ t('mcp.https') }}
-            <router-link class="text-primary" to="/admin/setup?step=network">{{
+            <router-link class="text-primary" to="/admin/settings">{{
               t('setupGuide.network')
             }}</router-link>
           </p>

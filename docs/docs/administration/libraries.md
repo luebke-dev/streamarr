@@ -8,7 +8,7 @@ Streamarr provides one library for each registered media type. On first startup,
 
 ## Enabling a library
 
-1. Open **Admin → Setup → Libraries** or select the media type under **Admin → Libraries**.
+1. Select the media type under **Admin → Libraries**. During initial setup, use the **Libraries** step.
 2. Check the directory inside the backend container, such as `/library/movies`. Mount the matching volume in Docker Compose or Kubernetes before scanning.
 3. Enable the library and save. The setup wizard offers to scan active libraries at the end.
 

@@ -1,6 +1,6 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { expect, it, vi } from 'vitest'
-import CloudPage from 'src/pages/admin/CloudPage.vue'
+import LinkSettings from 'src/pages/admin/LinkSettings.vue'
 
 const svc = vi.hoisted(() => ({
   cloudConnection: vi.fn(),
@@ -43,8 +43,60 @@ it('requires confirmation before linking, shows usage and clears it on disconnec
 })
 
 function renderPage() {
-  return mount(CloudPage, { global: { stubs: { QPage: { template: '<main><slot /></main>' } } } })
+  return mount(LinkSettings)
 }
+
+it('reuses pairing in setup and leaves relaying, remote access and backups opt-in', async () => {
+  const pending = {
+    configured: true,
+    connected: false,
+    fingerprint: 'compare-me',
+    url: 'https://link.example.org/connect',
+  }
+  svc.cloudUsage.mockClear()
+  svc.cloudBackup.mockClear()
+  svc.cloudConnection
+    .mockReset()
+    .mockResolvedValueOnce({ configured: true, connected: false })
+    .mockResolvedValueOnce(pending)
+    .mockResolvedValueOnce({ ...pending, approval: 'proof', email: 'account@example.org' })
+    .mockResolvedValueOnce({
+      configured: true,
+      connected: true,
+      plan: 'pilot',
+      fingerprint: 'compare-me',
+      relay: false,
+      remote_enabled: false,
+      host: 'sample.example.org',
+      gateway: true,
+    })
+  const page = mount(LinkSettings, { props: { inSetup: true } })
+  try {
+    await flushPromises()
+    expect(page.text()).toContain('setupGuide.linkChoice')
+    await page.vm.load('start')
+    expect(page.text()).toContain('compare-me')
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(page.text()).toContain('cloud.confirm')
+    await page.vm.load('activate')
+    expect(svc.cloudConnection.mock.calls).toEqual([
+      [undefined],
+      [{ action: 'start', approval: '' }],
+      [undefined],
+      [{ action: 'activate', approval: 'proof' }],
+    ])
+    expect(page.text()).toContain('cloud.connected')
+    expect(page.text()).toContain('cloud.relay')
+    expect(page.text()).toContain('cloud.allowRemote')
+    expect(page.text()).not.toContain('cloud.diagnostics')
+    expect(page.text()).not.toContain('cloud.limited')
+    expect(svc.cloudUsage).not.toHaveBeenCalled()
+    expect(svc.cloudBackup).not.toHaveBeenCalled()
+  } finally {
+    page.unmount()
+  }
+})
 
 it('explains setup without trying to sign in or request usage', async () => {
   svc.cloudUsage.mockClear()

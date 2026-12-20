@@ -772,9 +772,47 @@ export default {
       'Der Server erhält keine neuen Zugangsdaten für Link. Bereits ausgegebene TURN-Daten gelten bis zum Ablauf weiter. Das Trennen kündigt kein Abo.',
     offline: 'Streamarr Link nicht erreichbar oder Anfrage abgelehnt. Bitte aktualisieren.',
     linked: 'Das Konto ist bereits mit einem Server verbunden.',
-    full: 'Alle kostenlosen Pilotplätze sind vergeben.',
   },
   runner: {
+    settings: 'Netzwerk und Serverlimits',
+    initialValues:
+      'Aktuell gelten die Startwerte von Lightrays. Du kannst sie direkt speichern und danach hier verwalten.',
+    customRelay: 'Eigener TURN-Server aktiv',
+    noRelay: 'Kein eigener TURN-Server',
+    network: 'WebRTC-Verbindungen',
+    networkHelp:
+      'STUN hilft den Geräten, eine direkte Verbindung aufzubauen. Ein leeres Feld schaltet STUN aus. Für neue Verbindungen hat ein erreichbarer eigener TURN-Server Vorrang. Alternativ kann Streamarr Link den Datenverkehr weiterleiten, wenn dort das Relay aktiviert ist.',
+    ownRelay: 'Eigenen TURN-Server verwenden',
+    relayHost: 'TURN-Adresse mit Port',
+    relayUser: 'TURN-Benutzername',
+    relayPass: 'TURN-Passwort',
+    retained: 'Gespeichert, leer lassen zum Behalten',
+    credentialHelp:
+      'Verwende eigene Zugangsdaten nur für TURN. Spielgeräte erhalten diese Daten für die Verbindung. Bei einer neuen Adresse oder einem anderen Benutzernamen gib das Passwort erneut ein.',
+    clearsRelay: 'Beim Speichern werden die eigene TURN-Adresse und die Zugangsdaten gelöscht.',
+    sessionLimits: 'Sitzungen und Verbindungsabbrüche',
+    limitHelp:
+      'Bei den Sitzungslimits bedeutet 0 unbegrenzt. Die Wartezeiten beginnen, wenn das letzte Gerät die Verbindung verliert. 0 beendet die Sitzung oder Übertragung sofort. Die Inaktivitätsgrenze gilt nur für unverbundene Sitzungen. 0 deaktiviert diese zusätzliche Grenze.',
+    rejoin: 'Spiel weiterlaufen lassen',
+    broadcast: 'Übertragung fortsetzen',
+    timeout: 'Inaktivitätsgrenze',
+    ticket: 'Gültigkeit des Verbindungstickets',
+    hostDefaults: 'Neue Spiele starten',
+    hostHelp:
+      'Das Standard-Image gilt für das integrierte Steam-Profil. Der Server erlaubt nur freigegebene Registries. Der Compositor gilt ab dem nächsten Spielstart.',
+    steamImage: 'Steam-Image',
+    compositor: 'Compositor',
+    requiredRelay: 'Gib die Adresse mit Port an, zum Beispiel turn:relay.example.org:3478.',
+    credentialPair: 'Benutzername und Passwort müssen zusammen angegeben werden.',
+    imageRequired: 'Das Steam-Image darf nicht leer sein.',
+    range:
+      'Gültige Werte sind 0 bis 65.535 Sitzungen, 0 bis 3.600 s Wartezeit, 0 bis 86.400 s Inaktivität und 10 bis 600 s für Tickets.',
+    order:
+      'Die Übertragung darf höchstens so lange wie das Spiel weiterlaufen. Die Inaktivitätsgrenze muss mindestens der Wartezeit für das Spiel entsprechen oder 0 sein.',
+    stale: 'Eine andere Person hat die Einstellungen geändert. Lade die aktuellen Werte neu.',
+    checkValues: 'Prüfe Serveradressen, Zugangsdaten und die Registry des Images.',
+    saveError:
+      'Lightrays konnte die Einstellungen nicht speichern. Prüfe Verbindung und Schreibrechte des Servers.',
     useImage:
       'Neues Profil mit diesem Image erstellen. Private Daten und Zuordnungen bleiben unverändert.',
     limits: 'Ressourcen und Streaming',
@@ -1132,108 +1170,104 @@ export default {
   // Admin Settings Page
   adminSettings: {
     title: 'Systemeinstellungen',
-    subtitle: 'Systemweite Einstellungen und Funktionen konfigurieren',
+    tabs: {
+      system: 'Allgemein',
+      oidc: 'Anmeldung',
+      permissions: 'Berechtigungen',
+      automation: 'Automatisierung',
+      backups: 'Sicherungen',
+    },
+    features: 'Funktionen für alle Nutzer',
     system: {
-      title: 'Systemeinstellungen',
-      description: 'Grundlegende Systemkonfiguration.',
+      title: 'Server',
+      description:
+        'Der Name erscheint in der oberen Leiste. Die Adresse wird für Einladungen und Anmeldungen verwendet.',
       siteName: 'Seitenname',
-      siteNameHint: 'Der Name, der in der Toolbar angezeigt wird',
+      siteNameHint: 'In allen Apps sichtbar',
+      address: 'Serveradresse',
+      addressHint: 'Mit http:// oder https://, ohne Pfad',
+      nameRequired: 'Gib einen Seitennamen ein.',
     },
     oidc: {
-      enable: 'OIDC aktivieren',
+      title: 'Anmeldung mit OpenID Connect',
+      description: 'Verbinde einen Identitätsanbieter und lege fest, wer sich lokal anmelden kann.',
+      enable: 'OpenID Connect aktivieren',
       allowLocalLogin: 'Lokale Anmeldung erlauben',
-      autoRegisterUsers: 'Benutzer automatisch anlegen',
-      scopesHint: 'Leerzeichengetrennt, z.B. openid profile email',
-      save: 'OIDC speichern',
-    },
-    subscriptions: {
-      title: 'Abonnements & Zahlungen',
-      description: 'Aktiviere oder deaktiviere das Abonnement- und Zahlungssystem für Benutzer.',
-      enableSubscriptions: 'Abonnements aktivieren',
-      disabledInfo:
-        'Wenn Abonnements deaktiviert sind, haben alle Benutzer uneingeschränkten Zugang zu allen Inhalten und abonnementbezogene UI-Elemente werden ausgeblendet.',
+      autoRegisterUsers: 'Beim ersten Anmelden ein Konto erstellen',
+      scopesHint: 'Mit Leerzeichen trennen, z. B. openid profile email',
+      keepSecret: 'Bereits hinterlegt. Zum Beibehalten leer lassen.',
+      save: 'Anmeldung speichern',
     },
     invites: {
-      title: 'Einladungssystem',
-      description:
-        'Aktiviere oder deaktiviere das Einladungssystem, mit dem Benutzer Freunde einladen können.',
-      enableInvites: 'Einladungssystem aktivieren',
-      disabledInfo:
-        'Wenn das Einladungssystem deaktiviert ist, können Benutzer keine neuen Einladungen erstellen und die Einladungs-UI wird ausgeblendet.',
-    },
-    libraries: {
-      title: 'Bibliothekseinstellungen',
-      description: 'Aktiviere oder deaktiviere verschiedene Medienbibliotheken.',
-      movies: 'Filme',
-      shows: 'TV-Serien',
-      music: 'Musik',
-      books: 'Bücher',
-      games: 'Spiele',
-    },
-    favorites: {
-      title: 'Favoriten',
-      description: 'Konfiguriere das Verhalten von Favoriten fuer alle Benutzer.',
-      permanent: 'Favoriten von Cleanup ausnehmen',
-      permanentInfo:
-        'Wenn aktiviert, werden Medien, die von mindestens einem Benutzer als Favorit markiert sind, beim automatischen Library-Cleanup nicht geloescht.',
-    },
-    automation: {
-      title: 'Automatisierung',
-      description: 'Bibliotheken, Favoriten und Releases automatisch aktuell halten.',
-      autodownload: 'Favoriten automatisch laden (Backwards-Search)',
-      upgrades: 'Favoriten auf bessere Releases upgraden',
-      rssSync: 'RSS-Sync (Indexer auf neue Releases pollen)',
-      rssInterval: 'RSS-Intervall (Min)',
-      libraryScanInterval: 'Bibliotheks-Scan (Std.)',
-      realtimeLibraryMonitor: 'Bibliotheksordner in Echtzeit überwachen',
-      batchSize: 'Upgrade-Batch-Groesse',
-      maxConcurrent: 'Max. parallele Upgrades',
-      info: 'Erfordert „Favoriten ausnehmen“ und die Nutzerberechtigung „Favoriten behalten“. RSS pro Indexer in den Indexer-Einstellungen aktivieren.',
+      title: 'Einladungen',
+      description: 'Nutzer können andere Personen auf diesen Server einladen.',
     },
     friends: {
-      title: 'Freunde-System',
-      description: 'Erlaube Benutzern, sich gegenseitig als Freunde hinzuzufuegen.',
-      enableFriends: 'Freunde aktivieren',
-      disabledInfo:
-        'Das Freunde-System ist derzeit deaktiviert. Benutzer koennen keine Freundschaftsanfragen senden oder empfangen.',
+      title: 'Freundschaften',
+      description: 'Nutzer können Freundschaftsanfragen senden und annehmen.',
+    },
+    subscriptions: {
+      title: 'Abonnements',
+      description: 'Abo-Pakete und Zahlungen für diesen Server aktivieren.',
+    },
+    favorites: {
+      title: 'Favoriten behalten',
+      description:
+        'Bei der automatischen Bereinigung alle Titel behalten, die jemand als Favorit markiert hat.',
     },
     permissions: {
-      title: 'Globale Berechtigungs-Defaults',
+      title: 'Zugriff und Wiedergabe',
+      description: 'Diese Obergrenzen gelten für alle Gruppen und Nutzer.',
+      save: 'Berechtigungen speichern',
+      invalidLimit: 'Gib eine ganze Zahl ab 0 ein.',
+    },
+    automation: {
+      title: 'Automatische Aktualisierungen',
       description:
-        'Diese Einstellungen definieren die maximalen Obergrenzen fuer alle Benutzer. Gruppen- und Benutzer-Berechtigungen koennen diese Werte nicht ueberschreiten.',
-      save: 'Berechtigungs-Defaults speichern',
+        'Änderungen werden sofort gespeichert. Zeitintervalle gelten für den gesamten Server.',
+      autodownload: 'Favoriten automatisch herunterladen',
+      upgrades: 'Bessere Versionen für Favoriten laden',
+      rssSync: 'Indexer über RSS auf neue Veröffentlichungen prüfen',
+      realtimeLibraryMonitor: 'Bibliotheksordner in Echtzeit überwachen',
+      libraryScanInterval: 'Bibliotheksscan (Stunden)',
+      rssInterval: 'RSS-Intervall (Minuten)',
+      batchSize: 'Titel pro Upgrade-Suche',
+      maxConcurrent: 'Parallele Upgrades',
+      invalidNumeric: 'Gib eine positive ganze Zahl ein.',
+      invalidInterval: 'Wähle 1 bis 168 Stunden.',
+      info: 'Für automatische Downloads muss „Favoriten behalten“ auf dem Server und in den Nutzerberechtigungen aktiviert sein. RSS aktivierst du für jeden Indexer einzeln.',
     },
     backups: {
-      title: 'Backup und Wiederherstellung',
+      title: 'Sichern und wiederherstellen',
       description:
-        'Exportiere Einstellungen oder Datenbank-Snapshots und pruefe Wiederherstellungen vor dem Anwenden.',
-      exportTitle: 'Export',
+        'Übertrage Einstellungen oder Datenbankeinträge als JSON. Mediendateien sind nicht enthalten.',
+      exportTitle: 'Exportieren',
       exportSettings: 'Einstellungen exportieren',
       exportDatabase: 'Datenbank exportieren',
-      exportOutput: 'Backup-JSON',
-      restoreTitle: 'Wiederherstellung',
-      restorePayload: 'Backup-JSON zum Wiederherstellen',
-      dryRun: 'Dry Run',
-      skipRedacted: 'Redigierte Secrets ueberspringen',
-      deleteMissingRows: 'Fehlende Zeilen loeschen',
-      deleteMissingTables: 'Tabellen fuer Loeschungen',
+      exportFailed: 'Export fehlgeschlagen. Versuche es erneut.',
+      exportOutput: 'Sicherung als JSON',
+      restoreTitle: 'Wiederherstellen',
+      restorePayload: 'Sicherung als JSON einfügen',
+      dryRun: 'Datenbank nur prüfen',
+      skipRedacted: 'Verborgene Zugangsdaten überspringen',
+      deleteMissingRows: 'Fehlende Zeilen löschen',
+      deleteMissingTables: 'Tabellen für Löschungen',
       deleteMissingTablesHint: 'Tabellennamen mit Komma trennen',
-      destructiveConfirmation: 'Destruktive Bestaetigung',
+      destructiveConfirmation: 'Löschen bestätigen',
       destructiveConfirmationHint: 'DELETE_MISSING_ROWS eingeben',
-      dryRunInfo: 'Dry-Run prueft das Backup und meldet geplante Zeilenaenderungen.',
+      dryRunInfo:
+        'Die Prüfung zeigt geplante Datenbankänderungen. „Einstellungen übernehmen“ speichert direkt.',
       destructiveInfo:
-        'Diese Wiederherstellung kann Zeilen aus ausgewaehlten Tabellen loeschen. Die Bestaetigung ist erforderlich.',
+        'Diese Wiederherstellung kann Zeilen aus den ausgewählten Tabellen löschen. Gib zur Bestätigung den Text ein.',
       restoreDatabase: 'Datenbank wiederherstellen',
-      restoreSettings: 'Einstellungen wiederherstellen',
-      restoreResult: 'Ergebnis der Wiederherstellung',
-      restoreErrors: 'Warnungen der Wiederherstellung',
+      checkDatabase: 'Datenbank prüfen',
+      restoreSettings: 'Einstellungen übernehmen',
+      restoreResult: 'Ergebnis',
+      restoreErrors: 'Warnungen',
       databaseRestoreSummary:
-        '{restored_rows} Zeilen wiederhergestellt, {skipped_rows} uebersprungen, {deleted_rows} geloescht.',
+        '{restored_rows} Zeilen übernommen, {skipped_rows} übersprungen, {deleted_rows} gelöscht.',
       settingsRestoreSummary:
-        '{restored_count} Einstellungen wiederhergestellt, {skipped_count} uebersprungen.',
-    },
-    success: {
-      saved: 'Einstellungen erfolgreich gespeichert',
+        '{restored_count} Einstellungen übernommen, {skipped_count} übersprungen.',
     },
     errors: {
       loadFailed: 'Einstellungen konnten nicht geladen werden',
@@ -1254,6 +1288,13 @@ export default {
 
   // Viewing History
   viewingHistory: {
+    today: 'Heute',
+    allMedia: 'Alle Medien',
+    mediaFilter: 'Medientyp',
+    entries: 'Ein Eintrag | {n} Einträge',
+    again: 'Nochmal abspielen',
+    noMatches: 'Keine Einträge für diese Auswahl',
+    retry: 'Erneut versuchen',
     gameDownload: 'Zum Download',
     gameUnknown: 'Status unbekannt',
     title: 'Abspielhistorie',
@@ -1298,7 +1339,7 @@ export default {
       all: 'Alle',
       movies: 'Filme',
       episodes: 'Episoden',
-      inProgress: 'Läuft noch',
+      inProgress: 'Angefangen',
     },
     col: {
       title: 'Titel',
@@ -2738,8 +2779,16 @@ export default {
     keepPassword: 'Leer lassen, um das Passwort beizubehalten.',
     connections: 'Maximale Verbindungen',
     network: 'Serveradresse',
+    link: 'Streamarr Link',
+    linkText:
+      'Mit Streamarr Link erreichst du deinen Server auch unterwegs, ohne am Router Ports freizugeben. Während der Pilotphase ist Link für alle kostenlos.',
+    linkServices:
+      'Du kannst den Fernzugriff und ein Relay für Spiele getrennt einschalten. Das Relay hilft, wenn keine direkte Verbindung möglich ist. Verschlüsselte Datenbanksicherungen richtest du unter Administration → Streamarr Link ein. Mediendateien sind von der Sicherung ausgeschlossen.',
+    linkChoice:
+      'Link ist optional. Mit „Weiter“ kannst du die Einrichtung ohne Verbindung abschließen. Streamarr bleibt kostenlos selbst hostbar.',
+    linkGaming: 'Spiele unterwegs',
     networkText:
-      'Speichere die Adresse für Einladungen und Anmeldungen. Richte für externen Zugriff zuerst einen Reverse Proxy mit HTTPS ein. Diese Einstellung öffnet keine Ports.',
+      'Diese Adresse dient für Einladungen und Anmeldungen. Für den Zugriff von unterwegs kannst du im nächsten Schritt Streamarr Link einrichten oder einen eigenen HTTPS-Reverse-Proxy nutzen. Hier werden keine Ports geöffnet.',
     invalidUrl: 'Gib eine vollständige HTTP- oder HTTPS-Adresse ohne Pfad an.',
     saved: 'Serveradresse gespeichert',
     finish: 'Übersicht',

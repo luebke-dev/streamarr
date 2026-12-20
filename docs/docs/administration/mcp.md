@@ -9,7 +9,7 @@ You can use MCP on your own server without a [Streamarr Link](https://streamarr.
 ## Prepare the server
 
 1. Configure HTTPS for your own Streamarr hostname, for example `https://media.example.org`. The client must be able to reach it. A cloud-hosted client cannot use your LAN address.
-2. Set **Administration → Setup → Server address** to that exact origin and restart the API workers. A saved address overrides `APP_URL`. The API validates the Host and any Origin header against the configured address.
+2. Set **Administration → Settings → General → Server address** to that exact origin and restart the API workers. A saved address overrides `APP_URL`. The API validates the Host and any Origin header against the configured address.
 3. Forward `/api/mcp` to the same web service as the rest of the [Compose deployment](../getting-started/installation.md). Preserve the public Host, including any nonstandard port, and the Authorization, Accept and MCP-Protocol-Version headers. No extra container or port is needed. If the rest of the server is private, expose only this exact path to the client.
 
 ## Connect a client

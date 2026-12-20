@@ -26,6 +26,12 @@
           <strong>{{ value }}</strong>
         </div>
       </div>
+      <RunnerDefaults
+        v-if="data.settings"
+        :settings="data.settings"
+        @saved="applySettings"
+        @refresh="load"
+      />
       <q-expansion-item
         v-if="data.apps.length"
         :label="t('runner.private')"
@@ -87,6 +93,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getRunnerInventory } from 'src/services/gameRuntimesService'
+import RunnerDefaults from './RunnerDefaults.vue'
 const emit = defineEmits(['use-image'])
 const { t } = useI18n()
 const data = ref(null),
@@ -111,6 +118,16 @@ const filtered = computed(() =>
       .includes((query.value || '').trim().toLowerCase()),
   ),
 )
+function applySettings(settings) {
+  if (!data.value) return
+  Object.assign(data.value, {
+    settings,
+    max_sessions: settings.max_sessions_global,
+    per_user: settings.max_sessions_per_user,
+    grace_seconds: settings.reconnect_grace_secs,
+    compositor: settings.gow_compositor,
+  })
+}
 async function load() {
   busy.value = true
   try {

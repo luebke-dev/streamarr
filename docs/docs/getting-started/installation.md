@@ -40,7 +40,7 @@ The init container creates missing secrets and directories under `./data`. Postg
 
 The default host directories are `data/library/movies`, `shows`, `music`, `books` and `games` under the same library root. The server sees them under `/library`. Give the app account (UID 1001) read access to existing media and write access where needed. Init prepares empty root-owned directories and leaves existing files alone. On SELinux systems the shared mounts use `:z`. Use a dedicated data directory.
 
-Follow [Quick Start](quick-start.md) to create the administrator, enable a library and start the first scan. For LAN access set `FRONTEND_BIND` to the server's LAN address in `.env` and set `APP_URL` to the browser origin. For external access terminate HTTPS at a reverse proxy, forward WebSocket upgrades and point the proxy at the web port. The saved server address in Administration takes precedence over `APP_URL`. Restart the stack after changing it so every worker picks it up.
+Follow [Quick Start](quick-start.md) to create the administrator, enable a library and start the first scan. For LAN access set `FRONTEND_BIND` to the server's LAN address before starting Compose. Save the browser address in **Setup → Network**. A saved address takes precedence over the optional `APP_URL` override. For remote access, use Streamarr Link or terminate HTTPS at your own reverse proxy, forward WebSocket upgrades and point the proxy at the web port.
 
 ### Optional services
 
@@ -58,12 +58,14 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 | `search` | Elasticsearch 9.2.0. Without it Streamarr uses PostgreSQL. |
 | `link` | Local TLS gateway for opt-in Streamarr Link remote access. No published ports. |
 | `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
-| `spotify`, `torrent`, `usenet` | Individual downloaders. Configure provider credentials where required. |
+| `spotify`, `torrent`, `usenet` | Individual downloaders. Use the setup assistant to detect the internal downloaders and enter your Usenet provider credentials. |
 | `sabnzbd` | Optional external Usenet client. |
 
 ### Streamarr Link
 
-The hosted pilot at `https://api.streamarr.luebke.dev` is not open yet. If you have access to a Link service, set `STREAMARR_CLOUD_URL` to the control API HTTPS origin in `.env`. Recreate the services with `docker compose up -d --wait`. Open **Admin → Streamarr Link** locally and pair your installation. Relay, remote access and backup are separate choices.
+**Setup → Streamarr Link** lets you pair a server with your account during installation. You can also choose **Continue** and connect later under **Administration → Streamarr Link**. During the pilot Link is free for everyone. Self-hosting remains free with or without a Link account.
+
+Choose **Connect server**, sign in and compare the fingerprint before approving. Pairing alone leaves public access, game relaying and backups off. Enable only the services you want. The API defaults to `https://api.streamarr.luebke.dev`. Only operators using another control service need to override `STREAMARR_CLOUD_URL` with its HTTPS origin.
 
 For remote access, add `link` to your existing `COMPOSE_PROFILES` to use the built-in TLS gateway at `link-gateway:443`. Set `STREAMARR_LINK_GATEWAY` only if you use a different local gateway. Recreate the services. Review network and user permissions before allowing internet access. If you restrict `ALLOWED_HOSTS`, include your assigned hostname. Caddy requests a certificate on the first visit. Use the local address for administration. Disabling access closes the tunnels.
 
@@ -73,17 +75,20 @@ To retrieve a dump, enter its key and use **Retrieve backup**. Protect the decry
 
 ### Your own TURN server
 
-The gaming profile can use an existing TURN relay such as coturn on your own hardware or VPS. No [Streamarr Link](https://streamarr.luebke.dev/link/) account is required. The production Compose file connects to a relay you operate separately. Leave the TURN settings empty for direct connections only.
+The `gaming` profile can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
 
-Set these values in `.env` and replace the example credentials with a dedicated TURN account.
+1. Open **Administration → Game Runtimes → Network and server limits**.
+2. Enable **Use my own TURN server** and enter its endpoint, for example `relay.example.org:3478`. Use a dedicated TURN username and password. WebRTC clients receive these credentials. Never enter an administrator password or a TURN signing secret.
+3. Save and connect from a second network. A reachable private relay takes priority. If you have enabled the Link relay it can supply short-lived credentials. For direct connections only, leave both relays off.
 
-```dotenv
-LIGHTRAYS_TURN_SERVER=relay.example.org:3478
-LIGHTRAYS_TURN_USERNAME=streamarr
-LIGHTRAYS_TURN_PASSWORD='replace-with-a-random-password'
-```
+Keep the password field empty to retain the saved password for the same endpoint and username. Changing either requires you to enter the password again. Turning off your own relay and saving clears its credentials.
 
-Apply with `docker compose --profile gaming up -d lightrays` between gaming sessions. For Helm, use `lightrays.turnServer`, `lightrays.turnUsername` and `lightrays.turnPassword`. WebRTC clients receive the relay credentials. Never enter a server administrator password or a TURN signing secret.
+This panel also controls STUN, global and per-user session limits, disconnect and broadcast grace periods, the idle timeout, WebSocket ticket lifetime, the default game image and the compositor. The running service applies saved settings immediately. New connections pick up the ICE settings and new game launches use the updated image and compositor. The operator controls the set of permitted registries and host mounts.
+
+Lightrays stores the configuration in `runner-settings.json` in its persistent state directory. Treat this file as a secret. Keep this directory in your deployment backup. Link database backups exclude it.
+
+!!! note "Upgrading from environment settings"
+    Update the API and Lightrays with the previous Compose configuration first. Review the inherited values in Game Runtimes and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
 
 Both Lightrays and the player must be able to reach the listener and the advertised relay address. Allow the configured UDP relay port range on the TURN host. When testing from a different network, check for a selected ICE candidate pair with a `relay` candidate in the browser's WebRTC diagnostics. A successful direct connection does not test TURN.
 

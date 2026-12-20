@@ -105,11 +105,6 @@ export async function deleteIndexer(guid) {
 
 // --- Admin dashboard aggregates ---
 
-export async function getSystemSettings() {
-  const response = await api.get('/api/settings/system')
-  return response.data
-}
-
 export async function getStorageOverview() {
   const response = await api.get('/api/settings/storage/overview', { timeout: 120000 })
   return response.data
@@ -123,10 +118,6 @@ export async function getDashboardSummary() {
 export async function getOnlineUsers() {
   const response = await api.get('/api/users/online')
   return response.data
-}
-
-export async function savePublicUrl(app_url) {
-  return (await api.put('/api/settings/system', { app_url })).data
 }
 
 export async function getUsenetProvider() {

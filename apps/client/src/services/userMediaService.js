@@ -39,8 +39,8 @@ export async function searchGamesIgdb(query) {
 }
 
 // --- Viewing history ---
-export async function getViewingHistory(params) {
-  const response = await api.get('/api/viewing-history', { params })
+export async function getViewingHistory(params, signal) {
+  const response = await api.get('/api/viewing-history', { params, signal })
   return response.data
 }
 

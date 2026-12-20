@@ -362,7 +362,6 @@ import ScoringConfigPanel from 'components/admin/ScoringConfigPanel.vue'
 import GameLibraryAudit from 'src/components/admin/GameLibraryAudit.vue'
 import QualityProfilePanel from 'components/admin/QualityProfilePanel.vue'
 import FormBanner from 'src/components/FormBanner.vue'
-import { useRoute, useRouter } from 'vue-router'
 import { logger } from 'src/utils/logger'
 
 const props = defineProps({
@@ -379,8 +378,6 @@ const isTypeName = computed(() => {
 
 const $q = useQuasar()
 const { t } = useI18n()
-const router = useRouter()
-const route = useRoute()
 
 // State
 const library = ref(null)
@@ -553,7 +550,6 @@ const saveSettings = async () => {
     originalSettings.value = { ...settings.value }
     originalNamingSettings.value = { ...namingSettings.value }
     $q.notify({ type: 'positive', message: t('adminLibrary.settingsSaved') })
-    if (route.query.setup === 'libraries') await router.push('/admin/setup?step=libraries')
   } catch (error) {
     logger.error('Failed to save settings:', error)
     $q.notify({ type: 'negative', message: t('setupGuide.failed') })

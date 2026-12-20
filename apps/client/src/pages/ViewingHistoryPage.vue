@@ -1,152 +1,160 @@
 <template>
-  <q-page class="q-pa-md">
-    <div class="row items-center q-mb-md">
-      <div class="col">
-        <h4 class="q-ma-none text-h4">{{ $t('viewingHistory.title') }}</h4>
+  <q-page class="history-page">
+    <div class="history">
+      <header class="heading">
+        <h1>{{ t('viewingHistory.title') }}</h1>
+        <q-btn
+          flat
+          no-caps
+          class="media-filter"
+          icon-right="mdi-chevron-down"
+          :icon="selected.icon"
+          :label="selected.label"
+          :aria-label="t('viewingHistory.mediaFilter') + ' · ' + selected.label"
+        >
+          <q-menu dark auto-close :offset="[0, 6]" class="rounded-borders">
+            <q-list dark padding style="min-width: 205px">
+              <q-item
+                v-for="choice in choices"
+                :key="choice.value"
+                clickable
+                :active="kind === choice.value"
+                active-class="text-light-blue-3"
+                @click="kind = choice.value"
+              >
+                <q-item-section avatar><q-icon :name="choice.icon" size="21px" /></q-item-section>
+                <q-item-section>{{ choice.label }}</q-item-section>
+                <q-item-section v-if="kind === choice.value" side
+                  ><q-icon name="mdi-check" color="primary"
+                /></q-item-section>
+              </q-item>
+            </q-list>
+          </q-menu>
+        </q-btn>
+      </header>
+
+      <nav class="tabs" :aria-label="t('viewingHistory.col.progress')">
+        <button
+          v-for="tab in tabs"
+          :key="tab.key"
+          type="button"
+          :aria-pressed="status === tab.key"
+          @click="status = tab.key"
+        >
+          {{ t('viewingHistory.' + tab.label) }}
+        </button>
+        <span v-if="!loading && !error" class="count">{{
+          t('viewingHistory.entries', total)
+        }}</span>
+      </nav>
+
+      <section v-if="loading && !items.length" aria-busy="true" class="loading">
+        <q-skeleton dark width="90px" height="21px" />
+        <div v-for="n in 4" :key="n" class="skeleton">
+          <q-skeleton dark class="artwork" />
+          <div class="col">
+            <q-skeleton dark type="text" width="56%" /><q-skeleton dark type="text" width="36%" />
+          </div>
+        </div>
+      </section>
+      <section v-else-if="!items.length && !error" class="notice">
+        <q-icon name="mdi-history" size="42px" />
+        <p>{{ t(filtered ? 'viewingHistory.noMatches' : 'viewingHistory.empty') }}</p>
+        <q-btn v-if="filtered" no-caps flat :label="t('common.reset')" @click="reset" />
+      </section>
+
+      <section v-for="group in groups" :key="group.id" class="day">
+        <h2>{{ group.label }}</h2>
+        <ul>
+          <li v-for="entry in group.entries" :key="entry.row.guid">
+            <button
+              type="button"
+              class="watch"
+              :data-couch-item="entry.row.guid"
+              :aria-label="entry.action + ' · ' + entry.accessibleTitle"
+              @click="navigateToPlay(entry.row)"
+              @tv-play.stop="navigateToPlay(entry.row)"
+            >
+              <span class="artwork" :class="{ square: entry.type === 'music' }">
+                <ArtworkImage v-if="entry.art" :src="entry.art" alt="" no-spinner>
+                  <template #error
+                    ><q-icon class="absolute-center" :name="entry.icon" size="28px"
+                  /></template>
+                </ArtworkImage>
+                <q-icon v-else :name="entry.icon" size="28px" />
+                <span class="play-icon"
+                  ><q-icon :name="entry.row.is_completed ? 'mdi-replay' : 'mdi-play'" size="21px"
+                /></span>
+              </span>
+              <span class="copy">
+                <span class="title">{{ entry.title }}</span>
+                <span v-if="entry.subtitle" class="secondary">{{ entry.subtitle }}</span>
+                <span class="meta"
+                  ><time :datetime="entry.row.last_watched_at">{{ entry.time }}</time>
+                  <span v-if="entry.completed" class="completed"
+                    ><q-icon name="mdi-check" size="15px" />{{
+                      t('viewingHistory.completed')
+                    }}</span
+                  >
+                  <span v-else-if="entry.progress">{{ entry.label }}</span>
+                </span>
+                <q-linear-progress
+                  v-if="entry.progress && !entry.completed"
+                  :value="entry.progress / 100"
+                  :aria-label="t('common.posterProgress')"
+                  rounded
+                  size="4px"
+                  track-color="grey-8"
+                  class="progress"
+                />
+              </span>
+              <span class="action">{{ entry.action }}</span>
+            </button>
+            <q-btn
+              flat
+              round
+              class="remove"
+              icon="mdi-delete-outline"
+              :disable="loading"
+              :aria-label="t('viewingHistory.delete') + ' · ' + entry.accessibleTitle"
+              @click="target = entry"
+            >
+              <q-tooltip>{{ t('viewingHistory.delete') }}</q-tooltip>
+            </q-btn>
+          </li>
+        </ul>
+      </section>
+      <div v-if="error" class="notice" role="alert">
+        <p>{{ t('viewingHistory.loadError') }}</p>
+        <q-btn flat no-caps icon="mdi-refresh" :label="t('viewingHistory.retry')" @click="load()" />
+      </div>
+      <div v-else-if="items.length && items.length < total" class="more">
+        <q-btn
+          flat
+          no-caps
+          icon-right="mdi-chevron-down"
+          :label="t('viewingHistory.loadMore')"
+          :loading="loading"
+          @click="load()"
+        />
       </div>
     </div>
-
-    <!-- Table -->
-    <q-table
-      :rows="historyItems"
-      :columns="columns"
-      row-key="guid"
-      flat
-      bordered
-      dark
-      :loading="loading && historyItems.length === 0"
-      :rows-per-page-options="[]"
-      hide-pagination
-    >
-      <!-- Title column -->
-      <template #body-cell-title="{ row }">
-        <q-td>
-          <div class="row no-wrap items-center q-gutter-sm">
-            <q-avatar square size="48px">
-              <ArtworkImage
-                :src="getPosterUrl(row)"
-                :alt="getTitle(row)"
-                style="object-fit: cover; width: 100%; height: 100%"
-              />
-            </q-avatar>
-            <div>
-              <div class="text-body2">{{ getTitle(row) }}</div>
-              <q-chip
-                dense
-                size="sm"
-                :color="typeChipMeta(row.content_type).color"
-                text-color="white"
-                :icon="typeChipMeta(row.content_type).icon"
-                class="q-ml-none q-mt-xs"
-              />
-            </div>
-          </div>
-        </q-td>
-      </template>
-
-      <!-- Progress column -->
-      <template #body-cell-progress="{ row }">
-        <q-td>
-          <div v-if="row.is_completed">
-            <q-chip dense size="sm" color="positive" text-color="white" icon="mdi-check-circle">
-              {{ $t('viewingHistory.completed') }}
-            </q-chip>
-          </div>
-          <div v-else-if="row.progress_percentage > 0">
-            <q-linear-progress
-              :value="row.progress_percentage / 100"
-              color="primary"
-              track-color="grey-8"
-              size="6px"
-              rounded
-              class="q-mb-xs"
-              style="width: 120px"
-            />
-            <div class="text-caption text-grey-5">
-              {{ Math.round(row.progress_percentage) }}%
-              <span v-if="row.progress_seconds">
-                · {{ formatWatchTime(row.progress_seconds) }}</span
-              >
-              <span v-if="row.duration_seconds">
-                / {{ formatWatchTime(row.duration_seconds) }}</span
-              >
-            </div>
-          </div>
-          <div v-else class="text-grey-7 text-caption">-</div>
-        </q-td>
-      </template>
-
-      <!-- Date column -->
-      <template #body-cell-last_watched="{ row }">
-        <q-td class="text-caption text-grey-5">{{ formatDate(row.last_watched_at) }}</q-td>
-      </template>
-
-      <!-- Actions column -->
-      <template #body-cell-actions="{ row }">
-        <q-td>
-          <q-btn
-            flat
-            dense
-            size="sm"
-            color="primary"
-            :icon="row.is_completed ? 'mdi-replay' : 'mdi-play'"
-            :label="
-              row.is_completed ? $t('viewingHistory.watchAgain') : $t('viewingHistory.continue')
-            "
-            @click="playItem(row)"
-          />
-          <q-btn
-            flat
-            dense
-            size="sm"
-            color="grey-6"
-            icon="mdi-delete-outline"
-            class="q-ml-xs"
-            @click="confirmDelete(row)"
-          >
-            <q-tooltip>{{ $t('viewingHistory.delete') }}</q-tooltip>
-          </q-btn>
-        </q-td>
-      </template>
-
-      <!-- Empty state -->
-      <template #no-data>
-        <div class="full-width text-center q-pa-xl">
-          <q-icon name="mdi-history" size="4rem" color="grey-5" />
-          <div class="text-grey-5 q-mt-md">{{ $t('viewingHistory.empty') }}</div>
-        </div>
-      </template>
-    </q-table>
-
-    <!-- Load More -->
-    <div v-if="hasMore" class="text-center q-mt-md">
-      <q-btn
-        outline
-        color="primary"
-        icon="mdi-chevron-down"
-        :label="$t('viewingHistory.loadMore')"
-        :loading="loading"
-        @click="loadMore"
-      />
-    </div>
-
-    <!-- Delete Confirm Dialog -->
-    <q-dialog v-model="deleteDialog">
-      <q-card style="min-width: 300px">
+    <q-dialog :model-value="!!target" :persistent="deleting" @hide="target = null">
+      <q-card dark class="delete-dialog">
         <q-card-section>
-          <div class="text-h6">{{ $t('viewingHistory.deleteConfirmTitle') }}</div>
-        </q-card-section>
-        <q-card-section class="q-pt-none text-grey-4">
-          {{ $t('viewingHistory.deleteConfirmText') }}
+          <h2>{{ t('viewingHistory.deleteConfirmTitle') }}</h2>
+          <strong>{{ target?.accessibleTitle }}</strong>
+          <p>{{ t('viewingHistory.deleteConfirmText') }}</p>
         </q-card-section>
         <q-card-actions align="right">
-          <q-btn flat :label="$t('common.cancel')" v-close-popup />
+          <q-btn flat no-caps :label="t('common.cancel')" :disable="deleting" v-close-popup />
           <q-btn
             flat
+            no-caps
             color="negative"
-            :label="$t('common.delete')"
+            :label="t('viewingHistory.delete')"
             :loading="deleting"
-            @click="deleteItem"
+            @click="forget"
           />
         </q-card-actions>
       </q-card>
@@ -155,174 +163,485 @@
 </template>
 
 <script setup>
-import ArtworkImage from 'src/components/ArtworkImage.vue'
-import { ref, computed, watch, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch, onBeforeUnmount } from 'vue'
+import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import {
-  getViewingHistory,
-  deleteViewingHistoryItem,
-} from 'src/services/userMediaService'
-import { getTmdbImageUrl, formatWatchTime } from 'src/composables/useMediaFormatters'
-import { historyPosterUrl } from 'src/utils/posters'
+import ArtworkImage from 'src/components/ArtworkImage.vue'
+import { useViewingHistory } from 'src/composables/useViewingHistory'
+import { formatTime, formatEpisodeTitle, playbackTypeFor } from 'src/composables/useMediaFormatters'
+import { getViewingHistory } from 'src/services/userMediaService'
 
-const router = useRouter()
-const { t } = useI18n()
-
-const historyItems = ref([])
+const { t, locale } = useI18n()
+const $q = useQuasar()
+const { getPosterUrl, getTitle, navigateToPlay, removeItem } = useViewingHistory()
+const items = ref([])
+const total = ref(0)
+const kind = ref('')
+const status = ref('')
 const loading = ref(false)
-const activeFilter = ref('all')
-const currentPage = ref(1)
-const totalPages = ref(1)
-const deleteDialog = ref(false)
+const error = ref(false)
+const target = ref(null)
 const deleting = ref(false)
-const itemToDelete = ref(null)
+const pageSize = 20
+let request
 
-const hasMore = computed(() => currentPage.value < totalPages.value)
-
-const columns = [
-  { name: 'title', label: t('viewingHistory.col.title'), field: 'title', align: 'left' },
-  {
-    name: 'progress',
-    label: t('viewingHistory.col.progress'),
-    field: 'progress_percentage',
-    align: 'left',
-  },
-  {
-    name: 'last_watched',
-    label: t('viewingHistory.col.lastWatched'),
-    field: 'last_watched_at',
-    align: 'left',
-  },
-  { name: 'actions', label: '', field: 'actions', align: 'right' },
+const tabs = [
+  { key: '', label: 'filter.all' },
+  { key: 'in_progress', label: 'filter.inProgress' },
+  { key: 'completed', label: 'completed' },
 ]
+const choices = computed(() => [
+  { value: '', icon: 'mdi-filter-variant', label: t('viewingHistory.allMedia') },
+  { value: 'movie', icon: 'mdi-movie-open-outline', label: t('movies') },
+  { value: 'episode', icon: 'mdi-television-play', label: t('shows') },
+  { value: 'game', icon: 'mdi-controller', label: t('games') },
+  { value: 'music', icon: 'mdi-music-note', label: t('music') },
+  { value: 'book', icon: 'mdi-book-open-page-variant-outline', label: t('books') },
+])
+const selected = computed(() => choices.value.find((c) => c.value === kind.value))
+const filtered = computed(() => Boolean(kind.value || status.value))
+function reset() {
+  kind.value = ''
+  status.value = ''
+}
 
-const loadHistory = async (append = false) => {
-  loading.value = true
-  try {
-    const params = { page: currentPage.value, per_page: 20 }
-    if (activeFilter.value === 'movie') params.content_type = 'movie'
-    else if (activeFilter.value === 'episode') params.content_type = 'episode'
-
-    const data = await getViewingHistory(params)
-    let items = data.items || []
-
-    if (activeFilter.value === 'in_progress') {
-      items = items.filter((i) => !i.is_completed && i.progress_percentage > 0)
+const groups = computed(() => {
+  const byDay = new Map()
+  const day = new Intl.DateTimeFormat(locale.value, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+  })
+  const time = new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' })
+  const today = new Date()
+  const yesterday = new Date(today)
+  yesterday.setDate(today.getDate() - 1)
+  for (const row of items.value) {
+    const date = new Date(row.last_watched_at)
+    const valid = Number.isFinite(date.getTime())
+    const id = date.toDateString()
+    if (!byDay.has(id)) {
+      const label =
+        id === today.toDateString()
+          ? t('viewingHistory.today')
+          : id === yesterday.toDateString()
+            ? t('viewingHistory.yesterday')
+            : valid
+              ? day.format(date)
+              : t('common.unknown')
+      byDay.set(id, { id, label, entries: [] })
     }
-
-    if (append) historyItems.value.push(...items)
-    else historyItems.value = items
-
-    totalPages.value = data.total_pages || 1
-  } catch {
-    // silently ignore
-  } finally {
-    loading.value = false
+    byDay.get(id).entries.push(describe(row, valid ? time.format(date) : ''))
   }
-}
-
-const loadMore = async () => {
-  currentPage.value++
-  await loadHistory(true)
-}
-
-watch(activeFilter, () => {
-  currentPage.value = 1
-  loadHistory(false)
+  return [...byDay.values()]
 })
 
-const getPosterUrl = (item) => {
-  const media = item.media_item
-  if (!media) return '/icons/favicon-128x128.png'
-  const overlay = historyPosterUrl(item)
-  if (overlay) return overlay
-  if (media.backdrop_path) return getTmdbImageUrl(media.backdrop_path, 'w780')
-  if (media.poster_path) return getTmdbImageUrl(media.poster_path, 'w500')
-  return '/icons/favicon-128x128.png'
-}
-
-const typeChipMeta = (contentType) => {
-  switch (contentType) {
-    case 'movie':
-      return { color: 'blue-grey-8', icon: 'mdi-movie-open' }
-    case 'games':
-      return { color: 'green-8', icon: 'mdi-controller' }
-    case 'songs':
-      return { color: 'teal-8', icon: 'mdi-music' }
-    case 'books':
-      return { color: 'brown-8', icon: 'mdi-book-open-page-variant' }
-    default:
-      return { color: 'purple-8', icon: 'mdi-television-play' }
+function describe(row, time) {
+  const media = row.media_item
+  const type = playbackTypeFor(row.content_type)
+  const choice = choices.value.find((c) => c.value === type)
+  const episode = type === 'episode' && row.show_title
+  const accessibleTitle = getTitle(row, t('common.unknown'))
+  const title = episode || accessibleTitle
+  const subtitle = episode
+    ? formatEpisodeTitle({
+        includeShow: false,
+        seasonNumber: row.season_number,
+        episodeNumber: row.episode_number,
+        episodeTitle: media?.title,
+      })
+    : [
+        t('searchResultsPage.' + ({ music: 'track', episode: 'show' }[type] ?? type)),
+        media?.release_date?.slice(0, 4),
+      ]
+        .filter(Boolean)
+        .join(' · ')
+  const completed = row.is_completed
+  const progress =
+    type === 'game' ? 0 : Math.min(100, Math.max(0, Math.round(row.progress_percentage || 0)))
+  const label =
+    type === 'book' || !row.duration_seconds
+      ? progress + '%'
+      : formatTime(row.progress_seconds) + ' / ' + formatTime(row.duration_seconds)
+  const action = completed
+    ? 'again'
+    : { game: 'continuePlaying', music: 'continueListening', book: 'continueReading' }[type] ||
+      'continue'
+  return {
+    row,
+    type,
+    time,
+    title,
+    accessibleTitle,
+    subtitle,
+    completed,
+    progress,
+    label,
+    action: t('viewingHistory.' + action),
+    icon: choice.icon,
+    art: getPosterUrl(row, { preferBackdrop: false, fallback: null }),
   }
 }
 
-// Maps viewing-history content_type (plural, from MediaType) to the
-// singular ?type= param PlayPage expects.
-const PLAY_TYPE = {
-  movie: 'movie',
-  episode: 'episode',
-  games: 'game',
-  songs: 'music',
-  books: 'book',
-}
-
-const getTitle = (item) => {
-  if (item.content_type === 'movie')
-    return item.media_item?.title || t('viewingHistory.unknownMovie')
-  if (item.content_type === 'games')
-    return item.media_item?.title || t('viewingHistory.unknownGame')
-  const episodeTitle = item.media_item?.title
-  const showTitle = item.show_title
-  const s = item.season_number
-  const e = item.episode_number
-  if (showTitle && s != null && e != null) {
-    const code = `S${String(s).padStart(2, '0')}E${String(e).padStart(2, '0')}`
-    return episodeTitle ? `${showTitle} - ${code}: ${episodeTitle}` : `${showTitle} - ${code}`
+async function load() {
+  request?.abort()
+  const active = new AbortController()
+  request = active
+  loading.value = true
+  error.value = false
+  const offset = Math.floor(items.value.length / pageSize) * pageSize
+  try {
+    const data = await getViewingHistory(
+      {
+        page: offset / pageSize + 1,
+        per_page: pageSize,
+        ...(kind.value ? { content_type: kind.value } : {}),
+        ...(status.value ? { status: status.value } : {}),
+      },
+      active.signal,
+    )
+    if (active.signal.aborted) return
+    const combined = [...items.value.slice(0, offset), ...data.items]
+    items.value = [...new Map(combined.map((row) => [row.guid, row])).values()]
+    total.value = data.total
+  } catch {
+    if (!active.signal.aborted) error.value = true
+  } finally {
+    if (!active.signal.aborted) loading.value = false
   }
-  return episodeTitle || t('viewingHistory.unknownEpisode')
 }
 
-const formatDate = (dateStr) => {
-  const date = new Date(dateStr)
-  const now = new Date()
-  const diffH = Math.floor((now - date) / (1000 * 60 * 60))
-  if (diffH < 1) return t('viewingHistory.justNow')
-  if (diffH < 24) return t('viewingHistory.hoursAgo', { n: diffH })
-  const diffD = Math.floor(diffH / 24)
-  if (diffD === 1) return t('viewingHistory.yesterday')
-  if (diffD < 7) return t('viewingHistory.daysAgo', { n: diffD })
-  return date.toLocaleDateString(undefined, { day: '2-digit', month: '2-digit', year: 'numeric' })
-}
-
-const playItem = (item) => {
-  const guid =
-    item.content_type === 'episode'
-      ? item.episode_guid
-      : item.movie_guid || item.media_item?.guid
-  const type = PLAY_TYPE[item.content_type] || item.content_type
-  router.push({ path: `/play/${guid}`, query: { type } })
-}
-
-const confirmDelete = (item) => {
-  itemToDelete.value = item
-  deleteDialog.value = true
-}
-
-const deleteItem = async () => {
-  if (!itemToDelete.value) return
+async function forget() {
+  if (!target.value || deleting.value) return
   deleting.value = true
   try {
-    await deleteViewingHistoryItem(itemToDelete.value.guid)
-    historyItems.value = historyItems.value.filter((i) => i.guid !== itemToDelete.value.guid)
-    deleteDialog.value = false
-  } catch {
-    // silently ignore
+    if (await removeItem(target.value.row, items)) {
+      total.value = Math.max(0, total.value - 1)
+      target.value = null
+      if (!items.value.length && total.value) void load()
+    } else {
+      $q.notify({ type: 'negative', message: t('viewingHistory.deleteError') })
+    }
   } finally {
     deleting.value = false
-    itemToDelete.value = null
   }
 }
-
-onMounted(() => loadHistory())
+watch(
+  [kind, status],
+  () => {
+    items.value = []
+    total.value = 0
+    void load()
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => request?.abort())
 </script>
+
+<style lang="scss" scoped>
+.history-page {
+  padding: clamp(20px, 3vw, 48px) clamp(16px, 4vw, 72px) 60px;
+  color: #f5f6f8;
+  background: #000;
+  --line: #ffffff19;
+  --muted: #a4a8b2;
+  --accent: #82bcff;
+}
+.history {
+  max-width: 1020px;
+  margin: 0 auto;
+}
+.heading,
+.tabs,
+.day li,
+.meta,
+.completed,
+.skeleton {
+  display: flex;
+  align-items: center;
+}
+.heading {
+  justify-content: space-between;
+  gap: 12px;
+}
+h1,
+h2 {
+  line-height: 1.2;
+  font-weight: 700;
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+h1 {
+  font-size: clamp(23px, 3vw, 32px);
+}
+h2 {
+  font-size: 19px;
+}
+.media-filter {
+  background: #17191e;
+  border-radius: 12px;
+  min-height: 44px;
+}
+.tabs {
+  border-bottom: 1px solid var(--line);
+  margin-top: 16px;
+  gap: clamp(16px, 3vw, 30px);
+}
+button {
+  cursor: pointer;
+  background: none;
+  color: inherit;
+  border: 0;
+  padding: 0;
+  text-align: left;
+  font: inherit;
+}
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+.tabs button {
+  min-height: 46px;
+  color: var(--muted);
+  font-weight: 600;
+  position: relative;
+}
+.tabs button[aria-pressed='true'] {
+  color: white;
+}
+.tabs button[aria-pressed='true']::after {
+  content: '';
+  position: absolute;
+  bottom: -1px;
+  left: 0;
+  right: 0;
+  height: 3px;
+  border-radius: 5px;
+  background: var(--accent);
+}
+.count {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.day,
+.loading {
+  margin-top: 32px;
+}
+ul {
+  padding: 0;
+  margin: 10px 0 0;
+  list-style: none;
+}
+.day li {
+  gap: 16px;
+  border-bottom: 1px solid var(--line);
+  padding: 12px 0;
+}
+.day li:last-child {
+  border-bottom: 0;
+}
+.watch {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  flex: 1;
+  align-items: center;
+  gap: 20px;
+  min-width: 0;
+}
+.artwork {
+  width: 72px;
+  aspect-ratio: 2/3;
+  position: relative;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: #17191e;
+  color: var(--muted);
+}
+.artwork :deep(.q-img) {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+}
+.artwork.square {
+  aspect-ratio: 1;
+}
+.play-icon {
+  position: absolute;
+  inset: auto 5px 5px auto;
+  display: grid;
+  place-items: center;
+  background: #000b;
+  color: white;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+}
+.copy {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+.title,
+.secondary {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.title {
+  font-size: 18px;
+  font-weight: 600;
+  line-height: 1.32;
+}
+.secondary {
+  font-size: 14px;
+  color: #c5c8cf;
+}
+.meta,
+.secondary {
+  line-height: 1.35;
+}
+.meta {
+  font-size: 13px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  gap: 12px;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.meta time:not(:last-child)::after {
+  content: '·';
+  margin-left: 0.6em;
+}
+.completed {
+  gap: 4px;
+  color: #92c7f5;
+}
+.progress {
+  margin-top: 5px;
+  max-width: 270px;
+  color: var(--accent);
+}
+.action {
+  color: #dfe3eb;
+  font-weight: 600;
+  border: 1px solid #ffffff24;
+  border-radius: 24px;
+  padding: 8px 18px;
+  font-size: 14px;
+}
+.watch:is(:hover, :focus-visible) .action {
+  color: #000;
+  background: white;
+}
+.watch:is(:hover, :focus-visible) .play-icon {
+  background: white;
+  color: #101113;
+}
+.remove {
+  color: var(--muted);
+}
+.remove:is(:hover, :focus-visible) {
+  color: #ff9090;
+}
+.skeleton {
+  padding: 16px 0;
+  gap: 18px;
+}
+.notice,
+.more {
+  text-align: center;
+  padding: 32px 0;
+}
+.notice {
+  color: var(--muted);
+  margin: 7vh auto;
+}
+.notice p {
+  margin: 12px auto;
+}
+.notice :deep(.q-btn),
+.more {
+  color: var(--accent);
+}
+.delete-dialog {
+  width: 410px;
+  max-width: calc(100vw - 32px);
+  border-radius: 16px;
+  background: #15171c;
+  padding: 8px;
+}
+.delete-dialog h2 {
+  margin-bottom: 18px;
+}
+.delete-dialog p {
+  color: #c5c8cf;
+  margin: 6px 0 0;
+}
+@media (max-width: 660px) {
+  .action {
+    display: none;
+  }
+  .watch {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 14px;
+  }
+  .day li {
+    gap: 6px;
+  }
+  .day,
+  .loading {
+    margin-top: 23px;
+  }
+  h2 {
+    font-size: 17px;
+  }
+  .artwork {
+    width: 64px;
+  }
+  .title {
+    font-size: 16px;
+  }
+  .meta,
+  .secondary {
+    font-size: 12px;
+  }
+  .meta {
+    gap: 7px;
+    row-gap: 2px;
+  }
+  .media-filter {
+    font-size: 13px;
+    padding: 0 10px;
+  }
+  .media-filter :deep(.q-icon:first-child) {
+    display: none;
+  }
+  .media-filter :deep(.q-icon:last-child) {
+    margin-left: 4px;
+  }
+  .progress {
+    max-width: 180px;
+  }
+}
+@media (max-width: 480px) {
+  .count {
+    display: none;
+  }
+}
+@media (max-width: 359px) {
+  .heading {
+    flex-wrap: wrap;
+  }
+  .artwork {
+    width: 54px;
+  }
+  .watch {
+    gap: 10px;
+  }
+}
+</style>
