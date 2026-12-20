@@ -40,10 +40,13 @@ function mountPage() {
         this.callback = callback
       }
       observe(target) {
-        intersect = (isIntersecting = true) => this.callback([{ target, isIntersecting }])
+        intersect = (isIntersecting = true) => this.callback([{ target, isIntersecting }], this)
       }
       unobserve() {
         intersect = null
+      }
+      disconnect() {
+        this.unobserve()
       }
     },
   )
