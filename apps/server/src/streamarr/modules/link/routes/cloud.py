@@ -34,7 +34,7 @@ async def remote(private, action, approval=""):
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         raise HTTPException(
-            status if status in (409, 507) else 502, "Cloud request rejected"
+            409 if status == 409 else 502, "Cloud request rejected"
         ) from exc
     except (httpx.HTTPError, ValueError, OSError) as exc:
         raise HTTPException(503, "Cloud unavailable") from exc
@@ -47,8 +47,6 @@ async def status(current_user: CurrentSuperuser, response: Response):
 
 async def _cloud_status(response: Response):
     response.headers["Cache-Control"] = "no-store"
-    if not os.getenv("STREAMARR_CLOUD_URL"):
-        return {"configured": False}
     endpoint = cloud.origin()
     private = cloud.key()
     if not private:
@@ -142,7 +140,6 @@ async def permit_certificate(domain: str):
     """Caddy on-demand TLS permission check. Never authorize a wildcard."""
     if (
         link_remote.gateway_configured()
-        and os.getenv("STREAMARR_CLOUD_URL")
         and (private := cloud.key())
     ):
         data = link_remote.enabled(private)

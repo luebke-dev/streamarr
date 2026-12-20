@@ -1,11 +1,48 @@
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
+from unittest.mock import ANY, AsyncMock
 
 import pytest
 from fastapi import Response
 
 from streamarr.modules.admin.routes.system import link_route
 from streamarr.modules.link.services import cloud, link_remote
+
+
+@pytest.mark.parametrize("value", [None, "", "   "])
+async def test_default_link_address_does_not_contact_service_before_start(
+    monkeypatch, tmp_path, value
+):
+    from streamarr.modules.link.routes.cloud import Command, change, status
+
+    if value is None:
+        monkeypatch.delenv("STREAMARR_CLOUD_URL", raising=False)
+    else:
+        monkeypatch.setenv("STREAMARR_CLOUD_URL", value)
+    monkeypatch.setenv("STREAMARR_CLOUD_DIR", str(tmp_path))
+    remote = AsyncMock(return_value={"connected": False})
+    monkeypatch.setattr(cloud, "request", remote)
+    response = Response()
+    result = await status(None, response)
+    assert result == {
+        "configured": True,
+        "connected": False,
+        "endpoint": "https://api.streamarr.luebke.dev",
+    }
+    assert "no-store" in response.headers["Cache-Control"]
+    remote.assert_not_awaited()
+    assert not list(tmp_path.iterdir())
+    result = await change(Command(action="start"), None, response)
+    assert result["url"].startswith("https://api.streamarr.luebke.dev/connect?key=")
+    assert not any(
+        result.get(key) for key in ["connected", "relay", "daily", "remote_enabled"]
+    )
+    remote.assert_awaited_once_with(ANY, "status", "")
+    assert cloud.fingerprint(cloud.key()) == result["fingerprint"]
+
+
+def test_link_preserves_custom_https_origin(monkeypatch):
+    monkeypatch.setenv("STREAMARR_CLOUD_URL", " https://link.example.org:8443/ ")
+    assert cloud.origin() == "https://link.example.org:8443"
 
 
 @pytest.mark.asyncio

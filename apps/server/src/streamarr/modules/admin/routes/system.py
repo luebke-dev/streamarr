@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import platform
 import re
 from datetime import UTC, datetime
@@ -110,7 +109,6 @@ async def link_route(
     if (
         (user.is_superuser or permissions.remote_access_enabled)
         and link_remote.gateway_configured()
-        and os.getenv("STREAMARR_CLOUD_URL")
         and (private := cloud.key())
         and (data := link_remote.enabled(private))
         and await link_remote.allowed()

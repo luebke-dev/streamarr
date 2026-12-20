@@ -79,18 +79,17 @@ async def lifespan(_app: FastAPI):
         metrics_sampler_loop(metrics_stop_event),
         name="streamarr-metrics-sampler",
     )
-    connector = None
-    if os.getenv("STREAMARR_CLOUD_URL"):
-        from streamarr.modules.link.services.link_remote import supervise
+    # Watch the local opt-in marker so connecting from the setup wizard works
+    # immediately. No remote connection is opened without that marker.
+    from streamarr.modules.link.services.link_remote import supervise
 
-        connector = asyncio.create_task(supervise(), name="link-connector")
+    connector = asyncio.create_task(supervise(), name="link-connector")
     try:
         async with mcp_lifespan(_app):
             yield
     finally:
-        if connector:
-            connector.cancel()
-            await asyncio.gather(connector, return_exceptions=True)
+        connector.cancel()
+        await asyncio.gather(connector, return_exceptions=True)
         metrics_stop_event.set()
         if metrics_task:
             metrics_task.cancel()

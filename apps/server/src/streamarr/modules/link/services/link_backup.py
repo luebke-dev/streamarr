@@ -149,8 +149,6 @@ async def recover(private, key, uid):
 
 
 async def nightly(file):
-    if not os.getenv("STREAMARR_CLOUD_URL"):
-        return
     private = cloud.key()
     if private and schedule_path(private).is_file():
         await upload(private, schedule_path(private).read_text(), Path(file))

@@ -18,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
+DEFAULT_ORIGIN = "https://api.streamarr.luebke.dev"
 
 
 def encode(data: bytes) -> str:
@@ -25,7 +26,9 @@ def encode(data: bytes) -> str:
 
 
 def origin() -> str:
-    url = os.environ.get("STREAMARR_CLOUD_URL", "").rstrip("/")
+    # Simply knowing the service address does not create an installation
+    # identity. Only the local administrator's start action does that.
+    url = (os.getenv("STREAMARR_CLOUD_URL", "").strip() or DEFAULT_ORIGIN).rstrip("/")
     parts = urlsplit(url)
     if (
         parts.scheme != "https"
@@ -201,11 +204,7 @@ async def game_ice(
         # A preflight has no game or relay slot to mutate. Only return
         # reachable relay options and never disclose private LAN credentials.
         public = [item for item in _fallback_ice(ice or [], True) if has_turn([item], True)]
-        if (
-            public
-            or not os.getenv("STREAMARR_CLOUD_URL")
-            or not lightrays.LIGHTRAYS_JWT_SECRET
-        ):
+        if public or not lightrays.LIGHTRAYS_JWT_SECRET:
             return public
         private = key()
         if private is None or not relay_enabled(private):
@@ -213,11 +212,7 @@ async def game_ice(
         lease = await _turn_lease(private)
         return [{k: lease[k] for k in ("urls", "username", "credential")}]
 
-    if (
-        not os.getenv("STREAMARR_CLOUD_URL")
-        or not lightrays.LIGHTRAYS_JWT_SECRET
-        or has_turn(ice or [], via_link)
-    ):
+    if not lightrays.LIGHTRAYS_JWT_SECRET or has_turn(ice or [], via_link):
         return _fallback_ice(ice, via_link)
     try:
         private = key()
