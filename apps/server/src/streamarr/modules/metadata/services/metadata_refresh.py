@@ -5,7 +5,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
@@ -20,6 +20,9 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.media.services.media_hierarchy import episode_type, season_type
 from streamarr.modules.metadata.providers.base import MetadataBase, NormalizedMetadata
+
+if TYPE_CHECKING:
+    from streamarr.modules.media.services.media import MediaService
 
 logger = logging.getLogger(__name__)
 
@@ -113,6 +116,90 @@ class MetadataService:
     def __init__(self, db: AsyncSession):
         self.db = db
 
+    async def _needs_season_tree(
+        self, item: MediaItem, load_tree: bool, sync_existing_shows: bool
+    ) -> bool:
+        if not load_tree or sync_existing_shows:
+            return load_tree
+        # Interactive search can leave a show without children. A second worker
+        # should skip the fetch once the first has populated the season tree.
+        child = await self.db.scalar(
+            select(MediaItem.guid).where(MediaItem.parent_guid == item.guid).limit(1)
+        )
+        return child is None
+
+    @staticmethod
+    async def _match_local_movie(
+        media: "MediaService",
+        provider: str,
+        media_type: MediaType,
+        imdb: str | None,
+    ) -> MediaItem | None:
+        """Reuse a scanned movie when a localized TMDB title has the same IMDb ID."""
+        if provider != "tmdb" or media_type != MediaType.MOVIES or not imdb:
+            return None
+        item = await media.get_by_external_id(
+            "imdb",
+            imdb,
+            media_type,
+            load_options=[
+                selectinload(MediaItem.external_ids),
+                selectinload(MediaItem.genres),
+            ],
+        )
+        if item and (item.parent_guid or _get_external_id(item, provider)):
+            return None
+        return item
+
+    async def _attach_provider_title(
+        self,
+        media: "MediaService",
+        provider_name: str,
+        external_id: str,
+        media_type: MediaType,
+        details: NormalizedMetadata,
+    ) -> tuple[MediaItem, bool]:
+        """Attach a previously unseen provider ID to a scanned or new title."""
+        secondary = _secondary_ids(details.extra)
+        item = await self._match_local_movie(
+            media, provider_name, media_type, secondary.get("imdb")
+        )
+
+        created = item is None
+        if item is None:
+            assert details.title  # import_media rejects untitled provider results.
+            item = await media.create_media_item(
+                media_type=media_type,
+                title=details.title,
+                original_title=details.original_title,
+                description=details.description,
+                tagline=details.tagline,
+                release_date=self.parse_date(details.release_date),
+                poster_path=details.poster_path,
+                backdrop_path=details.backdrop_path,
+                content_rating=details.content_rating,
+                min_age=details.min_age,
+                availability_status=AvailabilityStatus.DOWNLOADABLE,
+                commit=False,
+            )
+        else:
+            self._apply_normalized(item, details, missing_only=True)
+            for existing in item.external_ids:
+                secondary.pop(existing.provider, None)
+
+        self._merge_extra_data(item, details.extra)
+        await media.add_external_id(
+            media_item_guid=item.guid,
+            provider=provider_name,
+            external_id=str(external_id),
+            commit=False,
+        )
+        await self._import_external_ids(item, media, secondary)
+        if created or not item.genres:
+            await self._import_genres(item, media, details.extra)
+        await self._import_platforms(item, media, details.extra)
+        return item, created
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -140,79 +227,22 @@ class MetadataService:
         item = await media.get_by_external_id(
             provider_name, str(external_id), media_type
         )
-        needs_provider_id = item is None
         load_tree = include_seasons and media_type == MediaType.SHOWS
-        if item is not None:
-            if not load_tree:
-                return MediaImport(item, False)
-            # Search defers the first season import. Duplicate worker jobs for
-            # populated shows should not fetch the whole show again.
-            if not sync_existing_shows and await self.db.scalar(
-                select(MediaItem.guid)
-                .where(MediaItem.parent_guid == item.guid)
-                .limit(1)
-            ):
-                return MediaImport(item, False)
+        if item is not None and not await self._needs_season_tree(
+            item, load_tree, sync_existing_shows
+        ):
+            return MediaImport(item, False)
 
         kind = self._get_provider_media_type(media_type)
         details = await plugin.get_normalized_details(_provider_id(external_id), kind)
         if not details.title:
             return MediaImport(item, False) if item else None
 
-        secondary = _secondary_ids(details.extra)
-        if (
-            needs_provider_id
-            and provider_name == "tmdb"
-            and media_type == MediaType.MOVIES
-        ):
-            # A scanner may already have the local file under its original
-            # title and IMDb ID. Do not fork it when importing a translation.
-            if imdb := secondary.get("imdb"):
-                item = await media.get_by_external_id(
-                    "imdb",
-                    imdb,
-                    media_type,
-                    load_options=[
-                        selectinload(MediaItem.external_ids),
-                        selectinload(MediaItem.genres),
-                    ],
-                )
-                if item and (item.parent_guid or _get_external_id(item, provider_name)):
-                    item = None
-
-        created = item is None
+        created = False
         if item is None:
-            item = await media.create_media_item(
-                media_type=media_type,
-                title=details.title,
-                original_title=details.original_title,
-                description=details.description,
-                tagline=details.tagline,
-                release_date=self.parse_date(details.release_date),
-                poster_path=details.poster_path,
-                backdrop_path=details.backdrop_path,
-                content_rating=details.content_rating,
-                min_age=details.min_age,
-                availability_status=AvailabilityStatus.DOWNLOADABLE,
-                commit=False,
+            item, created = await self._attach_provider_title(
+                media, provider_name, external_id, media_type, details
             )
-        elif needs_provider_id:
-            self._apply_normalized(item, details, missing_only=True)
-            for existing in item.external_ids:
-                secondary.pop(existing.provider, None)
-
-        if needs_provider_id:
-            self._merge_extra_data(item, details.extra)
-            await media.add_external_id(
-                media_item_guid=item.guid,
-                provider=provider_name,
-                external_id=str(external_id),
-                commit=False,
-            )
-            await self._import_external_ids(item, media, secondary)
-            if created or not item.genres:
-                await self._import_genres(item, media, details.extra)
-            await self._import_platforms(item, media, details.extra)
 
         if details.credits:
             await PersonService(self.db).store_cast(item, details.credits)
