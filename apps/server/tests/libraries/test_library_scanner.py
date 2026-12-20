@@ -343,7 +343,7 @@ class TestShowResolutionByProviderId:
         await db_session.flush()
         db_session.add(
             MediaExternalId(
-                media_item_guid=show.guid, provider="tvdb", external_id="153021"
+                media_item=show, provider="tvdb", external_id="153021"
             )
         )
         await db_session.flush()
@@ -424,7 +424,7 @@ class TestShowResolutionByProviderId:
         await db_session.flush()
         db_session.add(
             MediaExternalId(
-                media_item_guid=other.guid, provider="imdb", external_id="tt0903747"
+                media_item=other, provider="imdb", external_id="tt0903747"
             )
         )
         await db_session.flush()
@@ -451,7 +451,7 @@ async def test_movie_scan_reuses_translated_title_by_file_or_folder_id(
     await db_session.flush()
     db_session.add(
         MediaExternalId(
-            media_item_guid=film.guid, provider="imdb", external_id="tt1234567"
+            media_item=film, provider="imdb", external_id="tt1234567"
         )
     )
     await db_session.commit()

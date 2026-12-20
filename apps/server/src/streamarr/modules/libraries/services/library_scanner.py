@@ -566,7 +566,13 @@ class LibraryScanner:
             ).where(
                 or_(
                     MediaExternalId.media_item_guid == item.guid,
-                    MediaExternalId.external_id.in_(list(ids.values())),
+                    and_(
+                        MediaExternalId.external_id.in_(list(ids.values())),
+                        or_(
+                            MediaExternalId.provider != "tmdb",
+                            MediaExternalId.media_type == item.media_type,
+                        ),
+                    ),
                 )
             )
         )
@@ -576,7 +582,7 @@ class LibraryScanner:
             if owner == item.guid or ids.get(key) == value
         }
         missing = [
-            MediaExternalId(media_item_guid=item.guid, provider=key, external_id=value)
+            MediaExternalId(media_item=item, provider=key, external_id=value)
             for key, value in ids.items()
             if key not in used
         ]

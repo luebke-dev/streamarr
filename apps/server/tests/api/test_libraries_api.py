@@ -1709,7 +1709,7 @@ class TestImportByExternalId:
 
         ext_id = MediaExternalId(
             guid=uuid.uuid4(),
-            media_item_guid=item.guid,
+            media_item=item,
             provider="tmdb",
             external_id="603",
         )
@@ -2885,7 +2885,7 @@ class TestImportByExternalIdReImport:
 
         ext_id = MediaExternalId(
             guid=uuid.uuid4(),
-            media_item_guid=show_guid,
+            media_item=show,
             provider="tmdb",
             external_id="5555",
         )

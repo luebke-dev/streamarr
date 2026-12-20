@@ -40,6 +40,15 @@ def _get_external_id(media_item: MediaItem, provider: str) -> str | None:
     return None
 
 
+def _secondary_ids(extra: dict) -> dict[str, str]:
+    external = extra.get("external_ids") or {}
+    return {
+        provider: str(value)
+        for provider in ("imdb", "tvdb")
+        if (value := external.get(f"{provider}_id") or extra.get(f"{provider}_id"))
+    }
+
+
 async def load_refresh_item(db: AsyncSession, guid: uuid.UUID) -> MediaItem | None:
     result = await db.execute(
         select(MediaItem)
@@ -131,7 +140,7 @@ class MetadataService:
         item = await media.get_by_external_id(
             provider_name, str(external_id), media_type
         )
-        created = item is None
+        needs_provider_id = item is None
         load_tree = include_seasons and media_type == MediaType.SHOWS
         if item is not None:
             if not load_tree:
@@ -150,6 +159,28 @@ class MetadataService:
         if not details.title:
             return MediaImport(item, False) if item else None
 
+        secondary = _secondary_ids(details.extra)
+        if (
+            needs_provider_id
+            and provider_name == "tmdb"
+            and media_type == MediaType.MOVIES
+        ):
+            # A scanner may already have the local file under its original
+            # title and IMDb ID. Do not fork it when importing a translation.
+            if imdb := secondary.get("imdb"):
+                item = await media.get_by_external_id(
+                    "imdb",
+                    imdb,
+                    media_type,
+                    load_options=[
+                        selectinload(MediaItem.external_ids),
+                        selectinload(MediaItem.genres),
+                    ],
+                )
+                if item and (item.parent_guid or _get_external_id(item, provider_name)):
+                    item = None
+
+        created = item is None
         if item is None:
             item = await media.create_media_item(
                 media_type=media_type,
@@ -165,6 +196,12 @@ class MetadataService:
                 availability_status=AvailabilityStatus.DOWNLOADABLE,
                 commit=False,
             )
+        elif needs_provider_id:
+            self._apply_normalized(item, details, missing_only=True)
+            for existing in item.external_ids:
+                secondary.pop(existing.provider, None)
+
+        if needs_provider_id:
             self._merge_extra_data(item, details.extra)
             await media.add_external_id(
                 media_item_guid=item.guid,
@@ -172,8 +209,9 @@ class MetadataService:
                 external_id=str(external_id),
                 commit=False,
             )
-            await self._import_external_ids(item, media, details.extra)
-            await self._import_genres(item, media, details.extra)
+            await self._import_external_ids(item, media, secondary)
+            if created or not item.genres:
+                await self._import_genres(item, media, details.extra)
             await self._import_platforms(item, media, details.extra)
 
         if details.credits:
@@ -312,7 +350,9 @@ class MetadataService:
         }.get(media_type, "movie")
 
     @staticmethod
-    def _apply_normalized(media_item: MediaItem, n: NormalizedMetadata) -> None:
+    def _apply_normalized(
+        media_item: MediaItem, n: NormalizedMetadata, *, missing_only: bool = False
+    ) -> None:
         extra = dict(media_item.extra_data or {})
         locked = set(extra.get("locked_fields") or [])
         provenance = dict(extra.get("metadata_provenance") or {})
@@ -333,6 +373,8 @@ class MetadataService:
         }
         for attribute, value in values.items():
             if value is None or attribute in locked:
+                continue
+            if missing_only and getattr(media_item, attribute) is not None:
                 continue
             setattr(media_item, attribute, value)
             provenance[attribute] = "remote"
@@ -369,26 +411,23 @@ class MetadataService:
         media_item.extra_data = existing
 
     async def _import_external_ids(
-        self, media_item, media_service, extra: dict
+        self, media_item, media_service, secondary: dict[str, str]
     ) -> None:
         """Import additional external IDs (IMDB, TVDB) from provider response."""
-        ext_ids = extra.get("external_ids") or {}
-        for provider, key in [("imdb", "imdb_id"), ("tvdb", "tvdb_id")]:
-            value = ext_ids.get(key) or extra.get(key)
-            if value:
-                # An optional identifier may already belong to an older import.
-                try:
-                    async with self.db.begin_nested():
-                        await media_service.add_external_id(
-                            media_item_guid=media_item.guid,
-                            provider=provider,
-                            external_id=str(value),
-                            commit=False,
-                        )
-                except IntegrityError:
-                    logger.warning(
-                        "Skipped conflicting %s id for %s", provider, media_item.guid
+        for provider, value in secondary.items():
+            # An optional identifier may already belong to an older import.
+            try:
+                async with self.db.begin_nested():
+                    await media_service.add_external_id(
+                        media_item_guid=media_item.guid,
+                        provider=provider,
+                        external_id=value,
+                        commit=False,
                     )
+            except IntegrityError:
+                logger.warning(
+                    "Skipped conflicting %s id for %s", provider, media_item.guid
+                )
 
     async def _import_genres(self, media_item, media_service, extra: dict) -> None:
         genres = extra.get("genres") or extra.get("genre_ids") or []

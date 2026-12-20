@@ -1,5 +1,6 @@
 import pytest
 
+from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
 from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
 from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
 
@@ -19,6 +20,25 @@ async def test_movie_parser_groups_versions_parts_and_provider_ids():
     assert parsed["version_label"] == "2160p"
     assert multipart["title"] == "Arrival"
     assert multipart["part_number"] == "2"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "title", "year"),
+    [
+        ("The Legend of 1900 (1998).mkv", "The Legend of 1900", 1998),
+        ("The.Legend.of.1900.1998.1080p.BluRay.mkv", "The Legend of 1900", 1998),
+        ("1917 (2019).mkv", "1917", 2019),
+        ("2001.A.Space.Odyssey.1968.2160p.mkv", "2001 A Space Odyssey", 1968),
+        ("1984.mkv", "1984", None),
+        ("Title.1998.1080p.BluRay.2022.mkv", "Title", 1998),
+    ],
+)
+async def test_movie_years_in_titles_survive_both_parsers(name, title, year):
+    local = await MovieLibraryPlugin().extract_metadata_from_filename(name)
+    release = ReleaseParser.parse_movie_release(name)
+    assert local["title"] == release.title == title
+    assert local.get("year") == release.year == year
 
 
 @pytest.mark.asyncio

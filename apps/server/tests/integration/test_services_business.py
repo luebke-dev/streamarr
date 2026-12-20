@@ -337,7 +337,7 @@ class TestTrendingExistingMovies:
         db_session.add(mi)
         await db_session.flush()
         ext_id = MediaExternalId(
-            media_item_guid=mi.guid, provider="tmdb", external_id="100"
+            media_item=mi, provider="tmdb", external_id="100"
         )
         db_session.add(ext_id)
         await db_session.commit()
@@ -364,7 +364,7 @@ class TestTrendingExistingMovies:
         db_session.add(mi)
         await db_session.flush()
         ext_id = MediaExternalId(
-            media_item_guid=mi.guid, provider="tmdb", external_id="300"
+            media_item=mi, provider="tmdb", external_id="300"
         )
         db_session.add(ext_id)
         await db_session.commit()
@@ -390,7 +390,7 @@ class TestTrendingExistingMovies:
         db_session.add(mi)
         await db_session.flush()
         ext_id = MediaExternalId(
-            media_item_guid=mi.guid, provider="igdb", external_id="500"
+            media_item=mi, provider="igdb", external_id="500"
         )
         db_session.add(ext_id)
         await db_session.commit()

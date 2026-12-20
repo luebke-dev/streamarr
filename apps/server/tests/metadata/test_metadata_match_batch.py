@@ -89,7 +89,12 @@ async def test_preview_and_write_agree_on_taken_and_duplicate_ids(db_session, tm
         item(db_session, title, f"/movies/{title} [tmdbid-{key}]/test.mkv")
     existing = item(db_session, "Existing")
     db_session.add(
-        MediaExternalId(media_item_guid=existing, provider="tmdb", external_id="17")
+        MediaExternalId(
+            media_item_guid=existing,
+            media_type=MediaType.MOVIES,
+            provider="tmdb",
+            external_id="17",
+        )
     )
     await db_session.commit()
     enqueue = AsyncMock()
@@ -112,13 +117,76 @@ async def test_preview_and_write_agree_on_taken_and_duplicate_ids(db_session, tm
     ]
 
 
+async def test_match_uses_stored_imdb_without_guessing_from_title(db_session, tmdb):
+    movie = MediaItem(title="Local", media_type=MediaType.MOVIES)
+    db_session.add(
+        MediaExternalId(media_item=movie, provider="imdb", external_id="tt0000604")
+    )
+    await db_session.commit()
+    tmdb.find_by_external_id.return_value = {"movie_results": [{"id": 604}]}
+    report = await matcher.match_media_items_impl(dry_run=False, allow_search=False)
+    assert report["matched"] == 1
+    tmdb.find_by_external_id.assert_awaited_once_with("tt0000604", "imdb_id")
+    tmdb.search_movies.assert_not_awaited()
+    assert sorted(await db_session.scalars(select(MediaExternalId.external_id))) == [
+        "604",
+        "tt0000604",
+    ]
+
+
+async def test_contradictory_local_ids_never_fall_back_to_title(db_session, tmdb):
+    guid = item(db_session, "Local", "/movies/Local {imdb-tt0000604}/movie.mkv")
+    db_session.add(
+        MediaExternalId(
+            media_item_guid=guid,
+            media_type=MediaType.MOVIES,
+            provider="imdb",
+            external_id="tt0000605",
+        )
+    )
+    await db_session.commit()
+    report = await matcher.match_media_items_impl(dry_run=False, allow_search=True)
+    assert report["ambiguous"] == 1 and not report["matched"]
+    tmdb.find_by_external_id.assert_not_awaited()
+    tmdb.search_movies.assert_not_awaited()
+
+
+async def test_tmdb_batch_reserves_numbers_per_type(db_session, tmdb):
+    episode = item(db_session, "Episode", kind=MediaType.EPISODES)
+    db_session.add(
+        MediaExternalId(
+            media_item_guid=episode,
+            media_type=MediaType.EPISODES,
+            provider="tmdb",
+            external_id="42",
+        )
+    )
+    for kind in (MediaType.MOVIES, MediaType.SHOWS, MediaType.MOVIES):
+        item(db_session, kind.value, f"/{kind.value}/[tmdbid-42]/test.mkv", kind)
+    await db_session.commit()
+    preview = await matcher.match_media_items_impl(allow_search=False)
+    saved = await matcher.match_media_items_impl(allow_search=False, dry_run=False)
+    assert saved["outcomes"] == preview["outcomes"]
+    assert saved["matched"] == 2 and saved["skipped"] == 1
+    assert set(await db_session.scalars(select(MediaExternalId.media_type))) == {
+        MediaType.MOVIES,
+        MediaType.SHOWS,
+        MediaType.EPISODES,
+    }
+
+
 async def test_do_not_replace_assignment_made_during_lookup(db_session, tmdb):
     target = item(db_session, "Show", "/shows/[tvdbid-321]/test.mkv", MediaType.SHOWS)
     await db_session.commit()
 
     async def manual_assignment(*_args):
         db_session.add(
-            MediaExternalId(media_item_guid=target, provider="tmdb", external_id="456")
+            MediaExternalId(
+                media_item_guid=target,
+                media_type=MediaType.SHOWS,
+                provider="tmdb",
+                external_id="456",
+            )
         )
         await db_session.commit()
         return {"tv_results": [{"id": 789}]}

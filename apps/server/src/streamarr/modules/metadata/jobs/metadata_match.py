@@ -33,7 +33,7 @@ from uuid import UUID
 
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
-from sqlalchemy.orm import load_only
+from sqlalchemy.orm import joinedload, load_only
 
 from streamarr.core.database import sessionmanager
 from streamarr.integrations.tmdb.provider import TMDB
@@ -223,7 +223,12 @@ def _candidates(media_types, limit):
     )
     return (
         select(MediaItem, func.coalesce(direct, nested))
-        .options(load_only(MediaItem.guid, MediaItem.title, MediaItem.media_type, MediaItem.release_date))
+        .options(
+            load_only(MediaItem.guid, MediaItem.title, MediaItem.media_type, MediaItem.release_date),
+            joinedload(MediaItem.external_ids).load_only(
+                MediaExternalId.provider, MediaExternalId.external_id
+            ),
+        )
         .where(
             MediaItem.media_type.in_(media_types),
             MediaItem.parent_guid.is_(None),
@@ -251,11 +256,18 @@ def _find_result_for(payload: dict[str, Any], media_type: MediaType) -> dict | N
 async def _match_via_path_id(
     tmdb: TMDB, item: MediaItem, path: str | None, media_type: MediaType
 ) -> MatchOutcome | None:
-    """Exact resolution from an id already present in the file path."""
-    if not path:
-        return None
-    ids = provider_ids_from_name(path)
+    """Resolve explicit IDs from the path or stored local metadata, including NFO files."""
+    ids = provider_ids_from_name(path) if path else {}
     title, year = _title_and_year(item)
+    for row in getattr(item, "external_ids", ()) or ():
+        if row.provider not in {"imdb", "tvdb"}:
+            continue
+        if ids.setdefault(row.provider, row.external_id) != row.external_id:
+            return MatchOutcome(
+                media_item_guid=str(item.guid), title=title, year=year,
+                media_type=media_type.value, status="ambiguous",
+                detail=f"Widersprüchliche {row.provider}-IDs in den lokalen Metadaten.",
+            )
 
     if _valid_id(tmdb_id := ids.get("tmdb")):
         return MatchOutcome(
@@ -350,7 +362,7 @@ async def _resolve(tmdb, item, path, allow_search) -> MatchOutcome:
     return MatchOutcome(
         media_item_guid=str(item.guid), title=title, year=year,
         media_type=item.media_type.value, status="no_id_on_disk",
-        detail="Keine gültige Provider-ID im Pfad, Titelsuche deaktiviert",
+        detail="Keine gültige lokale Anbieter-ID, Titelsuche deaktiviert",
     )
 
 
@@ -360,7 +372,11 @@ async def _reserve_ids(db, outcomes, dry_run):
     if not candidates:
         return
     rows = await db.execute(
-        select(MediaExternalId.media_item_guid, MediaExternalId.external_id).where(
+        select(
+            MediaExternalId.media_item_guid,
+            MediaExternalId.media_type,
+            MediaExternalId.external_id,
+        ).where(
             MediaExternalId.provider == "tmdb",
             or_(
                 MediaExternalId.external_id.in_([o.tmdb_id for o in candidates]),
@@ -369,38 +385,45 @@ async def _reserve_ids(db, outcomes, dry_run):
         )
     )
     assigned, taken = set(), set()
-    for guid, external_id in rows:
+    for guid, media_type, external_id in rows:
         assigned.add(str(guid))
-        taken.add(external_id)
+        taken.add((media_type, external_id))
 
     pending = {}
     for outcome in candidates:
+        key = (MediaType(outcome.media_type), outcome.tmdb_id)
         if outcome.media_item_guid in assigned:
             outcome.status = "taken"
             outcome.detail = "Dem Titel wurde inzwischen eine TMDB-ID zugeordnet."
-        elif outcome.tmdb_id in taken:
+        elif key in taken:
             outcome.status = "taken"
-            outcome.detail = f"TMDB-ID {outcome.tmdb_id} ist bereits vergeben."
+            outcome.detail = f"TMDB-ID {outcome.tmdb_id} ist für diesen Medientyp bereits vergeben."
         else:
-            taken.add(outcome.tmdb_id)
-            pending[outcome.tmdb_id] = outcome
+            assigned.add(outcome.media_item_guid)
+            taken.add(key)
+            pending[key] = outcome
 
     if dry_run or not pending:
         return
     # Another scan can claim the same ID between the check and the write.
     statement = (
         pg_insert(MediaExternalId)
-        .on_conflict_do_nothing(index_elements=["provider", "external_id"])
-        .returning(MediaExternalId.external_id)
+        .on_conflict_do_nothing(index_elements=["provider", "external_id", "media_type"])
+        .returning(MediaExternalId.media_type, MediaExternalId.external_id)
     )
-    inserted = set(await db.scalars(statement, [
-        {"media_item_guid": UUID(o.media_item_guid), "external_id": o.tmdb_id, "provider": "tmdb"}
-        # Acquire unique-index entries in a consistent order across scans.
-        for _, o in sorted(pending.items())
-    ]))
-    for external_id in pending.keys() - inserted:
-        pending[external_id].status = "taken"
-        pending[external_id].detail = f"TMDB-ID {external_id} wurde inzwischen vergeben."
+    # Acquire unique-index entries in a consistent order across scans.
+    inserted = await db.execute(statement, [
+        {
+            "media_item_guid": UUID(o.media_item_guid),
+            "media_type": kind,
+            "external_id": number,
+            "provider": "tmdb",
+        }
+        for (kind, number), o in sorted(pending.items())
+    ])
+    for key in pending.keys() - set(inserted.tuples().all()):
+        pending[key].status = "taken"
+        pending[key].detail = f"TMDB-ID {key[1]} wurde inzwischen vergeben."
 
 
 async def match_media_items_impl(
@@ -427,7 +450,7 @@ async def match_media_items_impl(
             logger.warning("TMDB API key not configured; skipping match run")
             return {"status": "tmdb_not_configured", **report.as_dict()}
 
-        items = (await db.execute(_candidates(media_types, limit))).all()
+        items = (await db.execute(_candidates(media_types, limit))).unique().all()
 
     # Release the database connection while waiting on remote title lookups.
     tmdb = TMDB(api_key=api_key)

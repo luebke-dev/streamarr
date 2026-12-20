@@ -724,7 +724,7 @@ class TestGetMediaItem:
         db_session.add(
             MediaExternalId(
                 guid=uuid.uuid4(),
-                media_item_guid=item.guid,
+                media_item=item,
                 provider="tmdb",
                 external_id="603",
             )
@@ -1499,7 +1499,7 @@ class TestExternalIds:
         item = await _create_media_item(db_session, title="The Matrix", media_type=MediaType.MOVIES)
         ext_id = MediaExternalId(
             guid=uuid.uuid4(),
-            media_item_guid=item.guid,
+            media_item=item,
             provider="tmdb",
             external_id="603",
         )
@@ -1517,6 +1517,20 @@ class TestExternalIds:
         assert data["title"] == "The Matrix"
         assert data["external_ids"][0]["provider"] == "tmdb"
 
+    async def test_ambiguous_tmdb_lookup_needs_a_type(self, client, db_session, user_headers):
+        for kind in (MediaType.MOVIES, MediaType.SHOWS):
+            item = await _create_media_item(db_session, title=kind.value, media_type=kind)
+            db_session.add(MediaExternalId(media_item=item, provider="tmdb", external_id="10625"))
+        await db_session.commit()
+        url = "/api/media/external/tmdb/10625"
+        response = await client.get(url, headers=user_headers)
+        assert response.status_code == 409
+        assert "media_type" in response.json()["detail"]
+        for kind in ("MOVIES", "SHOWS"):
+            response = await client.get(url, params={"media_type": kind}, headers=user_headers)
+            assert response.status_code == 200
+            assert response.json()["title"] == kind
+
     async def test_external_links_from_stored_and_extra_ids(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
     ):
@@ -1531,7 +1545,7 @@ class TestExternalIds:
         db_session.add(
             MediaExternalId(
                 guid=uuid.uuid4(),
-                media_item_guid=item.guid,
+                media_item=item,
                 provider="tmdb",
                 external_id="603",
             )

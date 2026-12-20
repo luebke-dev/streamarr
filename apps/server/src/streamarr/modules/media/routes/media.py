@@ -12,7 +12,7 @@ from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, MultipleResultsFound
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -977,9 +977,14 @@ async def get_by_external_id(
     """Get media item by external ID (e.g., TMDB, IGDB)."""
     service = LibraryService(db)
 
-    media_item = await service.get_by_external_id(
-        provider=provider, external_id=external_id, media_type=media_type
-    )
+    try:
+        media_item = await service.get_by_external_id(
+            provider=provider, external_id=external_id, media_type=media_type
+        )
+    except MultipleResultsFound as exc:
+        raise HTTPException(
+            status_code=409, detail="Ambiguous external ID. Specify media_type."
+        ) from exc
 
     if not media_item:
         raise HTTPException(

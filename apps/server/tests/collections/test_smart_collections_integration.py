@@ -65,7 +65,7 @@ async def test_full_run_populates_list(db_session, monkeypatch):
     await db_session.flush()
     db_session.add(
         MediaExternalId(
-            media_item_guid=item.guid,
+            media_item=item,
             provider="tmdb",
             external_id="42",
         )
@@ -157,7 +157,7 @@ async def test_filter_drops_low_rating(db_session, monkeypatch):
     await db_session.flush()
     db_session.add(
         MediaExternalId(
-            media_item_guid=item.guid, provider="tmdb", external_id="99"
+            media_item=item, provider="tmdb", external_id="99"
         )
     )
 
@@ -281,7 +281,7 @@ async def test_local_and_direct_matches_precede_fallback(db_session):
     item = MediaItem(media_type="MOVIES", title="Example", release_date=datetime(2011, 1, 1, tzinfo=UTC))
     db_session.add(item)
     await db_session.flush()
-    db_session.add(MediaExternalId(media_item_guid=item.guid, provider="tmdb", external_id="123"))
+    db_session.add(MediaExternalId(media_item=item, provider="tmdb", external_id="123"))
     await db_session.commit()
     local = ExternalRef("local", str(item.guid), movie)
     direct = ExternalRef("tmdb", "123", movie)

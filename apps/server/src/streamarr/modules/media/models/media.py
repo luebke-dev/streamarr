@@ -8,6 +8,7 @@ from sqlalchemy import (
     BigInteger,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Table,
     UniqueConstraint,
@@ -233,6 +234,7 @@ class MediaItem(Base):
         return max(durations) if durations else None
 
     __table_args__ = (
+        UniqueConstraint("guid", "media_type", name="uq_media_item_guid_type"),
         Index("ix_media_item_parent_sequence", "parent_guid", "sequence_number"),
         # Covers the most common list query: filter by media_type, sort by created_at
         Index("ix_media_item_type_created", "media_type", "created_at"),
@@ -252,10 +254,10 @@ class MediaExternalId(Base):
 
     media_item_guid: Mapped[uuid.UUID] = mapped_column(
         types.Uuid,
-        ForeignKey("media_item.guid", ondelete="CASCADE"),
         index=True,
         nullable=False,
     )
+    media_type: Mapped[MediaType] = mapped_column(SQLEnum(MediaType), nullable=False)
 
     provider: Mapped[str] = mapped_column(
         index=True, nullable=False
@@ -267,9 +269,26 @@ class MediaExternalId(Base):
     media_item = relationship("MediaItem", back_populates="external_ids")
 
     __table_args__ = (
-        Index("ix_media_external_id_provider_external", "provider", "external_id"),
+        # A caller cannot invent a type to claim an ID that is already in use.
+        ForeignKeyConstraint(
+            ["media_item_guid", "media_type"],
+            ["media_item.guid", "media_item.media_type"],
+            name="fk_media_external_id_owner_type",
+            onupdate="CASCADE",
+            ondelete="CASCADE",
+        ),
         UniqueConstraint(
-            "provider", "external_id", name="uq_media_external_id_provider_external"
+            "provider", "external_id", "media_type",
+            name="uq_media_external_id_provider_external_type",
+        ),
+        # TMDB has separate number spaces. Other providers keep global uniqueness.
+        Index(
+            "uq_media_external_id_unscoped",
+            "provider",
+            "external_id",
+            unique=True,
+            postgresql_where=provider != "tmdb",
+            sqlite_where=provider != "tmdb",
         ),
     )
 

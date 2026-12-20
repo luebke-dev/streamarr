@@ -245,9 +245,13 @@ class MediaService:
         irrelevant to library import flows. Halves DB round-trips on the
         bulk metadata-import path.
         """
+        # Imports already hold the owner in the session identity map.
+        owner = await self.db.get(MediaItem, media_item_guid)
+        if owner is None:
+            raise ValueError("Cannot attach an external ID to an unknown item")
         ext_id = MediaExternalId(
-            guid=uuid.uuid4(),  # Generate client-side GUID
-            media_item_guid=media_item_guid,
+            guid=uuid.uuid4(),
+            media_item=owner,
             provider=provider,
             external_id=external_id,
         )
@@ -510,8 +514,9 @@ class MediaService:
         if media_type:
             query = query.where(MediaItem.media_type == media_type)
 
-        result = await self.db.execute(query)
-        return result.scalars().first()
+        # Without a type a TMDB ID can refer to unrelated titles.
+        result = await self.db.execute(query.limit(2))
+        return result.unique().scalars().one_or_none()
 
     async def list_by_type(
         self,

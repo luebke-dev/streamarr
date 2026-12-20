@@ -190,7 +190,7 @@ class TestListManagement:
             await db_session.flush()
             db_session.add(
                 MediaExternalId(
-                    media_item_guid=mi.guid,
+                    media_item=mi,
                     provider="tmdb",
                     external_id=str(trending_ids[i]),
                 )
@@ -232,7 +232,7 @@ class TestListManagement:
             await db_session.flush()
             db_session.add(
                 MediaExternalId(
-                    media_item_guid=mi.guid,
+                    media_item=mi,
                     provider="tmdb",
                     external_id=str(tmdb_id),
                 )

@@ -168,9 +168,7 @@ async def test_cast_only_warmup_preserves_artwork_and_manual_edits(
     )
     db_session.add(title)
     await db_session.flush()
-    external = MediaExternalId(
-        media_item_guid=title.guid, provider="tmdb", external_id="66"
-    )
+    external = MediaExternalId(media_item=title, provider="tmdb", external_id="66")
     db_session.add(external)
     await db_session.commit()
     row = (await db_session.execute(warmup.candidates())).one()
@@ -207,9 +205,7 @@ async def test_completing_artwork_and_cast_takes_one_request(db_session, monkeyp
     item = MediaItem(title="Title", media_type=MediaType.MOVIES)
     db_session.add(item)
     await db_session.flush()
-    db_session.add(
-        MediaExternalId(media_item_guid=item.guid, provider="tmdb", external_id="42")
-    )
+    db_session.add(MediaExternalId(media_item=item, provider="tmdb", external_id="42"))
     await db_session.commit()
     row = (await db_session.execute(warmup.candidates())).one()
     api = tmdb_stub()
@@ -271,7 +267,7 @@ async def test_season_refresh_keeps_legacy_external_ids(db_session):
     db_session.add(season)
     await db_session.flush()
     db_session.add(
-        MediaExternalId(media_item_guid=season.guid, provider="tmdb", external_id="42")
+        MediaExternalId(media_item=season, provider="tmdb", external_id="42")
     )
     await db_session.commit()
     api = tmdb_stub()

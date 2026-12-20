@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import case, delete, func, select
+from sqlalchemy import case, delete, func, select, tuple_
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -404,31 +404,34 @@ class PersonService:
                 await self.db.commit()
                 return stats
 
-            # Combine cast and crew credits, deduplicate by TMDB ID
-            all_credits = []
-            seen_tmdb_ids = set()
-
+            # A film and a series can share a TMDB number in combined credits.
+            kinds = {"movie": MediaType.MOVIES, "tv": MediaType.SHOWS}
+            by_title = {}
             for entry in credits.get("cast", []) + credits.get("crew", []):
                 tmdb_id = entry.get("id")
-                media_type = entry.get("media_type")
-                if not tmdb_id or not media_type or tmdb_id in seen_tmdb_ids:
+                kind = kinds.get(entry.get("media_type"))
+                if not tmdb_id or not kind:
                     continue
-                seen_tmdb_ids.add(tmdb_id)
-                all_credits.append(entry)
+                by_title.setdefault((kind, str(tmdb_id)), entry)
 
             # Sort by popularity/vote_count to get most notable credits first
-            all_credits.sort(key=lambda x: x.get("vote_count", 0), reverse=True)
-            all_credits = all_credits[:max_credits]
+            keys = sorted(
+                by_title,
+                key=lambda key: by_title[key].get("vote_count", 0),
+                reverse=True,
+            )[:max_credits]
 
             # Step 3: Check which credits already exist in DB
             existing_tmdb_ids_result = await self.db.execute(
-                select(MediaExternalId.external_id)
+                select(MediaExternalId.media_type, MediaExternalId.external_id)
                 .where(MediaExternalId.provider == "tmdb")
                 .where(
-                    MediaExternalId.external_id.in_([str(c["id"]) for c in all_credits])
+                    tuple_(MediaExternalId.media_type, MediaExternalId.external_id).in_(
+                        keys
+                    )
                 )
             )
-            existing_tmdb_ids = {row[0] for row in existing_tmdb_ids_result.all()}
+            existing_tmdb_ids = set(existing_tmdb_ids_result.tuples().all())
 
             # Step 4: Check which library types are enabled
             from streamarr.modules.libraries.services.library import LibraryService
@@ -440,18 +443,16 @@ class PersonService:
             # Step 5: Dispatch import tasks for new credits
             from streamarr.modules.metadata.tasks import import_movie, import_show
 
-            for entry in all_credits:
-                tmdb_id = entry["id"]
-                media_type = entry.get("media_type")
-
-                if str(tmdb_id) in existing_tmdb_ids:
+            for key in keys:
+                if key in existing_tmdb_ids:
                     stats["already_exists"] += 1
                     continue
 
-                if media_type == "movie" and movies_library:
+                tmdb_id = by_title[key]["id"]
+                if key[0] == MediaType.MOVIES and movies_library:
                     await import_movie.kiq(tmdb_id)
                     stats["movies_queued"] += 1
-                elif media_type == "tv" and shows_library:
+                elif key[0] == MediaType.SHOWS and shows_library:
                     await import_show.kiq(tmdb_id)
                     stats["shows_queued"] += 1
 

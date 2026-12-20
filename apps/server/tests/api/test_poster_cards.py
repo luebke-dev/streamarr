@@ -87,7 +87,7 @@ async def test_missing_artwork_preserves_custom_fields_and_uses_local_language(
     db_session.add(item)
     await db_session.flush()
     db_session.add(
-        MediaExternalId(media_item_guid=item.guid, provider="tmdb", external_id="123")
+        MediaExternalId(media_item=item, provider="tmdb", external_id="123")
     )
     await db_session.flush()
     assert (await db_session.execute(candidates())).one().guid == item.guid
@@ -170,7 +170,7 @@ async def test_poster_warmup_limits_requests_and_skips_recent_checks(
         await db_session.flush()
         db_session.add(
             MediaExternalId(
-                media_item_guid=item.guid, provider="tmdb", external_id=str(i + 1)
+                media_item=item, provider="tmdb", external_id=str(i + 1)
             )
         )
     await db_session.commit()

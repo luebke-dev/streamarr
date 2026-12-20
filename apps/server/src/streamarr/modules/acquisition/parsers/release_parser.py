@@ -157,7 +157,7 @@ class ReleaseParser:
     )
 
     # Year pattern (1900-2099) — must be preceded by a separator, followed by separator or end-of-string
-    YEAR_PATTERN = re.compile(r"[\.\s_\(\[-]((?:19|20)\d{2})(?:[\.\s_\)\]-]|$)")
+    YEAR_PATTERN = re.compile(r"[\.\s_\(\[-]((?:19|20)\d{2})(?=[\.\s_\)\]-]|$)")
 
     # Noise words to remove from titles
     NOISE_WORDS = re.compile(
@@ -211,6 +211,18 @@ class ReleaseParser:
         return normalized.strip()
 
     @classmethod
+    def movie_year_match(cls, title: str) -> re.Match[str] | None:
+        """A year in the title can precede the actual release year."""
+        last = None
+        technical = cls.TECHNICAL_START_PATTERN.search(title)
+        for match in cls.YEAR_PATTERN.finditer(title):
+            if match[0][0] in "([":
+                return match
+            if last is None or technical is None or match.start() < technical.start():
+                last = match
+        return last
+
+    @classmethod
     def parse_movie_release(cls, release_title: str) -> ParsedMovieRelease:
         """
         Parse a movie release title to extract the movie title and year.
@@ -225,30 +237,18 @@ class ReleaseParser:
         # Remove file extension if present
         title = cls.CONTAINER_PATTERN.sub("", title)
 
-        # Remove release group at end
-        title = cls.RELEASE_GROUP_PATTERN.sub("", title)
+        if not re.search(r"-(?:19|20)\d{2}$", title):
+            title = cls.RELEASE_GROUP_PATTERN.sub("", title)
 
-        # Try to find year first
-        year = None
-        year_match = cls.YEAR_PATTERN.search(title)
-        if year_match:
-            year = int(year_match.group(1))
-
-        # Find where technical info starts
-        tech_match = cls.TECHNICAL_START_PATTERN.search(title)
-        if tech_match:
-            title = title[: tech_match.start()]
-        elif year_match:
-            # If no technical match, cut at year
-            title = title[: year_match.start()]
+        year_match = cls.movie_year_match(title)
+        year = int(year_match[1]) if year_match else None
+        boundary = year_match or cls.TECHNICAL_START_PATTERN.search(title)
+        if boundary:
+            title = title[: boundary.start()]
 
         # Clean up the title
         title = re.sub(r"[._-]+", " ", title)
         title = title.strip()
-
-        # Remove trailing year if it's part of the title
-        title = re.sub(r"\s*\(\d{4}\)\s*$", "", title)
-        title = re.sub(r"\s*\d{4}\s*$", "", title)
 
         result = ParsedMovieRelease(
             title=title.strip(),

@@ -138,9 +138,7 @@ class MovieLibraryPlugin(LibraryBase):
             metadata["part_number"] = part_match.group("number")
             name = name[: part_match.start()].strip()
 
-        # Try to extract year
-        year_pattern = r"\b(19\d{2}|20\d{2})\b"
-        year_match = re.search(year_pattern, name)
+        year_match = ReleaseParser.movie_year_match(name)
         if year_match:
             metadata["year"] = int(year_match.group(1))
             # Remove year and everything after for title extraction
