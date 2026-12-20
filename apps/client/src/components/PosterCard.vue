@@ -20,7 +20,7 @@
       :style="{ '--cover-hue': coverHue }"
     >
       <q-icon :name="placeholderIcon" size="2.25em" />
-      <span>{{ title }}</span>
+      <span v-if="type !== 'person'">{{ title }}</span>
     </div>
     <ArtworkImage
       v-else
@@ -31,7 +31,7 @@
       spinner
       spinner-color="primary"
     >
-      <div class="absolute-bottom poster-overlay">
+      <div v-if="type !== 'person'" class="absolute-bottom poster-overlay">
         <div class="text-subtitle2 text-weight-bold">{{ title }}</div>
         <div class="text-caption">{{ subtitle }}</div>
 
@@ -169,7 +169,9 @@ export default {
       type: String,
       required: true,
       validator: (value) =>
-        ['movie', 'show', 'game', 'music', 'artist', 'album', 'song', 'book'].includes(value),
+        ['movie', 'show', 'game', 'music', 'artist', 'album', 'song', 'book', 'person'].includes(
+          value,
+        ),
     },
 
     // Optional props
@@ -314,6 +316,8 @@ export default {
           return 'mdi-music'
         case 'artist':
           return 'mdi-account-music'
+        case 'person':
+          return 'mdi-account'
         case 'album':
           return 'mdi-album'
         case 'book':

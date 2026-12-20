@@ -1318,8 +1318,11 @@ export default {
 }
 .detail-main { min-width:0; }
 @media (min-width:1100px) {
-  .detail-grid.with-cast { display:grid; grid-template-columns:minmax(0,1fr) clamp(270px,22vw,350px); gap:5vw; }
-  .detail-cast { margin-top:0; min-width:0; }
+  .detail-grid.with-cast {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 42%);
+    gap: clamp(24px, 3.2vw, 56px);
+  }
 }
 .media-content {
   max-width: min(1740px, var(--library-width));
