@@ -51,28 +51,27 @@ From a **detail page**:
 
 From the **list page** itself:
 
-1. Open your list and click **Add Items**
+1. Open your list and select **Add**
 2. Search for media in the dialog
-3. Click **Add** next to a result; items already in the list are marked **In list**
+3. Select **Add** next to a result. Items already in the list are marked **In list**.
 
-To remove an item, hover over its poster and click the **×** button, or use the remove button in table view. Only the list owner (or an admin) can add and remove items.
+To remove a title, open its poster menu and choose **Remove from list**. In list view, use the remove button at the end of the row. Only the list owner or an administrator can add and remove items.
 
 ## Viewing Your Lists
 
 Your lists appear in the side menu under **My Lists**. Filter tabs above the list — **All** plus one tab per enabled media type — narrow it down to lists containing that type.
 
-The list page itself offers:
+The header shows the collection's cover, visibility and any tags. Public lists also show the owner when available.
 
-- A toggle between a **poster grid** (with *Load more*) and a compact **table** view
-- Info chips: visibility, item count, likes, tags, and — on public lists — the owner
+Use the buttons next to the item count to switch between views. **Poster view** loads more titles as you scroll. **List view** shows compact rows with page controls at the bottom.
 
 ## Editing a List
 
-1. Open your list and click the **pencil** button (*Edit List*)
-2. Change **Name**, **Description**, **Visibility**, and **Tags** (comma-separated); an expandable **Translations** section lets you provide the name and description per interface language
+1. Open the **…** menu next to **Add** and select **Edit List**.
+2. Change the name, description, visibility or comma-separated tags. Open **Translations** to enter a name and description for each interface language.
 3. Click **Save**
 
-Deleting works from the same page via the **trash** button — you will be asked to confirm, and deletion cannot be undone.
+To delete a list, select **Delete List** in the same menu and confirm. Your favorites list cannot be deleted.
 
 ## Visibility & Sharing
 
@@ -91,7 +90,7 @@ Deleting works from the same page via the **trash** button — you will be asked
 
 ## Playlists
 
-A playlist is a list that can be played through as a queue. A playlist opens on the same page as a regular list but adds a **Play playlist** button:
+Open a playlist and select **Play** to start its queue.
 
 - If the playlist contains **only music**, all tracks are loaded into the persistent [music player](music.md) queue.
 - For **video or mixed content**, playback starts with the first item, and the player's next/previous buttons step through the playlist in order.

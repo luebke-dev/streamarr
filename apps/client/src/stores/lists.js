@@ -22,7 +22,8 @@ export const searchTypeToListItemType = {
   audiobook: 'AUDIOBOOK',
 }
 
-const MEDIA_GUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+const MEDIA_GUID_PATTERN =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 export function mediaGuidFromSearchResult(item) {
   const guid = item?.id || item?.guid || item?.media_guid || null
@@ -127,9 +128,10 @@ export const useListsStore = defineStore('lists', () => {
     }
   }
 
-  async function updateList(listId, listData) {
+  async function updateList(listId, listData, { playlist = false } = {}) {
     try {
-      const response = await api.put(`/api/lists/${listId}`, listData)
+      const base = playlist ? 'playlists' : 'lists'
+      const response = await api.put(`/api/${base}/${listId}`, listData)
 
       // Update the list in the store
       const index = userLists.value.findIndex((list) => list.guid === listId)
@@ -198,7 +200,7 @@ export const useListsStore = defineStore('lists', () => {
   }
 
   // Shared items fetch for both /lists and /playlists.
-  async function fetchDetailItems(basePath, id, page, perPage, label) {
+  async function fetchDetailItems(basePath, id, page, perPage, label, append) {
     if (!id) {
       return { items: [], total: 0, totalPages: 1 }
     }
@@ -215,18 +217,21 @@ export const useListsStore = defineStore('lists', () => {
         },
       })
 
-      if (currentRequest === listItemsRequestId) {
-        currentListItems.value = response.data.items || []
-      }
+      if (currentRequest !== listItemsRequestId) return null
+      const items = response.data.items || []
+      if (append) {
+        const seen = new Set(currentListItems.value.map((row) => row.guid))
+        currentListItems.value.push(...items.filter((row) => !seen.has(row.guid)))
+      } else currentListItems.value = items
 
       return {
-        items: response.data.items || [],
+        items,
         total: response.data.total || 0,
         totalPages: response.data.total_pages || 1,
       }
     } catch (error) {
       logger.error(`[ListsStore] Failed to fetch ${label} items:`, error)
-      if (currentRequest === listItemsRequestId) {
+      if (!append && currentRequest === listItemsRequestId) {
         currentListItems.value = []
       }
       throw error
@@ -248,13 +253,13 @@ export const useListsStore = defineStore('lists', () => {
   }
 
   // Fetch list items
-  async function fetchListItems(listId, page = 1, perPage = 24) {
-    return fetchDetailItems('lists', listId, page, perPage, 'list')
+  async function fetchListItems(listId, page = 1, perPage = 24, { append = false } = {}) {
+    return fetchDetailItems('lists', listId, page, perPage, 'list', append)
   }
 
   // Fetch playlist items through the playlist wrapper API
-  async function fetchPlaylistItems(playlistId, page = 1, perPage = 24) {
-    return fetchDetailItems('playlists', playlistId, page, perPage, 'playlist')
+  async function fetchPlaylistItems(playlistId, page = 1, perPage = 24, { append = false } = {}) {
+    return fetchDetailItems('playlists', playlistId, page, perPage, 'playlist', append)
   }
 
   async function fetchPlaylistQueue(playlistId, options = {}) {
@@ -391,6 +396,10 @@ export const useListsStore = defineStore('lists', () => {
 
   // Clear current list data
   function clearCurrentList() {
+    currentListRequestId += 1
+    listItemsRequestId += 1
+    loadingList.value = false
+    loadingItems.value = false
     currentList.value = null
     currentListItems.value = []
   }

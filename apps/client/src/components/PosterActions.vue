@@ -30,6 +30,7 @@
           :label="$t(isFavorited ? 'common.removeFromFavorites' : 'common.addToFavorites')"
           @click="favorite"
         />
+        <slot />
         <MediaFeedbackButtons
           v-if="userData"
           :guid="guid"

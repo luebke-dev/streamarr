@@ -114,7 +114,9 @@
       :library="actionLibrary"
       @details="handleClick"
       @close="actionsOpen = false"
-    />
+    >
+      <slot name="actions" />
+    </PosterActions>
   </q-card>
 </template>
 

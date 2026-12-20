@@ -43,5 +43,11 @@ export function useListTranslation() {
     return list.description || ''
   }
 
-  return { getListName, getListDescription }
+  function typeLabel(value) {
+    const key = String(value || '').toLowerCase()
+    if (key === 'episode' || key === 'audiobook') return t('listPage.' + key)
+    return t('searchResultsPage.' + (key || 'unknown'))
+  }
+
+  return { getListName, getListDescription, typeLabel }
 }

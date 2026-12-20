@@ -77,6 +77,46 @@ describe('fetchList request-id guard', () => {
 // ─── fetchListItems: stale responses must not win ────────────────────────────
 
 describe('fetchListItems request-id guard', () => {
+  it('keeps already visible posters on retry and merges an overlapping page once', async () => {
+    const store = useListsStore()
+    const first = { guid: 'first' }
+    const second = { guid: 'second' }
+    api.get.mockResolvedValueOnce({ data: { items: [first], total: 2, total_pages: 2 } })
+    await store.fetchPlaylistItems('songs', 1, 1)
+    const more = () => store.fetchPlaylistItems('songs', 2, 1, { append: true })
+    api.get.mockRejectedValueOnce(new Error('offline'))
+    await expect(more()).rejects.toThrow('offline')
+    expect(store.currentListItems).toEqual([first])
+    api.get.mockResolvedValueOnce({ data: { items: [first, second], total: 2, total_pages: 2 } })
+    await more()
+    expect(store.currentListItems).toEqual([first, second])
+    api.get.mockResolvedValueOnce({ data: { items: [second] } })
+    await store.fetchPlaylistItems('songs', 2, 1)
+    expect(store.currentListItems).toEqual([second])
+  })
+
+  it('does not repopulate the page after the viewer has left', async () => {
+    const store = useListsStore()
+    const pending = deferred()
+    api.get.mockReturnValueOnce(pending.promise)
+    const page = store.fetchListItems('old', 2, 50, { append: true })
+    store.clearCurrentList()
+    pending.resolve({ data: { items: [{ guid: 'late' }] } })
+    expect(await page).toBeNull()
+    expect(store.loadingItems).toBe(false)
+    expect(store.currentListItems).toEqual([])
+  })
+
+  it('routes playlist edits through the endpoint that preserves the playlist marker', async () => {
+    const store = useListsStore()
+    const patch = { name: 'Favourites', tags: null }
+    api.put.mockResolvedValue({ data: patch })
+    await store.updateList('songs', patch, { playlist: true })
+    expect(api.put).toHaveBeenLastCalledWith('/api/playlists/songs', patch)
+    await store.updateList('films', patch)
+    expect(api.put).toHaveBeenLastCalledWith('/api/lists/films', patch)
+  })
+
   it('ignores slow old items that arrive after newer ones', async () => {
     const store = useListsStore()
     const slowOld = deferred()

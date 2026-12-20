@@ -1,355 +1,252 @@
 <template>
-  <div class="list-detail-page q-pa-md">
-    <!-- Loading Indicator -->
+  <div class="list-detail-page section-container">
     <MediaLoadingState v-if="loading" />
-
-    <!-- Error State -->
-    <div v-else-if="error" class="flex flex-center" style="min-height: 70vh">
-      <div class="text-center">
-        <q-icon name="mdi-alert-circle" size="4em" color="negative" />
-        <div class="text-h6 text-negative q-mt-md">{{ error }}</div>
-        <q-btn
-          color="primary"
-          :label="$t('listPage.backToLists')"
-          @click="$router.push('/')"
-          class="q-mt-md"
-        />
-      </div>
+    <div v-else-if="error" role="alert" class="list-notice">
+      <q-icon name="mdi-alert-circle-outline" size="38px" />
+      <p>{{ error }}</p>
+      <q-btn flat no-caps icon="mdi-refresh" :label="t('common.refresh')" @click="loadList" />
     </div>
 
-    <!-- List Details -->
-    <div v-else-if="list">
-      <!-- Page Header -->
-      <div class="list-header q-mb-lg">
-        <div class="row items-center q-mb-sm">
+    <template v-else-if="list">
+      <header class="list-header">
+        <q-btn
+          flat
+          round
+          icon="mdi-arrow-left"
+          class="list-back"
+          :aria-label="t('listPage.backToLists')"
+          @click="router.back()"
+        />
+        <div class="list-art" :class="{ mosaic: covers.length === 4 }" aria-hidden="true">
+          <ArtworkImage v-for="url in covers" :key="url" :src="url" alt="" no-spinner>
+            <template #error
+              ><div class="absolute-full flex flex-center">
+                <q-icon :name="listIcon" size="1em" /></div
+            ></template>
+          </ArtworkImage>
+          <q-icon v-if="!covers.length" :name="listIcon" size="1em" />
+        </div>
+        <div class="list-identity">
+          <div class="list-kind">{{ t(isPlaylist ? 'listPage.playlist' : 'listPage.list') }}</div>
+          <h1>{{ getListName(list) }}</h1>
+          <div class="list-meta">
+            <span v-if="owner">{{ t('listPage.byUser', { name: owner }) }}</span>
+            <span><q-icon :name="visibilityIcon" />{{ formatVisibility(list.visibility) }}</span>
+            <span v-if="list.like_count"
+              ><q-icon name="mdi-heart-outline" />{{ list.like_count }}</span
+            >
+            <span v-if="tags" class="list-tags"><q-icon name="mdi-tag-outline" />{{ tags }}</span>
+          </div>
+        </div>
+        <p v-if="getListDescription(list)" class="list-description">
+          {{ getListDescription(list) }}
+        </p>
+        <div v-if="canPlay || canEditList || authStore.isAuthenticated" class="list-actions">
           <q-btn
+            v-if="canPlay"
+            rounded
+            unelevated
+            no-caps
+            icon="mdi-play"
+            class="play-list"
+            :label="t('common.play')"
+            :aria-label="t('listPage.playPlaylist')"
+            :loading="playingPlaylist"
+            @click="playPlaylist"
+          />
+          <template v-if="canEditList">
+            <q-btn
+              unelevated
+              no-caps
+              rounded
+              icon="mdi-plus"
+              class="add-items"
+              :label="t('common.add')"
+              :aria-label="t('listPage.addItems')"
+              @click="showAddItemDialog = true"
+            />
+            <q-btn
+              flat
+              round
+              icon="mdi-dots-horizontal"
+              :aria-label="t('common.actions')"
+              aria-haspopup="menu"
+            >
+              <q-menu auto-close anchor="bottom right" self="top right" :offset="[0, 6]">
+                <q-list dark>
+                  <q-item clickable @click="editList">
+                    <q-item-section avatar><q-icon name="mdi-pencil-outline" /></q-item-section>
+                    <q-item-section>{{ t('listPage.editList') }}</q-item-section>
+                  </q-item>
+                  <q-item
+                    v-if="list.list_type !== 'FAVORITES'"
+                    clickable
+                    class="text-red-4"
+                    @click="confirmDeleteList"
+                  >
+                    <q-item-section avatar><q-icon name="mdi-delete-outline" /></q-item-section>
+                    <q-item-section>{{ t('listPage.deleteList') }}</q-item-section>
+                  </q-item>
+                </q-list>
+              </q-menu>
+            </q-btn>
+          </template>
+          <q-btn
+            v-else-if="authStore.isAuthenticated"
             flat
             round
-            icon="mdi-arrow-left"
-            color="grey-4"
-            :title="$t('listPage.backToLists')"
-            @click="$router.go(-1)"
-            class="q-mr-sm"
-          />
-          <div class="col">
-            <div class="text-h5 text-white text-weight-bold">{{ getListName(list) }}</div>
-            <div v-if="getListDescription(list)" class="text-grey-5 text-body2 q-mt-xs">
-              {{ getListDescription(list) }}
-            </div>
-          </div>
-          <div class="row q-gutter-sm items-center">
-            <!-- View toggle -->
-            <q-btn-toggle
-              v-model="viewMode"
-              flat
-              dense
-              toggle-color="primary"
-              :options="[
-                { value: 'grid', icon: 'mdi-view-grid' },
-                { value: 'table', icon: 'mdi-view-list' },
-              ]"
-            />
-            <q-btn
-              v-if="isPlaylistRoute && listItems && listItems.length > 0"
-              color="primary"
-              icon="mdi-playlist-play"
-              :label="$q.screen.gt.sm ? $t('listPage.playPlaylist') : ''"
-              :loading="playingPlaylist"
-              @click="playPlaylist"
-            >
-              <q-tooltip v-if="!$q.screen.gt.sm">{{ $t('listPage.playPlaylist') }}</q-tooltip>
-            </q-btn>
-            <q-btn
-              v-if="canEditList"
-              color="primary"
-              icon="mdi-plus"
-              :label="$q.screen.gt.sm ? $t('listPage.addItems') : ''"
-              no-caps
-              @click="openAddItemDialog"
-            >
-              <q-tooltip v-if="!$q.screen.gt.sm">{{ $t('listPage.addItems') }}</q-tooltip>
-            </q-btn>
-            <q-btn
-              v-if="canEditList"
-              flat
-              round
-              icon="mdi-pencil"
-              color="primary"
-              :title="$t('listPage.editList')"
-              @click="editList"
-            />
-            <q-btn
-              v-if="authStore.isAuthenticated && !canEditList"
-              flat
-              round
-              icon="mdi-heart-outline"
-              color="grey-4"
-              :title="`${$t('listPage.like')} (${list.like_count})`"
-              @click="likeList"
-            />
-            <q-btn
-              v-if="canEditList"
-              flat
-              round
-              icon="mdi-delete-outline"
-              color="negative"
-              :title="$t('listPage.deleteList')"
-              @click="confirmDeleteList"
-            />
-          </div>
-        </div>
-
-        <!-- Meta chips -->
-        <div class="row items-center q-gutter-xs q-ml-xl q-pl-sm">
-          <q-chip
-            v-if="list.owner && list.visibility === 'PUBLIC'"
-            :label="
-              $t('listPage.byUser', {
-                name:
-                  list.owner.preferred_username ||
-                  `${list.owner.first_name} ${list.owner.last_name}`,
-              })
-            "
-            color="grey-8"
-            text-color="white"
-            size="sm"
-            dense
-            icon="mdi-account"
-          />
-          <q-chip
-            :label="formatVisibility(list.visibility)"
-            :color="list.visibility === 'PUBLIC' ? 'positive' : 'orange-9'"
-            text-color="white"
-            size="sm"
-            dense
-          />
-          <q-chip
-            :label="$t('listPage.itemCount', { count: list.item_count })"
-            color="grey-8"
-            text-color="white"
-            size="sm"
-            dense
-            icon="mdi-format-list-bulleted"
-          />
-          <q-chip
-            v-if="list.like_count"
-            :label="String(list.like_count)"
-            color="grey-8"
-            text-color="white"
-            size="sm"
-            dense
-            icon="mdi-heart"
-          />
-          <q-chip
-            v-if="list.tags"
-            :label="list.tags"
-            color="grey-8"
-            text-color="white"
-            size="sm"
-            dense
-            icon="mdi-tag-outline"
+            :icon="liked ? 'mdi-heart' : 'mdi-heart-outline'"
+            :aria-label="t('listPage.like')"
+            :aria-pressed="liked"
+            :class="{ 'text-red-4': liked }"
+            @click="likeList"
           />
         </div>
-      </div>
+      </header>
 
-      <!-- Items Loading -->
-      <div v-if="loadingItems && !hasLoadedItems" class="flex flex-center q-py-xl">
-        <q-spinner-dots size="40px" color="primary" />
-      </div>
-
-      <!-- Items Grid View -->
-      <div v-else-if="gridItems.length > 0 && viewMode === 'grid'">
-        <div class="row q-col-gutter-md">
-          <div v-for="item in gridItems" :key="item.guid" class="col-6 col-sm-4 col-md-3 col-lg-2">
-            <div class="relative-position">
-              <PosterCard
-                :media="item.item_data"
-                style="margin-bottom: 0"
-                :title="getItemTitle(item)"
-                :image-url="getItemPoster(item)"
-                :type="mapItemType(item.item_type)"
-                :subtitle="getItemYear(item) ? String(getItemYear(item)) : ''"
-                :platforms="item.platforms"
-                :couch-id="couchIdFor(item)"
-                :couch-focused="couch.active.value && couch.focusId.value === couchIdFor(item)"
-                @click="navigateToItem(item)"
-              />
-              <PosterCaption
-                :item="{ ...item, title: getItemTitle(item) }"
-                :subtitle="String(getItemYear(item) || '')"
-              />
-              <div v-if="canRemoveItems" class="absolute-top-right q-ma-xs" style="z-index: 1">
-                <q-btn
-                  round
-                  dense
-                  size="sm"
-                  icon="mdi-close"
-                  color="negative"
-                  class="remove-btn"
-                  :title="$t('listPage.removeFromList')"
-                  @click.stop="removeItem(item)"
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-        <div v-if="gridHasMore" class="text-center q-mt-md">
+      <div class="section-header list-tools">
+        <h2 class="section-title">
+          {{ t('common.items') }} <span>{{ itemCount }}</span>
+        </h2>
+        <div role="group" :aria-label="t('listPage.view')" class="list-views">
           <q-btn
-            outline
-            color="primary"
-            icon="mdi-chevron-down"
-            :label="$t('listPage.loadMore', 'Load more')"
-            :loading="loadingItems"
-            @click="loadMoreGridItems"
-          />
+            v-for="view in views"
+            :key="view.value"
+            :icon="view.icon"
+            flat
+            :aria-pressed="viewMode === view.value"
+            :aria-label="t(view.label)"
+            @click="viewMode = view.value"
+          >
+            <q-tooltip>{{ t(view.label) }}</q-tooltip>
+          </q-btn>
         </div>
       </div>
-
-      <!-- Items Table View -->
-      <q-table
-        v-else-if="listItems && listItems.length > 0 && viewMode === 'table'"
-        flat
-        bordered
-        dark
-        :rows="listItems"
-        :columns="tableColumns"
-        row-key="guid"
-        v-model:pagination="tablePagination"
-        :loading="loadingItems"
-        :rows-per-page-options="[25, 50, 100]"
-        @request="onTableRequest"
-        @row-click="(evt, row) => navigateToItem(row)"
-        class="list-table"
-      >
-        <template v-slot:body-cell-poster="props">
-          <q-td :props="props" style="width: 50px; padding: 4px">
-            <ArtworkImage
-              v-if="getItemPoster(props.row)"
-              :src="getItemPoster(props.row)"
-              :ratio="2 / 3"
-              style="width: 40px; border-radius: 4px"
+      <template v-if="listItems.length">
+        <SearchGrid
+          v-if="viewMode === 'grid'"
+          class="results-grid"
+          :items="listItems"
+          :card-type="cardType"
+          v-slot="{ item }"
+        >
+          <div :key="item.guid" class="list-entry">
+            <PosterCard
+              :media="item.item_data"
+              :title="getItemTitle(item)"
+              :image-url="getItemPoster(item)"
+              :type="cardType(item)"
+              :subtitle="getItemYear(item)"
+              :platforms="item.platforms"
+              :couch-id="couchIdFor(item)"
+              :couch-focused="couch.active.value && couch.focusId.value === couchIdFor(item)"
+              @click="navigateToItem(item)"
+            >
+              <template v-if="canEditList" #actions>
+                <q-btn
+                  flat
+                  no-caps
+                  icon="mdi-playlist-remove"
+                  v-close-popup
+                  :label="t('listPage.removeFromList')"
+                  @click="removeItem(item)"
+                />
+              </template>
+            </PosterCard>
+            <PosterCaption
+              :item="{ ...item, title: getItemTitle(item) }"
+              :subtitle="getItemYear(item)"
             />
-          </q-td>
-        </template>
-        <template v-slot:body-cell-type="props">
-          <q-td :props="props">
-            <q-badge :label="props.row.item_type" color="grey-8" />
-          </q-td>
-        </template>
-        <template v-slot:body-cell-actions="props">
-          <q-td :props="props" auto-width>
             <q-btn
-              v-if="canRemoveItems"
-              flat
-              dense
+              v-if="canEditList && !item.item_data?.guid"
+              class="absolute-top-right"
               round
-              icon="mdi-close"
-              color="negative"
-              size="sm"
-              @click.stop="removeItem(props.row)"
+              flat
+              icon="mdi-playlist-remove"
+              :aria-label="t('listPage.removeFromList')"
+              @click="removeItem(item)"
             />
-          </q-td>
-        </template>
-      </q-table>
-
-      <!-- Empty State -->
-      <div v-else class="flex flex-center q-py-xl">
-        <div class="text-center">
-          <q-icon name="mdi-format-list-bulleted" size="5em" color="grey-7" />
-          <div class="text-h6 text-grey-5 q-mt-md">{{ $t('listPage.noItems') }}</div>
-          <div class="text-body2 text-grey-6 q-mt-sm q-mb-lg">{{ $t('listPage.noItemsDesc') }}</div>
-        </div>
-      </div>
-    </div>
-
-    <q-dialog v-model="showAddItemDialog">
-      <q-card dark style="min-width: 420px; max-width: 720px; width: 90vw">
-        <q-card-section>
-          <div class="text-h6">{{ $t('listPage.addItemDialogTitle') }}</div>
-          <div class="text-caption text-grey-5">{{ $t('listPage.addItemDialogDesc') }}</div>
-        </q-card-section>
-
-        <q-card-section class="q-gutter-md">
-          <div class="row q-col-gutter-sm">
-            <div class="col">
-              <q-input
-                v-model="addItemQuery"
-                :label="$t('common.search')"
-                outlined
-                dense
-                dark
-                autofocus
-                debounce="300"
-                @update:model-value="searchAddItems"
-              >
-                <template #prepend>
-                  <q-icon name="mdi-magnify" />
-                </template>
-              </q-input>
-            </div>
-            <div class="col-auto">
-              <q-btn
-                color="primary"
-                icon="mdi-magnify"
-                :loading="addItemSearching"
-                @click="searchAddItems"
-              />
-            </div>
           </div>
+        </SearchGrid>
 
-          <q-list bordered separator>
-            <q-item v-if="addItemSearching">
-              <q-item-section avatar>
-                <q-spinner color="primary" size="sm" />
-              </q-item-section>
-              <q-item-section>{{ $t('common.loading') }}</q-item-section>
-            </q-item>
-            <q-item v-else-if="addItemResults.length === 0">
-              <q-item-section avatar>
-                <q-icon name="mdi-magnify-close" color="grey-5" />
-              </q-item-section>
-              <q-item-section>
-                <q-item-label>{{ $t('listPage.noSearchResults') }}</q-item-label>
-              </q-item-section>
-            </q-item>
-            <template v-else>
-              <q-item v-for="item in addItemResults" :key="addItemResultKey(item)">
-                <q-item-section avatar>
-                  <q-avatar rounded>
-                    <ArtworkImage v-if="addItemPoster(item)" :src="addItemPoster(item)" />
-                    <q-icon v-else :name="addItemIcon(item)" />
-                  </q-avatar>
-                </q-item-section>
-                <q-item-section>
-                  <q-item-label>{{
-                    item.title || item.name || $t('listPage.unknownItem')
-                  }}</q-item-label>
-                  <q-item-label caption>
-                    {{ addItemTypeLabel(item) }}
-                    <span v-if="addItemYear(item)"> · {{ addItemYear(item) }}</span>
-                  </q-item-label>
-                </q-item-section>
-                <q-item-section side>
-                  <q-btn
-                    color="primary"
-                    dense
-                    no-caps
-                    :label="addItemActionLabel(item)"
-                    :loading="addingItemId === addItemResultKey(item)"
-                    :disable="!canAddSearchResult(item)"
-                    @click="addSearchResultToList(item)"
-                  />
-                </q-item-section>
-              </q-item>
-            </template>
-          </q-list>
-        </q-card-section>
+        <q-table
+          v-else
+          flat
+          dark
+          class="list-table"
+          row-key="guid"
+          :columns="tableColumns"
+          :rows="listItems"
+          v-model:pagination="tablePagination"
+          :rows-per-page-options="[25, 50, 100]"
+          :loading="loadingItems"
+          @request="onTableRequest"
+          @row-click="(evt, row) => navigateToItem(row)"
+        >
+          <template #body-cell-title="props">
+            <q-td :props="props" class="list-title-cell">
+              <button
+                type="button"
+                class="list-title"
+                :data-couch-item="couchIdFor(props.row)"
+                @click.stop="navigateToItem(props.row)"
+              >
+                <ArtworkImage
+                  v-if="getItemPoster(props.row)"
+                  :src="getItemPoster(props.row)"
+                  class="list-thumb"
+                  alt=""
+                />
+                <q-icon v-else :name="listIcon" class="list-thumb" size="24px" />
+                <span
+                  >{{ props.value }}
+                  <small v-if="$q.screen.lt.sm">{{ itemDetails(props.row) }}</small>
+                </span>
+              </button>
+            </q-td>
+          </template>
+          <template #body-cell-actions="props">
+            <q-td :props="props" auto-width>
+              <q-btn
+                flat
+                round
+                icon="mdi-playlist-remove"
+                :aria-label="t('listPage.removeFromList') + ' · ' + getItemTitle(props.row)"
+                @click.stop="removeItem(props.row)"
+              >
+                <q-tooltip>{{ t('listPage.removeFromList') }}</q-tooltip>
+              </q-btn>
+            </q-td>
+          </template>
+        </q-table>
+      </template>
+      <div v-if="itemsError" role="alert" class="list-notice">
+        <p>{{ t('listPage.failedToLoadItems') }}</p>
+        <q-btn flat no-caps icon="mdi-refresh" :label="t('common.refresh')" @click="retryItems" />
+      </div>
+      <div
+        v-else-if="loadingItems"
+        class="flex flex-center q-py-lg"
+        role="status"
+        :aria-label="t('common.loading')"
+      >
+        <q-spinner-dots size="32px" />
+      </div>
+      <div v-else-if="!listItems.length" class="list-notice">
+        <q-icon :name="listIcon" size="42px" />
+        <h3>{{ t('listPage.noItems') }}</h3>
+        <p v-if="canEditList">{{ t('listPage.noItemsDesc') }}</p>
+      </div>
+      <PageEndTrigger v-else-if="viewMode === 'grid' && nextPage" @load="loadMoreGridItems" />
+    </template>
 
-        <q-card-actions align="right">
-          <q-btn flat :label="$t('common.close')" v-close-popup />
-        </q-card-actions>
-      </q-card>
-    </q-dialog>
+    <ListItemPicker
+      v-if="showAddItemDialog && list && canEditList"
+      :key="list.guid"
+      :list-guid="list.guid"
+      @added="loadListItems"
+      @close="showAddItemDialog = false"
+    />
   </div>
 </template>
 
@@ -361,34 +258,26 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'src/stores/auth'
-import {
-  isAddableSearchResult,
-  listItemTypeFromSearchResult,
-  mediaGuidFromSearchResult,
-  useListsStore,
-} from 'src/stores/lists'
+import { useListsStore } from 'src/stores/lists'
+import ListItemPicker from 'src/components/ListItemPicker.vue'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { logger } from 'src/utils/logger'
-import { getTmdbImageUrl, playbackTypeFor } from 'src/composables/useMediaFormatters'
-import { overlayServeUrl } from 'src/utils/posters'
+import PageEndTrigger from 'src/components/PageEndTrigger.vue'
+import SearchGrid from 'src/components/SearchGrid.vue'
+import {
+  getArtworkImageUrl,
+  getItemType,
+  playbackTypeFor,
+} from 'src/composables/useMediaFormatters'
+import { posterUrl } from 'src/utils/posters'
 import { useListTranslation } from 'src/composables/useListTranslation'
 import { useCouchMode } from 'src/composables/useCouchMode'
 
-// Couch mode: the cards become reachable by controller and the focused one is
-// outlined. Without this the mode moved an invisible cursor — the shell's grid
-// stayed empty because nothing told it what exists.
 const couch = useCouchMode()
-
-/**
- * A stable id for a list item, for couch mode.
- *
- * The media guid when there is one, so the focus survives a re-sort; otherwise
- * the item's identity from the list store, which is stable within a list.
- */
 function couchIdFor(item) {
-  return mediaGuidFromSearchResult(item) || item.id || item.guid || item.item_id || null
+  return item.item_data?.guid || item.item_guid || item.guid
 }
 
 const { t } = useI18n()
@@ -399,215 +288,107 @@ const authStore = useAuthStore()
 const listsStore = useListsStore()
 const audioPlayerStore = useAudioPlayerStore()
 
-const { getListName, getListDescription } = useListTranslation()
+const { getListName, getListDescription, typeLabel } = useListTranslation()
 const error = ref(null)
 const viewMode = ref('grid')
 const playingPlaylist = ref(false)
 const showAddItemDialog = ref(false)
-const addItemQuery = ref('')
-const addItemResults = ref([])
-const addItemSearching = ref(false)
-const addingItemId = ref(null)
-
-// Server-side table pagination state
-const tablePagination = ref({
-  sortBy: 'created_at',
-  descending: true,
-  page: 1,
-  rowsPerPage: 50,
-  rowsNumber: 0,
-})
-
-// Grid view accumulates pages locally for "load more"
-const gridItems = ref([])
-const gridPage = ref(1)
-const gridHasMore = computed(() => gridItems.value.length < tablePagination.value.rowsNumber)
-const hasLoadedItems = computed(
-  () => gridItems.value.length > 0 || (listItems.value && listItems.value.length > 0),
-)
-
-// Table columns
-const tableColumns = computed(() => [
-  { name: 'poster', label: '', field: 'guid', align: 'center', sortable: false },
-  {
-    name: 'title',
-    label: t('common.title', 'Title'),
-    field: (row) => getItemTitle(row),
-    align: 'left',
-    sortable: true,
-  },
-  {
-    name: 'type',
-    label: t('common.type', 'Type'),
-    field: 'item_type',
-    align: 'left',
-    sortable: true,
-  },
-  {
-    name: 'year',
-    label: t('common.year', 'Year'),
-    field: (row) => getItemYear(row),
-    align: 'left',
-    sortable: true,
-  },
-  { name: 'actions', label: '', field: 'guid', align: 'right', sortable: false },
-])
-
-// Computed properties using store data
+// The table replaces a page. The poster grid appends into the same store.
+const tablePagination = ref({ page: 1, rowsPerPage: 50, rowsNumber: 0 })
+const nextPage = ref(null)
+const itemsError = ref(false)
+const firstPageArt = ref([])
+const views = [
+  { value: 'grid', icon: 'mdi-view-grid-outline', label: 'listPage.gridView' },
+  { value: 'table', icon: 'mdi-format-list-bulleted', label: 'listPage.tableView' },
+]
 const list = computed(() => listsStore.getCurrentList)
 const listItems = computed(() => listsStore.getCurrentListItems)
 const loading = computed(() => listsStore.isLoadingList)
 const loadingItems = computed(() => listsStore.isLoadingItems)
 const isPlaylistRoute = computed(() => route.path.startsWith('/playlists/'))
+// Old links and the navigation drawer can open a playlist through /lists.
+const playlistTag = 'streamarr:playlist'
+const listTags = computed(() =>
+  (list.value?.tags || '')
+    .split(',')
+    .map((tag) => tag.trim())
+    .filter(Boolean),
+)
+const isPlaylist = computed(() => isPlaylistRoute.value || listTags.value.includes(playlistTag))
+const tags = computed(() => listTags.value.filter((tag) => tag !== playlistTag).join(', '))
+const listIcon = computed(() =>
+  isPlaylist.value ? 'mdi-playlist-play' : 'mdi-format-list-bulleted',
+)
+const visibilityIcon = computed(() => {
+  if (list.value?.visibility === 'PUBLIC') return 'mdi-earth'
+  return list.value?.visibility === 'UNLISTED' ? 'mdi-link-variant' : 'mdi-lock-outline'
+})
+const owner = computed(() => {
+  const account = list.value?.owner
+  if (!account || list.value.visibility !== 'PUBLIC') return ''
+  return (
+    account.preferred_username || [account.first_name, account.last_name].filter(Boolean).join(' ')
+  )
+})
+const itemCount = computed(() => tablePagination.value.rowsNumber ?? list.value?.item_count ?? 0)
+const canPlay = computed(() => isPlaylist.value && itemCount.value > 0)
+const liked = computed(
+  () =>
+    list.value?.user_interactions?.some(
+      (entry) => entry.interaction_type === 'like' && entry.user_guid === authStore.user?.guid,
+    ) || false,
+)
 
 const canEditList = computed(() => {
   if (!list.value || !authStore.user || !authStore.isAuthenticated) return false
   return list.value.owner_guid === authStore.user.guid || authStore.user.is_superuser
 })
 
-const canRemoveItems = computed(() => canEditList.value)
-
-const existingListItemKeys = computed(() => {
-  return new Set([...gridItems.value, ...(listItems.value || [])].map(listItemKey).filter(Boolean))
+const covers = computed(() => {
+  const custom = getArtworkImageUrl(list.value?.poster_path)
+  if (custom) return [custom]
+  return firstPageArt.value.slice(0, firstPageArt.value.length >= 4 ? 4 : 1)
 })
 
-// Get item poster URL — prefer the overlay-serve route for local
-// movies/shows so 4K/HDR badges show up on list cards.
+const tableColumns = computed(() => {
+  const columns = [{ name: 'title', label: t('common.title'), field: getItemTitle, align: 'left' }]
+  if (!$q.screen.lt.sm) {
+    columns.push(
+      {
+        name: 'type',
+        label: t('common.type'),
+        field: (row) => typeLabel(row.item_type),
+        align: 'left',
+      },
+      { name: 'year', label: t('common.year'), field: getItemYear, align: 'left' },
+    )
+  }
+  if (canEditList.value) columns.push({ name: 'actions', field: 'guid', label: '', align: 'right' })
+  return columns
+})
+
+function cardType(item) {
+  return getItemType({ type: item.item_data?.media_type || item.item_type })
+}
+
+function itemDetails(item) {
+  return [typeLabel(item.item_type), getItemYear(item)].filter(Boolean).join(' · ')
+}
+
 function getItemPoster(item) {
   if (!item.item_data) return null
-  const overlay = overlayServeUrl({ type: item.item_type, ...item.item_data })
-  if (overlay) return overlay
-  if (!item.item_data.poster_path) return null
-  return getTmdbImageUrl(item.item_data.poster_path, 'w500')
-}
-
-// Get item title
-function getItemTitle(item) {
-  if (!item.item_data) return t('listPage.unknownItem')
-  return item.item_data.title || item.item_data.name || t('listPage.unknownItem')
-}
-
-// Get item year
-function getItemYear(item) {
-  if (!item.item_data) return null
-  const date = item.item_data.release_date || item.item_data.first_air_date
-  if (!date) return null
-  return new Date(date).getFullYear()
-}
-
-function addItemResultKey(item) {
-  return String(
-    item.id || item.guid || item.tmdb_id || item.igdb_id || item.spotify_id || item.title,
+  return posterUrl({ type: item.item_type, ...item.item_data }, () =>
+    getArtworkImageUrl(item.item_data.poster_path),
   )
 }
 
-function addItemGuid(item) {
-  return mediaGuidFromSearchResult(item)
+function getItemTitle(item) {
+  return item.item_data?.title || item.item_data?.name || t('listPage.unknownItem')
 }
 
-function addItemType(item) {
-  return listItemTypeFromSearchResult(item)
-}
-
-function normalizedListItemType(type) {
-  return type ? String(type).toUpperCase() : null
-}
-
-function itemMediaGuid(item) {
-  return item?.item_guid || item?.media_item_guid || item?.item_data?.guid || null
-}
-
-function mediaListItemKey(type, guid) {
-  const normalizedType = normalizedListItemType(type)
-  return normalizedType && guid ? `${normalizedType}:${guid}` : null
-}
-
-function listItemKey(item) {
-  return mediaListItemKey(item?.item_type, itemMediaGuid(item))
-}
-
-function addItemListKey(item) {
-  return mediaListItemKey(addItemType(item), addItemGuid(item))
-}
-
-function isSearchResultInList(item) {
-  const key = addItemListKey(item)
-  return Boolean(key && existingListItemKeys.value.has(key))
-}
-
-function canAddSearchResult(item) {
-  return isAddableSearchResult(item) && !isSearchResultInList(item)
-}
-
-function addItemActionLabel(item) {
-  return isSearchResultInList(item) ? t('listPage.alreadyInList') : t('listPage.add')
-}
-
-function addItemPoster(item) {
-  const poster = item.poster_path || item.image || item.image_url || item.cover_url
-  if (!poster) return null
-  const overlay = overlayServeUrl(item)
-  if (overlay) return overlay
-  if (poster.startsWith?.('http')) return poster
-  return getTmdbImageUrl(poster, 'w185')
-}
-
-function addItemYear(item) {
-  const date = item.release_date || item.first_air_date || item.year
-  if (!date) return null
-  if (Number.isFinite(Number(date))) return Number(date)
-  return new Date(date).getFullYear()
-}
-
-function addItemTypeLabel(item) {
-  const type = addItemType(item)
-  if (!type) return t('listPage.unknown')
-  return type
-}
-
-function addItemIcon(item) {
-  switch (addItemType(item)) {
-    case 'MOVIE':
-      return 'mdi-movie'
-    case 'SHOW':
-    case 'EPISODE':
-      return 'mdi-television'
-    case 'GAME':
-      return 'mdi-gamepad-variant'
-    case 'MUSIC':
-      return 'mdi-music'
-    case 'BOOK':
-    case 'AUDIOBOOK':
-      return 'mdi-book-open'
-    default:
-      return 'mdi-file-question'
-  }
-}
-
-// Map backend item_type to PosterCard type prop
-function mapItemType(itemType) {
-  switch (itemType) {
-    case 'movie':
-      return 'movie'
-    case 'show':
-      return 'show'
-    case 'game':
-      return 'game'
-    case 'music':
-      return 'music'
-    case 'artist':
-      return 'artist'
-    case 'album':
-      return 'album'
-    case 'song':
-      return 'song'
-    case 'book':
-      return 'book'
-    case 'audiobook':
-      return 'book'
-    default:
-      return 'movie'
-  }
+function getItemYear(item) {
+  return String(item.item_data?.release_date || item.item_data?.first_air_date || '').slice(0, 4)
 }
 
 // Format visibility
@@ -681,59 +462,6 @@ async function playPlaylist() {
   }
 }
 
-function openAddItemDialog() {
-  addItemQuery.value = ''
-  addItemResults.value = []
-  showAddItemDialog.value = true
-}
-
-async function searchAddItems() {
-  const query = addItemQuery.value.trim()
-  if (!query) {
-    addItemResults.value = []
-    return
-  }
-
-  addItemSearching.value = true
-  try {
-    addItemResults.value = await listsStore.searchAddableItems(query)
-  } catch (err) {
-    logger.error('Error searching list items:', err)
-    $q.notify({
-      type: 'negative',
-      message: err.response?.data?.detail || t('listPage.failedToSearchItems'),
-    })
-  } finally {
-    addItemSearching.value = false
-  }
-}
-
-async function addSearchResultToList(item) {
-  if (!list.value || !canAddSearchResult(item)) return
-
-  const key = addItemResultKey(item)
-  addingItemId.value = key
-  try {
-    await listsStore.addItemToList(list.value.guid, {
-      item_type: addItemType(item),
-      item_guid: addItemGuid(item),
-    })
-    await loadListItems()
-    addItemResults.value = addItemResults.value.filter(
-      (candidate) => addItemResultKey(candidate) !== key,
-    )
-    $q.notify({ type: 'positive', message: t('listPage.itemAddedToList') })
-  } catch (err) {
-    logger.error('Error adding item to list:', err)
-    $q.notify({
-      type: 'negative',
-      message: err.response?.data?.detail || t('listPage.failedToAddItem'),
-    })
-  } finally {
-    addingItemId.value = null
-  }
-}
-
 // Load single list from server using store
 async function loadList() {
   const listId = route.params.guid
@@ -743,7 +471,9 @@ async function loadList() {
   }
 
   error.value = null
-
+  showAddItemDialog.value = false
+  firstPageArt.value = []
+  listsStore.clearCurrentList()
   try {
     if (isPlaylistRoute.value) {
       await listsStore.fetchPlaylist(listId)
@@ -751,50 +481,61 @@ async function loadList() {
       await listsStore.fetchList(listId)
     }
   } catch (err) {
+    if (route.params.guid !== listId) return
     logger.error('Error loading list:', err)
     error.value = err.response?.data?.detail || t('listPage.failedToLoadList')
   }
 }
 
-// Load one page of list items using store
-async function fetchItemsPage(page, perPage) {
-  if (!list.value) return null
+// Keep the cover stable when paging through the table.
+function rememberCover() {
+  firstPageArt.value = [
+    ...new Set(listItems.value.slice(0, 50).map(getItemPoster).filter(Boolean)),
+  ].slice(0, 4)
+}
 
+async function fetchItemsPage(page, append = false) {
+  const current = list.value
+  if (!current) return
+  const mode = viewMode.value
+  itemsError.value = false
   try {
-    const result = isPlaylistRoute.value
-      ? await listsStore.fetchPlaylistItems(list.value.guid, page, perPage)
-      : await listsStore.fetchListItems(list.value.guid, page, perPage)
-
-    tablePagination.value.rowsNumber = result.total || list.value.item_count || 0
-    return result
+    const fetch = isPlaylist.value ? listsStore.fetchPlaylistItems : listsStore.fetchListItems
+    const result = await fetch(current.guid, page, tablePagination.value.rowsPerPage, { append })
+    if (!result || current !== list.value || mode !== viewMode.value) return
+    if (page === 1) rememberCover()
+    tablePagination.value.page = page
+    tablePagination.value.rowsNumber = result.total
+    nextPage.value = result.items.length && page < result.totalPages ? page + 1 : null
   } catch (err) {
+    if (current === list.value && mode === viewMode.value) itemsError.value = true
     logger.error('Error loading list items:', err)
-    return null
   }
 }
 
-// (Re)load items from the first page
-async function loadListItems() {
-  gridPage.value = 1
+function loadListItems() {
+  nextPage.value = null
   tablePagination.value.page = 1
-  const result = await fetchItemsPage(1, tablePagination.value.rowsPerPage)
-  gridItems.value = result ? [...result.items] : []
+  tablePagination.value.rowsNumber = list.value?.item_count ?? 0
+  return fetchItemsPage(1)
 }
 
-async function loadMoreGridItems() {
-  const result = await fetchItemsPage(gridPage.value + 1, tablePagination.value.rowsPerPage)
-  if (result && result.items.length > 0) {
-    gridPage.value += 1
-    gridItems.value.push(...result.items)
+function loadMoreGridItems() {
+  if (!loadingItems.value && !itemsError.value && viewMode.value === 'grid' && nextPage.value) {
+    return fetchItemsPage(nextPage.value, true)
   }
 }
 
-async function onTableRequest({ pagination }) {
-  tablePagination.value.page = pagination.page
-  tablePagination.value.rowsPerPage = pagination.rowsPerPage
-  tablePagination.value.sortBy = pagination.sortBy
-  tablePagination.value.descending = pagination.descending
-  await fetchItemsPage(pagination.page, pagination.rowsPerPage)
+function retryItems() {
+  if (nextPage.value && viewMode.value === 'grid' && listItems.value.length) {
+    return fetchItemsPage(nextPage.value, true)
+  }
+  return fetchItemsPage(tablePagination.value.page)
+}
+
+function onTableRequest({ pagination }) {
+  tablePagination.value = pagination
+  return fetchItemsPage(pagination.page)
 }
 
 // Edit list
@@ -802,7 +543,10 @@ async function editList() {
   const { default: EditListDialog } = await import('src/components/EditListDialog.vue')
   Dialog.create({
     component: EditListDialog,
-    componentProps: { list: JSON.parse(JSON.stringify(toRaw(list.value))) },
+    componentProps: {
+      list: { ...toRaw(list.value), tags: tags.value },
+      playlist: isPlaylist.value,
+    },
   }).onOk(() => {
     loadList()
   })
@@ -820,11 +564,25 @@ async function likeList() {
 // Remove item from list using store
 async function removeItem(item) {
   try {
-    await listsStore.removeItemFromList(list.value.guid, item.guid)
-    gridItems.value = gridItems.value.filter((entry) => entry.guid !== item.guid)
-    tablePagination.value.rowsNumber = Math.max(0, tablePagination.value.rowsNumber - 1)
+    const current = list.value
+    await listsStore.removeItemFromList(current.guid, item.guid)
+    if (current !== list.value) return
+    const pagination = tablePagination.value
+    pagination.rowsNumber = Math.max(0, pagination.rowsNumber - 1)
+    if (viewMode.value === 'table') {
+      const last = Math.max(1, Math.ceil(pagination.rowsNumber / pagination.rowsPerPage))
+      await fetchItemsPage(Math.min(pagination.page, last))
+    } else {
+      rememberCover()
+      // Deletion shifts server offsets. Refill the partial page before advancing.
+      if (listItems.value.length < pagination.rowsNumber) {
+        const page = Math.floor(listItems.value.length / pagination.rowsPerPage) + 1
+        await fetchItemsPage(page, true)
+      }
+    }
   } catch (err) {
     logger.error('Error removing item:', err)
+    $q.notify({ type: 'negative', message: t('listPage.failedToRemoveItem') })
   }
 }
 
@@ -859,17 +617,8 @@ async function deleteList() {
   }
 }
 
-// Watch for list changes to load items
-watch(list, (newList) => {
-  if (newList) loadListItems()
-})
-
-// Table view shows exactly the current page — refetch it when switching
-// views since the grid may have loaded a later page into the store
-watch(viewMode, (mode) => {
-  if (mode === 'table' && list.value) {
-    fetchItemsPage(tablePagination.value.page, tablePagination.value.rowsPerPage)
-  }
+watch([list, viewMode], ([current]) => {
+  if (current) loadListItems()
 })
 
 // Clean up when component unmounts
@@ -890,8 +639,8 @@ onMounted(async () => {
 
 // Watch route changes to reload list
 watch(
-  () => route.params.guid,
-  (newGuid) => {
+  [() => route.params.guid, isPlaylistRoute],
+  ([newGuid]) => {
     if (newGuid) loadList()
   },
   { immediate: true },
@@ -900,27 +649,267 @@ watch(
 
 <style lang="scss" scoped>
 .list-detail-page {
-  min-height: 100vh;
-  color: white;
+  --muted: #a4a8b2;
+  --line: #ffffff17;
+  --accent: #82bcff;
+  color: #f5f6f8;
+  padding-top: clamp(16px, 2.5vw, 36px);
 }
-
 .list-header {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  padding-bottom: 16px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: 'cover name' 'cover about' 'cover actions';
+  align-items: center;
+  column-gap: clamp(22px, 2.5vw, 40px);
+  position: relative;
+  padding-bottom: clamp(22px, 2.5vw, 36px);
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
 }
-
-.remove-btn {
-  opacity: 0;
-  transition: opacity 0.2s ease;
+.list-back {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 1;
+  background: #07090cbd;
 }
-
-.relative-position:hover .remove-btn {
-  opacity: 1;
+.list-art {
+  grid-area: cover;
+  width: clamp(178px, 15vw, 218px);
+  aspect-ratio: 1;
+  display: grid;
+  align-items: center;
+  justify-items: center;
+  color: var(--accent);
+  font-size: clamp(42px, 5vw, 72px);
+  background: linear-gradient(140deg, #1a304a, #10151c);
+  border-radius: 16px;
+  overflow: hidden;
+  .q-img {
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+  }
+  &.mosaic {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    gap: 2px;
+    background: #111419;
+    font-size: 30px;
+  }
 }
-
+.list-identity {
+  grid-area: name;
+  align-self: end;
+}
+.list-kind {
+  font-size: 0.79rem;
+  font-weight: 600;
+  color: var(--accent);
+  letter-spacing: 0.045em;
+}
+h1 {
+  margin: 4px 0 10px;
+  font-size: clamp(2rem, 3.2vw, 3.5rem);
+  line-height: 1.1;
+  font-weight: 750;
+  letter-spacing: -0.035em;
+}
+.list-meta,
+.list-meta span,
+.list-actions {
+  display: flex;
+  align-items: center;
+}
+.list-meta {
+  flex-wrap: wrap;
+  gap: 5px 16px;
+  color: var(--muted);
+  font-size: 14px;
+  span {
+    gap: 5px;
+  }
+  .q-icon {
+    font-size: 17px;
+  }
+}
+.list-description {
+  grid-area: about;
+  margin: 12px 0 0;
+  color: #c3c6ce;
+  max-width: 76ch;
+  line-height: 1.55;
+}
+.list-actions {
+  grid-area: actions;
+  align-self: start;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 20px;
+  .q-btn {
+    min-height: 44px;
+    font-size: 15px;
+    font-weight: 600;
+  }
+  .play-list {
+    background: #f5f7fb;
+    color: #0c0d0f;
+  }
+  .add-items {
+    background: #ffffff16;
+  }
+}
+.list-tools {
+  margin-top: 20px;
+}
+.section-title span {
+  color: var(--muted);
+  font-size: 0.8em;
+  font-weight: 500;
+  margin-left: 6px;
+}
+.list-views {
+  display: flex;
+  padding: 3px;
+  background: #111316;
+  border-radius: 12px;
+  .q-btn {
+    width: 44px;
+    min-height: 38px;
+    color: var(--muted);
+    border-radius: 9px;
+  }
+  [aria-pressed='true'] {
+    background: #1b324c;
+    color: var(--accent);
+  }
+}
+.list-entry {
+  position: relative;
+  min-width: 0;
+}
 .list-table {
+  background: transparent;
+  color: inherit;
+  :deep(th) {
+    color: var(--muted);
+    font-size: 13px;
+  }
+  :deep(td),
+  :deep(th),
+  :deep(.q-table__bottom) {
+    border-color: var(--line);
+  }
   :deep(tbody tr) {
     cursor: pointer;
+  }
+  :deep(.q-table__bottom) {
+    padding-inline: 0;
+    justify-content: flex-end;
+  }
+  .list-title-cell {
+    white-space: normal;
+    padding-block: 9px;
+  }
+}
+.list-title {
+  color: inherit;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  width: 100%;
+  cursor: pointer;
+  text-align: left;
+  font-size: 15px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  small {
+    display: block;
+    margin-top: 4px;
+    font-size: 13px;
+    color: var(--muted);
+    font-weight: 400;
+  }
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+}
+.list-thumb {
+  width: 44px;
+  height: 56px;
+  border-radius: 6px;
+  flex-shrink: 0;
+}
+.list-notice {
+  text-align: center;
+  padding-block: 48px;
+  color: var(--muted);
+  h3 {
+    font-size: 18px;
+    font-weight: 600;
+    color: white;
+    line-height: 1.3;
+  }
+}
+@media (max-width: 680px) {
+  .list-header {
+    grid-template-areas: 'cover name' 'about about' 'actions actions';
+    column-gap: 16px;
+  }
+  .list-art {
+    width: clamp(88px, 26vw, 136px);
+    border-radius: 12px;
+  }
+  .list-back {
+    left: 3px;
+    top: 3px;
+    min-width: 32px;
+    min-height: 32px;
+    font-size: 12px;
+  }
+  .list-identity {
+    align-self: center;
+  }
+  .list-meta {
+    font-size: 13px;
+    gap: 4px 10px;
+  }
+  h1 {
+    font-size: clamp(1.45rem, 6vw, 1.95rem);
+    margin-block: 5px 8px;
+  }
+  .list-description {
+    margin-top: 16px;
+  }
+  .list-actions {
+    gap: 6px;
+    margin-top: 16px;
+    .q-btn {
+      font-size: 14px;
+    }
+    .q-btn--rounded {
+      flex: 1 1 auto;
+      padding: 6px 10px;
+    }
+    :deep(.on-left) {
+      margin-right: 5px;
+    }
+  }
+  .list-table :deep(td),
+  .list-table :deep(th) {
+    padding-inline: 2px;
+  }
+}
+@media (max-width: 359px) {
+  .list-actions .add-items :deep(.q-icon) {
+    display: none;
+  }
+  .list-actions .q-btn--rounded {
+    padding: 5px 7px;
   }
 }
 </style>

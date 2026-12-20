@@ -136,12 +136,7 @@
       >
         <q-spinner-dots size="28px" aria-hidden="true" />
       </div>
-      <div
-        v-else-if="items.length && nextPage && !target"
-        v-intersection.once="sentinel"
-        class="q-py-xs"
-        aria-hidden="true"
-      />
+      <PageEndTrigger v-else-if="items.length && nextPage && !target" @load="loadMore" />
     </div>
     <q-dialog :model-value="!!target" :persistent="deleting" @hide="target = null">
       <q-card dark class="delete-dialog">
@@ -167,6 +162,7 @@
 </template>
 
 <script setup>
+import PageEndTrigger from 'src/components/PageEndTrigger.vue'
 import { computed, ref, watch, onBeforeUnmount } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -190,11 +186,8 @@ const pageSize = 20
 const nextPage = ref(1)
 let request
 
-const sentinel = {
-  cfg: { rootMargin: '0px 0px 400px' },
-  handler({ isIntersecting }) {
-    if (isIntersecting && !loading.value && !error.value && !target.value) void load()
-  },
+function loadMore() {
+  if (!loading.value && !error.value && !target.value) void load()
 }
 
 const tabs = [

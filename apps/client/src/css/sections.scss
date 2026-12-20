@@ -9,7 +9,17 @@
   padding: 0 var(--library-gutter);
 }
 
-// Search, its loading placeholders and person credits share the same grid.
+.q-card.list-dialog {
+  width: 550px;
+  max-width: 94vw;
+  border: 1px solid #ffffff17;
+  background: #101113;
+  border-radius: 16px;
+  .q-field__control { border-radius: 10px; }
+  .q-card__actions { padding: 8px 16px 16px; }
+}
+
+// Search, lists, their placeholders and person credits share the same grid.
 // SearchGrid measures the rendered tracks to virtualize full rows.
 .results-grid {
   display: grid;
