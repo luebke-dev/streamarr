@@ -73,17 +73,56 @@ async function checkMobileHistory(page) {
   }
 }
 
+async function checkFirstPlayback(page) {
+  const scan = page.url()
+  const open = async (title) => {
+    await page.locator('.scan-panel a[href^="/media/"]').filter({ hasText: title }).click({ timeout: 60000 })
+    await page.waitForURL(url => url.pathname.startsWith('/media/'))
+    await page.locator('.detail-actions button[data-tv-default]').first().click()
+  }
+  const [file] = await Promise.all([
+    page.waitForResponse(r => new URL(r.url()).pathname === '/api/stream/file', { timeout: 90000 }),
+    open('Motion Study'),
+  ])
+  assert.ok([200, 206].includes(file.status()))
+  assert.match(file.headers()['content-type'], /^video\/webm/)
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).some(video =>
+    !video.paused && video.readyState >= 2 && video.currentTime > 1 &&
+    video.videoWidth === 320 && video.videoHeight === 180 &&
+    Math.abs(video.duration - 63) < 1 && video.getVideoPlaybackQuality().totalVideoFrames > 0,
+  ))
+  console.log('Direct Play decoded the generated WebM in Chromium')
+  await page.goto(scan)
+  await open('Damaged Clip')
+  await page.getByText(/konnte die Datei nicht prüfen|could not inspect the file/i).waitFor({ timeout: 30000 })
+  await page.goto(scan)
+  await page.getByText('Motion Study', { exact: false }).first().waitFor()
+}
+
+async function checkEmptyScan(page, folder) {
+  const empty = page.locator('.library-empty')
+  await empty.getByText(folder, { exact: true }).waitFor({ timeout: 60000 })
+  const initial = page.url()
+  await empty.getByRole('button', { name: /Erneut scannen|Scan again/i }).click()
+  await page.waitForURL(url => url.href !== initial && url.pathname.startsWith('/admin/tasks/scan/'))
+  await empty.getByText(folder, { exact: true }).waitFor({ timeout: 60000 })
+}
+
 async function main() {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ locale: 'de-DE' })
   const password = randomBytes(24).toString('hex') + 'Aa1!'
   const email = 'setup@example.org'
+  const key = process.env.STREAMARR_TEST_SETUP_KEY
   const next = () => page.getByRole('button', { name: /weiter|continue/i }).first().click()
   page.setDefaultTimeout(15000)
   try {
+    // Keep an attached controller from driving this wizard during a desktop test.
+    await page.addInitScript(() => Object.defineProperty(navigator, 'getGamepads', {
+      configurable: true, value: () => [],
+    }))
     await page.route('**/*', route => route.request().url().startsWith(base+'/') ? route.continue() : route.abort())
     assert.equal((await (await page.request.get(base+'/api/install/status')).json()).installed, false)
-    const key = process.env.STREAMARR_TEST_SETUP_KEY
     assert.ok(key, 'Generate a setup key in the disposable backend first')
     assert.equal((await page.request.get(base+'/api/install/wizard')).status(), 403)
     const wizard = await (await page.request.get(base+'/api/install/wizard', {
@@ -150,8 +189,13 @@ async function main() {
     await page.getByRole('button',{name:/Scan starten|start scan/i}).click()
     assert.ok((await queued).ok())
     await page.waitForURL(url => url.pathname.startsWith('/admin/tasks/scan/'))
+    if (process.env.CHECK_FIRST_PLAYBACK) await checkFirstPlayback(page)
+    if (process.env.CHECK_EMPTY_SCAN) await checkEmptyScan(page, folder)
     await page.getByRole('link',{name:/Zur Startseite|Go to home/i}).click()
     await page.waitForURL(base+'/')
+    if (process.env.CHECK_EMPTY_SCAN) {
+      await page.locator('.library-empty a[href="/admin/libraries/movies"]').getByText(folder, { exact: true }).waitFor()
+    }
     await page.goto(base + '/admin/setup?step=libraries')
     await page.waitForURL(base + '/admin/settings')
     const siteName = page.locator('.settings-panel .q-input input:visible').first()
@@ -179,8 +223,9 @@ async function main() {
     await checkMobileHistory(page)
     console.log('Gamepad hotplug, offline recovery, login, reload, library activation, scan, repeat setup and acquisition checks passed')
   } catch (error) {
-    console.error(new URL(page.url()).pathname, error.name, error.message.split('\n').slice(0,5).join(' ').replaceAll(password,'[redacted]'))
-    console.error((await page.locator('body').innerText()).replaceAll(password,'[redacted]').slice(-480))
+    const redact = text => text.replaceAll(password, '[redacted]').replaceAll(key || password, '[redacted]')
+    console.error(new URL(page.url()).pathname, error.name, redact(error.message.split('\n').slice(0,5).join(' ')))
+    console.error(redact(await page.locator('body').innerText()).slice(-480))
     process.exitCode = 1
   } finally { await browser.close() }
 }

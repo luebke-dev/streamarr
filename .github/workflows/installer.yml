@@ -55,6 +55,9 @@ jobs:
           if [ "${{ matrix.mode }}" = installer ]; then
             printf 'y\n\n\n\ny\nn\nn\n' | sudo env IMAGE_TAG="$IMAGE_TAG" bash deployment/install.sh
             sudo systemctl is-enabled streamarr.service
+            (cd /opt/streamarr && sudo env IMAGE_TAG="$IMAGE_TAG" docker compose exec -T backend sh -s) \
+              < tests/installation/first-media.sh
+            echo CHECK_FIRST_PLAYBACK=1 >> "$GITHUB_ENV"
           else
             sudo mkdir /opt/streamarr
             sudo cp deployment/docker/docker-compose.yml /opt/streamarr/compose.yaml
@@ -67,8 +70,9 @@ jobs:
               "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-backend:$IMAGE_TAG" /fixture.py
             echo CHECK_INDEXER=1 >> "$GITHUB_ENV"
             echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
+            echo CHECK_EMPTY_SCAN=1 >> "$GITHUB_ENV"
           fi
-      - name: Exercise the browser wizard through the first scan
+      - name: Exercise setup, scan and first playback or empty library
         run: |
           npm install --prefix "$RUNNER_TEMP/browser" playwright@1.56.1
           "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
