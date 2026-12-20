@@ -363,6 +363,12 @@ export default defineComponent({
     const setupKey = ref('')
     const unlocked = ref(false)
 
+    const lockSetup = () => {
+      unlocked.value = false
+      setupKey.value = ''
+      checks.value = {}
+    }
+
     const unlockSetup = async () => {
       loading.value = true
       error.value = ''
@@ -371,8 +377,12 @@ export default defineComponent({
         checks.value = wizard.steps.find((item) => item.id === 'system')?.details || {}
         unlocked.value = true
       } catch (err) {
-        error.value =
-          err.response?.status === 403 ? t('installPage.invalidKey') : t('setupGuide.statusFailed')
+        if (err.response?.status === 403) {
+          lockSetup()
+          error.value = t('installPage.invalidKey')
+        } else {
+          error.value = t('setupGuide.statusFailed')
+        }
       } finally {
         loading.value = false
       }
@@ -384,6 +394,8 @@ export default defineComponent({
         statusFailed.value = false
         const data = await getInstallStatus()
         alreadyInstalled.value = data.installed
+        if (data.installed) lockSetup()
+        else if (unlocked.value) await unlockSetup()
       } catch (err) {
         logger.error('Error checking install status:', err)
         statusFailed.value = true
@@ -427,8 +439,7 @@ export default defineComponent({
         await router.replace('/admin/setup')
       } catch (err) {
         if (err.response?.status === 403) {
-          unlocked.value = false
-          setupKey.value = ''
+          lockSetup()
           error.value = t('installPage.invalidKey')
           await checkInstallStatus()
           return

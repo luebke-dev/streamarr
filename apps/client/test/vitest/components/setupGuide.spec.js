@@ -28,7 +28,6 @@ const svc = vi.hoisted(() =>
 const route = reactive({ query: {} })
 vi.mock('vue-router', () => ({ useRouter: () => svc, useRoute: () => route }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: ref('en-US') }) }))
-vi.mock('src/composables/useBackgroundRotation', () => ({ useBackgroundRotation: () => ({}) }))
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => svc }))
 vi.mock('src/stores/settings', () => ({ useSettingsStore: () => ({}) }))
 vi.mock('src/services/authService', () => svc)
@@ -85,6 +84,25 @@ describe('first run', () => {
     await vm.checkInstallStatus()
     expect(vm.statusFailed).toBe(false)
     expect(vm.form.locale).toBe('en-US')
+  })
+  it('refreshes system checks with the current key and locks again when it expires', async () => {
+    const vm = await render(Install)
+    vm.setupKey = 'test-key'
+    await vm.unlockSetup()
+    vm.step = 2
+    svc.getInstallWizard.mockResolvedValueOnce({
+      steps: [{ id: 'system', details: { writable: true } }],
+    })
+    await vm.checkInstallStatus()
+    expect(svc.getInstallWizard).toHaveBeenNthCalledWith(2, 'test-key')
+    expect(vm.checks.writable).toBe(true)
+    svc.getInstallWizard.mockRejectedValueOnce({ response: { status: 403 } })
+    await vm.checkInstallStatus()
+    expect(vm.unlocked).toBe(false)
+    expect(vm.setupKey).toBe('')
+    expect(vm.error).toBe('installPage.invalidKey')
+    await vm.checkInstallStatus()
+    expect(svc.getInstallWizard).toHaveBeenCalledTimes(3)
   })
   it.each([true, false])(
     'uses normal sign-in and keeps the setup destination (success %s)',
