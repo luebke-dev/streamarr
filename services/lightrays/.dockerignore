@@ -1,5 +1,6 @@
 .git
 .gitignore
+bg.jpg
 target
 docker/target
 *.log
