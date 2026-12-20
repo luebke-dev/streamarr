@@ -64,13 +64,17 @@
         <template v-else>
           <q-input
             ref="searchInputRef"
-            v-model="searchQuery"
+            :model-value="searchQuery"
+            autocomplete="off"
+            enterkeyhint="search"
             class="full-width-search q-ml-sm"
             :placeholder="$t('indexPage.searchPlaceholder')"
             dense
             standout
             borderless
             dark
+            @update:model-value="updateSearch"
+            @keyup.enter="submitSearch"
             @keyup.escape="closeSearch"
           >
             <template v-slot:prepend>
@@ -84,38 +88,19 @@
                 dense
                 icon="mdi-delete"
                 color="white"
-                @click="clearSearch"
+                :aria-label="$t('indexPage.clearSearch')"
+                @click="updateSearch('')"
               />
-              <q-btn flat round dense icon="mdi-close" color="white" @click="closeSearch" />
+              <q-btn
+                flat
+                round
+                dense
+                icon="mdi-close"
+                color="white"
+                :aria-label="$t('indexPage.closeSearch')"
+                @click="closeSearch"
+              />
             </template>
-            <q-menu
-              v-model="showSearchSuggestions"
-              anchor="bottom left"
-              self="top left"
-              fit
-              no-focus
-              class="search-suggestions-menu"
-            >
-              <q-list dense class="search-suggestions-list">
-                <q-item
-                  v-for="suggestion in typedSuggestions"
-                  :key="`${suggestion.type}:${suggestion.value}`"
-                  clickable
-                  @click="selectSearchSuggestion(suggestion)"
-                >
-                  <q-item-section avatar>
-                    <q-icon :name="suggestionIcon(suggestion)" color="primary" />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label lines="1">{{ suggestion.label }}</q-item-label>
-                    <q-item-label caption lines="1">
-                      {{ $t(suggestionTypeLabelKey(suggestion)) }}
-                      <span v-if="suggestion.count"> · {{ suggestion.count }}</span>
-                    </q-item-label>
-                  </q-item-section>
-                </q-item>
-              </q-list>
-            </q-menu>
           </q-input>
         </template>
       </q-toolbar>
@@ -314,7 +299,7 @@ import { logger } from 'src/utils/logger'
 import { layoutEditMode, layoutExists } from 'src/composables/useLayoutEditor'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 import { activeMobileTab } from 'src/composables/mobileNav'
-import { useTypedAutocomplete } from 'src/composables/useTypedAutocomplete'
+import { useHeaderSearch } from 'src/composables/useHeaderSearch'
 
 import { useCouchDrawer, useCouchMode } from 'src/composables/useCouchMode'
 import CouchSearch from 'components/CouchSearch.vue'
@@ -344,62 +329,15 @@ async function minimize(){
 watch(()=>route.fullPath,()=>{if(route.name==='play')pinned.value=null})
 watch(()=>audioPlayerStore.isPlaying,playing=>{if(playing && mini.value)pinned.value=null})
 
-// Search functionality
-const searchQuery = ref('')
-const searchMode = ref(false)
-const searchInputRef = ref(null)
-let searchDebounceTimer = null
 const {
-  suggestions: typedSuggestions,
-  fetchSuggestions,
-  clearSuggestions: clearTypedSuggestions,
-  navigateSuggestion: navigateTypedSuggestion,
-  suggestionIcon,
-  suggestionTypeLabelKey,
-} = useTypedAutocomplete(router)
-const showSearchSuggestions = computed({
-  get: () => searchMode.value && typedSuggestions.value.length > 0,
-  set: (visible) => {
-    if (!visible) clearTypedSuggestions()
-  },
-})
-
-// Watch route changes - close search when navigating away from search results
-watch(
-  () => route.path,
-  (newPath) => {
-    if (newPath !== '/search' && searchMode.value) {
-      // Clear debounce timer
-      if (searchDebounceTimer) {
-        clearTimeout(searchDebounceTimer)
-      }
-      searchMode.value = false
-      searchQuery.value = ''
-    }
-  },
-)
-
-// Debounced search - navigates to search results page after typing
-watch(searchQuery, (newQuery) => {
-  // Clear existing timer
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-  }
-
-  // Only search if query is at least 2 characters
-  const term = newQuery.trim()
-  if (term.length >= 2) {
-    fetchSuggestions(term)
-    searchDebounceTimer = setTimeout(() => {
-      router.push({
-        path: '/search',
-        query: { q: term },
-      })
-    }, 200) // 200ms debounce
-  } else {
-    clearTypedSuggestions()
-  }
-})
+  searchMode,
+  searchQuery,
+  searchInputRef,
+  openSearch,
+  closeSearch,
+  updateSearch,
+  submitSearch,
+} = useHeaderSearch(router)
 
 const linksList = computed(() => {
   logger.debug('[MainLayout] Computing linksList')
@@ -542,46 +480,6 @@ watch(
   },
 )
 
-// Search functions
-function openSearch() {
-  searchMode.value = true
-  // Focus input after it becomes visible
-  nextTick(() => {
-    if (searchInputRef.value) {
-      searchInputRef.value.focus()
-    }
-  })
-}
-
-function closeSearch() {
-  searchMode.value = false
-  // Clear debounce timer when closing
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-  }
-  clearTypedSuggestions()
-  searchQuery.value = ''
-}
-
-function clearSearch() {
-  // Clear debounce timer when clearing
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-  }
-  clearTypedSuggestions()
-  searchQuery.value = ''
-}
-
-async function selectSearchSuggestion(suggestion) {
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-  }
-  await navigateTypedSuggestion(suggestion)
-  searchMode.value = false
-  searchQuery.value = ''
-  clearTypedSuggestions()
-}
-
 // Use computed properties to get reactive data from stores
 const listTypeFilter = ref('')
 
@@ -703,9 +601,6 @@ onMounted(async () => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleGlobalKeydown)
-  if (searchDebounceTimer) {
-    clearTimeout(searchDebounceTimer)
-  }
 })
 </script>
 
@@ -896,14 +791,5 @@ onUnmounted(() => {
   max-height: 70vh;
   overflow-y: auto;
   border-radius: 16px 16px 0 0;
-}
-
-.search-suggestions-menu {
-  max-width: min(640px, calc(100vw - 32px));
-}
-
-.search-suggestions-list {
-  min-width: 280px;
-  max-height: 360px;
 }
 </style>

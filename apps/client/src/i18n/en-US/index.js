@@ -2019,6 +2019,8 @@ export default {
     cancel: 'Cancel',
     search: 'Search',
     searchPlaceholder: 'Search for movies, shows, games...',
+    clearSearch: 'Clear search',
+    closeSearch: 'Close search',
 
     // Placeholders and empty states
     noTrendingContent: 'No trending content available',
@@ -2129,12 +2131,6 @@ export default {
     noStudiosFound: 'No studios found',
     noContainersFound: 'No containers found',
     noRatingsFound: 'No ratings found',
-    suggestionMedia: 'Media',
-    suggestionGenre: 'Genre',
-    suggestionPerson: 'Person',
-    suggestionStudio: 'Studio',
-    suggestionYear: 'Year',
-    suggestionSearch: 'Search',
 
     // Errors
     searchError: 'Search Error',

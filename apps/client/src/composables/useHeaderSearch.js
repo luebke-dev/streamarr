@@ -1,0 +1,63 @@
+import { nextTick, onScopeDispose, ref, watch } from 'vue'
+import { debounce } from 'quasar'
+
+/** The header edits the URL. SearchResultsPage owns all result requests. */
+export function useHeaderSearch(router) {
+  const searchMode = ref(false)
+  const searchQuery = ref('')
+  const searchInputRef = ref(null)
+  const delayedSubmit = debounce(submitSearch, 200)
+
+  function openSearch() {
+    const { path, query } = router.currentRoute.value
+    if (!searchMode.value) {
+      searchQuery.value = path === '/search' && typeof query.q === 'string' ? query.q : ''
+      searchMode.value = true
+    }
+    nextTick(() => searchInputRef.value?.focus())
+  }
+
+  function closeSearch() {
+    delayedSubmit.cancel()
+    searchMode.value = false
+    searchQuery.value = ''
+  }
+
+  function updateSearch(value) {
+    searchQuery.value = value
+    if (value.trim().length < 2) submitSearch()
+    else delayedSubmit()
+  }
+
+  function submitSearch() {
+    delayedSubmit.cancel()
+    if (!searchMode.value) return
+    const term = searchQuery.value.trim()
+    const { path, query } = router.currentRoute.value
+    if (path !== '/search') {
+      if (term.length >= 2) return router.push({ path: '/search', query: { q: term } })
+      return
+    }
+    // Keep filters and a single history entry while refining the same search.
+    const q = term.length >= 2 ? term : undefined
+    if (q !== query.q) return router.replace({ query: { ...query, q } })
+  }
+
+  watch(
+    () => router.currentRoute.value.path,
+    (path) => {
+      if (path !== '/search') closeSearch()
+    },
+  )
+  onScopeDispose(delayedSubmit.cancel)
+
+  return {
+    searchMode,
+    searchQuery,
+    searchInputRef,
+    openSearch,
+    closeSearch,
+    updateSearch,
+    submitSearch,
+  }
+}

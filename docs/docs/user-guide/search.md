@@ -4,28 +4,17 @@ description: Search the Streamarr library across media types and narrow results 
 
 # Search
 
-streamarr.media has one search for everything: your movies, shows, music, games, books, and lists — and, for text searches, media that is not in your library yet.
+Search across movies, shows, music, games, books and lists. Results can include titles you haven’t added to your library yet.
 
 ## Opening the Search
 
-You can open the search in three ways:
+Select the magnifying glass in the toolbar, tap **Search** in the bottom navigation or press `/` outside a text field. You can also open a search directly with `/search?q=searchterm`.
 
-1. **Magnifying glass icon** in the toolbar at the top
-2. **Keyboard shortcut** `/` (forward slash), as long as you are not typing in a text field
-3. **Direct URL** `/search?q=searchterm`
-
-Type at least 2 characters. After a short typing pause the results page opens automatically and keeps updating as you type. Press `Escape` to close the search.
-
-### Typed Autocomplete
-
-While you type, a suggestion list appears below the search field. Each suggestion is labeled with what it is — **Media**, **Genre**, **Person**, **Studio**, or **Year** — so you can jump straight to the right place:
-
-- A **Media** suggestion opens the item's detail page directly.
-- **Person**, **Studio**, and **Year** suggestions open the results page pre-filtered accordingly.
+Type at least two characters. Results appear directly on the search page after a short pause. Press `Enter` to search immediately. As you refine the text, the page keeps your filters and updates in place. Press `Escape` to close the input and keep the results visible.
 
 ## Search Results
 
-The results page groups matches into sections by type: Movies, Shows, Music, Artists, Games, Books — plus a **Lists** section when lists match your query. The header shows the total result count, the number of active filters, and where the results came from (provider or local index).
+The header shows the total number of matches. Select a tab to narrow the results to a media type, such as **Books** or **Movies**. Matching lists have their own section.
 
 ### People and matching titles
 
@@ -35,7 +24,7 @@ When the same work appears again with a matching provider ID, the results keep t
 
 ### The Filter Bar
 
-A filter bar sits above the results. Active filters appear as removable chips, with a **Clear all** button next to them.
+Select **Filters** above the results to adjust your search. Use **Clear all** to remove the active filters.
 
 === "Standard filters"
 

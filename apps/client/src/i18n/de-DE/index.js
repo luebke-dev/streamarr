@@ -1710,6 +1710,8 @@ export default {
     cancel: 'Abbrechen',
     search: 'Suchen',
     searchPlaceholder: 'Nach Filmen, Serien, Spielen suchen...',
+    clearSearch: 'Suchtext löschen',
+    closeSearch: 'Suche schließen',
     noTrendingContent: 'Keine Trending-Inhalte verfügbar',
     continueWatchingPlaceholder: 'Keine Inhalte zum Fortsetzen verfügbar',
     noContentInGenre: 'Keine Inhalte in diesem Genre verfügbar',
@@ -2900,12 +2902,6 @@ export default {
     noStudiosFound: 'Keine Studios gefunden',
     noContainersFound: 'Keine Container gefunden',
     noRatingsFound: 'Keine Altersfreigaben gefunden',
-    suggestionMedia: 'Medium',
-    suggestionGenre: 'Genre',
-    suggestionPerson: 'Person',
-    suggestionStudio: 'Studio',
-    suggestionYear: 'Jahr',
-    suggestionSearch: 'Suche',
 
     // Errors
     searchError: 'Fehler bei der Suche',

@@ -21,7 +21,7 @@ Streamarr combines a media server, a music player, an EPUB reader, game streamin
 | [Audiobooks](user-guide/books.md#audiobooks) | Organize M4B titles and multi-file audiobooks in your Books library |
 | Photos | Photo libraries share the same unified media model |
 
-Explore people (actors, directors) across their filmography, and find everything with [search](user-guide/search.md) — typed autocomplete, saved filters, genre and platform browsing.
+Explore an actor’s filmography or [search](user-guide/search.md) across libraries. Narrow the results by media type, genre or platform and bookmark the filtered page.
 
 ## Stream, cast, take it offline
 
