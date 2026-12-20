@@ -35,7 +35,8 @@ Open a title to see its poster, synopsis and playback options. The page also sho
 | **Notify when available** | Shown instead of *Watch* when the title has no playable source yet — marks the title as *Watching* so it is tracked for you |
 | **Add to List** | Opens a dialog to pick one of your [lists](lists.md) |
 | **Favorite** | Heart icon — adds the title to your [favorites](favorites.md) |
-| **Like** / **Mark played** | Feed your recommendations and viewing state |
+| **Like** / **Not interested** | [Rate this movie](favorites.md#adjusting-personal-recommendations) or select the same thumb again to clear your vote |
+| **Mark played** | Change the movie’s watched status |
 | **Report Problem** | Select the flag to report an issue with the movie. |
 | **Acquisition** | Admins can select the sliders to review release decisions for this movie. |
 | **Instant Mix** | Starts playback of a mix of similar items |
@@ -48,7 +49,7 @@ Open a title to see its poster, synopsis and playback options. The page also sho
 
 - **Overview** — the plot summary
 - **External Links** — buttons that open the title on external sites in a new tab
-- **Cast** — actor cards; click one to open the person page with photo, department ("known for"), and their filmography, which is imported automatically on first visit
+- **Cast** shows each person’s name and role below their portrait. Select the portrait or name to browse their movies and shows. The **Info** tab contains their biography and external links when available.
 - **Similar to …** — a row of related movies and shows
 
 Shows add a season/episode browser on top of this — see [Shows in Detail](shows.md).

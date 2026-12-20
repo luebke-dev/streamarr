@@ -4,14 +4,11 @@ description: Manage favorites in Streamarr and follow titles you want to keep in
 
 # Favorites & Likes
 
-Favorites give you one-click access to the media you care about most — and on servers where it is enabled, favoriting something tells streamarr.media to fetch and maintain it for you automatically. Likes are a lighter signal: a quick thumbs-up for individual items and for other users' lists.
+Save a favorite to find it quickly or monitor it for new releases. Use the thumbs to rate an individual title without changing your favorites.
 
 ## Marking Media as a Favorite
 
-You can toggle a favorite in two places:
-
-- **On the detail page** — open a movie, show, game, album, or book and click the **heart button**. It fills in red when the item is a favorite; click again to remove it.
-- **In the video player** — the player controls include the same heart button, so you can favorite what you are currently watching.
+Use the heart on a detail page, in a poster’s action menu or in the video player. Select it again to remove the favorite.
 
 !!! tip "Episodes count for the whole show"
     Favoriting an episode or a season marks the **entire show** as a favorite. The same applies to songs and albums, which roll up to their artist or album.

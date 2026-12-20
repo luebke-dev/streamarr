@@ -12,6 +12,8 @@ Choose a season below the show summary to see its episodes. Use the play button 
 
 [![The Last of Us with the next episode and show actions above the season tabs, episode list and cast](../assets/screenshots/previews/series-800.webp)](../assets/screenshots/series.jpg)
 
+Select a name or portrait in the cast row to explore the person’s filmography. You can [rate the show, a season or an episode](favorites.md#adjusting-personal-recommendations) separately using the two thumbs.
+
 | Level | What you see |
 |-------|--------------|
 | **Show** | Overview, cast, season tabs and the selected season’s episodes |
