@@ -14,6 +14,7 @@
  *      definition instead of two hand-maintained copies.
  */
 import { computed, onMounted, ref, watch } from 'vue'
+import { itemsForLibrary } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 import { buildSearchPayload as buildSearchPayloadCore } from 'src/utils/searchPayload'
 
@@ -42,31 +43,36 @@ export function useSectionData({
   const getSection = toGetter(section)
   const getMediaType = toGetter(mediaType ?? null)
 
-  const items = ref([])
+  const rows = ref([])
+  const items = computed(() => itemsForLibrary(rows.value, getMediaType()))
   const loading = ref(false)
+  let generation = 0
 
   const hasRenderedItems = computed(() =>
     Object.prototype.hasOwnProperty.call(getSection() || {}, 'rendered_items'),
   )
 
   async function load() {
+    const request = ++generation
     const sec = getSection() || {}
 
     if (hasRenderedItems.value) {
       const rendered = sec.rendered_items || []
-      items.value = mapRendered ? mapRendered(rendered) : rendered
+      rows.value = mapRendered ? mapRendered(rendered) : rendered
       loading.value = false
       return
     }
 
     loading.value = true
     try {
-      items.value = (await loader()) || []
+      const loaded = await loader()
+      if (request === generation) rows.value = loaded || []
     } catch (error) {
+      if (request !== generation) return
       logger.error('Error loading section items:', error)
-      if (clearOnError) items.value = []
+      if (clearOnError) rows.value = []
     } finally {
-      loading.value = false
+      if (request === generation) loading.value = false
     }
   }
 

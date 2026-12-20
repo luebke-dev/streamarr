@@ -202,6 +202,9 @@ async def get_list_items(
     list_id: UUID,
     page: int = Query(1, ge=1, description="Page number"),
     per_page: int = Query(50, ge=1, le=100, description="Items per page"),
+    library_type: str | None = Query(
+        None, max_length=32, description="Restrict items to a library category"
+    ),
     current_user=Depends(get_current_user_optional),
 ):
     """Get items in a list with their actual data"""
@@ -233,6 +236,7 @@ async def get_list_items(
         per_page,
         language=language,
         friend_watchers_for_user=friend_watchers_for_user,
+        library_type=library_type,
     )
 
     total_pages = math.ceil(total / per_page) if total > 0 else 1

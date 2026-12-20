@@ -342,10 +342,13 @@ export function formatEpisodeTitle({
  * @returns {string} 'movie' | 'show' | 'game' | 'music' | 'book'
  */
 export function getItemType(item) {
-  if (!item) return 'movie'
-  const type = (item.media_type || item.type || '').toUpperCase()
+  return itemKind(item?.media_type || item?.type) || 'movie'
+}
+
+function itemKind(value) {
+  const type = String(value || '').toUpperCase()
   if (type === 'MOVIES' || type === 'MOVIE') return 'movie'
-  if (type === 'SHOWS' || type === 'SHOW' || type === 'SEASONS' || type === 'EPISODES')
+  if (['SHOWS', 'SHOW', 'SERIES', 'SEASONS', 'SEASON', 'EPISODES', 'EPISODE'].includes(type))
     return 'show'
   if (type === 'GAMES' || type === 'GAME') return 'game'
   if (type === 'ARTISTS' || type === 'ARTIST') return 'artist'
@@ -353,8 +356,43 @@ export function getItemType(item) {
   if (type === 'SONGS' || type === 'SONG') return 'song'
   if (type === 'MUSIC') return 'music'
   if (type === 'BOOKS' || type === 'BOOK') return 'book'
-  if (type === 'AUDIOBOOKS' || type === 'AUDIOBOOK') return 'book'
-  return 'movie'
+  if (['AUDIOBOOKS', 'AUDIOBOOK', 'AUDIOBOOK_CHAPTERS'].includes(type)) return 'book'
+  return null
+}
+
+// Keep unknown types out of library rows even though a generic card uses the movie layout.
+const libraryByKind = {
+  movie: 'MOVIES',
+  show: 'SHOWS',
+  game: 'GAMES',
+  book: 'BOOKS',
+  music: 'MUSIC',
+  artist: 'MUSIC',
+  album: 'MUSIC',
+  song: 'MUSIC',
+}
+
+export function libraryForType(type) {
+  switch (String(type || '').toUpperCase()) {
+    case 'AUTHOR':
+    case 'AUTHORS':
+      return 'BOOKS'
+    case 'PHOTO':
+    case 'PHOTOS':
+    case 'HOME_VIDEOS':
+      return 'PHOTOS'
+  }
+  return libraryByKind[itemKind(type)] || null
+}
+
+export function itemsForLibrary(items, mediaType) {
+  if (!mediaType) return items
+  const library = libraryForType(mediaType)
+  if (!library) return []
+  return items.filter((entry) => {
+    const item = entry?.media_item || entry
+    return libraryForType(item?.media_type || item?.type || entry?.item_type) === library
+  })
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

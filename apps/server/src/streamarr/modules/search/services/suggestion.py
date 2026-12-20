@@ -189,12 +189,19 @@ class SuggestionService:
         result = await self.db.execute(query)
         return list(result.scalars().unique().all())
 
-    async def latest(self, conditions: Sequence[Any], limit: int) -> list[MediaItem]:
+    async def latest(
+        self, conditions: Sequence[Any], limit: int, *, parent_guid: uuid.UUID | None = None
+    ) -> list[MediaItem]:
         """Latest visible items (created-desc, then release-date-desc)."""
+        parent = (
+            MediaItem.parent_guid == parent_guid
+            if parent_guid is not None
+            else MediaItem.parent_guid.is_(None)
+        )
         result = await self.db.execute(
             select(MediaItem)
             .options(*_ITEM_OPTIONS)
-            .where(*conditions)
+            .where(*conditions, parent)
             .order_by(
                 desc(MediaItem.created_at), desc(MediaItem.release_date).nulls_last()
             )

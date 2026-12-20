@@ -1,18 +1,4 @@
-import { getMediaImageUrl } from 'src/composables/useMediaFormatters'
-
-/**
- * Maps a result.type (lowercased) to the card-component type expected by PosterCard.
- */
-const CARD_TYPE_MAP = {
-  games: 'game',
-  shows: 'show',
-  artists: 'artist',
-  albums: 'album',
-  songs: 'song',
-  music: 'music',
-  books: 'book',
-  movies: 'movie',
-}
+import { getItemType, getMediaImageUrl } from 'src/composables/useMediaFormatters'
 
 /**
  * Maps a result.type (lowercased) to the upper-case media_type string expected
@@ -42,8 +28,7 @@ export function useMediaTypeMapping() {
   }
 
   function getCardType(result) {
-    const type = getMediaType(result)
-    return CARD_TYPE_MAP[type] || 'movie'
+    return getItemType({ type: result?.type || result?.media_type })
   }
 
   /**

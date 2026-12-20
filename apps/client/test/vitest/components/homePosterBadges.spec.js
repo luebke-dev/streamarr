@@ -2,6 +2,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { it, expect, vi } from 'vitest'
 import ListSection from 'src/components/sections/ListSection.vue'
 import FavoritesSection from 'src/components/sections/FavoritesSection.vue'
+import { cachedApiGet } from 'src/composables/useApiResponseCache'
 
 vi.mock('src/stores/auth', () => ({ useAuthStore: () => ({ user: null }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
@@ -52,5 +53,50 @@ it.each([
   expect(view.get('.poster-image').attributes('src')).toContain(
     '/api/overlays/serve/movie?target=POSTER',
   )
+  view.unmount()
+})
+
+it('hides the row when a cached library layout has only recommendations for other types', async () => {
+  const view = mount(ListSection, {
+    props: {
+      mediaType: 'BOOKS',
+      section: {
+        config: { list_update_source_prefix: 'rec:for_you:' },
+        rendered_prefix_lists: [{ guid: 'list', items }],
+      },
+    },
+    global: { mocks: { $t: (key) => key } },
+  })
+  await flushPromises()
+  expect(view.find('.section-container').exists()).toBe(false)
+  view.unmount()
+})
+
+it('filters rendered favorites by library, including the music subtypes', async () => {
+  const album = { ...movie, guid: 'album', media_type: 'ALBUMS' }
+  const view = mount(FavoritesSection, {
+    props: { mediaType: 'MUSIC', section: { rendered_items: [...items, album] } },
+    global: { stubs: { MediaRowSection: true } },
+  })
+  await flushPromises()
+  expect(view.getComponent({ name: 'MediaRowSection' }).props('items')).toEqual([album])
+  view.unmount()
+})
+
+it('does not replace rendered music favorites with a late books response', async () => {
+  let resolve
+  cachedApiGet.mockImplementationOnce(() => new Promise((done) => (resolve = done)))
+  const view = mount(FavoritesSection, {
+    props: { mediaType: 'BOOKS', section: {} },
+    global: { stubs: { MediaRowSection: true } },
+  })
+  const track = { ...movie, guid: 'track', media_type: 'SONGS' }
+  await view.setProps({
+    mediaType: 'MUSIC',
+    section: { rendered_items: [...items, track] },
+  })
+  resolve({ data: { items: [{ ...movie, media_type: 'BOOKS' }] } })
+  await flushPromises()
+  expect(view.getComponent({ name: 'MediaRowSection' }).props('items')).toEqual([track])
   view.unmount()
 })

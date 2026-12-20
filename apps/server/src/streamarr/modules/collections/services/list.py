@@ -28,6 +28,7 @@ from streamarr.modules.collections.schemas.list import (
 )
 from streamarr.modules.media.models.media import Genre, MediaItem, media_genre_table
 from streamarr.modules.media.schemas.media import MediaItemRead
+from streamarr.modules.media.services.media_visibility import media_types_for_library
 
 logger = logging.getLogger(__name__)
 
@@ -527,6 +528,7 @@ class ListService:
         limit: int = 50,
         language: str | None = None,
         friend_watchers_for_user: str | uuid.UUID | None = None,
+        library_type: str | None = None,
     ) -> tuple[list[ListItemWithData], int]:
         """Get items in a list enriched with their media data.
 
@@ -542,7 +544,7 @@ class ListService:
         Returns:
             Tuple of (enriched items, total count)
         """
-        items, total = await self.get_items(list_id, skip, limit)
+        items, total = await self.get_items(list_id, skip, limit, library_type=library_type)
 
         # Batch-fetch media data for all items in one query
         item_guids = [item.item_guid for item in items]
@@ -797,7 +799,12 @@ class ListService:
 
     # List Item operations
     async def get_items(
-        self, list_id: str, skip: int = 0, limit: int = 50
+        self,
+        list_id: str,
+        skip: int = 0,
+        limit: int = 50,
+        *,
+        library_type: str | None = None,
     ) -> tuple[list[ListItem], int]:
         """Get items in a list.
 
@@ -809,10 +816,15 @@ class ListService:
         Returns:
             Tuple of (list of items, total count)
         """
-        # Count query
-        count_query = select(func.count(ListItem.guid)).where(
-            ListItem.list_guid == _convert_to_uuid(list_id)
-        )
+        filters = [ListItem.list_guid == _convert_to_uuid(list_id)]
+        if library_type:
+            # Use the actual media type before pagination. A list entry can be
+            # marked MUSIC while the referenced item is an artist, album or song.
+            kinds = media_types_for_library(library_type)
+            filters.append(
+                ListItem.item_guid.in_(select(MediaItem.guid).where(MediaItem.media_type.in_(kinds)))
+            )
+        count_query = select(func.count(ListItem.guid)).where(*filters)
         count_result = await self.db.execute(count_query)
         total = count_result.scalar() or 0
 
@@ -820,7 +832,7 @@ class ListService:
         query = (
             select(ListItem)
             .options(selectinload(ListItem.added_by))
-            .where(ListItem.list_guid == _convert_to_uuid(list_id))
+            .where(*filters)
             .order_by(
                 ListItem.order_index.asc().nulls_last(), ListItem.created_at.desc()
             )

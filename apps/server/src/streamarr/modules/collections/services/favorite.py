@@ -15,6 +15,7 @@ from streamarr.modules.collections.schemas.favorite import (
 from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.services.media_visibility import media_types_for_library
 from streamarr.modules.metadata.models.media_translation import MediaItemTranslation
 
 logger = logging.getLogger(__name__)
@@ -252,8 +253,13 @@ class FavoriteService:
                 item.title = t.title
 
     async def list_favorites(
-        self, user_guid: uuid.UUID, type_prefix: str | None = None,
+        self,
+        user_guid: uuid.UUID,
+        type_prefix: str | None = None,
         ui_language: str | None = None,
+        *,
+        library_type: str | None = None,
+        limit: int | None = None,
     ) -> FavoriteListResponse:
         """Return all favorites for a user, optionally filtered by media type."""
         list_guid = self.list_service.favorites_id(user_guid).scalar_subquery()
@@ -280,7 +286,11 @@ class FavoriteService:
             media_type = TYPE_PREFIX_MAP.get(type_prefix.lower())
             if media_type is None:
                 raise HTTPException(status_code=400, detail="Unknown media type")
-            query = query.where(MediaItem.media_type == media_type)
+            library_type = category_for(media_type) or media_type
+        if library_type:
+            query = query.where(MediaItem.media_type.in_(media_types_for_library(library_type)))
+        if limit is not None:
+            query = query.limit(limit)
 
         result = await self.db.execute(query)
         rows = result.all()

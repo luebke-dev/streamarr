@@ -18,11 +18,12 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed, watch } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
-import { cachedApiGet, cachedApiPost } from 'src/composables/useApiResponseCache'
+import { cachedApiPost } from 'src/composables/useApiResponseCache'
 import { getShowResume } from 'src/services/mediaComponentsService'
-import { buildSearchPayload } from 'src/composables/useSectionData'
+import { buildSearchPayload, useSectionData } from 'src/composables/useSectionData'
+import { findSectionLists, sectionListBySource, sectionListItems } from 'src/services/sectionLists'
 import { getItemType } from 'src/composables/useMediaFormatters'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import HeroCarousel from 'src/components/HeroCarousel.vue'
@@ -38,12 +39,7 @@ defineEmits(['navigate-to-item', 'play-item'])
 const { t } = useI18n()
 const { getPosterUrl: getMediaPosterUrl } = useMediaHelpers()
 
-const items = ref([])
-const loading = ref(false)
 const showResumeInfo = ref({})
-const hasRenderedItems = computed(() =>
-  Object.prototype.hasOwnProperty.call(props.section, 'rendered_items'),
-)
 
 const itemType = computed(() => {
   if (!props.mediaType) return 'mixed'
@@ -68,7 +64,7 @@ function getPlayButtonLabel(item) {
   const type = getItemType(item)
   if (type === 'game') return t('common.playGame')
   if (type === 'book') return t('common.read')
-  if (type === 'music') return t('common.listen')
+  if (['music', 'artist', 'album', 'song'].includes(type)) return t('common.listen')
   if (type === 'show') {
     const info = showResumeInfo.value[item.guid] || { season: 1, episode: 1 }
     return `S${info.season}:E${info.episode} ${t('common.watch')}`
@@ -110,40 +106,6 @@ async function fetchShowResumeInfo() {
   }
 }
 
-async function loadFromList(listGuid) {
-  const response = await cachedApiGet(
-    `/api/lists/${listGuid}/items`,
-    {
-      params: { per_page: 20 },
-    },
-    { ttlMs: 2 * 60_000, staleTtlMs: 30 * 60_000 },
-  )
-  return (response.data.items || [])
-    .filter((item) => item.item_data)
-    .map((item) => ({
-      ...item.item_data,
-      guid: item.item_data.guid || item.guid,
-    }))
-    .filter((item) => getPosterUrl(item))
-}
-
-async function resolveListByUpdateSource(updateSource) {
-  try {
-    const resp = await cachedApiGet(
-      '/api/lists',
-      {
-        params: { owner: 'me', update_source: updateSource, per_page: 1 },
-      },
-      { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
-    )
-    const list = (resp.data.items || [])[0]
-    return list ? list.guid : null
-  } catch (error) {
-    logger.error('Error resolving list by update_source:', error)
-    return null
-  }
-}
-
 // Both the rendered layout and the editor's search return local hits with id.
 function carouselItems(rows) {
   return (rows || [])
@@ -163,102 +125,66 @@ async function loadFromDynamicSearch(filters) {
     {},
     { ttlMs: 2 * 60_000, staleTtlMs: 30 * 60_000 },
   )
-  return carouselItems(response.data.hits)
+  return response.data.hits
 }
 
-async function loadFromTrending() {
-  const listsResponse = await cachedApiGet(
-    '/api/lists',
-    { params: { per_page: 100 } },
-    { ttlMs: 5 * 60_000, staleTtlMs: 30 * 60_000 },
-  )
-  const lists = listsResponse.data.items || []
+const trendingTypes = {
+  trending_movies: 'movie',
+  trending_shows: 'show',
+  trending_games: 'game',
+  trending_music: 'music',
+}
 
-  let sources = ['trending_movies', 'trending_shows', 'trending_games', 'trending_music']
-  if (props.mediaType) {
-    const typeUpper = props.mediaType.toUpperCase()
-    if (typeUpper === 'MOVIES') sources = ['trending_movies']
-    else if (typeUpper === 'SHOWS') sources = ['trending_shows']
-    else if (typeUpper === 'GAMES') sources = ['trending_games']
-    else if (typeUpper === 'MUSIC') sources = ['trending_music']
-    else sources = []
-  }
+async function loadFromTrending(mediaType) {
+  const sources = mediaType ? [`trending_${mediaType.toLowerCase()}`] : Object.keys(trendingTypes)
+  if (mediaType && !trendingTypes[sources[0]]) return []
 
-  const mixedContent = []
+  const lists = await findSectionLists({ per_page: 100 })
+  const results = []
   for (const source of sources) {
     const list = lists.find((l) => l.update_source === source)
     if (!list) continue
     try {
-      const resp = await cachedApiGet(
-        `/api/lists/${list.guid}/items`,
-        { params: { per_page: 10 } },
-        { ttlMs: 2 * 60_000, staleTtlMs: 30 * 60_000 },
-      )
-      const typeMap = {
-        trending_movies: 'movie',
-        trending_shows: 'show',
-        trending_games: 'game',
-        trending_music: 'music',
-      }
-      const mapped = (resp.data.items || [])
-        .filter((item) => item.item_data)
-        .map((item) => ({
-          ...item.item_data,
-          type: typeMap[source],
-          guid: item.item_data.guid || item.guid,
-        }))
-      mixedContent.push(...mapped)
-    } catch (e) {
-      logger.error(`Error loading trending ${source}:`, e)
+      const entries = await sectionListItems(list.guid, mediaType, 10)
+      for (const item of entries)
+        results.push({ ...item, type: item.type || trendingTypes[source] })
+    } catch (error) {
+      logger.error(`Error loading trending ${source}:`, error)
     }
   }
 
-  return mixedContent
+  return results
     .filter((item) => getPosterUrl(item))
     .sort(() => Math.random() - 0.5)
     .slice(0, 20)
 }
 
-async function loadItems() {
-  if (hasRenderedItems.value) {
-    items.value = carouselItems(props.section.rendered_items)
-    loading.value = false
-    fetchShowResumeInfo()
-    return
-  }
-
-  loading.value = true
-  try {
+const { items, loading } = useSectionData({
+  section: () => props.section,
+  mediaType: () => props.mediaType,
+  mapRendered: carouselItems,
+  loader: async () => {
+    const { mediaType } = props
     const config = props.section.config || {}
     const hasListSource = config.list_guid || config.list_update_source
     const sourceType = config.source_type || (hasListSource ? 'list' : 'trending')
-
+    if (sourceType === 'dynamic_search') {
+      return carouselItems(await loadFromDynamicSearch(config.filters || {}))
+    }
     if (sourceType === 'list') {
       let guid = config.list_guid
       if (!guid && config.list_update_source) {
-        guid = await resolveListByUpdateSource(config.list_update_source)
+        try {
+          guid = (await sectionListBySource(config.list_update_source))?.guid
+        } catch (error) {
+          logger.error('Error resolving carousel list:', error)
+        }
       }
-      if (guid) {
-        items.value = await loadFromList(guid)
-      } else {
-        // Graceful fallback to trending when the per-user list isn't ready yet
-        items.value = await loadFromTrending()
-      }
-    } else if (sourceType === 'dynamic_search') {
-      items.value = await loadFromDynamicSearch(config.filters || {})
-    } else {
-      items.value = await loadFromTrending()
+      if (guid) return carouselItems(await sectionListItems(guid, mediaType, config.max_items))
     }
-  } catch (error) {
-    logger.error('Error loading hero carousel items:', error)
-  } finally {
-    loading.value = false
-    fetchShowResumeInfo()
-  }
-}
-
-onMounted(loadItems)
-watch(() => [props.mediaType, props.section.config, props.section.rendered_items], loadItems, {
-  deep: true,
+    return loadFromTrending(mediaType)
+  },
 })
+
+watch(items, fetchShowResumeInfo)
 </script>

@@ -10,8 +10,11 @@ list/trending/favorite rows skip the gate.
 
 from __future__ import annotations
 
+from typing import Literal
+
 from sqlalchemy import or_
 
+from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
@@ -20,21 +23,33 @@ from streamarr.modules.media.services.media_access import (
 )
 
 
+def media_types_for_library(library: str) -> list[MediaType]:
+    """Resolve a parent library to concrete values stored on media items."""
+    category = library.upper()
+    if category in MediaType.__members__ and category_for(category) != category:
+        return [MediaType[category]]
+    return [kind for kind in MediaType if category_for(kind) == category]
+
+
 def allowed_media_types(
     current_user,
     permissions,
-    requested_type: MediaType | None = None,
+    requested_type: MediaType | Literal["MUSIC"] | None = None,
 ) -> list[MediaType]:
     """Media types the user may see; raises 403 for an explicit denied type."""
     if requested_type:
         require_library_access_for_media_type(current_user, permissions, requested_type)
+        if requested_type == "MUSIC":
+            return media_types_for_library(requested_type)
         return [requested_type]
 
     allowed = allowed_media_types_for_permissions(current_user, permissions)
     return list(MediaType) if allowed is None else allowed
 
 
-def visibility_conditions(current_user, permissions, media_type: MediaType | None):
+def visibility_conditions(
+    current_user, permissions, media_type: MediaType | Literal["MUSIC"] | None
+):
     """SQLAlchemy conditions gating ``MediaItem`` by library + parental age."""
     conditions = [
         MediaItem.media_type.in_(

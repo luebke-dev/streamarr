@@ -54,13 +54,99 @@ it('mixes lists fetched by the client when no rendered layout is available', asy
   ).toEqual(['movie', 'show', 'b', 'c'])
   view.unmount()
 })
-it('preserves independent rows for other prefixes and library pages', async () => {
-  for (const view of [
-    render({ config, rendered_prefix_lists: lists }, 'MOVIES'),
-    render({ config: { list_update_source_prefix: 'rec:because:' }, rendered_prefix_lists: lists }),
-  ]) {
+it('preserves independent rows for other prefixes', async () => {
+  const view = render({
+    config: { list_update_source_prefix: 'rec:because:' },
+    rendered_prefix_lists: lists,
+  })
+  await flushPromises()
+  expect(view.findAllComponents({ name: 'MediaRowSection' })).toHaveLength(2)
+  view.unmount()
+})
+
+const album = { guid: 'album', media_type: 'ALBUMS' }
+const song = { guid: 'song', type: 'SONG' }
+const book = { guid: 'book', type: 'BOOK' }
+const audio = { guid: 'audio', media_type: 'AUDIOBOOK' }
+const game = { guid: 'game', type: 'GAME' }
+const photo = { guid: 'photo', media_type: 'PHOTOS' }
+const clip = { guid: 'video', media_type: 'HOME_VIDEOS' }
+
+it.each([
+  ['MOVIES', ['movie']],
+  ['SHOWS', ['show']],
+  ['MUSIC', ['album', 'song']],
+  ['BOOKS', ['book', 'audio']],
+  ['GAMES', ['game']],
+  ['PHOTOS', ['photo', 'video']],
+  ['UNKNOWN', []],
+])(
+  'limits cached mixed recommendations to %s before applying the item limit',
+  async (mediaType, expected) => {
+    const view = render(
+      {
+        config: { ...config, max_items: 2 },
+        rendered_prefix_lists: [
+          ...lists,
+          { guid: 'mixed', items: [movie, show, album, song, book, audio, game, photo, clip] },
+        ],
+      },
+      mediaType,
+    )
     await flushPromises()
-    expect(view.findAllComponents({ name: 'MediaRowSection' })).toHaveLength(2)
+    const rows = view.findAllComponents({ name: 'MediaRowSection' })
+    expect(rows).toHaveLength(1)
+    expect(rows[0].props('items').map((item) => item.guid)).toEqual(expected)
     view.unmount()
-  }
+  },
+)
+
+it('asks for only the active library and ignores late responses after switching libraries', async () => {
+  let finish
+  cachedApiGet.mockReset().mockImplementation(async (url, { params }) => {
+    if (url === '/api/lists') {
+      return { data: { items: [{ guid: params.update_source.split(':').pop() }] } }
+    }
+    if (url === '/api/lists/books/items')
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    return { data: { items: [movie, album].map((item_data) => ({ item_data })) } }
+  })
+  const view = render({ config }, 'BOOKS')
+  await flushPromises()
+  await view.setProps({ mediaType: 'MUSIC' })
+  await flushPromises()
+  finish({ data: { items: [{ item_data: book }] } })
+  await flushPromises()
+  expect(cachedApiGet.mock.calls.map(([url, { params }]) => [url, params])).toEqual([
+    ['/api/lists', { owner: 'me', update_source: 'rec:for_you:books', per_page: 1 }],
+    ['/api/lists/books/items', { library_type: 'BOOKS', per_page: 4 }],
+    ['/api/lists', { owner: 'me', update_source: 'rec:for_you:music', per_page: 1 }],
+    ['/api/lists/music/items', { library_type: 'MUSIC', per_page: 4 }],
+  ])
+  expect(
+    view
+      .getComponent({ name: 'MediaRowSection' })
+      .props('items')
+      .map((x) => x.guid),
+  ).toEqual(['album'])
+  view.unmount()
+})
+
+it('drops an in-flight response when the server supplies a rendered row instead', async () => {
+  let resolve
+  cachedApiGet.mockImplementationOnce(() => new Promise((done) => (resolve = done)))
+  const view = render({ config }, 'BOOKS')
+  await flushPromises()
+  await view.setProps({
+    mediaType: 'MUSIC',
+    section: { config, rendered_prefix_lists: [{ guid: 'music', items: [movie, song] }] },
+  })
+  const calls = cachedApiGet.mock.calls.length
+  resolve({ data: { items: [{ guid: 'late' }] } })
+  await flushPromises()
+  expect(cachedApiGet).toHaveBeenCalledTimes(calls)
+  expect(view.getComponent({ name: 'MediaRowSection' }).props('items')).toEqual([song])
+  view.unmount()
 })

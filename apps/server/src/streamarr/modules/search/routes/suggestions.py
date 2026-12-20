@@ -254,18 +254,15 @@ async def get_latest_items(
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
-    media_type: MediaType | None = Query(None, description="Filter by media type"),
+    media_type: MediaType | Literal["MUSIC"] | None = Query(
+        None, description="Filter by media type"
+    ),
     parent_guid: uuid.UUID | None = Query(None, description="Filter by parent item"),
     limit: int = Query(20, ge=1, le=100),
 ):
     """Return latest visible library items for the current user."""
     conditions = _visibility_conditions(current_user, permissions, media_type)
-    if parent_guid is not None:
-        conditions.append(MediaItem.parent_guid == parent_guid)
-    else:
-        conditions.append(MediaItem.parent_guid.is_(None))
-
-    items = await SuggestionService(db).latest(conditions, limit)
+    items = await SuggestionService(db).latest(conditions, limit, parent_guid=parent_guid)
     return LatestItemsResponse(
         items=await media_summaries(db, items, current_user.ui_language),
         total=len(items),

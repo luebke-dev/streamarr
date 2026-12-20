@@ -330,7 +330,12 @@ import { useMediaAvailability } from 'src/composables/useMediaAvailability'
 import { useMediaHelpers } from 'src/composables/useMediaHelpers'
 import { useMediaTypeFlags } from 'src/composables/useMediaTypeFlags'
 import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
-import { getTmdbImageUrl, getFileName, formatTime } from 'src/composables/useMediaFormatters'
+import {
+  getTmdbImageUrl,
+  getFileName,
+  formatTime,
+  libraryForType,
+} from 'src/composables/useMediaFormatters'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useFavorite } from 'src/composables/useFavorite'
 import { useTimeoutRegistry } from 'src/composables/useTimeoutRegistry'
@@ -607,19 +612,7 @@ export default {
 
       // Navigate to the library list page by media type
       if (mediaType.value) {
-        // Map media sub-types to their library type
-        const typeMap = {
-          MOVIES: 'movies',
-          SHOWS: 'shows',
-          GAMES: 'games',
-          MUSIC: 'music',
-          ARTISTS: 'music',
-          ALBUMS: 'music',
-          SONGS: 'music',
-          BOOKS: 'books',
-        }
-        const libraryType = typeMap[mediaType.value] || mediaType.value.toLowerCase()
-        return `/${libraryType}`
+        return `/${(libraryForType(mediaType.value) || mediaType.value).toLowerCase()}`
       }
 
       return '/'

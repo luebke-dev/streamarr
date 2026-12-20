@@ -15,7 +15,6 @@ import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiGet } from 'src/composables/useApiResponseCache'
 import { useSectionData } from 'src/composables/useSectionData'
-import { useMediaSection } from 'src/composables/useMediaSection'
 import MediaRowSection from 'src/components/sections/MediaRowSection.vue'
 
 const props = defineProps({
@@ -26,7 +25,6 @@ const props = defineProps({
 defineEmits(['navigate-to-item', 'play-item'])
 
 const { t } = useI18n()
-const { getItemType } = useMediaSection()
 
 const sectionTitle = computed(() => props.section.title || t('common.myFavorites'))
 
@@ -38,16 +36,11 @@ function normalizeFavoriteItem(item) {
   }
 }
 
-function matchesFavoriteType(item, targetType) {
-  return item.item_type === targetType || getItemType(item) === targetType
-}
-
-const { items, loading } = useSectionData({
+const { items: favorites, loading } = useSectionData({
   section: () => props.section,
   mediaType: () => props.mediaType,
   // Preserve legacy behaviour: keep the previously loaded favorites on error.
   clearOnError: false,
-  mapRendered: (rendered) => rendered.map(normalizeFavoriteItem),
   loader: async () => {
     // No trailing slash — FastAPI's redirect_slashes turns "/favorites/" into a
     // 307 that some browser/axios combos handle poorly (auth header or query
@@ -57,23 +50,8 @@ const { items, loading } = useSectionData({
       { params: { per_page: 20 } },
       { ttlMs: 60_000, staleTtlMs: 10 * 60_000 },
     )
-    const allFavorites = response.data.items || []
-
-    if (props.mediaType) {
-      const mt = props.mediaType.toUpperCase()
-      const typeMap = {
-        MOVIES: 'movie',
-        SHOWS: 'show',
-        GAMES: 'game',
-        MUSIC: 'music',
-        BOOKS: 'book',
-      }
-      const targetType = typeMap[mt]
-      return allFavorites
-        .map(normalizeFavoriteItem)
-        .filter((item) => matchesFavoriteType(item, targetType))
-    }
-    return allFavorites.map(normalizeFavoriteItem)
+    return response.data.items
   },
 })
+const items = computed(() => favorites.value.map(normalizeFavoriteItem))
 </script>

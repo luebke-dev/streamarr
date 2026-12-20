@@ -22,6 +22,7 @@ MEDIA_TYPE_TO_CATEGORY: dict[str, str] = {
     "ARTISTS": "MUSIC",
     "ALBUMS": "MUSIC",
     "SONGS": "MUSIC",
+    "AUTHORS": "BOOKS",
     "BOOKS": "BOOKS",
     "AUDIOBOOKS": "BOOKS",
     "AUDIOBOOK_CHAPTERS": "BOOKS",

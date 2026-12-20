@@ -18,9 +18,8 @@ from fastapi import (
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from redis.exceptions import RedisError
-from sqlalchemy import desc, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from streamarr.api.dependencies import (
     CurrentSuperuser,
@@ -58,6 +57,8 @@ from streamarr.modules.collections.schemas.page_layout import (
 from streamarr.modules.collections.services.favorite import FavoriteService
 from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.collections.services.page_layout import PageLayoutService
+from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
     allowed_media_types_for_permissions,
@@ -68,6 +69,7 @@ from streamarr.modules.media.services.summaries import media_summaries
 from streamarr.modules.playback.services.trailer_browse import browse_trailers
 from streamarr.modules.search.schemas.search import SearchRequest
 from streamarr.modules.search.services.local_queries import search_local_content
+from streamarr.modules.search.services.suggestion import SuggestionService
 
 logger = logging.getLogger(__name__)
 
@@ -294,6 +296,7 @@ async def _render_list_items(
     list_obj: List,
     current_user,
     limit: int,
+    media_type: str | None = None,
 ) -> list[dict[str, Any]]:
     if not _list_accessible(list_obj, current_user):
         return []
@@ -308,6 +311,7 @@ async def _render_list_items(
         limit,
         language=getattr(current_user, "ui_language", None),
         friend_watchers_for_user=friend_watchers_for_user,
+        library_type=media_type,
     )
     return [item for entry in entries if (item := _list_item_payload(entry))]
 
@@ -316,6 +320,7 @@ async def _render_list_section(
     db: DatabaseSession,
     section: PageSection,
     current_user,
+    media_type: str | None = None,
 ) -> dict[str, Any]:
     service = ListService(db)
     config = section.config or {}
@@ -323,19 +328,22 @@ async def _render_list_section(
     prefix = config.get("list_update_source_prefix")
 
     if prefix:
+        # A library can inherit Home's layout, but not its selection of sources.
+        source = f"{prefix}{media_type.lower()}" if media_type and prefix == "rec:for_you:" else None
         max_rows = _clamped_limit(config.get("max_rows"), 3, 20)
         lists, _total = await service.get_all(
             skip=0,
-            limit=max_rows,
+            limit=1 if source else max_rows,
             owner_guid=str(current_user.guid),
             current_user_guid=str(current_user.guid),
             current_user_is_superuser=bool(getattr(current_user, "is_superuser", False)),
-            update_source_prefix=prefix,
+            update_source=source,
+            update_source_prefix=None if source else prefix,
         )
         summaries = await service.get_lists_with_item_types(lists)
         rendered_lists = []
         for list_obj, summary in zip(lists, summaries, strict=False):
-            items = await _render_list_items(service, list_obj, current_user, item_limit)
+            items = await _render_list_items(service, list_obj, current_user, item_limit, media_type)
             if items:
                 payload = summary.model_dump(mode="json")
                 payload["items"] = items
@@ -361,7 +369,9 @@ async def _render_list_section(
         return {"rendered_items": [], "rendered_list_guid": None}
 
     return {
-        "rendered_items": await _render_list_items(service, list_obj, current_user, item_limit),
+        "rendered_items": await _render_list_items(
+            service, list_obj, current_user, item_limit, media_type
+        ),
         "rendered_list_guid": list_obj.guid,
     }
 
@@ -401,22 +411,14 @@ async def _render_latest_items(
     media_type: str | None,
     limit: int,
 ) -> list[dict[str, Any]]:
-    media_type_filter = _media_type_enum(media_type)
-    result = await db.execute(
-        select(MediaItem)
-        .options(selectinload(MediaItem.genres), selectinload(MediaItem.platforms))
-        .where(
-            *visibility_conditions(current_user, permissions, media_type_filter),
-            MediaItem.parent_guid.is_(None),
-        )
-        .order_by(desc(MediaItem.created_at), desc(MediaItem.release_date).nulls_last())
-        .limit(limit)
+    media_type_filter = (
+        "MUSIC" if (media_type or "").upper() == "MUSIC" else _media_type_enum(media_type)
     )
-    summaries = await media_summaries(
-        db,
-        list(result.scalars().unique().all()),
-        getattr(current_user, "ui_language", None),
-    )
+    if media_type and media_type_filter is None:
+        return []
+    conditions = visibility_conditions(current_user, permissions, media_type_filter)
+    items = await SuggestionService(db).latest(conditions, limit)
+    summaries = await media_summaries(db, items, getattr(current_user, "ui_language", None))
     return [summary.model_dump(mode="json") for summary in summaries]
 
 
@@ -448,22 +450,20 @@ async def _render_favorite_items(
 ) -> list[dict[str, Any]]:
     config = section.config or {}
     limit = _clamped_limit(config.get("max_items"), 20)
+    target_media_type = (media_type or config.get("media_type") or "").upper()
     response = await FavoriteService(db).list_favorites(
         current_user.guid,
         None,
         ui_language=getattr(current_user, "ui_language", None),
+        library_type=target_media_type or None,
+        limit=limit,
     )
-    target_media_type = (config.get("media_type") or media_type or "").upper()
     items = []
     for favorite in response.items:
         item = favorite.model_dump(mode="json")
         item["guid"] = item.get("media_item_guid") or item.get("guid")
         item["poster_path"] = item.get("poster_path") or item.get("poster_url")
-        if target_media_type and item.get("media_type") != target_media_type:
-            continue
         items.append(item)
-        if len(items) >= limit:
-            break
     return items
 
 
@@ -495,7 +495,7 @@ async def _render_trending_items(
         )
         if not lists:
             continue
-        items.extend(await _render_list_items(service, lists[0], current_user, 10))
+        items.extend(await _render_list_items(service, lists[0], current_user, 10, media_type))
     return items[:20]
 
 
@@ -509,6 +509,11 @@ async def _render_section(
     section_type = _section_type_value(section)
     config = section.config or {}
     limit = _clamped_limit(config.get("max_items"), 20)
+
+    # A row inherited from Home can narrow a library to a subtype, never switch libraries.
+    configured = config.get("media_type") or (config.get("filters") or {}).get("media_type")
+    if media_type and configured and category_for(configured) != category_for(media_type):
+        return {"rendered_items": []}
 
     if section_type == SectionType.LATEST_ITEMS.value:
         return {
@@ -548,7 +553,7 @@ async def _render_section(
     if section_type == SectionType.LIST.value:
         return await _gate_section_payload(
             db,
-            await _render_list_section(db, section, current_user),
+            await _render_list_section(db, section, current_user, media_type),
             current_user,
             permissions,
         )
@@ -557,7 +562,7 @@ async def _render_section(
         if source_type == "list" or config.get("list_guid") or config.get("list_update_source"):
             return await _gate_section_payload(
                 db,
-                await _render_list_section(db, section, current_user),
+                await _render_list_section(db, section, current_user, media_type),
                 current_user,
                 permissions,
             )
@@ -795,7 +800,7 @@ async def _render_layout_response(
 
     # ``drop_empty`` feeds the cache key so the drop=true and drop=false
     # responses don't share storage.
-    scope_with_flag = f"{scope}|drop_empty={int(bool(drop_empty))}"
+    scope_with_flag = f"{scope}|library={media_type or ''}|drop_empty={int(bool(drop_empty))}"
     key = _layout_cache_key(layout, scope_with_flag, current_user, permissions)
     if_none_match = request.headers.get("if-none-match")
     cached = await _read_render_cache(RENDER_CACHE_PREFIX, key)
@@ -884,13 +889,14 @@ async def get_rendered_layout_by_slug(
     """
     service = PageLayoutService(db)
     layout = await service.get_layout_by_slug(slug)
+    media_type = layout.library.type if layout and layout.library and slug != "home" else None
     return await _render_layout_response(
         db,
         request,
         background_tasks,
         layout,
         f"slug:{slug}",
-        None,
+        media_type,
         current_user,
         permissions,
         drop_empty=not include_empty,
@@ -930,13 +936,20 @@ async def get_rendered_layout_for_library(
     """
     service = PageLayoutService(db)
     layout = await service.get_layout_for_library(library_guid)
+    media_type = (
+        layout.library.type
+        if layout and layout.library and layout.library_guid == library_guid
+        else await db.scalar(select(Library.type).where(Library.guid == library_guid))
+    )
+    if not media_type:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Library not found")
     return await _render_layout_response(
         db,
         request,
         background_tasks,
         layout,
         f"library:{library_guid}",
-        None,
+        media_type,
         current_user,
         permissions,
         drop_empty=not include_empty,
