@@ -63,7 +63,7 @@ Your lists appear in the side menu under **My Lists**. Filter tabs above the lis
 
 The header shows the collection's cover, visibility and any tags. Public lists also show the owner when available.
 
-Use the buttons next to the item count to switch between views. **Poster view** loads more titles as you scroll. **List view** shows compact rows with page controls at the bottom.
+Use the buttons next to the item count to switch between **Poster view** and **List view**. Both load more titles as you scroll. Switching views keeps the titles you have already loaded. If loading fails, use **Refresh** to retry from the same place.
 
 ## Editing a List
 

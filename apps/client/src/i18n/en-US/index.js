@@ -4037,7 +4037,7 @@ export default {
     playlist: 'Playlist',
     view: 'View',
     gridView: 'Poster view',
-    tableView: 'List view',
+    listView: 'List view',
     episode: 'Episode',
     audiobook: 'Audiobook',
     editList: 'Edit List',

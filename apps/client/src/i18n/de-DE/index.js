@@ -4057,7 +4057,7 @@ export default {
     playlist: 'Wiedergabeliste',
     view: 'Ansicht',
     gridView: 'Posteransicht',
-    tableView: 'Listenansicht',
+    listView: 'Listenansicht',
     episode: 'Folge',
     audiobook: 'Hörbuch',
     editList: 'Liste bearbeiten',

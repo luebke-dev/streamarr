@@ -7,6 +7,11 @@ the matching Compose file, installation tools and signed clients.
 
 ## [Unreleased]
 
+### Changed
+
+- The compact view of lists and playlists loads more titles as you scroll.
+  Switching between posters and rows keeps previously loaded titles.
+
 ## [2026.12.0-beta.2] - 2026-12-20
 
 ### Upgrade notes

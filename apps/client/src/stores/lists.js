@@ -224,16 +224,19 @@ export const useListsStore = defineStore('lists', () => {
         currentListItems.value.push(...items.filter((row) => !seen.has(row.guid)))
       } else currentListItems.value = items
 
+      const total = response.data.total ?? currentListItems.value.length
+      if (currentList.value?.guid === id) currentList.value.item_count = total
       return {
         items,
-        total: response.data.total || 0,
+        total,
         totalPages: response.data.total_pages || 1,
       }
     } catch (error) {
+      // A refresh after removing an entry can supersede an in-flight scroll.
+      // Match the stale-success path so it cannot hide the new end trigger.
+      if (currentRequest !== listItemsRequestId) return null
       logger.error(`[ListsStore] Failed to fetch ${label} items:`, error)
-      if (!append && currentRequest === listItemsRequestId) {
-        currentListItems.value = []
-      }
+      if (!append) currentListItems.value = []
       throw error
     } finally {
       if (currentRequest === listItemsRequestId) {

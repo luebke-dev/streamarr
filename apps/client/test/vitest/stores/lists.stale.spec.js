@@ -140,7 +140,7 @@ describe('fetchListItems request-id guard', () => {
     expect(store.loadingItems).toBe(false)
   })
 
-  it('does not clear newer items when a superseded fetch fails late', async () => {
+  it('ignores a superseded item failure just like a superseded success', async () => {
     const store = useListsStore()
     const slowOld = deferred()
 
@@ -153,7 +153,7 @@ describe('fetchListItems request-id guard', () => {
     await store.fetchListItems('new-list')
 
     slowOld.reject(new Error('timeout'))
-    await expect(oldRun).rejects.toThrow('timeout')
+    await expect(oldRun).resolves.toBeNull()
 
     expect(store.currentListItems).toEqual([{ guid: 'new-item' }])
     expect(store.loadingItems).toBe(false)

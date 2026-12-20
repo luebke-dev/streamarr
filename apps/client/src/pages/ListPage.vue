@@ -169,56 +169,53 @@
           </div>
         </SearchGrid>
 
-        <q-table
+        <q-virtual-scroll
           v-else
-          flat
-          dark
-          class="list-table"
-          row-key="guid"
-          :columns="tableColumns"
-          :rows="listItems"
-          v-model:pagination="tablePagination"
-          :rows-per-page-options="[25, 50, 100]"
-          :loading="loadingItems"
-          @request="onTableRequest"
-          @row-click="(evt, row) => navigateToItem(row)"
+          type="list"
+          class="list-rows"
+          scroll-target="body"
+          :items="listItems"
+          :virtual-scroll-item-size="72"
+          v-slot="{ item }"
         >
-          <template #body-cell-title="props">
-            <q-td :props="props" class="list-title-cell">
-              <button
-                type="button"
-                class="list-title"
-                :data-couch-item="couchIdFor(props.row)"
-                @click.stop="navigateToItem(props.row)"
-              >
-                <ArtworkImage
-                  v-if="getItemPoster(props.row)"
-                  :src="getItemPoster(props.row)"
-                  class="list-thumb"
-                  alt=""
-                />
-                <q-icon v-else :name="listIcon" class="list-thumb" size="24px" />
-                <span
-                  >{{ props.value }}
-                  <small v-if="$q.screen.lt.sm">{{ itemDetails(props.row) }}</small>
-                </span>
-              </button>
-            </q-td>
-          </template>
-          <template #body-cell-actions="props">
-            <q-td :props="props" auto-width>
+          <q-item :key="item.guid" class="list-row">
+            <q-item-section avatar>
+              <ArtworkImage
+                v-if="getItemPoster(item)"
+                :src="getItemPoster(item)"
+                class="list-thumb"
+                alt=""
+              />
+              <q-icon v-else :name="listIcon" class="list-thumb" size="24px" />
+            </q-item-section>
+            <q-item-section>
+              <q-item-label>
+                <button
+                  type="button"
+                  class="list-title ellipsis"
+                  :data-couch-item="couchIdFor(item)"
+                  @click="navigateToItem(item)"
+                >
+                  {{ getItemTitle(item) }}
+                </button>
+              </q-item-label>
+              <q-item-label caption lines="1" class="list-row-meta">{{
+                itemDetails(item)
+              }}</q-item-label>
+            </q-item-section>
+            <q-item-section v-if="canEditList" side>
               <q-btn
                 flat
                 round
                 icon="mdi-playlist-remove"
-                :aria-label="t('listPage.removeFromList') + ' · ' + getItemTitle(props.row)"
-                @click.stop="removeItem(props.row)"
+                :aria-label="t('listPage.removeFromList') + ' · ' + getItemTitle(item)"
+                @click="removeItem(item)"
               >
                 <q-tooltip>{{ t('listPage.removeFromList') }}</q-tooltip>
               </q-btn>
-            </q-td>
-          </template>
-        </q-table>
+            </q-item-section>
+          </q-item>
+        </q-virtual-scroll>
       </template>
       <div v-if="itemsError" role="alert" class="list-notice">
         <p>{{ t('listPage.failedToLoadItems') }}</p>
@@ -237,7 +234,7 @@
         <h3>{{ t('listPage.noItems') }}</h3>
         <p v-if="canEditList">{{ t('listPage.noItemsDesc') }}</p>
       </div>
-      <PageEndTrigger v-else-if="viewMode === 'grid' && nextPage" @load="loadMoreGridItems" />
+      <PageEndTrigger v-else-if="nextPage" @load="loadMoreItems" />
     </template>
 
     <ListItemPicker
@@ -293,14 +290,12 @@ const error = ref(null)
 const viewMode = ref('grid')
 const playingPlaylist = ref(false)
 const showAddItemDialog = ref(false)
-// The table replaces a page. The poster grid appends into the same store.
-const tablePagination = ref({ page: 1, rowsPerPage: 50, rowsNumber: 0 })
+const pageSize = 50
 const nextPage = ref(null)
 const itemsError = ref(false)
-const firstPageArt = ref([])
 const views = [
   { value: 'grid', icon: 'mdi-view-grid-outline', label: 'listPage.gridView' },
-  { value: 'table', icon: 'mdi-format-list-bulleted', label: 'listPage.tableView' },
+  { value: 'list', icon: 'mdi-format-list-bulleted', label: 'listPage.listView' },
 ]
 const list = computed(() => listsStore.getCurrentList)
 const listItems = computed(() => listsStore.getCurrentListItems)
@@ -331,7 +326,7 @@ const owner = computed(() => {
     account.preferred_username || [account.first_name, account.last_name].filter(Boolean).join(' ')
   )
 })
-const itemCount = computed(() => tablePagination.value.rowsNumber ?? list.value?.item_count ?? 0)
+const itemCount = computed(() => list.value?.item_count ?? listItems.value.length)
 const canPlay = computed(() => isPlaylist.value && itemCount.value > 0)
 const liked = computed(
   () =>
@@ -348,24 +343,8 @@ const canEditList = computed(() => {
 const covers = computed(() => {
   const custom = getArtworkImageUrl(list.value?.poster_path)
   if (custom) return [custom]
-  return firstPageArt.value.slice(0, firstPageArt.value.length >= 4 ? 4 : 1)
-})
-
-const tableColumns = computed(() => {
-  const columns = [{ name: 'title', label: t('common.title'), field: getItemTitle, align: 'left' }]
-  if (!$q.screen.lt.sm) {
-    columns.push(
-      {
-        name: 'type',
-        label: t('common.type'),
-        field: (row) => typeLabel(row.item_type),
-        align: 'left',
-      },
-      { name: 'year', label: t('common.year'), field: getItemYear, align: 'left' },
-    )
-  }
-  if (canEditList.value) columns.push({ name: 'actions', field: 'guid', label: '', align: 'right' })
-  return columns
+  const art = [...new Set(listItems.value.slice(0, pageSize).map(getItemPoster).filter(Boolean))]
+  return art.slice(0, art.length >= 4 ? 4 : 1)
 })
 
 function cardType(item) {
@@ -472,7 +451,6 @@ async function loadList() {
 
   error.value = null
   showAddItemDialog.value = false
-  firstPageArt.value = []
   listsStore.clearCurrentList()
   try {
     if (isPlaylistRoute.value) {
@@ -487,55 +465,33 @@ async function loadList() {
   }
 }
 
-// Keep the cover stable when paging through the table.
-function rememberCover() {
-  firstPageArt.value = [
-    ...new Set(listItems.value.slice(0, 50).map(getItemPoster).filter(Boolean)),
-  ].slice(0, 4)
-}
-
 async function fetchItemsPage(page, append = false) {
   const current = list.value
   if (!current) return
-  const mode = viewMode.value
   itemsError.value = false
+  // Keep the attempted offset so a retry also works after a removal.
+  nextPage.value = append ? page : null
   try {
     const fetch = isPlaylist.value ? listsStore.fetchPlaylistItems : listsStore.fetchListItems
-    const result = await fetch(current.guid, page, tablePagination.value.rowsPerPage, { append })
-    if (!result || current !== list.value || mode !== viewMode.value) return
-    if (page === 1) rememberCover()
-    tablePagination.value.page = page
-    tablePagination.value.rowsNumber = result.total
+    const result = await fetch(current.guid, page, pageSize, { append })
+    if (!result || current !== list.value) return
     nextPage.value = result.items.length && page < result.totalPages ? page + 1 : null
   } catch (err) {
-    if (current === list.value && mode === viewMode.value) itemsError.value = true
+    if (current === list.value) itemsError.value = true
     logger.error('Error loading list items:', err)
   }
 }
 
 function loadListItems() {
-  nextPage.value = null
-  tablePagination.value.page = 1
-  tablePagination.value.rowsNumber = list.value?.item_count ?? 0
   return fetchItemsPage(1)
 }
 
-function loadMoreGridItems() {
-  if (!loadingItems.value && !itemsError.value && viewMode.value === 'grid' && nextPage.value) {
-    return fetchItemsPage(nextPage.value, true)
-  }
+function loadMoreItems() {
+  if (!loadingItems.value && nextPage.value) return fetchItemsPage(nextPage.value, true)
 }
 
 function retryItems() {
-  if (nextPage.value && viewMode.value === 'grid' && listItems.value.length) {
-    return fetchItemsPage(nextPage.value, true)
-  }
-  return fetchItemsPage(tablePagination.value.page)
-}
-
-function onTableRequest({ pagination }) {
-  tablePagination.value = pagination
-  return fetchItemsPage(pagination.page)
+  return nextPage.value ? loadMoreItems() : loadListItems()
 }
 
 // Edit list
@@ -567,18 +523,11 @@ async function removeItem(item) {
     const current = list.value
     await listsStore.removeItemFromList(current.guid, item.guid)
     if (current !== list.value) return
-    const pagination = tablePagination.value
-    pagination.rowsNumber = Math.max(0, pagination.rowsNumber - 1)
-    if (viewMode.value === 'table') {
-      const last = Math.max(1, Math.ceil(pagination.rowsNumber / pagination.rowsPerPage))
-      await fetchItemsPage(Math.min(pagination.page, last))
+    // Deletion shifts server offsets. Refill the partial page before advancing.
+    if (listItems.value.length < itemCount.value) {
+      await fetchItemsPage(Math.floor(listItems.value.length / pageSize) + 1, true)
     } else {
-      rememberCover()
-      // Deletion shifts server offsets. Refill the partial page before advancing.
-      if (listItems.value.length < pagination.rowsNumber) {
-        const page = Math.floor(listItems.value.length / pagination.rowsPerPage) + 1
-        await fetchItemsPage(page, true)
-      }
+      nextPage.value = null
     }
   } catch (err) {
     logger.error('Error removing item:', err)
@@ -617,7 +566,7 @@ async function deleteList() {
   }
 }
 
-watch([list, viewMode], ([current]) => {
+watch(list, (current) => {
   if (current) loadListItems()
 })
 
@@ -788,28 +737,14 @@ h1 {
   position: relative;
   min-width: 0;
 }
-.list-table {
-  background: transparent;
-  color: inherit;
-  :deep(th) {
-    color: var(--muted);
-    font-size: 13px;
-  }
-  :deep(td),
-  :deep(th),
-  :deep(.q-table__bottom) {
-    border-color: var(--line);
-  }
-  :deep(tbody tr) {
-    cursor: pointer;
-  }
-  :deep(.q-table__bottom) {
-    padding-inline: 0;
-    justify-content: flex-end;
-  }
-  .list-title-cell {
-    white-space: normal;
-    padding-block: 9px;
+.list-row {
+  height: 72px;
+  padding: 8px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 8px;
+  &:hover,
+  &:focus-within {
+    background: #ffffff0d;
   }
 }
 .list-title {
@@ -817,26 +752,31 @@ h1 {
   background: transparent;
   padding: 0;
   border: 0;
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  width: 100%;
+  display: block;
+  max-width: 100%;
   cursor: pointer;
-  text-align: left;
+  text-align: start;
   font-size: 15px;
   font-weight: 600;
-  overflow-wrap: anywhere;
-  small {
-    display: block;
-    margin-top: 4px;
-    font-size: 13px;
-    color: var(--muted);
-    font-weight: 400;
+  line-height: 1.4;
+  // Extend the title's hit area without nesting the remove button inside it.
+  &::after {
+    content: '';
+    position: absolute;
+    inset: 0;
+    border-radius: 8px;
   }
   &:focus-visible {
-    outline: 2px solid var(--accent);
-    outline-offset: 3px;
+    outline: none;
   }
+  &:focus-visible::after {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+  }
+}
+.list-row-meta {
+  color: var(--muted);
+  font-size: 13px;
 }
 .list-thumb {
   width: 44px;
@@ -898,10 +838,6 @@ h1 {
     :deep(.on-left) {
       margin-right: 5px;
     }
-  }
-  .list-table :deep(td),
-  .list-table :deep(th) {
-    padding-inline: 2px;
   }
 }
 @media (max-width: 359px) {
