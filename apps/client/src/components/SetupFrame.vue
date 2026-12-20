@@ -1,10 +1,7 @@
 <template>
   <q-page class="setup-page text-white">
     <main class="setup-shell">
-      <header class="row items-center q-gutter-x-sm">
-        <q-icon name="mdi-tune-variant" size="24px" color="primary" />
-        <span class="text-overline">Streamarr</span>
-      </header>
+      <StreamarrBrand />
       <div class="row items-center justify-between q-mt-md">
         <h1 class="text-h5 q-ma-none">{{ t('setupGuide.title') }}</h1>
         <span class="text-grey-5" aria-live="polite">{{
@@ -57,6 +54,7 @@
 import { computed, ref, watch } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
+import StreamarrBrand from './StreamarrBrand.vue'
 import { setupSteps, adminSteps } from './setupSteps'
 const props = defineProps({ step: { type: String, required: true }, admin: Boolean })
 const { t } = useI18n()

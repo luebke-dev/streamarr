@@ -5,7 +5,7 @@ name = "streamarr"
 # "failed to find main binary" — measured, and it broke both bundle jobs.
 default-run = "streamarr"
 version = "2026.12.0-beta.2"
-description = "A streaming media center."
+description = "One server. Endless entertainment."
 authors = ["Sebastian Lübke <streamarr@luebke.dev>"]
 edition = "2021"
 rust-version = "1.77.2"

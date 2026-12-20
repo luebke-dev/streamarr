@@ -11,6 +11,9 @@ the matching Compose file, installation tools and signed clients.
 
 - The compact view of lists and playlists loads more titles as you scroll.
   Switching between posters and rows keeps previously loaded titles.
+- Sign-in, registration and setup now share the Streamarr logo and slogan,
+  “One server. Endless entertainment.”
+- The remote control icon uses the same color as the other toolbar buttons.
 
 ## [2026.12.0-beta.2] - 2026-12-20
 

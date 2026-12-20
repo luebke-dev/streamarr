@@ -11,4 +11,6 @@
 
 --
 {{ app_name }}
+{% if slogan %}{{ slogan }}
+{% endif -%}
 {{ app_url }}

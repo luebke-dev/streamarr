@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.messaging.email import email_service
 from streamarr.modules.users.models.user import User
 from streamarr.modules.auth.services.auth import AuthService, _get_email_i18n
 
@@ -51,6 +52,20 @@ class TestGetSiteNameFallback:
         with patch("streamarr.modules.settings.services.store.SettingsService.get", side_effect=Exception("db down")):
             result = await service._get_site_name()
         assert result == "Streamarr"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("site,expected_count", [("Streamarr", 1), ("Family Library", 0)])
+async def test_welcome_respects_site_branding(site, expected_count):
+    service = AuthService(MagicMock(spec=AsyncSession))
+    with patch.object(email_service, "send_email", new_callable=AsyncMock) as send:
+        await service._send_welcome_email(_make_user(ui_language="de-DE"), app_name=site)
+
+    kwargs = send.await_args.kwargs
+    assert kwargs["subject"] == f"Willkommen bei {site}"
+    for body in email_service.render_template(kwargs["template_name"], kwargs["context"]):
+        assert site in body
+        assert body.count("One server. Endless entertainment.") == expected_count
 
 
 # ---------------------------------------------------------------------------

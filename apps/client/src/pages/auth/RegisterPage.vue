@@ -2,8 +2,8 @@
   <q-page class="flex flex-center login-page">
     <div class="q-pa-md" style="max-width: 800px; width: 100%">
       <div class="text-center q-mb-lg">
-        <q-icon name="mdi-account-plus" size="4rem" color="primary" />
-        <h4 class="q-mt-md q-mb-none text-white">{{ $t('registerPage.title') }}</h4>
+        <StreamarrBrand class="justify-center" />
+        <h1 class="text-h4 q-mt-lg q-mb-none text-white">{{ $t('registerPage.title') }}</h1>
         <p class="text-grey-5">{{ $t('registerPage.subtitle') }}</p>
       </div>
 
@@ -326,10 +326,11 @@ import {
 import { logger } from 'src/utils/logger'
 import PasswordPairField from 'src/components/PasswordPairField.vue'
 import FormBanner from 'src/components/FormBanner.vue'
+import StreamarrBrand from 'src/components/StreamarrBrand.vue'
 
 export default defineComponent({
   name: 'RegisterPage',
-  components: { PasswordPairField, FormBanner },
+  components: { PasswordPairField, FormBanner, StreamarrBrand },
   setup() {
     const route = useRoute()
     const { t } = useI18n()

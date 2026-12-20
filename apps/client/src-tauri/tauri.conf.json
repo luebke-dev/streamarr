@@ -44,9 +44,9 @@
     ],
     "category": "Video",
     "publisher": "Sebastian L\u00fcbke",
-    "homepage": "https://streamarr.media",
-    "shortDescription": "A streaming media center.",
-    "longDescription": "A streaming media center.",
+    "homepage": "https://streamarr.luebke.dev/",
+    "shortDescription": "One server. Endless entertainment.",
+    "longDescription": "Connect to your Streamarr server to watch movies and TV shows, stream games, listen to music and audiobooks, and read books on your desktop.",
     "icon": [
       "../public/icons/favicon-512x512.png",
       "../public/icons/favicon-32x32.png",

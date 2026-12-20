@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Streamarr</h1>
-<p align="center"><strong>Your media server, game streaming and library automation in one app.</strong></p>
+<p align="center"><strong>One server. Endless entertainment.</strong></p>
 <p align="center">
   <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
   <a href="#screenshots">Screenshots</a> ·

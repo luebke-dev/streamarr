@@ -139,6 +139,7 @@ class AuthService:
         context = {
             "user_name": user_name,
             "app_name": app_name,
+            "slogan": "One server. Endless entertainment." if app_name == "Streamarr" else None,
             "app_url": app_url,
             "subject": subject,
             "lang": lang,

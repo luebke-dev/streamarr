@@ -1647,7 +1647,6 @@ export default {
   // Login page specific translations
   auth: {
     loginTitle: 'Anmeldung',
-    loginSubtitle: 'Melden Sie sich an, um fortzufahren',
     deviceQrTitle: 'Dieses Gerät',
     showQr: 'Mit QR-Code anmelden',
     hideQr: 'QR-Code ausblenden',

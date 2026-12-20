@@ -1741,7 +1741,6 @@ export default {
   // Login page specific translations
   auth: {
     loginTitle: 'Login',
-    loginSubtitle: 'Sign in to continue',
     deviceQrTitle: 'This Device',
     showQr: 'Sign in with QR code',
     hideQr: 'Hide QR code',

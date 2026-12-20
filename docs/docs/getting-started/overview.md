@@ -4,11 +4,11 @@ description: Learn how Streamarr serves media, streams games and manages downloa
 
 # Self-host media and stream games with Streamarr
 
-**Your media, your rules.** streamarr.media is a self-hosted, all-in-one platform for media management, streaming, and automation. It combines what usually takes half a dozen tools — a streaming media center, release automation, and cloud gaming — with one library, one user system, and one UI.
+**One server. Endless entertainment.**
 
-## What is streamarr.media?
+Streamarr combines media playback, game streaming and automatic downloads on a server you control. Everyone in your household can keep their own favorites, playlists and playback progress.
 
-With streamarr.media you can:
+## What can I do with Streamarr?
 
 - **Discover** — find movies, shows, music, games, and books via rich metadata, trending lists, and recommendations
 - **Organize** — manage everything in libraries, lists, playlists, and collections
@@ -40,7 +40,7 @@ Media plays directly in the client. When a file is compatible it direct-plays; o
 ### Smart Play & automation
 
 !!! tip "Press play on anything"
-    You can start playback even for media you don't have a file for yet. streamarr.media searches your configured indexers, starts the download, and shows live status — *Searching for releases* → *Downloading* → *Ready to play*.
+    You can start playback even for media you don't have a file for yet. Streamarr searches your configured indexers, starts the download, and shows live status — *Searching for releases* → *Downloading* → *Ready to play*.
 
 Behind the scenes, admins configure Newznab/Torznab [indexers](../administration/indexers.md) and [download clients](../administration/downloaders.md), including release scoring, auto-download of monitored favorites, and quality upgrades.
 
@@ -79,6 +79,6 @@ The UI is available in English and German.
 
 ## Next steps
 
-1. **[Installation](installation.md)** — deploy streamarr.media with Docker Compose, Kubernetes, or Podman
+1. **[Installation](installation.md)** — deploy Streamarr with Docker Compose, Kubernetes, or Podman
 2. **[Quick Start](quick-start.md)** — first-run setup and your first library
 3. **[Dashboard & Home](../user-guide/dashboard.md)** — get to know the interface

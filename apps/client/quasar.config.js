@@ -5,7 +5,7 @@ import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
 import { createRequire } from 'node:module'
 
-const { version } = createRequire(import.meta.url)('./package.json')
+const { version, description } = createRequire(import.meta.url)('./package.json')
 
 export default defineConfig((ctx) => {
   const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM)
@@ -17,7 +17,16 @@ export default defineConfig((ctx) => {
     // app boot file (/src/boot)
     // --> boot files are part of "main.js"
     // https://v2.quasar.dev/quasar-cli-vite/boot-files
-    boot: ['i18n', 'frontendErrors', 'axios', 'branding', 'websocket', 'remoteControl', 'stripe', 'desktop'],
+    boot: [
+      'i18n',
+      'frontendErrors',
+      'axios',
+      'branding',
+      'websocket',
+      'remoteControl',
+      'stripe',
+      'desktop',
+    ],
 
     // https://v2.quasar.dev/quasar-cli-vite/quasar-config-file#css
     css: ['app.scss'],
@@ -43,7 +52,7 @@ export default defineConfig((ctx) => {
         node: 'node20',
       },
 
-      env: { STREAMARR_VERSION: version },
+      env: { STREAMARR_VERSION: version, STREAMARR_SLOGAN: description },
       vueRouterMode: isTauri ? 'hash' : 'history', // available values: 'hash', 'history'
       // vueRouterBase,
       // vueDevtools,

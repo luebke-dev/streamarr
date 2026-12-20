@@ -1,11 +1,8 @@
 <template>
   <q-page class="flex flex-center login-page">
     <div class="login-wrapper q-pa-md">
-      <div class="text-center q-mb-xl">
-        <img src="/icons/streamarr.svg" width="72" height="72" alt="Streamarr" />
-        <h4 class="q-mt-md q-mb-none text-white">{{ $t('auth.loginTitle') }}</h4>
-        <p class="text-grey-5">{{ $t('auth.loginSubtitle') }}</p>
-      </div>
+      <StreamarrBrand class="justify-center" />
+      <h1 class="text-center text-h4 q-my-lg text-white">{{ $t('auth.loginTitle') }}</h1>
 
       <q-card dark class="login-card">
         <q-card-section class="no-padding">
@@ -179,10 +176,11 @@ import PairingCode from 'src/components/PairingCode.vue'
 import { logger } from 'src/utils/logger'
 import { sanitizeRedirect } from 'src/utils/redirect'
 import FormBanner from 'src/components/FormBanner.vue'
+import StreamarrBrand from 'src/components/StreamarrBrand.vue'
 
 export default defineComponent({
   name: 'LoginPage',
-  components: { FormBanner, PairingCode },
+  components: { FormBanner, PairingCode, StreamarrBrand },
   setup() {
     const router = useRouter()
     const route = useRoute()

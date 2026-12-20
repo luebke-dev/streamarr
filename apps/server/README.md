@@ -1,6 +1,6 @@
-# streamarr.media — Backend
+# Streamarr server
 
-FastAPI REST API and async task worker for the streamarr.media self-hosted media server.
+The FastAPI REST API and background worker power Streamarr’s media library, playback and automation.
 
 ## Stack
 

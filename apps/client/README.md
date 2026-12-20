@@ -1,6 +1,6 @@
-# streamarr.media — Frontend
+# Streamarr clients
 
-Vue 3 / Quasar SPA for the streamarr.media self-hosted media server.
+The web, desktop and Android clients share a Vue 3 and Quasar interface.
 
 ## Stack
 

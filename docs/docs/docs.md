@@ -4,11 +4,11 @@ description: Explore Streamarr’s media library, game streaming, watch parties 
 
 # Welcome to Streamarr
 
-**One self-hosted library for movies, TV series, music, games, books and audiobooks.**
+**One server. Endless entertainment.**
 
 ## What is Streamarr?
 
-Streamarr combines a media server, a music player, an EPUB reader, game streaming and library automation. Use one account to resume a series on another device, join a watch party or play a game from your GPU server.
+Streamarr brings movies, TV series, music, games, books and audiobooks together on your own server. Use one account to resume a series on another device, join a watch party or play a game from your GPU server.
 
 ## Explore the library
 
