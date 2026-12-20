@@ -1,8 +1,8 @@
 """Installation API Endpoints
 
 This module provides endpoints for initial system setup and installation.
-These endpoints are only accessible when the system has not been installed yet
-(i.e., no users exist in the database).
+The setup key bootstraps the first administrator. Admin onboarding ends
+permanently once that installation is marked complete.
 """
 
 import asyncio
@@ -14,7 +14,7 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel, EmailStr, Field, field_validator
 from redis.exceptions import RedisError
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 
 from streamarr.api.dependencies import DatabaseSession
 from streamarr.modules.auth.security.dependencies import (
@@ -23,6 +23,7 @@ from streamarr.modules.auth.security.dependencies import (
 )
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.settings.models.setting import WIZARD_COMPLETED
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.setup.services.installation import InstallationService
 from streamarr.modules.setup.services.setup_key import (
@@ -123,15 +124,23 @@ async def _require_install_wizard_access(
     request: Request,
     current_user: User | None = Depends(get_current_user_optional),
 ) -> User | None:
-    user_count = await _count_users(db)
-    if user_count == 0:
+    installation = InstallationService(db)
+    if request.method != "GET":
+        await installation.lock()
+    has_users, closed = await installation.state()
+    if not has_users and not closed:
         await require_setup_key(request.headers.get("X-Streamarr-Setup-Key"))
         return None
     if current_user is None:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated"
         )
-    return await get_current_superuser(current_user, request)
+    admin = await get_current_superuser(current_user, request)
+    if closed:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Installation wizard already completed"
+        )
+    return admin
 
 
 async def _get_first_user(db: DatabaseSession) -> User | None:
@@ -147,10 +156,7 @@ async def get_installation_status(db: DatabaseSession):
     Returns the installation status, including whether any users exist.
     This endpoint is publicly accessible.
     """
-    # Count users in the database
-    user_count = await _count_users(db)
-
-    has_users = user_count > 0
+    has_users, closed = await InstallationService(db).state()
 
     # Get site name if configured
     site_name = None
@@ -159,7 +165,7 @@ async def get_installation_status(db: DatabaseSession):
         site_name = await settings_service.get("system.site_name", "Streamarr")
 
     return InstallationStatus(
-        installed=has_users,
+        installed=has_users or closed,
         has_users=has_users,
         site_name=site_name,
     )
@@ -285,9 +291,7 @@ async def get_install_wizard_status(
     )
     return InstallWizardStatus(
         installed=user_count > 0,
-        completed=bool(
-            await settings_service.get("system.install_wizard_completed", False)
-        ),
+        completed=False,
         current_step=incomplete_required.id if incomplete_required else None,
         steps=steps,
     )
@@ -306,13 +310,10 @@ async def initial_setup(
     **Security Note**: This endpoint is only available before the first user is created.
     After the initial setup, this endpoint will return a 403 Forbidden error.
     """
-    # Serialize first-admin creation across all API workers until commit.
-    if db.get_bind().dialect.name == "postgresql":
-        await db.execute(text("SELECT pg_advisory_xact_lock(734008910)"))
-    # Check if system is already installed
-    user_count = await _count_users(db)
-
-    if user_count > 0:
+    installation = InstallationService(db)
+    await installation.lock()
+    has_users, closed = await installation.state()
+    if has_users or closed:
         logger.warning("Installation setup attempted but system is already installed")
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -342,7 +343,7 @@ async def initial_setup(
         raise HTTPException(422, "Invalid graphics selection") from exc
 
     try:
-        await InstallationService(db).perform_initial_setup(
+        await installation.perform_initial_setup(
             email=setup_data.email,
             password=setup_data.password,
             first_name=setup_data.first_name,
@@ -466,5 +467,9 @@ async def complete_install_wizard(
     current_user: User | None = Depends(_require_install_wizard_access),
 ):
     """Mark the install wizard as completed in system settings."""
-    await SettingsService(db).set("system.install_wizard_completed", True)
+    if current_user is None:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Create the administrator account first"
+        )
+    await SettingsService(db).set(WIZARD_COMPLETED, True)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

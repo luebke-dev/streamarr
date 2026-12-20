@@ -13,7 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.media.models.media import MediaFile, MediaItem
-from streamarr.modules.settings.models.setting import Setting
+from streamarr.modules.settings.models.setting import INSTALLATION_KEYS, Setting
 
 
 class BackupService:
@@ -21,6 +21,12 @@ class BackupService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
+
+    async def installation_ids(self) -> set:
+        rows = await self.db.scalars(
+            select(Setting.id).where(Setting.key.in_(INSTALLATION_KEYS))
+        )
+        return set(rows)
 
     async def get_settings(self) -> dict[str, Any]:
         """All persisted settings as a ``{key: value}`` mapping."""

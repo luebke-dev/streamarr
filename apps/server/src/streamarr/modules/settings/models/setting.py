@@ -7,6 +7,10 @@ from typing import Any
 from sqlalchemy import DateTime
 from sqlmodel import JSON, Column, Field, SQLModel
 
+# Local installation state is never imported from another server's settings.
+WIZARD_COMPLETED = "system.install_wizard_completed"
+INSTALLATION_KEYS = frozenset({"system.installed", "system.installed_at", WIZARD_COMPLETED})
+
 
 class Setting(SQLModel, table=True):
     """

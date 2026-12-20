@@ -35,7 +35,7 @@ from streamarr.core.database import Base
 from streamarr.infrastructure.storage.roots import get_allowed_roots, is_under_allowed
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
-from streamarr.modules.settings.models.setting import Setting
+from streamarr.modules.settings.models.setting import INSTALLATION_KEYS, Setting
 from streamarr.modules.settings.services.store import (
     SettingsService,
     clear_settings_cache,
@@ -365,6 +365,8 @@ async def _delete_missing_rows(backup_service, table, primary_keys, rows, dry_ru
     deleted_for_table = 0
     for existing_row in existing_rows:
         existing_values = dict(existing_row)
+        if table.name == Setting.__tablename__ and existing_values.get("key") in INSTALLATION_KEYS:
+            continue
         identity = _pk_identity(primary_keys, existing_values)
         if identity in restore_identities:
             continue
@@ -377,11 +379,16 @@ async def _delete_missing_rows(backup_service, table, primary_keys, rows, dry_ru
     return deleted_for_table
 
 
-async def _restore_row(service, table, keys, row, backup, errors) -> bool:
+async def _restore_row(service, table, keys, row, backup, errors, installation_ids=()) -> bool:
     if backup.skip_redacted and _row_has_redacted_secret(table.name, row):
         return False
     try:
         values = _coerce_restore_row(table, row)
+        # A settings snapshot cannot reopen setup, including by renaming a local marker.
+        if table.name == Setting.__tablename__ and (
+            values.get("key") in INSTALLATION_KEYS or values.get("id") in installation_ids
+        ):
+            return False
         if not all(pk.name in values for pk in keys):
             errors.append(f"Row missing primary key skipped in {table.name}")
             return False
@@ -413,8 +420,9 @@ async def _restore_table(service, table, rows, backup, result):
             result.deleted_table_counts[table.name] = deleted
 
     restored = 0
+    installation_ids = await service.installation_ids() if table.name == Setting.__tablename__ else ()
     for row in rows:
-        if await _restore_row(service, table, keys, row, backup, result.errors):
+        if await _restore_row(service, table, keys, row, backup, result.errors, installation_ids):
             restored += 1
     result.skipped_rows += len(rows) - restored
     if restored:
@@ -667,7 +675,7 @@ async def restore_settings_backup(
     restored_count = 0
     skipped_count = 0
     for key, value in backup.settings.items():
-        if backup.skip_redacted and value == _REDACTED:
+        if key in INSTALLATION_KEYS or (backup.skip_redacted and value == _REDACTED):
             skipped_count += 1
             continue
         await service.set(key, value)
