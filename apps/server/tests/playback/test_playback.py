@@ -9,6 +9,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.metadata.tmdb_stub import tmdb_stub
+
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 from streamarr.modules.search.services.search import SearchService, IMPORT_LOCK_PREFIX, IMPORT_LOCK_TTL_SECONDS
 
@@ -1646,7 +1648,7 @@ class TestGetOrImportItem:
     async def test_import_movie_no_details(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details = AsyncMock(return_value=None)
         svc._tmdb = mock_tmdb
 
@@ -1663,7 +1665,7 @@ class TestGetOrImportItem:
     async def test_import_show_no_details(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details = AsyncMock(return_value=None)
         svc._tmdb = mock_tmdb
 
@@ -1680,7 +1682,7 @@ class TestGetOrImportItem:
     async def test_import_movie_success(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details = AsyncMock(return_value={
             "title": "Test Movie",
             "original_title": "Test Original",
@@ -1701,10 +1703,13 @@ class TestGetOrImportItem:
         mock_result2.scalar_one_or_none.return_value = lib_guid
         db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
 
-        with patch("streamarr.modules.search.services.search.MediaService") as MockMediaService:
+        with patch("streamarr.modules.media.services.media.MediaService") as MockMediaService:
+            db.begin_nested = MagicMock()
             mock_media_svc = AsyncMock()
+            mock_media_svc.get_by_external_id.return_value = None
             mock_item = MagicMock()
             mock_item.guid = uuid.uuid4()
+            mock_item.extra_data = {}
             mock_media_svc.create_media_item = AsyncMock(return_value=mock_item)
             mock_media_svc.add_external_id = AsyncMock()
             mock_media_svc.set_genres = AsyncMock()
@@ -1720,7 +1725,7 @@ class TestGetOrImportItem:
     async def test_import_show_success(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details = AsyncMock(return_value={
             "name": "Test Show",
             "original_name": "Original Show",
@@ -1742,15 +1747,18 @@ class TestGetOrImportItem:
         db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
 
         with (
-            patch("streamarr.modules.search.services.search.MediaService") as MockMediaService,
+            patch("streamarr.modules.media.services.media.MediaService") as MockMediaService,
             patch(
                 "streamarr.modules.search.services.search.SearchService._queue_show_import",
                 new_callable=AsyncMock,
             ),
         ):
+            db.begin_nested = MagicMock()
             mock_media_svc = AsyncMock()
+            mock_media_svc.get_by_external_id.return_value = None
             mock_item = MagicMock()
             mock_item.guid = uuid.uuid4()
+            mock_item.extra_data = {}
             mock_media_svc.create_media_item = AsyncMock(return_value=mock_item)
             mock_media_svc.add_external_id = AsyncMock()
             mock_media_svc.set_genres = AsyncMock()
@@ -1908,7 +1916,7 @@ class TestGetOrImportItem:
     async def test_import_exception_rolls_back(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details = AsyncMock(side_effect=Exception("API down"))
         svc._tmdb = mock_tmdb
 
@@ -1926,7 +1934,7 @@ class TestGetOrImportItem:
     async def test_import_movie_invalid_date(self):
         db = AsyncMock()
         svc = SearchService(db)
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details = AsyncMock(return_value={
             "title": "Movie",
             "release_date": "invalid-date",
@@ -1942,10 +1950,13 @@ class TestGetOrImportItem:
         mock_result2.scalar_one_or_none.return_value = lib_guid
         db.execute = AsyncMock(side_effect=[mock_result1, mock_result2])
 
-        with patch("streamarr.modules.search.services.search.MediaService") as MockMediaService:
+        with patch("streamarr.modules.media.services.media.MediaService") as MockMediaService:
+            db.begin_nested = MagicMock()
             mock_media_svc = AsyncMock()
+            mock_media_svc.get_by_external_id.return_value = None
             mock_item = MagicMock()
             mock_item.guid = uuid.uuid4()
+            mock_item.extra_data = {}
             mock_media_svc.create_media_item = AsyncMock(return_value=mock_item)
             mock_media_svc.add_external_id = AsyncMock()
             mock_media_svc.set_genres = AsyncMock()

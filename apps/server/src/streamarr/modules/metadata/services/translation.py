@@ -80,8 +80,7 @@ class TranslationService:
         translations: dict[str, dict],
     ) -> int:
         """
-        Bulk-upsert translations from a metadata provider response in a single statement,
-        backed by ``uq_media_translation_item_language``.
+        Upsert translations in the caller's title import transaction.
         """
         if not translations:
             return 0
@@ -108,7 +107,7 @@ class TranslationService:
 
         stmt = pg_insert(MediaItemTranslation).values(rows)
         stmt = stmt.on_conflict_do_update(
-            constraint="uq_media_translation_item_language",
+            index_elements=["media_item_guid", "language"],
             set_={
                 "title": stmt.excluded.title,
                 "description": stmt.excluded.description,
@@ -117,7 +116,6 @@ class TranslationService:
             },
         )
         await self.db.execute(stmt)
-        await self.db.commit()
 
         logger.debug(
             "Stored %d translations from provider for media=%s", len(rows), media_item_guid,

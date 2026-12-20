@@ -48,6 +48,7 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
+from streamarr.modules.metadata.services.metadata_refresh import MetadataService
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 from streamarr.modules.search.services.provider_search import (
     TRANSIENT_SEARCH_ERRORS,
@@ -1080,29 +1081,24 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if media_type == MediaType.SONGS:
             return await self._import_spotify_song(external_id)
 
-        media_service = MediaService(self.db)
-        import_dispatch = {
-            MediaType.GAMES: lambda: self._import_igdb_game(external_id, media_service),
-            MediaType.ALBUMS: lambda: self._import_spotify_album(
-                external_id,
-                media_service,
-            ),
-            MediaType.ARTISTS: lambda: self._import_spotify_artist(
-                external_id,
-                media_service,
-            ),
-            MediaType.MOVIES: lambda: self._import_tmdb_movie(
-                external_id,
-                media_service,
-            ),
-            MediaType.SHOWS: lambda: self._import_tmdb_show(external_id, media_service),
-        }
-        handler = import_dispatch.get(media_type)
-        if not handler:
-            logger.error("No import handler for media type %s", media_type)
-            return None
-
-        media_item = await handler()
+        if media_type in (MediaType.MOVIES, MediaType.SHOWS):
+            tmdb = await self._get_tmdb_client()
+            if not tmdb:
+                return None
+            result = await MetadataService(self.db).import_media(
+                tmdb, str(external_id), "tmdb", media_type, include_seasons=False
+            )
+            media_item = result.item if result else None
+        else:
+            handler = {
+                MediaType.GAMES: self._import_igdb_game,
+                MediaType.ALBUMS: self._import_spotify_album,
+                MediaType.ARTISTS: self._import_spotify_artist,
+            }.get(media_type)
+            if not handler:
+                logger.error("No import handler for media type %s", media_type)
+                return None
+            media_item = await handler(external_id, MediaService(self.db))
         if not media_item:
             return None
 

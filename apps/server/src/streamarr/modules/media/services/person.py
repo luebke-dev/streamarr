@@ -5,15 +5,77 @@ import uuid
 from datetime import UTC, date, datetime
 from typing import Any
 
-from sqlalchemy import case, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import case, delete, func, select
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.models.person import MediaCast, Person
 from streamarr.modules.media.schemas.person import MediaCastWithMedia, MediaItemBrief
 
 logger = logging.getLogger(__name__)
+
+
+_KEY_JOBS = {"Director", "Writer", "Screenplay", "Producer", "Executive Producer"}
+
+
+def _credit_roles(credits: dict, max_cast: int, max_crew: int):
+    for group, limit in (("cast", max_cast), ("crew", max_crew)):
+        members = credits.get(group)
+        if not isinstance(members, list):
+            continue
+        count = 0
+        for member in members:
+            if count >= limit:
+                break
+            if (
+                not isinstance(member, dict)
+                or type(member.get("id")) is not int
+                or member["id"] <= 0
+            ):
+                continue
+            if group == "cast":
+                roles = member.get("roles") or []
+                character = member.get("character")
+                if (
+                    not character
+                    and isinstance(roles, list)
+                    and roles
+                    and isinstance(roles[0], dict)
+                ):
+                    character = roles[0].get("character")
+                yield (
+                    member,
+                    {
+                        "character": character,
+                        "department": "Acting",
+                        "job": "Actor",
+                        "cast_order": member.get("order", count),
+                    },
+                )
+            else:
+                job = member.get("job")
+                if not job:
+                    job = next(
+                        (
+                            row.get("job")
+                            for row in member.get("jobs") or []
+                            if isinstance(row, dict) and row.get("job") in _KEY_JOBS
+                        ),
+                        None,
+                    )
+                if job not in _KEY_JOBS:
+                    continue
+                yield (
+                    member,
+                    {
+                        "department": member.get("department"),
+                        "job": job,
+                        "cast_order": 1000 + count,
+                    },
+                )
+            count += 1
 
 
 class PersonService:
@@ -41,36 +103,45 @@ class PersonService:
         profile_path: str | None = None,
         known_for_department: str | None = None,
     ) -> Person:
-        """Get an existing person by TMDB ID or create a new one.
-
-        Handles concurrent inserts gracefully (race condition between workers).
-        """
-        person = await self.get_by_tmdb_id(tmdb_id)
-        if person:
-            # Update profile_path if it changed
-            if profile_path and person.profile_path != profile_path:
-                person.profile_path = profile_path
-                await self.db.flush()
-            return person
-
-        person = Person(
-            guid=uuid.uuid4(),
-            tmdb_id=tmdb_id,
-            name=name,
-            profile_path=profile_path,
-            known_for_department=known_for_department,
+        people = await self._people_by_tmdb_id(
+            {
+                tmdb_id: {
+                    "name": name,
+                    "profile_path": profile_path,
+                    "known_for_department": known_for_department,
+                }
+            }
         )
-        try:
-            self.db.add(person)
-            await self.db.flush()
-        except IntegrityError:
-            # Another worker inserted the same person concurrently
-            await self.db.rollback()
-            person = await self.get_by_tmdb_id(tmdb_id)
-            if not person:
-                raise
-            logger.debug("Person tmdb_id=%s created by concurrent worker, reusing", tmdb_id)
-        return person
+        return people[tmdb_id]
+
+    async def _people_by_tmdb_id(self, members: dict[int, dict]) -> dict[int, Person]:
+        """Resolve a title's people together, including concurrent imports."""
+        # Always acquire unique index entries in the same order. A conflict
+        # on one person must not roll back the other roles or the title.
+        rows = [
+            {
+                "tmdb_id": person_id,
+                "name": member.get("name") or "Unknown",
+                "profile_path": member.get("profile_path"),
+                "known_for_department": member.get("known_for_department"),
+            }
+            for person_id, member in sorted(members.items())
+        ]
+        await self.db.execute(
+            insert(Person)
+            .values(rows)
+            .on_conflict_do_nothing(index_elements=[Person.tmdb_id])
+        )
+        result = await self.db.scalars(
+            select(Person).where(Person.tmdb_id.in_(members.keys()))
+        )
+        people = {person.tmdb_id: person for person in result}
+        for person_id, person in people.items():
+            path = members[person_id].get("profile_path")
+            if path and person.profile_path != path:
+                person.profile_path = path
+        await self.db.flush()
+        return people
 
     async def search(self, query: str, limit: int = 20) -> list[Person]:
         """Search for persons by name."""
@@ -117,7 +188,11 @@ class PersonService:
                 try:
                     setattr(person, field, date.fromisoformat(date_str))
                 except (ValueError, TypeError):
-                    logger.debug("Skipping invalid date string %r for person field %s", date_str, field)
+                    logger.debug(
+                        "Skipping invalid date string %r for person field %s",
+                        date_str,
+                        field,
+                    )
 
         person.metadata_imported = True
         person.metadata_imported_at = datetime.now(UTC)
@@ -212,109 +287,65 @@ class PersonService:
 
         return results
 
+    async def store_cast(
+        self, item: MediaItem, credits: dict | None, *, replace: bool = False
+    ) -> int:
+        """Fill a missing cast, or replace it for an explicit metadata refresh."""
+        if item.parent_guid or item.media_type not in (
+            MediaType.MOVIES,
+            MediaType.SHOWS,
+        ):
+            return 0
+        if "cast" in ((item.extra_data or {}).get("locked_fields") or ()):
+            return 0
+        if not isinstance(credits, dict) or not (
+            credits.get("cast") or credits.get("crew")
+        ):
+            return 0
+        if not replace and await self.db.scalar(
+            select(MediaCast.guid)
+            .where(MediaCast.media_item_guid == item.guid)
+            .limit(1)
+        ):
+            return 0
+        entries = await self.import_cast_from_tmdb(item.guid, credits, replace=replace)
+        if entries:
+            item.updated_at = datetime.now(UTC)
+        return len(entries)
+
     async def import_cast_from_tmdb(
         self,
         media_item_guid: uuid.UUID,
         credits_data: dict[str, Any],
         max_cast: int = 25,
         max_crew: int = 10,
+        *,
+        replace: bool = False,
     ) -> list[MediaCast]:
-        """
-        Import cast and crew from TMDB credits data.
-
-        Args:
-            media_item_guid: The media item to add cast to
-            credits_data: TMDB credits response (with 'cast' and 'crew' keys)
-            max_cast: Maximum number of cast members to import
-            max_crew: Maximum number of crew members to import (directors, writers)
-
-        Returns:
-            List of created MediaCast entries
-        """
-        cast_entries = []
-
-        # Import cast (actors)
-        cast_list = credits_data.get("cast", [])
-        for i, cast_member in enumerate(cast_list[:max_cast]):
-            tmdb_person_id = cast_member.get("id")
-            if not tmdb_person_id:
-                continue
-
-            person = await self.get_or_create(
-                tmdb_id=tmdb_person_id,
-                name=cast_member.get("name", "Unknown"),
-                profile_path=cast_member.get("profile_path"),
-                known_for_department=cast_member.get("known_for_department"),
-            )
-
-            # For TV shows with aggregate_credits, character might be in 'roles'
-            character = cast_member.get("character")
-            if not character and cast_member.get("roles"):
-                roles = cast_member["roles"]
-                if roles:
-                    character = roles[0].get("character")
-
-            cast_entry = await self.add_cast(
+        """Import movie credits and aggregate TV credits in one transaction."""
+        members: dict[int, dict] = {}
+        roles = []
+        for member, role in _credit_roles(credits_data, max_cast, max_crew):
+            members.setdefault(member["id"], member)
+            roles.append((member["id"], role))
+        if not roles:
+            return []
+        people = await self._people_by_tmdb_id(members)
+        entries = [
+            MediaCast(
                 media_item_guid=media_item_guid,
-                person_guid=person.guid,
-                character=character,
-                department="Acting",
-                job="Actor",
-                cast_order=cast_member.get("order", i),
+                person_guid=people[person_id].guid,
+                **role,
             )
-            cast_entries.append(cast_entry)
-
-        # Import key crew (directors, writers, producers)
-        important_jobs = {
-            "Director",
-            "Writer",
-            "Screenplay",
-            "Producer",
-            "Executive Producer",
-        }
-        crew_list = credits_data.get("crew", [])
-        crew_added = 0
-
-        for crew_member in crew_list:
-            if crew_added >= max_crew:
-                break
-
-            job = crew_member.get("job")
-
-            # For TV aggregate_credits, job might be in 'jobs' array
-            if not job and crew_member.get("jobs"):
-                jobs = crew_member["jobs"]
-                if jobs:
-                    job = jobs[0].get("job")
-
-            if job not in important_jobs:
-                continue
-
-            tmdb_person_id = crew_member.get("id")
-            if not tmdb_person_id:
-                continue
-
-            person = await self.get_or_create(
-                tmdb_id=tmdb_person_id,
-                name=crew_member.get("name", "Unknown"),
-                profile_path=crew_member.get("profile_path"),
-                known_for_department=crew_member.get("known_for_department"),
+            for person_id, role in roles
+        ]
+        if replace:
+            await self.db.execute(
+                delete(MediaCast).where(MediaCast.media_item_guid == media_item_guid)
             )
-
-            cast_entry = await self.add_cast(
-                media_item_guid=media_item_guid,
-                person_guid=person.guid,
-                department=crew_member.get("department"),
-                job=job,
-                cast_order=1000 + crew_added,  # Crew after cast
-            )
-            cast_entries.append(cast_entry)
-            crew_added += 1
-
-        logger.info(
-            f"Imported {len(cast_entries)} cast/crew entries for media item {media_item_guid}"
-        )
-        return cast_entries
+        self.db.add_all(entries)
+        await self.db.flush()
+        return entries
 
     # ==================== Filmography Import ====================
 
@@ -338,11 +369,23 @@ class PersonService:
         from streamarr.modules.media.models.media import MediaExternalId
 
         if not person.tmdb_id:
-            logger.warning("Cannot import filmography for person without tmdb_id: %s", person.guid)
-            return {"details_updated": 0, "movies_queued": 0, "shows_queued": 0, "already_exists": 0}
+            logger.warning(
+                "Cannot import filmography for person without tmdb_id: %s", person.guid
+            )
+            return {
+                "details_updated": 0,
+                "movies_queued": 0,
+                "shows_queued": 0,
+                "already_exists": 0,
+            }
 
         tmdb = TMDB(api_key=tmdb_api_key)
-        stats = {"details_updated": 0, "movies_queued": 0, "shows_queued": 0, "already_exists": 0}
+        stats = {
+            "details_updated": 0,
+            "movies_queued": 0,
+            "shows_queued": 0,
+            "already_exists": 0,
+        }
 
         try:
             # Step 1: Fetch and update person details
@@ -350,7 +393,9 @@ class PersonService:
             if details:
                 await self.update_person_details(person, details)
                 stats["details_updated"] = 1
-                logger.info("Updated details for person %s (%s)", person.name, person.tmdb_id)
+                logger.info(
+                    "Updated details for person %s (%s)", person.name, person.tmdb_id
+                )
 
             # Step 2: Fetch combined credits
             credits = await tmdb.get_person_combined_credits(str(person.tmdb_id))
@@ -380,15 +425,14 @@ class PersonService:
                 select(MediaExternalId.external_id)
                 .where(MediaExternalId.provider == "tmdb")
                 .where(
-                    MediaExternalId.external_id.in_(
-                        [str(c["id"]) for c in all_credits]
-                    )
+                    MediaExternalId.external_id.in_([str(c["id"]) for c in all_credits])
                 )
             )
             existing_tmdb_ids = {row[0] for row in existing_tmdb_ids_result.all()}
 
             # Step 4: Check which library types are enabled
             from streamarr.modules.libraries.services.library import LibraryService
+
             library_service = LibraryService(self.db)
             movies_library = await library_service.get_library_by_type("MOVIES")
             shows_library = await library_service.get_library_by_type("SHOWS")

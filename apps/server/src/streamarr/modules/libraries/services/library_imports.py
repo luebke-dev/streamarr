@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime
 from typing import Any
 from uuid import UUID
 
@@ -24,7 +23,10 @@ from streamarr.modules.collections.services.list import ListService
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaItem, MediaType, media_genre_table
 from streamarr.modules.media.services.media import MediaService
-from streamarr.modules.media.services.media_hierarchy import episode_type, season_type
+from streamarr.modules.metadata.services.metadata_refresh import (
+    MediaImport,
+    MetadataService,
+)
 from streamarr.modules.settings.services import store as settings_store
 
 logger = logging.getLogger(__name__)
@@ -59,86 +61,46 @@ class TrendingImportTarget:
 class LibraryImportService:
     """Coordinates metadata imports without coupling the flow to FastAPI."""
 
-    _trending_targets = {
-        "movies": TrendingImportTarget(
-            metadata_plugin_id="tmdb",
-            fetch_method="get_trending_movies",
-            media_type=MediaType.MOVIES,
-            update_source="trending_movies",
-            item_type="movie",
-        ),
-        "movie": TrendingImportTarget(
-            metadata_plugin_id="tmdb",
-            fetch_method="get_trending_movies",
-            media_type=MediaType.MOVIES,
-            update_source="trending_movies",
-            item_type="movie",
-        ),
-        "shows": TrendingImportTarget(
-            metadata_plugin_id="tmdb",
-            fetch_method="get_trending_shows",
-            media_type=MediaType.SHOWS,
-            update_source="trending_shows",
-            item_type="show",
-        ),
-        "show": TrendingImportTarget(
-            metadata_plugin_id="tmdb",
-            fetch_method="get_trending_shows",
-            media_type=MediaType.SHOWS,
-            update_source="trending_shows",
-            item_type="show",
-        ),
-        "series": TrendingImportTarget(
-            metadata_plugin_id="tmdb",
-            fetch_method="get_trending_shows",
-            media_type=MediaType.SHOWS,
-            update_source="trending_shows",
-            item_type="show",
-        ),
-        "games": TrendingImportTarget(
-            metadata_plugin_id="igdb",
-            fetch_method="get_trending_games",
-            media_type=MediaType.GAMES,
-            update_source="trending_games",
-            item_type="game",
-        ),
-        "game": TrendingImportTarget(
-            metadata_plugin_id="igdb",
-            fetch_method="get_trending_games",
-            media_type=MediaType.GAMES,
-            update_source="trending_games",
-            item_type="game",
-        ),
+    _movies = TrendingImportTarget(
+        "tmdb", "get_trending_movies", MediaType.MOVIES, "trending_movies", "movie"
+    )
+    _shows = TrendingImportTarget(
+        "tmdb", "get_trending_shows", MediaType.SHOWS, "trending_shows", "show"
+    )
+    _games = TrendingImportTarget(
+        "igdb", "get_trending_games", MediaType.GAMES, "trending_games", "game"
+    )
+    _targets = {
+        "movies": _movies,
+        "movie": _movies,
+        "shows": _shows,
+        "show": _shows,
+        "series": _shows,
+        "games": _games,
+        "game": _games,
     }
 
-    _tmdb_media_types = {
-        "movies": MediaType.MOVIES,
-        "movie": MediaType.MOVIES,
-        "shows": MediaType.SHOWS,
-        "show": MediaType.SHOWS,
-        "series": MediaType.SHOWS,
-    }
-
-    def __init__(self, db: AsyncSession, genre_importer=None) -> None:
+    def __init__(self, db: AsyncSession) -> None:
         self.db = db
-        self._genre_importer = genre_importer
 
-    async def _trending_target(self, library_guid: UUID):
+    async def _target(
+        self, library_guid: UUID, *, tmdb_only: bool = False
+    ) -> TrendingImportTarget:
         library = await LibraryService(self.db).get_library(library_guid)
         if not library:
-            raise LibraryImportError(
-                404,
-                f"Library with GUID {library_guid} not found",
-            )
-
-        library_type = library.type.lower()
-        target = self._trending_targets.get(library_type)
-        if not target:
+            raise LibraryImportError(404, f"Library with GUID {library_guid} not found")
+        target = self._targets.get(library.type.lower())
+        if tmdb_only and (not target or target.metadata_plugin_id != "tmdb"):
             raise LibraryImportError(
                 400,
-                f"Trending import not supported for library type: {library.type}",
+                f"Library type '{library.type}' not supported for TMDB import. "
+                "Only movies and shows are supported.",
             )
-        return library, library_type, target
+        if not target:
+            raise LibraryImportError(
+                400, f"Trending import not supported for library type: {library.type}"
+            )
+        return target
 
     async def _trending_fetcher(self, target: TrendingImportTarget):
         metadata_plugin = await self._metadata_plugin(target.metadata_plugin_id)
@@ -153,38 +115,37 @@ class LibraryImportService:
     async def _import_trending_batch(
         self,
         *,
-        media_service: MediaService,
         metadata_plugin,
         target: TrendingImportTarget,
-        library_guid: UUID,
-        library_type: str,
         results: list[dict[str, Any]],
     ) -> tuple[list[MediaItem], int]:
         imported_items: list[MediaItem] = []
         imported_count = 0
+        service = MetadataService(self.db)
         for item in results:
+            if not item.get("id") or not (item.get("title") or item.get("name")):
+                continue
             try:
                 async with self.db.begin_nested():
-                    imported_item = await self._import_trending_item(
-                        media_service=media_service,
-                        metadata_plugin=metadata_plugin,
-                        metadata_plugin_id=target.metadata_plugin_id,
-                        target=target,
-                        library_guid=library_guid,
-                        library_type=library_type,
-                        item=item,
-                    )
-                    if imported_item:
-                        imported_items.append(imported_item)
-                        if not item.get("_already_existed"):
-                            imported_count += 1
-            except Exception as exc:
-                title = item.get("title") or item.get("name")
-                logger.warning("Failed to import %s: %s", title, exc)
+                    if target.media_type == MediaType.GAMES:
+                        result = await self._trending_game(item)
+                    else:
+                        result = await service.import_media(
+                            metadata_plugin,
+                            str(item["id"]),
+                            target.metadata_plugin_id,
+                            target.media_type,
+                            sync_existing_shows=True,
+                        )
+                if result:
+                    imported_items.append(result.item)
+                    imported_count += int(result.created)
+            except Exception:
+                logger.exception("Failed to import trending item %s", item.get("id"))
         return imported_items, imported_count
 
     async def import_trending_items(self, library_guid: UUID) -> dict[str, Any]:
-        _, library_type, target = await self._trending_target(library_guid)
+        target = await self._target(library_guid)
         metadata_plugin, fetch_func = await self._trending_fetcher(target)
         try:
             trending_data = await fetch_func()
@@ -201,14 +162,12 @@ class LibraryImportService:
                     "imported_count": 0,
                 }
 
-            media_service = MediaService(self.db)
-            trending_list = await self._get_or_create_trending_list(target.update_source)
+            trending_list = await self._get_or_create_trending_list(
+                target.update_source
+            )
             imported_items, imported_count = await self._import_trending_batch(
-                media_service=media_service,
                 metadata_plugin=metadata_plugin,
                 target=target,
-                library_guid=library_guid,
-                library_type=library_type,
                 results=results,
             )
 
@@ -237,50 +196,8 @@ class LibraryImportService:
             await self.db.rollback()
             logger.error("Failed to fetch trending items: %s", exc)
             raise LibraryImportError(500, "Failed to fetch trending items") from exc
-
-    async def _tmdb_import_details(self, library, tmdb_plugin, tmdb_id: str):
-        media_type = self._tmdb_media_types.get(library.type.lower())
-        if not media_type:
-            raise LibraryImportError(
-                400,
-                (
-                    f"Library type '{library.type}' not supported for TMDB import. "
-                    "Only movies and shows are supported."
-                ),
-            )
-
-        if media_type == MediaType.MOVIES:
-            details = await tmdb_plugin.get_movie_details(tmdb_id)
-        elif media_type == MediaType.SHOWS:
-            details = await tmdb_plugin.get_show_details(tmdb_id)
-        else:
-            raise LibraryImportError(
-                400,
-                f"TMDB does not support media type: {media_type.value}",
-            )
-
-        if not details:
-            raise LibraryImportError(404, f"No details found for TMDB ID {tmdb_id}")
-        return media_type, details
-
-    async def _import_show_children_for_external_id(
-        self,
-        *,
-        media_service: MediaService,
-        tmdb_plugin,
-        media_item: MediaItem,
-        tmdb_id: str,
-        library_guid: UUID,
-        details: dict[str, Any],
-    ) -> tuple[int, int]:
-        return await self.import_show_seasons_and_episodes(
-            media_service=media_service,
-            metadata_plugin=tmdb_plugin,
-            show_item=media_item,
-            show_external_id=tmdb_id,
-            library_guid=library_guid,
-            show_details=details,
-        )
+        finally:
+            await metadata_plugin.close()
 
     @staticmethod
     def _external_import_result(
@@ -291,7 +208,9 @@ class LibraryImportService:
     ) -> LibraryExternalImportResult:
         success_message = f"Successfully imported: {media_item.title}"
         if media_type == MediaType.SHOWS and seasons_imported > 0:
-            success_message += f" ({seasons_imported} seasons, {episodes_imported} episodes)"
+            success_message += (
+                f" ({seasons_imported} seasons, {episodes_imported} episodes)"
+            )
         logger.info(success_message)
         return LibraryExternalImportResult(
             status="success",
@@ -305,19 +224,9 @@ class LibraryImportService:
         library_guid: UUID,
         tmdb_id: str,
     ) -> LibraryExternalImportResult:
-        library = await LibraryService(self.db).get_library(library_guid)
-        if not library:
-            raise LibraryImportError(
-                404,
-                f"Library with GUID {library_guid} not found",
-            )
-
+        target = await self._target(library_guid, tmdb_only=True)
+        expected_type = target.media_type
         media_service = MediaService(self.db)
-        # TMDB ids are only unique per namespace: movie 1995 is "Lara Croft:
-        # Tomb Raider", while season 1995 is "Star Trek: TNG" season 3. Looking
-        # the id up without a media type therefore let a *season* row answer
-        # "already exists" for a movie and the movie was never imported.
-        expected_type = self._tmdb_media_types.get(library.type.lower())
         existing = await media_service.get_by_external_id(
             provider="tmdb",
             external_id=tmdb_id,
@@ -333,51 +242,27 @@ class LibraryImportService:
             )
 
         tmdb_plugin = await self._metadata_plugin("tmdb")
-
         try:
-            media_type, details = await self._tmdb_import_details(
-                library,
-                tmdb_plugin,
-                tmdb_id,
+            result = await MetadataService(self.db).import_media(
+                tmdb_plugin, tmdb_id, "tmdb", expected_type
             )
-            media_item = await self._create_item_from_details(
-                media_service=media_service,
-                media_type=media_type,
-                library_guid=library_guid,
-                details=details,
-                provider="tmdb",
-                external_id=tmdb_id,
-                include_backdrop=True,
-            )
-
-            seasons_imported = 0
-            episodes_imported = 0
-            if media_type == MediaType.SHOWS:
-                seasons_imported, episodes_imported = (
-                    await self._import_show_children_for_external_id(
-                        media_service=media_service,
-                        tmdb_plugin=tmdb_plugin,
-                        media_item=media_item,
-                        tmdb_id=tmdb_id,
-                        library_guid=library_guid,
-                        details=details,
-                    )
-                )
-
+            if not result:
+                raise LibraryImportError(404, f"No details found for TMDB ID {tmdb_id}")
             await self.db.commit()
             return self._external_import_result(
-                media_item,
-                media_type,
-                seasons_imported,
-                episodes_imported,
+                result.item, expected_type, result.seasons, result.episodes
             )
         except LibraryImportError:
             await self.db.rollback()
             raise
         except Exception as exc:
             await self.db.rollback()
-            logger.error("Failed to import from TMDB ID %s: %s", tmdb_id, exc, exc_info=True)
+            logger.error(
+                "Failed to import from TMDB ID %s: %s", tmdb_id, exc, exc_info=True
+            )
             raise LibraryImportError(500, "Failed to import item") from exc
+        finally:
+            await tmdb_plugin.close()
 
     async def _metadata_plugin(self, metadata_plugin_id: str):
         plugin_class = plugin_registry.get_plugin_class(metadata_plugin_id)
@@ -457,255 +342,35 @@ class LibraryImportService:
         logger.info("Created trending list: %s", trending_list.name)
         return trending_list
 
-    async def _existing_trending_item(
-        self,
-        *,
-        media_service: MediaService,
-        metadata_plugin,
-        metadata_plugin_id: str,
-        target: TrendingImportTarget,
-        library_guid: UUID,
-        external_id: str,
-        title: str,
-    ) -> MediaItem | None:
-        existing = await media_service.get_by_external_id(
-            provider=metadata_plugin_id,
-            external_id=external_id,
-        )
-        if not existing:
-            return None
-
-        logger.debug("Item %s already exists, adding to list", title)
-        if target.media_type != MediaType.SHOWS:
-            return existing
-
-        try:
-            await self.import_show_seasons_and_episodes(
-                media_service=media_service,
-                metadata_plugin=metadata_plugin,
-                show_item=existing,
-                show_external_id=external_id,
-                library_guid=library_guid,
-            )
-            logger.info("Imported seasons and episodes for existing show %s", title)
-        except Exception as exc:
-            logger.warning("Failed to import seasons/episodes for %s: %s", title, exc)
-        return existing
-
-    async def _import_show_children_for_trending(
-        self,
-        *,
-        media_service: MediaService,
-        metadata_plugin,
-        media_item: MediaItem,
-        external_id: str,
-        library_guid: UUID,
-        details: dict[str, Any],
-        title: str,
-    ) -> None:
-        try:
-            await self.import_show_seasons_and_episodes(
-                media_service=media_service,
-                metadata_plugin=metadata_plugin,
-                show_item=media_item,
-                show_external_id=external_id,
-                library_guid=library_guid,
-                show_details=details,
-            )
-            logger.info("Imported seasons and episodes for %s", title)
-        except Exception as exc:
-            logger.warning("Failed to import seasons/episodes for %s: %s", title, exc)
-
-    async def _import_trending_item(
-        self,
-        *,
-        media_service: MediaService,
-        metadata_plugin,
-        metadata_plugin_id: str,
-        target: TrendingImportTarget,
-        library_guid: UUID,
-        library_type: str,
-        item: dict[str, Any],
-    ) -> MediaItem | None:
-        external_id = str(item.get("id"))
-        title = item.get("title") or item.get("name")
-        if not title or not external_id:
-            return None
-
-        existing = await self._existing_trending_item(
-            media_service=media_service,
-            metadata_plugin=metadata_plugin,
-            metadata_plugin_id=metadata_plugin_id,
-            target=target,
-            library_guid=library_guid,
-            external_id=external_id,
-            title=title,
-        )
+    async def _trending_game(self, details: dict[str, Any]) -> MediaImport:
+        """IGDB trending results already contain the game details."""
+        media = MediaService(self.db)
+        external_id = str(details["id"])
+        existing = await media.get_by_external_id("igdb", external_id, MediaType.GAMES)
         if existing:
-            item["_already_existed"] = True
-            return existing
-
-        details = await self._fetch_details_for_trending_item(
-            metadata_plugin=metadata_plugin,
-            library_type=library_type,
-            external_id=external_id,
-            item=item,
-        )
-        media_item = await self._create_item_from_details(
-            media_service=media_service,
-            media_type=target.media_type,
-            library_guid=library_guid,
-            details=details,
-            provider=metadata_plugin_id,
-            external_id=external_id,
-        )
-
-        await self._import_additional_external_ids(
-            media_service=media_service,
-            metadata_plugin=metadata_plugin,
-            metadata_plugin_id=metadata_plugin_id,
-            media_item=media_item,
-            external_id=external_id,
-            library_type=library_type,
-        )
-
-        if target.media_type == MediaType.SHOWS:
-            await self._import_show_children_for_trending(
-                media_service=media_service,
-                metadata_plugin=metadata_plugin,
-                media_item=media_item,
-                external_id=external_id,
-                library_guid=library_guid,
-                details=details,
-                title=title,
-            )
-
-        logger.info("Imported %s from %s", title, metadata_plugin_id)
-        return media_item
-
-    async def _fetch_details_for_trending_item(
-        self,
-        *,
-        metadata_plugin,
-        library_type: str,
-        external_id: str,
-        item: dict[str, Any],
-    ) -> dict[str, Any]:
-        if library_type in ("movies", "movie"):
-            return await metadata_plugin.get_movie_details(external_id)
-        if library_type in ("shows", "show", "series"):
-            return await metadata_plugin.get_show_details(external_id)
-        return item
-
-    async def _create_item_from_details(
-        self,
-        *,
-        media_service: MediaService,
-        media_type: MediaType,
-        library_guid: UUID,
-        details: dict[str, Any],
-        provider: str,
-        external_id: str,
-        include_backdrop: bool = False,
-    ) -> MediaItem:
-        title = details.get("title") or details.get("name")
-        release_date = self._parse_release_date(
-            details.get("release_date")
-            or details.get("first_air_date")
-            or details.get("first_release_date"),
+            return MediaImport(existing, False)
+        title = details.get("title") or details["name"]
+        item = await media.create_media_item(
+            media_type=MediaType.GAMES,
             title=title,
-        )
-        media_item = await media_service.create_media_item(
-            media_type=media_type,
-            title=title,
-            library_guid=library_guid,
             description=details.get("overview") or details.get("summary"),
-            poster_path=details.get("poster_path") or details.get("cover", {}).get("url"),
-            backdrop_path=details.get("backdrop_path") if include_backdrop else None,
-            release_date=release_date,
-            metadata=details,
+            poster_path=details.get("poster_path")
+            or (details.get("cover") or {}).get("url"),
+            release_date=MetadataService.parse_date(
+                details.get("release_date") or details.get("first_release_date"),
+            ),
             commit=False,
         )
-        try:
-            async with self.db.begin_nested():
-                await media_service.add_external_id(
-                    media_item_guid=media_item.guid,
-                    provider=provider,
-                    external_id=external_id,
-                    commit=False,
-                )
-        except Exception as exc:
-            # A taken (provider, external_id) pair must not cost us the item:
-            # the metadata is already fetched, the id is only a shortcut.
-            logger.warning(
-                "Could not attach %s id %s to '%s': %s",
-                provider, external_id, media_item.title, exc,
-            )
-
-        genre_ids = details.get("genre_ids") or details.get("genres", [])
-        if genre_ids:
-            if self._genre_importer:
-                await self._genre_importer(self.db, media_item.guid, genre_ids)
-            else:
-                await self.import_genres_for_media(media_item.guid, genre_ids)
-
-        return media_item
-
-    async def _import_additional_external_ids(
-        self,
-        *,
-        media_service: MediaService,
-        metadata_plugin,
-        metadata_plugin_id: str,
-        media_item: MediaItem,
-        external_id: str,
-        library_type: str,
-    ) -> None:
-        if metadata_plugin_id != "tmdb":
-            return
-
-        try:
-            if library_type in ("movies", "movie"):
-                external_ids_data = await metadata_plugin.get_movie_external_ids(
-                    external_id
-                )
-            elif library_type in ("shows", "show", "series"):
-                external_ids_data = await metadata_plugin.get_show_external_ids(
-                    external_id
-                )
-            else:
-                external_ids_data = {}
-
-            imdb_id = external_ids_data.get("imdb_id")
-            if imdb_id:
-                await media_service.add_external_id(
-                    media_item_guid=media_item.guid,
-                    provider="imdb",
-                    external_id=imdb_id,
-                    commit=False,
-                )
-
-            tvdb_id = external_ids_data.get("tvdb_id")
-            if tvdb_id:
-                await media_service.add_external_id(
-                    media_item_guid=media_item.guid,
-                    provider="tvdb",
-                    external_id=str(tvdb_id),
-                    commit=False,
-                )
-
-            logger.debug(
-                "Added external IDs for %s: IMDb=%s, TVDb=%s",
-                media_item.title,
-                imdb_id,
-                tvdb_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "Failed to fetch external IDs for %s: %s",
-                media_item.title,
-                exc,
-            )
+        await media.add_external_id(
+            media_item_guid=item.guid,
+            provider="igdb",
+            external_id=external_id,
+            commit=False,
+        )
+        genres = details.get("genre_ids") or details.get("genres")
+        if genres:
+            await self.import_genres_for_media(item.guid, genres)
+        return MediaImport(item, True)
 
     async def _sync_trending_list(
         self,
@@ -809,7 +474,8 @@ class LibraryImportService:
                 # every following statement failed with InFailedSQLTransaction.
                 logger.debug(
                     "Skipping genre %s for %s: unknown and no name to create it",
-                    genre_id, media_item_guid,
+                    genre_id,
+                    media_item_guid,
                 )
                 continue
 
@@ -823,207 +489,6 @@ class LibraryImportService:
                     )
             except Exception as exc:
                 logger.debug("Genre %s association error: %s", genre_id, exc)
-
-    async def import_show_seasons_and_episodes(
-        self,
-        *,
-        media_service: MediaService,
-        metadata_plugin,
-        show_item: MediaItem,
-        show_external_id: str,
-        library_guid: UUID,
-        show_details: dict[str, Any] | None = None,
-    ) -> tuple[int, int]:
-        if show_details is None:
-            show_details = await metadata_plugin.get_show_details(show_external_id)
-
-        seasons = show_details.get("seasons", [])
-        logger.info("Found %s seasons for show %s", len(seasons), show_item.title)
-
-        seasons_imported = 0
-        episodes_imported = 0
-        for season_data in seasons:
-            season_number = season_data.get("season_number")
-            if season_number is None or season_number == 0:
-                continue
-
-            try:
-                season_details = await metadata_plugin.get_show_season(
-                    show_external_id,
-                    str(season_number),
-                )
-                if not season_details:
-                    logger.warning("Could not fetch details for season %s", season_number)
-                    continue
-
-                # Per-season savepoint: the season row, its external id and all
-                # of its episodes commit or roll back as one unit. A failure
-                # part-way through a season leaves no half-imported season
-                # behind while still letting the loop skip on and import the
-                # remaining seasons. Counters are only advanced once the
-                # savepoint has released cleanly.
-                async with self.db.begin_nested():
-                    season_item = await self._get_or_create_season(
-                        media_service=media_service,
-                        show_item=show_item,
-                        library_guid=library_guid,
-                        season_number=season_number,
-                        season_details=season_details,
-                    )
-                    imported = await self._import_episodes(
-                        media_service=media_service,
-                        season_item=season_item["item"],
-                        season_number=season_number,
-                        library_guid=library_guid,
-                        episodes=season_details.get("episodes", []),
-                    )
-
-                if season_item["created"]:
-                    seasons_imported += 1
-                episodes_imported += imported
-            except Exception as exc:
-                logger.warning("Failed to import season %s: %s", season_number, exc)
-                continue
-
-        await self.db.flush()
-        return seasons_imported, episodes_imported
-
-    async def _get_or_create_season(
-        self,
-        *,
-        media_service: MediaService,
-        show_item: MediaItem,
-        library_guid: UUID,
-        season_number: int,
-        season_details: dict[str, Any],
-    ) -> dict[str, Any]:
-        season_item = await media_service.get_child_by_sequence(
-            parent_guid=show_item.guid,
-            sequence_number=season_number,
-        )
-        if season_item:
-            logger.info(
-                "Season %s already exists for %s, skipping create",
-                season_number,
-                show_item.title,
-            )
-            return {"item": season_item, "created": False}
-
-        season_type_value = season_type()
-        if season_type_value is None:
-            raise RuntimeError(
-                "Cannot import a season without the shows plugin (no SEASONS media type)"
-            )
-
-        season_item = await media_service.create_media_item(
-            media_type=season_type_value,
-            title=season_details.get("name", f"Season {season_number}"),
-            library_guid=library_guid,
-            parent_guid=show_item.guid,
-            sequence_number=season_number,
-            description=season_details.get("overview"),
-            poster_path=season_details.get("poster_path"),
-            release_date=self._parse_release_date(
-                season_details.get("air_date"),
-                title=f"{show_item.title} season {season_number}",
-            ),
-            metadata=season_details,
-            commit=False,
-        )
-
-        season_tmdb_id = season_details.get("id")
-        if season_tmdb_id:
-            # TMDB ids are only unique per namespace: movie 1995 is "Lara Croft:
-            # Tomb Raider" while season 1995 belongs to Star Trek: TNG. Writing
-            # both as provider "tmdb" collides with the global
-            # (provider, external_id) constraint - and the season row wins, so
-            # the movie can never be imported. Seasons therefore get their own
-            # namespace, like sonarr_season and tvdb_episode already do.
-            await media_service.add_external_id(
-                media_item_guid=season_item.guid,
-                provider="tmdb_season",
-                external_id=str(season_tmdb_id),
-                commit=False,
-            )
-        return {"item": season_item, "created": True}
-
-    async def _import_episodes(
-        self,
-        *,
-        media_service: MediaService,
-        season_item: MediaItem,
-        season_number: int,
-        library_guid: UUID,
-        episodes: list[dict[str, Any]],
-    ) -> int:
-        logger.info("Found %s episodes in season %s", len(episodes), season_number)
-        imported = 0
-        for episode_data in episodes:
-            episode_number = episode_data.get("episode_number")
-            if episode_number is None:
-                continue
-
-            episode_item = await media_service.get_child_by_sequence(
-                parent_guid=season_item.guid,
-                sequence_number=episode_number,
-            )
-            if episode_item:
-                logger.debug(
-                    "Episode %s in season %s already exists, skipping",
-                    episode_number,
-                    season_number,
-                )
-                continue
-
-            episode_type_value = episode_type()
-            if episode_type_value is None:
-                raise RuntimeError(
-                    "Cannot import an episode without the shows plugin (no EPISODES media type)"
-                )
-
-            episode_item = await media_service.create_media_item(
-                media_type=episode_type_value,
-                title=episode_data.get("name", f"Episode {episode_number}"),
-                library_guid=library_guid,
-                parent_guid=season_item.guid,
-                sequence_number=episode_number,
-                description=episode_data.get("overview"),
-                poster_path=episode_data.get("still_path"),
-                release_date=self._parse_release_date(
-                    episode_data.get("air_date"),
-                    title=episode_data.get("name", f"Episode {episode_number}"),
-                ),
-                metadata=episode_data,
-                commit=False,
-            )
-            imported += 1
-
-            episode_tmdb_id = episode_data.get("id")
-            if episode_tmdb_id:
-                await media_service.add_external_id(
-                    media_item_guid=episode_item.guid,
-                    provider="tmdb",
-                    external_id=str(episode_tmdb_id),
-                    commit=False,
-                )
-        return imported
-
-    @staticmethod
-    def _parse_release_date(value: Any, *, title: str | None = None) -> date | None:
-        if not value:
-            return None
-        try:
-            if isinstance(value, str):
-                return datetime.fromisoformat(value).date()
-            if isinstance(value, int):
-                return datetime.fromtimestamp(value).date()
-            if isinstance(value, datetime):
-                return value.date()
-            if isinstance(value, date):
-                return value
-        except (ValueError, AttributeError, OSError, OverflowError) as exc:
-            logger.warning("Failed to parse release date for %s: %s", title, exc)
-        return None
 
     def _dialect_insert(self):
         bind = self.db.get_bind()

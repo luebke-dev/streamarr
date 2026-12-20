@@ -213,15 +213,18 @@ async def _import_tmdb(tmdb_id: int, kind: MediaType) -> None:
                 )
 
                 service = MetadataService(db)
-                media_item = await service.import_media(
+                result = await service.import_media(
                     plugin=tmdb,
                     external_id=str(tmdb_id),
                     provider_name="tmdb",
                     media_type=kind,
+                    translations=True,
                 )
-                if media_item:
-                    await _notify_import(media_item, kind.value, tmdb_id=tmdb_id)
-                    await _queue_overlay_render(media_item)
+                if result:
+                    await db.commit()
+                    if result.created or result.episodes or result.seasons:
+                        await _notify_import(result.item, kind.value, tmdb_id=tmdb_id)
+                        await _queue_overlay_render(result.item)
             finally:
                 await tmdb.close()
 
@@ -299,14 +302,15 @@ async def import_game(igdb_id: int) -> None:
                 )
 
                 service = MetadataService(db)
-                media_item = await service.import_media(
+                result = await service.import_media(
                     plugin=igdb,
                     external_id=str(igdb_id),
                     provider_name="igdb",
                     media_type=MediaType.GAMES,
                 )
-                if media_item:
-                    await _notify_import(media_item, "GAMES", igdb_id=igdb_id)
+                if result and result.created:
+                    await db.commit()
+                    await _notify_import(result.item, "GAMES", igdb_id=igdb_id)
             finally:
                 await igdb.close()
 

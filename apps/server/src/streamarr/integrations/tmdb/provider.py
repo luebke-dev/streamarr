@@ -100,6 +100,7 @@ class TMDB(MetadataBase):
         this wrapper just builds the request closure and unwraps the optional
         ``result`` envelope some endpoints use.
         """
+
         async def do_request() -> httpx.Response:
             return await self.client.get(
                 f"{self.base_url}/{endpoint}",
@@ -120,7 +121,9 @@ class TMDB(MetadataBase):
         if response is None or response.status_code >= 400:
             if response is not None:
                 logger.warning(
-                    "TMDB request failed for %s: HTTP %s", endpoint, response.status_code,
+                    "TMDB request failed for %s: HTTP %s",
+                    endpoint,
+                    response.status_code,
                 )
             return {}
         try:
@@ -157,16 +160,24 @@ class TMDB(MetadataBase):
         result = await self._request(endpoint="trending/movie/day")
         return result
 
-    async def poster_metadata(self, external_id: str, show: bool) -> dict:
+    async def poster_metadata(
+        self, external_id: str, show: bool, *, include_credits: bool = False
+    ) -> dict:
         kind = "tv" if show else "movie"
         language = self.language.split("-")[0].lower()
         languages = list(dict.fromkeys([language, "en", None]))
         ratings = "content_ratings" if show else "release_dates"
+        credits_key = "aggregate_credits" if show else "credits"
+        parts = [ratings, "images"]
+        if include_credits:
+            parts.append(credits_key)
         raw = await self._request(
             f"{kind}/{external_id}",
             params={
-                "append_to_response": f"{ratings},images",
-                "include_image_language": ",".join(lang or "null" for lang in languages),
+                "append_to_response": ",".join(parts),
+                "include_image_language": ",".join(
+                    lang or "null" for lang in languages
+                ),
             },
         )
         if not raw or str(raw.get("id")) != str(external_id):
@@ -175,16 +186,24 @@ class TMDB(MetadataBase):
 
         def best(key):
             entries = images.get(key) or []
-            return next((
-                image["file_path"] for lang in languages for image in entries
-                if image.get("iso_639_1") == lang and image.get("file_path")
-            ), None)
+            return next(
+                (
+                    image["file_path"]
+                    for lang in languages
+                    for image in entries
+                    if image.get("iso_639_1") == lang and image.get("file_path")
+                ),
+                None,
+            )
 
         return {
+            **({"credits": raw.get(credits_key) or {}} if include_credits else {}),
             "poster_path": raw.get("poster_path") or best("posters"),
             "backdrop_path": raw.get("backdrop_path") or best("backdrops"),
             "logo_path": best("logos"),
-            "content_rating": self.extract_certification(raw, kind, _country_of(self.language)),
+            "content_rating": self.extract_certification(
+                raw, kind, _country_of(self.language)
+            ),
         }
 
     async def get_movie_details(self, id: str | int, include_external_ids: bool = True):
@@ -225,9 +244,7 @@ class TMDB(MetadataBase):
         )
 
     async def get_show_similar(self, id: str, page: int = 1):
-        return await self._request(
-            endpoint=f"tv/{id}/similar", params={"page": page}
-        )
+        return await self._request(endpoint=f"tv/{id}/similar", params={"page": page})
 
     async def get_show_recommendations(self, id: str, page: int = 1):
         return await self._request(
@@ -277,9 +294,7 @@ class TMDB(MetadataBase):
             }
         else:
             results = (details.get("content_ratings") or {}).get("results") or []
-            by_country = {
-                r.get("iso_3166_1"): [r.get("rating", "")] for r in results
-            }
+            by_country = {r.get("iso_3166_1"): [r.get("rating", "")] for r in results}
 
         for country in preferred:
             cert = _first_non_empty(by_country.get(country) or [])
@@ -298,42 +313,31 @@ class TMDB(MetadataBase):
         """Fetch details and return in normalized format."""
         from streamarr.shared.age_rating import parse_min_age
 
-        if media_type in ("movie", "movies"):
-            raw = await self.get_movie_details(media_id)
-            cert = self.extract_certification(raw, "movie", _country_of(self.language))
-            return NormalizedMetadata(
-                title=raw.get("title"),
-                original_title=raw.get("original_title"),
-                description=raw.get("overview"),
-                tagline=raw.get("tagline"),
-                release_date=raw.get("release_date"),
-                poster_path=raw.get("poster_path"),
-                backdrop_path=raw.get("backdrop_path"),
-                content_rating=cert,
-                min_age=parse_min_age(cert),
-                credits=raw.get("credits", {}),
-                extra=raw,
-            )
-        elif media_type in ("tv", "show", "shows"):
-            raw = await self.get_show_details(media_id)
-            cert = self.extract_certification(raw, "tv", _country_of(self.language))
-            return NormalizedMetadata(
-                title=raw.get("name"),
-                original_title=raw.get("original_name"),
-                description=raw.get("overview"),
-                tagline=raw.get("tagline"),
-                release_date=raw.get("first_air_date"),
-                poster_path=raw.get("poster_path"),
-                backdrop_path=raw.get("backdrop_path"),
-                content_rating=cert,
-                min_age=parse_min_age(cert),
-                credits=raw.get("aggregate_credits", {}),
-                seasons=raw.get("seasons", []),
-                extra=raw,
-            )
-        else:
-            raw = await self.get_details(media_id)
-            return self._normalize(raw, media_type)
+        show = media_type in ("tv", "show", "shows")
+        if not show and media_type not in ("movie", "movies"):
+            return self._normalize(await self.get_details(media_id), media_type)
+
+        fetch = self.get_show_details if show else self.get_movie_details
+        raw = await fetch(media_id)
+        if not raw or ("id" in raw and str(raw["id"]) != str(media_id)):
+            return NormalizedMetadata()
+        cert = self.extract_certification(
+            raw, "tv" if show else "movie", _country_of(self.language)
+        )
+        return NormalizedMetadata(
+            title=raw.get("name" if show else "title"),
+            original_title=raw.get("original_name" if show else "original_title"),
+            description=raw.get("overview"),
+            tagline=raw.get("tagline"),
+            release_date=raw.get("first_air_date" if show else "release_date"),
+            poster_path=raw.get("poster_path"),
+            backdrop_path=raw.get("backdrop_path"),
+            content_rating=cert,
+            min_age=parse_min_age(cert),
+            credits=raw.get("aggregate_credits" if show else "credits") or {},
+            seasons=(raw.get("seasons") or []) if show else [],
+            extra=raw,
+        )
 
     async def get_show_external_ids(self, id: str):
         result = await self._request(endpoint=f"tv/{id}/external_ids")
@@ -415,12 +419,12 @@ class TMDB(MetadataBase):
 
     async def get_person_combined_credits(self, person_id: str):
         """Get all movie and TV credits for a person."""
-        result = await self._request(
-            endpoint=f"person/{person_id}/combined_credits"
-        )
+        result = await self._request(endpoint=f"person/{person_id}/combined_credits")
         return result
 
-    async def get_translations(self, tmdb_id: int | str, media_type: str = "movie") -> dict[str, dict]:
+    async def get_translations(
+        self, tmdb_id: int | str, media_type: str = "movie"
+    ) -> dict[str, dict]:
         """
         Fetch all available translations for a movie or TV show.
 

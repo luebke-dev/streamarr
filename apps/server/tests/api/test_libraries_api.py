@@ -7,6 +7,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+
+from tests.metadata.tmdb_stub import tmdb_stub
 from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -1568,7 +1570,7 @@ class TestImportTrending:
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
         mock_api_key.return_value = "test-key-123"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_movies.return_value = {"results": []}
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
@@ -1755,7 +1757,7 @@ class TestImportByExternalId:
     ):
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details.return_value = None
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
@@ -1768,14 +1770,12 @@ class TestImportByExternalId:
         )
         assert resp.status_code == 404
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media")
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_success(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -1783,7 +1783,7 @@ class TestImportByExternalId:
     ):
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details.return_value = {
             "title": "The Matrix",
             "overview": "A computer programmer discovers...",
@@ -1795,7 +1795,6 @@ class TestImportByExternalId:
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
         mock_api_key.return_value = "test-key"
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -2130,7 +2129,7 @@ class TestImportTrendingShowsAndGames:
         lib = await _create_library(db_session, type="SHOWS", name="Shows", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_shows.return_value = {"results": []}
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
@@ -2219,14 +2218,12 @@ class TestImportTrendingShowsAndGames:
         )
         assert resp.status_code == 500
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_trending_with_results(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2236,7 +2233,7 @@ class TestImportTrendingShowsAndGames:
         lib = await _create_library(db_session, type="MOVIES", name="Movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_movies.return_value = {
             "results": [
                 {
@@ -2260,6 +2257,8 @@ class TestImportTrendingShowsAndGames:
         mock_tmdb.get_movie_details.side_effect = [
             {
                 "title": "The Matrix",
+                "external_ids": {"imdb_id": "tt0133093"},
+                "credits": {"cast": [{"id": 6384, "name": "Keanu Reeves", "character": "Neo"}]},
                 "overview": "A computer hacker...",
                 "poster_path": "/poster.jpg",
                 "release_date": "1999-03-31",
@@ -2267,18 +2266,14 @@ class TestImportTrendingShowsAndGames:
             },
             {
                 "title": "Fight Club",
+                "external_ids": {"imdb_id": "tt0137523"},
                 "overview": "An insomniac...",
                 "poster_path": "/poster2.jpg",
                 "release_date": "1999-10-15",
             },
         ]
-        mock_tmdb.get_movie_external_ids.side_effect = [
-            {"imdb_id": "tt0133093", "tvdb_id": None},
-            {"imdb_id": "tt0137523", "tvdb_id": None},
-        ]
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-trending",
@@ -2286,9 +2281,19 @@ class TestImportTrendingShowsAndGames:
         )
         assert resp.status_code == 202
         data = resp.json()
-        # SQLite doesn't support savepoints (begin_nested), so items may fail
-        # but the endpoint still processes the loop and returns successfully
-        assert "imported_count" in data
+        assert data["imported_count"] == 2
+        from streamarr.modules.media.models.person import MediaCast
+        from streamarr.modules.media.models.media import MediaExternalId
+
+        role = (await db_session.scalars(select(MediaCast))).one()
+        assert role.character == "Neo"
+        assert set(
+            await db_session.scalars(
+                select(MediaExternalId.external_id).where(
+                    MediaExternalId.media_item_guid == role.media_item_guid
+                )
+            )
+        ) == {"603", "tt0133093"}
         assert data["total_found"] == 2
         assert "list_guid" in data
 
@@ -2342,14 +2347,12 @@ class TestImportByExternalIdDetailed:
         assert resp.status_code == 500
         assert "Failed to initialize TMDB provider" in resp.json()["detail"]
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_show_with_seasons(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2359,7 +2362,7 @@ class TestImportByExternalIdDetailed:
         lib = await _create_library(db_session, type="SHOWS", name="Shows", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details.return_value = {
             "name": "Breaking Bad",
             "overview": "A chemistry teacher...",
@@ -2393,7 +2396,6 @@ class TestImportByExternalIdDetailed:
         )
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -2406,14 +2408,12 @@ class TestImportByExternalIdDetailed:
         assert data["already_existed"] is False
         assert "seasons" in data["message"]
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_movie_no_release_date(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2423,7 +2423,7 @@ class TestImportByExternalIdDetailed:
         lib = await _create_library(db_session, type="MOVIES", name="Movies2", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details.return_value = {
             "title": "Upcoming Movie",
             "overview": "A future movie...",
@@ -2435,7 +2435,6 @@ class TestImportByExternalIdDetailed:
         mock_tmdb.get_movie_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -2444,14 +2443,12 @@ class TestImportByExternalIdDetailed:
         )
         assert resp.status_code == 201
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_general_exception(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2461,7 +2458,7 @@ class TestImportByExternalIdDetailed:
         lib = await _create_library(db_session, type="MOVIES", name="MoviesErr", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details.side_effect = RuntimeError("API crash")
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
@@ -2474,14 +2471,12 @@ class TestImportByExternalIdDetailed:
         assert resp.status_code == 500
         assert "Failed to import item" in resp.json()["detail"]
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_show_season_fails(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2491,7 +2486,7 @@ class TestImportByExternalIdDetailed:
         lib = await _create_library(db_session, type="SHOWS", name="ShowsFail", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details.return_value = {
             "name": "Failing Show",
             "overview": "A show...",
@@ -2507,7 +2502,6 @@ class TestImportByExternalIdDetailed:
         mock_tmdb.get_show_season.side_effect = RuntimeError("Season fetch failed")
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -2522,14 +2516,12 @@ class TestImportByExternalIdDetailed:
 class TestImportTrendingWithRealItems:
     """Cover the detailed import loop with trending items that have actual data."""
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_trending_shows_with_data(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2539,7 +2531,7 @@ class TestImportTrendingWithRealItems:
         lib = await _create_library(db_session, type="SHOWS", name="ShowsTrend", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_shows.return_value = {
             "results": [
                 {
@@ -2565,7 +2557,6 @@ class TestImportTrendingWithRealItems:
         )
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-trending",
@@ -2576,14 +2567,12 @@ class TestImportTrendingWithRealItems:
         # SQLite doesn't support begin_nested, so items may fail individually
         assert "imported_count" in data
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_trending_item_with_timestamp_release(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2593,7 +2582,7 @@ class TestImportTrendingWithRealItems:
         lib = await _create_library(db_session, type="MOVIES", name="MoviesTS", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_movies.return_value = {
             "results": [
                 {
@@ -2614,7 +2603,6 @@ class TestImportTrendingWithRealItems:
         mock_tmdb.get_movie_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-trending",
@@ -2622,14 +2610,12 @@ class TestImportTrendingWithRealItems:
         )
         assert resp.status_code == 202
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_trending_item_without_title(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2639,7 +2625,7 @@ class TestImportTrendingWithRealItems:
         lib = await _create_library(db_session, type="MOVIES", name="MoviesNoTitle", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_movies.return_value = {
             "results": [
                 {"id": 999, "title": None},  # No title
@@ -2655,14 +2641,12 @@ class TestImportTrendingWithRealItems:
         assert resp.status_code == 202
         assert resp.json()["imported_count"] == 0
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_trending_fetch_exception(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2672,7 +2656,7 @@ class TestImportTrendingWithRealItems:
         lib = await _create_library(db_session, type="MOVIES", name="MoviesFetchErr", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_trending_movies.side_effect = RuntimeError("Network error")
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
@@ -2892,14 +2876,12 @@ class TestUpdateLibraryValueError:
 class TestImportByExternalIdReImport:
     """Cover re-import branches: season/episode already exists."""
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_reimport_show_existing_seasons(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -2954,7 +2936,7 @@ class TestImportByExternalIdReImport:
         db_session.add(ep)
         await db_session.commit()
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details.return_value = {
             "name": "Existing Show",
             "overview": "...",
@@ -2980,7 +2962,6 @@ class TestImportByExternalIdReImport:
         mock_tmdb.get_show_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -2991,14 +2972,12 @@ class TestImportByExternalIdReImport:
         data = resp.json()
         assert data["already_existed"] is True
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_show_no_details_for_season(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -3008,7 +2987,7 @@ class TestImportByExternalIdReImport:
         lib = await _create_library(db_session, type="SHOWS", name="ShowsNoSeason", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details.return_value = {
             "name": "No Season Show",
             "overview": "...",
@@ -3025,7 +3004,6 @@ class TestImportByExternalIdReImport:
         mock_tmdb.get_show_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -3034,14 +3012,12 @@ class TestImportByExternalIdReImport:
         )
         assert resp.status_code == 201
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_movie_no_release_date_string(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -3051,7 +3027,7 @@ class TestImportByExternalIdReImport:
         lib = await _create_library(db_session, type="MOVIES", name="MoviesBadDate", plugin_id="movies")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_movie_details.return_value = {
             "title": "Bad Date Movie",
             "overview": "...",
@@ -3063,7 +3039,6 @@ class TestImportByExternalIdReImport:
         mock_tmdb.get_movie_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",
@@ -3072,14 +3047,12 @@ class TestImportByExternalIdReImport:
         )
         assert resp.status_code == 201
 
-    @patch("streamarr.modules.libraries.routes.imports.import_genres_for_media", new_callable=AsyncMock)
     @patch("streamarr.modules.settings.services.store.get_tmdb_api_key")
     @patch("streamarr.integrations.plugins.registry.get_plugin_class")
     async def test_import_show_episode_bad_air_date(
         self,
         mock_plugin_class,
         mock_api_key,
-        mock_genres,
         client: AsyncClient,
         db_session: AsyncSession,
         test_superuser: User,
@@ -3089,7 +3062,7 @@ class TestImportByExternalIdReImport:
         lib = await _create_library(db_session, type="SHOWS", name="ShowsBadEp", plugin_id="shows")
         mock_api_key.return_value = "test-key"
 
-        mock_tmdb = AsyncMock()
+        mock_tmdb = tmdb_stub()
         mock_tmdb.get_show_details.return_value = {
             "name": "Bad Ep Show",
             "overview": "...",
@@ -3122,7 +3095,6 @@ class TestImportByExternalIdReImport:
         mock_tmdb.get_show_external_ids = AsyncMock(return_value={})
         mock_cls = MagicMock(return_value=mock_tmdb)
         mock_plugin_class.return_value = mock_cls
-        mock_genres.return_value = None
 
         resp = await client.post(
             f"/api/libraries/{lib.guid}/import-by-external-id",

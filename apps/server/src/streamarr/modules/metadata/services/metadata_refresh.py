@@ -3,9 +3,12 @@
 import json
 import logging
 import uuid
-from datetime import UTC, datetime
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from typing import Any
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -39,12 +42,16 @@ def _get_external_id(media_item: MediaItem, provider: str) -> str | None:
 
 async def load_refresh_item(db: AsyncSession, guid: uuid.UUID) -> MediaItem | None:
     result = await db.execute(
-        select(MediaItem).options(selectinload(MediaItem.external_ids)).where(MediaItem.guid == guid)
+        select(MediaItem)
+        .options(selectinload(MediaItem.external_ids))
+        .where(MediaItem.guid == guid)
     )
     return result.scalars().first()
 
 
-async def refresh_from_provider(db: AsyncSession, item: MediaItem, plugin: MetadataBase, provider: str):
+async def refresh_from_provider(
+    db: AsyncSession, item: MediaItem, plugin: MetadataBase, provider: str
+):
     """Season and episode refreshes need the show's TMDB ID, even in legacy trees."""
     from streamarr.modules.media.services.media_hierarchy import is_show_tree
 
@@ -66,7 +73,9 @@ async def refresh_from_provider(db: AsyncSession, item: MediaItem, plugin: Metad
     if parent.parent_guid:
         season, show = parent, await load_refresh_item(db, parent.parent_guid)
         if not show:
-            logger.warning("Show parent %s for %s not found", parent.parent_guid, item.guid)
+            logger.warning(
+                "Show parent %s for %s not found", parent.parent_guid, item.guid
+            )
             return
 
     show_id = _get_external_id(show, "tmdb")
@@ -74,6 +83,14 @@ async def refresh_from_provider(db: AsyncSession, item: MediaItem, plugin: Metad
         logger.warning("Missing show ID or season number for %s", item.guid)
         return
     await service.refresh_season(season.guid, plugin, show_id, season.sequence_number)
+
+
+@dataclass(frozen=True)
+class MediaImport:
+    item: MediaItem
+    created: bool
+    seasons: int = 0
+    episodes: int = 0
 
 
 class MetadataService:
@@ -97,94 +114,78 @@ class MetadataService:
         external_id: str,
         provider_name: str,
         media_type: MediaType,
-    ) -> MediaItem | None:
-        """Import a new media item from a provider.
+        *,
+        include_seasons: bool = True,
+        translations: bool = False,
+        sync_existing_shows: bool = False,
+    ) -> MediaImport | None:
+        """Store one provider title. The caller owns the transaction.
 
-        If the item already exists (by external ID), returns None.
-        For shows, also imports seasons and episodes.
+        Interactive search can defer the season tree to the normal show worker.
+        Importing again fills absent children without changing existing metadata.
         """
         from streamarr.modules.media.services.media import MediaService
+        from streamarr.modules.media.services.person import PersonService
 
-        # Check if already exists
-        existing = await self.db.execute(
-            select(MediaItem)
-            .join(MediaExternalId)
-            .where(MediaExternalId.external_id == str(external_id))
-            .where(MediaExternalId.provider == provider_name)
-            .where(MediaItem.media_type == media_type)
-            .limit(1)
+        media = MediaService(self.db)
+        item = await media.get_by_external_id(
+            provider_name, str(external_id), media_type
         )
-        existing_item = existing.scalar_one_or_none()
+        created = item is None
+        load_tree = include_seasons and media_type == MediaType.SHOWS
+        if item is not None:
+            if not load_tree:
+                return MediaImport(item, False)
+            # Search defers the first season import. Duplicate worker jobs for
+            # populated shows should not fetch the whole show again.
+            if not sync_existing_shows and await self.db.scalar(
+                select(MediaItem.guid)
+                .where(MediaItem.parent_guid == item.guid)
+                .limit(1)
+            ):
+                return MediaImport(item, False)
 
-        if existing_item:
-            # Show exists but may need seasons — check children
-            if media_type == MediaType.SHOWS:
-                children = await self.db.execute(
-                    select(MediaItem)
-                    .where(MediaItem.parent_guid == existing_item.guid)
-                    .limit(1)
-                )
-                if children.scalar_one_or_none():
-                    logger.info("%s already fully imported, skipping", existing_item.title)
-                    return None
-                # Fall through to import seasons for existing show
-                media_item = existing_item
-            else:
-                logger.info("%s already exists, skipping", existing_item.title)
-                return None
+        kind = self._get_provider_media_type(media_type)
+        details = await plugin.get_normalized_details(_provider_id(external_id), kind)
+        if not details.title:
+            return MediaImport(item, False) if item else None
 
-        media_type_str = self._get_provider_media_type(media_type)
-        normalized = await plugin.get_normalized_details(_provider_id(external_id), media_type_str)
-        if not normalized.title:
-            logger.warning("No metadata found for %s ID %s", provider_name, external_id)
-            return None
-
-        media_service = MediaService(self.db)
-
-        if not existing_item:
-            # Create the media item
-            media_item = await media_service.create_media_item(
+        if item is None:
+            item = await media.create_media_item(
                 media_type=media_type,
-                title=normalized.title or "Unknown",
-                original_title=normalized.original_title,
-                description=normalized.description,
-                release_date=self._parse_date(normalized.release_date),
-                poster_path=normalized.poster_path,
-                backdrop_path=normalized.backdrop_path,
-                content_rating=normalized.content_rating,
-                min_age=normalized.min_age,
+                title=details.title,
+                original_title=details.original_title,
+                description=details.description,
+                tagline=details.tagline,
+                release_date=self.parse_date(details.release_date),
+                poster_path=details.poster_path,
+                backdrop_path=details.backdrop_path,
+                content_rating=details.content_rating,
+                min_age=details.min_age,
                 availability_status=AvailabilityStatus.DOWNLOADABLE,
+                commit=False,
             )
-
-            # Add external IDs
-            await media_service.add_external_id(
-                media_item_guid=media_item.guid,
+            self._merge_extra_data(item, details.extra)
+            await media.add_external_id(
+                media_item_guid=item.guid,
                 provider=provider_name,
                 external_id=str(external_id),
+                commit=False,
             )
-            await self._import_external_ids(media_item, media_service, normalized.extra)
+            await self._import_external_ids(item, media, details.extra)
+            await self._import_genres(item, media, details.extra)
+            await self._import_platforms(item, media, details.extra)
 
-            # Add genres and platforms
-            await self._import_genres(media_item, media_service, normalized.extra)
-            await self._import_platforms(media_item, media_service, normalized.extra)
-
-        # Credits
-        if normalized.credits:
-            await self._refresh_credits(media_item, normalized.credits)
-
-        # Seasons and episodes (shows only)
-        if media_type == MediaType.SHOWS and normalized.seasons:
-            await self._refresh_seasons(media_item, plugin, external_id, normalized.seasons)
-
-        # Translations
-        if media_type in [MediaType.MOVIES, MediaType.SHOWS]:
-            await self._refresh_translations(
-                media_item, plugin, external_id, media_type_str
+        if details.credits:
+            await PersonService(self.db).store_cast(item, details.credits)
+        seasons = episodes = 0
+        if load_tree and details.seasons:
+            seasons, episodes = await self._refresh_seasons(
+                item, plugin, external_id, details.seasons, only_missing=True
             )
-
-        await self.db.commit()
-        logger.info("Imported %s: %s (%s)", media_type.value, media_item.title, media_item.guid)
-        return media_item
+        if translations and media_type in (MediaType.MOVIES, MediaType.SHOWS):
+            await self._refresh_translations(item, plugin, external_id, kind)
+        return MediaImport(item, created, seasons, episodes)
 
     async def refresh(
         self,
@@ -203,7 +204,9 @@ class MetadataService:
             return None
 
         media_type_str = self._get_provider_media_type(media_item.media_type)
-        normalized = await plugin.get_normalized_details(_provider_id(external_id), media_type_str)
+        normalized = await plugin.get_normalized_details(
+            _provider_id(external_id), media_type_str
+        )
         if not normalized.title:
             logger.warning("No metadata found for external ID %s", external_id)
             return None
@@ -214,7 +217,11 @@ class MetadataService:
 
         # Credits (top-level only)
         if media_item.parent_guid is None and normalized.credits:
-            await self._refresh_credits(media_item, normalized.credits)
+            from streamarr.modules.media.services.person import PersonService
+
+            await PersonService(self.db).store_cast(
+                media_item, normalized.credits, replace=True
+            )
 
         # Seasons and episodes
         if (
@@ -238,6 +245,7 @@ class MetadataService:
         # Genres and platforms (refresh from extra data)
         if media_item.parent_guid is None:
             from streamarr.modules.media.services.media import MediaService
+
             ms = MediaService(self.db)
             await self._import_genres(media_item, ms, normalized.extra)
             await self._import_platforms(media_item, ms, normalized.extra)
@@ -284,31 +292,11 @@ class MetadataService:
             )
             return None
 
-        from streamarr.modules.media.services.media import MediaService
-
-        media_service = MediaService(self.db)
-        refreshed_season = await self._upsert_season(
-            show, media_service, season_number, season_details
+        refreshed_season, _, _ = await self._write_season(
+            show, season_number, season_details, only_missing=False
         )
-
-        episodes_updated = 0
-        for ep_data in season_details.get("episodes", []):
-            ep_number = ep_data.get("episode_number")
-            if ep_number is None:
-                continue
-            await self._upsert_episode(
-                refreshed_season, media_service, ep_number, ep_data
-            )
-            episodes_updated += 1
-
         await self.db.commit()
         await self.db.refresh(refreshed_season)
-        logger.info(
-            "Refreshed season %s for %s with %s episodes",
-            season_number,
-            show.title,
-            episodes_updated,
-        )
         return refreshed_season
 
     # ------------------------------------------------------------------
@@ -337,7 +325,7 @@ class MetadataService:
             # column is a timestamp — asyncpg rejects the raw string outright.
             # ``import_media`` already parses it; the refresh path did not, so
             # every refresh of an item that has a release date died here.
-            "release_date": MetadataService._parse_date(n.release_date),
+            "release_date": MetadataService.parse_date(n.release_date),
             "poster_path": n.poster_path,
             "backdrop_path": n.backdrop_path,
             "content_rating": n.content_rating,
@@ -358,32 +346,66 @@ class MetadataService:
         ed = media_item.extra_data
         if ed:
             existing = dict(ed) if isinstance(ed, dict) else json.loads(ed)
-        skip = {"title", "original_title", "description", "tagline",
-                "release_date", "poster_path", "backdrop_path",
-                "name", "original_name", "overview", "first_air_date"}
+        skip = {
+            "title",
+            "original_title",
+            "description",
+            "tagline",
+            "release_date",
+            "poster_path",
+            "backdrop_path",
+            "name",
+            "original_name",
+            "overview",
+            "first_air_date",
+            "credits",
+            "aggregate_credits",
+            "metadata_provenance",
+            "locked_fields",
+        }
         for key, value in extra.items():
             if key not in skip:
                 existing[key] = value
         media_item.extra_data = existing
 
-    async def _import_external_ids(self, media_item, media_service, extra: dict) -> None:
+    async def _import_external_ids(
+        self, media_item, media_service, extra: dict
+    ) -> None:
         """Import additional external IDs (IMDB, TVDB) from provider response."""
-        ext_ids = extra.get("external_ids", {})
+        ext_ids = extra.get("external_ids") or {}
         for provider, key in [("imdb", "imdb_id"), ("tvdb", "tvdb_id")]:
             value = ext_ids.get(key) or extra.get(key)
             if value:
-                await media_service.add_external_id(
-                    media_item_guid=media_item.guid,
-                    provider=provider,
-                    external_id=str(value),
-                )
+                # An optional identifier may already belong to an older import.
+                try:
+                    async with self.db.begin_nested():
+                        await media_service.add_external_id(
+                            media_item_guid=media_item.guid,
+                            provider=provider,
+                            external_id=str(value),
+                            commit=False,
+                        )
+                except IntegrityError:
+                    logger.warning(
+                        "Skipped conflicting %s id for %s", provider, media_item.guid
+                    )
 
     async def _import_genres(self, media_item, media_service, extra: dict) -> None:
-        genres = extra.get("genres", [])
-        if genres:
-            genre_names = [g.get("name") for g in genres if isinstance(g, dict) and g.get("name")]
-            if genre_names:
-                await media_service.set_genres(media_item.guid, genre_names)
+        genres = extra.get("genres") or extra.get("genre_ids") or []
+        names = [g["name"] for g in genres if isinstance(g, dict) and g.get("name")]
+        # Some list responses provide only IDs. Never invent a genre for an
+        # unknown provider ID or replace a named genre with a numeric label.
+        ids = [g for g in genres if isinstance(g, int)]
+        if ids and not names:
+            from streamarr.modules.media.models.genre import Genre
+
+            names = list(
+                await self.db.scalars(select(Genre.name).where(Genre.id.in_(ids)))
+            )
+        if names:
+            await media_service.set_genres(
+                media_item.guid, list(dict.fromkeys(names)), commit=False
+            )
 
     async def _import_platforms(self, media_item, media_service, extra: dict) -> None:
         platforms = extra.get("platforms", [])
@@ -398,216 +420,161 @@ class MetadataService:
                     if p.get("platform_logo") and isinstance(p["platform_logo"], dict):
                         logo = p["platform_logo"]
                         if logo.get("image_id"):
-                            entry["logo_url"] = f"https://images.igdb.com/igdb/image/upload/t_logo_med/{logo['image_id']}.png"
+                            entry["logo_url"] = (
+                                f"https://images.igdb.com/igdb/image/upload/t_logo_med/{logo['image_id']}.png"
+                            )
                     platform_data.append(entry)
             if platform_data:
-                await media_service.set_platforms(media_item.guid, platform_data)
-
-    async def _refresh_credits(self, media_item: MediaItem, credits_data: dict) -> None:
-        from streamarr.modules.media.models.person import MediaCast
-        from streamarr.modules.media.services.person import PersonService
-
-        existing = await self.db.execute(
-            select(MediaCast).where(MediaCast.media_item_guid == media_item.guid)
-        )
-        for entry in existing.scalars().all():
-            await self.db.delete(entry)
-        await self.db.flush()
-
-        if credits_data:
-            # Read the title before handing the session to another service.
-            # Importing cast issues its own queries, and once the instance has
-            # been expired along the way this attribute is no longer loaded —
-            # reading it here then tries to emit a SELECT from outside
-            # SQLAlchemy's greenlet context and raises MissingGreenlet,
-            # failing a refresh that had otherwise already succeeded.
-            title = media_item.title
-            person_service = PersonService(self.db)
-            entries = await person_service.import_cast_from_tmdb(
-                media_item_guid=media_item.guid,
-                credits_data=credits_data,
-            )
-            logger.info("Set %s cast/crew for %s", len(entries), title)
+                await media_service.set_platforms(
+                    media_item.guid, platform_data, commit=False
+                )
 
     async def _refresh_seasons(
-        self, show: MediaItem, plugin: MetadataBase, external_id: str,
+        self,
+        show: MediaItem,
+        plugin: MetadataBase,
+        external_id: str,
         seasons_data: list[dict],
+        *,
+        only_missing: bool = False,
     ) -> tuple[int, int]:
-        from streamarr.modules.media.services.media import MediaService
-        media_service = MediaService(self.db)
-        seasons_updated = 0
-        episodes_updated = 0
-
+        seasons_updated = episodes_updated = 0
         for season_data in seasons_data:
-            season_number = season_data.get("season_number")
-            if season_number is None or season_number == 0:
+            number = season_data.get("season_number")
+            if number is None or number == 0:
                 continue
-
             try:
-                season_details = await plugin.get_show_season(
-                    int(external_id), str(season_number)
+                details = await plugin.get_show_season(
+                    _provider_id(external_id), str(number)
                 )
-                if not season_details:
+                if not details:
                     continue
-
-                season_item = await self._upsert_season(
-                    show, media_service, season_number, season_details
-                )
-                if season_item is None:
-                    continue
-                seasons_updated += 1
-
-                for ep_data in season_details.get("episodes", []):
-                    ep_number = ep_data.get("episode_number")
-                    if ep_number is None:
-                        continue
-                    await self._upsert_episode(
-                        season_item, media_service, ep_number, ep_data
+                # A failed episode must not leave a partial season behind or
+                # abort the caller's entire batch.
+                async with self.db.begin_nested():
+                    _, changed, episodes = await self._write_season(
+                        show, number, details, only_missing=only_missing
                     )
-                    episodes_updated += 1
-
-            except Exception as e:
-                logger.error("Failed to process season %s: %s", season_number, e, exc_info=True)
-                continue
-
-        logger.info(
-            "Processed %s seasons, %s episodes for %s",
-            seasons_updated, episodes_updated, show.title,
-        )
+                seasons_updated += changed
+                episodes_updated += episodes
+            except Exception:
+                logger.exception("Could not import season %s for %s", number, show.guid)
         return seasons_updated, episodes_updated
 
-    async def _upsert_season(self, show, media_service, season_number, details):
-        """Create or update one season row under ``show``.
-
-        The row is a ``SEASONS`` - a season is not a show, and typing it as one
-        is how a refresh used to build a second, wrong tree beside the real
-        one (seasons and episodes typed ``SHOWS`` all the way down). Those rows
-        carried no files, so the damage was invisible until every list in the
-        UI showed "Staffel 1" as a series.
-        """
-        media_type = season_type()
-        if media_type is None:
-            # MediaType is generated from the registered plugins; without the
-            # shows plugin there is no correct type to write, and writing a
-            # wrong one is worse than not writing the row.
-            logger.error(
-                "Cannot create season %s for %r: the shows plugin is not registered",
-                season_number,
-                show.title,
+    async def _write_season(
+        self, show: MediaItem, number: int, details: dict, *, only_missing: bool
+    ) -> tuple[MediaItem, int, int]:
+        season, changed = await self._write_child(
+            show, number, details, season=True, only_missing=only_missing
+        )
+        episodes = 0
+        for data in details.get("episodes") or []:
+            episode_number = data.get("episode_number")
+            if episode_number is None:
+                continue
+            _, updated = await self._write_child(
+                season, episode_number, data, season=False, only_missing=only_missing
             )
-            return None
+            episodes += updated
+        return season, int(changed), episodes
 
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.parent_guid == show.guid)
-            .where(MediaItem.sequence_number == season_number)
-        )
-        existing = result.scalars().first()
-        title = details.get("name", f"Season {season_number}")
+    async def _write_child(
+        self,
+        parent: MediaItem,
+        number: int,
+        data: dict,
+        *,
+        season: bool,
+        only_missing: bool,
+    ) -> tuple[MediaItem, bool]:
+        from streamarr.modules.media.services.media import MediaService
 
-        if existing:
-            if existing.media_type == MediaType.SHOWS:
-                existing.media_type = media_type
-            existing.title = title
-            existing.description = details.get("overview")
-            existing.poster_path = details.get("poster_path")
-            existing.extra_data = details
-            existing.updated_at = datetime.now(UTC)
-            await self._ensure_external_id(existing.guid, "tmdb", details.get("id"))
-            return existing
-
-        item = await media_service.create_media_item(
-            media_type=media_type,
-            title=title,
-            parent_guid=show.guid,
-            sequence_number=season_number,
-            description=details.get("overview"),
-            poster_path=details.get("poster_path"),
-            release_date=self._parse_date(details.get("air_date")),
-            extra_data=details,
-            availability_status=AvailabilityStatus.DOWNLOADABLE,
-        )
-        await self._ensure_external_id(item.guid, "tmdb", details.get("id"))
-        return item
-
-    async def _upsert_episode(self, season, media_service, episode_number, data):
-        """Create or update one episode row under ``season`` (typed ``EPISODES``)."""
-        media_type = episode_type()
-        if media_type is None:
-            logger.error(
-                "Cannot create episode %s: the shows plugin is not registered",
-                episode_number,
+        kind = season_type() if season else episode_type()
+        if kind is None:
+            raise RuntimeError(
+                "The shows plugin is required to import seasons and episodes"
             )
-            return None
+        media = MediaService(self.db)
+        item = await media.get_child_by_sequence(parent.guid, number)
+        if item and only_missing:
+            return item, False
 
-        result = await self.db.execute(
-            select(MediaItem)
-            .where(MediaItem.parent_guid == season.guid)
-            .where(MediaItem.sequence_number == episode_number)
-        )
-        existing = result.scalars().first()
-        title = data.get("name", f"Episode {episode_number}")
-        air_date = self._parse_date(data.get("air_date"))
-
-        if existing:
-            if existing.media_type == MediaType.SHOWS:
-                existing.media_type = media_type
-            existing.title = title
-            existing.description = data.get("overview")
-            existing.poster_path = data.get("still_path")
-            existing.release_date = air_date
-            existing.extra_data = data
-            existing.updated_at = datetime.now(UTC)
-            await self._ensure_external_id(existing.guid, "tmdb", data.get("id"))
-            return existing
-
-        item = await media_service.create_media_item(
-            media_type=media_type,
-            title=title,
-            parent_guid=season.guid,
-            sequence_number=episode_number,
-            description=data.get("overview"),
-            poster_path=data.get("still_path"),
-            release_date=air_date,
-            extra_data=data,
-            availability_status=AvailabilityStatus.DOWNLOADABLE,
-        )
-        await self._ensure_external_id(item.guid, "tmdb", data.get("id"))
-        return item
-
-    async def _ensure_external_id(self, media_item_guid, provider, ext_id):
-        if not ext_id:
-            return
-        result = await self.db.execute(
-            select(MediaExternalId)
-            .where(MediaExternalId.media_item_guid == media_item_guid)
-            .where(MediaExternalId.provider == provider)
-        )
-        if not result.scalars().first():
-            from streamarr.modules.media.services.media import MediaService
-            await MediaService(self.db).add_external_id(
-                media_item_guid=media_item_guid,
-                provider=provider,
-                external_id=str(ext_id),
+        fields: dict[str, Any] = {
+            "title": data.get("name")
+            or f"{'Season' if season else 'Episode'} {number}",
+            "description": data.get("overview"),
+            "poster_path": data.get("poster_path" if season else "still_path"),
+            "release_date": self.parse_date(data.get("air_date")),
+        }
+        if item:
+            if item.media_type == MediaType.SHOWS:
+                item.media_type = kind
+            extra = dict(item.extra_data or {})
+            locked = extra.get("locked_fields") or ()
+            for field, value in fields.items():
+                if field not in locked and value is not None:
+                    setattr(item, field, value)
+            item.extra_data = {**extra, **data}
+            item.updated_at = datetime.now(UTC)
+        else:
+            item = await media.create_media_item(
+                media_type=kind,
+                parent_guid=parent.guid,
+                sequence_number=number,
+                extra_data=data,
+                availability_status=AvailabilityStatus.DOWNLOADABLE,
+                commit=False,
+                **fields,
             )
+        # TMDB numbers can coincide across movies, seasons and episodes.
+        # Older rows with an unqualified key stay valid on the same child.
+        if data.get("id"):
+            provider = "tmdb_season" if season else "tmdb_episode"
+            legacy_id = await self.db.scalar(
+                select(MediaExternalId.guid)
+                .where(
+                    MediaExternalId.media_item_guid == item.guid,
+                    MediaExternalId.provider.in_(("tmdb", provider)),
+                )
+                .limit(1)
+            )
+            if not legacy_id:
+                await media.add_external_id(
+                    media_item_guid=item.guid,
+                    provider=provider,
+                    external_id=str(data["id"]),
+                    commit=False,
+                )
+        return item, True
 
     async def _refresh_translations(
-        self, media_item, plugin, external_id, media_type_str,
+        self,
+        media_item,
+        plugin,
+        external_id,
+        media_type_str,
     ) -> None:
         try:
             from streamarr.modules.metadata.services.translation import (
                 TranslationService,
             )
 
-            translations = await plugin.get_translations(int(external_id), media_type_str)
+            translations = await plugin.get_translations(
+                int(external_id), media_type_str
+            )
             if not translations:
                 return
 
-            configured_langs = await self._get_configured_languages(media_item.media_type)
+            configured_langs = await self._get_configured_languages(
+                media_item.media_type
+            )
             filtered = {k: v for k, v in translations.items() if k in configured_langs}
             if filtered:
                 ts = TranslationService(self.db)
-                count = await ts.set_translations_from_provider(media_item.guid, filtered)
+                async with self.db.begin_nested():
+                    count = await ts.set_translations_from_provider(
+                        media_item.guid, filtered
+                    )
                 logger.info("Set %s translations for %s", count, media_item.title)
         except Exception as e:
             logger.warning("Failed to set translations for %s: %s", media_item.title, e)
@@ -616,6 +583,7 @@ class MetadataService:
         default = ["de", "en"]
         try:
             from streamarr.modules.libraries.models.library import Library
+
             lib_type = {
                 MediaType.MOVIES: "MOVIES",
                 MediaType.SHOWS: "SHOWS",
@@ -633,11 +601,16 @@ class MetadataService:
         return default
 
     @staticmethod
-    def _parse_date(date_str):
-        if not date_str:
+    def parse_date(value) -> date | None:
+        if not value:
             return None
         try:
-            from datetime import datetime as dt
-            return dt.fromisoformat(date_str).date()
-        except (ValueError, AttributeError):
+            if isinstance(value, datetime):
+                return value.date()
+            if isinstance(value, date):
+                return value
+            if isinstance(value, int):
+                return datetime.fromtimestamp(value, tz=UTC).date()
+            return datetime.fromisoformat(value).date()
+        except (ValueError, TypeError, OSError, OverflowError):
             return None

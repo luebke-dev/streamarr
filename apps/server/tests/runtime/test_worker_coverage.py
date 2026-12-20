@@ -205,8 +205,8 @@ async def test_import_provider(kind, task, provider, scenario, monkeypatch):
     service = AsyncMock()
     item = _make_media_item(media_type=kind)
     service.create_media_item.return_value = item
-    if scenario == "duplicate":
-        db.execute.return_value.scalar_one_or_none.return_value = item
+    service.get_by_external_id.return_value = item if scenario == "duplicate" else None
+    db.scalar.return_value = item.guid if scenario == "duplicate" else None
     plugin.get_normalized_details.return_value = NormalizedMetadata(
         title=None if scenario == "missing" else "Sample",
         release_date="bad" if scenario == "bad_date" else "2025-01-03",

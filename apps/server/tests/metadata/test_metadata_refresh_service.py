@@ -96,8 +96,8 @@ async def test_refresh_season_updates_existing_episode_and_adds_new_episode(
     )
     external_ids = {(row.media_item_guid, row.provider, row.external_id) for row in ext_result.scalars()}
 
-    assert (season.guid, "tmdb", "449260") in external_ids
-    assert (episodes[1].guid, "tmdb", "1002") in external_ids
+    assert (season.guid, "tmdb_season", "449260") in external_ids
+    assert (episodes[1].guid, "tmdb_episode", "1002") in external_ids
 
 
 @pytest.mark.asyncio
