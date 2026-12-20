@@ -138,3 +138,22 @@ async def test_invalid_provider_results_are_not_stored(db_session, tmdb):
     assert report["matched"] == 0
     assert report["not_found"] == 2
     assert not list(await db_session.scalars(select(MediaExternalId.external_id)))
+
+
+async def test_braced_imdb_id_is_identified_without_title_search(db_session, tmdb):
+    guid = item(
+        db_session, "Original", "/movies/Original (2001) {imdb-tt0000123}/movie.mkv"
+    )
+    await db_session.commit()
+    tmdb.find_by_external_id.return_value = {
+        "movie_results": [{"id": 42, "title": "Translated"}]
+    }
+    enqueue = AsyncMock()
+    report = await matcher.match_media_items_impl(
+        dry_run=False, allow_search=False, enqueue_metadata=enqueue
+    )
+    assert report["matched"] == 1
+    tmdb.find_by_external_id.assert_awaited_once_with("tt0000123", "imdb_id")
+    tmdb.search_movies.assert_not_awaited()
+    enqueue.assert_awaited_once_with(str(guid))
+    assert (await db_session.scalars(select(MediaExternalId))).one().external_id == "42"

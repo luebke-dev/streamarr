@@ -16,7 +16,9 @@ from streamarr.modules.metadata.providers.base import MetadataBase
 
 _MAX_NFO_BYTES = 2 * 1024 * 1024
 _PROVIDER_ID_RE = re.compile(
-    r"\[(?P<provider>tmdb|tvdb|imdb)id-(?P<value>[^\]]+)\]", re.IGNORECASE
+    r"(?:(?P<brace>\{)|\[)(?P<provider>tmdb|tvdb|imdb)(?:id)?-"
+    r"(?P<value>(?:tt)?[0-9]+)(?(brace)\}|\])",
+    re.IGNORECASE,
 )
 _LOCK_FIELD_MAP = {
     "name": "title",
@@ -43,10 +45,14 @@ class LocalMetadata:
 
 
 def provider_ids_from_name(value: str) -> dict[str, str]:
-    return {
-        match.group("provider").lower(): match.group("value").strip()
-        for match in _PROVIDER_ID_RE.finditer(value)
-    }
+    """Read both [tmdbid-123] and {tmdb-123} without guessing on conflicting IDs."""
+    ids: dict[str, set[str]] = {}
+    for match in _PROVIDER_ID_RE.finditer(value):
+        provider, external = match["provider"].lower(), match["value"].lower()
+        if external.startswith("tt") and provider != "imdb":
+            continue
+        ids.setdefault(provider, set()).add(external)
+    return {key: next(iter(values)) for key, values in ids.items() if len(values) == 1}
 
 
 def clean_provider_ids(value: str) -> str:

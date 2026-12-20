@@ -481,21 +481,7 @@ class LibraryScanner:
             except ValueError:
                 pass
 
-        for provider, external_id in (local.get("external_ids") or {}).items():
-            existing = await self.db.scalar(
-                select(MediaExternalId).where(
-                    MediaExternalId.provider == provider,
-                    MediaExternalId.external_id == str(external_id),
-                )
-            )
-            if existing is None:
-                self.db.add(
-                    MediaExternalId(
-                        media_item_guid=item.guid,
-                        provider=provider,
-                        external_id=str(external_id),
-                    )
-                )
+        ids_added = await self._attach_provider_ids(item, local.get("external_ids") or {})
 
         for image_type, attribute in (("poster", "poster_path"), ("backdrop", "backdrop_path")):
             source = local.get(f"{image_type}_path")
@@ -520,7 +506,7 @@ class LibraryScanner:
             item.backdrop_path,
             dict(item.extra_data or {}),
         )
-        return before != after
+        return ids_added or before != after
 
     @staticmethod
     def _enrich_local(
@@ -540,71 +526,73 @@ class LibraryScanner:
             },
         }
 
-    async def _show_by_provider_id(self, folder_name: str) -> MediaItem | None:
-        """Resolve a series through an id embedded in its folder name.
-
-        Sonarr writes ``[tvdbid-...]`` into the series folder, which pins the
-        identity of the show far more reliably than its title does. Going by
-        title alone is what let a scan create a second "The Walking Dead
-        (2010)" alongside the "The Walking Dead" an earlier import had
-        already produced: the year is part of the folder name but not of the
-        imported title, so the two never compared equal.
-        """
-        ids = provider_ids_from_name(folder_name)
+    async def _by_provider_ids(
+        self, media_type: MediaType, ids: dict[str, str]
+    ) -> MediaItem | None:
+        """A local filename may differ from the translated catalog title."""
         if not ids:
             return None
-        return await self.db.scalar(
+        matches = await self.db.scalars(
             select(MediaItem)
-            .join(
-                MediaExternalId,
-                MediaExternalId.media_item_guid == MediaItem.guid,
-            )
+            .join(MediaExternalId, MediaExternalId.media_item_guid == MediaItem.guid)
             .where(
-                MediaItem.media_type == MediaType.SHOWS,
+                MediaItem.media_type == media_type,
                 MediaItem.parent_guid.is_(None),
                 or_(
                     *[
                         and_(
-                            MediaExternalId.provider == provider,
+                            MediaExternalId.provider == key,
                             MediaExternalId.external_id == value,
                         )
-                        for provider, value in ids.items()
+                        for key, value in ids.items()
                     ]
                 ),
             )
-            .limit(1)
+            .distinct()
+            .limit(2)
         )
+        items = matches.all()
+        return items[0] if len(items) == 1 else None
 
-    async def _resolve_show(self, folder_name: str) -> MediaItem:
-        """Find the series this folder belongs to, or start a new one.
-
-        A newly created show keeps the ids from its folder name, so the next
-        scan resolves it by id instead of by title even if a metadata refresh
-        has renamed it in the meantime.
-        """
-        show = await self._show_by_provider_id(folder_name)
-        if show is not None:
-            return show
-
-        show = await self._get_or_create(
-            MediaType.SHOWS, clean_provider_ids(folder_name)
-        )
-        for provider, value in provider_ids_from_name(folder_name).items():
-            taken = await self.db.scalar(
-                select(MediaExternalId).where(
-                    MediaExternalId.provider == provider,
-                    MediaExternalId.external_id == value,
+    async def _attach_provider_ids(self, item: MediaItem, ids: dict[str, str]) -> bool:
+        """Preserve existing assignments and skip IDs owned by other titles."""
+        if not ids:
+            return False
+        existing = await self.db.execute(
+            select(
+                MediaExternalId.provider,
+                MediaExternalId.external_id,
+                MediaExternalId.media_item_guid,
+            ).where(
+                or_(
+                    MediaExternalId.media_item_guid == item.guid,
+                    MediaExternalId.external_id.in_(list(ids.values())),
                 )
             )
-            if taken is None:
-                self.db.add(
-                    MediaExternalId(
-                        media_item_guid=show.guid,
-                        provider=provider,
-                        external_id=value,
-                    )
-                )
-        await self.db.flush()
+        )
+        used = {
+            key
+            for key, value, owner in existing
+            if owner == item.guid or ids.get(key) == value
+        }
+        missing = [
+            MediaExternalId(media_item_guid=item.guid, provider=key, external_id=value)
+            for key, value in ids.items()
+            if key not in used
+        ]
+        if missing:
+            self.db.add_all(missing)
+            await self.db.flush()
+        return bool(missing)
+
+    async def _resolve_show(self, folder_name: str) -> MediaItem:
+        ids = provider_ids_from_name(folder_name)
+        show = await self._by_provider_ids(MediaType.SHOWS, ids)
+        if show is None:
+            show = await self._get_or_create(
+                MediaType.SHOWS, clean_provider_ids(folder_name)
+            )
+        await self._attach_provider_ids(show, ids)
         return show
 
     async def _resolve_item(self, library_type: str, info: dict[str, Any], path: Path):
@@ -668,7 +656,11 @@ class LibraryScanner:
                 "lightrays": {"profile": "retro"},
                 **({"platform": info["platform"]} if info.get("platform") else {}),
             }
-        item = await self._get_or_create(media_type, title, **kwargs)
+        item = None
+        if media_type == MediaType.MOVIES:
+            item = await self._by_provider_ids(media_type, info["_local_metadata"]["external_ids"])
+        if item is None:
+            item = await self._get_or_create(media_type, title, **kwargs)
         await self._apply_local_metadata(item, info)
         if kind == "GAMES":
             # Persist the platform as a real Platform row too, not just an

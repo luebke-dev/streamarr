@@ -439,3 +439,51 @@ class TestShowResolutionByProviderId:
             .where(MediaExternalId.external_id == "tt0903747")
         )
         assert count == 1
+
+
+@pytest.mark.asyncio
+async def test_movie_scan_reuses_translated_title_by_file_or_folder_id(
+    db_session, tmp_path
+):
+    scanner = LibraryScanner(db_session)
+    film = MediaItem(title="The translated title", media_type=MediaType.MOVIES)
+    db_session.add(film)
+    await db_session.flush()
+    db_session.add(
+        MediaExternalId(
+            media_item_guid=film.guid, provider="imdb", external_id="tt1234567"
+        )
+    )
+    await db_session.commit()
+    folder = tmp_path / "Original title (2018) {imdb-tt1234567}"
+    folder.mkdir()
+    for path in (
+        folder / "Original title.mkv",
+        tmp_path / "Alternative (2018) {imdb-tt1234567}.mkv",
+    ):
+        path.write_bytes(b"movie")
+        found = await scanner._resolve_item(
+            "MOVIES", {"title": "Original title", "year": 2018}, path
+        )
+        assert found.guid == film.guid
+        assert found.title == "The translated title"
+    assert (await db_session.scalars(select(MediaItem))).one() == film
+    assert (
+        await db_session.scalars(select(MediaExternalId))
+    ).one().external_id == "tt1234567"
+
+
+@pytest.mark.parametrize(
+    ("path", "expected"),
+    [
+        ("Movie {imdb-tt1234567}/Movie {imdb-tt1234567}.mkv", {"imdb": "tt1234567"}),
+        ("Movie {tmdb-321} [imdbid-tt1234567]", {"tmdb": "321", "imdb": "tt1234567"}),
+        ("Show [tvdbid-123] {tvdb-567}", {}),
+        ("Series {TVDB-938}", {"tvdb": "938"}),
+        ("Quality [1080p] [tmdb-123} {imdb-tt99] {imdb-tt1/a} [tmdbid-]", {}),
+    ],
+)
+def test_local_provider_ids_preserve_exact_identifiers(path, expected):
+    from streamarr.modules.metadata.providers.local import provider_ids_from_name
+
+    assert provider_ids_from_name(path) == expected
