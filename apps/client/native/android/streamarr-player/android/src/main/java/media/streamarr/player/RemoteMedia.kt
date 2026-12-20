@@ -34,7 +34,7 @@ internal object RemoteMedia {
     var foreground = false
     var subscribed = false
     private var local = false
-    private val kinds = setOf("movie", "episode", "audio", "song", "music", "audiobook", "audiobook_chapter", "home_video")
+    private val kinds = setOf("movie", "episode", "audio", "song", "music", "audiobook", "audiobook_chapter")
 
     fun detach(c: Context) {
         foreground = false

@@ -226,6 +226,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
+import { listLibraries } from 'src/services/libraryAdminService'
 import {
   getPageLayout,
   createPageLayout,
@@ -234,7 +235,6 @@ import {
   createPageLayoutSection,
   updatePageLayoutSection,
   deletePageLayoutSection,
-  getLibraries,
   getGenres,
   getLists,
 } from 'src/services/contentAdminService'
@@ -414,7 +414,7 @@ async function deleteSection() {
 async function loadReferenceData() {
   try {
     const [libData, genreData, listData] = await Promise.all([
-      getLibraries(),
+      listLibraries(),
       getGenres(),
       getLists({ per_page: 100 }),
     ])

@@ -242,6 +242,15 @@ describe('useSettingsStore', () => {
     })
   })
 
+  it('only exposes supported libraries from older servers', async () => {
+    mockApi.get.mockResolvedValue({
+      data: ['GAMES', 'PHOTOS', 'BOOKS', 'HOME_VIDEOS', 'MUSIC'].map((type) => ({ type })),
+    })
+    const store = useSettingsStore()
+    await store.fetchAvailableLibraries()
+    expect(store.availableLibraries.map((entry) => entry.type)).toEqual(['GAMES', 'BOOKS', 'MUSIC'])
+  })
+
   describe('fetchLibrariesSettings', () => {
     it('updates libraries from API response', async () => {
       mockApi.get.mockResolvedValue({

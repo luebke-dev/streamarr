@@ -76,6 +76,7 @@ class MediaType(str, Enum):  # noqa: UP042
     AUTHORS = "AUTHORS"
     BOOKS = "BOOKS"
     AUDIOBOOK_CHAPTERS = "AUDIOBOOK_CHAPTERS"
+    # Historical rows remain readable after retiring personal photo libraries.
     PHOTOS = "PHOTOS"
     HOME_VIDEOS = "HOME_VIDEOS"
 

@@ -228,7 +228,6 @@ export default {
 
   // Navigation
   games: 'Games',
-  photos: 'Photos',
   books: 'Books',
   movies: 'Movies',
   shows: 'Shows',
@@ -614,7 +613,6 @@ export default {
   systemMonitor: {
     temp: 'Temporary files',
     library_games: 'Games',
-    library_photos: 'Photos and videos',
     library_audiobooks: 'Audiobooks',
     title: 'System health',
     sample: 'Sampled at {time}',
@@ -3230,7 +3228,6 @@ export default {
     },
   },
   adminLibrary: {
-    enablePhotosLibrary: 'Enable photos',
     // Page titles
     moviesTitle: 'Movie Library Settings',
     showsTitle: 'Show Library Settings',
@@ -3660,7 +3657,6 @@ export default {
     otherGames: 'Other {count}',
     catalogCoverage: '{present} of {total} with files',
     catalogTotal: '{total} total',
-    photos: 'Photos & videos',
     free: 'free',
     used: 'used',
     other: 'Other',

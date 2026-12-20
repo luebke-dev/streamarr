@@ -52,7 +52,8 @@ it('shows counts and storage together and loads disk details only on demand', as
     expect(wrapper.text()).not.toContain('Letzte Downloads')
     const card = wrapper.get('aside section')
     expect(card.get('h2').text()).toBe('Medienkatalog')
-    expect(card.findAll('.catalog-row.entry')).toHaveLength(7)
+    expect(card.findAll('.catalog-row.entry')).toHaveLength(6)
+    expect(card.text()).not.toContain('Fotos')
     const shows = card
       .findAllComponents(RouterLinkStub)
       .find((row) => row.props('to') === '/admin/libraries/shows')

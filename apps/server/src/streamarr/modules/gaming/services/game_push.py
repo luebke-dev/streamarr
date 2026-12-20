@@ -170,7 +170,7 @@ def fingerprint(rows: list[dict], policy: InactivitySettings) -> str:
     )
 
 
-MEDIA_KINDS = {"movie", "episode", "song", "audio", "music", "audiobook", "audiobook_chapter", "home_video"}
+MEDIA_KINDS = {"movie", "episode", "song", "audio", "music", "audiobook", "audiobook_chapter"}
 _tasks: set[asyncio.Task] = set()
 
 

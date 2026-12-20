@@ -124,7 +124,6 @@ const groups = [
       { to: '/admin/libraries/shows', label: 'shows', icon: 'mdi-television' },
       { to: '/admin/libraries/games', label: 'games', icon: 'mdi-gamepad-variant' },
       { to: '/admin/libraries/music', label: 'music', icon: 'mdi-music' },
-      { to: '/admin/libraries/photos', label: 'photos', icon: 'mdi-image-multiple' },
       { to: '/admin/libraries/books', label: 'books', icon: 'mdi-book' },
     ],
   },

@@ -71,9 +71,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Plugin Settings - Games Library
     "plugin.games.enabled": True,
     "plugin.games.library_path": "/library/games",
-    # Plugin Settings - Photos/Home Videos Library
-    "plugin.photos.enabled": True,
-    "plugin.photos.library_path": "/library/photos",
     # Cast Target Registry
     "cast.targets": [],
     # Server Plugin Package Registry
@@ -176,7 +173,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
         "https://tauri.localhost",
     ],
     # Permission Defaults (Global caps — override group/user permissions)
-    "permissions.allowed_libraries": ["movies", "series", "games", "books", "music", "photos"],
+    "permissions.allowed_libraries": ["movies", "series", "games", "books", "music"],
     "permissions.max_concurrent_streams": 3,
     "permissions.max_game_streams": 1,
     "permissions.max_video_quality": "uhd",

@@ -377,10 +377,6 @@ export function libraryForType(type) {
     case 'AUTHOR':
     case 'AUTHORS':
       return 'BOOKS'
-    case 'PHOTO':
-    case 'PHOTOS':
-    case 'HOME_VIDEOS':
-      return 'PHOTOS'
   }
   return libraryByKind[itemKind(type)] || null
 }

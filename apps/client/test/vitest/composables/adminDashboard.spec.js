@@ -111,7 +111,6 @@ it('combines catalog counts and indexed storage without counting episodes as sho
     ['games', 1, 0],
     ['tracks', 0, 0],
     ['books', 0, 0],
-    ['photos', 0, 0],
     ['other', null, 2],
   ])
   expect(vm.catalog.at(-1).path).toBeUndefined()
@@ -125,7 +124,7 @@ it('distinguishes missing data from an empty catalog', async () => {
   api.getDashboardSummary.mockResolvedValueOnce({ catalog: {}, indexed_bytes: {} })
   await vm.refresh()
   expect(vm.indexedTotal).toBe(0)
-  expect(vm.catalog).toHaveLength(6)
+  expect(vm.catalog).toHaveLength(5)
   expect(vm.catalog.every((row) => row.size === 0 && row.count === 0)).toBe(true)
 })
 

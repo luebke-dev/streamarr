@@ -119,9 +119,9 @@ const routes = [
         component: () => import('pages/MediaDetailPage.vue'),
         meta: { requiresAuth: true },
       },
-      // Library browse pages — /movies, /shows, /games, /music, /books, /photos
+      // Library browse pages — /movies, /shows, /games, /music, /books
       {
-        path: '/:mediaType(movies|shows|games|music|books|photos)',
+        path: '/:mediaType(movies|shows|games|music|books)',
         component: () => import('pages/MediaListPage.vue'),
         meta: { requiresAuth: true },
       },

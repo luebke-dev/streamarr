@@ -1,4 +1,11 @@
 import { api } from 'boot/axios'
+import { libraryForType } from 'src/composables/useMediaFormatters'
+
+export async function listLibraries(params) {
+  const { data } = await api.get('/api/libraries', { params })
+  // Older servers can still return retired library types, even when disabled.
+  return (data || []).filter((row) => libraryForType(row.type))
+}
 
 export async function getLibrary(libraryId) {
   const response = await api.get(`/api/libraries/${libraryId}`)

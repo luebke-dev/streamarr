@@ -6,10 +6,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import (
     MediaType,
 )
-from streamarr.modules.libraries.services.library import LibraryService
 
 
 class MockPlugin:
@@ -134,10 +134,10 @@ class TestInitializeDefaultLibraries:
         service = LibraryService(db_session)
         service._plugin_classes = {
             "BROKEN": MagicMock(side_effect=ValueError("broken plugin")),
-            "PHOTOS": service._plugin_classes["PHOTOS"],
+            "MOVIES": service._plugin_classes["MOVIES"],
         }
         [row] = await service.initialize_default_libraries()
-        assert row.type == "PHOTOS"
+        assert row.type == "MOVIES"
 
 
 # ---------------------------------------------------------------------------

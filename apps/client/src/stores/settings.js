@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { LocalStorage } from 'quasar'
 import { api } from 'src/boot/axios'
 import { logger } from 'src/utils/logger'
+import { listLibraries } from 'src/services/libraryAdminService'
 
 // Shared libraries <-> API field mapping, used by both fetch and update so the
 // two directions can never drift apart.
@@ -177,10 +178,7 @@ export const useSettingsStore = defineStore('settings', {
     async fetchAvailableLibraries() {
       this.availableLibrariesError = null
       try {
-        // Fetch configured libraries (not plugins)
-        const response = await api.get('/api/libraries')
-        // API returns array directly, not {items: [...]}
-        this.availableLibraries = response.data || []
+        this.availableLibraries = await listLibraries()
         this.availableLibrariesLoaded = true
         logger.debug('[SettingsStore] Configured libraries loaded:', this.availableLibraries)
       } catch (error) {

@@ -358,7 +358,6 @@ const linksList = computed(() => {
       MUSIC: 'mdi-music',
       GAMES: 'mdi-gamepad-variant',
       BOOKS: 'mdi-book-open-page-variant',
-      PHOTOS: 'mdi-image-multiple',
     }
 
     // Map library type to translation key
@@ -368,7 +367,6 @@ const linksList = computed(() => {
       MUSIC: 'music',
       GAMES: 'games',
       BOOKS: 'books',
-      PHOTOS: 'photos',
     }
 
     // Filter by enabled + user's allowed_libraries permission

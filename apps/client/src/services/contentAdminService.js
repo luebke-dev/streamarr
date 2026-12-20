@@ -83,11 +83,6 @@ export async function deletePageLayoutSection(layoutGuid, sectionGuid) {
 
 // --- Reference data ---
 
-export async function getLibraries() {
-  const response = await api.get('/api/libraries')
-  return response.data
-}
-
 export async function getGenres() {
   const response = await api.get('/api/genres')
   return response.data

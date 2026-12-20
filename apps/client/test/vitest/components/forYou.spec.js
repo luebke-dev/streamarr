@@ -78,7 +78,7 @@ it.each([
   ['MUSIC', ['album', 'song']],
   ['BOOKS', ['book', 'audio']],
   ['GAMES', ['game']],
-  ['PHOTOS', ['photo', 'video']],
+  ['PHOTOS', []],
   ['UNKNOWN', []],
 ])(
   'limits cached mixed recommendations to %s before applying the item limit',

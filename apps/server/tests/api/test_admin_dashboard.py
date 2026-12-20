@@ -2,8 +2,8 @@ import uuid
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
-from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.downloads.services.download_control import DownloadControlService
+from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 
 
 async def test_dashboard_superuser_only(client, user_headers):
@@ -131,12 +131,13 @@ async def test_catalog_distinct_file_owners(client, admin_headers, db_session):
         ("MOVIES", 2, 1, 30),
         ("SHOWS", 3, 2, 7),
         ("BOOKS", 1, 1, 8),
-        ("PHOTOS", 2, 2, 16),
         ("GAMES", 1, 0, 0),
     ]:
         assert data["catalog"][kind] == count
         assert data["catalog_with_files"][kind] == present
         assert data["catalog_bytes"].get(kind, 0) == size
+    for key in ("catalog", "catalog_with_files", "catalog_bytes", "indexed_bytes"):
+        assert not {"PHOTOS", "HOME_VIDEOS"}.intersection(data[key])
     assert sum(data["catalog_bytes"].values()) == sum(data["indexed_bytes"].values())
 
 

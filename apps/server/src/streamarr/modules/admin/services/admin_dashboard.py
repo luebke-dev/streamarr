@@ -12,6 +12,10 @@ from streamarr.modules.gaming.services.container_profiles import by_reference
 from streamarr.modules.gaming.services.game_platforms import PC_SUPPORT_FILE
 from streamarr.modules.indexers.models.indexer import Indexer
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.types import (
+    get_all_media_item_types,
+    get_available_media_types,
+)
 from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -82,8 +86,6 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         MediaType.SHOWS,
         MediaType.SONGS,
         MediaType.BOOKS,
-        MediaType.PHOTOS,
-        MediaType.HOME_VIDEOS,
     )
     # One row per title with files, including legacy SHOWS-only trees.
     parent = aliased(MediaItem)
@@ -116,14 +118,14 @@ async def dashboard_summary(db: AsyncSession) -> dict:
     sizes = await db.execute(
         select(MediaItem.media_type, func.sum(MediaFile.file_size))
         .join(MediaFile, MediaFile.media_item_guid == MediaItem.guid)
+        .where(MediaItem.media_type.in_(get_all_media_item_types()))
         .group_by(MediaItem.media_type)
     )
     counts: dict[str, int] = {}
     with_files: dict[str, int] = {}
     for kind, count, present in catalog:
-        key = "PHOTOS" if kind == MediaType.HOME_VIDEOS else kind.value
-        counts[key] = counts.get(key, 0) + count
-        with_files[key] = with_files.get(key, 0) + present
+        counts[kind.value] = count
+        with_files[kind.value] = present
 
     counts["GAMES"], with_files["GAMES"], games = await _game_counts(db)
     indexed = {kind.value: int(size or 0) for kind, size in sizes}
@@ -141,7 +143,9 @@ async def dashboard_summary(db: AsyncSession) -> dict:
         "indexed_bytes": indexed,
         "users": await db.scalar(select(func.count()).select_from(User)),
         "libraries": await db.scalar(
-            select(func.count()).select_from(Library).where(Library.enabled)
+            select(func.count())
+            .select_from(Library)
+            .where(Library.enabled, Library.type.in_(get_available_media_types()))
         ),
         "indexers": await db.scalar(
             select(func.count()).select_from(Indexer).where(Indexer.enabled)

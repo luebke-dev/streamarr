@@ -78,7 +78,7 @@ class TestDatabaseSessionManager:
     async def test_session_rollback_on_exception(self):
         mgr = DatabaseSessionManager("sqlite+aiosqlite:///:memory:")
         with pytest.raises(ValueError):
-            async with mgr.session() as session:
+            async with mgr.session():
                 raise ValueError("test error")
         await mgr.close()
 
@@ -86,7 +86,7 @@ class TestDatabaseSessionManager:
     async def test_connect_rollback_on_exception(self):
         mgr = DatabaseSessionManager("sqlite+aiosqlite:///:memory:")
         with pytest.raises(ValueError):
-            async with mgr.connect() as conn:
+            async with mgr.connect():
                 raise ValueError("test error")
         await mgr.close()
 
@@ -586,7 +586,7 @@ class TestWebSocketEndpoint:
 class TestLibraryRegistry:
     """Static libraries replace the retired on-disk manifest loader."""
 
-    @pytest.mark.parametrize("library", ["MOVIES", "SHOWS", "MUSIC", "GAMES", "BOOKS", "PHOTOS"])
+    @pytest.mark.parametrize("library", ["MOVIES", "SHOWS", "MUSIC", "GAMES", "BOOKS"])
     def test_registered_libraries(self, library):
         from streamarr.modules.libraries import types as libraries
 
@@ -601,7 +601,8 @@ class TestLibraryRegistry:
         from streamarr.modules.libraries.types import get_all_media_item_types
         from streamarr.modules.media.models.media import MediaType
 
-        assert [item.value for item in MediaType] == get_all_media_item_types()
+        retired = {MediaType.PHOTOS, MediaType.HOME_VIDEOS}
+        assert [item.value for item in MediaType if item not in retired] == get_all_media_item_types()
 
     def test_unknown_library(self):
         from streamarr.modules.libraries import types as libraries

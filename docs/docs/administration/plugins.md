@@ -10,7 +10,7 @@ description: Connect and test metadata providers for movies, series, music, book
 2. **The plugin package registry** — a metadata-only record of plugin repositories and package lifecycle state, managed via the API and displayed read-only in the admin UI.
 
 !!! warning "No executable plugins"
-    streamarr.media does **not** download or execute plugin code. The plugin registry stores repository, lifecycle, capability, and notification metadata only. Library types (movies, shows, music, games, books, photos) are built into the server and cannot be installed or removed.
+    streamarr.media does **not** download or execute plugin code. The plugin registry stores repository, lifecycle, capability, and notification metadata only. Library types (movies, shows, music, games, books) are built into the server and cannot be installed or removed.
 
 ## Metadata Providers
 

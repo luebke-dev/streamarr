@@ -166,14 +166,17 @@ it('keeps the episode still when no seek preview exists', async () => {
   )
 })
 
-it.each(['game', 'GAMES', 'unknown', null])('rejects %s even on a manual target', async (kind) => {
-  const { publish, event } = run([{ ...device }])
-  await flushPromises()
-  event({ device_id: 'desktop-a', media_guid: 'other', media_type: kind, is_playing: true })
-  selectAndroidRemote({ owner: 'me', device: 'tv', guid: 'other', kind })
-  await nextTick()
-  expect(publish).toHaveBeenLastCalledWith({})
-})
+it.each(['game', 'GAMES', 'photo', 'home_video', 'unknown', null])(
+  'rejects %s even on a manual target',
+  async (kind) => {
+    const { publish, event } = run([{ ...device }])
+    await flushPromises()
+    event({ device_id: 'desktop-a', media_guid: 'other', media_type: kind, is_playing: true })
+    selectAndroidRemote({ owner: 'me', device: 'tv', guid: 'other', kind })
+    await nextTick()
+    expect(publish).toHaveBeenLastCalledWith({})
+  },
+)
 
 it('keeps browser and tablet sessions separate even for the same episode', async () => {
   const { publish, event } = run(

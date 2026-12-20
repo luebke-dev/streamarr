@@ -20,7 +20,6 @@ const categories = [
     icon: 'book-open-page-variant-outline',
     color: '#f8be70',
   },
-  { type: 'PHOTOS', key: 'photos', path: 'photos', icon: 'image-outline', color: '#91bafa' },
 ]
 
 const sources = {

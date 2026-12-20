@@ -128,7 +128,7 @@ services:
                         out.write(value)
                     tmp.chmod(0o444)
                     tmp.replace(dest)
-        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/photos','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','spotdl/downloads','spotdl/cache','sabnzbd/downloads','sabnzbd/incomplete','sabnzbd/config','elastic'):
+        for name in ('secrets/cloud','usenet/provider','cache','temp','backups','users','library/movies','library/shows','library/music','library/books','library/games','library/audiobooks','usenet/downloads','usenet/data','torrent/downloads','torrent/data','spotdl/downloads','spotdl/cache','sabnzbd/downloads','sabnzbd/incomplete','sabnzbd/config','elastic'):
             path = directory(name)
             uid = 1000 if name.startswith(('elastic','sabnzbd','spotdl','torrent')) else 1001
             if path.stat().st_uid == 0 and not any(path.iterdir()):

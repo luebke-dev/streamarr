@@ -42,7 +42,7 @@ See [Metadata Providers](../administration/plugins.md) for details.
 
 ## 3. Enable your libraries
 
-Open **Administration → Libraries** and select **Movies**, **Shows**, **Music**, **Games**, **Books** or **Photos**. Check that the directory is mounted inside the backend container, enable the library and save. Repeat for each type you want to serve.
+Open **Administration → Libraries** and select **Movies**, **Shows**, **Music**, **Games** or **Books**. Check that the directory is mounted inside the backend container, enable the library and save. Repeat for each type you want to serve.
 
 Per-library settings — file naming templates, download rules, and quality/release scoring — are covered in [Libraries](../administration/libraries.md).
 

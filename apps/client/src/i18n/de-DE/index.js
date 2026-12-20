@@ -232,7 +232,6 @@ export default {
   movies: 'Filme',
   shows: 'Serien',
   music: 'Musik',
-  photos: 'Fotos',
   books: 'Bücher',
   users: 'Benutzer',
   downloads: 'Downloads',
@@ -617,7 +616,6 @@ export default {
   systemMonitor: {
     temp: 'Temporäre Dateien',
     library_games: 'Spiele',
-    library_photos: 'Fotos und Videos',
     library_audiobooks: 'Hörbücher',
     title: 'Systemzustand',
     sample: 'Messung um {time}',
@@ -3243,7 +3241,6 @@ export default {
     },
   },
   adminLibrary: {
-    enablePhotosLibrary: 'Fotos aktivieren',
     // Page titles
     moviesTitle: 'Film-Bibliothek Einstellungen',
     showsTitle: 'Serien-Bibliothek Einstellungen',
@@ -3674,7 +3671,6 @@ export default {
     otherGames: 'Weitere {count}',
     catalogCoverage: '{present} von {total} mit Dateien',
     catalogTotal: '{total} insgesamt',
-    photos: 'Fotos & Videos',
     free: 'frei',
     used: 'belegt',
     other: 'Sonstige',

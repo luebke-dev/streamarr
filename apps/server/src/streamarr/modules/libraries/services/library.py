@@ -24,6 +24,7 @@ from streamarr.modules.libraries.services.library_paths import (
     parse_library_settings,
 )
 from streamarr.modules.libraries.types import get_registered_plugins
+from streamarr.modules.libraries.types.categories import category_for
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -118,10 +119,7 @@ class LibraryService:
 
     def __init__(self, db: AsyncSession):
         self.db = db
-        # Store plugin classes, not instances (instantiate on demand)
-        self._plugin_classes = {}
-        for library_type_str, plugin_class in get_registered_plugins().items():
-            self._plugin_classes[library_type_str] = plugin_class
+        self._plugin_classes = get_registered_plugins()
         # Lazily-created shared MediaService (same session) so the unified
         # media operations below delegate to a single canonical implementation
         # instead of duplicating create/read/delete logic.
@@ -216,12 +214,21 @@ class LibraryService:
         result = await self.db.execute(
             select(Library).where(Library.guid == library_guid)
         )
-        return result.scalar_one_or_none()
+        library = result.scalar_one_or_none()
+        if library and not self._has_library_plugin(library.type):
+            return None
+        return library
+
+    def _has_library_plugin(self, library_type: str) -> bool:
+        # Existing IDs can refer to an older subtype such as AUDIOBOOKS (BOOKS).
+        return (category_for(library_type) or library_type.upper()) in self._plugin_classes
 
     async def get_library_by_type(
         self, library_type: str, *, include_disabled: bool = False
     ) -> Library | None:
         """Prefer the oldest active row when legacy databases have duplicates."""
+        if not self._has_library_plugin(library_type):
+            return None
         query = select(Library).where(Library.type == library_type.upper())
         if not include_disabled:
             query = query.where(Library.enabled)
@@ -231,8 +238,8 @@ class LibraryService:
         return result.scalars().first()
 
     async def list_libraries(self, enabled_only: bool = False) -> list[Library]:
-        """List all libraries."""
-        query = select(Library)
+        """Only offer libraries with a registered plugin, including during setup."""
+        query = select(Library).where(Library.type.in_(self._plugin_classes))
         if enabled_only:
             query = query.where(Library.enabled)
         query = query.order_by(Library.created_at)
@@ -548,17 +555,12 @@ class LibraryService:
         return result.scalars().first()
 
     async def get_disabled_media_types(self) -> set[str]:
-        """Get media types belonging to disabled libraries."""
-        from streamarr.modules.libraries.types import get_media_item_types_for_library
-
-        disabled_libraries = await self.db.execute(
-            select(Library.type).where(Library.enabled == False)  # noqa: E712
+        """Hide retired types even if an old database still has the library enabled."""
+        disabled = await self.db.scalars(
+            select(Library.type).where(Library.enabled.is_(False))
         )
-        disabled_types: set[str] = set()
-        for (lib_type,) in disabled_libraries:
-            for item_type in get_media_item_types_for_library(lib_type):
-                disabled_types.add(item_type["name"])
-        return disabled_types
+        available = self._plugin_classes.keys() - set(disabled)
+        return {kind.value for kind in MediaType if category_for(kind) not in available}
 
     async def _visible_media(
         self, query, allowed_media_types, max_age, media_type=None, include_disabled_libraries=False,

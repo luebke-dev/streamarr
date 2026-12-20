@@ -4,7 +4,7 @@ description: Enable Streamarr libraries, map server folders, choose metadata pro
 
 # Library Management
 
-Streamarr provides one library for each registered media type. On first startup, Movies, Shows, Music, Games, Books and Photos start disabled. Upgrades keep existing paths and activation settings.
+Streamarr provides one library for each registered media type. On first startup, Movies, Shows, Music, Games and Books start disabled. Upgrades keep existing paths and activation settings.
 
 ## Enabling a library
 

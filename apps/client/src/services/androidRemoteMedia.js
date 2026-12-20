@@ -20,7 +20,6 @@ const kinds = new Set([
   'audio',
   'audiobook',
   'audiobook_chapter',
-  'home_video',
 ])
 const selected = shallowRef(null)
 export function selectAndroidRemote(data) {

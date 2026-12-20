@@ -28,7 +28,6 @@ LIBRARY_TO_PLUGIN = {
     "games": "games",
     "books": "books",
     "music": "music",
-    "photos": "photos",
 }
 
 # Parent library category -> library permission name (SHOWS is exposed as
@@ -67,7 +66,7 @@ class PermissionService:
         return {
             "allowed_libraries": settings.get(
                 "permissions.allowed_libraries",
-                ["movies", "series", "games", "books", "music", "photos"],
+                ["movies", "series", "games", "books", "music"],
             ),
             "max_concurrent_streams": settings.get(
                 "permissions.max_concurrent_streams", 3

@@ -46,7 +46,7 @@ The native apps support media playback and native game streaming. On Windows, in
 
 ## What's inside
 
-- **One library.** Search across movies, TV series, music, games, books, audiobooks and photos. Save favourites and build lists across libraries.
+- **One library.** Search across movies, TV series, music, games, books and audiobooks. Save favourites and build lists across libraries.
 - **Media playback.** Play files directly on compatible devices or let the server transcode them. Cast to another screen with Chromecast, AirPlay or DLNA.
 - **Game streaming.** Pick a game from your library and play over Lightrays with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.

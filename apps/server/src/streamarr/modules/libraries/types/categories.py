@@ -2,8 +2,8 @@
 
 Single source of truth for how the fine-grained ``MediaType`` values
 (SEASONS/EPISODES, ARTISTS/ALBUMS/SONGS, AUDIOBOOK_CHAPTERS, ...) roll up into
-their top-level library category (MOVIES / SHOWS / MUSIC / BOOKS / GAMES /
-PHOTOS). The per-subsystem variants (quality-profile plugin keys, permission
+their top-level library category. This also covers historical values for
+permission checks. The per-subsystem variants (quality-profile plugin keys, permission
 library names, ...) are derived from this map so adding a new subtype only
 requires editing one place.
 """

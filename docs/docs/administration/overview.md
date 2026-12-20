@@ -35,7 +35,7 @@ The tables below follow the four sections of the admin sidebar.
 
 ### Libraries
 
-Each library type (Movies, Shows, Games, Music, Books, Photos) has its own settings page, covering paths, metadata, quality profiles, and release scoring. See [Libraries](libraries.md).
+Each library type (Movies, Shows, Games, Music, Books) has its own settings page, covering paths, metadata, quality profiles, and release scoring. See [Libraries](libraries.md).
 
 ### Users & Curation
 

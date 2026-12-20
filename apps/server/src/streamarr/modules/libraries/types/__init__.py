@@ -13,7 +13,6 @@ def _import_libraries() -> dict[str, type[LibraryBase]]:
     from streamarr.modules.libraries.types.games import GameLibraryPlugin
     from streamarr.modules.libraries.types.movies import MovieLibraryPlugin
     from streamarr.modules.libraries.types.music import MusicLibraryPlugin
-    from streamarr.modules.libraries.types.photos import PhotoLibraryPlugin
     from streamarr.modules.libraries.types.shows import ShowLibraryPlugin
 
     return {
@@ -22,7 +21,6 @@ def _import_libraries() -> dict[str, type[LibraryBase]]:
         "MUSIC": MusicLibraryPlugin,
         "GAMES": GameLibraryPlugin,
         "BOOKS": BookLibraryPlugin,
-        "PHOTOS": PhotoLibraryPlugin,
     }
 
 

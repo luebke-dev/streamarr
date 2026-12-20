@@ -130,30 +130,30 @@ describe('first run', () => {
     },
   )
   it('lists inactive types for configuration and excludes them from scans', async () => {
-    svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'PHOTOS', enabled: false }])
+    svc.listLibraries.mockResolvedValue([{ guid: 'id', type: 'BOOKS', enabled: false }])
     const vm = await render(Setup)
     expect(svc.listLibraries).toHaveBeenCalledWith({ include_disabled: true })
     expect(vm.choices).toHaveLength(1)
     expect(vm.libraries).toEqual([])
     expect(vm.scan).toBe(false)
     expect(wrapper.text()).toContain('adminLibrary.disabled')
-    expect(wrapper.find('[data-target="/admin/libraries/photos"]').exists()).toBe(false)
+    expect(wrapper.find('[data-target="/admin/libraries/books"]').exists()).toBe(false)
     vm.editLibrary(vm.choices[0])
     vm.draft.enabled = true
     vm.draft.path = '/library/../private'
     await vm.saveLibrary()
     expect(svc.saveLibraryConfig).not.toHaveBeenCalled()
-    vm.draft.path = '/library/photos'
+    vm.draft.path = '/library/books'
     svc.saveLibraryConfig
       .mockRejectedValueOnce(new Error('offline'))
-      .mockResolvedValueOnce({ enable_library: true, library_path: '/library/photos' })
+      .mockResolvedValueOnce({ enable_library: true, library_path: '/library/books' })
     await vm.saveLibrary()
     expect(vm.editorOpen).toBe(true)
     expect(vm.libraries).toHaveLength(0)
     await vm.saveLibrary()
-    expect(svc.saveLibraryConfig).toHaveBeenLastCalledWith('photos', {
+    expect(svc.saveLibraryConfig).toHaveBeenLastCalledWith('books', {
       enable_library: true,
-      library_path: '/library/photos',
+      library_path: '/library/books',
     })
     expect(vm.editorOpen).toBe(false)
     expect(vm.libraries).toHaveLength(1)

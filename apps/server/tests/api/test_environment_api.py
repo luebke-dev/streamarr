@@ -43,7 +43,7 @@ class TestEnvironmentPaths:
         data = resp.json()
         keys = {row["key"] for row in data}
         assert "cwd" in keys
-        assert "photos_library" in keys
+        assert "photos_library" not in keys
         assert "transcoding_temp" in keys
         assert "database_url" not in keys
         assert all("readable" in row and "writable" in row for row in data)

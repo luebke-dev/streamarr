@@ -153,7 +153,6 @@ async def media_card(
                     MediaType.EPISODES,
                     MediaType.SONGS,
                     MediaType.AUDIOBOOK_CHAPTERS,
-                    MediaType.HOME_VIDEOS,
                 ]
             ),
         )

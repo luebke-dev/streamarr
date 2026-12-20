@@ -28,7 +28,6 @@ Every library type shares the same unified media model, so browsing, search, fav
 | 🎵 Music | MusicBrainz, Spotify import | Artists, albums, songs; persistent player with queue and lyrics — see [Music](../user-guide/music.md) |
 | 🎮 Games | IGDB, Steam import | Playable in the browser via cloud game streaming — see [Games](../user-guide/games.md) |
 | 📖 Books | OpenLibrary | Authors and books with an in-app EPUB reader — see [Books](../user-guide/books.md) |
-| 📷 Photos | Local files | Photo libraries using the same unified media model |
 
 Admins enable the libraries they need and configure storage paths, metadata, and download rules — see [Libraries](../administration/libraries.md).
 

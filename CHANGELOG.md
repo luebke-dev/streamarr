@@ -32,7 +32,7 @@ release note would group it. Everything before that is in `git log`.
 
 ### Added
 
-- Media library for movies, shows, music, games, books and photos on one
+- Media library for movies, shows, music, games, books and audiobooks on one
   parent/child model, with TMDB/TVDB/IGDB/MusicBrainz/OpenLibrary metadata.
 - Smart Play: press play on something not yet available and it is searched,
   downloaded and streamed as it arrives.

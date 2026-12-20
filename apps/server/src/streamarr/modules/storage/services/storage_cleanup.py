@@ -35,7 +35,6 @@ def storage_paths() -> dict[str, Path]:
         "spotdl_downloads": Path("/spotdl-downloads"),
         "temp": Path("/temp"),
         "library_games": Path("/library/games"),
-        "library_photos": Path("/library/photos"),
         "library_audiobooks": Path("/library/audiobooks"),
         "library_movies": Path("/library/movies"),
         "library_shows": Path("/library/shows"),

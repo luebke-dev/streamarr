@@ -1383,48 +1383,30 @@ class TestGenericLibraryConfig:
         )
         assert resp.status_code == 404
 
-    async def test_get_photos_config_real_plugin(
-        self, client: AsyncClient, test_superuser: User, admin_headers
+    async def test_retired_photo_library_stays_out_of_setup(
+        self, client: AsyncClient, db_session, admin_headers
     ):
+        from streamarr.modules.libraries.services.library import LibraryService
+        from streamarr.modules.libraries.types import get_plugin_instance
+
+        assert get_plugin_instance("PHOTOS") is None
         resp = await client.get("/api/libraries/photos/config", headers=admin_headers)
-
-        assert resp.status_code == 200
-        data = resp.json()
-        assert data["library_path"] == "/library/photos"
-        assert data["enable_library"] is True
-
-
-class TestPhotoLibraryPlugin:
-    async def test_photo_plugin_registers_media_types(self):
-        from streamarr.modules.libraries.types import (
-            get_all_media_item_types,
-            get_plugin_instance,
+        assert resp.status_code == 404
+        legacy = await _create_library(
+            db_session,
+            name="Legacy photos", type="PHOTOS", plugin_id="photos",
+            path="/library/photos", enabled=True,
         )
-
-        plugin = get_plugin_instance("PHOTOS")
-        assert plugin is not None
-        assert plugin.get_library_type() == "PHOTOS"
-        media_types = get_all_media_item_types()
-        assert "PHOTOS" in media_types
-        assert "HOME_VIDEOS" in media_types
-
-    async def test_photo_plugin_scans_photos_and_home_videos(self, tmp_path):
-        from streamarr.modules.libraries.types.photos import PhotoLibraryPlugin
-
-        (tmp_path / "album").mkdir()
-        photo = tmp_path / "album" / "image.jpg"
-        video = tmp_path / "clip.mov"
-        ignored = tmp_path / "notes.txt"
-        photo.write_bytes(b"photo")
-        video.write_bytes(b"video")
-        ignored.write_text("ignore")
-
-        items = await PhotoLibraryPlugin().scan_library(str(tmp_path))
-        by_name = {item["file_name"]: item for item in items}
-
-        assert by_name["image.jpg"]["media_type"] == "PHOTOS"
-        assert by_name["clip.mov"]["media_type"] == "HOME_VIDEOS"
-        assert "notes.txt" not in by_name
+        for params in ({}, {"include_disabled": True}):
+            response = await client.get("/api/libraries", params=params, headers=admin_headers)
+            assert response.status_code == 200
+            assert all(row["type"] != "PHOTOS" for row in response.json())
+        service = LibraryService(db_session)
+        assert await service.get_library(legacy.guid) is None
+        assert await service.get_library_by_type("PHOTOS") is None
+        assert {"PHOTOS", "HOME_VIDEOS"} <= await service.get_disabled_media_types()
+        await db_session.refresh(legacy)
+        assert legacy.enabled
 
 
 # ============================================================================

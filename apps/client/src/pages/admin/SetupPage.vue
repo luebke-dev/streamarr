@@ -223,6 +223,7 @@
 import SetupFrame from 'src/components/SetupFrame.vue'
 import { adminSteps as steps } from 'src/components/setupSteps'
 import {
+  listLibraries,
   saveLibraryConfig,
   getTranscodingSettings,
   saveTranscodingSettings,
@@ -232,11 +233,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { getInstallWizard, completeInstallWizard } from 'src/services/authService'
-import {
-  listLibraries,
-  getSystemSettings,
-  savePublicUrl,
-} from 'src/services/acquisitionAdminService'
+import { getSystemSettings, savePublicUrl } from 'src/services/acquisitionAdminService'
 import SetupScan from './SetupScan.vue'
 import SetupAcquisition from 'src/components/admin/SetupAcquisition.vue'
 import { runTask } from 'src/services/systemAdminService'

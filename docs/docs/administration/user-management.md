@@ -40,7 +40,7 @@ Groups and user overrides configure the same set of controls:
 
 | Section | Settings |
 |---------|----------|
-| Library Access | **Allowed Libraries** — which library types (movies, shows, music, games, books, photos) can be browsed and played |
+| Library Access | **Allowed Libraries** — which library types (movies, shows, music, games, books) can be browsed and played |
 | Streaming Limits | Max concurrent streams, max game streams |
 | Quality Limits | Maximum video quality; maximum audio quality (compressed vs. lossless) |
 | Transcoding | Max concurrent transcodings (`0` = no transcoding allowed) |

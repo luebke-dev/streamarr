@@ -429,7 +429,6 @@ const MEDIA_TYPE_META = {
   games: { nameKey: 'games', enableLabelKey: 'adminLibrary.enableGamesLibrary' },
   music: { nameKey: 'music', enableLabelKey: 'adminLibrary.enableMusicLibrary' },
   books: { nameKey: 'books', enableLabelKey: 'adminLibrary.enableBooksLibrary' },
-  photos: { nameKey: 'photos', enableLabelKey: 'adminLibrary.enablePhotosLibrary' },
   audiobooks: { nameKey: 'audiobooks', enableLabelKey: 'adminLibrary.enableShowLibrary' },
 }
 
