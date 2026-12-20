@@ -110,7 +110,7 @@ async def get_episode_navigation(
     )
 
 
-@router.get("/{episode_guid}/next-episode")
+@router.get("/{episode_guid}/next-episode", deprecated=True)
 async def get_next_episode(
     db: DatabaseSession,
     current_user: CurrentUser,
@@ -122,7 +122,7 @@ async def get_next_episode(
     )
 
 
-@router.get("/{episode_guid}/previous-episode")
+@router.get("/{episode_guid}/previous-episode", deprecated=True)
 async def get_previous_episode(
     db: DatabaseSession,
     current_user: CurrentUser,

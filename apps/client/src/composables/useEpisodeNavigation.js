@@ -2,13 +2,13 @@ import { computed, onScopeDispose, ref, watch } from 'vue'
 import { api } from 'boot/axios'
 import { logger } from 'src/utils/logger'
 
-async function neighbours(id, signal) {
+export async function episodeNeighbours(id, signal) {
   const base = `/api/media/${id}/`
   try {
     return (await api.get(base + 'episode-navigation', { signal })).data
   } catch (error) {
     // Clients can be upgraded before their self-hosted server.
-    if (signal.aborted || error.response?.status !== 404) throw error
+    if (signal?.aborted || error.response?.status !== 404) throw error
     const responses = await Promise.all(
       ['previous-episode', 'next-episode'].map((route) => api.get(base + route, { signal })),
     )
@@ -38,7 +38,7 @@ export function useEpisodeNavigation({ uuid, contentType, router }) {
     if (request) return request.promise
     const controller = new AbortController()
     const { signal } = controller
-    const promise = neighbours(uuid.value, signal)
+    const promise = episodeNeighbours(uuid.value, signal)
       .then((data) => {
         if (signal.aborted) return
         previousEpisodeData.value = data.previous_episode ?? null

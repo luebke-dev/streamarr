@@ -74,6 +74,7 @@ it('stops at the requested count and only removes automatically saved episodes',
     await vi.advanceTimersByTimeAsync(16000)
     expect(mock.start.mock.calls).toEqual([['two'], ['three']])
     expect(api.get).toHaveBeenCalledTimes(1)
+    expect(api.get.mock.calls[0][0]).toBe('/api/media/two/episode-navigation')
     offlineItem.mockReturnValue({ key: 'mine', type: 'episode' })
     await done('one')
     expect(removeNativeDownload).not.toHaveBeenCalled()

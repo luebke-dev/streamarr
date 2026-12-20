@@ -1,5 +1,5 @@
 import { ref, watch } from 'vue'
-import { api } from 'boot/axios'
+import { episodeNeighbours } from './useEpisodeNavigation'
 import { offlineScope, offlineItem, forgetDownload } from 'src/services/offlineLibrary'
 import { removeNativeDownload } from 'src/services/nativeOffline'
 import { useOfflineStore } from 'src/stores/offline'
@@ -56,7 +56,7 @@ export function useNextDownload(next, status, current) {
     const run = batch
     if (status !== 'ready' || !run || run.size > options.count || !active()) return
     try {
-      const { data } = await api.get('/api/media/' + target.value + '/next-episode')
+      const data = await episodeNeighbours(target.value)
       const id = data?.next_episode?.guid
       if (run !== batch || !id || run.has(id) || !active()) return
       run.add(id)
