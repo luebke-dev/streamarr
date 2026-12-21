@@ -66,7 +66,7 @@ class SessionSocketService : Service() {
             if (key == current && socket != null) return@readPush
             current = key
             disconnect()
-            val request = Request.Builder().url(GamePush.url(data) + "/ws")
+            val request = Request.Builder().url(GamePush.url(applicationContext, data) + "/ws")
                 .header("Authorization", "Push $key").build()
             socket = client.newWebSocket(request, object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {

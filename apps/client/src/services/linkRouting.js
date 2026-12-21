@@ -1,10 +1,20 @@
-import { watch } from 'vue'
+import { shallowRef, watch } from 'vue'
 import { getConfiguredServerUrl, getServerUrl, linkRoute } from 'src/utils/authStorage'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 
 const key = (local) => 'streamarr:link:' + local
 export const isLinkUrl = (url) =>
   typeof url === 'string' && /^https:\/\/[a-f0-9]{32}\.link\.streamarr\.luebke\.dev$/.test(url)
+
+// Native notification jobs can run after the WebView goes to sleep on Wi-Fi.
+// Only hand them a second origin confirmed by this signed-in server.
+const confirmed = shallowRef(null)
+export function notificationLink(owner) {
+  const route = confirmed.value
+  return route && route.owner === owner && route.local === getConfiguredServerUrl()
+    ? route.remote
+    : ''
+}
 
 async function reachable(local) {
   const controller = new AbortController()
@@ -65,6 +75,12 @@ export async function startLinkRouting(api, auth) {
 
   async function discover() {
     const local = getConfiguredServerUrl()
+    if (
+      !auth.isLoggedIn ||
+      confirmed.value?.owner !== auth.user?.guid ||
+      confirmed.value?.local !== local
+    )
+      confirmed.value = null
     if (!auth.isLoggedIn || local !== getServerUrl() || !local.startsWith('https://')) return
     const owner = auth.user?.guid
     try {
@@ -79,6 +95,7 @@ export async function startLinkRouting(api, auth) {
       if (data?.url === null) localStorage.removeItem(key(local))
       else if (isLinkUrl(data?.url)) setLocalStorageItem(key(local), data.url)
       else return
+      confirmed.value = data.url ? { owner, local, remote: data.url } : null
       ++revision
     } catch {
       // A transient failure or older server must not erase a known route.

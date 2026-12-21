@@ -3,6 +3,7 @@ import { nativeNotice } from './nativeNotifications'
 import { Notify } from 'quasar'
 import { api } from 'boot/axios'
 import { getServerUrl } from 'src/utils/authStorage'
+import { notificationLink } from './linkRouting'
 import { logger } from 'src/utils/logger'
 
 export const localGameSession = ref('')
@@ -73,6 +74,7 @@ export function watchAndroidGames(router, auth) {
         owner() && server && auth.accessToken
           ? {
               url: server + '/api/lightrays/sessions',
+              linkUrl: notificationLink(owner()),
               token: auth.accessToken,
               owner: owner(),
               local: localGameSession.value,
@@ -125,6 +127,7 @@ export function watchAndroidGames(router, auth) {
       localGameSession,
       () => auth.deviceId,
       () => getServerUrl(),
+      () => notificationLink(owner()),
     ],
     () => {
       if (!auth.initialized) return

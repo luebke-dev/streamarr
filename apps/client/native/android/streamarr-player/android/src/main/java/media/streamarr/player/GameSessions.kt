@@ -74,7 +74,7 @@ internal object GameSessions {
             runCatching {
                 val data = read(c)
                 if (version != generation || owner != data.optString("owner")) return@execute
-                val base = data.getString("url").removeSuffix("/lightrays/sessions")
+                val base = GamePush.sessionsUrl(c, data).removeSuffix("/lightrays/sessions")
                 val url = URL(base + "/devices/by-id/" + android.net.Uri.encode(device) + "/commands")
                 val conn = url.openConnection() as HttpURLConnection
                 try {
@@ -104,16 +104,18 @@ internal object GameSessions {
         }
     }
 
+    private fun renew(c: Context, old: JSONObject): JSONObject {
+        val next = JSONObject(old.toString()).put("renew", true)
+        GamePush.configure(c, old, next)
+        save(c, next)
+        return next
+    }
+
     fun renewPush(c: Context) {
         worker.execute {
             val old = runCatching { read(c) }.getOrNull() ?: return@execute
             if (!old.optBoolean("push")) return@execute
-            runCatching {
-                val next = JSONObject(old.toString()).put("renew", true)
-                GamePush.configure(c, old, next)
-                next.remove("renew")
-                save(c, next)
-            }
+            runCatching { renew(c, old) }
         }
     }
 
@@ -181,12 +183,20 @@ internal object GameSessions {
             var card: JSONObject? = null
             val pictures = mutableMapOf<String, Bitmap>()
             val result = runCatching {
-                val data = read(c)
+                val saved = read(c)
+                val data = if (version == generation && GamePush.registrationDue(saved)) {
+                    renew(c, saved).also { registration ->
+                        if (GamePush.active(registration)) main.post {
+                            if (version == generation) PushTransport.start(c)
+                        }
+                    }
+                } else saved
                 val active = GamePush.active(data)
+                val endpoint = GamePush.sessionsUrl(c, data)
                 val localDevice = data.optString("localDevice")
                 if (active && data.optBoolean("mediaPush") && localDevice.isNotBlank()) {
                     runCatching {
-                        val media = URL(GamePush.url(data) + "/media?local_device=" + android.net.Uri.encode(localDevice)).openConnection() as HttpURLConnection
+                        val media = URL(endpoint + "/push/media?local_device=" + android.net.Uri.encode(localDevice)).openConnection() as HttpURLConnection
                         try {
                             media.instanceFollowRedirects = false
                             media.connectTimeout = 4000
@@ -214,7 +224,7 @@ internal object GameSessions {
                 }
                 if (!data.optBoolean("games", true) || expiredOwner != null) return@runCatching null
                 val push = active && data.optBoolean("gamePush", true)
-                val url = if (push) GamePush.url(data) else data.getString("url") + "?previews=true"
+                val url = if (push) "$endpoint/push" else "$endpoint?previews=true"
                 val conn = URL(url).openConnection() as HttpURLConnection
                 try {
                     conn.connectTimeout = 5000

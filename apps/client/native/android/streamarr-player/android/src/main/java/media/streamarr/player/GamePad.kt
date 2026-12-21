@@ -123,12 +123,7 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
         }.getOrDefault(false)
         val controller = batteryPercent()
         val caps = runCatching { network.getNetworkCapabilities(network.activeNetwork) }.getOrNull()
-        val transport = when {
-            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true -> "cellular"
-            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true -> "wifi"
-            caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true -> "ethernet"
-            else -> null
-        }
+        val transport = caps.streamTransport()
         val thermal = if (android.os.Build.VERSION.SDK_INT >= 29) power.currentThermalStatus else 0
         return JSObject().put("powerSave", power.isPowerSaveMode)
             .put("warm", thermal >= android.os.PowerManager.THERMAL_STATUS_MODERATE)
@@ -246,6 +241,14 @@ internal class GamePad(private val activity: Activity, private val emit: (JSObje
         discover()
     }
     override fun onInputDeviceAdded(id: Int) = discover()
+}
+
+internal fun android.net.NetworkCapabilities?.streamTransport(): String? = when {
+    this == null -> null
+    hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+    hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+    hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+    else -> null
 }
 
 @Suppress("DEPRECATION")

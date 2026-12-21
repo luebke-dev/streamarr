@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest'
 import { reactive, nextTick } from 'vue'
-import { startLinkRouting, refreshGameRoute } from 'src/services/linkRouting'
+import { notificationLink, refreshGameRoute, startLinkRouting } from 'src/services/linkRouting'
 import { getConfiguredServerUrl, getServerUrl, setServerUrl } from 'src/utils/authStorage'
 
 it('learns an authenticated route, handles network changes and isolates servers', async () => {
@@ -15,9 +15,12 @@ it('learns an authenticated route, handles network changes and isolates servers'
   setServerUrl(local)
   const retry = await startLinkRouting(api, auth)
   expect(api.get).not.toHaveBeenCalled()
+  expect(notificationLink('owner')).toBe('')
   auth.isLoggedIn = true
   await nextTick()
   await vi.waitFor(() => expect(localStorage.getItem('streamarr:link:' + local)).toBe(remote))
+  expect(notificationLink('owner')).toBe(remote)
+  expect(notificationLink('other')).toBe('')
   // Native connectivity can move ahead of navigator.connection.
   await refreshGameRoute('cellular')
   expect(getServerUrl()).toBe(remote)
@@ -39,6 +42,7 @@ it('learns an authenticated route, handles network changes and isolates servers'
   expect(await retry(local)).toBe(true)
   expect(getServerUrl()).toBe(remote)
   setServerUrl('https://other.internal')
+  expect(notificationLink('owner')).toBe('')
   expect(await retry(local)).toBe(false)
   expect(getServerUrl()).toBe('https://other.internal')
   localStorage.setItem('streamarr:link:https://other.internal', remote + '.invalid')

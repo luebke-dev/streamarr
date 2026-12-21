@@ -15,38 +15,92 @@ internal object GamePush {
     fun active(data: JSONObject): Boolean = data.optBoolean("push") &&
         data.optString("pushToken").isNotBlank() && data.optString("transport") == PushTransport.name
 
-    fun url(data: JSONObject) = data.getString("url") + "/push"
+    private val linkOrigin = Regex("""https://[a-f0-9]{32}\.link\.streamarr\.luebke\.dev""")
+    private const val sessionsPath = "/api/lightrays/sessions"
+
+    fun sessionsUrl(data: JSONObject, cellular: Boolean): String {
+        val selected = data.getString("url")
+        val link = data.optString("linkUrl")
+        // The WebView may still be asleep on its last LAN URL when Firebase wakes us.
+        return if (cellular && selected.startsWith("https://") && linkOrigin.matches(link))
+            link + sessionsPath else selected
+    }
+
+    fun sessionsUrl(c: Context, data: JSONObject): String {
+        val cellular = runCatching {
+            val cm = c.getSystemService(android.net.ConnectivityManager::class.java)
+            cm.getNetworkCapabilities(cm.activeNetwork).streamTransport() == "cellular"
+        }.getOrDefault(false)
+        return sessionsUrl(data, cellular)
+    }
+
+    fun url(c: Context, data: JSONObject) = sessionsUrl(c, data) + "/push"
+
+    fun installation(old: JSONObject?, data: JSONObject): String {
+        // The login device is already a per-install UUID known by this server.
+        val id = data.optString("localDevice")
+        if (runCatching { UUID.fromString(id).toString() }.getOrNull() == id) return id
+        val previous = if (sameAccount(old, data)) old?.optString("device").orEmpty() else ""
+        return previous.ifBlank { UUID.randomUUID().toString() }
+    }
+
+    fun registrationDue(data: JSONObject, now: Long = System.currentTimeMillis()): Boolean =
+        data.optBoolean("push") && (!active(data) || data.has("retryAt")) &&
+            data.optLong("retryAt") <= now
+
+    fun retryLater(data: JSONObject, now: Long = System.currentTimeMillis()) {
+        val delay = (data.optLong("retryDelay") * 2).coerceIn(30_000L, 900_000L)
+        data.put("retryAt", now + delay).put("retryDelay", delay)
+    }
 
     // Runs on the serial session worker. Never follow a redirect with credentials.
     fun configure(c: Context, old: JSONObject?, next: JSONObject?) {
+        val enabled = next?.optBoolean("push") == true
+        if (next != null && enabled) next.put("device", installation(old, next))
         val same = next != null && sameAccount(old, next)
         val unchanged = same && old != null && next != null &&
+            old.optString("device") == next.optString("device") &&
             old.optBoolean("gamePush", true) == next.optBoolean("gamePush", true) &&
             old.optBoolean("mediaPush") == next.optBoolean("mediaPush")
+        // A confirmed route change replaces the same slot. Never copy a capability
+        // to the other URL or wait for an unreachable LAN DELETE first.
+        val switch = old != null && next != null && old.optString("owner") == next.optString("owner") &&
+            old.optString("device") == next.optString("device") &&
+            (sessionsUrl(old, true) == next.optString("url") || sessionsUrl(next, true) == old.optString("url"))
         if (old != null && old.optString("pushToken").isNotBlank() &&
-            (!unchanged || next?.optBoolean("push") != true)) {
+            (!enabled || (!unchanged && !switch))) {
             runCatching {
-                request(old, "DELETE", "Push " + old.getString("pushToken"), null)
+                request(c, old, "DELETE", "Push " + old.getString("pushToken"), null)
             }
         }
-        if (next == null || !next.optBoolean("push")) return
-        val device = if (same) old?.optString("device").orEmpty() else ""
-        next.put("device", device.ifBlank { UUID.randomUUID().toString() })
+        if (next == null || !enabled) return
+        val force = next.remove("renew") == true
         next.put("transport", PushTransport.name)
-        if (unchanged && old != null && active(old)) {
-            next.put("pushToken", old.getString("pushToken"))
-            if (next.optString("token") == old.optString("token") && !next.optBoolean("renew")) return
+        next.remove("pushToken")
+        if (unchanged && old != null) {
+            if (active(old)) next.put("pushToken", old.getString("pushToken"))
+            if (old.has("retryAt")) {
+                next.put("retryAt", old.optLong("retryAt")).put("retryDelay", old.optLong("retryDelay"))
+            }
+            if (!force && next.optString("token") == old.optString("token") && !registrationDue(next)) return
         }
         val payload = JSONObject().put("device", next.getString("device"))
         payload.put("games", next.optBoolean("gamePush", true))
         payload.put("media", next.optBoolean("mediaPush"))
-        PushTransport.firebaseToken(c)?.let { payload.put("firebase", it) }
-        val response = request(next, "POST", "Bearer " + next.getString("token"), payload)
-        next.put("pushToken", JSONObject(response).getString("token"))
+        runCatching {
+            PushTransport.firebaseToken(c)?.let { payload.put("firebase", it) }
+            val response = request(c, next, "POST", "Bearer " + next.getString("token"), payload)
+            next.put("pushToken", JSONObject(response).getString("token"))
+            next.remove("retryAt")
+            next.remove("retryDelay")
+        }.onFailure {
+            retryLater(next)
+            android.util.Log.w("GamePush", "Registration unavailable, will retry")
+        }
     }
 
-    private fun request(data: JSONObject, method: String, auth: String, body: JSONObject?): String {
-        val conn = URL(url(data)).openConnection() as HttpURLConnection
+    private fun request(c: Context, data: JSONObject, method: String, auth: String, body: JSONObject?): String {
+        val conn = URL(url(c, data)).openConnection() as HttpURLConnection
         try {
             conn.instanceFollowRedirects = false
             conn.connectTimeout = 5000

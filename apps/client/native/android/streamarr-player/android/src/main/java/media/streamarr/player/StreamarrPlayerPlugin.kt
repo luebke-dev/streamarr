@@ -371,12 +371,7 @@ class StreamarrPlayerPlugin : Plugin() {
             val active = cm.activeNetwork
             val caps = cm.getNetworkCapabilities(active)
             val info = JSObject().put("id", active?.networkHandle?.toString())
-            if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) == true)
-                info.put("network", "cellular")
-            else if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
-                info.put("network", "wifi")
-            else if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true)
-                info.put("network", "ethernet")
+            caps.streamTransport()?.let { info.put("network", it) }
             if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) == true)
                 info.put("frequency", wifiFrequency(target, caps))
             if (caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) == true)
