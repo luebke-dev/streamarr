@@ -50,12 +50,10 @@ internal fun GesturePlayerView.installActions(onParty: () -> Unit, onTransfer: (
         textSize = 15f
         setTextColor(0xC0FFFFFF.toInt())
     }
-    // Streamarr supplies one item at a time. Media3's playlist arrows have no episodes.
-    setShowPreviousButton(false)
-    setShowNextButton(false)
     findViewById<ImageButton>(Media3R.id.exo_play_pause).apply {
         layoutParams = LinearLayout.LayoutParams(dp(72), dp(72)).apply {
-            setMargins(dp(28), 0, dp(28), 0)
+            val gap = dp(if (resources.configuration.screenWidthDp < 360) 12 else 28)
+            setMargins(gap, 0, gap, 0)
         }
         setPadding(dp(4), dp(4), dp(4), dp(4))
         scaleType = ImageView.ScaleType.FIT_CENTER
@@ -205,6 +203,9 @@ internal fun GesturePlayerView.installHeading(back: () -> Unit) {
 }
 
 internal fun GesturePlayerView.setHeading(request: PlaybackRequest) {
+    // The view can be reused for a different title before its metadata arrives.
+    setShowPreviousButton(false)
+    setShowNextButton(false)
     heading.text = request.title ?: request.episodeTitle ?: "Streamarr"
     episode.text = request.episodeTitle
     episode.visibility = if (episode.text.isNullOrBlank() || episode.text == heading.text) View.GONE else View.VISIBLE

@@ -110,6 +110,11 @@ internal class PlaybackExtras(
     fun configure(options: JSObject) {
         if (options.optString("itemGuid") != data.optString("itemGuid")) dismissed = false
         data = options
+        val navigation = options.optJSONObject("navigation")
+        (view.player as? PlaybackNavigation)?.update(navigation)
+        // These setters also refresh Media3's enabled state for a visible controller.
+        view.setShowPreviousButton(navigation != null)
+        view.setShowNextButton(navigation != null)
         wanted = ""
         lastCell = null
         position?.let { render(it) }

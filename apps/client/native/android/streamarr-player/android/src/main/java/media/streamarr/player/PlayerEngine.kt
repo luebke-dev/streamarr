@@ -105,7 +105,7 @@ class PlayerEngine(
         // player to the view rather than the other way round is what Media3 expects; a
         // second `setVideoSurfaceView` on top of it would fight the view's own handling.
         val durationMs = (request.mediaDuration * 1000).toLong()
-        controller = if (request.isTranscode && durationMs > 0) {
+        val timeline = if (request.isTranscode && durationMs > 0) {
             val clock = StreamClock((request.streamOffset * 1000).toLong(), durationMs)
             StreamTimeline(created, clock) { target ->
                 val wasPaused = !created.playWhenReady
@@ -117,7 +117,7 @@ class PlayerEngine(
                 })
             }
         } else created
-        surface.attach(request) { event, index ->
+        val action: (String, Int) -> Unit = { event, index ->
             emit(if (event.startsWith("player:")) event else "player:action", JSObject().apply {
                 put("itemGuid", player?.currentMediaItem?.mediaId)
                 put("action", event)
@@ -125,7 +125,9 @@ class PlayerEngine(
                 put("position", positionSeconds())
                 put("paused", player?.playWhenReady == false)
             })
-        }.player = controller
+        }
+        controller = if (request.gameOverlay) timeline else PlaybackNavigation(timeline, action)
+        surface.attach(request, action).player = controller
         val mediaItem = MediaItem.Builder()
             .setUri(request.url)
             .setMimeType(request.mimeType)

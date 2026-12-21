@@ -8,10 +8,9 @@ export function useNativePlaybackExtras({
   trickplayManifest,
   previewSession,
   cancelAdvance,
-  hasNextPlaybackItem,
+  navigationControlState,
   contentType,
   uuid,
-  nextPlaybackItemData,
   qualityChoices,
   selectedQuality,
   sessionId,
@@ -30,39 +29,51 @@ export function useNativePlaybackExtras({
       sprites: preview.urls.map((url) => ({ url })),
     }
   })
-  const desktopNext = computed(() => {
-    if (cancelAdvance.value || !hasNextPlaybackItem.value || contentType.value !== 'episode')
-      return null
-    return playbackExtras(uuid.value, null, null, [], 0, nextPlaybackItemData.value)
+  const upcoming = computed(() => {
+    const navigation = navigationControlState.value
+    return !cancelAdvance.value && navigation.hasNextEpisode && contentType.value === 'episode'
+      ? navigation.nextEpisodeData
+      : null
   })
+  const desktopNext = computed(() =>
+    upcoming.value ? playbackExtras(uuid.value, null, null, [], 0, upcoming.value) : null,
+  )
 
   watch(
     [
       trickplayManifest,
       qualityChoices,
       selectedQuality,
-      nextPlaybackItemData,
+      navigationControlState,
+      upcoming,
+      uuid,
       sessionId,
+      nativeSurfaceRequested,
       () => nativePlayer.state.value.loaded,
-      cancelAdvance,
+      () => nativePlayer.state.value.itemGuid,
     ],
     () => {
       const state = nativePlayer.state.value
       if (!nativeSurfaceRequested.value || !state.loaded || state.itemGuid !== uuid.value) return
-      const next =
-        contentType.value === 'episode' && !cancelAdvance.value ? nextPlaybackItemData.value : null
+      const { showEpisodeControls, hasPreviousEpisode, hasNextEpisode } =
+        navigationControlState.value
       const extras = playbackExtras(
         uuid.value,
         sessionId.value,
         trickplayManifest.value,
         qualityChoices.value,
         selectedQuality.value,
-        next,
+        upcoming.value,
       )
+      // The end-of-episode countdown can be cancelled independently of manual navigation.
+      if (showEpisodeControls) {
+        extras.navigation = { previous: hasPreviousEpisode, next: hasNextEpisode }
+      }
       getNativePlayer()
         ?.playbackExtras?.(extras)
         .catch((e) => logger.debug('Player extras unavailable', e))
     },
+    { immediate: true },
   )
 
   return { desktopSprites, desktopNext }

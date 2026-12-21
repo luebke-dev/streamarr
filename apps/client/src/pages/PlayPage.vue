@@ -1034,6 +1034,8 @@ const { retry:desktopRetry, recover:recoverDesktop, discard:discardNext, prepare
 function handleNativeAction({ action, index, position, paused }) {
   if (!nativeSurfaceRequested.value || switchingSurface) return
   if (action === 'handoff') return openPlayerDialog(true)
+  if (action === 'previousItem' && hasPreviousPlaybackItem.value) return playPreviousPlaybackItem()
+  if (action === 'nextItem' && hasNextPlaybackItem.value) return playNextPlaybackItem()
   if (action === 'cancel') cancelAdvance.value = true
   if (action === 'next' && hasNextPlaybackItem.value) return onVideoEnded()
   if (action === 'quality' && Number.isInteger(index) && index >= 0 &&
@@ -1649,8 +1651,8 @@ const { onPlayerMounted, onPlayerReady, onTimeUpdate, onVideoEnded, trickplayMan
   })
 
 const { desktopSprites, desktopNext } = useNativePlaybackExtras({
-  trickplayManifest, previewSession, cancelAdvance, hasNextPlaybackItem, contentType,
-  uuid, nextPlaybackItemData, qualityChoices, selectedQuality, sessionId,
+  trickplayManifest, previewSession, cancelAdvance, navigationControlState, contentType,
+  uuid, qualityChoices, selectedQuality, sessionId,
   nativePlayer, nativeSurfaceRequested,
 })
 
