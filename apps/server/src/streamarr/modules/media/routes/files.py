@@ -3,8 +3,7 @@ import logging
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, HTTPException, Query
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.api.dependencies import (
@@ -14,6 +13,7 @@ from streamarr.api.dependencies import (
 )
 from streamarr.api.utils import resolve_media_path
 from streamarr.modules.auth.security.dependencies import get_current_superuser
+from streamarr.modules.computing.services.delivery import media_response
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.libraries.types import get_library_type_for_media_item_type
 from streamarr.modules.media.models.media import (
@@ -34,6 +34,8 @@ router = APIRouter()
 _FALLBACK_DOWNLOAD_ROOTS = (
     Path("/library"),
     Path("/downloads"),
+    Path("/usenet-downloads"),
+    Path("/torrent-downloads"),
     Path("/cache"),
 )
 
@@ -63,6 +65,7 @@ async def _allowed_download_roots(
 
 @router.get("/{item_guid}/files/{file_guid}/download")
 async def download_media_file(
+    request: Request,
     db: DatabaseSession,
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
@@ -91,7 +94,8 @@ async def download_media_file(
     resolved_path = _resolve_download_path(media_file.file_path, allowed_roots)
     filename = _safe_file_name(media_file.file_name, media_file.file_path)
 
-    return FileResponse(
+    return await media_response(
+        request,
         resolved_path,
         filename=filename,
         media_type="application/octet-stream",

@@ -123,7 +123,15 @@ async def discover_internal_downloaders(current_user: CurrentSuperuser):
 _PROVIDER_FILE = Path("/run/streamarr-nntp/provider.json")
 
 
-class ProviderSettings(BaseModel):
+class UsenetTuning(BaseModel):
+    # A missing field keeps the installed downloader's default. Older clients
+    # may edit the credentials without knowing about these options.
+    pipeline_requests: int | None = Field(default=None, ge=1, le=16, strict=True)
+    max_concurrent_jobs: int | None = Field(default=None, ge=1, le=16, strict=True)
+    direct_unpack: bool | None = Field(default=None, strict=True)
+
+
+class ProviderSettings(UsenetTuning):
     host: str = Field(min_length=1, max_length=253, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9.-]*$")
     port: int = Field(ge=1, le=65535)
     tls: bool = True
@@ -151,14 +159,22 @@ def _read_provider() -> ProviderUpdate | None:
         raise HTTPException(503, "Cannot read NNTP configuration") from None
 
 
-@router.get("/internal/usenet", response_model=ProviderSettings | None)
+@router.get(
+    "/internal/usenet",
+    response_model=ProviderSettings | None,
+    response_model_exclude_none=True,
+)
 def read_provider(current_user: CurrentSuperuser):
     if not os.access(_PROVIDER_FILE.parent, os.W_OK):
         raise HTTPException(503, "NNTP configuration directory unavailable")
     return _read_provider()
 
 
-@router.put("/internal/usenet", response_model=ProviderSettings)
+@router.put(
+    "/internal/usenet",
+    response_model=ProviderSettings,
+    response_model_exclude_none=True,
+)
 def save_provider(update: ProviderUpdate, current_user: CurrentSuperuser):
     previous = _read_provider()
     if not update.password or not update.password.get_secret_value():
@@ -171,7 +187,11 @@ def save_provider(update: ProviderUpdate, current_user: CurrentSuperuser):
     password = update.password.get_secret_value()
     if len(password) > 1024 or any(char in password for char in "\r\n\0"):
         raise HTTPException(422, "Invalid password")
-    data = update.model_dump(exclude={"password"})
+    data = update.model_dump(exclude={"password"}, exclude_none=True)
+    if previous:
+        for field in UsenetTuning.model_fields:
+            if field not in data and (value := getattr(previous, field)) is not None:
+                data[field] = value
     tmp = None
     try:
         with tempfile.NamedTemporaryFile(dir=_PROVIDER_FILE.parent, delete=False, mode="w") as file:

@@ -24,6 +24,9 @@ from streamarr.modules.playback.services.availability import check_availability
 from streamarr.shared.extra_data import load_extra_data
 
 
+pytestmark = pytest.mark.usefixtures("media_runner")
+
+
 async def collection(db, root):
     now = datetime.now(UTC)
     library = Library(

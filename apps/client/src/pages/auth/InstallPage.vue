@@ -294,6 +294,7 @@
 </template>
 <script>
 import SetupGraphics from 'src/components/SetupGraphics.vue'
+import { useGpuRefresh } from 'src/components/gpuChoices'
 import { defineComponent, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -369,12 +370,27 @@ export default defineComponent({
       checks.value = {}
     }
 
+    const readChecks = async (key) => {
+      const wizard = await getInstallWizard(key)
+      return wizard.steps.find((item) => item.id === 'system')?.details || {}
+    }
+    useGpuRefresh(
+      () => (step.value === 2 ? checks.value.graphics?.devices : undefined),
+      async () => {
+        const key = setupKey.value
+        if (!unlocked.value || loading.value || !key) return
+        const result = await readChecks(key)
+        if (key === setupKey.value && unlocked.value && step.value === 2 && !loading.value) {
+          checks.value = result
+        }
+      },
+    )
+
     const unlockSetup = async () => {
       loading.value = true
       error.value = ''
       try {
-        const wizard = await getInstallWizard(setupKey.value)
-        checks.value = wizard.steps.find((item) => item.id === 'system')?.details || {}
+        checks.value = await readChecks(setupKey.value)
         unlocked.value = true
       } catch (err) {
         if (err.response?.status === 403) {

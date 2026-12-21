@@ -18,6 +18,9 @@ from streamarr.infrastructure.search.elasticsearch import ElasticsearchService
 from streamarr.modules.libraries.services.library_scanner import LibraryScanner
 
 
+pytestmark = pytest.mark.usefixtures("media_runner")
+
+
 def make_epub(path):
     with ZipFile(path, "w") as archive:
         archive.writestr("unused.opf", "<package/>")

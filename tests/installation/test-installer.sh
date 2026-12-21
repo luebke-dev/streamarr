@@ -9,13 +9,22 @@ DATA_DIR=$tmp/data
 write_docker_compose
 cmp "$tmp/docker-compose.yml" "$SCRIPT_DIR/docker/docker-compose.yml"
 cd "$tmp"
-unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG CHROMAPRINT_IMAGE
+unset COMPOSE_FILE COMPOSE_PROFILES IMAGE_TAG COMPOSE_ENV_FILES
+cmp "$tmp/gaming.yaml" "$SCRIPT_DIR/docker/gaming.yaml"
+cmp "$tmp/runner.yaml" "$SCRIPT_DIR/docker/runner.yaml"
+cmp "$tmp/runner-gaming.yaml" "$SCRIPT_DIR/docker/runner-gaming.yaml"
+cmp "$tmp/transcoding.yaml" "$SCRIPT_DIR/docker/transcoding.yaml"
+[ "$(grep -c '^[A-Z_]*=' "$SCRIPT_DIR/docker/.env.example")" = 4 ]
+test ! -f .env
 docker compose config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-assert set(services)=={"init","migrate","frontend","backend","worker","scheduler","db","redis"}
+assert set(services)=={"init","migrate","frontend","backend","worker","scheduler","db","redis",
+                       "lightrays","link-gateway","torrent-downloader","usenet-downloader"}
 for name,svc in services.items():
     assert not svc.get("privileged")
+    assert svc.get("network_mode") != "host"
+    assert not svc.get("profiles")
     assert not any("docker.sock" in v["target"] for v in svc.get("volumes",[]))
     if name not in ("init","migrate"):
         assert svc["healthcheck"],name
@@ -23,7 +32,23 @@ for name,svc in services.items():
         assert not svc.get("ports"),name
 for name in ("backend", "frontend", "worker", "scheduler", "migrate"):
     assert services[name]["image"].endswith(":main"), name
-assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":main")
+assert services["lightrays"]["image"].endswith(":main")
+assert services["backend"]["environment"]["LIGHTRAYS_URL"]=="http://lightrays:8009"
+assert services["lightrays"]["environment"]["LIGHTRAYS_GAME_CONTAINERS"]=="0"
+assert services["lightrays"]["environment"]["LIGHTRAYS_MEDIA_ENABLED"]=="1"
+assert services["backend"]["environment"]["STREAMARR_MEDIA_PROXY"]=="nginx"
+for target in ["/library","/temp","/cache","/downloads","/usenet-downloads","/torrent-downloads"]:
+    def mount(service):
+        return next(v for v in services[service]["volumes"] if v["target"]==target)
+    assert mount("backend")["source"]==mount("lightrays")["source"]
+    assert bool(mount("lightrays").get("read_only"))==(target not in ["/temp","/cache"])
+assert services["torrent-downloader"]["environment"]["ENABLE_DHT"]=="false"
+def providers(svc):
+    return [v for v in svc.get("volumes",[]) if v["target"]=="/run/streamarr-nntp"]
+assert {n for n,s in services.items() if providers(s)}=={"backend","usenet-downloader"}
+assert not providers(services["backend"])[0].get("read_only")
+assert providers(services["usenet-downloader"])[0]["read_only"]
+assert providers(services["backend"])[0]["source"]==providers(services["usenet-downloader"])[0]["source"]
 assert services["frontend"]["ports"][0]["host_ip"]=="127.0.0.1"
 assert services["backend"]["depends_on"]["migrate"]["condition"]=="service_completed_successfully"
 assert services["db"]["depends_on"]["init"]["condition"]=="service_completed_successfully"
@@ -34,17 +59,19 @@ import json,sys
 services=json.load(sys.stdin)["services"]
 for name in ("backend","migrate","frontend","lightrays","worker","scheduler","torrent-downloader","usenet-downloader"):
     assert services[name]["image"].endswith(":beta"),name
-assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":beta")
+assert services["lightrays"]["image"].endswith(":beta")
 '
+write_env_file
+test "$(wc -l <.env)" = 4
+mv .env minimal.env
 ENABLE_ELASTICSEARCH=true
-ENABLE_LIGHTRAYS=true
-ENABLE_SABNZBD=true
 write_env_file
 test "$(stat -c %a .env)" = 600
 grep -qx "IMAGE_TAG=main" .env
 if (write_env_file) >/dev/null 2>&1; then exit 1; fi
+printf "UNRELATED_TEST_SECRET=canary\nUSENET_PASSWORD=canary\nLIGHTRAYS_TURN_PASSWORD=canary\n" >>.env
 docker compose config --services | sort >actual
-printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsearch lightrays sabnzbd | sort | diff -u - actual
+printf '%s\n' init frontend backend db redis scheduler worker migrate elasticsearch lightrays link-gateway usenet-downloader torrent-downloader | sort | diff -u - actual
 docker compose --profile '*' config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
@@ -54,15 +81,48 @@ for name in ("torrent-downloader","usenet-downloader"):
     state = next(v for v in services[name]["volumes"] if v["target"] == "/data")
     assert state["type"] == "bind" and state["source"].endswith("/"+name.split("-")[0]+"/data")
 for svc in services.values():
+    assert "canary" not in str(svc.get("environment", {}))
+    assert not svc.get("env_file")
     for port in svc.get("ports",[]):
         assert port["host_ip"]=="127.0.0.1"
 '
-DOCKER_GID=998 docker compose -f docker-compose.yml -f "$SCRIPT_DIR/docker/transcoding.yaml" config --format json | python3 -c '
+docker compose -f docker-compose.yml -f "$SCRIPT_DIR/docker/transcoding.yaml" config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
+runner=services["lightrays"]
+assert runner["environment"]["LIGHTRAYS_MEDIA_RUNTIME"]=="docker"
+assert any(v["target"]=="/var/run/docker.sock" for v in runner["volumes"])
 for name in ("backend","worker"):
     targets={v["target"] for v in services[name]["volumes"]}
-    assert {"/var/run/docker.sock","/library","/keys"} <= targets
+    assert {"/library","/keys"} <= targets
+    assert "/var/run/docker.sock" not in targets
     assert services[name]["environment"]["REDIS_URL"]
 '
-echo 'Standalone, installer, optional profiles and transcoding override passed'
+docker compose -f docker-compose.yml -f gaming.yaml -f transcoding.yaml config --format json | python3 -c '
+import json,sys
+services=json.load(sys.stdin)["services"]
+runner=services["lightrays"]
+assert runner["network_mode"]=="host"
+assert not runner.get("privileged") and any(v["target"]=="/var/run/docker.sock" for v in runner["volumes"])
+assert runner["environment"]["LIGHTRAYS_ALLOWED_MOUNT_PREFIXES"].endswith("/library/games")
+assert services["backend"]["environment"]["LIGHTRAYS_URL"]=="http://host.docker.internal:8009"
+for name,svc in services.items():
+    if name!="lightrays":
+        assert not any(v["target"]=="/var/run/docker.sock" for v in svc.get("volumes",[]))
+assert services["backend"]["environment"]["REDIS_URL"]
+'
+docker compose -f runner.yaml -f runner-gaming.yaml config --format json | python3 -c '
+import json, sys, os
+services=json.load(sys.stdin)["services"]
+assert list(services)==["lightrays"]
+runner=services["lightrays"]
+assert not runner.get("ports") and runner["network_mode"]=="host"
+assert runner["environment"]["LIGHTRAYS_API_BIND_ADDR"]=="127.0.0.1"
+assert runner["environment"]["LIGHTRAYS_GAME_CONTAINERS"]=="1"
+mounts = {m["target"]: m["source"] for m in runner["volumes"]}
+assert mounts["/run/lightrays"] == os.path.join(os.getcwd(), "runner-runtime")
+assert mounts["/state/lightrays"] == os.path.join(os.getcwd(), "runner-state")
+assert mounts["/state/lightrays/apps_state"].endswith("/lightrays/state/apps_state")
+assert "/var/run/docker.sock" in mounts
+'
+echo 'Standalone, installer, service isolation and hardware overrides passed'

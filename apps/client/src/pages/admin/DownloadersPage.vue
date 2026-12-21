@@ -3,6 +3,11 @@
     <div class="text-h4 q-mb-md">{{ $t('adminDownloaders.title') }}</div>
     <div class="text-subtitle1 text-grey-7 q-mb-lg">{{ $t('adminDownloaders.subtitle') }}</div>
 
+    <q-card flat bordered class="q-mb-lg">
+      <q-card-section>
+        <InternalDownloaders :downloaders="allDownloaders" @adopt="editor.open($event)" />
+      </q-card-section>
+    </q-card>
     <q-card flat bordered>
       <q-card-section>
         <div class="row q-col-gutter-md q-mb-md">
@@ -113,16 +118,19 @@ import {
   deleteDownloader as deleteDownloaderRequest,
 } from 'src/services/acquisitionAdminService'
 import { useI18n } from 'vue-i18n'
+import InternalDownloaders from 'src/components/admin/InternalDownloaders.vue'
 import DownloaderDialog from 'src/components/admin/DownloaderDialog.vue'
 import { useAdminCrudList } from 'src/composables/useAdminCrudList'
 import { useCachedClientPagination } from 'src/composables/useCachedClientPagination'
 import ConfirmDeleteDialog from 'src/components/ConfirmDeleteDialog.vue'
 const { t } = useI18n()
+const allDownloaders = ref([])
 
 const { paginate: paginateDownloaders, invalidate: invalidateDownloadersCache } =
   useCachedClientPagination({
     loadAll: async () => {
-      return await listDownloaders()
+      allDownloaders.value = await listDownloaders()
+      return allDownloaders.value
     },
     matchFilter: (row, needle) =>
       (row.label && row.label.toLowerCase().includes(needle)) ||

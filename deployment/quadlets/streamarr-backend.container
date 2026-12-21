@@ -5,21 +5,19 @@ After=streamarr-postgres.service streamarr-redis.service streamarr-elasticsearch
 Requires=streamarr-migrate.service
 
 [Container]
-Image=registry.gitlab.com/streamarr.media/backend:latest
+Image=ghcr.io/luebke-dev/streamarr-backend:main
 ContainerName=streamarr-backend
 
 # Attach to the shared network so the other units resolve this one by name.
 Network=streamarr.network
 
 # Secrets & host paths (POSTGRES_PASSWORD, SECRET_KEY, DATA_DIR,
-# PROJECT_ROOT, ...) are injected from this file. Create it with mode 0600,
+# ...) are injected from this file. Create it with mode 0600,
 # owned by root. See deployment/README.md.
 EnvironmentFile=/etc/streamarr/streamarr.env
 
 Exec=uv run uvicorn streamarr.runtime.api:app --host 0.0.0.0 --port 8000 --workers 2
 
-SecurityLabelDisable=true
-PodmanArgs=--privileged
 
 PublishPort=8000:8000
 
@@ -30,27 +28,14 @@ Environment=ELASTICSEARCH_HOST=streamarr-elasticsearch
 Environment=ELASTICSEARCH_PORT=9200
 Environment=SECRET_KEY=${SECRET_KEY}
 Environment=LIGHTRAYS_URL=http://streamarr-lightrays:8080
-Environment=LIGHTRAYS_JWT_SECRET=${LIGHTRAYS_JWT_SECRET}
 Environment=DOWNLOADER_WEBHOOK_SECRET=${DOWNLOADER_WEBHOOK_SECRET}
-# Absolute HOST path to the install dir — used to bind-mount media into FFmpeg
-# transcoding containers spawned via the docker socket. Must match .env.example.
-Environment=PROJECT_ROOT=${PROJECT_ROOT}
 
 # Library mounts
-Volume=${DATA_DIR}/library/movies:/library/movies:rw,z
-Volume=${DATA_DIR}/library/shows:/library/shows:rw,z
-Volume=${DATA_DIR}/library/music:/library/music:rw,z
+Volume=${DATA_DIR}/library:/library:rw,z
 Volume=${DATA_DIR}/sabnzbd/downloads:/downloads:rw,z
 Volume=${DATA_DIR}/sabnzbd/incomplete:/incomplete:rw,z
 Volume=${DATA_DIR}/cache:/cache:rw,z
 Volume=${DATA_DIR}/temp:/temp:rw,z
-# Container runtime socket. Needed to bind-mount media into FFmpeg transcode
-# containers. Podman serves the same API on its own socket; on a Podman host
-# mount that path here instead and the in-container default keeps working:
-#   rootful:  /run/podman/podman.sock
-#   rootless: /run/user/0/podman/podman.sock
-# If Podman refuses an SELinux label on a socket, drop the trailing :z.
-Volume=/var/run/docker.sock:/var/run/docker.sock:rw,z
 
 [Service]
 Restart=unless-stopped

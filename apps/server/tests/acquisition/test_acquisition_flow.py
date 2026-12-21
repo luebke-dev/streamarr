@@ -437,6 +437,7 @@ async def test_request_download_import(
         )
 
 
+@pytest.mark.usefixtures("media_runner")
 @pytest.mark.parametrize("scenario", ["music"])
 async def test_music_play_search_download_import(
     scenario, db_session, test_user, monkeypatch, local_transfer
@@ -577,7 +578,7 @@ async def test_music_play_search_download_import(
 
 def test_native_priority_and_compose_paths(monkeypatch):
     from streamarr.modules.downloads.routes.webhooks import map_download_path
-    from streamarr.modules.computing.services.computing import build_media_volumes
+    import yaml
     from streamarr.modules.downloads.services.downloader import DownloaderService
 
     native = SimpleNamespace(type="usenet_downloader")
@@ -588,18 +589,16 @@ def test_native_priority_and_compose_paths(monkeypatch):
     assert not DownloaderService.compatible_clients(others[1:], "nzb")
     monkeypatch.delenv("DOWNLOADER_MOUNT_MAP", raising=False)
     monkeypatch.setenv("STREAMARR_COMPOSE", "true")
-    monkeypatch.setattr(
-        "streamarr.modules.computing.services.computing._running_in_kubernetes",
-        lambda: False,
-    )
-    monkeypatch.setattr(
-        "streamarr.modules.computing.services.computing._data_root", lambda: "/data"
-    )
     path = map_download_path("usenet", "/downloads/movie/video.mkv")
     assert path == "/usenet-downloads/movie/video.mkv"
-    assert (
-        build_media_volumes(include_downloads=True)["/data/usenet/downloads"]
-        == "/usenet-downloads"
+    manifest = (
+        Path(__file__).resolve().parents[4] / "deployment/docker/docker-compose.yml"
     )
+    services = yaml.safe_load(manifest.read_text())["services"]
+    for service in ("backend", "worker", "lightrays"):
+        assert any(
+            "/usenet/downloads:/usenet-downloads:" in mount
+            for mount in services[service]["volumes"]
+        )
     monkeypatch.delenv("STREAMARR_COMPOSE")
     assert map_download_path("usenet", "/downloads/movie") == "/downloads/movie"

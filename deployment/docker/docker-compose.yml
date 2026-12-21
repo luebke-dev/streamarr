@@ -11,26 +11,24 @@ x-check: &check
 x-app: &app
   image: *backend-image
   restart: unless-stopped
-  env_file:
-    - path: .env
-      required: false
+  # Compose resolves .env on the host. Pass only named settings to services.
   environment:
     POSTGRES_USER: ${POSTGRES_USER:-streamarr}
     POSTGRES_DB: ${POSTGRES_DB:-streamarr}
     REDIS_URL: redis://redis:6379/0
     ELASTICSEARCH_HOST: ${ELASTICSEARCH_HOST:-elasticsearch}
     APP_URL: ${APP_URL:-http://localhost:${FRONTEND_PORT:-3000}}
-    PROJECT_ROOT: ${PROJECT_ROOT:-}
-    CHROMAPRINT_IMAGE: ${CHROMAPRINT_IMAGE:-${REGISTRY:-ghcr.io/luebke-dev}/streamarr-fingerprint:${IMAGE_TAG:-main}}
+    STREAMARR_MEDIA_PROXY: nginx
     STREAMARR_COMPOSE: "true"
     STREAMARR_DATA_HOST: ${DATA_DIR:-./data}
     STREAMARR_PUSH_BRIDGE_URL: ${STREAMARR_PUSH_BRIDGE_URL-https://api.streamarr.luebke.dev/push}
-    LIGHTRAYS_URL: ${LIGHTRAYS_URL:-http://host.docker.internal:${LIGHTRAYS_PORT:-8009}}
+    LIGHTRAYS_URL: http://lightrays:8009
+    STREAMARR_CLOUD_URL: ${STREAMARR_CLOUD_URL:-}
+    STREAMARR_LINK_GATEWAY: ${STREAMARR_LINK_GATEWAY:-}
+    TRUSTED_PROXY_COUNT: ${TRUSTED_PROXY_COUNT:-1}
     LIGHTRAYS_STATE_DIR: /state/lightrays
     STREAMARR_ARTWORK_CACHE_ENABLED: ${STREAMARR_ARTWORK_CACHE_ENABLED:-true}
     STREAMARR_ARTWORK_CACHE_DIR: /cache/artwork
-  extra_hosts:
-    - host.docker.internal:host-gateway
   entrypoint: &run
     - /app/.venv/bin/python
     - -c
@@ -39,36 +37,19 @@ x-app: &app
       from pathlib import Path
       from urllib.parse import quote
       env = os.environ
-      for key in ('POSTGRES_PASSWORD','SECRET_KEY','LIGHTRAYS_JWT_SECRET','DOWNLOADER_WEBHOOK_SECRET','METRICS_TOKEN'):
+      required = ['POSTGRES_PASSWORD', 'SECRET_KEY']
+      if sys.argv[1] not in ('taskiq', 'alembic'):
+          required.extend(['LIGHTRAYS_JWT_SECRET', 'DOWNLOADER_WEBHOOK_SECRET', 'METRICS_TOKEN'])
+      for key in required:
           env[key] = Path('/keys',key).read_text()
       user,password,db = (quote(env[k],safe='') for k in ('POSTGRES_USER','POSTGRES_PASSWORD','POSTGRES_DB'))
       env['DATABASE_URL'] = f'postgresql+asyncpg://{user}:{password}@db:5432/{db}'
       root = Path(env['STREAMARR_DATA_HOST'])
-      if Path('/var/run/docker.sock').exists() and not root.is_absolute():
-          raise SystemExit('Set DATA_DIR to an absolute host directory for Docker transcoding')
-      if not root.is_absolute() and env.get('PROJECT_ROOT'):
-          root = Path(env['PROJECT_ROOT']) / root
       if root.is_absolute():
-          for name in ('movies','shows','music','books'):
-              env.setdefault('LIBRARY_' + name.upper() + '_HOST', str(root/'library'/name))
           env.setdefault('LIGHTRAYS_GAMES_LIBRARY_HOST',str(root/'library/games'))
           env.setdefault('LIGHTRAYS_GAMING_STORAGE_HOST',str(root/'users'))
       executable = '/app/.venv/bin/' + sys.argv[1]
       os.execv(executable, [executable, *sys.argv[2:]])
-  volumes: &media
-    - ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
-    - ${DATA_DIR:-./data}/usenet/provider:/run/streamarr-nntp:rw,z
-    - ${DATA_DIR:-./data}/secrets/cloud:/state/cloud:rw,z
-    - ${DATA_DIR:-./data}/library:/library:rw,z
-    - ${DATA_DIR:-./data}/users:/user-data:rw,z
-    - ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:rw,z
-    - ${DATA_DIR:-./data}/sabnzbd/incomplete:/incomplete:rw,z
-    - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
-    - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
-    - ${DATA_DIR:-./data}/cache:/cache:rw,z
-    - ${DATA_DIR:-./data}/temp:/temp:rw,z
-    - ${DATA_DIR:-./data}/backups:/backups:rw,z
-    - ${LIGHTRAYS_HOST_STATE_DIR:-${DATA_DIR:-./data}/lightrays/state}:/state/lightrays:ro,z
   depends_on:
     migrate: *ready
     redis:
@@ -103,7 +84,7 @@ services:
             return path
         keys = directory('secrets')
         keys.chmod(0o700)
-        for group in ('app','db','gaming','downloads','metrics'):
+        for group in ('app','core','db','gaming','downloads','metrics'):
             directory('secrets/'+group)
         for name,group in [('POSTGRES_PASSWORD','db'),('SECRET_KEY','app'),('LIGHTRAYS_JWT_SECRET','gaming'),('DOWNLOADER_WEBHOOK_SECRET','downloads'),('METRICS_TOKEN','metrics')]:
             path = keys/'app'/name
@@ -120,7 +101,12 @@ services:
                 value = supplied or secrets.token_hex(32)
             if not value.strip() or value.lower() in ('changeme','change-this-to-a-long-random-string') or '\n' in value:
                 raise SystemExit(f'Replace the placeholder in {name}')
-            for dest in {path,keys/group/name}:
+            destinations = {path,keys/group/name}
+            if name in ('POSTGRES_PASSWORD','SECRET_KEY'):
+                destinations.add(keys/'core'/name)
+            for dest in destinations:
+                if dest.is_symlink():
+                    raise SystemExit('Invalid key path')
                 if not dest.exists() or dest.read_text() != value:
                     tmp = dest.with_name('.'+secrets.token_hex(12))
                     with tmp.open('x') as out:
@@ -167,13 +153,27 @@ services:
     restart: "no"
     command: ["alembic","upgrade","head"]
     volumes:
-      - ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
+      - ${DATA_DIR:-./data}/secrets/core:/keys:ro,z
     depends_on:
       db:
         condition: service_healthy
 
   backend:
     <<: *app
+    volumes:
+      - &keys ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
+      - ${DATA_DIR:-./data}/usenet/provider:/run/streamarr-nntp:rw,z
+      - &link-state ${DATA_DIR:-./data}/secrets/cloud:/state/cloud:rw,z
+      - &library ${DATA_DIR:-./data}/library:/library:rw,z
+      - &user-data ${DATA_DIR:-./data}/users:/user-data:rw,z
+      - &legacy-downloads ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:rw,z
+      - &incomplete ${DATA_DIR:-./data}/sabnzbd/incomplete:/incomplete:rw,z
+      - &torrent ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
+      - &usenet ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
+      - &cache ${DATA_DIR:-./data}/cache:/cache:rw,z
+      - &temp ${DATA_DIR:-./data}/temp:/temp:rw,z
+      - &backups ${DATA_DIR:-./data}/backups:/backups:rw,z
+      - &runner-state ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:ro,z
     command: ["uvicorn","streamarr.runtime.api:app","--host","0.0.0.0","--port","8000","--workers","${BACKEND_WORKERS:-2}"]
     healthcheck:
       <<: *check
@@ -181,6 +181,19 @@ services:
 
   worker:
     <<: *app
+    volumes:
+      - *keys
+      - *link-state
+      - *library
+      - *user-data
+      - *legacy-downloads
+      - *incomplete
+      - *torrent
+      - *usenet
+      - *cache
+      - *temp
+      - *backups
+      - *runner-state
     command: ["python","-m","streamarr.runtime.worker"]
     deploy:
       replicas: ${WORKER_REPLICAS:-1}
@@ -192,7 +205,7 @@ services:
     <<: *app
     command: ["taskiq","scheduler","streamarr.runtime.tasks:scheduler"]
     volumes:
-      - ${DATA_DIR:-./data}/secrets/app:/keys:ro,z
+      - ${DATA_DIR:-./data}/secrets/core:/keys:ro,z
     healthcheck: *queue-check
 
   frontend:
@@ -201,15 +214,12 @@ services:
     depends_on:
       backend:
         condition: service_healthy
-    extra_hosts:
-      - host.docker.internal:host-gateway
     configs:
       - source: gateway
         target: /etc/nginx/templates/default.conf.template
     environment:
-      LIGHTRAYS_PORT: "${LIGHTRAYS_PORT:-8009}"
       NGINX_ENTRYPOINT_LOCAL_RESOLVERS: "1"
-      NGINX_ENVSUBST_FILTER: "^(LIGHTRAYS_PORT|NGINX_LOCAL_RESOLVERS)$$"
+      NGINX_ENVSUBST_FILTER: "^NGINX_LOCAL_RESOLVERS$$"
     ports:
       - "${FRONTEND_BIND:-127.0.0.1}:${FRONTEND_PORT:-3000}:3000"
     healthcheck:
@@ -217,7 +227,6 @@ services:
       test: ["CMD","wget","-q","-O","/dev/null","http://127.0.0.1:3000/api/install/status"]
 
   link-gateway:
-    profiles: [link]
     image: docker.io/library/caddy:2-alpine
     restart: unless-stopped
     depends_on:
@@ -228,44 +237,48 @@ services:
     configs:
       - source: link-gateway
         target: /etc/caddy/Caddyfile
+    healthcheck:
+      <<: *check
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9080/health"]
 
+  # Management and configuration always run on the private network.
+  # The default runner handles files and FFmpeg without container privileges.
   lightrays:
-    profiles: [gaming]
     depends_on:
       init: *ready
     entrypoint:
       - /bin/sh
       - -ec
       - |
-        case "$$LIGHTRAYS_HOST_STATE_DIR:$$LIGHTRAYS_HOST_XDG_RUNTIME_DIR" in
-          /*:/*) ;;
-          *) echo "Gaming requires absolute host paths. Set DATA_DIR."; exit 1 ;;
-        esac
+        if [ -n "$${LIGHTRAYS_HOST_STATE_DIR:-}" ]; then
+          case "$$LIGHTRAYS_HOST_STATE_DIR:$$LIGHTRAYS_HOST_XDG_RUNTIME_DIR" in
+            /*:/*) ;;
+            *) echo "Use an absolute DATA_DIR for Docker game sessions."; exit 1 ;;
+          esac
+        fi
         export LIGHTRAYS_JWT_SECRET="$$(cat /keys/LIGHTRAYS_JWT_SECRET)"
         exec /entrypoint.sh
     image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-main}
     restart: unless-stopped
-    privileged: true
-    # Host networking required for WebRTC UDP media streams
-    network_mode: host
     environment:
-      - LIGHTRAYS_API_PORT=${LIGHTRAYS_PORT:-8009}
-      - LIGHTRAYS_CORS_ORIGINS=${LIGHTRAYS_CORS_ORIGINS:-*}
-      # Admin-managed relay and session settings live in the state directory.
-      # Host paths for game container bind mounts (Docker-in-Docker).
-      # These MUST be absolute paths because they are passed to the Docker API
-      # from inside the lightrays container.
-      - LIGHTRAYS_HOST_XDG_RUNTIME_DIR=${LIGHTRAYS_HOST_XDG_RUNTIME_DIR:-${DATA_DIR:-./data}/lightrays/runtime}
-      - LIGHTRAYS_HOST_STATE_DIR=${LIGHTRAYS_HOST_STATE_DIR:-${DATA_DIR:-./data}/lightrays/state}
-      - XDG_RUNTIME_DIR=/run/lightrays
-      - LIGHTRAYS_STATE_DIR=/state/lightrays
+      LIGHTRAYS_API_PORT: "8009"
+      LIGHTRAYS_MEDIA_ENABLED: "1"
+      LIGHTRAYS_GAME_CONTAINERS: "0"
+      LIGHTRAYS_CORS_ORIGINS: ""
+      XDG_RUNTIME_DIR: /run/lightrays
+      LIGHTRAYS_STATE_DIR: /state/lightrays
     volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:rw
       - ${DATA_DIR:-./data}/secrets/gaming:/keys:ro,z
-      - ${LIGHTRAYS_HOST_XDG_RUNTIME_DIR:-${DATA_DIR:-./data}/lightrays/runtime}:/run/lightrays:rw,z
-      - ${LIGHTRAYS_HOST_STATE_DIR:-${DATA_DIR:-./data}/lightrays/state}:/state/lightrays:rw,z
-    # ports not needed with network_mode: host — lightrays binds directly
-    # API listens on LIGHTRAYS_PORT (default 8009)
+      - ${DATA_DIR:-./data}/library:/library:ro,z
+      - ${DATA_DIR:-./data}/sabnzbd/downloads:/downloads:ro,z
+      - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:ro,z
+      - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:ro,z
+      - *cache
+      - *temp
+      - ${DATA_DIR:-./data}/lightrays/state:/state/lightrays:rw,z
+    healthcheck:
+      <<: *check
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
 
   sabnzbd:
     profiles: [sabnzbd]
@@ -284,7 +297,6 @@ services:
       - "127.0.0.1:${SABNZBD_PORT:-8080}:8080"
 
   torrent-downloader:
-    profiles: [torrent]
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec torrent-downloader']
@@ -294,27 +306,22 @@ services:
       WEBHOOK_URL: http://backend:8000/api/webhooks/torrent
       MAX_CONCURRENT_DOWNLOADS: "5"
       SEED_RATIO: "0"
-      ENABLE_DHT: ${TORRENT_ENABLE_DHT:-true}
+      ENABLE_DHT: ${TORRENT_ENABLE_DHT:-false}
     volumes:
       - ${DATA_DIR:-./data}/secrets/downloads:/keys:ro,z
       - ${DATA_DIR:-./data}/torrent/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/data:/data:rw,z
-    ports:
-      - "127.0.0.1:${TORRENT_DL_PORT:-3002}:3000"
-      - "127.0.0.1:${TORRENT_DHT_PORT:-6881}:6881/udp"
+    healthcheck:
+      <<: *check
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
 
   usenet-downloader:
-    profiles: [usenet]
     depends_on:
       init: *ready
     entrypoint: ["/bin/sh", "-ec", 'export WEBHOOK_SECRET="$$(cat /keys/DOWNLOADER_WEBHOOK_SECRET)"; exec usenet-downloader']
     image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-usenet:${IMAGE_TAG:-main}
     restart: unless-stopped
-    # Downloaded files must end up owned by the backend's UID: the ffmpeg image
-    # runs the transcode as the *input file's* owner (its wrapper derives
-    # PUID/PGID from the file), and only that UID may write the transcode temp
-    # dir. A mismatch here fails playback with "Permission denied", not a
-    # download error.
+    # Keep downloaded files accessible to both the importer and Lightrays.
     user: "${MEDIA_UID:-1001}:${MEDIA_GID:-1001}"
     environment:
       WEBHOOK_URL: http://backend:8000/api/webhooks/usenet
@@ -331,20 +338,22 @@ services:
       - ${DATA_DIR:-./data}/usenet/downloads:/downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/data:/data:rw,z
       - ${DATA_DIR:-./data}/usenet/provider:/run/streamarr-nntp:ro,z
-    ports:
-      - "127.0.0.1:${USENET_DL_PORT:-3003}:3000"
+    healthcheck:
+      <<: *check
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/3000; printf 'GET /api/health HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
 
   elasticsearch:
     profiles: [search]
     depends_on:
       init: *ready
-    image: docker.elastic.co/elasticsearch/elasticsearch:${ES_IMAGE_TAG:-9.2.0}
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.2.0
     restart: unless-stopped
     environment:
       - discovery.type=single-node
       - xpack.security.enabled=false
       - xpack.monitoring.collection.enabled=false
-      - ES_JAVA_OPTS=-Xms${ES_HEAP_SIZE:-512}m -Xmx${ES_HEAP_SIZE:-512}m
+    # Elasticsearch derives its JVM heap from the container memory limit.
+    mem_limit: 1g
     ulimits:
       memlock:
         soft: -1
@@ -373,6 +382,10 @@ configs:
               protocols h1 h2
           }
       }
+      http://127.0.0.1:9080 {
+          bind 127.0.0.1
+          respond /health 200
+      }
       https:// {
           tls {
               on_demand
@@ -390,8 +403,7 @@ configs:
       }
   gateway:
     content: |
-      # The Docker nginx entrypoint expands LIGHTRAYS_PORT. Keep the SPA and API
-      # on the same origin so the setup wizard, cookies and WebSockets work together.
+      # Keep the SPA, media, API and WebSocket signaling on the same origin.
       map $$http_upgrade $$connection_upgrade {
           default upgrade;
           '' close;
@@ -426,8 +438,57 @@ configs:
           proxy_read_timeout 3600s;
           proxy_buffering off;
 
+          # Only a successfully authorized API response can enter here. The
+          # handle is single-use, unrelated to the client's playback token.
+          location ~ "^/_streamarr/media/(https?)/([a-zA-Z0-9.:-]+)/([a-f0-9]{32})$$" {
+              internal;
+              set $$media_origin $$1://$$2;
+              set $$grant $$3;
+              proxy_pass_request_headers off;
+              proxy_pass_request_body off;
+              proxy_set_header Content-Length "";
+              proxy_set_header X-Streamarr-Grant $$grant;
+              proxy_set_header Range $$http_range;
+              proxy_set_header If-Range $$http_if_range;
+              proxy_set_header If-Modified-Since $$http_if_modified_since;
+              proxy_set_header If-Unmodified-Since $$http_if_unmodified_since;
+              proxy_ssl_verify on;
+              proxy_ssl_server_name on;
+              proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+              proxy_pass $$media_origin/api/media/read;
+          }
+          # Resolve the session owner on every handshake. Never forward cookies or
+          # other Streamarr credentials to an additional Lightrays host.
+          location = /api/lightrays/signal-target {
+              internal;
+              proxy_pass_request_headers off;
+              proxy_pass_request_body off;
+              proxy_set_header Content-Length "";
+              proxy_set_header Authorization $$http_authorization;
+              proxy_set_header Sec-WebSocket-Protocol $$http_sec_websocket_protocol;
+              proxy_set_header X-Streamarr-Signal-Path $$request_uri;
+              set $$signaling http://backend:8000;
+              proxy_pass $$signaling/api/lightrays/signal-target;
+          }
           location /api/lightrays-ws/ {
-              proxy_pass http://host.docker.internal:$${LIGHTRAYS_PORT};
+              auth_request /api/lightrays/signal-target;
+              auth_request_set $$runner $$upstream_http_x_streamarr_runner;
+              proxy_pass_request_headers off;
+              proxy_http_version 1.1;
+              proxy_set_header Host $$proxy_host;
+              proxy_set_header Upgrade $$http_upgrade;
+              proxy_set_header Connection $$connection_upgrade;
+              proxy_set_header Authorization $$http_authorization;
+              proxy_set_header Sec-WebSocket-Key $$http_sec_websocket_key;
+              proxy_set_header Sec-WebSocket-Version $$http_sec_websocket_version;
+              proxy_set_header Sec-WebSocket-Protocol $$http_sec_websocket_protocol;
+              proxy_set_header Origin $$http_origin;
+              proxy_ssl_verify on;
+              proxy_ssl_server_name on;
+              proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+              proxy_read_timeout 3600s;
+              proxy_send_timeout 3600s;
+              proxy_pass $$runner$$request_uri;
           }
           location /api/ {
               set $$backend http://backend:8000;

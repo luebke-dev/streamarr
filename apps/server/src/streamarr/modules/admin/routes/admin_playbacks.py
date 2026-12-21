@@ -23,7 +23,7 @@ from streamarr.modules.devices.schemas.device import DeviceCommandCreate
 from streamarr.modules.devices.services import commands
 from streamarr.modules.gaming.services import session_control
 from streamarr.modules.gaming.services.lightrays import (
-    create_lightrays_token,
+    preview_ticket,
     request_companion_stop,
 )
 from streamarr.modules.playback.services import scene_preview
@@ -68,12 +68,7 @@ async def active_playbacks(
     await media_details(db, rows)
     for game in games:
         if (game.get("devices") or 0) > 0:
-            ticket = create_lightrays_token(
-                game["user_id"],
-                expires_minutes=1,
-                scope="lightrays:ws",
-                session_id=f"preview:{game['session_id']}",
-            )
+            ticket = await preview_ticket(game["user_id"], game["session_id"])
             rows.append(
                 {
                     **{k: v for k, v in game.items() if k != "companion"},

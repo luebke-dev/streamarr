@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 from streamarr.core.config import settings
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.auth.security.jwt_handler import jwt_handler
+from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.services.lightrays import _user_set_key, owned_sessions
 from streamarr.modules.settings.services.store import SettingsService
 
@@ -400,7 +401,10 @@ async def sync_owner(
     if not explicit and not previous and not await redis.exists(_user_set_key(owner)):
         return
     async with redis.lock(PREFIX + "lock:" + owner, timeout=40, blocking_timeout=2):
-        rows, _ = await owned_sessions(owner)
+        try:
+            rows, _ = await owned_sessions(owner, require_complete=True)
+        except runners.Unavailable:
+            return
         current = fingerprint(rows, policy)
         if current == await redis.get(state):
             return

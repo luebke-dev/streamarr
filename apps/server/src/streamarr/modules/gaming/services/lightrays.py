@@ -1,5 +1,6 @@
 """Lightrays cloud gaming service — HTTP client for the Lightrays WebRTC server."""
 
+import asyncio
 import json
 import logging
 import os
@@ -17,13 +18,14 @@ from streamarr.infrastructure.http.http import (
     host_key,
     request_with_resilience,
 )
+from streamarr.modules.computing.services import runners
 
 logger = logging.getLogger(__name__)
 
 
-def _breaker_key() -> str:
+def _breaker_key(host: runners.Host) -> str:
     """Per-host circuit-breaker key for the Lightrays service."""
-    return f"lightrays:{host_key(LIGHTRAYS_URL)}"
+    return f"lightrays:{host_key(host.url)}"
 
 
 # Lightrays owns the actual timeout. Keep the Redis record for the longest
@@ -63,6 +65,7 @@ def create_lightrays_token(
     scope: str | None = None,
     *,
     session_id: str | None = None,
+    secret: str | None = None,
 ) -> str:
     """Create a short-lived JWT for authenticating with Lightrays.
 
@@ -72,7 +75,8 @@ def create_lightrays_token(
     request — is visible rather than silent.
     """
     global _warned_missing_secret
-    if not LIGHTRAYS_JWT_SECRET:
+    key = LIGHTRAYS_JWT_SECRET if secret is None else secret
+    if not key:
         if not _warned_missing_secret:
             logger.warning(
                 "LIGHTRAYS_JWT_SECRET is not set; sending UNAUTHENTICATED "
@@ -92,15 +96,33 @@ def create_lightrays_token(
         payload["scope"] = scope
     if session_id:
         payload["sid"] = session_id
-    return jwt.encode(payload, LIGHTRAYS_JWT_SECRET, algorithm="HS256")
+    return jwt.encode(payload, key, algorithm="HS256")
 
 
-def _auth_headers(user_id: str, *, scope: str | None = None) -> dict[str, str]:
-    """Return Authorization header for backend→Lightrays API calls."""
-    if not LIGHTRAYS_JWT_SECRET:
-        return {}
-    token = create_lightrays_token(user_id, expires_minutes=5, scope=scope)
-    return {"Authorization": f"Bearer {token}"}
+async def session_host(session_id: str, record: dict | None = None) -> runners.Host:
+    """Keep control, TURN, previews and reconnect on the owner even when it drains."""
+    if record is None:
+        record = await get_session_record(session_id)
+    ident = (record or {}).get("runner_id", runners.PRIMARY)
+    if ident == runners.PRIMARY:
+        return runners.builtin()
+    return await runners.by_id(ident)
+
+
+async def select_game_host() -> runners.Host:
+    choices = await runners.candidates("gaming", fresh=True)
+    if not choices:
+        raise runners.Unavailable("No eligible game runner is available")
+    return choices[0]
+
+
+async def preview_ticket(owner: str, sid: str) -> str | None:
+    try:
+        node = await session_host(sid)
+        return node.token(owner, "lightrays:ws", session_id=f"preview:{sid}", minutes=1)
+    except runners.Unavailable:
+        # Keep the user's session list available even without a preview.
+        return None
 
 
 async def launch_session(
@@ -155,6 +177,10 @@ async def launch_session(
     """
     if not user_id:
         user_id = "streamarr-backend"
+    node = await select_game_host() if media_id is not None else runners.builtin()
+    if media_id is not None:
+        choice = node.policy.gaming_gpu
+        render_node = "software" if choice == "cpu" else "gpu:" + choice
 
     # Fail closed on the security-sensitive launch shape. A launch carrying an
     # admin-vetted ``docker_image`` / ``app_mounts`` proves that vetting to
@@ -172,7 +198,7 @@ async def launch_session(
     limits = runner_limits(app_env or {})
     fps = min(fps, limits.pop("fps", fps))
     bitrate_kbps = min(bitrate_kbps, limits.pop("bitrate_kbps", bitrate_kbps))
-    if (docker_image or app_mounts or limits) and not LIGHTRAYS_JWT_SECRET:
+    if (docker_image or app_mounts or limits) and not node.secret:
         raise RuntimeError(
             "Refusing to launch a container with a custom docker_image/app_mounts "
             "while LIGHTRAYS_JWT_SECRET is unset: the request would be "
@@ -246,10 +272,10 @@ async def launch_session(
         write=10.0,
         pool=10.0,
     )
-    async with httpx.AsyncClient(timeout=launch_timeout) as client:
+    async with httpx.AsyncClient(timeout=launch_timeout, trust_env=False) as client:
         resp = await request_with_resilience(
             lambda: client.post(
-                f"{LIGHTRAYS_URL}/api/launch",
+                f"{node.url}/api/launch",
                 json=payload,
                 # `lightrays:image` marks the backend as having vetted the
                 # container image server-side (it always comes from an
@@ -257,11 +283,11 @@ async def launch_session(
                 # override, never from the end user), which the Lightrays S-C1
                 # gate requires for any `docker_image`.
                 headers={
-                    **_auth_headers(user_id, scope="lightrays:image"),
+                    **(node.headers(user_id, "lightrays:image") if node.secret else {}),
                     **({"X-Streamarr-Media-Id": media_id} if media_id else {}),
                 },
             ),
-            breaker_key=_breaker_key(),
+            breaker_key=_breaker_key(node),
             # Non-idempotent POST: only retry when the request provably never
             # reached the server, so we never launch a duplicate session.
             retry_exceptions=CONNECT_ONLY_EXCEPTIONS,
@@ -271,8 +297,9 @@ async def launch_session(
         )
         resp.raise_for_status()
         data = resp.json()
-        ws_url = data.get("ws_url") or f"/api/lightrays-ws/{data.get('session_id', '')}"
-        data["websocket_url"] = _browser_websocket_url(ws_url)
+        data["websocket_url"] = session_websocket_url(
+            data.get("session_id", ""), node.id, data.get("ws_url")
+        )
         logger.info("Lightrays session launched session_id=%s", data.get("session_id"))
 
     # Optional atomic bookkeeping: record the session and roll back the launch
@@ -281,7 +308,10 @@ async def launch_session(
         session_id = data.get("session_id")
         try:
             await record_session(
-                user_id=user_id, session_id=session_id, media_id=media_id
+                user_id=user_id,
+                session_id=session_id,
+                media_id=media_id,
+                runner_id=node.id,
             )
         except Exception as exc:
             logger.error(
@@ -289,13 +319,15 @@ async def launch_session(
                 session_id,
                 exc,
             )
-            await _rollback_launch(session_id, user_id=user_id)
+            await _rollback_launch(session_id, user_id=user_id, node=node)
             raise
 
     return data
 
 
-async def _rollback_launch(session_id: str | None, *, user_id: str) -> None:
+async def _rollback_launch(
+    session_id: str | None, *, user_id: str, node: runners.Host
+) -> None:
     """Best-effort cleanup of a launched-but-unrecorded Lightrays session.
 
     Releases any partial Redis bookkeeping and asks Lightrays to tear down the
@@ -313,7 +345,7 @@ async def _rollback_launch(session_id: str | None, *, user_id: str) -> None:
             exc_info=True,
         )
     try:
-        await stop_session(session_id, user_id=user_id)
+        await stop_session(session_id, user_id=user_id, node=node, end=True)
     except Exception:
         logger.warning(
             "rollback: failed to stop orphaned lightrays session_id=%s",
@@ -421,17 +453,45 @@ async def update_session_context(sid: str, values: dict, device: dict | None = N
                 continue
 
 
+async def _game_snapshots(
+    user: str, scope: str
+) -> tuple[list[dict], dict[str, list], set[str]]:
+    """Collect live sessions from every runner, including hosts draining games."""
+    hosts = await runners.hosts()
+
+    async def fetch(node):
+        if not node.secret:
+            return None
+        try:
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
+                response = await client.get(
+                    f"{node.url}/api/sessions", headers=node.headers(user, scope)
+                )
+                response.raise_for_status()
+                result = response.json()
+                sessions = [dict(row, runner_id=node.id) for row in result["sessions"]]
+                if not all(isinstance(row.get("session_id"), str) for row in sessions):
+                    return None
+                return sessions, result.get("ice_servers", [])
+        except (httpx.HTTPError, ValueError, TypeError, KeyError):
+            return None
+
+    snapshots = await asyncio.gather(*(fetch(h) for h in hosts))
+    rows, ice, unavailable = [], {}, set()
+    for node, snapshot in zip(hosts, snapshots, strict=True):
+        if snapshot is None:
+            unavailable.add(node.id)
+        else:
+            rows.extend(snapshot[0])
+            ice[node.id] = snapshot[1]
+    if hosts and not ice:
+        raise runners.Unavailable("Game runners unavailable")
+    return rows, ice, unavailable
+
+
 async def monitored_sessions(admin_id: str) -> list[dict]:
     """Read the live workload list without reserving, repairing or releasing slots."""
-    if not LIGHTRAYS_JWT_SECRET:
-        return []
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        response = await client.get(
-            f"{LIGHTRAYS_URL}/api/sessions",
-            headers=_auth_headers(admin_id, scope="lightrays:monitor"),
-        )
-        response.raise_for_status()
-        rows = response.json()["sessions"]
+    rows, _, _ = await _game_snapshots(admin_id, "lightrays:monitor")
     if not rows:
         return []
 
@@ -441,13 +501,17 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
     async with redis.pipeline(transaction=False) as pipe:
         for row in rows:
             key = _session_key(row["session_id"])
-            pipe.hmget(key, "user_id", "started_at")
+            pipe.hmget(key, "user_id", "started_at", "runner_id")
             pipe.hmget(f"{key}:context", *fields, "media", "media_updated_at")
         records = await pipe.execute()
 
     now = time.time()
     items = []
-    for row, (owner, start), sample in zip(rows, records[::2], records[1::2], strict=True):
+    for row, (owner, start, pinned), sample in zip(
+        rows, records[::2], records[1::2], strict=True
+    ):
+        if pinned and pinned != row["runner_id"]:
+            continue
         item = {
             k: row.get(k)
             for k in ("session_id", "user_id", "title", "devices", "input_idle_seconds", "target_kbps")
@@ -474,36 +538,28 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
 
 
 async def owned_sessions(
-    user_id: str, *, previews: bool = False
+    user_id: str, *, previews: bool = False, require_complete: bool = False
 ) -> tuple[list[dict], list[dict]]:
     """Intersect the live owner-scoped workload list with Streamarr's media records."""
-    if not LIGHTRAYS_JWT_SECRET:
-        return [], []
-    async with httpx.AsyncClient(timeout=5.0) as client:
-        response = await client.get(
-            f"{LIGHTRAYS_URL}/api/sessions",
-            headers=_auth_headers(
-                user_id,
-                scope="lightrays:list lightrays:preview"
-                if previews
-                else "lightrays:list",
-            ),
-        )
-        response.raise_for_status()
-        data = response.json()
-
+    scope = "lightrays:list lightrays:preview" if previews else "lightrays:list"
+    rows, ice, unavailable = await _game_snapshots(user_id, scope)
     redis = await get_redis()
     items = []
-    for row in data["sessions"]:
+    for row in rows:
         sid = row["session_id"]
         record = await get_session_record(sid)
         # The idle-timeout Redis entry can expire during long, active games.
         if not record and row.get("media_id"):
             await record_session(
-                user_id=user_id, session_id=sid, media_id=row["media_id"]
+                user_id=user_id,
+                session_id=sid,
+                media_id=row["media_id"],
+                runner_id=row["runner_id"],
             )
             record = await get_session_record(sid)
         if not record or record["user_id"] != user_id or not record.get("media_id"):
+            continue
+        if record.get("runner_id", runners.PRIMARY) != row["runner_id"]:
             continue
         if row.get("media_id") and row["media_id"] != record["media_id"]:
             continue
@@ -525,15 +581,27 @@ async def owned_sessions(
         )
     # A shared game's final disconnect can expire entirely inside Lightrays.
     # Only reconcile after a successful live snapshot. Exclude launches in flight.
-    live = {row["session_id"] for row in data["sessions"]}
+    live = {row["session_id"] for row in rows}
     key = _user_set_key(user_id)
     now = time.time()
-    for value in await redis.zrangebyscore(key, "-inf", now - 60):
+    check_recent = bool(unavailable and require_complete)
+    for value, started in await redis.zrangebyscore(
+        key, "-inf", now if check_recent else now - 60, withscores=True
+    ):
         sid = value.decode() if isinstance(value, bytes) else value
         if sid.startswith("reserve:"):
             continue
         if sid not in live:
-            await redis.zrem(key, sid)
+            if unavailable:
+                prior = await get_session_record(sid)
+                if not prior or prior.get("runner_id", runners.PRIMARY) in unavailable:
+                    if require_complete:
+                        # Keep the last notification until the owner host can
+                        # confirm that the session really ended.
+                        raise runners.Unavailable("Incomplete game snapshot")
+                    continue
+            if started <= now - 60:
+                await redis.zrem(key, sid)
         else:
             # Keep long-running sessions in the concurrency count. XX and
             # EXPIRE cannot resurrect a stop that raced the live snapshot.
@@ -542,24 +610,38 @@ async def owned_sessions(
             pipe.expire(key, SESSION_BOOKKEEPING_SECONDS + 60)
             pipe.expire(_session_key(sid), SESSION_BOOKKEEPING_SECONDS + 60)
             await pipe.execute()
-    return items, data.get("ice_servers", [])
+    # Per-session relay requests resolve fresh TURN data on their own host.
+    return items, ice.get(runners.PRIMARY, next(iter(ice.values()), []))
 
 
-def session_websocket_url(session_id: str) -> str:
-    return _browser_websocket_url(f"/api/lightrays-ws/{session_id}")
+def session_websocket_url(
+    session_id: str, runner_id: str = runners.PRIMARY, ws_url: str | None = None
+) -> str:
+    # Remote hosts use the Streamarr proxy. Never send a join ticket to an
+    # address supplied by an additional runner, including on reconnect.
+    path = f"/api/lightrays-ws/{session_id}"
+    return (
+        _browser_websocket_url(ws_url or path) if runner_id == runners.PRIMARY else path
+    )
 
 
 async def stop_session(
-    session_id: str, *, user_id: str, admin: bool = False, end: bool = False
+    session_id: str,
+    *,
+    user_id: str,
+    admin: bool = False,
+    end: bool = False,
+    node: runners.Host | None = None,
 ) -> dict:
     """Stop an active Lightrays streaming session."""
     logger.info("Stopping Lightrays session session_id=%s", session_id)
-    async with httpx.AsyncClient(timeout=30.0) as client:
+    node = node or await session_host(session_id)
+    async with httpx.AsyncClient(timeout=30.0, trust_env=False) as client:
         resp = await request_with_resilience(
             lambda: client.post(
-                f"{LIGHTRAYS_URL}/api/stop",
+                f"{node.url}/api/stop",
                 json={"session_id": session_id},
-                headers=_auth_headers(
+                headers=node.headers(
                     user_id,
                     scope="lightrays:admin lightrays:end"
                     if admin and end
@@ -568,7 +650,7 @@ async def stop_session(
                     else ("lightrays:admin" if admin else None),
                 ),
             ),
-            breaker_key=_breaker_key(),
+            breaker_key=_breaker_key(node),
         )
         resp.raise_for_status()
         logger.info("Lightrays session stopped session_id=%s", session_id)
@@ -578,15 +660,16 @@ async def stop_session(
 async def get_stats(session_id: str, *, user_id: str, admin: bool = False) -> dict:
     """Get container stats for an active Lightrays session."""
     logger.debug("Fetching Lightrays stats for session_id=%s", session_id)
-    async with httpx.AsyncClient(timeout=5.0) as client:
+    node = await session_host(session_id)
+    async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
         resp = await request_with_resilience(
             lambda: client.get(
-                f"{LIGHTRAYS_URL}/api/stats/{session_id}",
-                headers=_auth_headers(
+                f"{node.url}/api/stats/{session_id}",
+                headers=node.headers(
                     user_id, scope="lightrays:admin" if admin else None
                 ),
             ),
-            breaker_key=_breaker_key(),
+            breaker_key=_breaker_key(node),
         )
         resp.raise_for_status()
         return resp.json()
@@ -668,7 +751,9 @@ async def release_session_slot(user_id: str, token: str) -> None:
     await r.zrem(_user_set_key(user_id), token)
 
 
-async def record_session(*, user_id: str, session_id: str, media_id: str) -> float:
+async def record_session(
+    *, user_id: str, session_id: str, media_id: str, runner_id: str = runners.PRIMARY
+) -> float:
     """Record a freshly-launched lightrays session for ``user_id``.
 
     Returns the start timestamp (epoch seconds) so callers can correlate
@@ -688,6 +773,7 @@ async def record_session(*, user_id: str, session_id: str, media_id: str) -> flo
         mapping={
             "user_id": user_id,
             "media_id": media_id,
+            "runner_id": runner_id,
             "started_at": str(started_at),
         },
     )
@@ -751,25 +837,30 @@ def _browser_websocket_url(ws_url: str) -> str:
     return urlunparse(parsed._replace(scheme=scheme))
 
 
-async def _runner_request(admin_id: str, *, settings: dict | None = None) -> dict:
-    if not LIGHTRAYS_JWT_SECRET:
+async def _runner_request(
+    admin_id: str, *, settings: dict | None = None, host: str = runners.PRIMARY
+) -> dict:
+    node = runners.builtin() if host == runners.PRIMARY else await runners.by_id(host)
+    if not node.secret:
         raise RuntimeError("Runner administration requires signed requests")
     write = settings is not None
     action, scope = ("settings", "configure") if write else ("inventory", "inventory")
     async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
         response = await client.request(
             "PUT" if write else "GET",
-            f"{LIGHTRAYS_URL}/api/runner-{action}",
-            headers=_auth_headers(admin_id, scope=f"lightrays:{scope}"),
+            f"{node.url}/api/runner-{action}",
+            headers=node.headers(admin_id, scope=f"lightrays:{scope}"),
             json=settings,
         )
         response.raise_for_status()
         return response.json()
 
 
-async def runner_inventory(admin_id: str) -> dict:
-    return await _runner_request(admin_id)
+async def runner_inventory(admin_id: str, host: str = runners.PRIMARY) -> dict:
+    return await _runner_request(admin_id, host=host)
 
 
-async def save_runner_settings(admin_id: str, settings: dict) -> dict:
-    return await _runner_request(admin_id, settings=settings)
+async def save_runner_settings(
+    admin_id: str, settings: dict, host: str = runners.PRIMARY
+) -> dict:
+    return await _runner_request(admin_id, settings=settings, host=host)

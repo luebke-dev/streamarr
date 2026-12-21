@@ -1,20 +1,16 @@
 """Tests for play service – covers uncovered lines."""
 
-import json
 import uuid
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.modules.computing.services.computing import ComputingService
 from streamarr.modules.playback.services.play import (
-    CodecNegotiationResult,
-    PlayAction,
     _match_language,
+    _probe_video_with_computing_service,
     _structure_probe_data,
-    build_stream_info,
-    extract_source_info,
     negotiate_codecs,
     prefetch_next_episode,
     resolve_play_action,
@@ -455,97 +451,38 @@ class TestResolvePlayAction:
 
 class TestProbeVideoWithComputingService:
     @pytest.mark.asyncio
-    async def test_probe_timeout(self, db_session: AsyncSession):
-        """Probe times out after max_wait."""
-        from streamarr.modules.playback.services.play import _probe_video_with_computing_service
-        import asyncio
-
-        mock_computing = MagicMock()
-        mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
-        mock_computing.__aexit__ = AsyncMock(return_value=False)
-        mock_computing.start_task = AsyncMock(return_value="task-123")
-        mock_computing.get_task_status = AsyncMock(return_value="running")
-        mock_computing.stop_task = AsyncMock()
-        mock_computing.delete_task = AsyncMock()
-
-        with patch("streamarr.modules.transcoding.services.transcode_lifecycle._get_base_library_path", new_callable=AsyncMock, return_value="/data"), \
-             patch("streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService", return_value=mock_computing), \
-             patch("asyncio.sleep", new_callable=AsyncMock):
-            result = await _probe_video_with_computing_service("/library/movies/test.mkv", db_session)
-
-        assert result is None
+    @pytest.mark.parametrize("reason", [TimeoutError, RuntimeError, None])
+    async def test_unavailable_probe(self, reason):
+        with patch.object(
+            ComputingService, "probe_media_file", side_effect=reason, return_value=None
+        ) as probe:
+            assert (
+                await _probe_video_with_computing_service("/library/test.mkv", object())
+                is None
+            )
+            probe.assert_awaited_once_with("/library/test.mkv")
 
     @pytest.mark.asyncio
-    async def test_probe_failed_task(self, db_session: AsyncSession):
-        """Probe returns None when task fails."""
-        from streamarr.modules.playback.services.play import _probe_video_with_computing_service
-
-        mock_computing = MagicMock()
-        mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
-        mock_computing.__aexit__ = AsyncMock(return_value=False)
-        mock_computing.start_task = AsyncMock(return_value="task-123")
-        mock_computing.get_task_status = AsyncMock(return_value="failed")
-        mock_computing.get_task_logs = AsyncMock(return_value="error: file not found")
-        mock_computing.delete_task = AsyncMock()
-
-        with patch("streamarr.modules.transcoding.services.transcode_lifecycle._get_base_library_path", new_callable=AsyncMock, return_value="/data"), \
-             patch("streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService", return_value=mock_computing):
-            result = await _probe_video_with_computing_service("/library/movies/test.mkv", db_session)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_probe_json_decode_error(self, db_session: AsyncSession):
-        """Probe returns None on JSON decode error (line 597-598)."""
-        from streamarr.modules.playback.services.play import _probe_video_with_computing_service
-
-        mock_computing = MagicMock()
-        mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
-        mock_computing.__aexit__ = AsyncMock(return_value=False)
-        mock_computing.start_task = AsyncMock(return_value="task-123")
-        mock_computing.get_task_status = AsyncMock(return_value="completed")
-        mock_computing.get_task_logs = AsyncMock(return_value="not valid json{{{")
-        mock_computing.delete_task = AsyncMock()
-
-        with patch("streamarr.modules.transcoding.services.transcode_lifecycle._get_base_library_path", new_callable=AsyncMock, return_value="/data"), \
-             patch("streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService", return_value=mock_computing):
-            result = await _probe_video_with_computing_service("/library/movies/test.mkv", db_session)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_probe_empty_output(self, db_session: AsyncSession):
-        """Probe returns None when output is empty."""
-        from streamarr.modules.playback.services.play import _probe_video_with_computing_service
-
-        mock_computing = MagicMock()
-        mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
-        mock_computing.__aexit__ = AsyncMock(return_value=False)
-        mock_computing.start_task = AsyncMock(return_value="task-123")
-        mock_computing.get_task_status = AsyncMock(return_value="completed")
-        mock_computing.get_task_logs = AsyncMock(return_value="   ")
-        mock_computing.delete_task = AsyncMock()
-
-        with patch("streamarr.modules.transcoding.services.transcode_lifecycle._get_base_library_path", new_callable=AsyncMock, return_value="/data"), \
-             patch("streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService", return_value=mock_computing):
-            result = await _probe_video_with_computing_service("/library/movies/test.mkv", db_session)
-
-        assert result is None
-
-    @pytest.mark.asyncio
-    async def test_probe_general_exception(self, db_session: AsyncSession):
-        """Probe returns None on general exception (line 600)."""
-        from streamarr.modules.playback.services.play import _probe_video_with_computing_service
-
-        with patch("streamarr.modules.transcoding.services.transcode_lifecycle._get_base_library_path", new_callable=AsyncMock, side_effect=Exception("boom")):
-            result = await _probe_video_with_computing_service("/library/movies/test.mkv", db_session)
-
-        assert result is None
-
-
-# ---------------------------------------------------------------------------
-# _structure_probe_data (lines 610-619)
-# ---------------------------------------------------------------------------
+    async def test_remote_probe_structured_like_a_library_scan(self):
+        result = {
+            "streams": [
+                {"codec_type": kind, "index": idx, "codec_name": name}
+                for idx, (kind, name) in enumerate(
+                    [("video", "hevc"), ("audio", "aac"), ("subtitle", "ass")]
+                )
+            ],
+            "format": {"duration": "90"},
+        }
+        with patch.object(ComputingService, "probe_media_file", return_value=result):
+            data = await _probe_video_with_computing_service(
+                "/library/test.mkv", object()
+            )
+        assert data["format"]["duration"] == "90"
+        for stream in result["streams"]:
+            assert (
+                data[stream["codec_type"] + "_streams"][0]["codec_name"]
+                == stream["codec_name"]
+            )
 
 
 class TestStructureProbeData:

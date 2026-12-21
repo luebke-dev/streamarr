@@ -1,7 +1,6 @@
 """Unified media service for all content types (movies, shows, games, music, etc.)."""
 
 import asyncio
-import glob
 import logging
 import uuid
 from collections.abc import Callable
@@ -1046,55 +1045,6 @@ class MediaService:
 
     # ==================== CLEANUP ====================
 
-    async def cleanup_temp_files(self, session_id: str) -> dict:
-        """
-        Clean up temporary transcoding files for a session.
-
-        Args:
-            session_id: The transcoding session ID
-
-        Returns:
-            dict with cleanup results
-        """
-        return await asyncio.to_thread(self._cleanup_temp_files, session_id)
-
-    @staticmethod
-    def _cleanup_temp_files(session_id: str) -> dict:
-        result = {
-            "temp_files_deleted": 0,
-            "temp_files_failed": 0,
-            "errors": [],
-        }
-
-        # Find all temp files for this session
-        temp_patterns = [
-            f"/temp/{session_id}.m3u8",
-            f"/temp/{session_id}_*.ts",
-        ]
-
-        for pattern in temp_patterns:
-            temp_files = glob.glob(pattern)
-            for temp_file in temp_files:
-                try:
-                    Path(temp_file).unlink(missing_ok=True)
-                    result["temp_files_deleted"] += 1
-                    logger.debug("Deleted temp file: %s", temp_file)
-                except Exception as e:
-                    result["temp_files_failed"] += 1
-                    result["errors"].append(f"Failed to delete {temp_file}: {e}")
-                    logger.warning("Failed to delete temp file %s: %s", temp_file, e)
-
-        # Trickplay sprites are deliberately *not* cleaned up here: they are
-        # cached per source file, not per session, and are dropped together with
-        # the file they describe (streamarr.modules.playback.services.trickplay.purge).
-
-        logger.info(
-            "Temp cleanup for session %s: deleted %s, failed %s",
-            session_id, result['temp_files_deleted'], result['temp_files_failed']
-        )
-
-        return result
-
     async def path_is_referenced(self, path: str) -> bool:
         """A single physical video can cover multiple episodes."""
         return await self.db.scalar(
@@ -1226,64 +1176,6 @@ class MediaService:
         except Exception as e:
             logger.debug("Could not clean up directories: %s", e)
 
-    async def cleanup_orphaned_temp_files(self, max_age_hours: int = 2) -> dict:
-        """
-        Clean up orphaned temp files that are older than max_age_hours.
-
-        This is a background cleanup job that runs periodically.
-
-        Args:
-            max_age_hours: Maximum age of temp files in hours
-
-        Returns:
-            dict with cleanup results
-        """
-        return await asyncio.to_thread(self._cleanup_orphaned_temp_files, max_age_hours)
-
-    @staticmethod
-    def _cleanup_orphaned_temp_files(max_age_hours: int) -> dict:
-        import time
-
-        result = {
-            "files_scanned": 0,
-            "files_deleted": 0,
-            "errors": [],
-        }
-
-        max_age_seconds = max_age_hours * 3600
-        current_time = time.time()
-
-        try:
-            # Find all .ts and .m3u8 files in /temp
-            temp_files = glob.glob("/temp/*.ts") + glob.glob("/temp/*.m3u8")
-            result["files_scanned"] = len(temp_files)
-
-            for temp_file in temp_files:
-                try:
-                    file_path = Path(temp_file)
-                    file_age = current_time - file_path.stat().st_mtime
-
-                    if file_age > max_age_seconds:
-                        file_path.unlink(missing_ok=True)
-                        result["files_deleted"] += 1
-                        logger.debug(
-                            "Deleted orphaned temp file: %s (age: %.1fh)",
-                            temp_file, file_age / 3600
-                        )
-                except Exception as e:
-                    result["errors"].append(f"Failed to process {temp_file}: {e}")
-
-            logger.info(
-                "Orphaned temp cleanup: scanned %s, deleted %s",
-                result['files_scanned'], result['files_deleted']
-            )
-
-        except Exception as e:
-            result["errors"].append(f"Cleanup error: {e}")
-            logger.error("Error during orphaned temp cleanup: %s", e)
-
-        return result
-
     # ==================== Hierarchical Navigation ====================
 
     async def get_next_sibling(self, item_guid: UUID) -> dict | None:
@@ -1349,40 +1241,28 @@ class MediaService:
         }
 
 
-async def cleanup_stream_on_stop(
-    db: AsyncSession,
-    session_id: str,
-    content_id: str | UUID | None = None,
-    input_path: str | None = None,
+async def cleanup_stream_on_stop(session_id: str) -> dict:
+    """Clean HLS segments only. Library media and shared previews survive a stop."""
+    from streamarr.modules.storage.services.storage_cleanup import (
+        cleanup_session_temp_files,
+    )
+
+    counts = await asyncio.to_thread(cleanup_session_temp_files, session_id)
+    return stream_cleanup_result(
+        session_id, counts["deleted"], counts["errors"], counts.get("details")
+    )
+
+
+def stream_cleanup_result(
+    session_id: str, deleted: int, errors: int, details: list[str] | None = None
 ) -> dict:
-    """
-    Full cleanup when a stream is stopped.
-
-    Cleans up temp transcoding files. We do NOT touch the source media file —
-    it lives on the rclone mount backing multiple future playbacks, and
-    deleting it here propagates a remote delete. The retention task owns
-    source-file lifecycle.
-
-    Args:
-        db: Database session
-        session_id: Transcoding session ID
-        content_id: Media item GUID (kept for API compatibility)
-        input_path: Original file path (kept for API compatibility)
-
-    Returns:
-        dict with all cleanup results
-    """
-    media_service = MediaService(db)
-    result = {
+    """Preserve the player response for both tracked and expired sessions."""
+    return {
         "session_id": session_id,
-        "temp_cleanup": {},
+        "temp_cleanup": {
+            "temp_files_deleted": deleted,
+            "temp_files_failed": errors,
+            "errors": details or [],
+        },
         "library_cleanup": {},
     }
-
-    # Clean up temp files only. The source file is the original rclone-backed
-    # media_file and must survive — retention handles its lifecycle.
-    result["temp_cleanup"] = await media_service.cleanup_temp_files(session_id)
-
-    _ = (content_id, input_path)
-
-    return result

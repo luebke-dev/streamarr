@@ -277,9 +277,12 @@ class TestInitialSetup:
         payload["graphics"] = {"gaming": "cpu", "video": "cpu", "ai": "cpu"}
         assert (await client.post("/api/install/setup", headers=setup_headers, json=payload)).status_code == 200
         service = SettingsService(db_session)
-        assert await service.get("lightrays.render_node") == "software"
+        from streamarr.modules.computing.services import runners
+
+        (primary,) = await runners.registry(db_session)
+        assert primary.id == runners.PRIMARY
+        assert primary.gaming_gpu == primary.video_gpu == "cpu"
         assert await service.get("computing.ai_device") == "cpu"
-        assert await service.get("transcoding.hardware_acceleration") is False
 
     async def test_setup_success_default_site_name(self, setup_headers, client: AsyncClient):
         """When site_name is omitted, defaults to 'Streamarr'."""

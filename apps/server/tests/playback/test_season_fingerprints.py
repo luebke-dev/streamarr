@@ -36,24 +36,17 @@ def test_bad_cache_and_silence():
 
 
 @pytest.mark.asyncio
-async def test_extract_full_prefix_and_cleanup():
+async def test_extract_full_prefix_from_a_typed_analysis():
     provider = AsyncMock()
-    provider.start_task.return_value = "task"
-    provider.get_task_status.return_value = "completed"
-    provider.get_task_logs.return_value = "DURATION=600\nFINGERPRINT=123,456\n"
+    provider.analyze.return_value = b"DURATION=600\nFINGERPRINT=123,456\n"
     path = "/library/shows/a b's.mkv"
     service = ChromaprintService(AsyncMock())
     assert (
         await service._extract_fingerprint(provider, path, 600) == "FINGERPRINT=123,456"
     )
-    assert provider.start_task.call_args.kwargs["command"] == [
-        "fpcalc",
-        "-length",
-        "600",
-        "-raw",
-        path,
-    ]
-    provider.delete_task.assert_awaited_once_with("task")
+    provider.analyze.assert_awaited_once_with(path, "fingerprint", duration=600)
+    provider.analyze.return_value = b"FINGERPRINT=\n"
+    assert await service._extract_fingerprint(provider, path, 600) is None
 
 
 def test_outro_uses_end_card_cluster_not_last_second():

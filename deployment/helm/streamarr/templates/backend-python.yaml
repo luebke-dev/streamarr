@@ -37,7 +37,7 @@ spec:
         # shared library / downloads / temp / users PVCs writable from
         # within the container.
         fsGroup: 1001
-      serviceAccountName: {{ include "streamarr.computeServiceAccountName" . }}
+      automountServiceAccountToken: false
       {{- with .Values.backend.python.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
@@ -83,19 +83,9 @@ spec:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL
               value: {{ include "streamarr.databaseUrlAsync" . | quote }}
-            - name: PROJECT_ROOT
-              value: {{ .Values.persistence.hostPath.base | quote }}
-            - name: COMPUTING_NAMESPACE
-              value: {{ default .Release.Namespace .Values.transcoding.namespace | quote }}
-            - name: COMPUTING_JOB_TTL_SECONDS
-              value: {{ .Values.transcoding.jobTtlSeconds | quote }}
-            {{- with .Values.transcoding.nodeSelector }}
-            - name: COMPUTING_NODE_SELECTOR_JSON
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- with .Values.transcoding.tolerations }}
-            - name: COMPUTING_TOLERATIONS_JSON
-              value: {{ toJson . | quote }}
+            {{- if not .Values.backend.proxy.nginxConfig }}
+            - name: STREAMARR_MEDIA_PROXY
+              value: nginx
             {{- end }}
             - name: LIGHTRAYS_GAMING_STORAGE_CONTAINER
               value: /user-data

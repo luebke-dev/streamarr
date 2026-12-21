@@ -83,8 +83,6 @@ async def test_seek_preserves_initial_transcode_parameters():
         **initial,
         "start_position": 123,
         "session_id": session,
-        "rel_output": f"/temp/{session}.m3u8",
-        "segment_pattern": f"/temp/{session}_%03d.ts",
     }
 
 

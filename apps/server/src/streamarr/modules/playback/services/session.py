@@ -612,7 +612,9 @@ class PlaybackSessionService:
 
         await _enforce_playback_rate_limit(current_user, permissions)
         await _enforce_concurrent_stream_limit(current_user, permissions)
-        await self._terminate_old_session(request.old_session_id)
+        preferred_host = await self._terminate_old_session(
+            request.old_session_id, current_user.guid, media_id
+        )
         selection = _select_playback_streams(
             probe_data=parse_probe_data(file.probe_data),
             current_user=current_user,
@@ -620,6 +622,7 @@ class PlaybackSessionService:
             requested_subtitle_stream_index=request.requested_subtitle_stream_index,
         )
         play_token, session_id = await self._start_seek_session(
+            preferred_host=preferred_host,
             media_item=media_item,
             media_id=media_id,
             content_type=content_type,
@@ -1009,19 +1012,29 @@ class PlaybackSessionService:
         )
 
     async def _launch_transcode(
-        self, *, session_id: str, file: MediaFile, probe: dict | None,
-        selection: StreamSelection, current_user, content_type: str, media_id: UUID,
-        title: str, position: float, codecs: CodecNegotiationResult | SeekMediaRequest,
-        video_bitrate: str | None, audio_bitrate: str | None,
+        self,
+        *,
+        session_id: str,
+        file: MediaFile,
+        probe: dict | None,
+        selection: StreamSelection,
+        current_user,
+        content_type: str,
+        media_id: UUID,
+        title: str,
+        position: float,
+        codecs: CodecNegotiationResult | SeekMediaRequest,
+        video_bitrate: str | None,
+        audio_bitrate: str | None,
         audio_only: bool,
+        preferred_host: str | None = None,
     ) -> None:
         """Map both initial playback and seek decisions to the same HLS job."""
         await start_transcode_container(
+            preferred_host=preferred_host,
             db=self.db,
             input_path=file.file_path,
             hdr_source=_is_hdr_video(probe),
-            rel_output=f"/temp/{session_id}.m3u8",
-            segment_pattern=f"/temp/{session_id}_%03d.ts",
             session_id=session_id,
             start_position=position,
             video_codec=codecs.video_codec,
@@ -1258,18 +1271,25 @@ class PlaybackSessionService:
             )
 
     @staticmethod
-    async def _terminate_old_session(old_session_id: str | None) -> None:
+    async def _terminate_old_session(
+        old_session_id: str | None, user_guid: UUID, media_id: UUID
+    ) -> str | None:
         if not old_session_id:
-            return
+            return None
         try:
-            await get_transcoding_session_service().terminate_session(old_session_id)
-            logger.info("Terminated old transcoding session: %s", old_session_id)
+            sessions = get_transcoding_session_service()
+            old = await sessions.get_session(old_session_id)
+            if (
+                not old
+                or old.user_guid != str(user_guid)
+                or old.content_id != str(media_id)
+            ):
+                return None
+            await sessions.terminate_session(old_session_id)
+            return old.runner_id
         except Exception as exc:
-            logger.debug(
-                "Old session %s cleanup failed or not found: %s",
-                old_session_id,
-                exc,
-            )
+            logger.debug("Old session cleanup failed: %s", type(exc).__name__)
+            return None
 
     async def _start_seek_session(
         self,
@@ -1283,6 +1303,7 @@ class PlaybackSessionService:
         selection: StreamSelection,
         video_bitrate: str | None,
         audio_bitrate: str | None,
+        preferred_host: str | None = None,
     ):
         play_token = await self._create_direct_play_token(
             current_user=current_user,
@@ -1306,6 +1327,7 @@ class PlaybackSessionService:
             video_bitrate=video_bitrate,
             audio_bitrate=audio_bitrate,
             audio_only=not file.width,
+            preferred_host=preferred_host,
         )
         await get_play_token_service().update_session_id(play_token.token, session_id)
         return play_token, session_id

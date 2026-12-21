@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # Only run in the disposable installer project after the browser scan.
 set -euo pipefail
-export TORRENT_ENABLE_DHT=false
-compose() { docker compose --profile usenet --profile torrent "$@"; }
+compose() { docker compose "$@"; }
 state() {
     local service
     for service in torrent-downloader usenet-downloader; do
@@ -10,13 +9,14 @@ state() {
     done
 }
 before=$(state)
-compose up -d --no-deps --force-recreate torrent-downloader usenet-downloader
-for service in torrent-downloader usenet-downloader; do
-    address=$(compose port "$service" 3000)
-    [[ $address == 127.0.0.1:* ]]
-    curl -fsS --retry 20 --retry-delay 1 --retry-all-errors --max-time 5 "http://$address/api/health" |
-        python3 -c 'import json,sys; assert json.load(sys.stdin)["status"]=="ok"'
-done
+compose up -d --wait --wait-timeout 90 --no-deps --force-recreate torrent-downloader usenet-downloader
+compose exec -T backend python - <<'PYTHON'
+import json
+from urllib.request import urlopen
+for service in ("torrent-downloader", "usenet-downloader"):
+    with urlopen(f"http://{service}:3000/api/health",timeout=5) as response:
+        assert json.load(response)["status"] == "ok"
+PYTHON
 after=$(state)
 test "$before" = "$after"
 echo 'Both downloaders reopened their original databases'

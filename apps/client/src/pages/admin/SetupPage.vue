@@ -143,12 +143,12 @@
             dark
             v-if="transcoding !== null"
             :model-value="transcoding"
-            :disable="busy || (!transcoding && !checks.graphics?.docker_ready)"
+            :disable="busy || (!transcoding && !checks.graphics?.video_ready)"
             :label="t('transcodingPage.enableTranscoding')"
             @update:model-value="toggleTranscoding"
           />
-          <p v-if="!checks.graphics?.docker_ready" class="text-grey-5">
-            {{ t('setupGuide.docker_socketHint') }}
+          <p v-if="!checks.graphics?.video_ready" class="text-grey-5">
+            {{ t('setupGuide.media_runnerHint') }}
           </p>
         </div>
         <q-btn

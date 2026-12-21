@@ -681,7 +681,7 @@ export default {
     settings: 'Einstellungen',
     tasks: 'Aufgaben',
     logs: 'Protokolle',
-    gameRuntimes: 'Game Runtimes',
+    gameRuntimes: 'Lightrays',
     lightrays: 'Lightrays',
     parties: 'Parties',
     packages: 'Abo-Pakete',
@@ -708,7 +708,7 @@ export default {
     remoteHint:
       'Dein Server entscheidet, wer sich anmelden darf. Abschalten beendet laufende Tunnel.',
     gateway:
-      'Erfordert einen Link-Edge, das Compose-Profil link und aktivierten Fernzugriff in den Netzwerkeinstellungen.',
+      'Erfordert einen erreichbaren Link-Edge, das Link-Gateway und aktivierten Fernzugriff in den Netzwerkeinstellungen.',
     allowRemote: 'Zugriff aus dem Internet erlauben',
     expose:
       'Soll die Streamarr-Anmeldung unter der Link-Adresse öffentlich erreichbar sein? Prüfe vorher die Benutzerrechte.',
@@ -772,7 +772,74 @@ export default {
     offline: 'Streamarr Link nicht erreichbar oder Anfrage abgelehnt. Bitte aktualisieren.',
     linked: 'Das Konto ist bereits mit einem Server verbunden.',
   },
+  hosts: {
+    intro:
+      'Wähle für jeden Host die Aufgaben und die GPU. Alle Hosts greifen auf dieselben Medien und Arbeitsverzeichnisse zu.',
+    configure: 'Hosts und GPUs verwalten',
+    add: 'Host hinzufügen',
+    remove: 'Host entfernen',
+    online: 'Erreichbar',
+    offline: 'Offline',
+    drain: 'Keine neuen Aufträge',
+    gpuCount: '{count} GPU | {count} GPUs',
+    builtIn: 'Standardhost',
+    alias: 'Anzeigename',
+    address: 'Adresse von Lightrays',
+    secret: 'Signaturschlüssel des Hosts',
+    emptyFirst:
+      'Deaktiviere zuerst alle Aufgaben und warte, bis laufende Sitzungen und Aufträge beendet sind.',
+    offlineHint:
+      'Der Host antwortet nicht. Du kannst seine Aufgaben für neue Aufträge deaktivieren.',
+    tasks: 'Aufgaben',
+    tasksHint: 'Änderungen gelten für neue Aufträge. Laufende Sitzungen bleiben auf ihrem Host.',
+    files: 'Dateien ausliefern',
+    filesHint: 'Direktwiedergabe, Downloads, Videosegmente und Vorschaubilder.',
+    analysis: 'Medienanalyse',
+    analysisHint: 'Dateiinformationen, Vorschaubilder und Audio-Fingerabdrücke erstellen.',
+    video: 'Transcoding',
+    videoHint: 'Bild und Ton für das Wiedergabegerät umwandeln.',
+    gaming: 'Gaming',
+    gamingHint: 'Spiele starten und an deine Geräte streamen.',
+    games: 'Spiele',
+    transcodes: 'Transcodes',
+    ai: 'Lokale KI',
+    notReady: 'Diese Aufgabe ist auf dem Host noch nicht verfügbar.',
+    devices: 'Grafikgeräte',
+    autoHint:
+      'Lightrays erkennt die in Docker freigegebenen Geräte. Die automatische Auswahl verwendet bei Bedarf die CPU.',
+    noTasks: 'Für die aktuellen Aufgaben nicht verwendbar',
+    noGpu: 'Keine GPU freigegeben. Für die Videoumwandlung steht die CPU zur Verfügung.',
+    gamingGpu: 'GPU für Spiele',
+    videoGpu: 'GPU für Transcoding',
+    limit: 'Gleichzeitige Transcodes',
+    limitHint: '0 übernimmt das Host-Limit.',
+    sibling: 'FFmpeg in eigenen Containern',
+    bundled: 'FFmpeg in Lightrays',
+    auto: 'Automatisch',
+    cpu: 'Nur CPU',
+    missing: 'Zugewiesene GPU fehlt',
+    registrationHint:
+      'Gib die interne Adresse des Hosts an. Die API, die Worker und der Webserver müssen ihn erreichen können. Wähle nach dem Verbinden seine Aufgaben.',
+    keyHint:
+      'Verwende einen eigenen Schlüssel mit mindestens 32 Zeichen pro Host. Streamarr speichert ihn verschlüsselt.',
+    confirm:
+      'Möchtest du {name} aus Streamarr entfernen? Die Dateien auf dem Host bleiben erhalten.',
+    pair: 'Verbinden',
+    loadError: 'Hosts konnten nicht geladen werden.',
+    stale: 'Die Einstellungen wurden geändert. Verwirf den Entwurf und lade die Liste erneut.',
+    saveError: 'Speichern fehlgeschlagen. Prüfe, ob die GPU noch verfügbar ist.',
+    alreadyExists: 'Der Host ist bereits registriert oder das Host-Limit ist erreicht.',
+    pairError: 'Verbindung fehlgeschlagen. Prüfe Adresse, Schlüssel und Version von Lightrays.',
+  },
   runner: {
+    hostname: 'Name des Spielservers',
+    nameRequired: 'Gib dem Spielserver einen Namen.',
+    includeLogs: 'Letzte Container-Logs bei Spielende übernehmen',
+    logHint:
+      'Nur zur Diagnose einschalten. Die letzten 80 Zeilen können private Informationen enthalten.',
+    needsDocker:
+      'Lightrays ist erreichbar. Für Spielcontainer fehlt der Docker-Zugriff. Prüfe auf dem Server die Freigabe mit gaming.yaml.',
+    noRuntime: 'Lightrays ist erreichbar. Die Laufzeitumgebung für Spiele ist nicht verfügbar.',
     settings: 'Netzwerk und Serverlimits',
     initialValues:
       'Aktuell gelten die Startwerte von Lightrays. Du kannst sie direkt speichern und danach hier verwalten.',
@@ -871,7 +938,7 @@ export default {
       'Eine Meldung pro Spielpause für den jeweiligen Nutzer. Eingaben auf allen verbundenen Geräten zählen. Das Spiel läuft weiter.',
     idleMinutes: 'Minuten ohne Eingabe',
     idleRange: 'Gib 1 bis 1440 ganze Minuten ein.',
-    title: 'Game Runtimes',
+    title: 'Spielprofile',
     subtitle: 'Container-Images und geteilte Umgebungen, in denen Spiele starten',
     createRuntime: 'Neue Runtime',
     editRuntime: 'Runtime bearbeiten',
@@ -2780,9 +2847,10 @@ export default {
     writableHint: 'Prüfe die Verzeichnisse und die Rechte von UID 1001.',
     space_available: 'Mindestens 1 GiB für den Cache verfügbar',
     space_availableHint: 'Prüfe das Cache-Laufwerk vor dem ersten Scan.',
-    codecTest: 'FFmpeg-Test auf dem Host',
+    codecTest: 'Codec-Test in Lightrays',
     decode: 'Dekodieren',
     encode: 'Kodieren',
+    probing: 'Codecs werden geprüft…',
     untested: 'Kein aktueller Codec-Test',
     passed: 'Test bestanden',
     notPassed: 'Test fehlgeschlagen',
@@ -2790,27 +2858,24 @@ export default {
     keep: 'Serverstandard',
     recommend: 'Empfehlung übernehmen',
     plan: 'Deine Auswahl wird beim Abschluss gespeichert. Du kannst alle Dienste später einrichten.',
-    noEngine:
-      'Für die Umwandlung die Docker-Erweiterung für FFmpeg aktivieren. Direktwiedergabe ist möglich.',
+    noEngine: 'Lightrays meldet keinen verfügbaren Host für die Videoumwandlung.',
     aiHint: 'Optional · Für künftige lokale KI-Aufträge',
     graphics: 'Grafikgeräte und Aufgaben',
-    gpuAccess: 'Direkter Zugriff im API-Container',
-    gpuHost: 'Auf dem Host erkannt, kein direkter API-Zugriff',
+    gpuAccess: 'Für Lightrays verfügbar',
+    gpuHost: 'Dem Runner noch nicht freigegeben',
     encoderCandidate: 'Für Videoumwandlung vorgesehen',
     noDevice: 'Keine Grafikgeräte erkannt',
     videoRole: 'Videoumwandlung',
     cpuRole: 'CPU · Software-Encoding',
     gameRole: 'Gaming',
     gameReady: 'Lightrays bereit · Gerätewahl beim Spielstart',
-    gameUnavailable:
-      'Lightrays ist nicht verbunden. Für Spiele das Compose-Profil „gaming“ aktivieren.',
+    gameUnavailable: 'Lightrays ist nicht erreichbar. Prüfe den Dienst und die Verbindung zur API.',
     directPlay: 'Direktwiedergabe benötigt keine Server-GPU.',
-    gpu: 'Grafikgerät im API-Container sichtbar',
-    gpuHint:
-      'Optional. Direktwiedergabe funktioniert auch ohne GPU. Separate Transcoding-Container können eigene Geräte verwenden.',
-    docker_socket: 'Zugriff auf Docker für Transcoding',
-    docker_socketHint:
-      'Für separate FFmpeg-Container ist die optionale Compose-Erweiterung erforderlich.',
+    gpu: 'Grafikgerät in Lightrays erkannt',
+    gpuHint: 'Für die CPU-Wiedergabe ist keine GPU erforderlich.',
+    media_runner: 'Videoumwandlung mit Lightrays',
+    media_runnerHint:
+      'Prüfe die Verfügbarkeit des Lightrays-Hosts und die Freigabe für Videoumwandlung.',
     free: 'frei im Cache',
     libraries: 'Bibliotheken',
     librariesText:
@@ -2830,7 +2895,14 @@ export default {
     downloaderKey: 'API-Schlüssel oder Passwort',
     downloaderUrl: 'Gib eine HTTP- oder HTTPS-Adresse ohne Zugangsdaten ein.',
     adopt: 'Übernehmen',
-    profileMissing: 'Nicht erreichbar · Compose-Profil {profile}',
+    serviceUnavailable: 'Dienst nicht erreichbar',
+    internalServices: 'Integrierte Downloader',
+    advancedUsenet: 'Erweiterte Einstellungen',
+    pipeline_requests: 'Anfragen pro Verbindung',
+    max_concurrent_jobs: 'Gleichzeitige Downloads',
+    directUnpack: 'Während des Downloads entpacken',
+    advancedUsenetHint:
+      'Änderungen gelten ab dem nächsten Auftrag. Bei beschädigten Archiven sollte die Reparatur vor dem Entpacken erfolgen.',
     connected: 'Eingerichtet',
     detected: 'Automatisch erkannt',
     provider: 'Usenet-Zugang (NNTP)',
@@ -3249,9 +3321,7 @@ export default {
       'Aktiviert die Echtzeit-Transcodierung für Video-Streaming. Wenn deaktiviert, können nur direkt kompatible Dateien abgespielt werden.',
     ffmpegImage: 'FFmpeg Docker Image',
     ffmpegImageHint:
-      'Docker Image für FFmpeg Transcodierung (z.B. lscr.io/linuxserver/ffmpeg:latest)',
-    tempPath: 'Temporäres Verzeichnis',
-    tempPathHint: 'Verzeichnis für temporäre Transcodierungsdateien und HLS-Segmente',
+      'Für separate Docker-Container ist nur lscr.io/linuxserver/ffmpeg mit Tag oder Digest zulässig.',
     // Video
     allowedVideoCodecs: 'Erlaubte Video-Codecs',
     allowedVideoCodecsHint:
@@ -3273,11 +3343,6 @@ export default {
     defaultAudioBitrateHint:
       'Bitrate für Audio-Transcodierung. 128k ist für die meisten Inhalte ausreichend, 256k+ für Musik empfohlen.',
     // Performance
-    hardwareAcceleration: 'Hardware-Beschleunigung',
-    enableHardwareAcceleration: 'Hardware-Beschleunigung aktivieren',
-    hardwareDevice: 'Hardware-Gerät',
-    hardwareDeviceHint:
-      'Gerätepfad für Hardware-Beschleunigung (z.B. /dev/dri/renderD128 für Intel QSV/VA-API)',
     threadCount: 'Threads',
     threadCountHint:
       'Anzahl der CPU-Threads für die Transcodierung. 0 = automatisch (FFmpeg entscheidet basierend auf verfügbaren Kernen).',

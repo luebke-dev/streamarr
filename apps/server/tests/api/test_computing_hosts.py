@@ -1,0 +1,182 @@
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from streamarr.modules.computing.services import runners
+from streamarr.modules.gaming.routes import lightrays
+from streamarr.modules.settings.services.store import SettingsService
+from tests.computing.fixtures import capabilities, gpu, node
+
+URL = "/api/computing/hosts"
+
+
+@pytest.fixture
+def registration():
+    return {
+        "name": "Second host",
+        "url": "https://worker.example.org",
+        "secret": uuid4().hex,
+    }
+
+
+async def test_hosts_only_admin(client, user_headers, registration):
+    for method, suffix in [
+        ("GET", ""),
+        ("POST", ""),
+        ("PUT", "/default"),
+        ("DELETE", "/default"),
+    ]:
+        body = (
+            registration
+            if method == "POST"
+            else {"id": "default"}
+            if method == "PUT"
+            else None
+        )
+        response = await client.request(
+            method, URL + suffix, json=body, headers=user_headers
+        )
+        assert response.status_code == 403
+        assert registration["secret"] not in response.text
+
+
+async def test_verify_before_registering_and_never_serialize_credential(
+    client, db_session, admin_headers, registration, monkeypatch
+):
+    sample = AsyncMock(return_value=None)
+    monkeypatch.setattr(runners.Host, "sample", sample)
+    for invalid in (
+        {"secret": registration["secret"]},
+        dict(registration, url="http://localhost"),
+        dict(registration, secret="short"),
+        dict(registration, other_parameter=True),
+    ):
+        rejected = await client.post(URL, headers=admin_headers, json=invalid)
+        assert rejected.status_code == 422 and invalid["secret"] not in rejected.text
+    sample.assert_not_called()
+    fail = await client.post(URL, headers=admin_headers, json=registration)
+    assert fail.status_code == 422 and registration["secret"] not in fail.text
+    assert len(await runners.registry(db_session)) == 1
+    sample.return_value = capabilities()
+    created = await client.post(URL, headers=admin_headers, json=registration)
+    assert created.status_code == 201
+    assert not created.json()["roles"] and not created.json()["builtin"]
+    assert (
+        await client.post(URL, headers=admin_headers, json=registration)
+    ).status_code == 409
+    listed = await client.get(URL, headers=admin_headers)
+    assert listed.status_code == 200 and "no-store" in listed.headers["cache-control"]
+    assert [i["builtin"] for i in listed.json()] == [True, False]
+    for response in (created, listed):
+        assert registration["secret"] not in response.text
+        assert "sealed" not in response.text and "secret" not in response.text
+    assert registration["secret"] not in str(
+        await SettingsService(db_session).get(runners.STORAGE_KEY)
+    )
+    target = await runners.by_id(created.json()["id"], db_session)
+    assert target.secret == registration["secret"]
+
+
+async def test_per_host_revision_role_and_gpu_validation(
+    client, admin_headers, monkeypatch
+):
+    video = gpu("b", roles=["video"])
+    game = gpu("c", roles=["gaming"])
+    sample = AsyncMock(return_value=capabilities(devices=[video, game]))
+    monkeypatch.setattr(runners.Host, "sample", sample)
+    url = URL + "/default"
+    body = {
+        "id": "default",
+        "roles": ["video", "gaming"],
+        "video_gpu": video.id,
+        "gaming_gpu": game.id,
+        "max_transcodes": 3,
+    }
+    for invalid in [
+        {"video_gpu": game.id},
+        {"gaming_gpu": video.id},
+        {"id": uuid4().hex},
+        {"max_transcodes": -1},
+        {"roles": ["video", "video"]},
+        {"video_gpu": "/dev/dri/renderD128"},
+    ]:
+        assert (
+            await client.put(url, headers=admin_headers, json=body | invalid)
+        ).status_code == 422
+    saved = await client.put(url, headers=admin_headers, json=body)
+    assert saved.status_code == 200 and saved.json()["revision"] == 1
+    assert (
+        saved.json()["gaming_gpu"] == game.id and saved.json()["video_gpu"] == video.id
+    )
+    assert (await client.put(url, headers=admin_headers, json=body)).status_code == 409
+    sample.return_value = None
+    body["revision"] = 1
+    assert (
+        await client.put(
+            url, headers=admin_headers, json=body | {"roles": ["analysis"]}
+        )
+    ).status_code == 409
+    assert (
+        await client.put(url, headers=admin_headers, json=body | {"roles": []})
+    ).status_code == 200
+    assert (await client.delete(url, headers=admin_headers)).status_code == 409
+
+
+async def test_drain_before_delete(client, admin_headers, registration, monkeypatch):
+    sample = AsyncMock(return_value=capabilities())
+    monkeypatch.setattr(runners.Host, "sample", sample)
+    created = await client.post(
+        URL, headers=admin_headers, json={**registration, "roles": ["video"]}
+    )
+    ident = created.json()["id"]
+    url = URL + "/" + ident
+    assert (await client.delete(url, headers=admin_headers)).status_code == 409
+    sample.return_value = capabilities(transcodes=1)
+    assert (
+        await client.put(url, headers=admin_headers, json={"id": ident, "roles": []})
+    ).status_code == 200
+    assert (await client.delete(url, headers=admin_headers)).status_code == 409
+    sample.return_value = capabilities()
+    assert (await client.delete(url, headers=admin_headers)).status_code == 204
+    assert (await client.delete(url, headers=admin_headers)).status_code == 404
+
+
+@pytest.mark.parametrize("preview", [False, True])
+async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket(
+    client, monkeypatch, preview
+):
+    active = node("b", roles=[])
+    sid = uuid4().hex[:16]
+    record = {"user_id": "me", "runner_id": active.id}
+    by_id = AsyncMock(return_value=active)
+    monkeypatch.setattr(lightrays, "get_session_record", AsyncMock(return_value=record))
+    monkeypatch.setattr(runners, "by_id", by_id)
+    route = "/api/lightrays-ws/" + sid + ("/preview" if preview else "")
+    target = "/api/lightrays/signal-target"
+    bound = "preview:" + sid if preview else sid
+    token = active.token("me", "lightrays:ws", session_id=bound)
+    path = {"x-streamarr-signal-path": route}
+    for invalid in [
+        "",
+        active.token("me", "lightrays:ws", session_id="other"),
+        active.token("someone", "lightrays:ws", session_id=bound),
+        active.token("me", "lightrays:media", session_id=bound),
+        active.token("me", "lightrays:ws", session_id=bound, minutes=-5),
+        active.token(
+            "me", "lightrays:ws", session_id=sid if preview else "preview:" + sid
+        ),
+        token + "altered",
+    ]:
+        denied = await client.get(
+            target, headers={**path, "authorization": "Bearer " + invalid}
+        )
+        assert denied.status_code == 403 and "x-streamarr-runner" not in denied.headers
+    for extra in [
+        {"authorization": "Bearer " + token},
+        {"sec-websocket-protocol": "lightrays, " + token},
+    ]:
+        ok = await client.get(target, headers=path | extra)
+        assert ok.status_code == 204 and ok.headers["x-streamarr-runner"] == active.url
+        assert not ok.content
+    by_id.assert_awaited_with(active.id)

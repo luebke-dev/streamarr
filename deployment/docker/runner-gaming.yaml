@@ -1,0 +1,15 @@
+# Layer this over runner.yaml on a trusted additional game host.
+# Keep the runtime sockets and connector settings local. Only the game profiles
+# live on the shared storage, at the same path as on the primary server.
+services:
+  lightrays:
+    extends:
+      file: gaming.yaml
+      service: lightrays
+    ports: !reset []
+    environment:
+      LIGHTRAYS_API_BIND_ADDR: ${RUNNER_BIND:-127.0.0.1}
+      LIGHTRAYS_HOST_XDG_RUNTIME_DIR: ${PWD:?Run Compose from the runner directory}/runner-runtime
+    volumes:
+      - ${PWD:?Run Compose from the runner directory}/runner-runtime:/run/lightrays:rw,z
+      - ${DATA_DIR:?Mount the shared data directory}/lightrays/state/apps_state:/state/lightrays/apps_state:rw,z

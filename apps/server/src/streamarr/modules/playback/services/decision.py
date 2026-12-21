@@ -493,19 +493,8 @@ def build_stream_info(
         label = f"Audio: {audio}" if audio else "Audio transcoding"
         transcoding_reasons.append(f"{label} → {effective_audio_codec}")
 
-    # Detect hardware acceleration (from config or environment)
+    # The runner is chosen at dispatch. Never infer its hardware from the API host.
     hw_accel = None
-    try:
-        from streamarr.modules.computing.services.computing import (
-            detect_hardware_acceleration,
-        )
-
-        hw_config = detect_hardware_acceleration()
-        if hw_config:
-            hw_accel = hw_config.get("type", "").upper() or None
-    except Exception as e:
-        logger.debug("Could not read hardware acceleration config: %s", e)
-
     return {
         "source_file": {
             "file_guid": str(file.guid) if getattr(file, "guid", None) else None,

@@ -95,6 +95,18 @@
         <p>{{ t('runner.hostHelp') }}</p>
         <div class="fields">
           <q-input
+            v-if="typeof form.hostname === 'string'"
+            v-model.trim="form.hostname"
+            class="wide"
+            outlined
+            dense
+            dark
+            required
+            maxlength="80"
+            :disable="busy"
+            :label="t('runner.hostname')"
+          />
+          <q-input
             outlined
             dense
             dark
@@ -112,6 +124,16 @@
             :options="['gamescope', 'sway']"
             :label="t('runner.compositor')"
           />
+        </div>
+        <div v-if="typeof form.dump_container_logs === 'boolean'" class="q-mt-md">
+          <q-toggle
+            dark
+            dense
+            v-model="form.dump_container_logs"
+            :disable="busy"
+            :label="t('runner.includeLogs')"
+          />
+          <p>{{ t('runner.logHint') }}</p>
         </div>
         <div v-if="typeof form.prefer_vulkan === 'boolean'" class="q-mt-sm">
           <q-toggle
@@ -173,6 +195,7 @@ import { useI18n } from 'vue-i18n'
 import { saveRunnerSettings } from 'src/services/gameRuntimesService'
 
 const props = defineProps({
+  host: { type: String, default: 'default' },
   settings: { type: Object, required: true },
   vulkanEncoders: { type: Array, default: () => [] },
 })
@@ -205,7 +228,9 @@ const limits = [
 function reset() {
   form.value = { ...props.settings }
   delete form.value.turn_password_set
-  if (form.value.prefer_vulkan == null) delete form.value.prefer_vulkan
+  for (const key of ['prefer_vulkan', 'hostname', 'dump_container_logs']) {
+    if (form.value[key] == null) delete form.value[key]
+  }
   password.value = ''
   issue.value = ''
   relay.value = Boolean(props.settings.turn_server)
@@ -234,6 +259,7 @@ const problem = computed(() => {
   if (relay.value && !v.turn_server) return 'requiredRelay'
   if (relay.value && !sameRelay.value && Boolean(v.turn_username) !== Boolean(password.value))
     return 'credentialPair'
+  if (v.hostname !== undefined && !v.hostname.trim()) return 'nameRequired'
   if (!v.gow_image) return 'imageRequired'
   if (limits.some(([k, , min, max]) => !Number.isInteger(v[k]) || v[k] < min || v[k] > max))
     return 'range'
@@ -258,7 +284,7 @@ async function save() {
   busy.value = true
   issue.value = ''
   try {
-    const updated = await saveRunnerSettings(body.value)
+    const updated = await saveRunnerSettings(body.value, props.host)
     password.value = ''
     emit('saved', updated)
     $q?.notify?.({ type: 'positive', message: t('common.saved') })

@@ -45,8 +45,6 @@ async def list_my_sessions(
     service = get_transcoding_session_service()
     user_sessions = await service.get_user_sessions(str(current_user.guid))
 
-    from streamarr.modules.transcoding.schemas.transcoding import TranscodingSessionRead
-
     session_reads = [TranscodingSessionRead.from_session(s) for s in user_sessions]
     active_count = sum(1 for s in user_sessions if s.is_active)
 
@@ -154,8 +152,7 @@ async def get_session_logs(
     """
     Get logs from a transcoding session.
 
-    For Kubernetes jobs, retrieves logs from the FFmpeg container.
-    For Docker containers, retrieves logs from the Docker container.
+    Request the job log from the host that owns the session.
     Users can only view logs for their own sessions unless they are superusers.
     """
     service = get_transcoding_session_service()
@@ -187,8 +184,7 @@ async def get_session_status(
     """
     Get detailed status of a transcoding session.
 
-    For Kubernetes jobs, returns job status including completion state.
-    For Docker containers, returns container status.
+    Report the owning Lightrays host, job status and GPU when available.
     """
     service = get_transcoding_session_service()
     session = await service.get_session(session_id)
@@ -226,7 +222,7 @@ async def cleanup_sessions(
     Requires superuser privileges.
     """
     from streamarr.core.database import sessionmanager
-    from streamarr.modules.media.services.media import MediaService
+    from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
 
     result = {
         "stale_sessions_cleaned": 0,
@@ -239,8 +235,8 @@ async def cleanup_sessions(
 
     # Clean up orphaned temp files
     async with sessionmanager.session() as db:
-        cleanup_service = MediaService(db)
-        result["temp_cleanup"] = await cleanup_service.cleanup_orphaned_temp_files(
+        cleanup_service = StorageCleanupService(db)
+        result["temp_cleanup"] = await cleanup_service.cleanup_transcode_temp(
             max_age_hours=2
         )
 

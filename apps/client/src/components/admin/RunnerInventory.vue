@@ -3,8 +3,10 @@
     <q-card-section class="row items-center">
       <q-icon name="mdi-server-network" size="24px" color="primary" class="q-mr-md" />
       <div class="col">
-        <div class="text-subtitle1 text-weight-medium">Lightrays</div>
-        <div class="text-caption text-grey-5" v-if="data">
+        <div class="text-subtitle1 text-weight-medium">
+          {{ data?.settings?.hostname || 'Lightrays' }}
+        </div>
+        <div class="text-caption text-grey-5" v-if="data && gaming">
           {{ data.runtime }} · {{ data.compositor }} · {{ data.apps.length }}
           {{ t('runner.bindings') }}
         </div>
@@ -20,7 +22,10 @@
     </q-card-section>
     <div v-if="failed" class="q-px-md q-pb-md text-amber">{{ t('runner.unavailable') }}</div>
     <template v-if="data">
-      <div class="metrics q-px-md q-pb-md">
+      <p v-if="gaming && data.runtime_available === false" role="status" class="text-amber q-px-md">
+        {{ t(data.runtime === 'Docker' ? 'runner.needsDocker' : 'runner.noRuntime') }}
+      </p>
+      <div v-if="gaming" class="metrics q-px-md q-pb-md">
         <div v-for="[key, value] in metrics" :key="key">
           <div class="text-caption text-grey-5">{{ t('runner.' + key) }}</div>
           <strong>{{ value }}</strong>
@@ -29,6 +34,7 @@
       <RunnerDefaults
         v-if="data.settings"
         :settings="data.settings"
+        :host="host"
         :vulkan-encoders="data.vulkan_encoders"
         @saved="applySettings"
         @refresh="load"
@@ -95,7 +101,11 @@ import { ref, computed, onMounted } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { getRunnerInventory } from 'src/services/gameRuntimesService'
 import RunnerDefaults from './RunnerDefaults.vue'
-const emit = defineEmits(['use-image'])
+const props = defineProps({
+  host: { type: String, default: 'default' },
+  gaming: { type: Boolean, default: true },
+})
+const emit = defineEmits(['use-image', 'saved'])
 const { t } = useI18n()
 const data = ref(null),
   failed = ref(false),
@@ -121,6 +131,7 @@ const filtered = computed(() =>
 )
 function applySettings(settings) {
   if (!data.value) return
+  emit('saved', settings)
   Object.assign(data.value, {
     settings,
     max_sessions: settings.max_sessions_global,
@@ -132,7 +143,7 @@ function applySettings(settings) {
 async function load() {
   busy.value = true
   try {
-    data.value = await getRunnerInventory()
+    data.value = await getRunnerInventory(props.host)
     failed.value = false
   } catch {
     data.value = null

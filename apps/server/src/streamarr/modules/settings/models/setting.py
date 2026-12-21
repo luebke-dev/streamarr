@@ -151,9 +151,6 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     # Transcoding Settings
     "transcoding.enabled": False,
     "transcoding.max_resolution": "1080p",
-    "transcoding.hardware_acceleration": False,
-    "transcoding.hardware_acceleration_device": None,
-    "transcoding.ffmpeg_path": "ffmpeg",
     # Email Settings
     "email.enabled": False,
     "email.smtp_host": "localhost",

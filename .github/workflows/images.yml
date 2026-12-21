@@ -9,7 +9,7 @@ name: Build and publish images
 #
 # What is published, and what deliberately is not:
 #
-#   backend, frontend, lightrays, the three downloaders: pulled by the prod
+#   backend, frontend, lightrays, the two downloaders: pulled by the prod
 #   Compose file (deployment/docker/docker-compose.yml), so they are built and
 #   pushed on every relevant change. The backend image is built once and reused
 #   for migrate/worker/scheduler, which are that Containerfile with a different
@@ -165,11 +165,6 @@ jobs:
             name: streamarr-backend
             context: apps/server
             file: apps/server/Containerfile
-          - image: fingerprint
-            name: streamarr-fingerprint
-            context: images/ffmpeg
-            file: images/ffmpeg/Containerfile
-            target: fingerprint
           - image: frontend
             name: streamarr-frontend
             context: apps/client
@@ -387,7 +382,7 @@ jobs:
             tags="dev main"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          images=(backend frontend fingerprint lightrays torrent usenet retro)
+          images=(backend frontend lightrays torrent usenet retro)
           for image in "${images[@]}"; do
             ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
             docker buildx imagetools inspect "$ref:build-$GITHUB_RUN_ID" >/dev/null
@@ -416,4 +411,4 @@ jobs:
           (cd signed && sha256sum * >SHA256SUMS)
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
             --title "Streamarr ${GITHUB_REF_NAME#v}" --notes "$notes" "${flags[@]}" \
-            compose.yaml streamarr.env.example deployment/docker/{manage.sh,transcoding.yaml,probe-graphics.py} signed/*
+            compose.yaml streamarr.env.example deployment/docker/{manage.sh,gaming.yaml,transcoding.yaml,runner.yaml,runner-gaming.yaml} signed/*

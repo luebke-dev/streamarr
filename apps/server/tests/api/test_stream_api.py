@@ -11,6 +11,9 @@ from httpx import AsyncClient
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+pytestmark = pytest.mark.usefixtures("media_runner")
+
+
 def _mock_token_service(session_id="test-session", file_path="/path/to/file.mp3", content_id="content-123"):
     """Build a mock play token service and play token."""
     mock_service = AsyncMock()
@@ -159,6 +162,36 @@ class TestGetStreamStatus:
         assert data["is_ready"] is True
         assert data["segment_count"] == 2
         assert data["status"] == "ready"
+
+    async def test_status_only_contacts_job_owner(
+        self, client: AsyncClient, hls, tmp_path
+    ):
+        hls(1)
+        (tmp_path / "test-session_more_000.ts").touch()
+        tokens, _ = _mock_token_service(session_id="test-session")
+        sessions = AsyncMock()
+        sessions.get_session.return_value = MagicMock(input_path=None)
+        sessions.get_session_runtime_status.return_value = {
+            "lightrays": {"status": "running"}
+        }
+        with (
+            patch(
+                "streamarr.modules.playback.routes.stream.get_play_token_service",
+                return_value=tokens,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.get_transcoding_session_service",
+                return_value=sessions,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.ComputingService"
+            ) as cluster,
+        ):
+            resp = await client.get("/api/stream/test-session/status?token=tok")
+        assert resp.status_code == 200
+        assert resp.json()["is_transcoding"] is True
+        assert resp.json()["segment_count"] == 1
+        cluster.assert_not_called()
 
     async def test_status_not_ready(self, client: AsyncClient, hls):
         mock_service, _ = _mock_token_service(session_id="test-session")
@@ -328,16 +361,13 @@ class TestCheckPosition:
         assert data["available"] is False
         assert data["reason"] == "before_start"
 
-    async def test_available_segment(self, client: AsyncClient):
+    async def test_available_segment(self, client: AsyncClient, hls):
+        hls(3)
         mock_service, _ = _mock_token_service(session_id="test-session")
-        with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
+        with patch(
+            "streamarr.modules.playback.routes.stream.get_play_token_service",
+            return_value=mock_service,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = True
-            mock_path_cls.return_value = mock_segment
-
             resp = await client.get(
                 "/api/stream/test-session/check-position?token=tok&position=12&start_position=0&segment_duration=6"
             )
@@ -346,16 +376,12 @@ class TestCheckPosition:
         assert data["available"] is True
         assert data["segment_index"] == 2
 
-    async def test_not_transcoded_no_db(self, client: AsyncClient):
+    async def test_not_transcoded_no_db(self, client: AsyncClient, hls):
         mock_service, _ = _mock_token_service(session_id="test-session")
-        with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
+        with patch(
+            "streamarr.modules.playback.routes.stream.get_play_token_service",
+            return_value=mock_service,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = False
-            mock_path_cls.return_value = mock_segment
-
             resp = await client.get(
                 "/api/stream/test-session/check-position?token=tok&position=60&start_position=0"
             )
@@ -364,16 +390,12 @@ class TestCheckPosition:
         assert data["available"] is False
         assert data["reason"] == "not_transcoded"
 
-    async def test_not_transcoded_transcoding_running(self, client: AsyncClient):
+    async def test_not_transcoded_transcoding_running(self, client: AsyncClient, hls):
         mock_service, _ = _mock_token_service(session_id="test-session")
         with (
             patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
             patch("streamarr.modules.playback.routes.stream.ComputingService") as mock_cs,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = False
-            mock_path_cls.return_value = mock_segment
 
             mock_ctx = AsyncMock()
             mock_ctx.get_tasks_by_label = AsyncMock(
@@ -553,54 +575,40 @@ class TestGetSegment:
         assert resp.status_code == 400
         assert "Invalid segment" in resp.json()["detail"]
 
-    async def test_segment_not_found(self, client: AsyncClient):
+    async def test_segment_not_found(self, client: AsyncClient, hls):
         mock_service, _ = _mock_token_service(session_id="test-session")
-        with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
+        with patch(
+            "streamarr.modules.playback.routes.stream.get_play_token_service",
+            return_value=mock_service,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = False
-            mock_path_cls.return_value = mock_segment
-
             resp = await client.get(
                 "/api/stream/test-session/test-session_000.ts?token=tok"
             )
         assert resp.status_code == 404
         assert "Segment not found" in resp.json()["detail"]
 
-    async def test_success(self, client: AsyncClient, tmp_path):
-
-        # Create a real file for FileResponse to serve
+    async def test_success(self, client: AsyncClient, tmp_path, hls):
+        hls(1)
         segment_file = tmp_path / "test-session_000.ts"
         segment_file.write_bytes(b"\x00" * 188)
 
         mock_service, _ = _mock_token_service(session_id="test-session")
-        with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
+        with patch(
+            "streamarr.modules.playback.routes.stream.get_play_token_service",
+            return_value=mock_service,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = True
-            # FileResponse needs a real path, so we use the tmp file
-            mock_path_cls.return_value = segment_file
-
             resp = await client.get(
                 "/api/stream/test-session/test-session_000.ts?token=tok"
             )
         assert resp.status_code == 200
         mock_service.extend_ttl.assert_called_once()
 
-    async def test_token_from_header(self, client: AsyncClient):
+    async def test_token_from_header(self, client: AsyncClient, hls):
         mock_service, _ = _mock_token_service(session_id="test-session")
-        with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.Path") as mock_path_cls,
+        with patch(
+            "streamarr.modules.playback.routes.stream.get_play_token_service",
+            return_value=mock_service,
         ):
-            mock_segment = MagicMock()
-            mock_segment.exists.return_value = False
-            mock_path_cls.return_value = mock_segment
-
             resp = await client.get(
                 "/api/stream/test-session/test-session_000.ts",
                 headers={"Authorization": "Bearer valid-token"},
@@ -630,41 +638,82 @@ class TestStopStream:
         assert resp.status_code == 403
 
     async def test_success_with_container(self, client: AsyncClient):
-        mock_service, mock_token = _mock_token_service(session_id="test-session")
-        mock_session_service = AsyncMock()
-        mock_session = MagicMock()
-        mock_session.content_id = "cid"
-        mock_session.input_path = "/input.mkv"
-        mock_session_service.get_session = AsyncMock(return_value=mock_session)
-        mock_session_service.delete_session = AsyncMock()
-
-        mock_cleanup = AsyncMock(return_value={"deleted_files": 3})
-
+        tokens, _ = _mock_token_service(session_id="test-session")
+        sessions = AsyncMock()
+        sessions.terminate_session.return_value = {
+            "success": True,
+            "container_stopped": True,
+            "temp_files_deleted": 3,
+        }
         with (
-            patch("streamarr.modules.playback.routes.stream.get_play_token_service", return_value=mock_service),
-            patch("streamarr.modules.playback.routes.stream.get_transcoding_session_service", return_value=mock_session_service),
-            patch("streamarr.modules.playback.routes.stream.ComputingService") as mock_cs,
-            patch("streamarr.modules.media.services.media.cleanup_stream_on_stop", mock_cleanup),
+            patch(
+                "streamarr.modules.playback.routes.stream.get_play_token_service",
+                return_value=tokens,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.get_transcoding_session_service",
+                return_value=sessions,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.ComputingService"
+            ) as cluster,
+            patch(
+                "streamarr.modules.media.services.media.cleanup_stream_on_stop"
+            ) as extra_cleanup,
         ):
-            mock_ctx = AsyncMock()
-            mock_ctx.get_tasks_by_label = AsyncMock(
-                return_value=[{"task_id": "task-1", "status": "running"}]
-            )
-            mock_ctx.terminate_task = AsyncMock()
-            mock_cs.return_value.__aenter__ = AsyncMock(return_value=mock_ctx)
-            mock_cs.return_value.__aexit__ = AsyncMock(return_value=False)
-
             resp = await client.delete("/api/stream/test-session?token=tok")
         assert resp.status_code == 200
         data = resp.json()
         assert data["container_stopped"] is True
         assert data["session_id"] == "test-session"
-        mock_service.delete_token.assert_called_once()
+        assert data["cleanup"]["temp_cleanup"]["temp_files_deleted"] == 3
+        sessions.terminate_session.assert_awaited_once_with("test-session")
+        tokens.delete_token.assert_awaited_once_with("tok")
+        cluster.assert_not_called()
+        extra_cleanup.assert_not_called()
+
+    async def test_runner_outage_allows_stop_retry(self, client: AsyncClient):
+        tokens, _ = _mock_token_service(session_id="test-session")
+        sessions = AsyncMock()
+        sessions.terminate_session.side_effect = [
+            {"success": False, "container_error": "Runner unavailable"},
+            {"success": True, "container_stopped": True, "temp_files_deleted": 1},
+        ]
+        with (
+            patch(
+                "streamarr.modules.playback.routes.stream.get_play_token_service",
+                return_value=tokens,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.get_transcoding_session_service",
+                return_value=sessions,
+            ),
+            patch(
+                "streamarr.modules.playback.routes.stream.ComputingService"
+            ) as cluster,
+            patch(
+                "streamarr.modules.media.services.media.cleanup_stream_on_stop"
+            ) as extra_cleanup,
+        ):
+            assert (
+                await client.delete("/api/stream/test-session?token=tok")
+            ).status_code == 503
+            tokens.delete_token.assert_not_awaited()
+            sessions.delete_session.assert_not_awaited()
+            assert (
+                await client.delete("/api/stream/test-session?token=tok")
+            ).status_code == 200
+        tokens.delete_token.assert_awaited_once_with("tok")
+        cluster.assert_not_called()
+        extra_cleanup.assert_not_called()
 
     async def test_success_without_container(self, client: AsyncClient):
         mock_service, mock_token = _mock_token_service(session_id="test-session")
         mock_session_service = AsyncMock()
-        mock_session_service.get_session = AsyncMock(return_value=None)
+        mock_session_service.terminate_session.return_value = {
+            "success": False,
+            "missing": True,
+        }
         mock_session_service.delete_session = AsyncMock()
 
         mock_cleanup = AsyncMock(return_value={"deleted_files": 0})
@@ -685,13 +734,16 @@ class TestStopStream:
         data = resp.json()
         assert data["container_stopped"] is False
 
-    async def test_success_fallback_to_play_token_info(self, client: AsyncClient):
-        """When session is None, content_id/input_path come from play_token."""
+    async def test_expired_session_stops_its_orphaned_job(self, client: AsyncClient):
+        """The source path is never forwarded to temporary file cleanup."""
         mock_service, mock_token = _mock_token_service(
             session_id="test-session", file_path="/fallback.mkv", content_id="fb-123"
         )
         mock_session_service = AsyncMock()
-        mock_session_service.get_session = AsyncMock(return_value=None)
+        mock_session_service.terminate_session.return_value = {
+            "success": False,
+            "missing": True,
+        }
 
         mock_cleanup = AsyncMock(return_value={"deleted_files": 0})
 
@@ -702,22 +754,28 @@ class TestStopStream:
             patch("streamarr.modules.media.services.media.cleanup_stream_on_stop", mock_cleanup),
         ):
             mock_ctx = AsyncMock()
-            mock_ctx.get_tasks_by_label = AsyncMock(return_value=[])
+            mock_ctx.get_tasks_by_label.return_value = [
+                {"task_id": "orphan", "status": "running"}
+            ]
             mock_cs.return_value.__aenter__ = AsyncMock(return_value=mock_ctx)
             mock_cs.return_value.__aexit__ = AsyncMock(return_value=False)
 
             resp = await client.delete("/api/stream/test-session?token=tok")
         assert resp.status_code == 200
-        # cleanup was called with the play_token fallback info
-        mock_cleanup.assert_called_once()
-        call_kwargs = mock_cleanup.call_args[1]
-        assert call_kwargs["input_path"] == "/fallback.mkv"
+        mock_cleanup.assert_awaited_once_with("test-session")
+        mock_ctx.get_tasks_by_label.assert_awaited_once_with(
+            "transcode.session_id", "test-session"
+        )
+        mock_ctx.terminate_task.assert_awaited_once_with("orphan")
 
     async def test_computing_service_exception(self, client: AsyncClient):
         """When ComputingService raises, stream should still stop successfully."""
         mock_service, mock_token = _mock_token_service(session_id="test-session")
         mock_session_service = AsyncMock()
-        mock_session_service.get_session = AsyncMock(return_value=None)
+        mock_session_service.terminate_session.return_value = {
+            "success": False,
+            "missing": True,
+        }
 
         mock_cleanup = AsyncMock(return_value={"deleted_files": 0})
 

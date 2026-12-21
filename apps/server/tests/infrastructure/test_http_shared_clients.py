@@ -85,3 +85,14 @@ class TestPinnedClients:
             assert client.timeout.read == 30.0
         finally:
             await client.aclose()
+
+
+@pytest.mark.asyncio
+async def test_runner_and_public_clients_never_share_credentials_or_connections():
+    artwork = await get_pinned_async_client("example.org")
+    runner = await get_pinned_async_client("example.org", runner=True)
+    assert runner is not artwork
+    assert not runner.trust_env
+    assert runner is await get_pinned_async_client("EXAMPLE.ORG", runner=True)
+    await close_pinned_async_clients()
+    assert runner.is_closed and artwork.is_closed

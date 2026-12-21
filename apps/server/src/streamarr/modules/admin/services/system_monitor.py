@@ -4,8 +4,6 @@ import asyncio
 import json
 import logging
 import os
-import shutil
-import subprocess
 import time
 from pathlib import Path
 
@@ -13,9 +11,9 @@ import httpx
 from sqlalchemy import select
 
 from streamarr.infrastructure.cache.redis_client import get_redis
-from streamarr.modules.gaming.services import lightrays
+from streamarr.modules.computing.services import runners
 from streamarr.modules.indexers.models.indexer import Indexer
-from streamarr.modules.setup.services.setup_graphics import _read, gaming_ready
+from streamarr.modules.setup.services.setup_graphics import gaming_ready
 
 logger = logging.getLogger(__name__)
 _HISTORY = "admin:metrics:history:v1"
@@ -58,9 +56,11 @@ async def indexer_health(db):
     ]
 
 
-def _integer(path):
-    value = _read(path).strip()
-    return int(value) if value.isdigit() else None
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(errors="replace").strip()
+    except OSError:
+        return ""
 
 
 def local_sample(root=Path("/")):
@@ -87,75 +87,41 @@ def local_sample(root=Path("/")):
         if name.strip() != "lo" and len(fields) >= 9:
             for field, value in (("rx", fields[0]), ("tx", fields[8])):
                 sample[field] = sample.get(field, 0) + int(value)
-    for card in sorted((root / "sys/class/drm").glob("card[0-9]*")):
-        if not card.name[4:].isdigit():
-            continue
-        device = card / "device"
-        busy = _integer(device / "gpu_busy_percent")
-        total = _integer(device / "mem_info_vram_total")
-        if busy is None and not total:
-            continue
-        name = _read(device / "product_name").strip() or (
-            "AMD" if _read(device / "vendor").strip() == "0x1002" else "GPU"
-        )
-        sample["gpus"].append(
-            {
-                "name": f"{name} · {card.name}",
-                "busy": busy,
-                "used": _integer(device / "mem_info_vram_used"),
-                "total": total,
-            }
-        )
     return sample
 
 
-def _nvidia():
-    tool = shutil.which("nvidia-smi")
-    if not tool:
-        return []
-    try:
-        lines = subprocess.check_output(
-            [
-                tool,
-                "--query-gpu=name,utilization.gpu,memory.used,memory.total",
-                "--format=csv,noheader,nounits",
-            ],
-            text=True,
-            timeout=2,
-            stderr=subprocess.DEVNULL,
-        ).splitlines()
-        rows = []
-        for line in lines:
-            name, busy, used, total = (v.strip() for v in line.rsplit(",", 3))
-            rows.append(
-                {
-                    "name": name,
-                    "busy": int(busy) if busy.isdigit() else None,
-                    "used": int(used) * 1048576 if used.isdigit() else None,
-                    "total": int(total) * 1048576 if total.isdigit() else None,
-                }
-            )
-        return rows
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return []
-
-
 async def _gpu_samples():
-    local = await asyncio.to_thread(_nvidia)
-    if local or not lightrays.LIGHTRAYS_JWT_SECRET:
-        return local
-    try:
-        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
-            response = await client.get(
-                lightrays.LIGHTRAYS_URL.rstrip("/") + "/api/gpu-samples",
-                headers=lightrays._auth_headers(
-                    "system-monitor", scope="lightrays:metrics"
-                ),
-            )
-            response.raise_for_status()
-            return response.json()
-    except (httpx.HTTPError, ValueError):
-        return []
+    """Only show devices a registered runner can actually use."""
+
+    async def read(host):
+        try:
+            async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+                response = await client.get(
+                    host.url + "/api/gpu-samples",
+                    headers=host.headers("system-monitor", "lightrays:metrics"),
+                )
+                response.raise_for_status()
+                devices = response.json()
+                name = host.policy.name or host.id[:8]
+                return [
+                    {
+                        "name": f"{name} · {row['name']}"
+                        if len(nodes) > 1
+                        else row["name"],
+                        **{
+                            k: row[k] if type(row.get(k)) is int else None
+                            for k in ("busy", "used", "total")
+                        },
+                    }
+                    for row in devices[:128]
+                    if isinstance(row, dict) and isinstance(row.get("name"), str)
+                ]
+        except (httpx.HTTPError, ValueError, TypeError, runners.Unavailable):
+            return []
+
+    nodes = await runners.hosts()
+    samples = await asyncio.gather(*(read(n) for n in nodes))
+    return [gpu for sample in samples for gpu in sample]
 
 
 def rates(sample, previous):
@@ -175,10 +141,10 @@ def rates(sample, previous):
 
 
 async def sample_resources(redis, storage, downloaders, interval):
-    point, nvidia = await asyncio.gather(
+    point, devices = await asyncio.gather(
         asyncio.to_thread(local_sample), _gpu_samples()
     )
-    point["gpus"].extend(nvidia)
+    point["gpus"].extend(devices)
     point["node"] = os.uname().nodename
     last = await redis.get(_LAST)
     if last:

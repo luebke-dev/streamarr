@@ -1,15 +1,8 @@
-# Opt-in only. Docker socket access grants control of the host.
-x-engine: &engine
-  group_add:
-    - "${DOCKER_GID:?Set DOCKER_GID to the group ID of the Docker socket}"
-  volumes:
-    - /var/run/docker.sock:/var/run/docker.sock:rw
+# Optional isolated FFmpeg containers. Only the trusted runner sees Docker.
+# The built-in CPU and GPU encoders work without this overlay.
 services:
-  backend:
-    <<: *engine
+  lightrays:
     environment:
-      STREAMARR_DATA_HOST: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}
-  worker:
-    <<: *engine
-    environment:
-      STREAMARR_DATA_HOST: ${DATA_DIR:?Set DATA_DIR to the absolute host data directory}
+      LIGHTRAYS_MEDIA_RUNTIME: docker
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:rw

@@ -43,7 +43,6 @@ from streamarr.modules.playback.services.decision import (  # noqa: F401  (re-ex
 )
 from streamarr.modules.playback.services.source_selection import local_source
 from streamarr.modules.transcoding.services.transcode_lifecycle import (  # noqa: F401  (re-export)
-    _get_base_library_path,
     _probe_video_with_computing_service,
     _structure_probe_data,
     get_active_transcode_container,

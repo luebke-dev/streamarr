@@ -2,11 +2,13 @@
 
 import logging
 import os
+import re
 import time
 from typing import Any, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Request, Response
+from jose import JWTError, jwt
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
@@ -22,6 +24,7 @@ from streamarr.modules.admin.services.admin_playbacks import (
     playback_changed,
     playback_ref,
 )
+from streamarr.modules.computing.services import runners
 from streamarr.modules.gaming.routes.game_push import router as push_router
 from streamarr.modules.gaming.services import session_control
 from streamarr.modules.gaming.services.container_profiles import (
@@ -37,13 +40,15 @@ from streamarr.modules.gaming.services.game_push import (
     inactivity_settings as _inactivity_settings,
 )
 from streamarr.modules.gaming.services.lightrays import (
-    create_lightrays_token,
+    LIGHTRAYS_JWT_AUDIENCE,
     get_session_record,
     get_stats,
     launch_session,
     owned_sessions,
+    preview_ticket,
     release_session_slot,
     reserve_session_slot,
+    session_host,
     session_websocket_url,
     update_session_context,
 )
@@ -58,7 +63,6 @@ from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
 from streamarr.modules.playback.services.viewing_history import ViewingHistoryService
 from streamarr.modules.settings.services.store import SettingsService
-from streamarr.modules.setup.services.setup_graphics import resolve_gpu
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +205,57 @@ async def _safe_release_slot(user_id: str, token: str) -> None:
 
 
 # ── Endpoints ───────────────────────────────────────────────────────────────
+
+
+@router.get("/signal-target", include_in_schema=False)
+async def signal_target(request: Request):
+    """Internal nginx auth subrequest. Route only signed, session-bound tickets."""
+    path = request.headers.get("x-streamarr-signal-path", "").split("?", 1)[0]
+    match = re.fullmatch(r"/api/lightrays-ws/([0-9a-f]{16})(/preview)?", path)
+    bearer = request.headers.get("authorization", "")
+    ticket = (
+        bearer[7:]
+        if bearer.startswith("Bearer ")
+        else next(
+            (
+                v.strip()
+                for v in request.headers.get("sec-websocket-protocol", "").split(",")
+                if v.strip() not in ("", "lightrays")
+            ),
+            "",
+        )
+    )
+    if not match or not ticket or len(ticket) > 4096:
+        raise HTTPException(403)
+    sid = match[1]
+    record = await get_session_record(sid)
+    if not record or not record.get("user_id"):
+        raise HTTPException(403)
+    try:
+        node = await session_host(sid, record)
+        if not node.secret:
+            raise HTTPException(403)
+        claims = jwt.decode(
+            ticket,
+            node.secret,
+            algorithms=["HS256"],
+            audience=LIGHTRAYS_JWT_AUDIENCE,
+            options={"require_exp": True, "require_aud": True, "require_sub": True},
+        )
+        expected = f"preview:{sid}" if match[2] else sid
+        if (
+            claims.get("sid") != expected
+            or claims.get("sub") != record["user_id"]
+            or ("lightrays:ws" not in str(claims.get("scope", "")).split())
+        ):
+            raise HTTPException(403)
+        origin = await runners.proxy_origin(node)
+    except (JWTError, ValueError, runners.Unavailable):
+        raise HTTPException(403) from None
+    return Response(
+        status_code=204,
+        headers={"X-Streamarr-Runner": origin, "Cache-Control": "no-store"},
+    )
 
 
 @router.post("/preflight/{media_id}")
@@ -379,7 +434,6 @@ async def lightrays_launch(
         # launch back if recording fails, so no orphaned GPU session is left
         # behind. This is the single record_session path.
         data = await launch_session(
-            render_node=resolve_gpu(await SettingsService(db).get("lightrays.render_node"), "gaming"),
             title=media_item.title or "Game",
             width=body.width,
             height=body.height,
@@ -402,8 +456,10 @@ async def lightrays_launch(
             mouse_speed=mouse_speed,
             media_id=str(media_item.guid),
         )
+    except runners.Unavailable:
+        raise HTTPException(503, "No available host for game streaming") from None
     except Exception as exc:
-        logger.error("Lightrays launch failed: %s", exc)
+        logger.error("Lightrays launch failed: %s", type(exc).__name__)
         raise HTTPException(
             status_code=502,
             detail="Failed to start game streaming session — is Lightrays running?",
@@ -490,10 +546,7 @@ async def active_sessions(
                 card["year"] = year
             # The preview endpoint uses a separate ticket namespace. Never
             # issue a playable session ticket to a library card.
-            ticket = create_lightrays_token(
-                owner, expires_minutes=1, scope="lightrays:ws",
-                session_id=f"preview:{card['session_id']}",
-            )
+            ticket = await preview_ticket(owner, card["session_id"])
             if ticket:
                 card["preview_ticket"] = ticket
     return cards
@@ -561,6 +614,16 @@ async def report_context(body: SessionContext, current_user: CurrentUser, db: Da
     return {"ok": True, "elapsed_seconds": elapsed, "devices": state}
 
 
+async def _join_servers(body: ReconnectRequest, user_id: str) -> list[dict]:
+    sessions, ice = await owned_sessions(user_id)
+    session = next((s for s in sessions if s["session_id"] == body.session_id), None)
+    if not session or session["media_id"] != str(body.media_id):
+        raise HTTPException(status_code=404, detail="Session not found")
+    if session["devices"] >= 2 and not (body.resume and body.mode == "join"):
+        raise HTTPException(status_code=409, detail="Two devices already connected")
+    return ice
+
+
 @router.post("/reconnect")
 async def reconnect(
     body: ReconnectRequest,
@@ -571,25 +634,11 @@ async def reconnect(
 ):
     """Renew only the owner's WebSocket access, without allocating a new stream."""
     user_id = str(current_user.guid)
-    extra = {}
     scope = "lightrays:ws"
+    ice = None
     if body.mode != "reconnect":
-        sessions, ice = await owned_sessions(user_id)
-        session = next(
-            (s for s in sessions if s["session_id"] == body.session_id), None
-        )
-        if not session or session["media_id"] != str(body.media_id):
-            raise HTTPException(status_code=404, detail="Session not found")
-        if session["devices"] >= 2 and not (body.resume and body.mode == "join"):
-            raise HTTPException(status_code=409, detail="Two devices already connected")
+        ice = await _join_servers(body, user_id)
         scope += f" lightrays:{body.mode}"
-        extra = {
-            "session_id": body.session_id,
-            "ice_servers": ice,
-            "websocket_url": session_websocket_url(body.session_id),
-        }
-        if body.width and body.height:
-            extra["websocket_url"] += f"?fit_width={body.width}&fit_height={body.height}"
     record = await get_session_record(body.session_id)
     if not record or record.get("user_id") != user_id or not record.get("media_id"):
         raise HTTPException(status_code=404, detail="Session not found")
@@ -599,15 +648,23 @@ async def reconnect(
     if not item or item.media_type != MediaType.GAMES:
         raise HTTPException(status_code=404, detail="Game not found")
     require_media_play_access(current_user, permissions, item)
-    ticket = create_lightrays_token(
-        user_id, expires_minutes=2, scope=scope, session_id=body.session_id
-    )
+    try:
+        node = await session_host(body.session_id, record)
+        ticket = node.token(user_id, scope, session_id=body.session_id)
+    except runners.Unavailable:
+        raise HTTPException(503, "Game runner unavailable") from None
+    extra = {}
+    if body.mode != "reconnect":
+        url = session_websocket_url(body.session_id, node.id)
+        if body.width and body.height:
+            url += f"?fit_width={body.width}&fit_height={body.height}"
+        extra = {"session_id": body.session_id, "websocket_url": url}
     if not ticket:
         raise HTTPException(status_code=503, detail="Ticket signing unavailable")
     ice = await game_ice(
         user_id,
         body.session_id,
-        extra.get("ice_servers"),
+        ice if node.id == runners.PRIMARY else None,
         via_link=request.headers.get("x-streamarr-remote") == "1",
     )
     if ice is not None:

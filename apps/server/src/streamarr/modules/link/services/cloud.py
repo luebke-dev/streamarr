@@ -219,12 +219,13 @@ async def game_ice(
         enabled = private is not None and relay_enabled(private)
         if not enabled and ice is not None:
             return _fallback_ice(ice, via_link)
-        headers = lightrays._auth_headers(user_id, scope=f"lightrays:relay:{sid}")
+        node = await lightrays.session_host(sid)
+        headers = node.headers(user_id, scope=f"lightrays:relay:{sid}")
         async with asyncio.timeout(2.5), httpx.AsyncClient(trust_env=False) as client:
 
             async def install(payload):
                 r = await client.post(
-                    f"{lightrays.LIGHTRAYS_URL}/api/relay/{quote(sid, safe='')}",
+                    f"{node.url}/api/relay/{quote(sid, safe='')}",
                     headers={**headers, "Content-Type": "application/json"},
                     content=json.dumps(payload),
                 )
@@ -247,6 +248,7 @@ async def game_ice(
         KeyError,
         TypeError,
         HTTPException,
+        lightrays.runners.Unavailable,
     ) as exc:
         logger.warning("Link relay unavailable (%s)", type(exc).__name__)
         return _fallback_ice(ice, via_link)

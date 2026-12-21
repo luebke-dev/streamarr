@@ -60,6 +60,7 @@ def make_async_client(
 # 60 posters saves 60 TLS handshakes) without weakening that guarantee.
 
 _pinned_clients: dict[str, httpx.AsyncClient] = {}
+_runner_clients: dict[str, httpx.AsyncClient] = {}
 _pinned_clients_loop: asyncio.AbstractEventLoop | None = None
 _PINNED_CLIENT_LIMIT = 8
 _PINNED_CLIENT_LIMITS = httpx.Limits(
@@ -72,8 +73,9 @@ _PINNED_CLIENT_LIMITS = httpx.Limits(
 async def close_pinned_async_clients() -> None:
     """Close every cached pinned client (app shutdown / event-loop change)."""
     global _pinned_clients_loop
-    clients = list(_pinned_clients.values())
+    clients = [*_pinned_clients.values(), *_runner_clients.values()]
     _pinned_clients.clear()
+    _runner_clients.clear()
     _pinned_clients_loop = None
     for client in clients:
         try:
@@ -82,13 +84,17 @@ async def close_pinned_async_clients() -> None:
             logger.debug("pinned client close failed: %s", exc)
 
 
-async def get_pinned_async_client(host: str) -> httpx.AsyncClient:
+async def get_pinned_async_client(
+    host: str, *, runner: bool = False
+) -> httpx.AsyncClient:
     """Return a long-lived client dedicated to ``host``.
 
     Reusing one client per host is what turns a cold page of artwork from N
     TCP+TLS handshakes into N keep-alive requests. The cache is loop-aware
     (like the Redis singletons) because a client bound to a closed event loop
-    cannot be reused after a reload.
+    cannot be reused after a reload. Runner traffic has a separate pool so
+    external artwork cannot evict an active job or share cookies with it.
+    Internal requests always bypass environment HTTP proxies.
     """
     global _pinned_clients_loop
     loop = asyncio.get_running_loop()
@@ -96,23 +102,25 @@ async def get_pinned_async_client(host: str) -> httpx.AsyncClient:
         await close_pinned_async_clients()
         _pinned_clients_loop = loop
 
+    pool = _runner_clients if runner else _pinned_clients
+    limit = 16 if runner else _PINNED_CLIENT_LIMIT
     key = host.lower()
-    client = _pinned_clients.get(key)
+    client = pool.get(key)
     if client is not None and not client.is_closed:
         # Re-insert so dict order tracks recency (simple LRU eviction).
-        _pinned_clients[key] = _pinned_clients.pop(key)
+        pool[key] = pool.pop(key)
         return client
 
-    if len(_pinned_clients) >= _PINNED_CLIENT_LIMIT:
-        _oldest_key, oldest = next(iter(_pinned_clients.items()))
-        del _pinned_clients[_oldest_key]
+    if len(pool) >= limit:
+        _oldest_key, oldest = next(iter(pool.items()))
+        del pool[_oldest_key]
         try:
             await oldest.aclose()
         except Exception as exc:  # pragma: no cover - eviction is best-effort
             logger.debug("pinned client eviction close failed: %s", exc)
 
-    client = make_async_client(limits=_PINNED_CLIENT_LIMITS)
-    _pinned_clients[key] = client
+    client = make_async_client(limits=_PINNED_CLIENT_LIMITS, trust_env=not runner)
+    pool[key] = client
     return client
 
 

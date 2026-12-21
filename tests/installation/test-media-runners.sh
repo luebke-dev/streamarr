@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Run only in the fresh, disposable Compose project from test-browser.cjs.
+set -euo pipefail
+umask 077
+
+here=$(cd "$(dirname "$0")" && pwd)
+credential=${1:?Provide the credential file created by the disposable browser test}
+test -s "$credential"
+primary=$(docker compose ps -q lightrays)
+test -n "$primary"
+network=$(docker inspect "$primary" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
+[[ $network =~ ^[a-zA-Z0-9._-]+$ && $network != host && $network != bridge ]]
+library=$(docker inspect "$primary" --format '{{range .Mounts}}{{if eq .Destination "/library"}}{{.Source}}{{end}}{{end}}')
+[[ $library == /*/library && -d $library/movies ]]
+
+scratch=$(mktemp -d)
+project=streamarr-fixture-$(openssl rand -hex 6)
+recovery=$(openssl rand -hex 16)
+cp "$here/../../deployment/docker/runner.yaml" "$scratch/"
+mkdir -m 755 "$scratch/input" "$scratch/runner-state"
+install -m 644 "$credential" "$scratch/input/password"
+openssl rand -hex 32 >"$scratch/runner.key"
+install -m 644 "$scratch/runner.key" "$scratch/input/secondary"
+cat >"$scratch/net.yaml" <<'YAML'
+services:
+  lightrays:
+    ports: !reset []
+    # Keep the recovery fixture encoding long enough to interrupt it.
+    cpus: 1.0
+YAML
+
+# Optional on an isolated machine. Expose one render device to the second
+# runner only, without giving either Python service access to hardware.
+if [[ -n ${TEST_RUNNER_DRM:-} ]]; then
+  [[ $TEST_RUNNER_DRM =~ ^/dev/dri/renderD[0-9]+$ && -c $TEST_RUNNER_DRM ]]
+  printf '    devices:\n      - "%s:%s:rw"\n' "$TEST_RUNNER_DRM" "$TEST_RUNNER_DRM" >> "$scratch/net.yaml"
+fi
+
+secondary() {
+  DATA_DIR="${library%/library}" docker compose --project-name "$project" \
+    -f "$scratch/runner.yaml" -f "$scratch/net.yaml" "$@"
+}
+cleanup() {
+  secondary down >/dev/null 2>&1 || true
+  rm -r -- "$scratch"
+}
+trap cleanup EXIT
+check() {
+  docker compose run --rm --no-deps -T -v "$scratch/input:/fixture:ro,z" \
+    -e CHECK_RECOVERY_ID="$recovery" -e CHECK_OFFLINE_RUNNER="$1" -e CHECK_GPU="${TEST_RUNNER_DRM:+1}" backend python - <"$here/test-media-runners.py"
+}
+
+secondary up -d --wait --wait-timeout 120 --pull never
+# Compose assigns the service name "lightrays" as a DNS alias. Attach
+# manually so the two hosts never share the primary runner's DNS name.
+docker network connect --alias media-secondary "$network" "$(secondary ps -q lightrays)"
+check 0
+# Interrupt only the extra fixture. The primary service and shared storage
+# stay online and the existing play token must remain valid.
+secondary stop --timeout 0 lightrays
+secondary down
+check 1

@@ -19,6 +19,9 @@ from streamarr.modules.media.services.probing import MediaFileService
 from streamarr.modules.settings.services.store import SettingsService
 from tests.music.test_local_collection import collection
 
+pytestmark = pytest.mark.usefixtures("media_runner")
+
+
 requires_probe = pytest.mark.skipif(
     not (shutil.which("ffmpeg") and shutil.which("ffprobe")), reason="ffmpeg"
 )

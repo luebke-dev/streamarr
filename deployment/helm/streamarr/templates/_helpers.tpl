@@ -117,26 +117,9 @@ reference the user's existing secret (e.g. CloudNativePG's `<cluster>-app`).
 {{- printf "%s-lightrays" (include "streamarr.fullname" .) -}}
 {{- end -}}
 
-{{/*
-Derive the browser-facing public URL for Lightrays. Precedence:
-  1. Operator-provided lightrays.publicUrl (any explicit value wins).
-  2. Auto-derived from ingress when both ingress and lightrays are enabled:
-     {scheme}://{ingress.host}{ingress.paths.lightrays}
-     (scheme is https when TLS is configured, http otherwise).
-  3. Empty — the frontend then falls back to a same-origin relative path.
-*/}}
-{{- define "streamarr.lightraysPublicUrl" -}}
-{{- if .Values.lightrays.publicUrl -}}
-{{- .Values.lightrays.publicUrl -}}
-{{- else if and .Values.ingress.enabled .Values.lightrays.enabled -}}
-{{- $scheme := ternary "https" "http" (ne (toString .Values.ingress.tls.secretName) "") -}}
-{{- $path := trimSuffix "/" .Values.ingress.paths.lightrays -}}
-{{- printf "%s://%s%s" $scheme .Values.ingress.host $path -}}
-{{- end -}}
-{{- end -}}
-
-{{- define "streamarr.computeServiceAccountName" -}}
-{{- default (printf "%s-compute" (include "streamarr.fullname" .)) .Values.rbac.serviceAccount.name -}}
+{{/* Preserve the original game permissions on upgrades. */}}
+{{- define "streamarr.games" -}}
+{{- if or .Values.lightrays.gaming .Values.lightrays.enabled -}}true{{- end -}}
 {{- end -}}
 
 {{- define "streamarr.secretName" -}}
@@ -155,6 +138,9 @@ Falls back to global.imageRegistry when registry is empty.
 {{- $registry := default .ctx.Values.global.imageRegistry .img.registry -}}
 {{- $repo := .img.repository -}}
 {{- $tag := default "latest" .img.tag -}}
+{{- if and (not $registry) (hasPrefix "streamarr-" $repo) -}}
+{{- $registry = "ghcr.io/luebke-dev" -}}
+{{- end -}}
 {{- if $registry -}}
 {{- printf "%s/%s:%s" $registry $repo $tag -}}
 {{- else -}}
@@ -210,23 +196,11 @@ Pulls passwords from the Secret produced by secrets.yaml.
 - name: ELASTICSEARCH_PORT
   value: {{ .Values.elasticsearch.service.port | quote }}
 - name: LIGHTRAYS_URL
-  value: "http://{{ include "streamarr.lightraysHost" . }}:{{ .Values.lightrays.service.apiPort }}"
+  value: "http://{{ include "streamarr.lightraysHost" . }}.{{ .Release.Namespace }}.svc.{{ .Values.global.clusterDomain }}:{{ .Values.lightrays.service.apiPort }}"
 - name: LIGHTRAYS_PUBLIC_URL
-  value: {{ include "streamarr.lightraysPublicUrl" . | quote }}
+  value: {{ .Values.lightrays.publicUrl | quote }}
 - name: LIGHTRAYS_DEFAULT_RUNTIME_PROFILE
   value: {{ .Values.lightrays.defaultRuntimeProfile | quote }}
-# PVC names spawned compute Jobs reuse for /library, /downloads,
-# /cache, /temp. Backend's services/computing.py:build_media_volumes
-# reads these and routes the values to the Kubernetes computing
-# provider, which mounts the same RWX PVCs the parent pod uses.
-- name: STREAMARR_PVC_LIBRARY
-  value: {{ printf "%s-library" (include "streamarr.fullname" .) | quote }}
-- name: STREAMARR_PVC_DOWNLOADS
-  value: {{ printf "%s-downloads" (include "streamarr.fullname" .) | quote }}
-- name: STREAMARR_PVC_CACHE
-  value: {{ printf "%s-cache" (include "streamarr.fullname" .) | quote }}
-- name: STREAMARR_PVC_TEMP
-  value: {{ printf "%s-temp" (include "streamarr.fullname" .) | quote }}
 {{- end -}}
 
 {{- define "streamarr.databaseUrlAsync" -}}
@@ -238,10 +212,7 @@ postgresql://$(POSTGRES_USER):$(POSTGRES_PASSWORD)@{{ include "streamarr.postgre
 {{- end -}}
 
 {{/*
-The five shared data subdirectories. Each maps to a PVC in `pvc` mode or a
-hostPath at `<persistence.hostPath.base>/data/<key>` in `hostPath` mode. The
-hostPath layout matches what `services/computing.py:_data_root()` expects so
-spawned FFmpeg Job pods can bind-mount the same directories.
+Shared data at identical mount paths across workloads.
 */}}
 {{- define "streamarr.dataVolumeKeys" -}}
 library

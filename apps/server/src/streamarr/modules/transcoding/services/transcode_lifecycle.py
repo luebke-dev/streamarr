@@ -1,10 +1,7 @@
-"""Transcode/probe container lifecycle helpers.
+"""Coordinate Lightrays jobs for playback, seek previews and media probing.
 
-This module owns the *lifecycle* side of playback: launching ffmpeg/ffprobe
-compute tasks (transcode, trickplay), inspecting active transcode containers
-and probing media files. It is deliberately separate from the playback
-*decision* layer (:mod:`streamarr.modules.playback.services.decision`) and the play-action
-orchestration in :mod:`streamarr.modules.playback.services.play`.
+The playback decision layer selects a format. This module requests the
+corresponding jobs and tracks them through the computing service.
 
 For backwards compatibility the public functions here are re-exported from
 :mod:`streamarr.modules.playback.services.play`.
@@ -16,26 +13,15 @@ import uuid
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.core.database import sessionmanager
-from streamarr.core.environment import direct_play_only
 from streamarr.modules.computing.services.computing import ComputingService
 
 logger = logging.getLogger(__name__)
 
 
-async def _get_base_library_path(db: AsyncSession) -> str:
-    """Get the base library path from settings or use default."""
-    from streamarr.modules.settings.services.store import SettingsService
-
-    settings_service = SettingsService(db)
-    # Try to get from settings, fallback to environment default
-    base_path = await settings_service.get("library.base_path", "/data")
-    return base_path
-
-
 async def probe_video_full(file_path: str, db: AsyncSession) -> dict | None:
     """
     Probe video file and extract complete stream information using ffprobe.
-    Uses ComputingService to select a local or containerized probe.
+    Uses ComputingService to select an available analysis runner.
     Returns a dict with all streams (video, audio, subtitle) including language metadata.
     This data is stored in the database for stream selection during playback.
 
@@ -111,7 +97,7 @@ async def get_active_transcode_container(
 
 async def probe_video_metadata(file_path: str, db: AsyncSession | None = None) -> dict:
     """
-    Probe video file and extract metadata using ffprobe via Docker container.
+    Probe video file and extract metadata using ffprobe via Lightrays.
     Returns a dict with duration, size, width, height, codec, and bitrate.
 
     Args:
@@ -171,7 +157,7 @@ async def start_trickplay_container(
     """
     Start trickplay sprite generation for a streaming session.
 
-    Launches a Docker container that generates sprite sheet thumbnails
+    Launches a Lightrays job that generates sprite sheet thumbnails
     from the source video. Runs as fire-and-forget — failures are logged
     but don't affect playback.
 
@@ -185,17 +171,13 @@ async def start_trickplay_container(
     Returns:
         Task ID or None if failed
     """
-    if direct_play_only():
-        return None
     try:
         async with sessionmanager.session() as db:
-            base_path = await _get_base_library_path(db)
 
             async with ComputingService(db) as computing_service:
                 return await computing_service.start_trickplay_generation(
                     input_path=input_path,
                     session_id=session_id,
-                    library_path=base_path,
                 )
     except Exception as e:
         logger.warning("Failed to start trickplay generation for session %s: %s", session_id, e)
@@ -205,8 +187,6 @@ async def start_trickplay_container(
 async def start_transcode_container(
     db: AsyncSession,
     input_path: str,
-    rel_output: str,
-    segment_pattern: str,
     hls_time: int = 6,
     session_id: str | None = None,
     video_codec: str | None = "h264",
@@ -227,68 +207,16 @@ async def start_transcode_container(
     content_title: str | None = None,
     audio_only: bool = False,
     hdr_source: bool = False,
+    preferred_host: str | None = None,
+    replacing: str | None = None,
 ) -> str:
-    """
-    Start a new FFmpeg transcoding session with customizable options.
-
-    Automatically chooses between Docker and Kubernetes based on configuration
-    and runtime environment.
-
-    Args:
-        db: Database session
-        input_path: Path to the input video file
-        rel_output: Path to the output playlist file
-        segment_pattern: Pattern for segment filenames
-        hls_time: Duration of each HLS segment in seconds
-        session_id: Optional session ID for this transcode (defaults to UUID)
-        video_codec: Video codec to use ('h264', 'h265', 'vp9', 'copy')
-        audio_codec: Audio codec to use ('aac', 'opus', 'mp3', 'copy')
-        video_bitrate: Target video bitrate (e.g., '2000k', '5000k', None for CRF mode)
-        audio_bitrate: Target audio bitrate (e.g., '128k', '192k', '320k')
-        start_position: Start position in seconds for seek transcoding
-        resolution: Target resolution (e.g., '1920x1080', '1280x720', '854x480', None for original)
-        audio_stream_index: Index of the audio stream to use (from probe_data)
-        subtitle_stream_index: Index of the subtitle stream to burn (from probe_data)
-        burn_subtitles: Whether to burn subtitles into the video
-        user_guid: GUID of the user starting the transcode
-        user_name: Username of the user starting the transcode
-        content_type: Type of content ('movie', 'episode', 'music')
-        content_id: GUID of the content being transcoded
-        content_title: Title of the content being transcoded
-
-    Returns:
-        The transcoding session ID
-    """
+    """Dispatch an HLS job without passing paths for output or executable options."""
     if session_id is None:
         session_id = str(uuid.uuid4())
 
-    logger.info("Input Path: %s", input_path)
-    logger.info("Transcode Session ID: %s", session_id)
-    logger.info(
-        "Options: video=%s, audio=%s, vbr=%s, abr=%s, start=%s, res=%s",
-        video_codec, audio_codec, video_bitrate, audio_bitrate, start_position, resolution,
-    )
-    logger.info(
-        "Stream selection: audio_stream=%s, subtitle_stream=%s, burn_subtitles=%s",
-        audio_stream_index, subtitle_stream_index, burn_subtitles,
-    )
-
-    # Use the computing service to start transcoding. Re-import locally so the
-    # concrete provider class is resolved at call time (kept for parity with the
-    # historical implementation / patch targets).
-    from streamarr.modules.computing.services.computing import ComputingService
-
-    # Get base library path from settings
-    base_path = await _get_base_library_path(db)
-
-    logger.info("Starting transcoding through computing service")
-
-    # Use context manager to ensure proper cleanup
     async with ComputingService(db) as computing_service:
         return await computing_service.start_transcoding(
             input_path=input_path,
-            rel_output=rel_output,
-            segment_pattern=segment_pattern,
             hls_time=hls_time,
             session_id=session_id,
             video_codec=video_codec,
@@ -305,7 +233,8 @@ async def start_transcode_container(
             content_type=content_type,
             content_id=content_id,
             content_title=content_title,
-            library_path=base_path,
+            preferred_host=preferred_host,
+            replacing=replacing,
             audio_only=audio_only,
             hdr_source=hdr_source,
         )

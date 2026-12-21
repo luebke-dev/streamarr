@@ -25,7 +25,6 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.models.person import MediaCast, Person
 from streamarr.modules.users.models.user import User
 
-from .conftest import auth_headers
 
 
 # ---------------------------------------------------------------------------
@@ -178,7 +177,7 @@ class TestListMediaItems:
         from streamarr.modules.media.models.media import MediaFile
 
         local = await _create_media_item(db_session, title="Local")
-        remote = await _create_media_item(db_session, title="Remote")
+        await _create_media_item(db_session, title="Remote")
         db_session.add(
             MediaFile(
                 guid=uuid.uuid4(),
@@ -263,7 +262,7 @@ class TestListMediaItems:
         from streamarr.modules.media.models.media import MediaRelease
 
         with_release = await _create_media_item(db_session, title="Has Release")
-        none = await _create_media_item(db_session, title="No Release")
+        await _create_media_item(db_session, title="No Release")
         db_session.add(
             MediaRelease(
                 guid=uuid.uuid4(),
@@ -3561,6 +3560,7 @@ class TestDownloadMediaFile:
         )
         assert resp.status_code == 404
 
+    @pytest.mark.usefixtures("media_runner")
     async def test_download_success_with_library_root(
         self,
         client: AsyncClient,

@@ -2,6 +2,8 @@
 
 from pydantic import BaseModel, Field
 
+from streamarr.infrastructure.storage import HLS_ROOT
+
 
 # Subscription settings
 class SubscriptionSettingsResponse(BaseModel):
@@ -117,7 +119,7 @@ class TranscodingSettingsResponse(BaseModel):
     default_crf: int
     hls_segment_duration: int
     thread_count: int
-    temp_path: str
+    temp_path: str = str(HLS_ROOT)
     max_concurrent_transcodes: int
     prefer_compatible_codecs: bool
     #: Budget for cached seek-bar thumbnails, in GB. 0 = unlimited.
@@ -137,7 +139,6 @@ class TranscodingSettingsUpdate(BaseModel):
     default_crf: int | None = None
     hls_segment_duration: int | None = None
     thread_count: int | None = None
-    temp_path: str | None = None
     max_concurrent_transcodes: int | None = None
     prefer_compatible_codecs: bool | None = None
     trickplay_cache_max_gb: float | None = Field(default=None, ge=0, le=1000)

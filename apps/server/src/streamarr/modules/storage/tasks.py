@@ -2,10 +2,8 @@ import logging
 
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.broker import broker
-from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.storage.jobs.cleanup import StorageCleanupWorker
-
-# Unified media models
+from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
 
 logger = logging.getLogger(__name__)
 
@@ -21,15 +19,15 @@ async def cleanup_orphaned_temp_files() -> dict:
     This task runs periodically to clean up temp files (.ts, .m3u8)
     that were not properly cleaned up when streams ended.
 
-    Files older than 2 hours are considered orphaned.
+    Only unowned files older than two hours are eligible.
     """
 
     logger.info("Starting cleanup of orphaned temp files")
 
     try:
         async with sessionmanager.session() as db:
-            cleanup_service = MediaService(db)
-            result = await cleanup_service.cleanup_orphaned_temp_files(max_age_hours=2)
+            cleanup_service = StorageCleanupService(db)
+            result = await cleanup_service.cleanup_transcode_temp(max_age_hours=2)
 
             logger.info(
                 "Orphaned temp cleanup complete: scanned %s, deleted %s",
@@ -37,7 +35,7 @@ async def cleanup_orphaned_temp_files() -> dict:
                 result["files_deleted"],
             )
 
-            return result
+            return dict(result)
 
     except Exception as e:
         logger.error("Orphaned temp cleanup failed: %s", e, exc_info=True)

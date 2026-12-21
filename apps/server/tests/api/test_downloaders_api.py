@@ -272,3 +272,18 @@ async def test_provider_config_is_private(client, admin_headers, user_headers, t
     saved = await client.put(url, headers=admin_headers, json={**data, "connections": 10})
     assert saved.json()["connections"] == 10
     assert "fake-secret" in target.read_text()
+
+    tuning = {"pipeline_requests": 3, "max_concurrent_jobs": 2, "direct_unpack": False}
+    saved = await client.put(url, headers=admin_headers, json={**data, **tuning})
+    assert saved.json() == {**data, **tuning}
+    assert (await client.get(url, headers=admin_headers)).json() == saved.json()
+    legacy = await client.put(url, headers=admin_headers, json=data)
+    assert legacy.json() == saved.json()
+    for changes in (
+        {"pipeline_requests": 0},
+        {"max_concurrent_jobs": 17},
+        {"direct_unpack": 1},
+    ):
+        invalid = await client.put(url, headers=admin_headers, json={**data, **changes})
+        assert invalid.status_code == 422
+    assert (await client.get(url, headers=admin_headers)).json() == saved.json()

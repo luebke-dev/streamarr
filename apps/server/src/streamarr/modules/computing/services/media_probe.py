@@ -1,24 +1,14 @@
-"""Shared ffprobe options and bounded local inspection of a single media file."""
+"""Shared Lightrays inspection of a single media file."""
 
-import asyncio
 import json
 import logging
 import os
 import stat
 from typing import Any
 
-logger = logging.getLogger(__name__)
+import httpx
 
-PROBE_OPTIONS = (
-    "-v",
-    "error",
-    "-print_format",
-    "json",
-    "-show_format",
-    "-show_streams",
-    "-show_chapters",
-)
-_MAX_OUTPUT = 8 * 1024 * 1024
+logger = logging.getLogger(__name__)
 
 
 def open_regular_file(path: str | os.PathLike, *, follow_symlinks: bool = True):
@@ -35,82 +25,55 @@ def open_regular_file(path: str | os.PathLike, *, follow_symlinks: bool = True):
 
 
 async def _inspect_file(
-    path: str,
-    timeout_seconds: int,
-    options: tuple[str, ...],
-    output_options: tuple[str, ...] = (),
+    path: str, kind: str, timeout_seconds: int, db=None, **options
 ) -> bytes | None:
-    """Bound both ffprobe JSON and embedded album covers to one file and output limit."""
+    from streamarr.modules.computing.services import runners
+
     try:
-        with await asyncio.to_thread(open_regular_file, path) as source:
-            process = await asyncio.create_subprocess_exec(
-                *options,
-                "-protocol_whitelist",
-                "fd",
-                "-i",
-                "fd:",
-                *output_options,
-                stdin=source,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
-            )
-        try:
-            async with asyncio.timeout(timeout_seconds):
-                assert process.stdout is not None
-                try:
-                    await process.stdout.readexactly(_MAX_OUTPUT + 1)
-                except asyncio.IncompleteReadError as eof:
-                    output = eof.partial
-                else:
-                    raise ValueError("Media metadata exceeds the probe output limit")
-                if await process.wait():
-                    return None
-        finally:
-            if process.returncode is None:
-                process.kill()
-                await process.communicate()
-        return output
-    except (OSError, ValueError, TimeoutError) as exc:
-        logger.warning("Local media inspection failed for %s: %s", path, exc)
+        _, result = await runners.dispatch(
+            "analysis",
+            "analyze",
+            {
+                "input_path": str(path),
+                "operation": {"kind": kind, **options},
+            },
+            db=db,
+            timeout_seconds=timeout_seconds + 2,
+        )
+        return result.content
+    except (httpx.HTTPError, runners.Unavailable, ValueError) as exc:
+        logger.warning(
+            "Lightrays media inspection unavailable (%s)", type(exc).__name__
+        )
         return None
 
 
 async def extract_cover(path: str, index: int) -> bytes | None:
-    """Copy one attached picture without decoding or transcoding the audio."""
+    """Copy one attached picture without decoding the audio."""
     if type(index) is not int or index < 0:
         return None
-    return await _inspect_file(
-        path,
-        12,
-        ("ffmpeg", "-v", "error"),
-        (
-            "-map",
-            f"0:{index}",
-            "-frames:v",
-            "1",
-            "-c:v",
-            "copy",
-            "-f",
-            "image2pipe",
-            "pipe:1",
-        ),
-    )
+    return await _inspect_file(path, "cover", 12, index=index)
 
 
 async def probe_local_file(
-    path: str, timeout_seconds: int = 30
+    path: str, timeout_seconds: int = 30, *, db=None
 ) -> dict[str, Any] | None:
-    """Read from a seekable descriptor. Playlists cannot fetch URLs or other files."""
-    output = await _inspect_file(path, timeout_seconds, ("ffprobe", *PROBE_OPTIONS))
+    """Inspect an item on shared storage through the selected analysis host."""
+    output = await _inspect_file(path, "probe", min(timeout_seconds, 30), db=db)
     if not output:
         return None
     try:
         data = json.loads(output)
-        if not isinstance(data, dict) or not data.get("streams"):
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("streams"), list)
+            or not data["streams"]
+            or any(not isinstance(stream, dict) for stream in data["streams"])
+        ):
             return None
         if isinstance(data.get("format"), dict):
             data["format"]["filename"] = path
         return data
-    except ValueError as exc:
-        logger.warning("Local media probe failed for %s: %s", path, exc)
+    except ValueError:
+        logger.warning("Invalid media probe result")
         return None

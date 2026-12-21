@@ -8,6 +8,8 @@ from collections.abc import AsyncGenerator
 import pytest
 import pytest_asyncio
 
+pytest_plugins = ("tests.computing.fixtures",)
+
 
 # ---------------------------------------------------------------------------
 # Force-exit after pytest completes.

@@ -160,6 +160,8 @@ class RunnerDefaults(BaseModel):
     # Older runners reject unknown settings. Only forward this preference
     # when the runner advertised it and the admin included it in the form.
     prefer_vulkan: bool | None = Field(default=None, strict=True)
+    hostname: str | None = Field(default=None, min_length=1, max_length=80)
+    dump_container_logs: bool | None = Field(default=None, strict=True)
 
 
 class RunnerSettings(RunnerDefaults):
@@ -174,6 +176,7 @@ class RunnerUpdate(RunnerDefaults, extra="forbid"):
 
 class Inventory(BaseModel):
     runtime: str
+    runtime_available: bool | None = None
     compositor: str
     vulkan_encoders: list[str] = Field(default_factory=list)
     memory_mb: int | None
@@ -206,11 +209,16 @@ async def audit_games(db: DatabaseSession, _admin: CurrentSuperuser, verify: boo
 
 
 @router.get("/inventory", response_model=Inventory)
-async def inventory(db: DatabaseSession, admin: CurrentSuperuser, response: Response):
+async def inventory(
+    db: DatabaseSession,
+    admin: CurrentSuperuser,
+    response: Response,
+    host: str = "default",
+):
     """Match private state keys without copying host paths into shared profiles."""
     response.headers["Cache-Control"] = "private, no-store"
     try:
-        result = Inventory.model_validate(await runner_inventory(str(admin.guid)))
+        result = Inventory.model_validate(await runner_inventory(str(admin.guid), host))
     except (httpx.HTTPError, RuntimeError, ValidationError, ValueError) as exc:
         raise HTTPException(503, "Runner inventory unavailable") from exc
     if not result.apps:
@@ -251,16 +259,25 @@ def validated_env(env: dict[str, str]) -> dict[str, str]:
 
 
 @router.put("/settings", response_model=RunnerSettings, response_model_exclude_none=True)
-async def configure_runner(body: RunnerUpdate, admin: CurrentSuperuser, response: Response):
+async def configure_runner(
+    body: RunnerUpdate,
+    admin: CurrentSuperuser,
+    response: Response,
+    host: str = "default",
+):
     """Apply one versioned update on the runner. Never return the TURN password."""
     response.headers["Cache-Control"] = "private, no-store"
     payload = body.model_dump(exclude={"turn_password"}, exclude_none=True)
     payload["turn_password"] = body.turn_password.get_secret_value()
     try:
-        return RunnerSettings.model_validate(await save_runner_settings(str(admin.guid), payload))
+        return RunnerSettings.model_validate(
+            await save_runner_settings(str(admin.guid), payload, host)
+        )
     except httpx.HTTPStatusError as exc:
         if exc.response.status_code == 409:
-            raise HTTPException(409, "Runner settings have changed. Reload first.") from None
+            raise HTTPException(
+                409, "Runner settings have changed. Reload first."
+            ) from None
         if exc.response.status_code == 422:
             raise HTTPException(422, "Invalid runner settings") from None
     except (httpx.HTTPError, RuntimeError, ValueError):

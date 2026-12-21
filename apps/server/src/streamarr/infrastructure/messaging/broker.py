@@ -104,18 +104,20 @@ async def _worker_ready(_state: TaskiqState) -> None:
 
     from streamarr.modules.libraries.jobs.library_monitor import monitor_library_changes
     from streamarr.modules.settings.services.store import start_settings_invalidator
+    from streamarr.modules.transcoding.tasks import watch_transcodes
 
     await start_settings_invalidator()
     WORKER_UP.set(1)
-    # Taskiq preserves worker slot names across restarts. A single watcher
-    # per pool avoids enqueueing every changed library once per process.
+    # Taskiq preserves slot names across restarts. One watcher per pool.
     if current_process().name not in ("MainProcess", "worker-0"):
         return
-    monitor = getattr(_state, "library_monitor", None)
-    if monitor is None or monitor.done():
-        _state.library_monitor = asyncio.create_task(
-            monitor_library_changes(), name="library-change-monitor"
-        )
+    for name, run in (
+        ("library_monitor", monitor_library_changes),
+        ("transcode_monitor", watch_transcodes),
+    ):
+        monitor = getattr(_state, name, None)
+        if monitor is None or monitor.done():
+            setattr(_state, name, asyncio.create_task(run(), name=name))
 
     # Preserve the endpoint for direct, single-process Taskiq invocations.
     if os.getenv("PROMETHEUS_MULTIPROC_DIR") or getattr(_state, "metrics_server", None):
@@ -132,9 +134,14 @@ async def _worker_stopped(_state: TaskiqState) -> None:
     from streamarr.modules.settings.services.store import stop_settings_invalidator
 
     WORKER_UP.set(0)
-    if monitor := getattr(_state, "library_monitor", None):
-        monitor.cancel()
-        await asyncio.gather(monitor, return_exceptions=True)
+    watchers = [
+        task
+        for name in ("library_monitor", "transcode_monitor")
+        if (task := getattr(_state, name, None)) is not None
+    ]
+    for task in watchers:
+        task.cancel()
+    await asyncio.gather(*watchers, return_exceptions=True)
     await stop_settings_invalidator()
     await asyncio.gather(close_redis(), sessionmanager.close())
     if os.getenv("PROMETHEUS_MULTIPROC_DIR"):

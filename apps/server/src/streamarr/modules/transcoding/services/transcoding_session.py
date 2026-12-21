@@ -6,11 +6,14 @@ import logging
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
+from uuid import uuid4
 
 import redis.asyncio as redis
-from aiodocker import Docker
 
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
+from streamarr.modules.computing.services import runners
+from streamarr.modules.computing.services.computing import collect_jobs, job_request
 from streamarr.modules.transcoding.schemas.transcoding import (
     TranscodingSession,
     TranscodingSessionCreate,
@@ -21,16 +24,19 @@ from streamarr.modules.transcoding.schemas.transcoding import (
 logger = logging.getLogger(__name__)
 
 
-HLS_ROOT = Path("/temp")
-
-
 def hls_playlist_path(session_id: str) -> Path:
+    if not HLS_SESSION_ID.fullmatch(session_id):
+        raise ValueError("Invalid transcode session ID")
     return HLS_ROOT / f"{session_id}.m3u8"
 
 
 def _inspect_hls(session_id: str, *, read_playlist: bool) -> tuple[bool, int, int]:
     playlist = hls_playlist_path(session_id)
-    count = sum(1 for _ in HLS_ROOT.glob(f"{session_id}_*.ts"))
+    count = sum(
+        1
+        for path in HLS_ROOT.glob(f"{session_id}_*.ts")
+        if hls_owner(path) == session_id
+    )
     if not read_playlist:
         return playlist.exists(), count, 0
     try:
@@ -46,20 +52,6 @@ async def hls_status(
     return await asyncio.to_thread(
         _inspect_hls, session_id, read_playlist=read_playlist
     )
-
-
-@asynccontextmanager
-async def _kubernetes_provider():
-    from streamarr.modules.computing.providers.kubernetes import (
-        KubernetesComputingProvider,
-    )
-
-    provider = KubernetesComputingProvider()
-    try:
-        await provider.setup()
-        yield provider
-    finally:
-        await provider.close()
 
 
 # Redis key prefix for transcoding sessions
@@ -89,22 +81,26 @@ class TranscodingSessionService:
         """Serialize read-modify-write updates to a single session's JSON blob."""
         r = await self._get_redis()
         lock_key = self._get_session_lock_key(session_id)
-        acquired = False
+        owner = uuid4().hex
         for _ in range(100):
-            if await r.set(lock_key, "1", nx=True, ex=ttl):
-                acquired = True
+            if await r.set(lock_key, owner, nx=True, ex=ttl):
                 break
             await asyncio.sleep(0.02)
+        else:
+            raise TimeoutError("Timed out waiting for the playback session")
         try:
             yield
         finally:
-            if acquired:
-                try:
-                    await r.delete(lock_key)
-                except Exception as exc:
-                    logger.debug(
-                        "Session lock release failed for %s: %s", session_id, exc
-                    )
+            # Do not release a replacement lock after an expired lease.
+            try:
+                async with r.pipeline() as pipe:
+                    await pipe.watch(lock_key)
+                    if await pipe.get(lock_key) in (owner, owner.encode()):
+                        pipe.multi()
+                        pipe.delete(lock_key)
+                        await pipe.execute()
+            except Exception as exc:
+                logger.debug("Session lock release failed for %s: %s", session_id, exc)
 
     def _get_quarantine_key(self, content_id: str) -> str:
         """Get Redis key for a quarantined content id."""
@@ -116,7 +112,7 @@ class TranscodingSessionService:
         """Mark a ``content_id`` as un-transcodable for ``ttl_seconds``.
 
         Subsequent ``play_media``/``seek_media`` calls should reject quickly
-        instead of repeatedly spinning up doomed ffmpeg containers.
+        and avoid repeated FFmpeg work on the same bad input.
         """
         try:
             r = await self._get_redis()
@@ -143,43 +139,37 @@ class TranscodingSessionService:
             return None
 
     async def create_session(
-        self, session_data: TranscodingSessionCreate
+        self, session_data: TranscodingSessionCreate, *, replacing: str | None = None
     ) -> TranscodingSession:
         """Create a new transcoding session in Redis."""
         r = await self._get_redis()
 
-        session = TranscodingSession(
-            session_id=session_data.session_id,
-            user_guid=str(session_data.user_guid) if session_data.user_guid else None,
-            user_name=session_data.user_name,
-            content_type=session_data.content_type,
-            content_id=str(session_data.content_id),
-            content_title=session_data.content_title,
-            container_id=session_data.container_id,
-            job_name=session_data.job_name,
-            job_namespace=session_data.job_namespace,
-            runtime_type=session_data.runtime_type,
-            video_codec=session_data.video_codec,
-            audio_codec=session_data.audio_codec,
-            video_bitrate=session_data.video_bitrate,
-            audio_bitrate=session_data.audio_bitrate,
-            resolution=session_data.resolution,
-            start_position=session_data.start_position,
-            input_path=session_data.input_path,
-            hdr_source=session_data.hdr_source,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-            is_active=True,
+        session = TranscodingSession.model_validate(
+            session_data.model_dump(mode="json")
         )
 
-        session_key = self._get_session_key(session.session_id)
-        session_data_json = json.dumps(session.to_redis_dict())
-
-        # Store session with 2h expiry (sessions should be cleaned up much sooner)
-        await r.set(session_key, session_data_json, ex=7200)
-
-        # Add to sessions set
-        await r.sadd(REDIS_SESSIONS_SET, session.session_id)
+        async with self._session_lock(session.session_id):
+            previous = await self.get_session(session.session_id)
+            if replacing is not None and (
+                previous is None
+                or previous.status != "restarting"
+                or previous.container_id != replacing
+            ):
+                # A stop or seek won the race during the network round trip.
+                # The caller rolls back the newly accepted job.
+                raise runners.Unavailable("The original session is no longer active")
+            if previous and previous.status == "restarting":
+                session.started_at = previous.started_at
+                session.retry_count = previous.retry_count
+                session.last_retry_at = previous.last_retry_at
+            pipe = r.pipeline()
+            pipe.set(
+                self._get_session_key(session.session_id),
+                session.model_dump_json(),
+                ex=7200,
+            )
+            pipe.sadd(REDIS_SESSIONS_SET, session.session_id)
+            await pipe.execute()
         from streamarr.modules.admin.services.admin_playbacks import playback_changed
 
         await playback_changed()
@@ -200,14 +190,16 @@ class TranscodingSessionService:
         session_key = self._get_session_key(session_id)
         session_data = await r.get(session_key)
 
-        if not session_data:
-            return None
+        return self._decode(session_id, session_data)
 
+    @staticmethod
+    def _decode(session_id, data):
+        if not data:
+            return None
         try:
-            data = json.loads(session_data)
-            return TranscodingSession.from_redis_dict(data)
-        except (json.JSONDecodeError, KeyError) as e:
-            logger.error("Error parsing session data for %s: %s", session_id, e)
+            return TranscodingSession.model_validate_json(data)
+        except (ValueError, TypeError):
+            logger.warning("Cannot read transcode session %s", session_id)
             return None
 
     async def get_session_logs(
@@ -215,81 +207,31 @@ class TranscodingSessionService:
         session: TranscodingSession,
         tail_lines: int = 100,
     ) -> str:
-        """Return runtime logs for a transcoding session."""
-        if session.runtime_type == "kubernetes" and session.job_name:
-            try:
-                async with _kubernetes_provider() as k8s_service:
-                    return await k8s_service.get_job_logs(
-                        session.job_name,
-                        tail_lines=tail_lines,
-                    )
-            except Exception as e:
-                return f"Error retrieving Kubernetes logs: {e}"
-
+        """Ask the runner that actually started this job."""
+        if not session.container_id:
+            return "No job found for this session"
         try:
-            async with Docker() as docker:
-                containers = await docker.containers.list(
-                    all=True,
-                    filters={"label": [f"transcode.session_id={session.session_id}"]},
-                )
-                if containers:
-                    log_lines = await containers[0].log(
-                        stdout=True,
-                        stderr=True,
-                        tail=str(tail_lines),
-                    )
-                    return "".join(log_lines)
+            job = await job_request(session.container_id)
+            return "\n".join(
+                job.get("logs", "").splitlines()[-max(1, min(500, tail_lines)) :]
+            )
+        except Exception:
+            return "Runner logs unavailable"
 
-                if session.container_id:
-                    try:
-                        container = await docker.containers.get(session.container_id)
-                        log_lines = await container.log(
-                            stdout=True,
-                            stderr=True,
-                            tail=str(tail_lines),
-                        )
-                        return "".join(log_lines)
-                    except Exception:
-                        return "Container not found. It may have been removed."
-
-                return "No container found for this session"
-        except Exception as e:
-            return f"Error retrieving Docker logs: {e}"
-
-    async def get_session_runtime_status(
-        self,
-        session: TranscodingSession,
-    ) -> dict:
-        """Return provider-specific live runtime status for a session."""
-        if session.runtime_type == "kubernetes" and session.job_name:
-            try:
-                async with _kubernetes_provider() as k8s_service:
-                    return {
-                        "kubernetes": await k8s_service.get_job_status(session.job_name)
-                    }
-            except Exception as e:
-                return {"kubernetes_error": str(e)}
-
-        if session.container_id:
-            try:
-                async with Docker() as docker:
-                    container = await docker.containers.get(session.container_id)
-                    info = await container.show()
-                    state = info.get("State", {})
-                    return {
-                        "docker": {
-                            "container_id": session.container_id,
-                            "state": state.get("Status"),
-                            "running": state.get("Running"),
-                            "started_at": state.get("StartedAt"),
-                            "finished_at": state.get("FinishedAt"),
-                            "exit_code": state.get("ExitCode"),
-                        }
-                    }
-            except Exception as e:
-                return {"docker_error": str(e)}
-
-        return {}
+    async def get_session_runtime_status(self, session: TranscodingSession) -> dict:
+        if not session.container_id:
+            return {}
+        try:
+            job = await job_request(session.container_id)
+            return {
+                "lightrays": {
+                    "host": session.runner_id,
+                    "status": job["status"],
+                    "gpu": job.get("gpu"),
+                }
+            }
+        except Exception:
+            return {"lightrays_error": "Runner unavailable"}
 
     async def update_session_access(
         self, session_id: str, throttle_seconds: int = 60
@@ -352,18 +294,24 @@ class TranscodingSessionService:
         """Get all transcoding sessions."""
         r = await self._get_redis()
 
-        session_ids = await r.smembers(REDIS_SESSIONS_SET)
+        session_ids = [
+            sid.decode() if isinstance(sid, bytes) else sid
+            for sid in await r.smembers(REDIS_SESSIONS_SET)
+        ]
         sessions = []
-
-        for session_id in session_ids:
-            session = await self.get_session(session_id)
-            if session:
-                if active_only and not session.is_active:
-                    continue
-                sessions.append(session)
-            else:
-                # Clean up stale session ID from set
-                await r.srem(REDIS_SESSIONS_SET, session_id)
+        # Avoid one Redis round trip for every active viewer.
+        for start in range(0, len(session_ids), 256):
+            batch = session_ids[start : start + 256]
+            rows = await r.mget([self._get_session_key(sid) for sid in batch])
+            stale = []
+            for sid, raw in zip(batch, rows, strict=True):
+                session = self._decode(sid, raw)
+                if session is None:
+                    stale.append(sid)
+                elif session.is_active or not active_only:
+                    sessions.append(session)
+            if stale:
+                await r.srem(REDIS_SESSIONS_SET, *stale)
 
         # Sort by started_at descending
         sessions.sort(key=lambda s: s.started_at, reverse=True)
@@ -373,52 +321,29 @@ class TranscodingSessionService:
     async def get_sessions_with_status(
         self, active_only: bool = False, *, auto_cleanup: bool = True
     ) -> TranscodingSessionsResponse:
-        """Get sessions formatted as API response, enriched with live container status and transcode progress.
-
-        This method:
-        1. Fetches all sessions (with auto-cleanup of stale ones)
-        2. Queries Docker for live container statuses
-        3. Counts generated segments for transcode progress
-
-        Args:
-            active_only: Only return active sessions
-
-        Returns:
-            TranscodingSessionsResponse with enriched session data
-        """
-        response = await self.get_sessions_response(
-            active_only=active_only, auto_cleanup=auto_cleanup
-        )
-
-        if not response.sessions:
-            return response
-
-        # Enrich with live container status
+        """Join the Redis view with one execution snapshot from each runner."""
+        sessions = await self.get_all_sessions(active_only=active_only)
+        if not sessions:
+            return self._response([])
         try:
-            async with Docker() as docker:
-                running_containers = await docker.containers.list(all=True)
-                container_statuses = {}
-                for container in running_containers:
-                    # Docker's list response already includes labels and state.
-                    # Avoid inspecting every container on every dashboard refresh.
-                    container_id = container["Id"]
-                    session_id_label = (container["Labels"] or {}).get(
-                        "transcode.session_id"
-                    )
-                    status = container["State"]
-                    if session_id_label:
-                        container_statuses[session_id_label] = status
-                    if container_id:
-                        container_statuses[container_id] = status
-
-                for session in response.sessions:
-                    session.container_status = (
-                        container_statuses.get(session.session_id)
-                        or container_statuses.get(session.container_id)
-                        or "not_found"
-                    )
-        except Exception as e:
-            logger.warning("Failed to query Docker for container statuses: %s", e)
+            jobs, offline = await collect_jobs()
+            statuses = {j["task_id"]: j["status"] for j in jobs}
+            removed = (
+                await self._prune(sessions, statuses, offline)
+                if auto_cleanup
+                else set()
+            )
+            response = self._response(
+                [s for s in sessions if s.session_id not in removed]
+            )
+            for session in response.sessions:
+                session.container_status = statuses.get(
+                    session.container_id,
+                    "unknown" if session.runner_id in offline else "not_found",
+                )
+        except Exception as exc:
+            logger.warning("Failed to query media runners: %s", type(exc).__name__)
+            response = self._response(sessions)
             for session in response.sessions:
                 session.container_status = "unknown"
 
@@ -460,6 +385,10 @@ class TranscodingSessionService:
 
         sessions = await self.get_all_sessions(active_only=active_only)
 
+        return self._response(sessions)
+
+    @staticmethod
+    def _response(sessions):
         session_reads = [TranscodingSessionRead.from_session(s) for s in sessions]
         active_count = sum(1 for s in sessions if s.is_active)
 
@@ -483,9 +412,7 @@ class TranscodingSessionService:
     ) -> list[dict]:
         """Terminate active sessions for a media item.
 
-        This keeps API routers from reaching into Docker/Kubernetes directly
-        and lets session cleanup follow the same provider-aware path as
-        explicit session termination.
+        Route each stop to its original host, including during draining.
         """
         sessions = await self.get_all_sessions(active_only=True)
         results = []
@@ -505,9 +432,10 @@ class TranscodingSessionService:
 
         session_key = self._get_session_key(session_id)
 
-        # Remove from both key and set
-        await r.delete(session_key)
-        await r.srem(REDIS_SESSIONS_SET, session_id)
+        pipe = r.pipeline()
+        pipe.delete(session_key)
+        pipe.srem(REDIS_SESSIONS_SET, session_id)
+        await pipe.execute()
 
         from streamarr.modules.admin.services.admin_playbacks import playback_changed
 
@@ -516,14 +444,22 @@ class TranscodingSessionService:
 
         return True
 
-    async def increment_retry(self, session_id: str) -> int:
-        """Increment retry count and set status to 'restarting'. Returns new count."""
+    async def increment_retry(
+        self, session_id: str, *, expected: TranscodingSession | None = None
+    ) -> int:
+        """Claim this retry. A stale snapshot returns zero, a missing session -1."""
         async with self._session_lock(session_id):
             r = await self._get_redis()
             session = await self.get_session(session_id)
             if not session:
                 return -1
 
+            if expected and (
+                session.container_id != expected.container_id
+                or session.last_retry_at != expected.last_retry_at
+                or session.status in ("completed", "failed")
+            ):
+                return 0
             session.retry_count += 1
             session.status = "restarting"
             session.last_accessed_at = datetime.now(UTC)
@@ -553,7 +489,7 @@ class TranscodingSessionService:
             cleanup_session_temp_files,
         )
 
-        cleanup_session_temp_files(session_id)
+        await asyncio.to_thread(cleanup_session_temp_files, session_id)
 
         from streamarr.core.database import sessionmanager
         from streamarr.modules.admin.services.admin_playbacks import (
@@ -581,10 +517,8 @@ class TranscodingSessionService:
     async def mark_completed(self, session_id: str) -> bool:
         """Mark a session whose transcode finished encoding the whole media.
 
-        The container is gone because ffmpeg reached the end of the file, not
-        because it crashed. The session stays active - the player may still be
-        working through the finished segments - and the monitor stops trying to
-        "recover" it.
+        The player may still be reading the last segments. Keep the session
+        active and stop the monitor from restarting this job.
         """
         r = await self._get_redis()
         session = await self.get_session(session_id)
@@ -624,7 +558,7 @@ class TranscodingSessionService:
         session = await self.get_session(session_id)
 
         if not session:
-            return {"success": False, "message": "Session not found"}
+            return {"success": False, "missing": True, "message": "Session not found"}
 
         result = {
             "success": True,
@@ -633,55 +567,29 @@ class TranscodingSessionService:
             "job_deleted": False,
         }
 
-        # Handle Docker containers
-        if session.container_id:
+        if session.container_id and session.runtime_type == "lightrays":
             try:
-                async with Docker() as docker:
-                    container = await docker.containers.get(session.container_id)
-                    await container.stop()
-                    await container.delete()
-                    result["container_stopped"] = True
-                    logger.info(
-                        "Stopped container %s for session %s",
-                        session.container_id,
-                        session_id,
-                    )
-            except Exception as e:
-                logger.warning(
-                    "Could not stop container %s: %s", session.container_id, e
-                )
-                result["container_error"] = str(e)
+                await job_request(session.container_id, "DELETE")
+                result["container_stopped"] = True
+            except Exception:
+                # A disconnected runner might still be writing to the shared
+                # volume. Preserve the session so stop/cleanup can be retried.
+                result.update(success=False, container_error="Runner unavailable")
+                return result
 
-            # Also try to find and stop container by session ID label
-            try:
-                async with Docker() as docker:
-                    containers = await docker.containers.list()
-                    for container in containers:
-                        info = await container.show()
-                        labels = info.get("Config", {}).get("Labels", {})
-                        if labels.get("transcode.session_id") == session_id:
-                            await container.stop()
-                            await container.delete()
-                            result["container_stopped"] = True
-                            logger.info(
-                                "Stopped container by label for session %s", session_id
-                            )
-                            break
-            except Exception as e:
-                logger.warning("Error searching for container by label: %s", e)
+        async with self._session_lock(session_id):
+            current = await self.get_session(session_id)
+            if current and current.container_id != session.container_id:
+                result.update(success=False, container_error="Session owner changed")
+                return result
+            await self.delete_session(session_id)
 
-        # Mark session as inactive and delete
-        session.is_active = False
-        await self.delete_session(session_id)
-
-        # Segments are hundreds of MB per session. Cleaning them here is the
-        # only chance once the Redis entry is gone: the stale sweep iterates
-        # sessions, so a deleted one is never visited again.
+        # Release segments now. The periodic sweep also repairs interrupted stops.
         from streamarr.modules.storage.services.storage_cleanup import (
             cleanup_session_temp_files,
         )
 
-        temp_result = cleanup_session_temp_files(session_id)
+        temp_result = await asyncio.to_thread(cleanup_session_temp_files, session_id)
         result["temp_files_deleted"] = temp_result["deleted"]
         if temp_result["errors"]:
             result["temp_errors"] = temp_result["errors"]
@@ -722,13 +630,6 @@ class TranscodingSessionService:
             raised, ``"restarted"`` on success, or ``"skipped"`` when no
             action was needed.
         """
-        logger.warning(
-            "Transcode container stopped for session %s (retry %s/%s)",
-            session.session_id,
-            session.retry_count,
-            max_retries,
-        )
-
         # Exponential backoff between restart attempts: never restart faster
         # than the schedule below, regardless of how often the monitor runs.
         # This prevents busy-loop restarts when ffmpeg fails immediately.
@@ -737,13 +638,20 @@ class TranscodingSessionService:
             min_wait = 30 * (4 ** max(session.retry_count - 1, 0))
             elapsed = (datetime.now(UTC) - session.last_retry_at).total_seconds()
             if elapsed < min_wait:
-                logger.info(
+                logger.debug(
                     "Backoff active for session %s: waited %.0fs of %ss",
                     session.session_id,
                     elapsed,
                     min_wait,
                 )
                 return "skipped"
+
+        logger.warning(
+            "Transcode container stopped for session %s (retry %s/%s)",
+            session.session_id,
+            session.retry_count,
+            max_retries,
+        )
 
         if session.retry_count >= max_retries:
             await self.mark_failed(session.session_id)
@@ -769,7 +677,9 @@ class TranscodingSessionService:
 
             return "failed"
 
-        retry_count = await self.increment_retry(session.session_id)
+        retry_count = await self.increment_retry(session.session_id, expected=session)
+        if retry_count == 0:
+            return "skipped"
         if retry_count < 0:
             return "failed"
         logger.info(
@@ -783,10 +693,6 @@ class TranscodingSessionService:
             if restart_fn:
                 await restart_fn(session)
 
-                # start_transcode_container overwrites the Redis session with
-                # retry_count=0.  Re-apply the correct count.
-                for _ in range(retry_count):
-                    await self.increment_retry(session.session_id)
             await self.mark_active(session.session_id)
 
             if session.user_guid and publish_fn:
@@ -810,6 +716,25 @@ class TranscodingSessionService:
             logger.info("Successfully restarted transcode for %s", session.session_id)
             return "restarted"
 
+        except runners.Unavailable:
+            # Lost connectivity or an occupied storage lease is not a bad file.
+            async with self._session_lock(session.session_id):
+                current = await self.get_session(session.session_id)
+                if (
+                    current
+                    and current.status == "restarting"
+                    and current.retry_count == retry_count
+                ):
+                    current.retry_count = max(0, retry_count - 1)
+                    current.last_accessed_at = session.last_accessed_at
+                    r = await self._get_redis()
+                    await r.set(
+                        self._get_session_key(session.session_id),
+                        current.model_dump_json(),
+                        xx=True,
+                        keepttl=True,
+                    )
+            return "skipped"
         except Exception as e:
             logger.error(
                 "Failed to restart transcode for %s: %s",
@@ -827,100 +752,45 @@ class TranscodingSessionService:
             return "failed"
 
     async def cleanup_stale_sessions(self) -> int:
-        """Clean up sessions whose containers/jobs are no longer running AND haven't been accessed recently.
-
-        Sessions are kept if:
-        - The container/job is still running, OR
-        - The session was accessed within the last 30 minutes (transcoding may be complete but user is still watching)
-        """
-        import time
-
+        """Only prune stopped jobs last seen more than five minutes ago."""
         sessions = await self.get_all_sessions()
         if not sessions:
             return 0
-        cleaned_count = 0
-
-        # Grace period: keep session for 5 minutes after last access even if container stopped.
-        # With last_accessed_at now updated on every segment/playlist request (throttled),
-        # a 5-minute gap reliably indicates the user has stopped watching.
-        GRACE_PERIOD_SECONDS = 5 * 60  # 5 minutes
-        current_time = time.time()
-
         try:
-            # Get running Docker containers
-            running_docker_ids = set()
-            running_docker_session_ids = set()
-            try:
-                async with Docker() as docker:
-                    running_containers = await docker.containers.list()
-                    for container in running_containers:
-                        info = await container.show()
-                        running_docker_ids.add(info["Id"])
-                        labels = info.get("Config", {}).get("Labels", {})
-                        if "transcode.session_id" in labels:
-                            running_docker_session_ids.add(
-                                labels["transcode.session_id"]
-                            )
-            except Exception as e:
-                logger.warning("Could not list Docker containers: %s", e)
+            jobs, offline = await collect_jobs()
+            statuses = {j["task_id"]: j["status"] for j in jobs}
+            return len(await self._prune(sessions, statuses, offline))
+        except Exception as exc:
+            logger.warning("Unable to clean media sessions: %s", type(exc).__name__)
+            return 0
 
-            for session in sessions:
-                if not session.is_active:
+    async def _prune(self, sessions, statuses, offline) -> set[str]:
+        from streamarr.modules.storage.services.storage_cleanup import (
+            cleanup_session_temp_files,
+        )
+
+        removed = set()
+        now = datetime.now(UTC)
+        for session in sessions:
+            if not session.is_active or session.runner_id in offline:
+                continue
+            if statuses.get(session.container_id) in {"running", "pending"}:
+                continue
+            if (now - session.last_accessed_at).total_seconds() < 300:
+                continue
+            # Recheck after the network round trip to avoid racing a seek or recovery.
+            async with self._session_lock(session.session_id):
+                current = await self.get_session(session.session_id)
+                if (
+                    current is None
+                    or current.container_id != session.container_id
+                    or current.last_accessed_at != session.last_accessed_at
+                ):
                     continue
-
-                is_running = False
-
-                # Check if Docker container is still running
-                is_running = (
-                    session.container_id in running_docker_ids
-                    or session.session_id in running_docker_session_ids
-                )
-
-                if not is_running:
-                    # Container stopped - check if session was recently accessed
-                    last_accessed = session.last_accessed_at
-                    # last_accessed_at is a naive UTC datetime; compute delta without timestamps
-                    if isinstance(last_accessed, datetime):
-                        time_since_access = (
-                            datetime.now(UTC) - last_accessed
-                        ).total_seconds()
-                    else:
-                        # Fallback: treat as float Unix timestamp
-                        time_since_access = current_time - float(last_accessed)
-
-                    if time_since_access < GRACE_PERIOD_SECONDS:
-                        # Session still in use, don't delete yet
-                        logger.debug(
-                            "Session %s container stopped but accessed %ss ago, keeping for now",
-                            session.session_id,
-                            int(time_since_access),
-                        )
-                        continue
-
-                    logger.info(
-                        "Cleaning up stale session: %s (last accessed %ss ago)",
-                        session.session_id,
-                        int(time_since_access),
-                    )
-                    session.is_active = False
-                    await self.delete_session(session.session_id)
-                    from streamarr.modules.storage.services.storage_cleanup import (
-                        cleanup_session_temp_files,
-                    )
-
-                    temp_result = cleanup_session_temp_files(session.session_id)
-                    if temp_result["deleted"]:
-                        logger.info(
-                            "Cleaned up %d temp files for stale session %s",
-                            temp_result["deleted"],
-                            session.session_id,
-                        )
-                    cleaned_count += 1
-
-        except Exception as e:
-            logger.error("Error during session cleanup: %s", e)
-
-        return cleaned_count
+                await self.delete_session(session.session_id)
+                removed.add(session.session_id)
+            await asyncio.to_thread(cleanup_session_temp_files, session.session_id)
+        return removed
 
 
 # Global service instance

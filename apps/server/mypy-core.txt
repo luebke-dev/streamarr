@@ -33,7 +33,9 @@ src/streamarr/modules/libraries/services/library.py
 src/streamarr/modules/libraries/services/library_scanner.py
 src/streamarr/modules/metadata/services/metadata_refresh.py
 src/streamarr/modules/acquisition/services/auto_download.py
-src/streamarr/modules/transcoding/services/ffmpeg_command.py
+src/streamarr/modules/computing/services/computing.py
+src/streamarr/modules/computing/services/delivery.py
+src/streamarr/modules/computing/services/runners.py
 src/streamarr/modules/search/services/reindex.py
 src/streamarr/modules/playback/services/play.py
 src/streamarr/modules/playback/services/session.py

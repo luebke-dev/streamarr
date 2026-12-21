@@ -132,7 +132,10 @@ class TestLaunchBookkeepingRollback:
     back so no verwaiste Session is left behind."""
 
     @pytest.mark.asyncio
-    async def test_rolls_back_on_bookkeeping_failure(self):
+    async def test_rolls_back_on_bookkeeping_failure(self, runner_pool):
+        from tests.computing.fixtures import capabilities, node
+
+        host = runner_pool(node("b"), capabilities())
         mock_response = MagicMock()
         mock_response.status_code = 200
         mock_response.json.return_value = {"session_id": "sess_rb", "ws_url": "ws://x"}
@@ -163,6 +166,7 @@ class TestLaunchBookkeepingRollback:
         release_mock.assert_awaited_once_with("sess_rb")
         stop_mock.assert_awaited_once()
         assert stop_mock.await_args.args[0] == "sess_rb"
+        assert stop_mock.await_args.kwargs["node"] is host
 
     @pytest.mark.asyncio
     async def test_no_rollback_without_media_id(self):
@@ -283,7 +287,12 @@ class TestGetStats:
 
 
 @pytest.mark.asyncio
-async def test_live_games_extend_their_slot_without_resetting_start_time(monkeypatch):
+async def test_live_games_extend_their_slot_without_resetting_start_time(
+    monkeypatch, runner_pool
+):
+    from tests.computing.fixtures import capabilities, node
+
+    runner_pool(node(), capabilities())
     import httpx
     import redis.asyncio
 
@@ -327,3 +336,44 @@ async def test_launch_runner_limits():
     assert payload["runner_limits"] == {"cpu_millis": 3500, "memory_mb": 4096}
     assert (payload["fps"], payload["bitrate_kbps"]) == (60, 14000)
     assert len(env) == 5
+
+
+@pytest.mark.asyncio
+async def test_partial_snapshot_does_not_close_a_disconnected_game(monkeypatch):
+    from streamarr.modules.gaming.services import lightrays as lr
+
+    cache = AsyncMock()
+    cache.zrangebyscore.return_value = [("held", 0), ("gone", 0)]
+    monkeypatch.setattr(lr, "get_redis", AsyncMock(return_value=cache))
+    monkeypatch.setattr(
+        lr, "_game_snapshots", AsyncMock(return_value=([], {"default": []}, {"a" * 32}))
+    )
+    monkeypatch.setattr(
+        lr,
+        "get_session_record",
+        AsyncMock(
+            side_effect=lambda sid: {
+                "runner_id": "a" * 32 if sid == "held" else "default"
+            }
+        ),
+    )
+    with pytest.raises(lr.runners.Unavailable):
+        await lr.owned_sessions("me", require_complete=True)
+    cache.zrem.assert_not_awaited()
+    assert await lr.owned_sessions("me") == ([], [])
+    cache.zrem.assert_awaited_once_with(lr._user_set_key("me"), "gone")
+
+
+@patch(
+    "streamarr.modules.gaming.services.lightrays.LIGHTRAYS_PUBLIC_URL",
+    "https://primary.example",
+)
+def test_rejoin_uses_owner_proxy_for_remote_hosts():
+    from streamarr.modules.gaming.services.lightrays import session_websocket_url
+
+    assert session_websocket_url("sid") == "wss://primary.example/api/lightrays-ws/sid"
+    assert (
+        session_websocket_url("sid", "b" * 32, "wss://worker.example/private")
+        == "/api/lightrays-ws/sid"
+    )
+    assert session_websocket_url("sid", "b" * 32) == "/api/lightrays-ws/sid"

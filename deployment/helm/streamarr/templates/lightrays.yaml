@@ -1,4 +1,7 @@
-{{- if .Values.lightrays.enabled -}}
+{{- $gaming := include "streamarr.games" . -}}
+{{- if ne (.Values.lightrays.replicas | int) 1 -}}
+{{- fail "One Lightrays process per service is required. Register other hosts in Administration > Lightrays." -}}
+{{- end -}}
 {{- $name := printf "%s-lightrays" (include "streamarr.fullname" .) -}}
 apiVersion: v1
 kind: Service
@@ -37,8 +40,17 @@ spec:
         {{- include "streamarr.componentLabels" (dict "ctx" . "component" "lightrays") | nindent 8 }}
     spec:
       {{- include "streamarr.imagePullSecrets" . | nindent 6 }}
-      {{- if eq .Values.lightrays.runtime "kubernetes" }}
+      {{- if and $gaming (eq .Values.lightrays.runtime "kubernetes") }}
       serviceAccountName: {{ $name }}
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      {{- if not $gaming }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1001
+        runAsGroup: 1001
+        fsGroup: 1001
       {{- end }}
       {{- with .Values.lightrays.nodeSelector }}
       nodeSelector:
@@ -75,6 +87,10 @@ spec:
             readOnlyRootFilesystem: true
             {{- end }}
           env:
+            - name: LIGHTRAYS_MEDIA_ENABLED
+              value: "1"
+            - name: LIGHTRAYS_GAME_CONTAINERS
+              value: {{ ternary "1" "0" (ne $gaming "") | quote }}
             - name: LIGHTRAYS_HOSTNAME
               value: {{ include "streamarr.lightraysHost" . | quote }}
             - name: LIGHTRAYS_API_PORT
@@ -106,8 +122,6 @@ spec:
             {{- end }}
             - name: LIGHTRAYS_CORS_ORIGINS
               value: {{ .Values.lightrays.corsOrigins | quote }}
-            - name: LIGHTRAYS_DOCKER_SOCKET
-              value: /var/run/docker.sock
             - name: XDG_RUNTIME_DIR
               value: /tmp/lightrays-runtime
             - name: LIGHTRAYS_STATE_DIR
@@ -118,7 +132,7 @@ spec:
               value: {{ .Values.lightrays.hostStateDir | quote }}
             - name: LIGHTRAYS_RUNTIME
               value: {{ .Values.lightrays.runtime | quote }}
-            {{- if eq .Values.lightrays.runtime "kubernetes" }}
+            {{- if and $gaming (eq .Values.lightrays.runtime "kubernetes") }}
             - name: LIGHTRAYS_K8S_SESSION_NAMESPACE
               value: {{ .Values.lightrays.k8s.sessionNamespace | quote }}
             {{- with .Values.lightrays.k8s.sessionNodeSelector }}
@@ -133,9 +147,9 @@ spec:
             {{- end }}
           ports:
             - name: api
-              containerPort: 8080
+              containerPort: {{ .Values.lightrays.service.apiPort }}
             - name: streaming
-              containerPort: 8081
+              containerPort: {{ .Values.lightrays.service.streamingPort }}
           readinessProbe:
             tcpSocket:
               port: api
@@ -144,7 +158,11 @@ spec:
           resources:
             {{- toYaml .Values.lightrays.resources | nindent 12 }}
           volumeMounts:
-            {{- if and (eq .Values.lightrays.runtime "docker") .Values.lightrays.hostDockerSocket }}
+            - { name: library, mountPath: /library, readOnly: true }
+            - { name: downloads, mountPath: /downloads, readOnly: true }
+            - { name: cache, mountPath: /cache }
+            - { name: temp, mountPath: /temp }
+            {{- if and $gaming (eq .Values.lightrays.runtime "docker") .Values.lightrays.hostDockerSocket }}
             - { name: docker-sock, mountPath: /var/run/docker.sock }
             {{- end }}
             - { name: runtime, mountPath: /tmp/lightrays-runtime }
@@ -160,12 +178,18 @@ spec:
             - { name: var-log, mountPath: /var/log }
             {{- end }}
       volumes:
-        {{- if and (eq .Values.lightrays.runtime "docker") .Values.lightrays.hostDockerSocket }}
+        {{- range $volume := include "streamarr.dataVolumes" . | fromYamlArray }}
+        {{- if has $volume.name (list "library" "downloads" "temp" "cache") }}
+        - {{ toYaml $volume | indent 10 | trim }}
+        {{- end }}
+        {{- end }}
+        {{- if and $gaming (eq .Values.lightrays.runtime "docker") .Values.lightrays.hostDockerSocket }}
         - name: docker-sock
           hostPath:
             path: /var/run/docker.sock
             type: Socket
         {{- end }}
+        {{- if $gaming }}
         - name: runtime
           hostPath:
             path: {{ .Values.lightrays.hostXdgRuntimeDir }}
@@ -174,6 +198,19 @@ spec:
           hostPath:
             path: {{ .Values.lightrays.hostStateDir }}
             type: DirectoryOrCreate
+        {{- else }}
+        - name: runtime
+          emptyDir: {}
+        - name: state
+          {{- if eq .Values.persistence.mode "hostPath" }}
+          hostPath:
+            path: {{ .Values.persistence.hostPath.base }}/data/runner
+            type: DirectoryOrCreate
+          {{- else }}
+          persistentVolumeClaim:
+            claimName: {{ include "streamarr.fullname" . }}-runner
+          {{- end }}
+        {{- end }}
         {{- if .Values.lightrays.gpu.enabled }}
         - name: gpu
           hostPath:
@@ -185,4 +222,3 @@ spec:
         - name: var-log
           emptyDir: {}
         {{- end }}
-{{- end -}}

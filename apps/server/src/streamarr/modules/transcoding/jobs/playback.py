@@ -2,17 +2,35 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
 from streamarr.modules.computing.services.computing import ComputingService
+from streamarr.modules.computing.services.runners import PRIMARY
 from streamarr.modules.playback.services.play import start_transcode_container
 from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
+    hls_playlist_path,
 )
 
 logger = logging.getLogger(__name__)
+
+
+async def _completed_manifest(session_id):
+    """A runner may have restarted after it finished encoding."""
+
+    def complete():
+        try:
+            with hls_playlist_path(session_id).open("rb") as playlist:
+                playlist.seek(0, 2)
+                playlist.seek(max(0, playlist.tell() - 128))
+                return playlist.read().rstrip().endswith(b"#EXT-X-ENDLIST")
+        except OSError:
+            return False
+
+    return await asyncio.to_thread(complete)
 
 
 class TranscodeMonitorWorker:
@@ -36,6 +54,9 @@ class TranscodeMonitorWorker:
             raise
 
     async def _monitor_sessions(self, session_service, sessions) -> dict:
+        pending = [s for s in sessions if s.status not in ("completed", "failed")]
+        if not pending:
+            return {"checked": 0, "restarted": 0, "failed": 0, "completed": 0}
         checked = restarted = failed = completed = 0
         async with sessionmanager.session() as db:
             redis_service = get_redis_event_service()
@@ -44,11 +65,22 @@ class TranscodeMonitorWorker:
                 await redis_service.publish(channel=channel, event=event, data=data)
 
             async with ComputingService(db) as computing_service:
-                for session in sessions:
-                    if session.status in ("failed", "completed"):
-                        continue
+                try:
+                    owners = {s.runner_id or PRIMARY for s in pending}
+                    jobs = await computing_service.list_tasks(owners=owners)
+                    live = {job["task_id"]: job["status"] for job in jobs}
+                except Exception as exc:
+                    logger.warning(
+                        "Cannot check transcode inventory (%s)", type(exc).__name__
+                    )
+                    return {"checked": 0, "restarted": 0, "failed": 0, "completed": 0}
+                for session in pending:
                     checked += 1
-                    task_status = await self._task_status(computing_service, session)
+                    task_status = live.get(session.container_id)
+                    if task_status is None and await _completed_manifest(
+                        session.session_id
+                    ):
+                        task_status = "completed"
                     if task_status in ("running", "pending"):
                         continue
                     if task_status == "completed":
@@ -78,33 +110,6 @@ class TranscodeMonitorWorker:
             "completed": completed,
         }
 
-    async def _task_status(self, computing_service, session) -> str | None:
-        """Status of the session's container, or None when it no longer exists.
-
-        Returns the real status rather than a yes/no, because "no container"
-        means different things: it crashed (restart), or it finished encoding
-        the media (leave it alone).
-        """
-        try:
-            tasks = await computing_service.get_tasks_by_label(
-                "transcode.session_id",
-                session.session_id,
-            )
-            if not tasks:
-                return None
-            statuses = [task.get("status") for task in tasks]
-            for live in ("running", "pending"):
-                if live in statuses:
-                    return live
-            return statuses[0]
-        except Exception as exc:
-            logger.warning(
-                "Failed to check container status for %s: %s",
-                session.session_id,
-                exc,
-            )
-            return "running"
-
     @staticmethod
     def _restart_fn(db):
         async def _restart(session):
@@ -112,8 +117,12 @@ class TranscodeMonitorWorker:
                 db=db,
                 input_path=session.input_path,
                 hdr_source=session.hdr_source,
-                rel_output=f"/temp/{session.session_id}.m3u8",
-                segment_pattern=f"/temp/{session.session_id}_%03d.ts",
+                preferred_host=session.runner_id,
+                replacing=session.container_id,
+                audio_only=session.audio_only,
+                audio_stream_index=session.audio_stream_index,
+                subtitle_stream_index=session.subtitle_stream_index,
+                burn_subtitles=session.burn_subtitles,
                 session_id=session.session_id,
                 video_codec=session.video_codec,
                 audio_codec=session.audio_codec,

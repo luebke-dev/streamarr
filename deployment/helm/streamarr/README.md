@@ -44,37 +44,19 @@ Set `secrets.existingSecret` to an existing Secret with `secret-key`, `lightrays
 
 The hook uses the backend Python image. Only set `migrations.enabled: false` if managing `alembic upgrade head` before workload rollout elsewhere. See the [migration template](templates/migrate-job.yaml).
 
-## Persistence and compute
+## Persistence and media processing
 
-| Mode | Workloads |
+The chart starts a Lightrays service for playback, file delivery, FFmpeg and media analysis. The API and worker send it authenticated requests. Neither needs permission to launch Kubernetes Jobs or Docker containers.
+
+| Mode | Shared storage |
 | --- | --- |
-| `pvc` | The default shared application claims need a storage class with ReadWriteMany support. A claim mounted into the worker is not automatically visible in a separate compute Job. |
-| `hostPath` | Mounts node paths under `<persistence.hostPath.base>/data`. Each eligible node needs access to the same files at the same paths. Identical directory names on different disks do not share data. |
+| `pvc` | Use a storage class with ReadWriteMany for the shared claims. |
+| `hostPath` | Mount the same storage under `<persistence.hostPath.base>/data` on all eligible nodes. |
 
-The [Kubernetes provider](../../../apps/server/src/streamarr/modules/computing/providers/kubernetes.py) builds Jobs for media work and uses host paths. Verify the source and output mounts with a small test file. Check the [compute Role](templates/rbac.yaml) and the ServiceAccount used by the API and worker. The chart passes namespace, Job TTL, node selection and tolerations to the backend.
-
-For example, the following **fragment** pins the API, worker and compute Jobs to nodes that you have labeled for this purpose. Verify shared storage across those nodes.
-
-```yaml
-persistence:
-  mode: hostPath
-  hostPath:
-    base: /var/lib/streamarr
-worker:
-  nodeSelector:
-    media-pool: transcode
-backend:
-  python:
-    nodeSelector:
-      media-pool: transcode
-transcoding:
-  nodeSelector:
-    media-pool: transcode
-  jobTtlSeconds: 3600
-```
+Use `lightrays.nodeSelector` to place the runner on the node with your GPU. For DRM, set `lightrays.gpu.enabled` and check device permissions. With a vendor device plugin set the appropriate `lightrays.resources.limits`. Use one replica per registered host. See the [host guide](../../../docs/docs/administration/lightrays.md) for role assignment, codec checks and shared storage requirements.
 
 ## Optional services
 
-- **Game streaming**. Enable `lightrays.enabled` and choose `lightrays.runtime`. The default `kubernetes` runtime launches session pods in `lightrays.k8s.sessionNamespace`. Review [session RBAC](templates/lightrays-rbac.yaml), GPU access, state and runtime paths. Keep each session on the host with the compositor sockets. With `docker`, review `lightrays.hostDockerSocket` and schedule on a trusted Docker host.
+- **Game streaming**. Enable `lightrays.gaming` and choose `lightrays.runtime`. The default `kubernetes` runtime launches session pods in `lightrays.k8s.sessionNamespace`. Review [session RBAC](templates/lightrays-rbac.yaml), GPU access, state and runtime paths. Keep each session on the host with the compositor sockets. With `docker`, review `lightrays.hostDockerSocket` and schedule on a trusted Docker host.
 - **Usenet**. Set `downloaders.usenet.enabled`, the image and `downloaders.usenet.existingSecret`. The [deployment](templates/usenet.yaml) imports provider variables such as `USENET_HOST`, `USENET_USERNAME` and `USENET_PASSWORD` from that Secret. Keep persistent queue state at `/data` and ensure the backend and worker can read completed downloads at `/downloads`.
 - **Ingress**. Check host, TLS Secret and WebSocket routing. Inspect [the template](templates/ingress.yaml) before enabling it. Public game access may also require [a relay](../../../docs/docs/getting-started/installation.md#your-own-turn-server).

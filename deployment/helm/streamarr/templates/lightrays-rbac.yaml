@@ -1,4 +1,4 @@
-{{- if and .Values.lightrays.enabled (eq .Values.lightrays.runtime "kubernetes") -}}
+{{- if and (include "streamarr.games" .) (eq .Values.lightrays.runtime "kubernetes") -}}
 {{- $name := printf "%s-lightrays" (include "streamarr.fullname" .) -}}
 {{/*
 RBAC for the Kubernetes session runtime.

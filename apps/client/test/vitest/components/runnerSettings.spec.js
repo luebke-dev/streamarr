@@ -161,3 +161,29 @@ it('recognizes built-in runner tags without copying paths or credentials', () =>
   expect(imageDefaults('other.example/steam:v2', [row])).toEqual({})
   expect(imageDefaults(name, [{ ...row, is_builtin: false }])).toEqual({})
 })
+
+it('adapts host diagnostics to the runner and explains missing Docker access', async () => {
+  const values = { ...settings, hostname: 'Games', dump_container_logs: false }
+  service.getRunnerInventory.mockResolvedValueOnce({
+    runtime: 'Docker',
+    runtime_available: false,
+    settings: values,
+    apps: [],
+  })
+  const wrapper = mount(RunnerInventory)
+  await flushPromises()
+  expect(wrapper.text()).toContain('runner.needsDocker')
+  await wrapper.setProps({ gaming: false })
+  expect(wrapper.text()).not.toContain('runner.needsDocker')
+  expect(wrapper.find('.metrics').exists()).toBe(false)
+  // Host settings must remain editable for a media-only runner.
+  expect(wrapper.text()).toContain('Games')
+  const vm = wrapper.findComponent(RunnerDefaults).vm
+  vm.form.hostname = '  '
+  expect(vm.canSave).toBe(false)
+  vm.form.hostname = 'Studio'
+  vm.form.dump_container_logs = true
+  expect(vm.canSave).toBe(true)
+  expect(vm.body).toMatchObject({ hostname: 'Studio', dump_container_logs: true })
+  wrapper.unmount()
+})

@@ -61,15 +61,6 @@ async def lifespan(_app: FastAPI):
     except Exception:
         logger.error("Failed to load library plugins", exc_info=True)
 
-    # Log detected computing provider
-    try:
-        from streamarr.core.environment import get_computing_provider_domain
-
-        computing_provider = get_computing_provider_domain()
-        logger.info("Detected computing provider: %s", computing_provider)
-    except Exception:
-        logger.error("Failed to detect computing provider", exc_info=True)
-
     # Initialize Elasticsearch connection
     await elasticsearch_service.initialize()
     # The sampler loop performs the first sample itself (gated by the leader

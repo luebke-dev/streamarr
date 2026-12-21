@@ -2,7 +2,6 @@
 
 import asyncio
 import logging
-import os
 import uuid
 from collections import Counter, defaultdict
 from itertools import accumulate, combinations
@@ -13,7 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.modules.computing.services.computing import (
-    DEFAULT_FFMPEG_IMAGE,
     ComputingService,
 )
 from streamarr.modules.media.models.media import MediaFile, MediaItem
@@ -27,9 +25,6 @@ INTRO_ANALYSIS_DURATION = 600  # First 10 minutes
 OUTRO_ANALYSIS_DURATION = 300  # Last 5 minutes
 CREDITS_ANALYSIS_DURATION = 900  # Last 15 minutes
 MIN_CONFIDENCE = 0.7
-CHROMAPRINT_IMAGE = os.getenv(
-    "CHROMAPRINT_IMAGE", "ghcr.io/luebke-dev/streamarr-fingerprint:stable"
-)
 
 
 def _parse_fingerprints(fingerprints: dict[str, str]) -> dict[str, list[int]]:
@@ -336,46 +331,18 @@ class ChromaprintService:
     async def _extract_fingerprint(
         self, computing: ComputingService, file_path: str, duration: float
     ) -> str | None:
-        """Extract audio fingerprint using fpcalc in a Docker container."""
-
-        from streamarr.modules.computing.services.computing import build_media_volumes
-
-        volumes = build_media_volumes(
-            include_writable_temp=False,
-            include_cache=False,
-            include_downloads=False,
-            read_only=True,
+        """Return the raw fingerprint from a bounded analysis job."""
+        output = await computing.analyze(
+            file_path, "fingerprint", duration=max(1, int(duration))
         )
-
-        # Pass the file directly to libavformat. fpcalc defaults to only 120 seconds.
-        task_id = None
-        try:
-            task_id = await computing.start_task(
-                image=CHROMAPRINT_IMAGE,
-                command=["fpcalc", "-length", str(int(duration)), "-raw", file_path],
-                volumes=volumes,
-                labels={"task": "chromaprint"},
-            )
-            for _ in range(150):
-                status = await computing.get_task_status(task_id)
-                if status == "completed":
-                    output = await computing.get_task_logs(task_id)
-                    for line in output.splitlines():
-                        if line.startswith("FINGERPRINT=") and line[12:].strip():
-                            return line
-                    break
-                if status == "failed":
-                    break
-                await asyncio.sleep(2)
-            logger.warning(
-                "Fingerprint extraction did not produce audio data (%s)", status
-            )
-        except Exception as exc:
-            logger.error("Fingerprint extraction error: %s", exc)
-        finally:
-            if task_id is not None:
-                await computing.delete_task(task_id)
-        return None
+        return next(
+            (
+                line
+                for line in output.decode(errors="replace").splitlines()
+                if line.startswith("FINGERPRINT=") and line[12:].strip()
+            ),
+            None,
+        )
 
     @staticmethod
     def _find_common_segments(
@@ -420,51 +387,15 @@ class ChromaprintService:
 
         analysis_start = max(0, duration - OUTRO_ANALYSIS_DURATION)
 
-        from streamarr.modules.computing.services.computing import build_media_volumes
-
-        volumes = build_media_volumes(
-            include_writable_temp=False,
-            include_cache=False,
-            include_downloads=False,
-            read_only=True,
-        )
-
-        # blackdetect: detect black frames (>98% black pixels, min 0.1s duration).
-        # Direct argv (no shell) — ``file_path`` is no longer interpolated into
-        # an ``sh -c`` string, eliminating the previous injection vector.
-        cmd = [
-            "-ss",
-            str(analysis_start),
-            "-t",
-            str(int(duration - analysis_start)),
-            "-i",
-            file_path,
-            "-vf",
-            "blackdetect=d=0.1:pix_th=0.10:pic_th=0.98",
-            "-an",
-            "-f",
-            "null",
-            "-",
-        ]
-
         try:
-            task_id = await computing.start_task(
-                image=DEFAULT_FFMPEG_IMAGE,
-                entrypoint=["/usr/local/bin/ffmpeg"],
-                command=cmd,
-                volumes=volumes,
-                labels={"task": "blackdetect"},
-            )
-
-            for _ in range(60):
-                status = await computing.get_task_status(task_id)
-                if status in ("completed", "failed"):
-                    break
-                await asyncio.sleep(5)
-
-            output = await computing.get_task_logs(task_id)
-            await computing.delete_task(task_id)
-
+            output = (
+                await computing.analyze(
+                    file_path,
+                    "blackdetect",
+                    start=int(analysis_start),
+                    duration=max(1, int(duration - analysis_start)),
+                )
+            ).decode(errors="replace")
             if not output:
                 return None
 

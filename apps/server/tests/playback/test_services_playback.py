@@ -3,7 +3,6 @@
 import asyncio
 import json
 import uuid
-from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -11,10 +10,9 @@ import fakeredis.aioredis
 import pytest
 import pytest_asyncio
 
-from streamarr.modules.transcoding.schemas.transcoding import TranscodingSession, TranscodingSessionCreate
+from streamarr.infrastructure.messaging.websocket import WebSocketManager
 from streamarr.modules.playback.services.play import (
-    CodecNegotiationResult,
-    PlayAction,
+    _probe_video_with_computing_service,
     build_stream_info,
     extract_source_info,
     get_active_transcode_container,
@@ -23,10 +21,10 @@ from streamarr.modules.playback.services.play import (
     probe_video_metadata,
     select_streams_for_user,
     start_transcode_container,
-    _get_base_library_path,
-    _probe_video_with_computing_service,
 )
-
+from streamarr.modules.transcoding.schemas.transcoding import (
+    TranscodingSessionCreate,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -475,8 +473,7 @@ class TestExtractSourceInfo:
 # ===========================================================================
 
 class TestBuildStreamInfo:
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": "qsv"})
-    def test_basic_build(self, _mock_hw):
+    def test_basic_build(self):
         file = _make_file()
         result = build_stream_info(
             file=file,
@@ -496,47 +493,10 @@ class TestBuildStreamInfo:
 
         assert result["source_file"]["video_codec"] == "h264"
         assert result["transcoding"]["video_codec"] == "h264"
-        assert result["transcoding"]["hw_accel"] == "QSV"
+        assert result["transcoding"]["hw_accel"] is None
         assert result["client_capabilities"]["supported_video_codecs"] == "h264"
 
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": ""})
-    def test_hw_accel_empty_type(self, _mock_hw):
-        file = _make_file()
-        result = build_stream_info(
-            file=file,
-            probe_data=None,
-            effective_video_codec="copy",
-            effective_audio_codec="copy",
-            effective_resolution=None,
-            video_codec="h264",
-            audio_codec="aac",
-            supported_video_codecs=None,
-            supported_audio_codecs=None,
-            client_max_resolution=None,
-        )
-
-        assert result["transcoding"]["hw_accel"] is None
-
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", side_effect=ImportError)
-    def test_hw_accel_exception(self, _mock_hw):
-        file = _make_file()
-        result = build_stream_info(
-            file=file,
-            probe_data=None,
-            effective_video_codec="copy",
-            effective_audio_codec="copy",
-            effective_resolution=None,
-            video_codec="h264",
-            audio_codec="aac",
-            supported_video_codecs=None,
-            supported_audio_codecs=None,
-            client_max_resolution=None,
-        )
-
-        assert result["transcoding"]["hw_accel"] is None
-
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": ""})
-    def test_transcoding_reasons_codec_unsupported(self, _mock_hw):
+    def test_transcoding_reasons_codec_unsupported(self):
         file = _make_file(codec="hevc")
         result = build_stream_info(
             file=file,
@@ -559,8 +519,7 @@ class TestBuildStreamInfo:
         assert any("720" in r for r in reasons)
         assert any("ac3" in r for r in reasons)
 
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": ""})
-    def test_transcoding_reasons_10bit(self, _mock_hw):
+    def test_transcoding_reasons_10bit(self):
         file = _make_file()
         result = build_stream_info(
             file=file,
@@ -581,8 +540,7 @@ class TestBuildStreamInfo:
         reasons = result["transcoding_reasons"]
         assert any("10-bit" in r for r in reasons)
 
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": ""})
-    def test_transcoding_reasons_audio_no_source(self, _mock_hw):
+    def test_transcoding_reasons_audio_no_source(self):
         """Audio transcoding reason when source_audio_codec is None."""
         file = _make_file()
         result = build_stream_info(
@@ -601,8 +559,7 @@ class TestBuildStreamInfo:
         reasons = result["transcoding_reasons"]
         assert any("Audio transcoding" in r for r in reasons)
 
-    @patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": ""})
-    def test_transcoding_reasons_fallback_video(self, _mock_hw):
+    def test_transcoding_reasons_fallback_video(self):
         """Video transcoding reason fallback when no specific reason applies."""
         file = _make_file()
         result = build_stream_info(
@@ -907,22 +864,6 @@ class TestProbeVideoMetadata:
 
 
 # ===========================================================================
-# 1h. play.py – _get_base_library_path
-# ===========================================================================
-
-class TestGetBaseLibraryPath:
-    @pytest.mark.asyncio
-    async def test_returns_configured_path(self):
-        mock_settings = AsyncMock()
-        mock_settings.get.return_value = "/mnt/media"
-
-        with patch("streamarr.modules.settings.services.store.SettingsService", return_value=mock_settings):
-            result = await _get_base_library_path(db=AsyncMock())
-
-        assert result == "/mnt/media"
-
-
-# ===========================================================================
 # 1i. play.py – start_transcode_container
 # ===========================================================================
 
@@ -934,16 +875,13 @@ class TestStartTranscodeContainer:
         mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
         mock_computing.__aexit__ = AsyncMock(return_value=False)
 
-        mock_settings = AsyncMock()
-        mock_settings.get.return_value = "/data"
-
-        with patch("streamarr.modules.computing.services.computing.ComputingService", return_value=mock_computing), \
-             patch("streamarr.modules.settings.services.store.SettingsService", return_value=mock_settings):
+        with patch(
+            "streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService",
+            return_value=mock_computing,
+        ):
             result = await start_transcode_container(
                 db=AsyncMock(),
                 input_path="/library/movies/test.mkv",
-                rel_output="/temp/stream.m3u8",
-                segment_pattern="/temp/seg_%03d.ts",
                 session_id="sess-1",
             )
 
@@ -960,16 +898,13 @@ class TestStartTranscodeContainer:
         mock_computing.__aenter__ = AsyncMock(return_value=mock_computing)
         mock_computing.__aexit__ = AsyncMock(return_value=False)
 
-        mock_settings = AsyncMock()
-        mock_settings.get.return_value = "/data"
-
-        with patch("streamarr.modules.computing.services.computing.ComputingService", return_value=mock_computing), \
-             patch("streamarr.modules.settings.services.store.SettingsService", return_value=mock_settings):
+        with patch(
+            "streamarr.modules.transcoding.services.transcode_lifecycle.ComputingService",
+            return_value=mock_computing,
+        ):
             await start_transcode_container(
                 db=AsyncMock(),
                 input_path="/test.mkv",
-                rel_output="/out.m3u8",
-                segment_pattern="/seg_%03d.ts",
                 session_id=None,
             )
 
@@ -978,864 +913,16 @@ class TestStartTranscodeContainer:
         uuid.UUID(kwargs["session_id"])
 
 
-# ===========================================================================
-# 2. computing.py – detect_hardware_acceleration
-# ===========================================================================
-
-class TestDetectHardwareAcceleration:
-    def test_disabled_via_env(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-
-        with patch.dict("os.environ", {"ENABLE_HARDWARE_ACCEL": "false"}):
-            result = detect_hardware_acceleration()
-
-        assert result["type"] is None
-        assert result["devices"] == []
-        assert result["encoder_suffix"] == ""
-
-    def test_no_dri_devices(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-
-        with patch.dict("os.environ", {"ENABLE_HARDWARE_ACCEL": "true"}), \
-             patch("os.path.exists", return_value=False):
-            result = detect_hardware_acceleration()
-
-        assert result["type"] is None
-        assert result["devices"] == []
-
-    def test_intel_gpu_detected(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-
-        def mock_exists(path):
-            return path in ("/dev/dri", "/dev/dri/renderD128", "/dev/dri/card0")
-
-        with patch.dict("os.environ", {"ENABLE_HARDWARE_ACCEL": "true"}), \
-             patch("os.path.exists", side_effect=mock_exists):
-            result = detect_hardware_acceleration()
-
-        assert result["type"] == "qsv"
-        assert "/dev/dri/renderD128" in result["devices"]
-        assert "/dev/dri/card0" in result["devices"]
-        assert result["encoder_suffix"] == "_qsv"
-
-    def test_only_renderD128(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-
-        def mock_exists(path):
-            return path in ("/dev/dri", "/dev/dri/renderD128")
-
-        with patch.dict("os.environ", {"ENABLE_HARDWARE_ACCEL": "true"}), \
-             patch("os.path.exists", side_effect=mock_exists):
-            result = detect_hardware_acceleration()
-
-        assert result["type"] == "qsv"
-        assert result["devices"] == ["/dev/dri/renderD128"]
-
-
-# ===========================================================================
-# 2b. computing.py – ComputingService
-# ===========================================================================
-
-class TestComputingService:
-    @pytest.mark.asyncio
-    async def test_context_manager(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        mock_provider = AsyncMock()
-        svc._provider = mock_provider
-
-        async with svc:
-            pass
-
-        # After __aexit__, close() sets _provider to None
-        mock_provider.close.assert_awaited_once()
-        assert svc._provider is None
-
-    @pytest.mark.asyncio
-    async def test_close_without_provider(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        await svc.close()  # should not raise
-
-    @pytest.mark.asyncio
-    async def test_close_with_error(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = AsyncMock()
-        svc._provider.close.side_effect = Exception("close error")
-        svc._provider_domain = "test.provider"
-
-        await svc.close()  # should not raise
-        assert svc._provider is None
-
-    @pytest.mark.asyncio
-    async def test_get_provider_cached(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        mock_provider = MagicMock()
-        svc._provider = mock_provider
-
-        result = await svc.get_provider()
-        assert result is mock_provider
-
-    @pytest.mark.asyncio
-    async def test_get_provider_loads_docker(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-
-        mock_instance = AsyncMock()
-
-        with patch("streamarr.modules.computing.services.computing.get_computing_provider_domain", return_value="docker"), \
-             patch("streamarr.modules.computing.services.computing.DockerComputingProvider", return_value=mock_instance):
-            provider = await svc.get_provider()
-
-        assert provider is mock_instance
-        mock_instance.setup.assert_awaited_once()
-
-
-# ===========================================================================
-# 2c. computing.py – ComputingService task delegation
-# ===========================================================================
-
-class TestComputingServiceTasks:
-    @pytest.mark.asyncio
-    async def test_start_task(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.start_task.return_value = "task-1"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.start_task(image="test:latest", command=["echo"])
-        assert result == "task-1"
-
-    @pytest.mark.asyncio
-    async def test_get_task_status(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.get_task_status.return_value = "running"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.get_task_status("task-1")
-        assert result == "running"
-
-    @pytest.mark.asyncio
-    async def test_get_task_logs(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.get_task_logs.return_value = "log output"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.get_task_logs("task-1")
-        assert result == "log output"
-
-    @pytest.mark.asyncio
-    async def test_stop_task(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        await svc.stop_task("task-1", force=True)
-        mock_provider.stop_task.assert_awaited_once_with("task-1", force=True)
-
-    @pytest.mark.asyncio
-    async def test_delete_task(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        await svc.delete_task("task-1")
-        mock_provider.delete_task.assert_awaited_once_with("task-1")
-
-    @pytest.mark.asyncio
-    async def test_list_tasks(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.list_tasks.return_value = [{"id": "task-1"}]
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.list_tasks(labels={"key": "val"})
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_get_tasks_by_label(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.list_tasks.return_value = [{"id": "task-1"}]
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.get_tasks_by_label("session_id", "sess-1")
-        assert len(result) == 1
-        mock_provider.list_tasks.assert_awaited_once_with(labels={"session_id": "sess-1"})
-
-    @pytest.mark.asyncio
-    async def test_terminate_task_success(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.terminate_task("task-1")
-        assert result is True
-        mock_provider.stop_task.assert_awaited_once_with("task-1", force=True)
-        mock_provider.delete_task.assert_awaited_once_with("task-1")
-
-    @pytest.mark.asyncio
-    async def test_terminate_task_failure(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.stop_task.side_effect = Exception("fail")
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.terminate_task("task-1")
-        assert result is False
-
-
-# ===========================================================================
-# 2d. computing.py – start_ffmpeg_task / start_ffprobe_task
-# ===========================================================================
-
-class TestComputingServiceFFmpegTasks:
-    @pytest.mark.asyncio
-    async def test_start_ffmpeg_task(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.start_task.return_value = "ffmpeg-task-1"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.start_ffmpeg_task(
-            input_file="/input.mkv",
-            output_file="/output.mp4",
-            ffmpeg_args=["-c:v", "libx264"],
-        )
-
-        assert result == "ffmpeg-task-1"
-        call_kwargs = mock_provider.start_task.call_args.kwargs
-        # The image's wrapper entrypoint is bypassed (it would re-derive the
-        # runtime UID from the input file's owner), so the binary is invoked
-        # directly and the user is pinned to the backend's.
-        assert call_kwargs["command"] == ["-i", "/input.mkv", "-c:v", "libx264", "/output.mp4"]
-        assert call_kwargs["entrypoint"] == ["/usr/local/bin/ffmpeg"]
-        assert call_kwargs["user"]
-        assert call_kwargs["labels"]["streamarr.task_type"] == "transcode"
-
-    @pytest.mark.asyncio
-    async def test_start_ffmpeg_task_with_gpu(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.start_task.return_value = "gpu-task-1"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        await svc.start_ffmpeg_task(
-            input_file="/input.mkv",
-            output_file="/output.mp4",
-            ffmpeg_args=["-c:v", "h264_qsv"],
-            gpu_enabled=True,
-        )
-
-        call_kwargs = mock_provider.start_task.call_args.kwargs
-        assert call_kwargs["gpu_limit"] == 1
-
-    @pytest.mark.asyncio
-    async def test_start_ffprobe_task(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-
-        mock_provider = AsyncMock()
-        mock_provider.start_task.return_value = "probe-task-1"
-
-        db = AsyncMock()
-        svc = ComputingService(db)
-        svc._provider = mock_provider
-
-        result = await svc.start_ffprobe_task(input_file="/video.mkv")
-
-        assert result == "probe-task-1"
-        call_kwargs = mock_provider.start_task.call_args.kwargs
-        assert "ffprobe" in call_kwargs["command"]
-        assert "/video.mkv" in call_kwargs["command"]
-        assert call_kwargs["labels"]["streamarr.task_type"] == "probe"
-
-
-# ===========================================================================
-# 2e. computing.py – _build_ffmpeg_command
-# ===========================================================================
-
-class TestBuildFfmpegCommand:
-    def _make_service(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        return ComputingService(db=AsyncMock())
-
-    def _default_kwargs(self, **overrides):
-        defaults = {
-            "input_path": "/input.mkv",
-            "rel_output": "/output/stream.m3u8",
-            "segment_pattern": "/output/seg_%03d.ts",
-            "hls_time": 6,
-            "video_codec": "h264",
-            "audio_codec": "aac",
-            "video_bitrate": None,
-            "audio_bitrate": "128k",
-            "start_position": None,
-            "resolution": None,
-            "audio_stream_index": None,
-            "subtitle_stream_index": None,
-            "burn_subtitles": False,
-            "hw_accel": None,
-            "thread_count": 0,
-            "audio_only": False,
-        }
-        defaults.update(overrides)
-        return defaults
-
-    def test_h264_software_crf(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs())
-
-        assert "-c:v" in cmd
-        idx = cmd.index("-c:v")
-        assert cmd[idx + 1] == "libx264"
-        assert "-crf" in cmd
-        assert "-c:a" in cmd
-        aidx = cmd.index("-c:a")
-        assert cmd[aidx + 1] == "aac"
-        assert "-f" in cmd
-        assert "hls" in cmd
-
-    def test_h264_with_bitrate(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_bitrate="4000k"))
-
-        assert "-b:v" in cmd
-        assert "4000k" in cmd
-        assert "-maxrate" in cmd
-        assert "-bufsize" in cmd
-        assert "-crf" not in cmd
-
-    def test_h265_software(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="h265"))
-
-        idx = cmd.index("-c:v")
-        assert cmd[idx + 1] == "libx265"
-        assert "-tag:v" in cmd
-        tag_idx = cmd.index("-tag:v")
-        assert cmd[tag_idx + 1] == "hvc1"
-
-    def test_h265_with_qsv(self):
-        svc = self._make_service()
-        hw_accel = {"type": "qsv", "devices": ["/dev/dri/renderD128"], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="h265", hw_accel=hw_accel))
-
-        assert "hevc_qsv" in cmd
-        assert "-init_hw_device" in cmd
-
-    def test_vp9_software(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="vp9"))
-
-        idx = cmd.index("-c:v")
-        assert cmd[idx + 1] == "libvpx-vp9"
-
-    def test_av1_software(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="av1"))
-
-        idx = cmd.index("-c:v")
-        assert cmd[idx + 1] == "libsvtav1"
-
-    def test_av1_with_qsv(self):
-        svc = self._make_service()
-        hw_accel = {"type": "qsv", "devices": [], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="av1", hw_accel=hw_accel))
-
-        assert "av1_qsv" in cmd
-
-    def test_copy_video(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(video_codec="copy"))
-
-        idx = cmd.index("-c:v")
-        assert cmd[idx + 1] == "copy"
-        assert "-tag:v" in cmd
-
-    def test_copy_audio(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(audio_codec="copy"))
-
-        aidx = cmd.index("-c:a")
-        assert cmd[aidx + 1] == "copy"
-
-    def test_opus_audio(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(audio_codec="opus"))
-
-        aidx = cmd.index("-c:a")
-        assert cmd[aidx + 1] == "libopus"
-
-    def test_mp3_audio(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(audio_codec="mp3"))
-
-        aidx = cmd.index("-c:a")
-        assert cmd[aidx + 1] == "libmp3lame"
-
-    def test_start_position(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(start_position=120.5))
-
-        assert "-ss" in cmd
-        ss_idx = cmd.index("-ss")
-        assert cmd[ss_idx + 1] == "120.5"
-        # -ss must be before -i for fast seeking
-        i_idx = cmd.index("-i")
-        assert ss_idx < i_idx
-
-    def test_resolution_scaling(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(resolution="1280x720"))
-
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        assert "1280" in cmd[vf_idx + 1]
-        assert "720" in cmd[vf_idx + 1]
-
-    def test_audio_stream_selection(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(audio_stream_index=2))
-
-        assert "0:a:2" in cmd
-
-    def test_burn_subtitles(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(
-            subtitle_stream_index=1,
-            burn_subtitles=True,
-        ))
-
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        assert "subtitles" in cmd[vf_idx + 1]
-        assert "si=1" in cmd[vf_idx + 1]
-
-    def test_burn_subtitles_with_qsv(self):
-        svc = self._make_service()
-        hw_accel = {"type": "qsv", "devices": [], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(
-            subtitle_stream_index=0,
-            burn_subtitles=True,
-            hw_accel=hw_accel,
-        ))
-
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        vf_value = cmd[vf_idx + 1]
-        assert "subtitles" in vf_value
-        assert "hwupload" in vf_value
-
-    def test_thread_count(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(thread_count=4))
-
-        assert "-threads" in cmd
-        t_idx = cmd.index("-threads")
-        assert cmd[t_idx + 1] == "4"
-
-    def test_audio_only(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(audio_only=True))
-
-        assert "-vn" in cmd
-        # Should not have video codec
-        assert "-c:v" not in cmd
-        # Should map audio
-        assert "0:a:0" in cmd
-
-    def test_audio_only_with_stream_index(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(
-            audio_only=True,
-            audio_stream_index=3,
-        ))
-
-        assert "0:a:3" in cmd
-        assert "-vn" in cmd
-
-    def test_qsv_resolution_scaling(self):
-        svc = self._make_service()
-        hw_accel = {"type": "qsv", "devices": [], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(
-            resolution="1920x1080",
-            hw_accel=hw_accel,
-        ))
-
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        vf_value = cmd[vf_idx + 1]
-        assert "scale=1920:1080" in vf_value
-        assert "format=nv12" in vf_value
-        assert "hwupload" in vf_value
-
-    def test_vaapi_hw_accel(self):
-        svc = self._make_service()
-        from streamarr.modules.computing.services.computing import selected_acceleration
-
-        hw_accel = selected_acceleration("vaapi:/dev/dri/renderD129")
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(hw_accel=hw_accel))
-
-        assert cmd[cmd.index("-vaapi_device") + 1] == "/dev/dri/renderD129"
-        assert cmd[cmd.index("-c:v") + 1] == "h264_vaapi"
-        assert "hwupload" in cmd[cmd.index("-vf") + 1]
-
-    def test_hls_output_settings(self):
-        svc = self._make_service()
-        cmd = svc._build_ffmpeg_command(**self._default_kwargs(hls_time=10))
-
-        assert "-f" in cmd
-        f_idx = cmd.index("-f")
-        assert cmd[f_idx + 1] == "hls"
-        assert "-hls_time" in cmd
-        ht_idx = cmd.index("-hls_time")
-        assert cmd[ht_idx + 1] == "10"
-        assert "/output/stream.m3u8" in cmd
-
-
-# ===========================================================================
-# 3. transcoding_session.py – gaps not covered by existing tests
-# ===========================================================================
-
-class TestTranscodingSessionTerminateWithContainer:
-    """Test terminate_session with Docker container cleanup (not in existing tests)."""
-
-    @pytest_asyncio.fixture
-    async def service(self):
-        from streamarr.modules.transcoding.services.transcoding_session import TranscodingSessionService
-        svc = TranscodingSessionService()
-        svc._redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        return svc
-
-    def _create_session_data(self, session_id="sess_001", container_id=None):
-        return TranscodingSessionCreate(
-            session_id=session_id,
-            user_guid=uuid.uuid4(),
-            user_name="Test User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Test Movie",
-            video_codec="h264",
-            audio_codec="aac",
-            container_id=container_id,
-        )
-
-    @pytest.mark.asyncio
-    async def test_terminate_with_container_stop_and_delete(self, service):
-        """Terminate session with container_id triggers Docker stop+delete."""
-        data = self._create_session_data(container_id="container-abc")
-        await service.create_session(data)
-
-        mock_container = AsyncMock()
-        mock_docker = AsyncMock()
-        mock_docker.containers.get.return_value = mock_container
-        mock_docker.containers.list.return_value = []
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            result = await service.terminate_session("sess_001")
-
-        assert result["success"] is True
-        assert result["container_stopped"] is True
-        mock_container.stop.assert_awaited_once()
-        mock_container.delete.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_terminate_container_error_still_succeeds(self, service):
-        """Terminate succeeds even if Docker container stop fails."""
-        data = self._create_session_data(container_id="container-abc")
-        await service.create_session(data)
-
-        mock_docker = AsyncMock()
-        mock_docker.containers.get.side_effect = Exception("container not found")
-        mock_docker.containers.list.return_value = []
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            result = await service.terminate_session("sess_001")
-
-        assert result["success"] is True
-        assert "container_error" in result
-
-    @pytest.mark.asyncio
-    async def test_terminate_finds_container_by_label(self, service):
-        """Terminate finds container by session_id label."""
-        data = self._create_session_data(container_id="container-abc")
-        await service.create_session(data)
-
-        # First Docker call (get by ID) succeeds
-        mock_container_by_id = AsyncMock()
-        # Second Docker call (list) finds container by label
-        mock_container_by_label = AsyncMock()
-        mock_container_by_label.show.return_value = {
-            "Config": {"Labels": {"transcode.session_id": "sess_001"}}
-        }
-
-        mock_docker_1 = AsyncMock()
-        mock_docker_1.containers.get.return_value = mock_container_by_id
-        mock_docker_1.__aenter__ = AsyncMock(return_value=mock_docker_1)
-        mock_docker_1.__aexit__ = AsyncMock(return_value=False)
-
-        mock_docker_2 = AsyncMock()
-        mock_docker_2.containers.list.return_value = [mock_container_by_label]
-        mock_docker_2.__aenter__ = AsyncMock(return_value=mock_docker_2)
-        mock_docker_2.__aexit__ = AsyncMock(return_value=False)
-
-        call_count = 0
-        def make_docker():
-            nonlocal call_count
-            call_count += 1
-            return mock_docker_1 if call_count == 1 else mock_docker_2
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", side_effect=make_docker):
-            result = await service.terminate_session("sess_001")
-
-        assert result["success"] is True
-        mock_container_by_label.stop.assert_awaited_once()
-        mock_container_by_label.delete.assert_awaited_once()
-
-
-class TestTranscodingSessionCleanupStale:
-    """Test cleanup_stale_sessions (not in existing tests)."""
-
-    @pytest_asyncio.fixture
-    async def service(self):
-        from streamarr.modules.transcoding.services.transcoding_session import TranscodingSessionService
-        svc = TranscodingSessionService()
-        svc._redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
-        return svc
-
-    @pytest.mark.asyncio
-    async def test_cleanup_removes_stale_sessions(self, service):
-        """Sessions with stopped containers and old last_accessed_at are cleaned."""
-        data = TranscodingSessionCreate(
-            session_id="stale-sess",
-            user_guid=uuid.uuid4(),
-            user_name="User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Movie",
-            video_codec="h264",
-            audio_codec="aac",
-            container_id="old-container",
-        )
-        session = await service.create_session(data)
-
-        # Manually age the session's last_accessed_at
-        r = await service._get_redis()
-        session_key = service._get_session_key("stale-sess")
-        session_data = json.loads(await r.get(session_key))
-        session_data["last_accessed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        await r.set(session_key, json.dumps(session_data), ex=7200)
-
-        # Mock Docker with no running containers
-        mock_docker = AsyncMock()
-        mock_docker.containers.list.return_value = []
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            cleaned = await service.cleanup_stale_sessions()
-
-        assert cleaned == 1
-        assert await service.get_session("stale-sess") is None
-
-    @pytest.mark.asyncio
-    async def test_cleanup_keeps_recently_accessed(self, service):
-        """Sessions accessed recently are kept even if container stopped."""
-        data = TranscodingSessionCreate(
-            session_id="recent-sess",
-            user_guid=uuid.uuid4(),
-            user_name="User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Movie",
-            video_codec="h264",
-            audio_codec="aac",
-            container_id="container-1",
-        )
-        await service.create_session(data)
-
-        # Mock Docker with no running containers
-        mock_docker = AsyncMock()
-        mock_docker.containers.list.return_value = []
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            cleaned = await service.cleanup_stale_sessions()
-
-        assert cleaned == 0
-        assert await service.get_session("recent-sess") is not None
-
-    @pytest.mark.asyncio
-    async def test_cleanup_keeps_running_containers(self, service):
-        """Sessions with running containers are kept."""
-        data = TranscodingSessionCreate(
-            session_id="running-sess",
-            user_guid=uuid.uuid4(),
-            user_name="User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Movie",
-            video_codec="h264",
-            audio_codec="aac",
-            container_id="running-container",
-        )
-        session = await service.create_session(data)
-
-        # Age the session
-        r = await service._get_redis()
-        session_key = service._get_session_key("running-sess")
-        session_data = json.loads(await r.get(session_key))
-        session_data["last_accessed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        await r.set(session_key, json.dumps(session_data), ex=7200)
-
-        # Mock Docker with the container running
-        mock_container = AsyncMock()
-        mock_container.show.return_value = {
-            "Id": "running-container",
-            "Config": {"Labels": {}},
-        }
-        mock_docker = AsyncMock()
-        mock_docker.containers.list.return_value = [mock_container]
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            cleaned = await service.cleanup_stale_sessions()
-
-        assert cleaned == 0
-
-    @pytest.mark.asyncio
-    async def test_cleanup_keeps_session_by_label(self, service):
-        """Sessions with containers matched by label are kept."""
-        data = TranscodingSessionCreate(
-            session_id="label-sess",
-            user_guid=uuid.uuid4(),
-            user_name="User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Movie",
-            video_codec="h264",
-            audio_codec="aac",
-            container_id="different-id",
-        )
-        await service.create_session(data)
-
-        # Age the session
-        r = await service._get_redis()
-        session_key = service._get_session_key("label-sess")
-        session_data = json.loads(await r.get(session_key))
-        session_data["last_accessed_at"] = (datetime.now(UTC) - timedelta(hours=1)).isoformat()
-        await r.set(session_key, json.dumps(session_data), ex=7200)
-
-        # Container has session_id in labels
-        mock_container = AsyncMock()
-        mock_container.show.return_value = {
-            "Id": "some-other-id",
-            "Config": {"Labels": {"transcode.session_id": "label-sess"}},
-        }
-        mock_docker = AsyncMock()
-        mock_docker.containers.list.return_value = [mock_container]
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            cleaned = await service.cleanup_stale_sessions()
-
-        assert cleaned == 0
-
-    @pytest.mark.asyncio
-    async def test_cleanup_skips_inactive_sessions(self, service):
-        """Inactive sessions are not cleaned up (already stopped)."""
-        data = TranscodingSessionCreate(
-            session_id="inactive-sess",
-            user_guid=uuid.uuid4(),
-            user_name="User",
-            content_type="movie",
-            content_id=uuid.uuid4(),
-            content_title="Movie",
-            video_codec="h264",
-            audio_codec="aac",
-        )
-        await service.create_session(data)
-        await service.mark_failed("inactive-sess")
-
-        mock_docker = AsyncMock()
-        mock_docker.containers.list.return_value = []
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            cleaned = await service.cleanup_stale_sessions()
-
-        assert cleaned == 0
-
 
 class TestGetSessionsResponse:
     """Test get_sessions_response (not in existing tests)."""
 
     @pytest_asyncio.fixture
     async def service(self):
-        from streamarr.modules.transcoding.services.transcoding_session import TranscodingSessionService
+        from streamarr.modules.transcoding.services.transcoding_session import (
+            TranscodingSessionService,
+        )
+
         svc = TranscodingSessionService()
         svc._redis = fakeredis.aioredis.FakeRedis(decode_responses=True)
         return svc
@@ -2083,8 +1170,6 @@ class TestWebSocketRemoteControl:
             mock_svc.unsubscribe = AsyncMock()
             mock_redis.return_value = mock_svc
 
-            from streamarr.infrastructure.messaging.websocket import WebSocketManager
-
             mgr = WebSocketManager()
             ws_sender = _make_ws()
             ws_target = _make_ws()
@@ -2286,9 +1371,6 @@ class TestWebSocketUnsubscribeMessage:
 # ===========================================================================
 # 5. redis_event.py – subscribe/unsubscribe/_start_subscriber/_subscriber_loop/stop
 # ===========================================================================
-
-from streamarr.infrastructure.messaging.websocket import WebSocketConnection, WebSocketManager
-
 
 class TestRedisEventServiceSubscribe:
     def _make_mocks(self):
@@ -2629,11 +1711,18 @@ class TestRedisEventServicePublish:
 
 def test_audio_only_diagnostics_do_not_report_video_encoding():
     probe = {"audio_streams": [{"codec_name": "flac"}]}
-    with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={}):
-        info = build_stream_info(
-            _make_file(codec="flac", width=None, height=None), probe,
-            None, "aac", None, "h264", "aac", None, "aac", None,
-        )
+    info = build_stream_info(
+        _make_file(codec="flac", width=None, height=None),
+        probe,
+        None,
+        "aac",
+        None,
+        "h264",
+        "aac",
+        None,
+        "aac",
+        None,
+    )
     assert info["transcoding_reasons"] == ["Audio: flac → aac"]
 
 
@@ -2654,14 +1743,20 @@ def _lossless_source_decision(*, quality, enabled, video=True):
             "audio_streams": [{"codec_name": "flac"}],
         },
     )
-    with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={}):
-        return service.decide_source(
-            media_item=SimpleNamespace(media_type=MediaType.MOVIES if video else MediaType.SONGS),
-            media_file=file, permissions=SimpleNamespace(max_video_quality="uhd", max_audio_quality=quality),
-            context=context, transcoding_settings={"enabled": enabled},
-            requested_video_codec="h264", requested_audio_codec="copy",
-            requested_audio_bitrate=None, requested_resolution=None, raise_on_transcoding_disallowed=True,
-        )
+    return service.decide_source(
+        media_item=SimpleNamespace(
+            media_type=MediaType.MOVIES if video else MediaType.SONGS
+        ),
+        media_file=file,
+        permissions=SimpleNamespace(max_video_quality="uhd", max_audio_quality=quality),
+        context=context,
+        transcoding_settings={"enabled": enabled},
+        requested_video_codec="h264",
+        requested_audio_codec="copy",
+        requested_audio_bitrate=None,
+        requested_resolution=None,
+        raise_on_transcoding_disallowed=True,
+    )
 
 
 @pytest.mark.parametrize("video", [True, False])

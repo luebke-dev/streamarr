@@ -20,7 +20,7 @@ spec:
       securityContext:
         # backend image bakes appuser (UID/GID 1001).
         fsGroup: 1001
-      serviceAccountName: {{ include "streamarr.computeServiceAccountName" . }}
+      automountServiceAccountToken: false
       initContainers:
         # See scheduler.yaml — Cilium drops first egress packets while
         # the pod's security identity propagates. Worker connects to
@@ -59,20 +59,6 @@ spec:
             {{- include "streamarr.commonEnv" . | nindent 12 }}
             - name: DATABASE_URL
               value: {{ include "streamarr.databaseUrlAsync" . | quote }}
-            - name: PROJECT_ROOT
-              value: {{ .Values.persistence.hostPath.base | quote }}
-            - name: COMPUTING_NAMESPACE
-              value: {{ default .Release.Namespace .Values.transcoding.namespace | quote }}
-            - name: COMPUTING_JOB_TTL_SECONDS
-              value: {{ .Values.transcoding.jobTtlSeconds | quote }}
-            {{- with .Values.transcoding.nodeSelector }}
-            - name: COMPUTING_NODE_SELECTOR_JSON
-              value: {{ toJson . | quote }}
-            {{- end }}
-            {{- with .Values.transcoding.tolerations }}
-            - name: COMPUTING_TOLERATIONS_JSON
-              value: {{ toJson . | quote }}
-            {{- end }}
           resources:
             {{- toYaml .Values.worker.resources | nindent 12 }}
           volumeMounts:

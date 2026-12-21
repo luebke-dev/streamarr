@@ -5,38 +5,33 @@ After=streamarr-postgres.service streamarr-redis.service streamarr-migrate.servi
 Requires=streamarr-migrate.service
 
 [Container]
-Image=registry.gitlab.com/streamarr.media/backend:latest
+Image=ghcr.io/luebke-dev/streamarr-backend:main
 ContainerName=streamarr-worker
 
 # Attach to the shared network so the other units resolve this one by name.
 Network=streamarr.network
 
 # Secrets & host paths (POSTGRES_PASSWORD, SECRET_KEY, DATA_DIR,
-# PROJECT_ROOT, ...) are injected from this file. Create it with mode 0600,
+# ...) are injected from this file. Create it with mode 0600,
 # owned by root. See deployment/README.md.
 EnvironmentFile=/etc/streamarr/streamarr.env
 
 Exec=uv run python -m streamarr.runtime.worker
 
-SecurityLabelDisable=true
-PodmanArgs=--privileged
 
 Environment=DATABASE_URL=postgresql+asyncpg://streamarr:${POSTGRES_PASSWORD}@streamarr-postgres:5432/streamarr
+Environment=LIGHTRAYS_URL=http://streamarr-lightrays:8080
 Environment=REDIS_URL=redis://streamarr-redis:6379/0
 Environment=ELASTICSEARCH_HOST=streamarr-elasticsearch
 Environment=ELASTICSEARCH_PORT=9200
 Environment=SECRET_KEY=${SECRET_KEY}
 Environment=DOWNLOADER_WEBHOOK_SECRET=${DOWNLOADER_WEBHOOK_SECRET}
-Environment=PROJECT_ROOT=${PROJECT_ROOT}
 
-Volume=${DATA_DIR}/library/movies:/library/movies:rw,z
-Volume=${DATA_DIR}/library/shows:/library/shows:rw,z
-Volume=${DATA_DIR}/library/music:/library/music:rw,z
+Volume=${DATA_DIR}/library:/library:rw,z
 Volume=${DATA_DIR}/sabnzbd/downloads:/downloads:rw,z
 Volume=${DATA_DIR}/sabnzbd/incomplete:/incomplete:rw,z
 Volume=${DATA_DIR}/cache:/cache:rw,z
 Volume=${DATA_DIR}/temp:/temp:rw,z
-Volume=/var/run/docker.sock:/var/run/docker.sock:rw,z
 
 [Service]
 Restart=unless-stopped

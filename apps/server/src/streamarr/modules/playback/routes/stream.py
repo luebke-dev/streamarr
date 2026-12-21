@@ -13,11 +13,13 @@ import re
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from fastapi.responses import FileResponse, Response
+from fastapi.responses import Response
 
 from streamarr.api.dependencies import DatabaseSession
 from streamarr.api.utils import resolve_media_path
+from streamarr.infrastructure.storage import HLS_SEGMENT, HLS_SESSION_ID
 from streamarr.modules.computing.services.computing import ComputingService
+from streamarr.modules.computing.services.delivery import media_response
 from streamarr.modules.playback.services import trickplay
 from streamarr.modules.playback.services.tokens import get_play_token_service
 from streamarr.modules.transcoding.services.transcoding_session import (
@@ -30,13 +32,8 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter()
 
-# Regex for valid segment filenames: {session_id}_{number}.ts
-_SEGMENT_RE = re.compile(r"^[a-zA-Z0-9_-]+_\d{3}\.ts$")
-# Regex for valid session IDs (alphanumeric + hyphens, no glob wildcards).
-# Length capped so a pathological value can't fuel an expensive glob.
-_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
 # Regex for valid trickplay sprite filenames: sprite_NNN.webp
-_SPRITE_RE = re.compile(r"^sprite_\d{3}\.webp$")
+_SPRITE_RE = re.compile(r"^sprite_\d{3,10}\.webp$")
 
 
 async def _trickplay_dir(session_id: str) -> Path | None:
@@ -65,14 +62,14 @@ _PLAYLIST_STARTUP_POLL_SECONDS = 0.25
 _ALLOWED_MEDIA_ROOTS = (
     Path("/library"),
     Path("/downloads"),
-    Path("/cache"),
-    Path("/temp"),
+    Path("/usenet-downloads"),
+    Path("/torrent-downloads"),
 )
 
 
 def _validate_session_id(session_id: str) -> None:
     """Reject session_id values that wouldn't safely compose filesystem paths."""
-    if not _SESSION_ID_RE.match(session_id):
+    if not HLS_SESSION_ID.fullmatch(session_id):
         raise HTTPException(status_code=400, detail="Invalid session ID format")
 
 
@@ -176,6 +173,27 @@ async def get_playlist(session_id: str, request: Request, token: str | None = No
 # ==================== Status Endpoint ====================
 
 
+async def _is_transcoding(session_id: str, db: DatabaseSession) -> bool:
+    """Poll only the owner. Older or expired Redis entries may still have a running job."""
+    try:
+        sessions = get_transcoding_session_service()
+        session = await sessions.get_session(session_id)
+        if session:
+            status = await sessions.get_session_runtime_status(session)
+            return status.get("lightrays", {}).get("status") in {"running", "pending"}
+        if db:
+            async with ComputingService(db) as service:
+                tasks = await service.get_tasks_by_label(
+                    "transcode.session_id", session_id
+                )
+                return any(
+                    task.get("status") in {"running", "pending"} for task in tasks
+                )
+    except Exception:
+        logger.warning("Failed to check transcoding status for session %s", session_id)
+    return False
+
+
 @router.get("/{session_id}/status")
 async def get_stream_status(session_id: str, request: Request, db: DatabaseSession):
     """Get streaming session status."""
@@ -187,16 +205,7 @@ async def get_stream_status(session_id: str, request: Request, db: DatabaseSessi
     # Check playlist
     playlist_exists, segment_count, _ = await hls_status(session_id)
 
-    # Check if transcoding container is running using ComputingService
-    is_transcoding = False
-    try:
-        async with ComputingService(db) as service:
-            tasks = await service.get_tasks_by_label("transcode.session_id", session_id)
-            if tasks:
-                task = tasks[0]
-                is_transcoding = task.get("status") == "running"
-    except Exception:
-        logger.warning("Failed to check transcoding status for session %s", session_id)
+    is_transcoding = await _is_transcoding(session_id, db)
 
     # Stream is ready when the playlist exists and at least one segment has been written
     is_ready = playlist_exists and segment_count > 0
@@ -231,9 +240,15 @@ async def get_stream_status(session_id: str, request: Request, db: DatabaseSessi
 async def check_position_available(
     session_id: str,
     request: Request,
-    position: float = Query(..., description="Absolute position in seconds to check"),
-    start_position: float = Query(0, description="Transcode start position in seconds"),
-    segment_duration: float = Query(6.0, description="Segment duration in seconds"),
+    position: float = Query(
+        ..., allow_inf_nan=False, description="Absolute position in seconds to check"
+    ),
+    start_position: float = Query(
+        0, allow_inf_nan=False, description="Transcode start position in seconds"
+    ),
+    segment_duration: float = Query(
+        6.0, gt=0, allow_inf_nan=False, description="Segment duration in seconds"
+    ),
     db: DatabaseSession = None,
 ):
     """
@@ -253,7 +268,9 @@ async def check_position_available(
         return {"available": False, "segment_index": -1, "reason": "before_start"}
 
     segment_index = int(relative_position / segment_duration)
-    segment_file = Path(f"/temp/{session_id}_{segment_index:03d}.ts")
+    segment_file = hls_playlist_path(session_id).with_name(
+        f"{session_id}_{segment_index:03d}.ts"
+    )
 
     if await asyncio.to_thread(segment_file.exists):
         return {
@@ -262,19 +279,7 @@ async def check_position_available(
             "stream_position": relative_position,
         }
 
-    # Check if the transcode is still running (segment might appear soon)
-    is_transcoding = False
-    try:
-        if db:
-            async with ComputingService(db) as service:
-                tasks = await service.get_tasks_by_label(
-                    "transcode.session_id", session_id
-                )
-                if tasks:
-                    task = tasks[0]
-                    is_transcoding = task.get("status") == "running"
-    except Exception:
-        logger.debug("Could not check transcoding status for session %s", session_id)
+    is_transcoding = await _is_transcoding(session_id, db)
 
     return {
         "available": False,
@@ -343,20 +348,14 @@ async def _resolve_token_file(request: Request, token: str | None = None) -> tup
 
 async def _direct_file_response(
     request: Request, token: str | None, *, book: bool = False, audio: bool = False
-) -> FileResponse:
+) -> Response:
     path, _, _ = await _resolve_token_file(request, token)
-    headers = {
-        "Accept-Ranges": "bytes",
-        "Cache-Control": "private, max-age=3600" if book else "public, max-age=3600",
-    }
-    if not audio:
-        headers["Access-Control-Expose-Headers"] = "Content-Disposition"
-    return FileResponse(
+    return await media_response(
+        request,
         path,
         media_type=_media_type_for_path(path),
         filename=None if audio else path.name,
-        content_disposition_type="inline" if book and path.suffix.lower() == ".pdf" else "attachment",
-        headers=headers,
+        inline=book and path.suffix.lower() == ".pdf",
     )
 
 
@@ -376,7 +375,7 @@ async def stream_audio_file(request: Request, token: str | None = None):
 
     Used for audio-only content (music) where HLS transcoding is unnecessary.
     The browser's native <audio> element can play common formats (OGG, MP3, FLAC)
-    directly. FileResponse supports HTTP Range requests for seeking.
+    directly. Lightrays supports HTTP Range requests for seeking.
     """
     return await _direct_file_response(request, token, audio=True)
 
@@ -424,7 +423,7 @@ async def get_trickplay_manifest(
         sprite_paths = sorted(
             path
             for path in trickplay_dir.glob(trickplay.SPRITE_GLOB)
-            if _SPRITE_RE.match(path.name)
+            if _SPRITE_RE.fullmatch(path.name)
         )
 
     columns = 10
@@ -480,7 +479,7 @@ async def get_trickplay_sprite(
     """
     trickplay_dir, _ = await _preview_source(request, session_id, token)
     # Security: validate sprite filename
-    if not _SPRITE_RE.match(filename):
+    if not _SPRITE_RE.fullmatch(filename):
         raise HTTPException(status_code=400, detail="Invalid sprite filename")
 
     sprite_path = trickplay_dir / filename if trickplay_dir else None
@@ -491,12 +490,8 @@ async def get_trickplay_sprite(
             detail="Sprite not yet generated",
         )
 
-    return FileResponse(
-        sprite_path,
-        media_type="image/webp",
-        headers={
-            "Cache-Control": "public, max-age=31536000",
-        },
+    return await media_response(
+        request, sprite_path, media_type="image/webp", immutable=True
     )
 
 
@@ -524,14 +519,15 @@ async def get_segment(
     )
 
     # Security: validate segment file name (prevent path traversal)
-    if not _SEGMENT_RE.match(segment_file):
+    segment = HLS_SEGMENT.fullmatch(segment_file)
+    if not segment:
         raise HTTPException(status_code=400, detail="Invalid segment file name")
 
     # Object-level authz: the token authorizes exactly one session, and every
     # segment for that session is named "{session_id}_NNN.ts". Reject any
     # segment whose name is not bound to the authorized session so a valid
     # token can't be used to read another session's transcoded output.
-    if not segment_file.startswith(f"{session_id}_"):
+    if segment[1] != session_id:
         raise HTTPException(
             status_code=403, detail="Segment does not belong to session"
         )
@@ -544,7 +540,7 @@ async def get_segment(
     await session_service.update_session_access(session_id)
 
     # Serve segment file
-    segment_path = Path(f"/temp/{segment_file}")
+    segment_path = hls_playlist_path(session_id).with_name(segment_file)
 
     if not await asyncio.to_thread(segment_path.exists):
         logger.warning("Segment not found: %s", segment_file)
@@ -552,12 +548,8 @@ async def get_segment(
             status_code=404, detail="Segment not found. It may not be transcoded yet."
         )
 
-    return FileResponse(
-        segment_path,
-        media_type="video/MP2T",
-        headers={
-            "Cache-Control": "public, max-age=31536000",  # Segments are immutable
-        },
+    return await media_response(
+        request, segment_path, media_type="video/MP2T", immutable=True
     )
 
 
@@ -570,76 +562,47 @@ async def stop_stream(
     request: Request,
     db: DatabaseSession,
 ):
+    """Stop the owning job, then release its session files and play token.
+
+    Source media and shared trickplay jobs belong to the library.
     """
-    Stop a streaming session and clean up all associated files.
-
-    This endpoint:
-    1. Stops the transcoding container
-    2. Deletes temporary transcoding files (.ts, .m3u8)
-    3. Invalidates the play token
-
-    The source media file is never deleted here — it is shared across future
-    playbacks and its lifecycle is owned by the retention task.
-    """
-    from streamarr.modules.media.services.media import cleanup_stream_on_stop
-
-    play_token, raw_token, token_service = await _verify_play_token(
-        request, session_id
+    from streamarr.modules.media.services.media import (
+        cleanup_stream_on_stop,
+        stream_cleanup_result,
     )
 
-    # Get session info before cleanup (for library file info)
-    session_service = get_transcoding_session_service()
-    session = await session_service.get_session(session_id)
+    _validate_session_id(session_id)
+    _, raw_token, token_service = await _verify_play_token(request, session_id)
+    result = await get_transcoding_session_service().terminate_session(session_id)
+    if result.get("missing"):
+        # A player can outlive the Redis record. Only this compatibility path
+        # needs to look up jobs by label. The file cleanup also checks leases.
+        container_stopped = False
+        try:
+            async with ComputingService(db) as service:
+                tasks = await service.get_tasks_by_label(
+                    "transcode.session_id", session_id
+                )
+                for task in tasks:
+                    if task.get("task_id") and task.get("status") in {
+                        "running",
+                        "pending",
+                    }:
+                        await service.terminate_task(task["task_id"])
+                        container_stopped = True
+        except Exception:
+            logger.warning("Could not locate or stop expired session %s", session_id)
+        cleanup_result = await cleanup_stream_on_stop(session_id)
+    elif result.get("success"):
+        container_stopped = result["container_stopped"]
+        cleanup_result = stream_cleanup_result(
+            session_id, result["temp_files_deleted"], result.get("temp_errors", 0)
+        )
+    else:
+        raise HTTPException(
+            503, detail="Runner unavailable. Retry stopping this session."
+        )
 
-    content_id = None
-    input_path = None
-    if session:
-        content_id = session.content_id
-        input_path = session.input_path
-    elif play_token:
-        content_id = str(play_token.content_id) if play_token.content_id else None
-        input_path = play_token.file_path
-
-    # Stop transcoding container using ComputingService
-    container_stopped = False
-    try:
-        async with ComputingService(db) as service:
-            tasks = await service.get_tasks_by_label("transcode.session_id", session_id)
-            if tasks:
-                task = tasks[0]
-                task_id = task.get("task_id") or task.get("container_id")
-                if task_id:
-                    await service.terminate_task(task_id)
-                    container_stopped = True
-                    logger.info(
-                        "Stopped transcoding container for session: %s", session_id
-                    )
-
-            # Also stop trickplay container if running
-            trickplay_tasks = await service.get_tasks_by_label(
-                "trickplay.session_id", session_id
-            )
-            for tp_task in trickplay_tasks:
-                tp_id = tp_task.get("task_id") or tp_task.get("container_id")
-                if tp_id:
-                    await service.terminate_task(tp_id)
-                    logger.info("Stopped trickplay container for session: %s", session_id)
-    except Exception:
-        logger.warning("Failed to stop container for session %s", session_id)
-
-    # Perform cleanup of temporary transcoding files.
-    cleanup_result = await cleanup_stream_on_stop(
-        db=db,
-        session_id=session_id,
-        content_id=content_id,
-        input_path=input_path,
-    )
-
-    # Remove session from Redis so it stops counting toward concurrency limits.
-    if session:
-        await session_service.delete_session(session_id)
-
-    # Invalidate play token
     await token_service.delete_token(raw_token)
 
     return {

@@ -122,12 +122,6 @@ class TranscodingConfig:
     max_resolution: str = "1080p"
     hardware_acceleration: bool = False
     hardware_acceleration_device: str | None = None
-    ffmpeg_path: str = "ffmpeg"
-    kubernetes_enabled: bool = False
-    job_cpu_limit: str = "2"
-    job_memory_limit: str = "4Gi"
-    job_cpu_request: str = "1"
-    job_memory_request: str = "2Gi"
 
 
 @dataclass

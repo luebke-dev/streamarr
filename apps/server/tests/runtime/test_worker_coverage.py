@@ -1609,13 +1609,16 @@ class TestCleanupTasks:
 
         session = _mock_session()
         mock_service = AsyncMock()
-        mock_service.cleanup_orphaned_temp_files = AsyncMock(
+        mock_service.cleanup_transcode_temp = AsyncMock(
             return_value={"files_scanned": 10, "files_deleted": 2}
         )
 
         with (
             patch("streamarr.modules.storage.tasks.sessionmanager") as sm,
-            patch("streamarr.modules.storage.tasks.MediaService", return_value=mock_service),
+            patch(
+                "streamarr.modules.storage.tasks.StorageCleanupService",
+                return_value=mock_service,
+            ),
         ):
             sm.session.return_value = _fake_session_ctx(session)
             result = await cleanup_orphaned_temp_files()
@@ -2807,7 +2810,10 @@ class TestCleanupExceptions:
         with patch("streamarr.modules.storage.tasks.sessionmanager") as sm:
             session = _mock_session()
             sm.session.return_value = _fake_session_ctx(session)
-            with patch("streamarr.modules.storage.tasks.MediaService", side_effect=Exception("cleanup fail")):
+            with patch(
+                "streamarr.modules.storage.tasks.StorageCleanupService",
+                side_effect=Exception("cleanup fail"),
+            ):
                 with pytest.raises(Exception, match="cleanup fail"):
                     await cleanup_orphaned_temp_files()
 
@@ -2865,8 +2871,8 @@ class TestMonitorActiveTranscodes:
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
 
         mock_computing_service = AsyncMock()
-        mock_computing_service.get_tasks_by_label = AsyncMock(
-            return_value=[{"status": "running"}]
+        mock_computing_service.list_tasks = AsyncMock(
+            return_value=[{"task_id": mock_session.container_id, "status": "running"}]
         )
 
         db_session = _mock_session()
@@ -2939,8 +2945,8 @@ class TestMonitorActiveTranscodes:
         mock_session_service.mark_failed = AsyncMock()
 
         mock_computing_service = AsyncMock()
-        mock_computing_service.get_tasks_by_label = AsyncMock(
-            return_value=[{"status": "stopped"}]
+        mock_computing_service.list_tasks = AsyncMock(
+            return_value=[{"task_id": mock_session.container_id, "status": "stopped"}]
         )
 
         mock_redis_service = AsyncMock()
@@ -2993,8 +2999,8 @@ class TestMonitorActiveTranscodes:
         mock_session_service.mark_active = AsyncMock()
 
         mock_computing_service = AsyncMock()
-        mock_computing_service.get_tasks_by_label = AsyncMock(
-            return_value=[{"status": "stopped"}]
+        mock_computing_service.list_tasks = AsyncMock(
+            return_value=[{"task_id": mock_session.container_id, "status": "stopped"}]
         )
 
         mock_redis_service = AsyncMock()
@@ -3048,8 +3054,8 @@ class TestMonitorActiveTranscodes:
         mock_session_service.mark_failed = AsyncMock()
 
         mock_computing_service = AsyncMock()
-        mock_computing_service.get_tasks_by_label = AsyncMock(
-            return_value=[{"status": "stopped"}]
+        mock_computing_service.list_tasks = AsyncMock(
+            return_value=[{"task_id": mock_session.container_id, "status": "stopped"}]
         )
 
         db_session = _mock_session()
@@ -3074,7 +3080,7 @@ class TestMonitorActiveTranscodes:
 
     @pytest.mark.asyncio
     async def test_container_check_exception(self):
-        """Cover container status check exception - continues to next session."""
+        """Failed inventory must not count as a crashed process."""
         from streamarr.modules.transcoding.tasks import monitor_active_transcodes
 
         mock_session = MagicMock(last_retry_at=None)
@@ -3086,7 +3092,7 @@ class TestMonitorActiveTranscodes:
         mock_session_service.get_all_sessions = AsyncMock(return_value=[mock_session])
 
         mock_computing_service = AsyncMock()
-        mock_computing_service.get_tasks_by_label = AsyncMock(
+        mock_computing_service.list_tasks = AsyncMock(
             side_effect=Exception("container check fail")
         )
 
@@ -3106,7 +3112,7 @@ class TestMonitorActiveTranscodes:
         ):
             sm.session.return_value = _fake_session_ctx(db_session)
             result = await monitor_active_transcodes()
-            assert result["checked"] == 1
+            assert result == {"checked": 0, "restarted": 0, "failed": 0, "completed": 0}
 
     @pytest.mark.asyncio
     async def test_overall_exception(self):

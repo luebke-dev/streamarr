@@ -4,15 +4,16 @@
       <div class="col">
         <div class="row items-center q-gutter-sm">
           <h4 class="text-h4 text-white q-ma-none">{{ $t('transcodingPage.title') }}</h4>
-          <q-chip
-            v-if="computingProvider"
-            :icon="computingProvider === 'kubernetes' ? 'mdi-kubernetes' : 'mdi-docker'"
+          <q-btn
+            no-caps
+            outline
+            dense
             color="primary"
-            text-color="white"
-            size="sm"
-          >
-            {{ computingProvider === 'kubernetes' ? 'Kubernetes' : 'Docker' }}
-          </q-chip>
+            icon="mdi-server-network"
+            class="q-px-sm"
+            to="/admin/game-runtimes"
+            :label="$t('hosts.configure')"
+          />
         </div>
         <p class="text-grey-4 q-ma-none q-mt-xs">{{ $t('transcodingPage.subtitle') }}</p>
       </div>
@@ -52,36 +53,14 @@
             </p>
           </div>
 
-          <q-separator class="q-my-md" />
-
-          <!-- FFmpeg Docker Image -->
-          <div class="q-mb-md">
+          <div v-if="containerMode" class="q-mt-md">
             <q-input
+              outlined
               v-model="settings.ffmpeg_image"
               :label="$t('transcodingPage.ffmpegImage')"
-              outlined
               :hint="$t('transcodingPage.ffmpegImageHint')"
               :disable="saving || !settings.enabled"
-            >
-              <template v-slot:prepend>
-                <q-icon name="mdi-docker" />
-              </template>
-            </q-input>
-          </div>
-
-          <!-- Temp Path -->
-          <div>
-            <q-input
-              v-model="settings.temp_path"
-              :label="$t('transcodingPage.tempPath')"
-              outlined
-              :hint="$t('transcodingPage.tempPathHint')"
-              :disable="saving || !settings.enabled"
-            >
-              <template v-slot:prepend>
-                <q-icon name="mdi-folder-cog" />
-              </template>
-            </q-input>
+            />
           </div>
         </q-card-section>
       </q-card>
@@ -219,35 +198,6 @@
             {{ $t('transcodingPage.performanceSection') }}
           </div>
 
-          <!-- Hardware Acceleration -->
-          <div class="q-mb-md">
-            <q-toggle
-              v-model="settings.hardware_acceleration"
-              :label="$t('transcodingPage.enableHardwareAcceleration')"
-              color="primary"
-              :disable="saving || !settings.enabled"
-            />
-
-            <q-slide-transition>
-              <div v-if="settings.hardware_acceleration" class="q-mt-sm">
-                <q-input
-                  v-model="settings.hardware_acceleration_device"
-                  :label="$t('transcodingPage.hardwareDevice')"
-                  outlined
-                  :hint="$t('transcodingPage.hardwareDeviceHint')"
-                  :disable="saving"
-                  clearable
-                >
-                  <template v-slot:prepend>
-                    <q-icon name="mdi-chip" />
-                  </template>
-                </q-input>
-              </div>
-            </q-slide-transition>
-          </div>
-
-          <q-separator class="q-my-md" />
-
           <!-- Thread Count -->
           <div class="q-mb-md">
             <div class="text-subtitle2 q-mb-xs">
@@ -358,11 +308,8 @@
 <script setup>
 import { ref, reactive, onMounted, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
-import {
-  getTranscodingSettings,
-  saveTranscodingSettings,
-  getComputingStatus,
-} from 'src/services/libraryAdminService'
+import { getTranscodingSettings, saveTranscodingSettings } from 'src/services/libraryAdminService'
+import { listRunnerHosts } from 'src/services/gameRuntimesService'
 import { logger } from 'src/utils/logger'
 useI18n()
 
@@ -373,8 +320,6 @@ const saving = ref(false)
 const defaultSettings = {
   enabled: false,
   max_resolution: '1080p',
-  hardware_acceleration: false,
-  hardware_acceleration_device: null,
   ffmpeg_image: 'lscr.io/linuxserver/ffmpeg:latest',
   allowed_video_codecs: ['h264', 'h265', 'av1', 'vp9'],
   allowed_audio_codecs: ['aac', 'opus', 'mp3'],
@@ -383,13 +328,12 @@ const defaultSettings = {
   default_crf: 23,
   hls_segment_duration: 6,
   thread_count: 0,
-  temp_path: '/temp',
   prefer_compatible_codecs: false,
   trickplay_cache_max_gb: 5,
 }
 
 const settings = reactive({ ...defaultSettings })
-const computingProvider = ref(null)
+const containerMode = ref(false)
 const originalSettings = reactive({ ...defaultSettings })
 
 // Options
@@ -463,7 +407,7 @@ const saveSettings = async () => {
   try {
     const payload = {}
     Object.keys(defaultSettings).forEach((key) => {
-      payload[key] = settings[key]
+      if (key !== 'ffmpeg_image' || containerMode.value) payload[key] = settings[key]
     })
 
     const data = await saveTranscodingSettings(payload)
@@ -481,8 +425,7 @@ const resetSettings = () => {
 
 const loadComputingStatus = async () => {
   try {
-    const data = await getComputingStatus()
-    computingProvider.value = data.provider
+    containerMode.value = (await listRunnerHosts()).some((h) => h.capabilities?.containers)
   } catch (error) {
     logger.error('Failed to load computing status:', error)
   }

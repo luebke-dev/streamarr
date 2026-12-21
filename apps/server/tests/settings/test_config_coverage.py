@@ -1,9 +1,8 @@
 """Tests for streamarr.core.config module - covers dataclass defaults and load_settings_from_database."""
 
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 import pytest
-
 
 # ---------------------------------------------------------------------------
 # Dataclass defaults
@@ -70,8 +69,7 @@ class TestTranscodingConfig:
         assert cfg.enabled is False
         assert cfg.max_resolution == "1080p"
         assert cfg.hardware_acceleration is False
-        assert cfg.ffmpeg_path == "ffmpeg"
-        assert cfg.kubernetes_enabled is False
+        assert cfg.hardware_acceleration_device is None
 
 
 class TestMetadataConfig:

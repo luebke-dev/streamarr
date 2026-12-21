@@ -37,12 +37,34 @@ export async function saveInactivitySettings(settings) {
   return (await api.put('/api/lightrays/inactivity', settings)).data
 }
 
-export async function getRunnerInventory() {
-  return (await api.get('/api/game-runtimes/inventory')).data
+const hostsUrl = '/api/computing/hosts'
+
+export async function listRunnerHosts() {
+  return (await api.get(hostsUrl)).data
 }
 
-export async function saveRunnerSettings(settings) {
-  return (await api.put('/api/game-runtimes/settings', settings)).data
+export async function addRunnerHost(settings) {
+  return (await api.post(hostsUrl, settings)).data
+}
+
+export async function updateRunnerHost(policy) {
+  return (await api.put(`${hostsUrl}/${policy.id}`, policy)).data
+}
+
+export function removeRunnerHost(id) {
+  return api.delete(`${hostsUrl}/${id}`)
+}
+
+function runnerOptions(host) {
+  return host && host !== 'default' ? { params: { host } } : {}
+}
+
+export async function getRunnerInventory(host) {
+  return (await api.get('/api/game-runtimes/inventory', runnerOptions(host))).data
+}
+
+export async function saveRunnerSettings(settings, host) {
+  return (await api.put('/api/game-runtimes/settings', settings, runnerOptions(host))).data
 }
 
 export async function getLastGameAudit(signal) {

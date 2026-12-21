@@ -5,10 +5,8 @@ automatically deletes old files when thresholds are exceeded.
 """
 
 import asyncio
-import glob
 import logging
 import os
-import re
 import shutil
 import time
 from pathlib import Path
@@ -17,6 +15,7 @@ from typing import NotRequired, TypedDict
 from sqlalchemy import delete, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.storage import HLS_ROOT, HLS_SESSION_ID, hls_owner
 from streamarr.modules.collections.models.list import List, ListItem
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.media.models.media import MediaFile, MediaItem
@@ -32,7 +31,7 @@ def storage_paths() -> dict[str, Path]:
         "downloads": Path("/downloads"),
         "usenet_downloads": Path("/usenet-downloads"),
         "torrent_downloads": Path("/torrent-downloads"),
-        "temp": Path("/temp"),
+        "temp": HLS_ROOT,
         "library_games": Path("/library/games"),
         "library_audiobooks": Path("/library/audiobooks"),
         "library_movies": Path("/library/movies"),
@@ -72,18 +71,12 @@ async def download_blockers() -> list[dict]:
     return [a for a in await asyncio.to_thread(storage_alerts) if a["level"] != "warning"]
 
 
-# Matches the session_id format accepted by the stream API, used here to reject
-# anything that could escape the temp directory via path-traversal characters.
-# Capped length so a pathological session_id can't fuel an expensive glob.
-_SESSION_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{1,128}$")
-
-
 class _TempFile(TypedDict):
     path: Path
     size: int
     age: float
-    mtime: float
-    deleted: NotRequired[bool]
+    identity: os.stat_result
+    owner: str
 
 
 class _Cleanup(TypedDict):
@@ -124,41 +117,58 @@ def _confirmed_missing(rows):
     return missing
 
 
-def cleanup_session_temp_files(
-    session_id: str, temp_path: str = "/temp"
-) -> dict:
-    """Delete temp transcoding files for a given session ID.
+def _runner_writers(directory: Path) -> set[str]:
+    """Take one snapshot per sweep, even with thousands of HLS segments."""
+    return {
+        path.stem.removeprefix(".runner-")
+        for path in directory.glob(".runner-*")
+        if path.suffix in (".lock", ".writer")
+    }
 
-    Removes /temp/{session_id}.m3u8 and /temp/{session_id}_*.ts files.
 
-    Args:
-        session_id: The transcoding session ID.
-        temp_path: Root temp directory.
+def _runner_owns(directory: Path, owner: str) -> bool:
+    # Check immediately before cleanup as a writer can start after a scan.
+    for extension in ("lock", "writer"):
+        try:
+            (directory / f".runner-{owner}.{extension}").lstat()
+        except FileNotFoundError:
+            continue
+        return True
+    return False
 
-    Returns:
-        dict with ``deleted`` and ``errors`` counts.
-    """
-    result = {"deleted": 0, "errors": 0}
 
-    if not _SESSION_ID_RE.match(session_id):
+def cleanup_session_temp_files(session_id: str, temp_path: str | None = None) -> dict:
+    """Remove only this session's playlist and numbered segments."""
+    result: dict = {"deleted": 0, "errors": 0}
+    if not HLS_SESSION_ID.fullmatch(session_id):
         logger.warning("Rejecting cleanup for invalid session_id: %r", session_id)
         return result
 
-    patterns = [
-        f"{temp_path}/{session_id}.m3u8",
-        f"{temp_path}/{session_id}_*.ts",
-    ]
-
-    for pattern in patterns:
-        for filepath in glob.glob(pattern):
+    directory = Path(temp_path) if temp_path is not None else HLS_ROOT
+    try:
+        if _runner_owns(directory, session_id):
+            return result
+        files = [directory / f"{session_id}.m3u8"]
+        files.extend(
+            f
+            for f in directory.glob(f"{session_id}_*.ts")
+            if hls_owner(f) == session_id
+        )
+        for path in files:
             try:
-                Path(filepath).unlink(missing_ok=True)
-                result["deleted"] += 1
-                logger.debug("Deleted temp file: %s", filepath)
-            except Exception as e:
+                if _runner_owns(directory, session_id):
+                    break
+                if path.is_file() and not path.is_symlink():
+                    path.unlink()
+                    result["deleted"] += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
                 result["errors"] += 1
-                logger.warning("Failed to delete temp file %s: %s", filepath, e)
-
+                result.setdefault("details", []).append(str(exc))
+    except OSError as exc:
+        result["errors"] += 1
+        result.setdefault("details", []).append(str(exc))
     return result
 
 
@@ -254,7 +264,7 @@ class StorageCleanupService:
 
     async def get_storage_overview(
         self,
-        temp_path: str = "/temp",
+        temp_path: str = str(HLS_ROOT),
         downloads_path: str = "/downloads",
         library_paths: list[str] | None = None,
     ) -> dict:
@@ -309,7 +319,7 @@ class StorageCleanupService:
 
     async def cleanup_transcode_temp(
         self,
-        temp_path: str = "/temp",
+        temp_path: str = str(HLS_ROOT),
         max_age_hours: float = 2.0,
         max_size_gb: float | None = None,
     ) -> _Cleanup:
@@ -326,13 +336,41 @@ class StorageCleanupService:
         Returns:
             Cleanup result dict
         """
+        from streamarr.modules.transcoding.services.transcoding_session import (
+            get_transcoding_session_service,
+        )
+
+        # A long movie may still be playing well after FFmpeg finished writing.
+        # With no session inventory, leave the shared volume alone until the next sweep.
+        try:
+            sessions = await get_transcoding_session_service().get_all_sessions(
+                active_only=True
+            )
+        except Exception as exc:
+            logger.warning(
+                "Skipping HLS cleanup, session inventory unavailable: %s",
+                type(exc).__name__,
+            )
+            return {
+                "files_scanned": 0,
+                "files_deleted": 0,
+                "bytes_freed": 0,
+                "errors": ["Session inventory unavailable"],
+            }
         return await asyncio.to_thread(
-            self._cleanup_transcode_temp, temp_path, max_age_hours, max_size_gb
+            self._cleanup_transcode_temp,
+            temp_path,
+            max_age_hours,
+            max_size_gb,
+            {session.session_id for session in sessions},
         )
 
     @staticmethod
     def _cleanup_transcode_temp(
-        temp_path: str, max_age_hours: float, max_size_gb: float | None
+        temp_path: str,
+        max_age_hours: float,
+        max_size_gb: float | None,
+        active: set[str] | None = None,
     ) -> _Cleanup:
         result: _Cleanup = {
             "files_scanned": 0,
@@ -348,67 +386,66 @@ class StorageCleanupService:
         max_age_seconds = max_age_hours * 3600
         current_time = time.time()
 
-        # Collect all temp files with their info
+        # Age and size cleanup use the same writer and file identity checks.
         temp_files: list[_TempFile] = []
-        for pattern in ["*.ts", "*.m3u8"]:
-            for f in temp_dir.glob(pattern):
-                if f.is_symlink():
-                    continue  # Never follow symlinks
+        try:
+            writers = _runner_writers(temp_dir)
+            if active:
+                writers.update(active)
+            for path in temp_dir.iterdir():
+                owner = hls_owner(path)
+                if owner is None or owner in writers:
+                    continue
                 try:
-                    stat = f.stat()
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    info = path.stat()
                     temp_files.append(
                         {
-                            "path": f,
-                            "size": stat.st_size,
-                            "mtime": stat.st_mtime,
-                            "age": current_time - stat.st_mtime,
+                            "path": path,
+                            "owner": owner,
+                            "size": info.st_size,
+                            "age": current_time - info.st_mtime,
+                            "identity": info,
                         }
                     )
-                except OSError as e:
-                    result["errors"].append(f"Cannot stat {f}: {e}")
-
+                except FileNotFoundError:
+                    continue
+                except OSError as exc:
+                    result["errors"].append(f"Cannot stat {path}: {exc}")
+        except OSError as exc:
+            result["errors"].append(f"Cannot scan HLS directory: {exc}")
+            return result
         result["files_scanned"] = len(temp_files)
 
-        # Phase 1: Delete files older than max_age_hours
-        for info in temp_files:
-            if info["age"] > max_age_seconds:
-                try:
-                    info["path"].unlink(missing_ok=True)
-                    result["files_deleted"] += 1
-                    result["bytes_freed"] += info["size"]
-                    info["deleted"] = True
-                    logger.debug(
-                        "Deleted old temp file: %s (age: %.1fh)",
-                        info['path'], info['age'] / 3600,
-                    )
-                except Exception as e:
-                    result["errors"].append(f"Failed to delete {info['path']}: {e}")
-                    info["deleted"] = False
-            else:
-                info["deleted"] = False
-
-        # Phase 2: If max_size_gb set, delete oldest remaining files until under limit
+        # Oldest first only when applying a size budget.
+        current_size = sum(f["size"] for f in temp_files)
+        allowed = current_size
         if max_size_gb is not None:
-            max_size_bytes = max_size_gb * 1024**3
-            remaining = [f for f in temp_files if not f.get("deleted")]
-            remaining.sort(key=lambda f: f["mtime"])  # oldest first
-
-            current_size = sum(f["size"] for f in remaining)
-
-            for info in remaining:
-                if current_size <= max_size_bytes:
-                    break
-                try:
-                    info["path"].unlink(missing_ok=True)
-                    result["files_deleted"] += 1
-                    result["bytes_freed"] += info["size"]
-                    current_size -= info["size"]
-                    logger.debug(
-                        "Deleted temp file for size limit: %s (%.1f MB)",
-                        info['path'], info['size'] / 1024 / 1024,
-                    )
-                except Exception as e:
-                    result["errors"].append(f"Failed to delete {info['path']}: {e}")
+            allowed = int(max_size_gb * 1024**3)
+            temp_files.sort(key=lambda f: f["identity"].st_mtime)
+        for entry in temp_files:
+            if entry["age"] <= max_age_seconds and current_size <= allowed:
+                continue
+            path = entry["path"]
+            try:
+                if _runner_owns(temp_dir, entry["owner"]):
+                    continue
+                current = path.lstat()
+                original = entry["identity"]
+                if (
+                    not os.path.samestat(current, original)
+                    or current.st_mtime_ns != original.st_mtime_ns
+                ):
+                    continue
+                path.unlink()
+                result["files_deleted"] += 1
+                result["bytes_freed"] += entry["size"]
+                current_size -= entry["size"]
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                result["errors"].append(f"Failed to delete {path}: {exc}")
 
         logger.info(
             "Transcode temp cleanup: scanned %s, deleted %s, freed %.1f MB",
@@ -912,7 +949,7 @@ class StorageCleanupService:
 
     async def run_full_cleanup(
         self,
-        temp_path: str = "/temp",
+        temp_path: str = str(HLS_ROOT),
         temp_max_age_hours: float = 2.0,
         temp_max_size_gb: float | None = None,
         download_max_age_days: int = 30,

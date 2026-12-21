@@ -163,7 +163,6 @@ def setup_logging(level: str = "INFO", fmt: str = "text") -> None:
     # Quieten noisy third-party loggers
     logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.getLogger("httpcore").setLevel(logging.WARNING)
-    logging.getLogger("aiodocker").setLevel(logging.WARNING)
     logging.getLogger("aiosqlite").setLevel(logging.WARNING)
     logging.getLogger("sqlalchemy.engine").setLevel(
         logging.WARNING if log_level > logging.DEBUG else logging.INFO

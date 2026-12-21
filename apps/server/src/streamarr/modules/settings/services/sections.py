@@ -5,6 +5,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.infrastructure.storage import HLS_ROOT
 from streamarr.modules.libraries.services.library import LibraryConfigService
 from streamarr.modules.playback.services import trickplay
 from streamarr.modules.settings.models.setting import DEFAULT_SETTINGS
@@ -262,7 +263,10 @@ class SettingsSections:
             "default_crf": 23,
             "hls_segment_duration": 6,
             "thread_count": 0,
-            "temp_path": "/temp",
+            # Legacy response fields are still consumed by older clients.
+            # The runner registry reads only explicit pre-upgrade GPU choices.
+            "hardware_acceleration": False,
+            "hardware_acceleration_device": None,
             "max_concurrent_transcodes": 0,
             "prefer_compatible_codecs": False,
             "trickplay_cache_max_gb": trickplay.DEFAULT_MAX_CACHE_GB,
@@ -843,14 +847,13 @@ class SettingsSections:
             StorageCleanupService,
         )
 
-        temp_path = await self._settings_service.get("transcoding.temp_path", "/temp")
         downloads_path = await self._settings_service.get(
             "downloads.path", "/downloads"
         )
 
         cleanup_service = StorageCleanupService(self.session)
         return await cleanup_service.get_storage_overview(
-            temp_path=temp_path,
+            temp_path=str(HLS_ROOT),
             downloads_path=downloads_path,
         )
 
@@ -861,7 +864,6 @@ class SettingsSections:
             StorageCleanupService,
         )
 
-        temp_path = await self._settings_service.get("transcoding.temp_path", "/temp")
         temp_max_age = await self._settings_service.get(
             "storage.temp_max_age_hours", 2.0
         )
@@ -874,7 +876,7 @@ class SettingsSections:
 
         cleanup_service = StorageCleanupService(self.session)
         return await cleanup_service.run_full_cleanup(
-            temp_path=temp_path,
+            temp_path=str(HLS_ROOT),
             temp_max_age_hours=temp_max_age,
             temp_max_size_gb=temp_max_size,
             download_max_age_days=download_max_age,

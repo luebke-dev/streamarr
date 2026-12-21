@@ -69,11 +69,12 @@ async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
 
     state = TaskiqState()
     monitor = state.library_monitor = asyncio.create_task(asyncio.sleep(60))
+    watcher = state.transcode_monitor = asyncio.create_task(asyncio.sleep(60))
     subscriber = asyncio.create_task(asyncio.sleep(60))
     monkeypatch.setattr(settings, "_invalidator_task", subscriber)
 
     async def close():
-        assert subscriber.cancelled() and monitor.cancelled()
+        assert subscriber.cancelled() and monitor.cancelled() and watcher.cancelled()
 
     pools = [AsyncMock(side_effect=close), AsyncMock(side_effect=close)]
     monkeypatch.setattr(database.sessionmanager, "close", pools[0])
@@ -94,7 +95,7 @@ def test_monitor_matches_roots_and_children_but_not_sibling_prefixes(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_one_file_watcher_per_worker_pool(monkeypatch):
+async def test_one_watcher_per_worker_pool(monkeypatch):
     from types import SimpleNamespace
     from taskiq import TaskiqState
     from streamarr.modules.settings.services import store as settings
@@ -107,19 +108,25 @@ async def test_one_file_watcher_per_worker_pool(monkeypatch):
     monkeypatch.setattr(
         library_monitor, "monitor_library_changes", lambda: asyncio.sleep(60)
     )
+    monkeypatch.setattr(
+        "streamarr.modules.transcoding.tasks.watch_transcodes",
+        lambda: asyncio.sleep(60),
+    )
     process = SimpleNamespace(name="worker-0")
     monkeypatch.setattr("multiprocessing.current_process", lambda: process)
     first, second = TaskiqState(), TaskiqState()
     await runtime._worker_ready(first)
-    watcher = first.library_monitor
+    watcher, recovery = first.library_monitor, first.transcode_monitor
     try:
         await runtime._worker_ready(first)
-        assert first.library_monitor is watcher
+        assert first.library_monitor is watcher and first.transcode_monitor is recovery
         process.name = "worker-1"
         await runtime._worker_ready(second)
         assert not hasattr(second, "library_monitor")
+        assert not hasattr(second, "transcode_monitor")
         assert start.await_count == 3
     finally:
         watcher.cancel()
-        await asyncio.gather(watcher, return_exceptions=True)
+        recovery.cancel()
+        await asyncio.gather(watcher, recovery, return_exceptions=True)
         runtime.WORKER_UP.set(0)

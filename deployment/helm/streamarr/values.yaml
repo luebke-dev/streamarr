@@ -10,6 +10,7 @@ global:
   # default to `streamarr-<service>`; override `imageRegistry` to point at a
   # private registry that hosts the same names.
   imageRegistry: ""
+  clusterDomain: cluster.local
   imagePullPolicy: IfNotPresent
   imagePullSecrets: []
   storageClass: ""
@@ -107,32 +108,18 @@ elasticsearch:
 ## ---------------------------------------------------------------------------
 ## Shared persistent volumes
 ##
-## `mode: pvc` (default) creates standard ReadWriteMany PVCs. This works for
-## the streamarr pods themselves — but **it does not work for FFmpeg or
-## lightrays-gaming containers**, because those are spawned as siblings via
-## the host docker socket and the docker daemon can only bind-mount paths
-## visible on the node's own filesystem.
-##
-## `mode: hostPath` switches every shared volume to a hostPath mount rooted
-## at `hostPath.base`. The directory layout on every worker-/lightrays-
-## eligible node MUST then look like:
-##
-##     <hostPath.base>/
-##     ├── data/library/{movies,shows,music,books}
-##     ├── data/downloads
-##     ├── data/cache
-##     ├── data/temp
-##     └── data/users
-##
-## Use `worker.nodeSelector` / `lightrays.nodeSelector` to pin the workloads
-## to the nodes that have this layout pre-provisioned (NFS mount, ZFS
-## dataset, …). PROJECT_ROOT is auto-derived from `hostPath.base`, which is
-## also what spawned FFmpeg / gaming containers will see.
+## Use shared ReadWriteMany volumes for the API, worker and Lightrays.
+## In hostPath mode mount the same storage at <base>/data on eligible nodes.
+## Render devices and the state directory are local to the selected runner.
 ## ---------------------------------------------------------------------------
 persistence:
   mode: pvc
   hostPath:
     base: /var/lib/streamarr
+  runner:
+    size: 64Mi
+    storageClass: ""
+    accessMode: ReadWriteOnce
   library:
     size: 1Ti
     storageClass: ""
@@ -190,12 +177,9 @@ backend:
   python:
     enabled: true
     image:
-      repository: streamarr-backend-python
-      tag: "latest"
+      repository: streamarr-backend
+      tag: "main"
     replicas: 1
-    # The Kubernetes computing provider auto-activates when a ServiceAccount
-    # token is mounted, so transcodes run as separate Jobs and the backend
-    # pod itself doesn't need privileged or the host docker socket.
     extraEnv: []
     nodeSelector: {}
     tolerations: []
@@ -208,11 +192,9 @@ backend:
 worker:
   enabled: true
   image:
-    repository: streamarr-worker
-    tag: "latest"
+    repository: streamarr-backend
+    tag: "main"
   replicas: 2
-  # Same as backend-python: the Kubernetes computing provider creates a Job
-  # per FFmpeg/chromaprint task, so the worker pod itself runs unprivileged.
   nodeSelector: {}
   tolerations: []
   affinity: {}
@@ -221,39 +203,12 @@ worker:
 scheduler:
   enabled: true
   image:
-    repository: streamarr-scheduler
-    tag: "latest"
+    repository: streamarr-backend
+    tag: "main"
   nodeSelector: {}
   tolerations: []
   affinity: {}
   resources: {}
-
-## ---------------------------------------------------------------------------
-## RBAC for the Kubernetes computing provider
-## Backend + worker need to create/get/list/watch/delete Jobs + Pods (+ pod
-## logs) in the release namespace so the auto-detected Kubernetes provider
-## can spawn FFmpeg / chromaprint Jobs. Disable only if you wire your own SA.
-## ---------------------------------------------------------------------------
-rbac:
-  create: true
-  serviceAccount:
-    name: ""  # defaults to <release>-compute when empty
-
-## ---------------------------------------------------------------------------
-## Transcoding Jobs (spawned by the computing provider)
-## These knobs do NOT control where the worker/backend pods themselves run —
-## they control where the per-task FFmpeg / chromaprint Job pods land. The
-## backend reads them at startup and forwards them into every start_task()
-## call. Per-call kwargs win, so a specific task type can override.
-## ---------------------------------------------------------------------------
-transcoding:
-  namespace: ""           # defaults to release namespace
-  jobTtlSeconds: 3600
-  nodeSelector: {}        # e.g. { streamarr.media/role: "transcode" }
-  tolerations: []
-  # Number of GPUs to request per transcode Job. Requires a node with the
-  # nvidia device plugin installed (or equivalent for QSV/VAAPI).
-  gpuLimit: 0
 
 ## ---------------------------------------------------------------------------
 ## Frontend (Quasar SPA on nginx)
@@ -262,23 +217,22 @@ frontend:
   enabled: true
   image:
     repository: streamarr-frontend
-    tag: "latest"
+    tag: "main"
   replicas: 2
   service:
     port: 3000
   resources: {}
 
 ## ---------------------------------------------------------------------------
-## Lightrays (WebRTC streaming + gaming DinD)
-## Disabled by default because it requires privileged + /dev/dri + a host
-## docker socket — set `enabled: true` on a node configured for this.
+## One bundled Lightrays host for files, analysis and transcoding.
+## Only game sessions require permission to create pods or containers.
 ## ---------------------------------------------------------------------------
 lightrays:
-  enabled: false
+  gaming: false
   extraEnv: []
   image:
     repository: streamarr-lightrays
-    tag: "latest"
+    tag: "main"
   replicas: 1
   service:
     apiPort: 8080
@@ -329,15 +283,10 @@ lightrays:
   tolerations: []
   hostStateDir: /var/lib/streamarr/lightrays/state
   hostXdgRuntimeDir: /var/lib/streamarr/lightrays/runtime
-  # Browser-facing URL for the Lightrays WebSocket. Leave empty to let
-  # the chart auto-derive it from the ingress settings:
-  #   {scheme}://{ingress.host}{ingress.paths.lightrays}
-  # Scheme is https when ingress.tls.secretName is set, http otherwise.
-  # Set this explicitly only when the public URL differs from the chart
-  # ingress (e.g. you route Lightrays via a separate hostname).
+  # Optional public origin for the signaling proxy. Empty uses same origin.
   publicUrl: ""
   defaultRuntimeProfile: gow-steam
-  # Configure the default image, relay and session limits in Admin > Game Runtimes.
+  # Configure the default image, relay and session limits in Administration > Lightrays.
   corsOrigins: "*"
   gpu:
     enabled: false
@@ -353,8 +302,8 @@ downloaders:
   torrent:
     enabled: true
     image:
-      repository: streamarr-torrent-downloader
-      tag: "latest"
+      repository: streamarr-torrent
+      tag: "main"
     service:
       port: 3000
       dhtPort: 6881
@@ -370,8 +319,8 @@ downloaders:
   usenet:
     enabled: false
     image:
-      repository: registry.gitlab.com/streamarr.media/downloaders/usenet
-      tag: latest
+      repository: streamarr-usenet
+      tag: "main"
     service:
       port: 3000
     existingSecret: ""  # required when enabled=true
@@ -407,4 +356,3 @@ ingress:
   paths:
     frontend: "/"
     backend: "/api"
-    lightrays: "/lightrays"

@@ -22,7 +22,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
-#: Written by the generator container after FFmpeg exits successfully.
+#: Written by Lightrays after FFmpeg exits successfully.
 COMPLETE_MARKER = ".complete"
 
 SPRITE_GLOB = "sprite_*.webp"
@@ -90,9 +90,7 @@ def _root() -> Path:
     if os.path.exists("/.dockerenv"):
         return Path("/cache/trickplay")
 
-    from streamarr.modules.computing.services.computing import _data_root
-
-    return Path(f"{_data_root()}/cache/trickplay")
+    return Path(os.getenv("STREAMARR_DATA_HOST", "./data")) / "cache/trickplay"
 
 
 def cache_dir(file_path: str) -> Path:

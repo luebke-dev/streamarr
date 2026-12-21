@@ -16,12 +16,8 @@ ENV_FILE=".env"
 
 # Default ports
 FRONTEND_PORT=3000
-SABNZBD_PORT=8080
-LIGHTRAYS_PORT=8009
 
 # Optional services (disabled by default)
-ENABLE_SABNZBD=false
-ENABLE_LIGHTRAYS=false
 ENABLE_ELASTICSEARCH=false
 
 # Colors
@@ -241,46 +237,32 @@ configure() {
         ENABLE_ELASTICSEARCH=false
     fi
 
-    if ask_yn "Enable SABnzbd? (Usenet downloader)" "n"; then
-        ENABLE_SABNZBD=true
-        ask "SABnzbd port" "$SABNZBD_PORT" SABNZBD_PORT
-    fi
-
-    if ask_yn "Enable Lightrays? (game streaming, requires GPU)" "n"; then
-        ENABLE_LIGHTRAYS=true
-        ask "Lightrays port" "$LIGHTRAYS_PORT" LIGHTRAYS_PORT
-    fi
-
     echo ""
 }
 
 # The interactive installer only prepares Compose inputs. The same init
 # service handles storage, keys and migrations for both installation paths.
 write_env_file() {
-    local env_path="${INSTALL_DIR}/${ENV_FILE}" profiles=()
+    local env_path="${INSTALL_DIR}/${ENV_FILE}"
     if [[ -e "$env_path" || -L "$env_path" ]]; then
         fatal "Existing configuration found. Use docker compose in $INSTALL_DIR to update it."
     fi
-    if [[ "$ENABLE_ELASTICSEARCH" == true ]]; then profiles+=(search); fi
-    if [[ "$ENABLE_SABNZBD" == true ]]; then profiles+=(sabnzbd); fi
-    if [[ "$ENABLE_LIGHTRAYS" == true ]]; then profiles+=(gaming); fi
     (umask 077; set -C; cat > "$env_path" <<EOF
 DATA_DIR=$DATA_DIR
 IMAGE_TAG=${IMAGE_TAG:-main}
-PROJECT_ROOT=$INSTALL_DIR
 FRONTEND_PORT=$FRONTEND_PORT
 FRONTEND_BIND=127.0.0.1
-APP_URL=http://localhost:$FRONTEND_PORT
-SABNZBD_PORT=$SABNZBD_PORT
-LIGHTRAYS_PORT=$LIGHTRAYS_PORT
-COMPOSE_PROFILES=$(IFS=,; echo "${profiles[*]}")
 EOF
+    if [[ "$ENABLE_ELASTICSEARCH" == true ]]; then
+        printf 'COMPOSE_PROFILES=search\n' >> "$env_path"
+    fi
     )
 }
 
 write_docker_compose() {
     install -m 0644 "$SCRIPT_DIR/docker/docker-compose.yml" "$INSTALL_DIR/$COMPOSE_FILE"
     install -m 0755 "$SCRIPT_DIR/docker/manage.sh" "$INSTALL_DIR/manage.sh"
+    install -m 0644 "$SCRIPT_DIR"/docker/{gaming,transcoding,runner,runner-gaming}.yaml "$INSTALL_DIR/"
 }
 
 start_services() {
@@ -327,13 +309,6 @@ print_summary() {
     echo -e "${GREEN}${BOLD}============================================================${NC}"
     echo ""
     echo -e "  ${BOLD}Frontend:${NC}    http://localhost:${FRONTEND_PORT}"
-
-    if [[ "$ENABLE_SABNZBD" == true ]]; then
-        echo -e "  ${BOLD}SABnzbd:${NC}     http://localhost:${SABNZBD_PORT}"
-    fi
-    if [[ "$ENABLE_LIGHTRAYS" == true ]]; then
-        echo -e "  ${BOLD}Lightrays:${NC}   http://localhost:${LIGHTRAYS_PORT}"
-    fi
 
     echo ""
     echo -e "  ${BOLD}Install dir:${NC} ${INSTALL_DIR}"

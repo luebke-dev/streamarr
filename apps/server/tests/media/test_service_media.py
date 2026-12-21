@@ -272,20 +272,18 @@ class TestCleanupMediaFile:
 
 
 # ---------------------------------------------------------------------------
-# cleanup_orphaned_temp_files error handling (lines 893-895)
+# Shared HLS cleanup
 # ---------------------------------------------------------------------------
 
 
-class TestCleanupOrphanedError:
-    @pytest.mark.asyncio
-    async def test_cleanup_orphaned_glob_error(self, db_session: AsyncSession):
-        """glob error is caught (lines 893-895)."""
-        svc = MediaService(db_session)
+async def test_cleanup_enumeration_error_is_reported(tmp_path, db_session):
+    from streamarr.modules.storage.services.storage_cleanup import StorageCleanupService
 
-        with patch("streamarr.modules.media.services.media.glob.glob", side_effect=Exception("perm denied")):
-            result = await svc.cleanup_orphaned_temp_files()
-
-        assert len(result["errors"]) > 0
+    with patch.object(Path, "iterdir", side_effect=PermissionError("read failed")):
+        result = await StorageCleanupService(db_session).cleanup_transcode_temp(
+            str(tmp_path)
+        )
+    assert "read failed" in result["errors"][0]
 
 
 # ---------------------------------------------------------------------------
@@ -450,22 +448,23 @@ class TestNavigationSiblings:
 
 
 # ---------------------------------------------------------------------------
-# cleanup_stream_on_stop with content_id (line 1063)
+# Original files have a separate retention policy
 # ---------------------------------------------------------------------------
 
 
-class TestCleanupStreamOnStopWithContentId:
+class TestCleanupStreamOnStop:
     @pytest.mark.asyncio
-    async def test_cleanup_with_content_id(self, db_session: AsyncSession):
+    async def test_cleanup_keeps_library_files(self, tmp_path):
         """cleanup_stream_on_stop leaves source library files to retention cleanup."""
-        with patch("streamarr.modules.media.services.media.glob.glob", return_value=[]), \
-             patch.object(MediaService, "cleanup_media_file", new_callable=AsyncMock) as mock_cleanup:
-            result = await cleanup_stream_on_stop(
-                db=db_session,
-                session_id="test-session",
-                content_id=str(uuid.uuid4()),
-                input_path="/library/movies/test.mkv",
-            )
+        with (
+            patch(
+                "streamarr.modules.storage.services.storage_cleanup.HLS_ROOT", tmp_path
+            ),
+            patch.object(
+                MediaService, "cleanup_media_file", new_callable=AsyncMock
+            ) as mock_cleanup,
+        ):
+            result = await cleanup_stream_on_stop("test-session")
 
         assert "library_cleanup" in result
         assert result["library_cleanup"] == {}

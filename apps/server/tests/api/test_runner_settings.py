@@ -49,15 +49,21 @@ async def test_settings_are_admin_only(client, user_headers, admin_headers, runn
     assert runner.await_args.args[1] == request
 
 
-async def test_vulkan_preference_round_trips_as_a_boolean(
-    client, admin_headers, runner
-):
-    request = {**PAYLOAD, "prefer_vulkan": True}
+async def test_host_preferences_round_trip(client, admin_headers, runner):
+    request = {
+        **PAYLOAD,
+        "prefer_vulkan": True,
+        "hostname": "Games",
+        "dump_container_logs": False,
+    }
     runner.return_value = {**request, "revision": 1, "turn_password_set": False}
     result = await client.put(WRITE, json=request, headers=admin_headers)
     assert result.status_code == 200
     assert result.json()["prefer_vulkan"] is True
-    assert runner.await_args.args[1]["prefer_vulkan"] is True
+    for field in ("hostname", "prefer_vulkan", "dump_container_logs"):
+        assert (
+            result.json()[field] == runner.await_args.args[1][field] == request[field]
+        )
 
 
 @pytest.mark.parametrize(
@@ -65,6 +71,9 @@ async def test_vulkan_preference_round_trips_as_a_boolean(
     [
         ("gow_compositor", "unknown"),
         ("prefer_vulkan", "true"),
+        ("dump_container_logs", "true"),
+        ("hostname", ""),
+        ("hostname", "x" * 81),
         ("twitch_grace_secs", -1),
         ("max_sessions_per_user", -1),
         ("ws_ticket_ttl_secs", 1),
@@ -110,7 +119,7 @@ async def test_only_signed_runner_requests_and_distinct_scopes(monkeypatch):
         send.return_value = httpx.Response(
             200, request=httpx.Request("GET", "https://runner.example.org"), json={}
         )
-        with patch.object(lightrays, "_auth_headers", return_value={}) as auth:
+        with patch.object(lightrays.runners.Host, "headers", return_value={}) as auth:
             await lightrays.runner_inventory("admin")
             auth.assert_called_once_with("admin", scope="lightrays:inventory")
             await lightrays.save_runner_settings("admin", PAYLOAD)

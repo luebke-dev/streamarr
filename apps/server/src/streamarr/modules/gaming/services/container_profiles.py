@@ -253,10 +253,8 @@ GAMES_LIBRARY_CONTAINER = os.environ.get(
 def _games_library_host_root() -> str:
     """Host-side path of the games library (what the Docker daemon resolves).
 
-    Prefers an explicit ``LIGHTRAYS_GAMES_LIBRARY_HOST``; otherwise derives it
-    from ``PROJECT_ROOT`` exactly like :func:`computing._data_root` — the games
-    library lives at ``{PROJECT_ROOT}/data/library/games`` alongside the other
-    media libraries.
+    Use ``LIGHTRAYS_GAMES_LIBRARY_HOST`` on shared storage. Older source
+    deployments derive the games directory from ``PROJECT_ROOT``.
     """
     explicit = os.environ.get("LIGHTRAYS_GAMES_LIBRARY_HOST", "").strip()
     if explicit:

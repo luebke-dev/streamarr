@@ -1,11 +1,9 @@
 """Authentication API Endpoints."""
 
-import asyncio
 import logging
-import os
 import secrets
 from datetime import UTC, datetime, timedelta
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.responses import RedirectResponse
@@ -163,24 +161,6 @@ def _verify_oidc_state(state: str | None) -> dict:
 # ── Routes ──────────────────────────────────────────────────────────────
 
 
-async def _gaming_enabled() -> bool:
-    # The optional host-network profile has no Compose DNS record. A short
-    # local check avoids enabling session polling on a media-only server.
-    if not os.getenv("STREAMARR_COMPOSE"):
-        return True
-    target = urlsplit(os.getenv("LIGHTRAYS_URL", ""))
-    if target.hostname != "host.docker.internal":
-        return bool(target.hostname)
-    try:
-        _, writer = await asyncio.wait_for(
-            asyncio.open_connection(target.hostname, target.port or 8009), timeout=0.4,
-        )
-        writer.close()
-        return True
-    except (OSError, TimeoutError, ValueError):
-        return False
-
-
 @router.get("/status", response_model=AuthStatus)
 async def get_auth_status(
     current_user: User | None = Depends(get_current_user_optional),
@@ -213,7 +193,7 @@ async def get_auth_status(
 
     return AuthStatus(
         authenticated=current_user is not None,
-        gaming_enabled=await _gaming_enabled(),
+        gaming_enabled=True,
         user=user_info,
         oidc_enabled=oidc_client.is_enabled(),
         local_auth_enabled=settings.oidc.local_auth_enabled,

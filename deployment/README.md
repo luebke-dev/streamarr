@@ -3,12 +3,14 @@
 Follow the [installation guide](../docs/docs/getting-started/installation.md) for a single Linux host.
 
 - [Production Compose](docker/docker-compose.yml) runs standalone. Copy it to an empty directory as `compose.yaml` and run `docker compose up -d --wait --wait-timeout 300`.
-- [Optional configuration](docker/.env.example) covers profiles and host paths. [Transcoding](docker/transcoding.yaml) requires explicit Docker socket access.
+- [Optional configuration](docker/.env.example) covers storage, versions and web ports. Built-in Lightrays handles CPU and GPU transcoding. Only [Docker games](docker/gaming.yaml) and [isolated FFmpeg containers](docker/transcoding.yaml) need the Docker socket on that host.
 - [manage.sh](docker/manage.sh) handles database and key snapshots, updates and restore.
 - [install.sh](install.sh) optionally sets up Docker and systemd around the same production file.
 - [Deployment overview](../docs/docs/deployment/overview.md) covers Kubernetes and Podman. The repository root `compose.yaml` includes the production file. Use [compose.dev.yaml](../compose.dev.yaml) for source builds.
 
 Run `bash tests/installation/test-installer.sh` from the repository root for offline configuration checks. Set `STREAMARR_TEST_SETUP_KEY` to the output of `docker compose run --rm --no-deps backend python -m streamarr.runtime.setup_key` for that disposable project. Run `node tests/e2e/test-browser.cjs` with Playwright and Chromium only against a fresh disposable instance. It creates an administrator and enables a built-in library.
+
+After the empty-library test on a disposable project, run `tests/installation/first-media.sh`, then `tests/installation/test-media-runners.sh "$STREAMARR_TEST_CREDENTIAL_FILE"`. This adds a second runner and exercises playback, host draining and loss of that runner. On a machine with a VA-API H.264 encoder, set `TEST_RUNNER_DRM` to a single render node for the second command to verify GPU detection, CPU selection and GPU pinning.
 
 ## Podman Quadlet
 
@@ -54,24 +56,9 @@ Run migrations before the application processes start.
 
 The application uses a 9.x Elasticsearch client. With production Compose, PostgreSQL handles search by default. The optional `search` profile reads `ES_IMAGE_TAG` and defaults to `9.2.0`. Quadlet and Helm have separate image settings. Review those values and the index upgrade path before changing versions.
 
-### Optional Linux host graphics check
+## Lightrays
 
-After the first Compose start, run the following from the repository root on the
-same machine that runs the containers. Replace the argument with the cache
-directory inside your Compose data directory.
-
-```sh
-python3 deployment/docker/probe-graphics.py /absolute/path/to/data/cache
-```
-
-The check needs FFmpeg and access to the relevant render nodes. NVIDIA checks
-also use nvidia-smi. It encodes synthetic frames and tests decoding separately
-for H.264, HEVC, AV1 and VP9. The setup wizard reads the resulting
-`graphics-v1.json` for 30 days. Repeat after changing GPUs, drivers or FFmpeg.
-A failed check can also mean the host FFmpeg lacks the relevant codec.
-The test does not validate container permissions, HDR, resolution or throughput.
-
-The setup recommendations only set preferences when the first administrator
-finishes setup. Enable the optional Docker transcoding override or gaming profile
-separately. Local AI device preferences apply to Docker compute jobs labeled
-`streamarr.task_type=ai`. They do not provision a model or control remote services.
+Pass devices to Lightrays in a local Compose override. Setup and the admin
+page display its detected GPUs and tested codecs. Follow the [host guide](../docs/docs/administration/lightrays.md)
+to assign tasks, add a second host with [runner.yaml](docker/runner.yaml)
+or enable games on it with [runner-gaming.yaml](docker/runner-gaming.yaml).

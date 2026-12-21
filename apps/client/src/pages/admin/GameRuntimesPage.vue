@@ -1,6 +1,7 @@
 <template>
   <q-page class="q-pa-md">
-    <div class="row items-center justify-between q-mb-md">
+    <RunnerHosts @use-image="createFromImage" />
+    <div class="row items-center justify-between q-mb-md q-gutter-y-sm">
       <div>
         <div class="text-h4">{{ $t('adminRuntimes.title') }}</div>
         <div class="text-caption text-grey-5">{{ $t('adminRuntimes.subtitle') }}</div>
@@ -14,7 +15,6 @@
       />
     </div>
 
-    <RunnerInventory @use-image="createFromImage" />
     <q-card v-if="idle" flat bordered dark class="q-mb-md">
       <q-card-section class="row items-center q-col-gutter-md">
         <div class="col-12 col-md">
@@ -64,6 +64,7 @@
     <!-- Runtimes List -->
     <q-table
       v-else
+      class="profiles"
       :rows="runtimes"
       :columns="columns"
       row-key="guid"
@@ -90,7 +91,7 @@
       </template>
 
       <template v-slot:body-cell-docker_image="props">
-        <q-td :props="props">
+        <q-td :props="props" class="profile-image">
           <code class="runtime-image">{{ props.row.docker_image }}</code>
         </q-td>
       </template>
@@ -121,12 +122,13 @@
 
       <template v-slot:body-cell-env="props">
         <q-td :props="props">
+          <span class="compact-label text-grey-5">{{ props.col.label }}</span>
           <span class="text-grey-5">{{ envCount(props.row.env) }}</span>
         </q-td>
       </template>
 
       <template v-slot:body-cell-actions="props">
-        <q-td :props="props">
+        <q-td :props="props" class="profile-actions">
           <q-btn
             flat
             dense
@@ -137,7 +139,15 @@
           >
             <q-tooltip>{{ t('runner.clone') }}</q-tooltip>
           </q-btn>
-          <q-btn flat dense round icon="mdi-pencil" color="primary" @click="openEdit(props.row)">
+          <q-btn
+            flat
+            dense
+            round
+            icon="mdi-pencil"
+            color="primary"
+            :aria-label="t('common.edit')"
+            @click="openEdit(props.row)"
+          >
             <q-tooltip>{{ $t('common.edit') }}</q-tooltip>
           </q-btn>
           <q-btn
@@ -146,6 +156,7 @@
             round
             icon="mdi-delete"
             color="negative"
+            :aria-label="t('common.delete')"
             :disable="props.row.is_builtin"
             @click="confirmDelete(props.row)"
           >
@@ -322,7 +333,7 @@
 </template>
 
 <script setup>
-import RunnerInventory from 'src/components/admin/RunnerInventory.vue'
+import RunnerHosts from 'src/components/admin/RunnerHosts.vue'
 import RunnerSettings from 'src/components/admin/RunnerSettings.vue'
 import { imageDefaults, runnerFields, validLimits } from 'src/components/admin/runnerSettings'
 import { ref, computed, onMounted } from 'vue'
@@ -607,5 +618,55 @@ onMounted(async () => {
   font-size: 0.8rem;
   color: #b0bec5;
   word-break: break-all;
+}
+/* Keep one set of sortable rows and actions at every drawer width. */
+.profiles {
+  container-type: inline-size;
+}
+.compact-label {
+  display: none;
+}
+@container (max-width: 1030px) {
+  .profiles :deep(.q-table),
+  .profiles :deep(thead),
+  .profiles :deep(tbody) {
+    display: block;
+  }
+  .profiles :deep(thead tr) {
+    display: flex;
+  }
+  .profiles :deep(th.sortable) {
+    flex: 1;
+  }
+  .profiles :deep(th:not(.sortable)) {
+    display: none;
+  }
+  .profiles :deep(tbody tr) {
+    height: auto;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px;
+    align-items: center;
+    padding: 12px;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+  }
+  .profiles :deep(tbody td) {
+    height: auto;
+    padding: 0;
+    border: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: left;
+  }
+  .profiles :deep(.profile-image) {
+    grid-column: 1 / -1;
+  }
+  .profiles :deep(.profile-actions) {
+    white-space: nowrap;
+  }
+  .compact-label {
+    display: block;
+    font-size: 0.75rem;
+  }
 }
 </style>

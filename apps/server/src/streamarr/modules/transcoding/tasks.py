@@ -1,11 +1,14 @@
+import asyncio
 import logging
 
 from streamarr.core.database import sessionmanager
-from streamarr.core.environment import direct_play_only
+from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.messaging.broker import broker
+from streamarr.infrastructure.messaging.tick_lock import tick_lock
 from streamarr.modules.transcoding.jobs.playback import TranscodeMonitorWorker
-
-# Unified media models
+from streamarr.modules.transcoding.services.transcoding_session import (
+    REDIS_SESSIONS_SET,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -15,81 +18,55 @@ logger = logging.getLogger(__name__)
     schedule=[{"cron": "*/5 * * * *"}],
 )  # Every 5 minutes
 async def cleanup_orphaned_transcode_containers() -> dict:
-    """
-    Stop and remove transcode containers that have no matching active Redis session.
-
-    Containers can become orphaned when:
-    - The Redis session expires (2h TTL) but the container keeps running
-    - The frontend doesn't call stop_stream (e.g. tab closed, navigation)
-    - A new transcode starts but the old one isn't stopped
-    """
+    """Keep the original broker name for scheduled jobs across upgrades."""
+    from streamarr.modules.computing.services.computing import ComputingService
     from streamarr.modules.transcoding.services.transcoding_session import (
         get_transcoding_session_service,
     )
 
-    if direct_play_only():
-        return {"stopped": 0, "errors": 0}
-    logger.info("Checking for orphaned transcode containers")
+    async with sessionmanager.session() as db, ComputingService(db) as compute:
+        return await _stop_orphans(compute, get_transcoding_session_service())
 
-    try:
-        session_service = get_transcoding_session_service()
-        active_sessions = await session_service.get_all_sessions(active_only=True)
-        active_session_ids = {s.session_id for s in active_sessions}
 
-        stopped = 0
-        errors = 0
+async def _stop_orphans(compute, sessions) -> dict:
+    """Stop abandoned HLS jobs. Sprites also run during direct playback."""
+    from streamarr.modules.storage.services.storage_cleanup import (
+        cleanup_session_temp_files,
+    )
 
-        async with sessionmanager.session() as db:
-            from streamarr.modules.computing.services.computing import ComputingService
-
-            async with ComputingService(db) as computing_service:
-                all_tasks = await computing_service.list_tasks()
-
-                for task in all_tasks:
-                    if task.get("status") not in ("running", "pending"):
-                        continue
-
-                    labels = task.get("labels", {})
-                    session_id = labels.get("transcode.session_id") or labels.get(
-                        "trickplay.session_id"
-                    )
-                    if not session_id or session_id not in active_session_ids:
-                        task_id = task["task_id"]
-                        logger.warning(
-                            "Stopping orphaned container %s (session_id=%s)",
-                            task_id,
-                            session_id,
-                        )
-                        try:
-                            await computing_service.stop_task(task_id, force=True)
-                            await computing_service.delete_task(task_id)
-                            if session_id:
-                                from streamarr.modules.storage.services.storage_cleanup import (
-                                    cleanup_session_temp_files,
-                                )
-
-                                temp_result = cleanup_session_temp_files(session_id)
-                                if temp_result["deleted"]:
-                                    logger.info(
-                                        "Cleaned up %d temp files for orphaned session %s",
-                                        temp_result["deleted"],
-                                        session_id,
-                                    )
-                            stopped += 1
-                        except Exception as e:
-                            logger.error(
-                                "Failed to stop orphaned container %s: %s", task_id, e
-                            )
-                            errors += 1
-
-        result = {"stopped": stopped, "errors": errors}
-        if stopped or errors:
-            logger.info("Orphaned container cleanup: %s", result)
-        return result
-
-    except Exception as e:
-        logger.error("Orphaned container cleanup failed: %s", e, exc_info=True)
-        raise
+    stopped = errors = 0
+    # Sample jobs first. A runner records a job before Python receives the
+    # launch response (up to 120s) and publishes its owner to Redis.
+    jobs = [
+        job
+        for job in await compute.list_tasks({"transcode.type": "hls"})
+        if job.get("status") in ("running", "pending")
+        and job.get("age_seconds", 0) >= 180
+    ]
+    if jobs:
+        active = {
+            s.session_id for s in await sessions.get_all_sessions(active_only=True)
+        }
+        for job in jobs:
+            sid = job["labels"].get("transcode.session_id")
+            if not sid or sid in active:
+                continue
+            try:
+                # A session may have been recorded while listing the other hosts.
+                current = await sessions.get_session(sid)
+                if current is not None and current.is_active:
+                    continue
+                await compute.terminate_task(job["task_id"])
+                stopped += 1
+                await asyncio.to_thread(cleanup_session_temp_files, sid)
+            except Exception as exc:
+                logger.warning(
+                    "Cannot stop orphaned job %s (%s)",
+                    job["task_id"],
+                    type(exc).__name__,
+                )
+                errors += 1
+    return {"stopped": stopped, "errors": errors}
 
 
 @broker.task(
@@ -131,18 +108,42 @@ async def cleanup_stale_transcoding_sessions() -> dict:
 
 
 MAX_TRANSCODE_RETRIES = 2
+_MONITOR_PERIOD = 2
 
 
-@broker.task(
-    task_name="streamarr.worker:monitor_active_transcodes",
-    schedule=[{"cron": "* * * * *"}],
-)  # Every minute
+async def watch_transcodes() -> None:
+    """Check owners before the next six-second segment is due.
+
+    Like the library watcher, this runs in worker slot zero. Idle installations
+    only read the Redis set size. A lease also covers multiple worker replicas.
+    No activity-log rows, job results or broker messages for every poll.
+    """
+    while True:
+        try:
+            redis = await get_redis()
+            if await redis.scard(REDIS_SESSIONS_SET):
+                # A Docker pull may take minutes. Keep renewing while alive, but
+                # allow another worker to take over promptly after a hard stop.
+                async with tick_lock(
+                    "streamarr:transcodes:watch", ttl=6, client=redis, renew=True
+                ) as acquired:
+                    if acquired:
+                        await monitor_active_transcodes()
+                        # Coalesce staggered polls from other worker pools.
+                        await asyncio.sleep(_MONITOR_PERIOD)
+                        continue
+        except Exception as exc:
+            logger.warning("Transcode watcher unavailable: %s", type(exc).__name__)
+        await asyncio.sleep(_MONITOR_PERIOD)
+
+
+@broker.task(task_name="streamarr.worker:monitor_active_transcodes")
 async def monitor_active_transcodes() -> dict:
     """
     Monitor active transcoding sessions and recover from FFmpeg crashes.
 
     For each active session:
-    - Check if the container is still running
+    - Check the owning Lightrays host for a running job
     - If crashed: attempt restart (up to MAX_TRANSCODE_RETRIES)
     - If retries exhausted: mark session as failed and notify user via WebSocket
     """

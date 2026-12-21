@@ -117,8 +117,3 @@ export async function saveTranscodingSettings(payload) {
   const response = await api.put('/api/settings/transcoding', payload)
   return response.data
 }
-
-export async function getComputingStatus() {
-  const response = await api.get('/api/computing/status')
-  return response.data
-}

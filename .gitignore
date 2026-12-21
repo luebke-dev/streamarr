@@ -74,3 +74,9 @@ compose.override.yml
 /docs/plans/*
 !/docs/plans/adr-*.md
 /apps/server/SEARCH_BACKEND_EVALUATION.md
+
+
+# Standalone Lightrays host credentials and mutable state
+runner.key
+runner-state/
+runner-runtime/

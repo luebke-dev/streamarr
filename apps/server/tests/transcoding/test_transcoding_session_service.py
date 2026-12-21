@@ -8,12 +8,17 @@ import fakeredis.aioredis
 import pytest
 import pytest_asyncio
 
-from streamarr.modules.transcoding.schemas.transcoding import TranscodingSession, TranscodingSessionCreate
-from streamarr.modules.transcoding.services.transcoding_session import TranscodingSessionService
+from streamarr.modules.transcoding.schemas.transcoding import (
+    TranscodingSessionCreate,
+)
+from streamarr.modules.transcoding.services.transcoding_session import (
+    TranscodingSessionService,
+)
 
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
 
 def _create_session_data(
     session_id: str = "sess_001",
@@ -34,12 +39,15 @@ def _create_session_data(
 
 @pytest_asyncio.fixture
 async def service() -> TranscodingSessionService:
-    return TranscodingSessionService(fakeredis.aioredis.FakeRedis(decode_responses=True))
+    return TranscodingSessionService(
+        fakeredis.aioredis.FakeRedis(decode_responses=True)
+    )
 
 
 # ---------------------------------------------------------------------------
 # create / get
 # ---------------------------------------------------------------------------
+
 
 class TestSessionCRUD:
     @pytest.mark.asyncio
@@ -82,6 +90,7 @@ class TestSessionCRUD:
 # Update operations
 # ---------------------------------------------------------------------------
 
+
 class TestSessionUpdates:
     @pytest.mark.asyncio
     async def test_update_session_access(self, service: TranscodingSessionService):
@@ -92,7 +101,9 @@ class TestSessionUpdates:
         assert result is True
 
     @pytest.mark.asyncio
-    async def test_update_session_access_not_found(self, service: TranscodingSessionService):
+    async def test_update_session_access_not_found(
+        self, service: TranscodingSessionService
+    ):
         result = await service.update_session_access("nonexistent")
         assert result is False
 
@@ -108,7 +119,9 @@ class TestSessionUpdates:
         assert session.container_id == "container_abc"
 
     @pytest.mark.asyncio
-    async def test_update_session_container_not_found(self, service: TranscodingSessionService):
+    async def test_update_session_container_not_found(
+        self, service: TranscodingSessionService
+    ):
         result = await service.update_session_container("nonexistent", "cont")
         assert result is False
 
@@ -116,6 +129,7 @@ class TestSessionUpdates:
 # ---------------------------------------------------------------------------
 # State transitions
 # ---------------------------------------------------------------------------
+
 
 class TestSessionStates:
     @pytest.mark.asyncio
@@ -174,6 +188,7 @@ class TestSessionStates:
 # Listing sessions
 # ---------------------------------------------------------------------------
 
+
 class TestSessionListing:
     @pytest.mark.asyncio
     async def test_get_all_sessions(self, service: TranscodingSessionService):
@@ -184,7 +199,9 @@ class TestSessionListing:
         assert len(sessions) == 2
 
     @pytest.mark.asyncio
-    async def test_get_all_sessions_active_only(self, service: TranscodingSessionService):
+    async def test_get_all_sessions_active_only(
+        self, service: TranscodingSessionService
+    ):
         await service.create_session(_create_session_data("sess_001"))
         await service.create_session(_create_session_data("sess_002"))
         await service.mark_failed("sess_002")
@@ -216,7 +233,9 @@ class TestSessionListing:
         assert session is None
 
     @pytest.mark.asyncio
-    async def test_terminate_session_not_found(self, service: TranscodingSessionService):
+    async def test_terminate_session_not_found(
+        self, service: TranscodingSessionService
+    ):
         result = await service.terminate_session("nonexistent")
         assert result["success"] is False
 
@@ -252,198 +271,186 @@ class TestSessionListing:
         cleanup.assert_called_once_with("sess_001")
 
 
-class TestSessionLogs:
-    @pytest.mark.asyncio
-    async def test_get_session_logs_kubernetes(self, service: TranscodingSessionService):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="kubernetes",
-            job_name="ffmpeg-job",
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-        mock_k8s = MagicMock()
-        mock_k8s.get_job_logs = AsyncMock(return_value="k8s logs")
-        mock_k8s.setup = AsyncMock()
-        mock_k8s.close = AsyncMock()
-        with patch("streamarr.modules.computing.providers.kubernetes.KubernetesComputingProvider", return_value=mock_k8s):
-            logs = await service.get_session_logs(session, tail_lines=25)
-
-        assert logs == "k8s logs"
-        mock_k8s.get_job_logs.assert_awaited_once_with("ffmpeg-job", tail_lines=25)
-
-    @pytest.mark.asyncio
-    async def test_get_session_logs_docker_by_label(self, service: TranscodingSessionService):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="docker",
-            container_id="container-1",
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-        mock_container = AsyncMock()
-        mock_container.log = AsyncMock(return_value=["line1\n", "line2\n"])
-        mock_docker = AsyncMock()
-        mock_docker.containers.list = AsyncMock(return_value=[mock_container])
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            logs = await service.get_session_logs(session, tail_lines=10)
-
-        assert logs == "line1\nline2\n"
-        mock_container.log.assert_awaited_once_with(stdout=True, stderr=True, tail="10")
-
-    @pytest.mark.asyncio
-    async def test_get_session_logs_docker_missing_container(
-        self,
-        service: TranscodingSessionService,
-    ):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="docker",
-            container_id=None,
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-        mock_docker = AsyncMock()
-        mock_docker.containers.list = AsyncMock(return_value=[])
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            logs = await service.get_session_logs(session)
-
-        assert logs == "No container found for this session"
+def _runner_session():
+    info = _create_session_data()
+    info.runtime_type = "lightrays"
+    info.runner_id = "default"
+    info.container_id = "lr:default:" + "1" * 32
+    return info
 
 
-class TestSessionRuntimeStatus:
-    @pytest.mark.asyncio
-    async def test_get_session_runtime_status_kubernetes(
-        self,
-        service: TranscodingSessionService,
-    ):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="kubernetes",
-            job_name="ffmpeg-job",
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-        mock_k8s = MagicMock()
-        mock_k8s.get_job_status = AsyncMock(return_value={"active": 1})
-        mock_k8s.setup = AsyncMock()
-        mock_k8s.close = AsyncMock()
-        with patch("streamarr.modules.computing.providers.kubernetes.KubernetesComputingProvider", return_value=mock_k8s):
-            status = await service.get_session_runtime_status(session)
-
-        assert status == {"kubernetes": {"active": 1}}
-        mock_k8s.get_job_status.assert_awaited_once_with("ffmpeg-job")
-
-    @pytest.mark.asyncio
-    async def test_get_session_runtime_status_docker(
-        self,
-        service: TranscodingSessionService,
-    ):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="docker",
-            container_id="container-1",
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-        mock_container = AsyncMock()
-        mock_container.show = AsyncMock(
-            return_value={
-                "State": {
-                    "Status": "running",
-                    "Running": True,
-                    "StartedAt": "2026-01-01T00:00:00Z",
-                    "FinishedAt": "0001-01-01T00:00:00Z",
-                    "ExitCode": 0,
-                }
-            }
-        )
-        mock_docker = AsyncMock()
-        mock_docker.containers.get = AsyncMock(return_value=mock_container)
-        mock_docker.__aenter__ = AsyncMock(return_value=mock_docker)
-        mock_docker.__aexit__ = AsyncMock(return_value=False)
-
-        with patch("streamarr.modules.transcoding.services.transcoding_session.Docker", return_value=mock_docker):
-            status = await service.get_session_runtime_status(session)
-
-        assert status == {
-            "docker": {
-                "container_id": "container-1",
-                "state": "running",
-                "running": True,
-                "started_at": "2026-01-01T00:00:00Z",
-                "finished_at": "0001-01-01T00:00:00Z",
-                "exit_code": 0,
-            }
-        }
-        mock_docker.containers.get.assert_awaited_once_with("container-1")
-
-    @pytest.mark.asyncio
-    async def test_get_session_runtime_status_without_runtime_target(
-        self,
-        service: TranscodingSessionService,
-    ):
-        session = TranscodingSession(
-            session_id="sess_001",
-            user_guid=str(uuid.uuid4()),
-            content_type="movie",
-            content_id=str(uuid.uuid4()),
-            content_title="Movie",
-            runtime_type="docker",
-            container_id=None,
-            job_name=None,
-            is_active=True,
-            started_at=datetime.now(UTC),
-            last_accessed_at=datetime.now(UTC),
-        )
-
-        assert await service.get_session_runtime_status(session) == {}
+RUNNER = "streamarr.modules.transcoding.services.transcoding_session."
 
 
 @pytest.mark.asyncio
-async def test_read_only_live_inventory_uses_docker_summary(service):
-    await service.create_session(_create_session_data())
+async def test_logs_status_and_termination_are_addressed_to_job_owner(
+    service, tmp_path, monkeypatch
+):
+    session = await service.create_session(_runner_session())
+    monkeypatch.setattr(
+        "streamarr.modules.storage.services.storage_cleanup.TEMP_DIR",
+        tmp_path,
+        raising=False,
+    )
+    response = {"logs": "one\ntwo\nthree\n", "status": "running", "gpu": "2" * 16}
+    with patch(RUNNER + "job_request", return_value=response) as request:
+        assert await service.get_session_logs(session, 2) == "two\nthree"
+        request.assert_awaited_once_with(session.container_id)
+        assert await service.get_session_runtime_status(session) == {
+            "lightrays": {"host": "default", "status": "running", "gpu": "2" * 16}
+        }
+        stop = await service.terminate_session(session.session_id)
+        assert stop["success"] and stop["container_stopped"]
+        request.assert_awaited_with(session.container_id, "DELETE")
+        assert await service.get_session(session.session_id) is None
+
+
+@pytest.mark.asyncio
+async def test_disconnected_runner_never_causes_deletion_of_a_writable_playlist(
+    service,
+):
+    session = await service.create_session(_runner_session())
     with (
-        patch("streamarr.modules.transcoding.services.transcoding_session.Docker") as docker,
-        patch.object(service, "cleanup_stale_sessions", new_callable=AsyncMock) as cleanup,
+        patch(RUNNER + "job_request", side_effect=TimeoutError),
+        patch(
+            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files"
+        ) as cleanup,
     ):
-        containers = docker.return_value.__aenter__.return_value.containers
-        containers.list = AsyncMock(return_value=[
-            {"Id": "unrelated", "Labels": None, "State": "running"},
-            {"Id": "worker", "Labels": {"transcode.session_id": "sess_001"}, "State": "running"},
-        ])
-        result = await service.get_sessions_with_status(active_only=True, auto_cleanup=False)
-        cleanup.assert_not_awaited()
-        containers.list.assert_awaited_once_with(all=True)
-        assert result.sessions[0].container_status == "running"
+        assert "unavailable" in await service.get_session_logs(session)
+        assert "lightrays_error" in await service.get_session_runtime_status(session)
+        assert not (await service.terminate_session(session.session_id))["success"]
+        assert await service.get_session(session.session_id)
+        cleanup.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_read_only_live_inventory_uses_one_snapshot_for_all_jobs(service):
+    info = _runner_session()
+    await service.create_session(info)
+    other = info.model_copy(
+        update={
+            "session_id": "other",
+            "runner_id": "b" * 32,
+            "container_id": "lr:" + "b" * 32 + ":" + "3" * 32,
+        }
+    )
+    await service.create_session(other)
+    jobs = [{"task_id": info.container_id, "status": "running"}]
+    with patch(
+        RUNNER + "collect_jobs", return_value=(jobs, {other.runner_id})
+    ) as inventory:
+        response = await service.get_sessions_with_status(
+            active_only=True, auto_cleanup=False
+        )
+        inventory.assert_awaited_once_with()
+        assert {s.session_id: s.container_status for s in response.sessions} == {
+            "sess_001": "running",
+            "other": "unknown",
+        }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("state", "age", "active", "removed"),
+    [
+        ("offline", 700, True, 0),
+        ("running", 700, True, 0),
+        ("failed", 20, True, 0),
+        ("failed", 700, True, 1),
+        ("missing", 700, False, 0),
+        ("missing", 700, True, 1),
+    ],
+)
+async def test_prune_only_idle_stopped_jobs_on_reachable_hosts(
+    service, state, age, active, removed
+):
+    from datetime import timedelta
+
+    info = _runner_session()
+    session = await service.create_session(info)
+    session.is_active = active
+    session.last_accessed_at = datetime.now(UTC) - timedelta(seconds=age)
+    r = await service._get_redis()
+    await r.set(service._get_session_key(session.session_id), session.model_dump_json())
+    jobs = (
+        []
+        if state in ("offline", "missing")
+        else [{"task_id": info.container_id, "status": state}]
+    )
+    with (
+        patch(
+            RUNNER + "collect_jobs",
+            return_value=(jobs, {"default"} if state == "offline" else set()),
+        ),
+        patch(
+            "streamarr.modules.storage.services.storage_cleanup.cleanup_session_temp_files"
+        ) as cleanup,
+    ):
+        assert await service.cleanup_stale_sessions() == removed
+        assert cleanup.call_count == removed
+
+
+@pytest.mark.asyncio
+async def test_unreachable_runner_is_not_a_bad_movie(service):
+    from streamarr.modules.computing.services.runners import Unavailable
+
+    session = await service.create_session(_runner_session())
+    restart = AsyncMock(side_effect=Unavailable("storage lease"))
+    assert (
+        await service.recover_crashed_session(session, 1, restart_fn=restart)
+        == "skipped"
+    )
+    assert (await service.get_session(session.session_id)).retry_count == 0
+    assert not await service.is_quarantined(session.content_id)
+
+
+@pytest.mark.asyncio
+async def test_runner_move_keeps_start_and_retry_count(service):
+    session = await service.create_session(_runner_session())
+
+    async def move(current):
+        replacement = _runner_session()
+        replacement.runner_id = "a" * 32
+        replacement.content_id = uuid.UUID(str(current.content_id))
+        replacement.container_id = "lr:" + "a" * 32 + ":" + "3" * 32
+        await service.create_session(replacement, replacing=current.container_id)
+
+    assert (
+        await service.recover_crashed_session(session, 3, restart_fn=move)
+        == "restarted"
+    )
+    moved = await service.get_session(session.session_id)
+    assert moved.retry_count == 1 and moved.started_at == session.started_at
+    assert moved.runner_id == "a" * 32 and moved.status == "active"
+
+
+@pytest.mark.asyncio
+async def test_stopped_session_cannot_return_during_recovery(service):
+    from streamarr.modules.computing.services.runners import Unavailable
+
+    session = await service.create_session(_runner_session())
+    sid = session.session_id
+    assert await service.increment_retry(sid, expected=session) == 1
+    assert await service.increment_retry(sid, expected=session) == 0
+    await service.delete_session(sid)
+    with pytest.raises(Unavailable):
+        await service.create_session(_runner_session(), replacing=session.container_id)
+    assert await service.get_session(sid) is None
+
+
+@pytest.mark.asyncio
+async def test_stop_received_by_old_runner_cannot_forget_a_new_owner(service):
+    first = await service.create_session(_runner_session())
+    second = _runner_session()
+    second.runner_id = "e" * 32
+    second.container_id = f"lr:{second.runner_id}:" + "f" * 32
+
+    async def replaced(*_args):
+        await service.create_session(second)
+
+    with patch(RUNNER + "job_request", side_effect=replaced):
+        result = await service.terminate_session(first.session_id)
+    assert not result["success"]
+    assert (
+        await service.get_session(first.session_id)
+    ).container_id == second.container_id

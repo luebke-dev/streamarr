@@ -1,18 +1,19 @@
 """Tests for playback services: computing, play/transcode, codec negotiation, stream selection."""
 
-import os
 import uuid
-from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from streamarr.modules.search.schemas.search import SearchType
+from streamarr.modules.search.services.search import (
+    IMPORT_LOCK_PREFIX,
+    IMPORT_LOCK_TTL_SECONDS,
+    SearchService,
+)
 from tests.metadata.tmdb_stub import tmdb_stub
-
-from streamarr.modules.search.schemas.search import SearchRequest, SearchType
-from streamarr.modules.search.services.search import SearchService, IMPORT_LOCK_PREFIX, IMPORT_LOCK_TTL_SECONDS
 
 
 def _make_file(**overrides):
@@ -53,464 +54,6 @@ class TestAcquireImportLock:
         svc._redis = mock_redis
         result = await svc._acquire_import_lock("MOVIES", 12345)
         assert result is False
-
-
-# ============================================================================
-# computing.py — detect_hardware_acceleration
-# ============================================================================
-
-
-class TestDetectHardwareAcceleration:
-    """Test detect_hardware_acceleration."""
-
-    def test_hw_accel_disabled(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-        with patch.dict(os.environ, {"ENABLE_HARDWARE_ACCEL": "false"}):
-            result = detect_hardware_acceleration()
-            assert result["type"] is None
-            assert result["devices"] == []
-            assert result["encoder_suffix"] == ""
-
-    def test_hw_accel_with_dri_devices(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-        with (
-            patch.dict(os.environ, {"ENABLE_HARDWARE_ACCEL": "true"}, clear=False),
-            patch("os.path.exists") as mock_exists,
-        ):
-            mock_exists.side_effect = lambda p: p in ("/dev/dri", "/dev/dri/renderD128", "/dev/dri/card0")
-            result = detect_hardware_acceleration()
-            assert result["type"] == "qsv"
-            assert "/dev/dri/renderD128" in result["devices"]
-            assert "/dev/dri/card0" in result["devices"]
-            assert result["encoder_suffix"] == "_qsv"
-
-    def test_hw_accel_no_devices(self):
-        from streamarr.modules.computing.services.computing import detect_hardware_acceleration
-        with (
-            patch.dict(os.environ, {"ENABLE_HARDWARE_ACCEL": "true"}, clear=False),
-            patch("os.path.exists", return_value=False),
-        ):
-            result = detect_hardware_acceleration()
-            assert result["type"] is None
-            assert result["devices"] == []
-
-
-# ============================================================================
-# computing.py — ComputingService extras
-# ============================================================================
-
-
-class TestComputingServiceExtras:
-    """Test ComputingService methods not covered elsewhere."""
-
-    @pytest.mark.asyncio
-    async def test_close_with_error(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        db = MagicMock()
-        svc = ComputingService(db)
-        mock_provider = AsyncMock()
-        mock_provider.close = AsyncMock(side_effect=Exception("close error"))
-        svc._provider = mock_provider
-        svc._provider_domain = "test"
-        await svc.close()
-        assert svc._provider is None
-        assert svc._provider_domain is None
-
-    @pytest.mark.asyncio
-    async def test_terminate_task_success(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        db = MagicMock()
-        svc = ComputingService(db)
-        mock_provider = AsyncMock()
-        svc._provider = mock_provider
-        result = await svc.terminate_task("task-1")
-        assert result is True
-        mock_provider.stop_task.assert_called_once_with("task-1", force=True)
-        mock_provider.delete_task.assert_called_once_with("task-1")
-
-    @pytest.mark.asyncio
-    async def test_terminate_task_failure(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        db = MagicMock()
-        svc = ComputingService(db)
-        mock_provider = AsyncMock()
-        mock_provider.stop_task = AsyncMock(side_effect=Exception("fail"))
-        svc._provider = mock_provider
-        result = await svc.terminate_task("task-1")
-        assert result is False
-
-    @pytest.mark.asyncio
-    async def test_get_tasks_by_label(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        db = MagicMock()
-        svc = ComputingService(db)
-        mock_provider = AsyncMock()
-        mock_provider.list_tasks = AsyncMock(return_value=[{"id": "t1", "labels": {"key": "val"}}])
-        svc._provider = mock_provider
-        result = await svc.get_tasks_by_label("key", "val")
-        mock_provider.list_tasks.assert_called_once_with(labels={"key": "val"})
-        assert len(result) == 1
-
-    @pytest.mark.asyncio
-    async def test_context_manager(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        db = MagicMock()
-        async with ComputingService(db) as svc:
-            assert svc is not None
-
-    def test_build_ffmpeg_command_audio_only(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=2,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-            audio_only=True,
-        )
-        assert "-vn" in cmd
-        assert "0:a:2" in cmd
-        # Should not contain video codec
-        assert "-c:v" not in cmd
-
-    def test_build_ffmpeg_command_audio_only_default_stream(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-            audio_only=True,
-        )
-        assert "-vn" in cmd
-        assert "0:a:0" in cmd
-
-    def test_build_ffmpeg_command_vp9(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="vp9",
-            audio_codec="aac",
-            video_bitrate="2000k",
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "libvpx-vp9" in cmd
-        assert "-b:v" in cmd
-
-    def test_build_ffmpeg_command_vp9_no_bitrate(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="vp9",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "-crf" in cmd
-        assert "31" in cmd
-
-    def test_build_ffmpeg_command_av1(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="av1",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "libsvtav1" in cmd
-
-    def test_build_ffmpeg_command_av1_with_bitrate(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="av1",
-            audio_codec="aac",
-            video_bitrate="3000k",
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "-b:v" in cmd
-        assert "3000k" in cmd
-
-    def test_build_ffmpeg_command_mp3_audio(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="mp3",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "libmp3lame" in cmd
-
-    def test_build_ffmpeg_command_copy_audio(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="copy",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        ca_idx = cmd.index("-c:a")
-        assert cmd[ca_idx + 1] == "copy"
-
-    def test_build_ffmpeg_command_thread_count(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-            thread_count=4,
-        )
-        assert "-threads" in cmd
-        assert "4" in cmd
-
-    def test_build_ffmpeg_command_h265_no_bitrate(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h265",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "-crf" in cmd
-        assert "28" in cmd
-
-    def test_build_ffmpeg_command_hevc_alias(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="hevc",
-            audio_codec="aac",
-            video_bitrate="4000k",
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "libx265" in cmd
-
-    def test_build_ffmpeg_command_h264_no_bitrate(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-        )
-        assert "-crf" in cmd
-        assert "23" in cmd
-
-    def test_build_ffmpeg_command_negative_subtitle_index(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=-1,
-            burn_subtitles=True,
-        )
-        # Negative subtitle index should be ignored, no subtitles filter
-        assert "subtitles" not in " ".join(cmd)
-
-    def test_build_ffmpeg_command_qsv_with_resolution(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        hw_accel = {"type": "qsv", "devices": ["/dev/dri/renderD128"], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution="1920x1080",
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-            hw_accel=hw_accel,
-        )
-        assert "h264_qsv" in cmd
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        vf_val = cmd[vf_idx + 1]
-        assert "scale=1920:1080" in vf_val
-        assert "hwupload" in vf_val
-
-    def test_build_ffmpeg_command_qsv_with_subtitles(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        hw_accel = {"type": "qsv", "devices": ["/dev/dri/renderD128"], "encoder_suffix": "_qsv"}
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=1,
-            burn_subtitles=True,
-            hw_accel=hw_accel,
-        )
-        assert "-vf" in cmd
-        vf_idx = cmd.index("-vf")
-        vf_val = cmd[vf_idx + 1]
-        assert "subtitles" in vf_val
-        assert "hwupload" in vf_val
-
-    def test_build_ffmpeg_command_vaapi(self):
-        from streamarr.modules.computing.services.computing import ComputingService
-        svc = ComputingService.__new__(ComputingService)
-        from streamarr.modules.computing.services.computing import selected_acceleration
-
-        hw_accel = selected_acceleration("vaapi:/dev/dri/renderD128")
-        cmd = svc._build_ffmpeg_command(
-            input_path="/test.mkv",
-            rel_output="/out.m3u8",
-            segment_pattern="/out_%03d.ts",
-            hls_time=6,
-            video_codec="h264",
-            audio_codec="aac",
-            video_bitrate=None,
-            audio_bitrate="128k",
-            start_position=None,
-            resolution=None,
-            audio_stream_index=None,
-            subtitle_stream_index=None,
-            burn_subtitles=False,
-            hw_accel=hw_accel,
-        )
-        assert cmd[cmd.index("-vaapi_device") + 1] == "/dev/dri/renderD128"
-        assert cmd[cmd.index("-c:v") + 1] == "h264_vaapi"
-        assert "hwupload" in cmd[cmd.index("-vf") + 1]
 
 
 # ============================================================================
@@ -622,17 +165,18 @@ class TestBuildStreamInfo:
         from streamarr.modules.playback.services.play import build_stream_info
         f = _make_file()
         probe = {"video_streams": [{"codec_name": "h264", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"}], "audio_streams": [{"codec_name": "dts"}]}
-        with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": None}):
-            result = build_stream_info(
-                file=f, probe_data=probe,
-                effective_video_codec="copy",
-                effective_audio_codec="aac",
-                effective_resolution=None,
-                video_codec="h264", audio_codec="aac",
-                supported_video_codecs="h264,h265",
-                supported_audio_codecs="aac",
-                client_max_resolution=None,
-            )
+        result = build_stream_info(
+            file=f,
+            probe_data=probe,
+            effective_video_codec="copy",
+            effective_audio_codec="aac",
+            effective_resolution=None,
+            video_codec="h264",
+            audio_codec="aac",
+            supported_video_codecs="h264,h265",
+            supported_audio_codecs="aac",
+            client_max_resolution=None,
+        )
         # When video is "copy", no video reason but audio dts->aac should be a reason
         assert any("dts" in r for r in result["transcoding_reasons"])
 
@@ -640,52 +184,55 @@ class TestBuildStreamInfo:
         from streamarr.modules.playback.services.play import build_stream_info
         f = _make_file()
         probe = {"video_streams": [{"codec_name": "h264", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"}], "audio_streams": []}
-        with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": None}):
-            result = build_stream_info(
-                file=f, probe_data=probe,
-                effective_video_codec="copy",
-                effective_audio_codec="aac",
-                effective_resolution=None,
-                video_codec="h264", audio_codec="aac",
-                supported_video_codecs="h264",
-                supported_audio_codecs="aac",
-                client_max_resolution=None,
-            )
+        result = build_stream_info(
+            file=f,
+            probe_data=probe,
+            effective_video_codec="copy",
+            effective_audio_codec="aac",
+            effective_resolution=None,
+            video_codec="h264",
+            audio_codec="aac",
+            supported_video_codecs="h264",
+            supported_audio_codecs="aac",
+            client_max_resolution=None,
+        )
         assert any("Audio transcoding" in r for r in result["transcoding_reasons"])
 
     def test_video_transcode_fallback_reason(self):
         from streamarr.modules.playback.services.play import build_stream_info
         f = _make_file()
         probe = {"video_streams": [{"codec_name": "h264", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"}], "audio_streams": [{"codec_name": "aac"}]}
-        with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", return_value={"type": None}):
-            result = build_stream_info(
-                file=f, probe_data=probe,
-                effective_video_codec="h264",
-                effective_audio_codec="copy",
-                effective_resolution=None,
-                video_codec="h264", audio_codec="aac",
-                supported_video_codecs="h264",
-                supported_audio_codecs="aac",
-                client_max_resolution=None,
-            )
+        result = build_stream_info(
+            file=f,
+            probe_data=probe,
+            effective_video_codec="h264",
+            effective_audio_codec="copy",
+            effective_resolution=None,
+            video_codec="h264",
+            audio_codec="aac",
+            supported_video_codecs="h264",
+            supported_audio_codecs="aac",
+            client_max_resolution=None,
+        )
         # Client supports h264, source is h264, so fallback reason should appear
         assert any("h264" in r for r in result["transcoding_reasons"])
 
-    def test_hw_accel_detection_exception(self):
+    def test_copy_has_no_hardware_encoder(self):
         from streamarr.modules.playback.services.play import build_stream_info
         f = _make_file()
         probe = {"video_streams": [{"codec_name": "h264", "width": 1920, "height": 1080, "pix_fmt": "yuv420p"}], "audio_streams": [{"codec_name": "aac"}]}
-        with patch("streamarr.modules.computing.services.computing.detect_hardware_acceleration", side_effect=Exception("err")):
-            result = build_stream_info(
-                file=f, probe_data=probe,
-                effective_video_codec="copy",
-                effective_audio_codec="copy",
-                effective_resolution=None,
-                video_codec="h264", audio_codec="aac",
-                supported_video_codecs="h264",
-                supported_audio_codecs="aac",
-                client_max_resolution=None,
-            )
+        result = build_stream_info(
+            file=f,
+            probe_data=probe,
+            effective_video_codec="copy",
+            effective_audio_codec="copy",
+            effective_resolution=None,
+            video_codec="h264",
+            audio_codec="aac",
+            supported_video_codecs="h264",
+            supported_audio_codecs="aac",
+            client_max_resolution=None,
+        )
         assert result["transcoding"]["hw_accel"] is None
 
 
@@ -1133,6 +680,7 @@ class TestLibraryServiceGetPlugin:
         with patch("streamarr.modules.libraries.services.library.get_registered_plugins", return_value={"MOVIES": mock_cls}):
             svc = LibraryService(db)
             result = svc.get_plugin("MOVIES")
+            assert result is mock_cls.return_value
             mock_cls.assert_called_once_with()
 
     def test_get_plugin_with_config(self):
@@ -1142,6 +690,7 @@ class TestLibraryServiceGetPlugin:
         with patch("streamarr.modules.libraries.services.library.get_registered_plugins", return_value={"MOVIES": mock_cls}):
             svc = LibraryService(db)
             result = svc.get_plugin("MOVIES", config={"key": "val"})
+            assert result is mock_cls.return_value
             mock_cls.assert_called_once_with()
 
 
@@ -1236,7 +785,7 @@ class TestQueueImports:
         svc._redis = AsyncMock()
         svc._redis.set = AsyncMock(return_value=True)
 
-        with patch("streamarr.modules.search.services.search.select") as mock_select:
+        with patch("streamarr.modules.search.services.search.select"):
             # Mock DB to say item doesn't exist
             mock_result = MagicMock()
             mock_result.scalar_one_or_none.return_value = None
@@ -1805,10 +1354,10 @@ class TestGetOrImportItem:
     @pytest.mark.asyncio
     @pytest.mark.parametrize("date_str", ["2023", "2023-06", "2023-06-15"])
     async def test_import_album_success(self, db_session, tmp_path, date_str):
-        from tests.music.test_local_collection import collection
         from streamarr.modules.media.models.media import MediaItem
         from streamarr.modules.media.services.media import MediaService
         from streamarr.shared.extra_data import load_extra_data
+        from tests.music.test_local_collection import collection
 
         await collection(db_session, tmp_path)
         svc = SearchService(db_session)
@@ -1841,9 +1390,9 @@ class TestGetOrImportItem:
 
     @pytest.mark.asyncio
     async def test_import_artist_offers_albums_without_importing_all(self, db_session, tmp_path):
-        from tests.music.test_local_collection import collection
         from streamarr.modules.media.models.media import MediaItem
         from streamarr.shared.extra_data import load_extra_data
+        from tests.music.test_local_collection import collection
 
         await collection(db_session, tmp_path)
         svc = SearchService(db_session)

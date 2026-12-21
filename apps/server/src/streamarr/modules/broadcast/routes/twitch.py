@@ -1,8 +1,6 @@
 """Private account configuration and owner-only Lightrays publishing."""
 
 import asyncio
-import hashlib
-import hmac
 import json
 import logging
 import os
@@ -24,6 +22,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.core.config import settings
+from streamarr.core.credentials import credential_cipher
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.modules.broadcast.services import twitch as tw
@@ -39,11 +38,7 @@ router = APIRouter()
 def _cipher() -> AESGCM:
     if not settings.secret_key:
         raise HTTPException(503, "Missing server secret")
-    return AESGCM(
-        hmac.digest(
-            settings.secret_key.encode(), b"streamarr/twitch/v1", hashlib.sha256
-        )
-    )
+    return credential_cipher(b"streamarr/twitch/v1")
 
 
 def _seal(uid: UUID, key: str) -> bytes:
@@ -96,15 +91,15 @@ async def configure(
 async def _control(uid: UUID, sid: str, action: str, key: str = ""):
     if not re.fullmatch("[0-9a-f]{16}", sid):
         raise HTTPException(404, "Unknown game session")
-    token = lr.create_lightrays_token(
-        str(uid), scope=f"lightrays:twitch:{sid}", expires_minutes=1
-    )
-    if not token:
-        raise HTTPException(503, "Lightrays authentication unavailable")
+    try:
+        node = await lr.session_host(sid)
+        token = node.token(str(uid), f"lightrays:twitch:{sid}", minutes=1)
+    except lr.runners.Unavailable:
+        raise HTTPException(503, "Lightrays authentication unavailable") from None
     try:
         async with httpx.AsyncClient(timeout=5, trust_env=False) as client:
             response = await client.post(
-                f"{lr.LIGHTRAYS_URL}/api/twitch/{sid}",
+                f"{node.url}/api/twitch/{sid}",
                 headers={"Authorization": f"Bearer {token}"},
                 json={"action": action, "key": key},
             )

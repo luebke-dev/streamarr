@@ -31,15 +31,6 @@ spec:
                 name: {{ $fullname }}-backend
                 port:
                   number: {{ .Values.backend.proxy.service.port }}
-          {{- if .Values.lightrays.enabled }}
-          - path: {{ .Values.ingress.paths.lightrays | quote }}
-            pathType: Prefix
-            backend:
-              service:
-                name: {{ $fullname }}-lightrays
-                port:
-                  number: {{ .Values.lightrays.service.apiPort }}
-          {{- end }}
           - path: {{ .Values.ingress.paths.frontend | quote }}
             pathType: Prefix
             backend:

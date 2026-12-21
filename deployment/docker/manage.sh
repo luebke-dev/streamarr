@@ -13,7 +13,19 @@ backup() {
     dir=$(mktemp -d "snapshots/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
     docker compose exec -T db sh -ec 'pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"' > "$dir/database.dump"
     docker compose exec -T db pg_restore -l < "$dir/database.dump" >/dev/null
-    docker compose run --rm -T --no-deps --entrypoint tar init -C /state -cf - secrets > "$dir/keys.tar"
+    # Include the private settings that replaced environment credentials.
+    # Never archive the game library, local app definitions or saves here.
+    docker compose run --rm -T --no-deps --entrypoint sh init -ec '
+        cd /state
+        set -- secrets
+        for file in usenet/provider/provider.json lightrays/state/runner-settings.json; do
+            if [ -f "$file" ]; then
+                test ! -L "$file"
+                set -- "$@" "$file"
+            fi
+        done
+        exec tar -cf - "$@"
+    ' > "$dir/keys.tar"
     cp "$compose" "$dir/compose.yaml"
     if [[ -f .env ]]; then cp .env "$dir/.env"; fi
     docker compose config --images > "$dir/images.txt"
@@ -38,7 +50,8 @@ case ${1:-} in
         docker run --rm -it --user "$(id -u):$(id -g)" \
             -v "$(realpath "$dir/keys.tar"):/snapshot.tar:ro" \
             -v "$PWD/recovered:/recovered:rw" \
-            --env-file .env --entrypoint sh "$image" -ec '
+            --env "STREAMARR_CLOUD_URL=$(docker compose config --environment | sed -n 's/^STREAMARR_CLOUD_URL=//p')" \
+            --entrypoint sh "$image" -ec '
                 umask 077
                 export STREAMARR_CLOUD_DIR="$(mktemp -d)"
                 export STREAMARR_BACKUP_DIR=/recovered
@@ -58,11 +71,18 @@ case ${1:-} in
         fi
         # Never overwrite an initialized database or existing installation keys.
         docker compose run --rm -T --no-deps --entrypoint sh init -ec '
-            if test -e /state/postgres/PG_VERSION || test -e /state/secrets; then
-                echo "Restore requires a fresh data directory" >&2
-                exit 1
-            fi
-            tar -C /state -xf - secrets
+            cd /state
+            for path in postgres/PG_VERSION secrets usenet/provider lightrays/state; do
+                if test -e "$path" || test -L "$path"; then
+                    echo "Restore requires a fresh data directory" >&2
+                    exit 1
+                fi
+            done
+            # Retain ownership of individual files in the trusted archive.
+            # Older archives contain only the secrets directory.
+            install -d -m 700 -o 1001 -g 1001 usenet/provider
+            tar -xkf -
+            test -s secrets/app/SECRET_KEY
         ' < "$dir/keys.tar"
         docker compose up -d --wait db
         if [[ -n ${3:-} ]]; then

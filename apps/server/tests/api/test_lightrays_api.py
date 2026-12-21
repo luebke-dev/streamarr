@@ -709,8 +709,18 @@ class TestLightraysReconnect:
 
     async def test_live_preview_ticket_is_bound_to_owner_and_preview(self, client, user_headers, test_user):
         with (
-            patch("streamarr.modules.gaming.routes.lightrays.session_cards", return_value=[{"session_id": "s1"}]),
-            patch("streamarr.modules.gaming.routes.lightrays.create_lightrays_token", return_value="preview") as mint,
+            patch(
+                "streamarr.modules.gaming.routes.lightrays.session_cards",
+                return_value=[{"session_id": "s1"}],
+            ),
+            patch(
+                "streamarr.modules.gaming.services.lightrays.LIGHTRAYS_JWT_SECRET",
+                "test-only",
+            ),
+            patch(
+                "streamarr.modules.gaming.services.lightrays.create_lightrays_token",
+                return_value="preview",
+            ) as mint,
         ):
             url = "/api/lightrays/sessions?previews=true"
             assert (await client.get(url, headers=user_headers)).json() == [{"session_id": "s1"}]
@@ -718,7 +728,11 @@ class TestLightraysReconnect:
             result = await client.get(url + "&live_preview=true", headers=user_headers)
             assert result.json() == [{"session_id": "s1", "preview_ticket": "preview"}]
             mint.assert_called_once_with(
-                str(test_user.guid), expires_minutes=1, scope="lightrays:ws", session_id="preview:s1",
+                str(test_user.guid),
+                expires_minutes=1,
+                scope="lightrays:ws",
+                session_id="preview:s1",
+                secret="test-only",
             )
 
     async def test_live_game_caption_year(self, client, user_headers, game_media, db_session):
@@ -854,7 +868,9 @@ class TestLightraysReconnect:
         assert response.json()["mouse_speed"] == 2
 
 
-async def test_game_monitor_only_admin(client, user_headers, admin_headers, test_user, test_superuser):
+async def test_game_monitor_only_admin(
+    runner_pool, client, user_headers, admin_headers, test_user, test_superuser
+):
     from httpx import Request, Response
 
     from streamarr.modules.gaming.services.lightrays import _session_key
@@ -875,15 +891,27 @@ async def test_game_monitor_only_admin(client, user_headers, admin_headers, test
             "media": json.dumps({"kind": "episode", "guid": sid, "position": 42, "show": "secret"}),
         })
 
-    response = Response(200, request=Request("GET", "http://test"), json={"sessions": rows})
+    from tests.computing.fixtures import node
+
+    runner_pool(node(), None)
+    response = Response(
+        200, request=Request("GET", "http://test"), json={"sessions": rows}
+    )
     with (
-        patch("streamarr.modules.gaming.services.lightrays.LIGHTRAYS_JWT_SECRET", "test"),
-        patch("streamarr.modules.gaming.services.lightrays._auth_headers", return_value={}) as auth,
-        patch("streamarr.modules.gaming.services.lightrays.httpx.AsyncClient.get", return_value=response),
+        patch(
+            "streamarr.modules.gaming.services.lightrays.LIGHTRAYS_JWT_SECRET", "test"
+        ),
+        patch(
+            "streamarr.modules.computing.services.runners.Host.headers", return_value={}
+        ) as auth,
+        patch(
+            "streamarr.modules.gaming.services.lightrays.httpx.AsyncClient.get",
+            return_value=response,
+        ),
     ):
         # Transport patch must not intercept the ASGI test client's request.
         result = await client.request("GET", path, headers=admin_headers)
-        auth.assert_called_once_with(str(test_superuser.guid), scope="lightrays:monitor")
+        auth.assert_called_once_with(str(test_superuser.guid), "lightrays:monitor")
     assert result.status_code == 200
     assert "no-store" in result.headers["cache-control"]
     assert "secret" not in result.text

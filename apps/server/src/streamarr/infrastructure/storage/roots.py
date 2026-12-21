@@ -20,12 +20,12 @@ from pathlib import Path
 
 from fastapi import HTTPException, status
 
+from streamarr.infrastructure.storage import HLS_ROOT
 from streamarr.modules.settings.services.store import SettingsService
 
 # The admin path inspector and confinement checks share one set of settings.
 _STORAGE_PATHS = {
     "downloads": ("downloads.path", "/downloads"),
-    "transcoding_temp": ("transcoding.temp_path", "/temp"),
     "movies_library": ("plugin.movies.library_path", "/library/movies"),
     "shows_library": ("plugin.shows.library_path", "/library/shows"),
     "music_library": ("plugin.music.library_path", "/library/music"),
@@ -41,13 +41,14 @@ async def configured_paths(service: SettingsService) -> dict[str, str]:
     values = await service.get_many(
         [key for key, _ in _STORAGE_PATHS.values()], default=missing
     )
-    paths = {}
+    paths: dict[str, str] = {}
     for name, (key, default) in _STORAGE_PATHS.items():
         value = values.get(key, missing)
         if value is missing:
             value = default
         if value:
             paths[name] = value
+    paths["transcoding_temp"] = str(HLS_ROOT)
     return paths
 
 

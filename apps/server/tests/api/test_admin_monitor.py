@@ -19,7 +19,7 @@ def test_counters(tmp_path):
     (card / "gpu_busy_percent").write_text("32")
     data = monitor.local_sample(tmp_path)
     assert data["ram_used"] == 768 * 1024
-    assert data["gpus"][0]["busy"] == 32
+    assert data["gpus"] == []  # sysfs on the API is unrelated to runner device grants
     monitor.rates(
         data, {"at": data["at"] - 2, "ticks": 100, "idle": 100, "rx": 100, "tx": 200}
     )

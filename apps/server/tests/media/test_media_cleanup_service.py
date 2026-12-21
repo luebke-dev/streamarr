@@ -1,136 +1,94 @@
-"""Tests for MediaService.
+"""Storage cleanup uses the same writer markers on every host and code path."""
 
-File-system operations are exercised via pytest's tmp_path fixture; glob calls
-that reference hardcoded /temp/ paths are patched to use the temporary directory.
-"""
-
+import os
 import time
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.media.services.media import MediaService, cleanup_stream_on_stop
+from streamarr.modules.storage.services import storage_cleanup as storage
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
+@pytest.fixture(autouse=True)
+def temp_root(monkeypatch, tmp_path):
+    monkeypatch.setattr(storage, "HLS_ROOT", tmp_path)
 
 
-def _make_service(db_session: AsyncSession) -> MediaService:
-    return MediaService(db_session)
+@pytest.mark.parametrize(
+    "filename", ["session.m3u8", "session_000.ts", "session_10003.ts"]
+)
+async def test_stop_deletes_own_playlist_and_segments(tmp_path, filename):
+    output = tmp_path / filename
+    output.write_bytes(b"segment")
+    result = await cleanup_stream_on_stop("session")
+    assert result == {
+        "session_id": "session",
+        "temp_cleanup": {"temp_files_deleted": 1, "temp_files_failed": 0, "errors": []},
+        "library_cleanup": {},
+    }
+    assert not output.exists()
 
 
-# ---------------------------------------------------------------------------
-# cleanup_temp_files
-# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "session", ["session", "missing", "../session", "session*", "session\n"]
+)
+async def test_stop_retains_unrelated_sessions_and_originals(tmp_path, session):
+    originals = [
+        "session_other_000.ts",
+        "session_extra.ts",
+        "session.mkv",
+        "sprite_0.webp",
+    ]
+    for filename in originals:
+        (tmp_path / filename).write_bytes(b"keep")
+    result = await cleanup_stream_on_stop(session)
+    assert result["temp_cleanup"]["temp_files_deleted"] == 0
+    assert {p.name for p in tmp_path.iterdir()} == set(originals)
 
 
-class TestCleanupTempFiles:
-    """Tests for MediaService.cleanup_temp_files()."""
-
-    @pytest.mark.asyncio
-    async def test_cleanup_deletes_matching_m3u8(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """cleanup_temp_files deletes the .m3u8 playlist for the session."""
-        session_id = "sess-abc-001"
-        m3u8 = tmp_path / f"{session_id}.m3u8"
-        m3u8.write_text("playlist")
-
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            side_effect=lambda pattern: (
-                [str(m3u8)] if ".m3u8" in pattern else []
-            ),
-        ):
-            result = await svc.cleanup_temp_files(session_id)
-
-        assert not m3u8.exists()
-        assert result["temp_files_deleted"] == 1
-        assert result["temp_files_failed"] == 0
-        assert result["errors"] == []
-
-    @pytest.mark.asyncio
-    async def test_cleanup_deletes_ts_segments(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """cleanup_temp_files deletes all .ts segment files for the session."""
-        session_id = "sess-ts-002"
-        segments = [tmp_path / f"{session_id}_{i}.ts" for i in range(3)]
-        for seg in segments:
-            seg.write_bytes(b"data")
-
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            side_effect=lambda pattern: (
-                [] if ".m3u8" in pattern else [str(s) for s in segments]
-            ),
-        ):
-            result = await svc.cleanup_temp_files(session_id)
-
-        assert result["temp_files_deleted"] == 3
-        assert all(not s.exists() for s in segments)
-
-    @pytest.mark.asyncio
-    async def test_cleanup_no_files_returns_zero(
-        self, db_session: AsyncSession
-    ):
-        """cleanup_temp_files returns zero counts when no files match."""
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob", return_value=[]
-        ):
-            result = await svc.cleanup_temp_files("sess-empty")
-
-        assert result["temp_files_deleted"] == 0
-        assert result["temp_files_failed"] == 0
-        assert result["errors"] == []
-
-    @pytest.mark.asyncio
-    async def test_cleanup_result_has_correct_keys(self, db_session: AsyncSession):
-        """Return dict always contains the expected keys."""
-        svc = _make_service(db_session)
-        with patch("streamarr.modules.media.services.media.glob.glob", return_value=[]):
-            result = await svc.cleanup_temp_files("any-session")
-
-        assert "temp_files_deleted" in result
-        assert "temp_files_failed" in result
-        assert "errors" in result
-
-    @pytest.mark.asyncio
-    async def test_cleanup_counts_failure_on_unlink_error(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """Files that cannot be deleted are counted in temp_files_failed."""
-        session_id = "sess-fail-003"
-        bad_file = tmp_path / f"{session_id}.m3u8"
-        bad_file.write_text("x")
-
-        svc = _make_service(db_session)
-        with (
-            patch(
-                "streamarr.modules.media.services.media.glob.glob",
-                side_effect=lambda pattern: (
-                    [str(bad_file)] if ".m3u8" in pattern else []
-                ),
-            ),
-            patch.object(Path, "unlink", side_effect=OSError("Permission denied")),
-        ):
-            result = await svc.cleanup_temp_files(session_id)
-
-        assert result["temp_files_failed"] == 1
-        assert len(result["errors"]) == 1
+@pytest.mark.parametrize("marker", ["lock", "writer"])
+async def test_player_stop_and_periodic_cleanup_protect_remote_jobs(
+    tmp_path, db_session, marker
+):
+    playlist = tmp_path / "session.m3u8"
+    playlist.write_bytes(b"live")
+    os.utime(playlist, (0, 0))
+    lease = tmp_path / f".runner-session.{marker}"
+    lease.touch()
+    result = await cleanup_stream_on_stop("session")
+    assert result["temp_cleanup"]["temp_files_deleted"] == 0
+    cleaner = storage.StorageCleanupService(db_session)
+    sweep = await cleaner.cleanup_transcode_temp(str(tmp_path), max_size_gb=0)
+    assert sweep["files_deleted"] == 0
+    assert playlist.read_bytes() == b"live"
+    lease.unlink()
+    assert (await cleaner.cleanup_transcode_temp(str(tmp_path)))["files_deleted"] == 1
 
 
-# ---------------------------------------------------------------------------
-# _cleanup_empty_dirs
-# ---------------------------------------------------------------------------
+async def test_cleanup_counts_unlink_failure(tmp_path):
+    (tmp_path / "session.m3u8").touch()
+    with patch.object(Path, "unlink", side_effect=PermissionError("read-only")):
+        result = await cleanup_stream_on_stop("session")
+    assert result["temp_cleanup"]["temp_files_failed"] == 1
+    assert len(result["temp_cleanup"]["errors"]) == 1
+
+
+async def test_periodic_cleanup_only_aged_outputs(tmp_path, db_session):
+    cleaner = storage.StorageCleanupService(db_session)
+    assert (await cleaner.cleanup_transcode_temp(str(tmp_path)))["files_scanned"] == 0
+    for filename in ["old.m3u8", "old_001.ts", "fresh.m3u8", "keep.mkv"]:
+        file = tmp_path / filename
+        file.write_bytes(b"data")
+        if filename.startswith("old"):
+            past = time.time() - 3 * 3600
+            os.utime(file, (past, past))
+    result = await cleaner.cleanup_transcode_temp(str(tmp_path), max_age_hours=2)
+    assert result["errors"] == []
+    assert result["files_scanned"] == 3 and result["files_deleted"] == 2
+    assert {p.name for p in tmp_path.iterdir()} == {"keep.mkv", "fresh.m3u8"}
 
 
 class TestCleanupEmptyDirs:
@@ -141,7 +99,7 @@ class TestCleanupEmptyDirs:
         empty_dir = tmp_path / "empty_subdir"
         empty_dir.mkdir()
 
-        svc = _make_service(db_session)
+        svc = MediaService(db_session)
         svc._cleanup_empty_dirs(empty_dir, stop_at=str(tmp_path))
 
         assert not empty_dir.exists()
@@ -151,7 +109,7 @@ class TestCleanupEmptyDirs:
         nested = tmp_path / "level1" / "level2"
         nested.mkdir(parents=True)
 
-        svc = _make_service(db_session)
+        svc = MediaService(db_session)
         svc._cleanup_empty_dirs(nested, stop_at=str(tmp_path))
 
         assert not nested.exists()
@@ -165,7 +123,7 @@ class TestCleanupEmptyDirs:
         sibling = parent / "sibling.txt"
         sibling.write_text("keep me")
 
-        svc = _make_service(db_session)
+        svc = MediaService(db_session)
         svc._cleanup_empty_dirs(child, stop_at=str(tmp_path))
 
         assert not child.exists()  # empty child removed
@@ -176,156 +134,47 @@ class TestCleanupEmptyDirs:
         boundary = tmp_path / "boundary"
         boundary.mkdir()
 
-        svc = _make_service(db_session)
+        svc = MediaService(db_session)
         svc._cleanup_empty_dirs(boundary, stop_at=str(boundary))
 
         # The boundary itself should remain
         assert boundary.exists()
 
-    def test_nonexistent_dir_does_not_raise(self, tmp_path: Path, db_session: AsyncSession):
+    def test_nonexistent_dir_does_not_raise(
+        self, tmp_path: Path, db_session: AsyncSession
+    ):
         """Passing a nonexistent path does not raise an exception."""
-        svc = _make_service(db_session)
+        svc = MediaService(db_session)
         svc._cleanup_empty_dirs(tmp_path / "nonexistent", stop_at=str(tmp_path))
 
 
-# ---------------------------------------------------------------------------
-# cleanup_orphaned_temp_files
-# ---------------------------------------------------------------------------
+async def test_long_playback_is_protected_after_encoding_and_during_outage(
+    tmp_path, db_session
+):
+    from types import SimpleNamespace
 
+    from streamarr.modules.transcoding.services.transcoding_session import (
+        get_transcoding_session_service,
+    )
 
-class TestCleanupOrphanedTempFiles:
-    """Tests for MediaService.cleanup_orphaned_temp_files()."""
-
-    @pytest.mark.asyncio
-    async def test_old_files_are_deleted(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """Files older than max_age_hours are deleted."""
-        old_file = tmp_path / "old_session.ts"
-        old_file.write_bytes(b"old")
-        # Make the file look 3 hours old
-        old_mtime = time.time() - 3 * 3600
-        import os
-        os.utime(old_file, (old_mtime, old_mtime))
-
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            return_value=[str(old_file)],
-        ):
-            result = await svc.cleanup_orphaned_temp_files(max_age_hours=2)
-
-        assert result["files_deleted"] == 1
-        assert not old_file.exists()
-
-    @pytest.mark.asyncio
-    async def test_recent_files_are_kept(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """Files newer than max_age_hours are not deleted."""
-        recent_file = tmp_path / "recent_session.ts"
-        recent_file.write_bytes(b"recent")
-        # File was just created — mtime is now
-
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            return_value=[str(recent_file)],
-        ):
-            result = await svc.cleanup_orphaned_temp_files(max_age_hours=2)
-
-        assert result["files_deleted"] == 0
-        assert recent_file.exists()
-
-    @pytest.mark.asyncio
-    async def test_no_files_returns_zero_counts(self, db_session: AsyncSession):
-        """When no temp files exist, all counts are zero."""
-        svc = _make_service(db_session)
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob", return_value=[]
-        ):
-            result = await svc.cleanup_orphaned_temp_files()
-
-        assert result["files_scanned"] == 0
-        assert result["files_deleted"] == 0
-        assert result["errors"] == []
-
-    @pytest.mark.asyncio
-    async def test_scanned_count_matches_glob_results(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """files_scanned equals the number of files returned by glob."""
-        files = [tmp_path / f"seg_{i}.ts" for i in range(5)]
-        for f in files:
-            f.write_bytes(b"x")
-
-        svc = _make_service(db_session)
-        # cleanup_orphaned_temp_files calls glob twice: *.ts and *.m3u8
-        # Return all 5 files on the first call (.ts), empty on the second (.m3u8)
-        call_results = [[str(f) for f in files], []]
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            side_effect=call_results,
-        ):
-            result = await svc.cleanup_orphaned_temp_files(max_age_hours=0)
-
-        assert result["files_scanned"] == 5
-
-    @pytest.mark.asyncio
-    async def test_result_has_expected_keys(self, db_session: AsyncSession):
-        """Return dict always has files_scanned, files_deleted, errors."""
-        svc = _make_service(db_session)
-        with patch("streamarr.modules.media.services.media.glob.glob", return_value=[]):
-            result = await svc.cleanup_orphaned_temp_files()
-
-        assert "files_scanned" in result
-        assert "files_deleted" in result
-        assert "errors" in result
-
-
-# ---------------------------------------------------------------------------
-# cleanup_stream_on_stop (integration-style)
-# ---------------------------------------------------------------------------
-
-
-class TestCleanupStreamOnStop:
-    """Tests for the cleanup_stream_on_stop convenience function."""
-
-    @pytest.mark.asyncio
-    async def test_returns_expected_structure(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """cleanup_stream_on_stop returns a dict with session_id, temp_cleanup, library_cleanup."""
-        with patch("streamarr.modules.media.services.media.glob.glob", return_value=[]):
-            result = await cleanup_stream_on_stop(
-                db=db_session,
-                session_id="test-session-999",
-                content_id=None,
-            )
-
-        assert result["session_id"] == "test-session-999"
-        assert "temp_cleanup" in result
-        assert "library_cleanup" in result
-
-    @pytest.mark.asyncio
-    async def test_temp_files_cleaned_with_session(
-        self, db_session: AsyncSession, tmp_path: Path
-    ):
-        """cleanup_stream_on_stop delegates temp cleanup to MediaService."""
-        session_id = "stream-stop-abc"
-        m3u8 = tmp_path / f"{session_id}.m3u8"
-        m3u8.write_text("playlist")
-
-        with patch(
-            "streamarr.modules.media.services.media.glob.glob",
-            side_effect=lambda pattern: (
-                [str(m3u8)] if ".m3u8" in pattern else []
-            ),
-        ):
-            result = await cleanup_stream_on_stop(
-                db=db_session,
-                session_id=session_id,
-            )
-
-        assert result["temp_cleanup"]["temp_files_deleted"] == 1
-        assert not m3u8.exists()
+    media = tmp_path / "long_002.ts"
+    media.write_bytes(b"playing")
+    unrelated = tmp_path / "unmanaged.ts"
+    unrelated.touch()
+    os.utime(media, (0, 0))
+    cleaner = storage.StorageCleanupService(db_session)
+    with patch.object(get_transcoding_session_service(), "get_all_sessions") as live:
+        live.side_effect = [
+            [SimpleNamespace(session_id="long")],
+            OSError("Redis unavailable"),
+            [],
+        ]
+        for _ in range(2):
+            assert (await cleaner.cleanup_transcode_temp(str(tmp_path), max_size_gb=0))[
+                "files_deleted"
+            ] == 0
+            assert media.read_bytes() == b"playing"
+        assert (await cleaner.cleanup_transcode_temp(str(tmp_path), max_size_gb=0))[
+            "files_deleted"
+        ] == 1
+        assert unrelated.exists()

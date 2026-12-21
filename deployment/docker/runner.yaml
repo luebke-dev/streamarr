@@ -1,0 +1,36 @@
+# Standalone second Lightrays host. Do not layer this onto the main stack.
+# Mount the same storage and put a unique signing key in ./runner.key.
+name: streamarr-runner
+services:
+  lightrays:
+    image: ${REGISTRY:-ghcr.io/luebke-dev}/streamarr-lightrays:${IMAGE_TAG:-main}
+    restart: unless-stopped
+    environment:
+      LIGHTRAYS_API_PORT: "8009"
+      LIGHTRAYS_JWT_SECRET_FILE: /run/secrets/runner
+      LIGHTRAYS_MEDIA_ENABLED: "1"
+      LIGHTRAYS_GAME_CONTAINERS: "0"
+      LIGHTRAYS_CORS_ORIGINS: ""
+      LIGHTRAYS_STATE_DIR: /state/lightrays
+      XDG_RUNTIME_DIR: /run/lightrays
+    secrets:
+      - runner
+    ports:
+      - "${RUNNER_BIND:-127.0.0.1}:8009:8009"
+    volumes:
+      - ./runner-state:/state/lightrays:rw,z
+      - ${DATA_DIR:?Mount the shared data directory}/library:/library:ro,z
+      - ${DATA_DIR:?Mount the shared data directory}/sabnzbd/downloads:/downloads:ro,z
+      - ${DATA_DIR:?Mount the shared data directory}/usenet/downloads:/usenet-downloads:ro,z
+      - ${DATA_DIR:?Mount the shared data directory}/torrent/downloads:/torrent-downloads:ro,z
+      - ${DATA_DIR:?Mount the shared data directory}/cache:/cache:rw,z
+      - ${DATA_DIR:?Mount the shared data directory}/temp:/temp:rw,z
+    healthcheck:
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/$${LIGHTRAYS_API_BIND_ADDR:-127.0.0.1}/8009; printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3; grep -qm1 '^HTTP/1.[01] 200' <&3"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+secrets:
+  runner:
+    file: ./runner.key

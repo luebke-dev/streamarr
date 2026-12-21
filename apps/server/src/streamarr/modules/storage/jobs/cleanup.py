@@ -21,9 +21,7 @@ class StorageCleanupWorker:
                 settings = await self._load_settings(settings_service)
 
                 results = await self._run_cleanup(cleanup_service, settings)
-                overview = await cleanup_service.get_storage_overview(
-                    temp_path=settings["temp_path"]
-                )
+                overview = await cleanup_service.get_storage_overview()
                 logger.info(
                     "Storage cleanup complete. Temp disk usage: %s%%, Temp files deleted: %s, Download records removed: %s",
                     overview["temp"]["usage_percent"],
@@ -58,7 +56,6 @@ class StorageCleanupWorker:
                 "storage.cleanup_duplicates",
                 True,
             ),
-            "temp_path": await settings_service.get("transcoding.temp_path", "/temp"),
             "rclone_retention_days": await settings_service.get(
                 "storage.rclone_retention_days",
                 7,
@@ -72,7 +69,6 @@ class StorageCleanupWorker:
     ) -> dict:
         results = {
             "temp_cleanup": await cleanup_service.cleanup_transcode_temp(
-                temp_path=settings["temp_path"],
                 max_age_hours=settings["temp_max_age_hours"],
                 max_size_gb=settings["temp_max_size_gb"],
             ),

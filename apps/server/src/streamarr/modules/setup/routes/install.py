@@ -17,7 +17,6 @@ from redis.exceptions import RedisError
 from sqlalchemy import func, select
 
 from streamarr.api.dependencies import DatabaseSession
-from streamarr.core.environment import docker_socket_available
 from streamarr.modules.auth.security.dependencies import (
     get_current_superuser,
     get_current_user_optional,
@@ -172,10 +171,7 @@ async def get_installation_status(db: DatabaseSession):
     )
 
 
-def _installation_checks(admin: bool, preferences: dict) -> dict:
-    from streamarr.modules.setup.services.setup_graphics import inventory
-
-    graphics = inventory(preferences)
+def _installation_checks(admin: bool, graphics: dict) -> dict:
     cache = Path(os.getenv("STREAMARR_ARTWORK_CACHE_DIR", "/cache/artwork")).parent
     storage = cache if cache.is_dir() else Path("/tmp")
     details = {
@@ -190,7 +186,7 @@ def _installation_checks(admin: bool, preferences: dict) -> dict:
     if admin:
         details.update(
             free_bytes=shutil.disk_usage(storage).free,
-            docker_socket=docker_socket_available(),
+            media_runner=graphics["video_ready"],
         )
     return details
 
@@ -259,24 +255,13 @@ async def get_install_wizard_status(
             details={"configured_providers": configured_metadata},
         ),
     ]
-    from streamarr.modules.setup.services.setup_graphics import gaming_ready
+    from streamarr.modules.setup.services.setup_graphics import setup_inventory
 
-    preferences = await settings_service.get_many(
-        [
-            "transcoding.hardware_acceleration",
-            "transcoding.hardware_acceleration_device",
-        ]
+    checks = await asyncio.to_thread(
+        _installation_checks,
+        bool(current_user and current_user.is_superuser),
+        await setup_inventory(db),
     )
-    checks, ready = await asyncio.gather(
-        asyncio.to_thread(
-            _installation_checks,
-            bool(current_user and current_user.is_superuser),
-            preferences,
-        ),
-        gaming_ready(),
-    )
-    checks["graphics"]["gaming_ready"] = ready
-    checks["graphics"]["docker_ready"] = docker_socket_available()
     steps.append(
         InstallWizardStep(
             id="system",
@@ -336,9 +321,7 @@ async def initial_setup(
 
     try:
         graphics = (
-            await asyncio.to_thread(assignments, setup_data.graphics)
-            if setup_data.graphics
-            else {}
+            await assignments(setup_data.graphics, db) if setup_data.graphics else {}
         )
     except ValueError as exc:
         raise HTTPException(422, "Invalid graphics selection") from exc

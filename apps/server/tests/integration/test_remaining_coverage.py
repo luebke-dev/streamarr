@@ -1,15 +1,10 @@
-"""Tests for shows plugin, worker, web, environment, and schemas."""
+"""Tests for shows plugin, worker, web, and schemas."""
 
-import os
-import re
 import uuid
-from datetime import UTC, datetime
 from decimal import Decimal
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-
 
 # ==========================================================================
 # Shows Plugin (src/streamarr/plugins/shows/__init__.py)
@@ -799,14 +794,9 @@ class TestWebApp:
         assert app.openapi_url is None
 
     def test_app_has_cors_middleware(self):
-        from streamarr.runtime.api import app
-        # FastAPI stores middleware in a stack
-        middleware_classes = [
-            type(m).__name__
-            for m in getattr(app, "user_middleware", [])
-        ]
-        # The middleware is added; verify by checking the middleware list
-        assert len(app.user_middleware) > 0
+        from streamarr.runtime.api import DynamicCORSMiddleware, app
+
+        assert any(m.cls is DynamicCORSMiddleware for m in app.user_middleware)
 
     def test_app_includes_api_router(self):
         from streamarr.runtime.api import app
@@ -839,159 +829,6 @@ class TestWebApp:
             manager.return_value.drain.assert_awaited_once()
             search.close.assert_awaited_once()
 
-
-# ==========================================================================
-# Environment Detection (src/streamarr/utils/environment.py)
-# ==========================================================================
-
-
-class TestEnvironmentDetection:
-    def test_detect_kubernetes_sa(self):
-        from streamarr.core.environment import detect_environment, Environment
-
-        with patch("streamarr.core.environment.Path") as MockPath:
-            mock_path = MagicMock()
-            mock_path.exists.return_value = True
-            mock_path.is_dir.return_value = True
-            MockPath.return_value = mock_path
-
-            result = detect_environment()
-            assert result == Environment.KUBERNETES
-
-    def test_detect_kubernetes_env_vars(self):
-        from streamarr.core.environment import detect_environment, Environment
-
-        with (
-            patch("streamarr.core.environment.Path") as MockPath,
-            patch.dict(os.environ, {"KUBERNETES_SERVICE_HOST": "10.0.0.1"}),
-        ):
-            mock_path = MagicMock()
-            mock_path.exists.return_value = False
-            mock_path.is_dir.return_value = False
-            MockPath.return_value = mock_path
-
-            result = detect_environment()
-            assert result == Environment.KUBERNETES
-
-    def test_detect_docker_dockerenv(self):
-        from streamarr.core.environment import detect_environment, Environment
-
-        with (
-            patch("streamarr.core.environment.Path") as MockPath,
-            patch.dict(os.environ, {}, clear=True),
-        ):
-            # Remove KUBERNETES_SERVICE_HOST if present
-            os.environ.pop("KUBERNETES_SERVICE_HOST", None)
-            os.environ.pop("KUBERNETES_SERVICE_PORT", None)
-
-            call_count = 0
-
-            def path_factory(path_str):
-                nonlocal call_count
-                mock = MagicMock()
-                if "kubernetes" in str(path_str):
-                    mock.exists.return_value = False
-                    mock.is_dir.return_value = False
-                elif ".dockerenv" in str(path_str):
-                    mock.exists.return_value = True
-                else:
-                    mock.exists.return_value = False
-                return mock
-
-            MockPath.side_effect = path_factory
-            result = detect_environment()
-            assert result == Environment.DOCKER
-
-    def test_detect_docker_cgroup(self):
-        from streamarr.core.environment import detect_environment, Environment
-
-        with (
-            patch("streamarr.core.environment.Path") as MockPath,
-            patch.dict(os.environ, {}, clear=True),
-            patch("builtins.open", create=True) as mock_open,
-        ):
-            os.environ.pop("KUBERNETES_SERVICE_HOST", None)
-            os.environ.pop("KUBERNETES_SERVICE_PORT", None)
-
-            mock_path = MagicMock()
-            mock_path.exists.return_value = False
-            mock_path.is_dir.return_value = False
-            MockPath.return_value = mock_path
-
-            mock_open.return_value.__enter__ = MagicMock(
-                return_value=MagicMock(read=MagicMock(return_value="0::docker/abc123"))
-            )
-            mock_open.return_value.__exit__ = MagicMock(return_value=False)
-
-            result = detect_environment()
-            assert result == Environment.DOCKER
-
-    def test_detect_docker_socket(self):
-        from streamarr.core.environment import detect_environment, Environment
-
-        with (
-            patch("streamarr.core.environment.Path") as MockPath,
-            patch.dict(os.environ, {}, clear=True),
-            patch("builtins.open", side_effect=FileNotFoundError),
-        ):
-            os.environ.pop("KUBERNETES_SERVICE_HOST", None)
-            os.environ.pop("KUBERNETES_SERVICE_PORT", None)
-
-            call_count = [0]
-
-            def path_factory(path_str):
-                mock = MagicMock()
-                if "docker.sock" in str(path_str):
-                    mock.exists.return_value = True
-                elif "kubernetes" in str(path_str):
-                    mock.exists.return_value = False
-                    mock.is_dir.return_value = False
-                else:
-                    mock.exists.return_value = False
-                return mock
-
-            MockPath.side_effect = path_factory
-            result = detect_environment()
-            assert result == Environment.DOCKER
-
-    def test_get_computing_provider_domain_kubernetes(self):
-        from streamarr.core.environment import get_computing_provider_domain
-
-        with patch(
-            "streamarr.core.environment.detect_environment",
-            return_value="kubernetes",
-        ):
-            result = get_computing_provider_domain()
-            assert result == "kubernetes"
-
-    def test_get_computing_provider_domain_docker(self):
-        from streamarr.core.environment import get_computing_provider_domain
-
-        with patch(
-            "streamarr.core.environment.detect_environment",
-            return_value="docker",
-        ):
-            result = get_computing_provider_domain()
-            assert result == "docker"
-
-    def test_get_computing_provider_domain_unknown(self):
-        from streamarr.core.environment import get_computing_provider_domain
-
-        with patch(
-            "streamarr.core.environment.detect_environment",
-            return_value="unknown",
-        ):
-            result = get_computing_provider_domain()
-            assert result == "docker"  # Falls back to docker
-
-
-class TestEnvironmentClass:
-    def test_environment_constants(self):
-        from streamarr.core.environment import Environment
-
-        assert Environment.KUBERNETES == "kubernetes"
-        assert Environment.DOCKER == "docker"
-        assert Environment.UNKNOWN == "unknown"
 
 
 # ==========================================================================
@@ -1045,7 +882,9 @@ class TestSearchRequestSchema:
 class TestSubscriptionSchemaValidators:
     @pytest.mark.asyncio
     async def test_package_requires_group_id(self):
-        from streamarr.modules.billing.schemas.subscription import SubscriptionPackageBase
+        from streamarr.modules.billing.schemas.subscription import (
+            SubscriptionPackageBase,
+        )
 
         with pytest.raises(Exception):
             SubscriptionPackageBase(
@@ -1055,7 +894,9 @@ class TestSubscriptionSchemaValidators:
 
     @pytest.mark.asyncio
     async def test_package_rejects_empty_name(self):
-        from streamarr.modules.billing.schemas.subscription import SubscriptionPackageBase
+        from streamarr.modules.billing.schemas.subscription import (
+            SubscriptionPackageBase,
+        )
 
         with pytest.raises(Exception):
             SubscriptionPackageBase(
@@ -1066,7 +907,9 @@ class TestSubscriptionSchemaValidators:
 
     @pytest.mark.asyncio
     async def test_package_rejects_zero_price(self):
-        from streamarr.modules.billing.schemas.subscription import SubscriptionPackageBase
+        from streamarr.modules.billing.schemas.subscription import (
+            SubscriptionPackageBase,
+        )
 
         with pytest.raises(Exception):
             SubscriptionPackageBase(
@@ -1077,7 +920,9 @@ class TestSubscriptionSchemaValidators:
 
     @pytest.mark.asyncio
     async def test_validate_valid_package(self):
-        from streamarr.modules.billing.schemas.subscription import SubscriptionPackageBase
+        from streamarr.modules.billing.schemas.subscription import (
+            SubscriptionPackageBase,
+        )
 
         group_id = uuid.uuid4()
         pkg = SubscriptionPackageBase(
@@ -1091,7 +936,9 @@ class TestSubscriptionSchemaValidators:
 
     @pytest.mark.asyncio
     async def test_update_schema_allows_partial_group_change(self):
-        from streamarr.modules.billing.schemas.subscription import SubscriptionPackageUpdate
+        from streamarr.modules.billing.schemas.subscription import (
+            SubscriptionPackageUpdate,
+        )
 
         group_id = uuid.uuid4()
         update = SubscriptionPackageUpdate(group_id=group_id)
@@ -1195,7 +1042,7 @@ class TestTranscodingSessionRedis:
         }
         session = TranscodingSession.from_redis_dict(data)
         assert session.session_id == "test-min"
-        assert session.runtime_type == "docker"  # Default
+        assert session.runtime_type == "lightrays"  # Default
         assert session.video_codec == "h264"  # Default
         assert session.audio_bitrate == "128k"  # Default
         assert session.is_active is True  # Default
@@ -1227,7 +1074,10 @@ class TestTranscodingSessionRedis:
         assert restored.retry_count == original.retry_count
 
     def test_from_session_read(self):
-        from streamarr.modules.transcoding.schemas.transcoding import TranscodingSession, TranscodingSessionRead
+        from streamarr.modules.transcoding.schemas.transcoding import (
+            TranscodingSession,
+            TranscodingSessionRead,
+        )
 
         session = TranscodingSession(
             session_id="read-test",

@@ -1,29 +1,16 @@
-{{/*
-nginx proxy that fronts backend-python. Override the default config by
-loading images/proxy/nginx.conf via:
-
-    helm install ... --set-file backend.proxy.nginxConfig=images/proxy/nginx.conf
-
-When unset we render a minimal default that forwards everything to
-backend-python.
-*/}}
+{{/* The built-in proxy authorizes playback and signaling through the API. */}}
+{{- define "streamarr.nginx" -}}
 {{- $proxyName := printf "%s-backend" (include "streamarr.fullname" .) -}}
-apiVersion: v1
-kind: ConfigMap
-metadata:
-  name: {{ $proxyName }}-config
-  labels:
-    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "backend-proxy") | nindent 4 }}
-data:
-  nginx.conf: |-
 {{- if .Values.backend.proxy.nginxConfig }}
 {{ .Values.backend.proxy.nginxConfig | indent 4 }}
 {{- else }}
     worker_processes 1;
     events { worker_connections 1024; }
     http {
-      access_log /dev/stdout;
+      log_format minimal '$request_method $status $request_time';
+      access_log /dev/stdout minimal;
       error_log /dev/stderr info;
+      resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
 
       # Map Upgrade through to the upstream so /api/ws and Lightrays signaling
       # can negotiate real WebSocket connections.
@@ -35,25 +22,61 @@ data:
       server {
         listen 8000;
 
-        location /api/lightrays-ws/ {
-          proxy_pass http://{{ include "streamarr.lightraysHost" . }}:{{ .Values.lightrays.service.apiPort }};
-          proxy_http_version 1.1;
-          proxy_set_header Host $host;
-          proxy_set_header X-Real-IP $remote_addr;
-          proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-          proxy_set_header X-Forwarded-Proto $scheme;
-          proxy_set_header Upgrade $http_upgrade;
-          proxy_set_header Connection $connection_upgrade;
-          proxy_set_header Authorization $http_authorization;
-          proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
-          proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
-          proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
-          proxy_read_timeout 3600s;
-          proxy_send_timeout 3600s;
+        # Only a successfully authorized API response can enter here. The
+        # handle is single-use, unrelated to the client's playback token.
+        location ~ "^/_streamarr/media/(https?)/([a-zA-Z0-9.:-]+)/([a-f0-9]{32})$" {
+            internal;
+            set $media_origin $1://$2;
+            set $grant $3;
+            proxy_pass_request_headers off;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header X-Streamarr-Grant $grant;
+            proxy_set_header Range $http_range;
+            proxy_set_header If-Range $http_if_range;
+            proxy_set_header If-Modified-Since $http_if_modified_since;
+            proxy_set_header If-Unmodified-Since $http_if_unmodified_since;
+            proxy_ssl_verify on;
+            proxy_ssl_server_name on;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_buffering off;
+            proxy_pass $media_origin/api/media/read;
         }
-
+        # Resolve the session owner on every handshake. Never forward cookies or
+        # other Streamarr credentials to an additional Lightrays host.
+        location = /api/lightrays/signal-target {
+            internal;
+            proxy_pass_request_headers off;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
+            proxy_set_header X-Streamarr-Signal-Path $request_uri;
+            proxy_pass http://{{ $proxyName }}-python:8000/api/lightrays/signal-target;
+        }
+        location /api/lightrays-ws/ {
+            auth_request /api/lightrays/signal-target;
+            auth_request_set $runner $upstream_http_x_streamarr_runner;
+            proxy_pass_request_headers off;
+            proxy_http_version 1.1;
+            proxy_set_header Host $proxy_host;
+            proxy_set_header Upgrade $http_upgrade;
+            proxy_set_header Connection $connection_upgrade;
+            proxy_set_header Authorization $http_authorization;
+            proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
+            proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
+            proxy_set_header Sec-WebSocket-Protocol $http_sec_websocket_protocol;
+            proxy_set_header Origin $http_origin;
+            proxy_ssl_verify on;
+            proxy_ssl_server_name on;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_read_timeout 3600s;
+            proxy_send_timeout 3600s;
+            proxy_pass $runner$request_uri;
+        }
         location / {
           proxy_pass http://{{ $proxyName }}-python:8000;
+          proxy_buffering off;
           proxy_http_version 1.1;
           proxy_set_header Host $host;
           proxy_set_header X-Real-IP $remote_addr;
@@ -68,6 +91,18 @@ data:
       }
     }
 {{- end }}
+{{- end -}}
+{{- $proxyName := printf "%s-backend" (include "streamarr.fullname" .) -}}
+{{- $config := include "streamarr.nginx" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $proxyName }}-config
+  labels:
+    {{- include "streamarr.componentLabels" (dict "ctx" . "component" "backend-proxy") | nindent 4 }}
+data:
+  nginx.conf: |-
+{{ $config | trimSuffix "\n" }}
 ---
 apiVersion: v1
 kind: Service
@@ -101,13 +136,22 @@ spec:
         {{- include "streamarr.componentLabels" (dict "ctx" . "component" "backend-proxy") | nindent 8 }}
       annotations:
         # Roll the deployment whenever the rendered nginx config changes.
-        checksum/config: {{ .Values.backend.proxy.nginxConfig | default "default-proxy" | sha256sum }}
+        checksum/config: {{ $config | sha256sum }}
     spec:
       {{- include "streamarr.imagePullSecrets" . | nindent 6 }}
       containers:
         - name: nginx
           image: {{ include "streamarr.image" (dict "ctx" . "img" .Values.backend.proxy.image) }}
           imagePullPolicy: {{ .Values.global.imagePullPolicy }}
+          {{- if not .Values.backend.proxy.nginxConfig }}
+          env:
+            - name: NGINX_ENTRYPOINT_LOCAL_RESOLVERS
+              value: "1"
+            - name: NGINX_ENVSUBST_FILTER
+              value: "^NGINX_LOCAL_RESOLVERS$"
+            - name: NGINX_ENVSUBST_OUTPUT_DIR
+              value: /etc/nginx
+          {{- end }}
           ports:
             - name: http
               containerPort: 8000
@@ -120,7 +164,7 @@ spec:
             {{- toYaml .Values.backend.proxy.resources | nindent 12 }}
           volumeMounts:
             - name: config
-              mountPath: /etc/nginx/nginx.conf
+              mountPath: {{ ternary "/etc/nginx/nginx.conf" "/etc/nginx/templates/nginx.conf.template" (ne .Values.backend.proxy.nginxConfig "") }}
               subPath: nginx.conf
               readOnly: true
       volumes:

@@ -22,6 +22,83 @@ async function checkIndexer(page) {
   await page.getByText('Test indexer',{exact:true}).waitFor()
 }
 
+async function checkRuntimeConfiguration(page) {
+  const provider = base + '/api/downloaders/internal/usenet'
+  const open = async () => {
+    const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'GET')
+    await page.goto(base + '/admin/downloaders')
+    const result = await response
+    assert.equal(result.status(), 200)
+    const panel = page.locator('.internal-downloaders .provider')
+    await panel.locator('.q-item').first().click()
+    await panel.locator('form .q-expansion-item .q-item').click()
+    return panel.locator('form')
+  }
+  const save = async form => {
+    const response = page.waitForResponse(r => r.url() === provider && r.request().method() === 'PUT')
+    await form.getByRole('button').last().click()
+    const result = await response
+    assert.equal(result.status(), 200)
+    const body = await result.json()
+    assert.ok(!('password' in body))
+    return body
+  }
+  let form = await open()
+  await form.locator('input[placeholder="news.example.org"]').fill('news.invalid')
+  await form.locator('input[type=text]').last().fill('fixture')
+  await form.locator('input[type=password]').fill(randomBytes(18).toString('hex'))
+  await form.locator('.q-expansion-item input[type=number]').first().fill('3')
+  await form.locator('.q-expansion-item input[type=number]').last().fill('2')
+  await form.locator('.q-expansion-item .q-toggle').click()
+  const configured = await save(form)
+  assert.equal(configured.direct_unpack, true)
+  assert.equal(configured.max_concurrent_jobs, 2)
+  form = await open()
+  assert.equal(await form.locator('input[type=password]').inputValue(), '')
+  assert.equal(await form.locator('.q-expansion-item input[type=number]').first().inputValue(), '3')
+  await form.locator('.q-expansion-item input[type=number]').first().fill('4')
+  assert.equal((await save(form)).pipeline_requests, 4)
+
+  const endpoint = base + '/api/computing/hosts'
+  const inventory = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/inventory')
+  const listing = page.waitForResponse(r => r.url() === endpoint)
+  await page.goto(base + '/admin/game-runtimes')
+  const hosts = await (await listing).json()
+  assert.equal(hosts.length, 1)
+  assert.equal(hosts[0].builtin, true)
+  assert.ok(['files', 'analysis', 'video'].every(role => hosts[0].capabilities.roles.includes(role)))
+  assert.ok(!('sealed' in hosts[0]) && !('secret' in hosts[0]))
+  const settings = page.locator('.host-form')
+  await settings.locator('input[type=number]').fill('2')
+  const saved = page.waitForResponse(r => r.url() === endpoint + '/default' && r.request().method() === 'PUT')
+  await settings.locator('button[type=submit]').click()
+  assert.equal((await (await saved).json()).max_transcodes, 2)
+  assert.equal((await inventory).status(), 200)
+  const runner = await (await inventory).json()
+  assert.equal(runner.runtime_available, false)
+  assert.equal(runner.settings.turn_password_set, false)
+  await page.locator('.inventory .q-expansion-item .q-item').first().click()
+  await page.locator('.runner-form input[maxlength="80"]').fill('Test runner')
+  const updated = page.waitForResponse(r => r.url() === base + '/api/game-runtimes/settings' &&
+    r.request().method() === 'PUT')
+  await page.locator('.runner-form button[type=submit]').click()
+  assert.equal((await updated).status(), 200)
+  assert.equal((await (await updated).json()).hostname, 'Test runner')
+  const viewport = page.viewportSize()
+  await page.setViewportSize({ width: 320, height: 720 })
+  try {
+    const table = page.locator('.profiles .q-table__middle')
+    const actions = table.locator('.profile-actions').first()
+    await actions.waitFor()
+    assert.equal(await actions.locator('button').count(), 3)
+    assert.ok(await table.evaluate(el => el.scrollWidth <= el.clientWidth + 1))
+    assert.ok(await actions.evaluate(el => el.getBoundingClientRect().right <= innerWidth))
+  } finally {
+    await page.setViewportSize(viewport)
+  }
+  console.log('Private downloaders, runner configuration and mobile profiles passed')
+}
+
 async function checkPadFocus(page, move = false) {
   await page.locator('[data-tv-shell]').first().waitFor()
   await page.evaluate(() => {
@@ -249,6 +326,10 @@ async function main() {
     const tabs = page.locator('.inbox').getByRole('tab')
     for (const [index, endpoint] of ['overview/calendar', 'overview/missing', 'overview/upgrades', 'trash', 'policy'].entries()) {
       await checkTab(endpoint, () => tabs.nth(index + 1).click())
+    }
+    if (process.env.CHECK_DOWNLOADERS) await checkRuntimeConfiguration(page)
+    if (process.env.STREAMARR_TEST_CREDENTIAL_FILE) {
+      require('node:fs').writeFileSync(process.env.STREAMARR_TEST_CREDENTIAL_FILE, password, { flag: 'wx', mode: 0o600 })
     }
     await checkController(page)
     await checkMobileHistory(page)

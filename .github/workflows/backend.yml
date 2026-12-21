@@ -66,8 +66,10 @@ jobs:
           src/streamarr/modules/acquisition/services/release_search.py
           src/streamarr/modules/artwork/overlays/conditions.py
           src/streamarr/modules/collections/jobs/favorites_monitor.py
-          src/streamarr/modules/computing/providers/docker.py
-          src/streamarr/modules/computing/providers/kubernetes.py
+          src/streamarr/modules/computing/routes/computing.py
+          src/streamarr/modules/computing/services/computing.py
+          src/streamarr/modules/computing/services/delivery.py
+          src/streamarr/modules/computing/services/runners.py
           src/streamarr/modules/downloads/routes/webhooks.py
           src/streamarr/modules/downloads/services/download.py
           src/streamarr/modules/gaming/routes/lightrays.py
@@ -101,7 +103,7 @@ jobs:
           src/streamarr/modules/settings/services/store.py
           src/streamarr/modules/setup/services/setup_graphics.py
           src/streamarr/modules/storage/routes/backups.py
-          src/streamarr/modules/transcoding/services/ffmpeg_command.py
+          src/streamarr/modules/transcoding/services/transcode_lifecycle.py
           src/streamarr/modules/users/services/group.py
           src/streamarr/modules/users/services/permission.py
           src/streamarr/runtime/tasks.py
@@ -162,7 +164,8 @@ jobs:
           uv run pytest -q tests/api/test_media_invariants.py tests/architecture/test_architecture.py tests/runtime/test_tick_lock.py
           tests/acquisition/test_acquisition.py tests/acquisition/test_acquisition_flow.py
           tests/media/test_media_hierarchy.py tests/metadata/test_metadata_refresh_service.py
-          tests/playback/test_playback_session_start_position.py tests/transcoding/test_ffmpeg_command.py
+          tests/playback/test_playback_session_start_position.py tests/transcoding/test_host_cleanup.py
+          tests/api/test_computing_hosts.py tests/computing
           tests/libraries/test_video_scoring.py tests/indexers/test_newznab.py
           tests/libraries/test_library_service.py::test_media_page_and_count_share_filters_and_stable_order
           tests/playback/test_service_play.py::test_release_flags_are_scoped_to_the_requested_item

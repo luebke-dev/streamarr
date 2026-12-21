@@ -26,6 +26,9 @@ from tests.music.test_local_collection import collection
 from tests.music.test_music_releases import configured_indexer, feed_client
 
 
+pytestmark = pytest.mark.usefixtures("media_runner")
+
+
 def album_feed(request):
     assert request.url.params["t"] == "music"
     return httpx.Response(

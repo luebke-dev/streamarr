@@ -52,24 +52,23 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Prepare disposable installation
         run: |
+          echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
           if [ "${{ matrix.mode }}" = installer ]; then
-            printf 'y\n\n\n\ny\nn\nn\n' | sudo env IMAGE_TAG="$IMAGE_TAG" bash deployment/install.sh
+            printf 'y\n\n\n\ny\n' | sudo env IMAGE_TAG="$IMAGE_TAG" bash deployment/install.sh
             sudo systemctl is-enabled streamarr.service
-            (cd /opt/streamarr && sudo env IMAGE_TAG="$IMAGE_TAG" docker compose exec -T backend sh -s) \
-              < tests/installation/first-media.sh
+            (cd /opt/streamarr && sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/first-media.sh")
             echo CHECK_FIRST_PLAYBACK=1 >> "$GITHUB_ENV"
           else
             sudo mkdir /opt/streamarr
             sudo cp deployment/docker/docker-compose.yml /opt/streamarr/compose.yaml
             sudo cp deployment/docker/manage.sh /opt/streamarr
             cd /opt/streamarr
-            sudo env IMAGE_TAG="$IMAGE_TAG" TORRENT_ENABLE_DHT=false docker compose --profile usenet --profile torrent up -d --wait --wait-timeout 300
+            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose up -d --wait --wait-timeout 300
             network=$(sudo docker inspect "$(sudo docker compose ps -q backend)" --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}')
             sudo docker run -d --rm --name streamarr-test-indexer --network "$network" --network-alias fixture-indexer \
               -v "$GITHUB_WORKSPACE/tests/installation/test-indexer.py:/fixture.py:ro" --entrypoint /app/.venv/bin/python \
               "ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-backend:$IMAGE_TAG" /fixture.py
             echo CHECK_INDEXER=1 >> "$GITHUB_ENV"
-            echo CHECK_DOWNLOADERS=1 >> "$GITHUB_ENV"
             echo CHECK_EMPTY_SCAN=1 >> "$GITHUB_ENV"
           fi
       - name: Exercise setup, scan and first playback or empty library
@@ -79,7 +78,16 @@ jobs:
           setup_key=$(cd /opt/streamarr && sudo env IMAGE_TAG="$IMAGE_TAG" docker compose run -T --rm --no-deps backend python -m streamarr.runtime.setup_key)
           [[ "$setup_key" =~ ^[a-zA-Z0-9_-]{32}$ ]]
           echo "::add-mask::$setup_key"
+          if [ "${{ matrix.mode }}" = standalone ]; then
+            export STREAMARR_TEST_CREDENTIAL_FILE="$RUNNER_TEMP/runner-test-password"
+            trap 'rm -- "$STREAMARR_TEST_CREDENTIAL_FILE"' EXIT
+          fi
           STREAMARR_TEST_SETUP_KEY="$setup_key" NODE_PATH="$RUNNER_TEMP/browser/node_modules" node tests/e2e/test-browser.cjs
+          if [ "${{ matrix.mode }}" = standalone ]; then
+            cd /opt/streamarr
+            sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/first-media.sh"
+            sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/test-media-runners.sh" "$STREAMARR_TEST_CREDENTIAL_FILE"
+          fi
       - name: Verify that setup survives a restart and restore
         run: |
           cd /opt/streamarr
@@ -90,10 +98,12 @@ jobs:
             sudo docker stop streamarr-test-indexer
             sudo env IMAGE_TAG="$IMAGE_TAG" bash "$GITHUB_WORKSPACE/tests/installation/test-downloader-restart.sh"
             sudo env IMAGE_TAG="$IMAGE_TAG" bash manage.sh backup
-            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose --profile usenet --profile torrent down
+            sudo env IMAGE_TAG="$IMAGE_TAG" docker compose down
             snapshot=$(sudo find snapshots -mindepth 1 -maxdepth 1 -type d | head -1)
             sudo env IMAGE_TAG="$IMAGE_TAG" DATA_DIR=/opt/streamarr/restored bash manage.sh restore "$snapshot"
             sudo cmp data/secrets/app/SECRET_KEY restored/secrets/app/SECRET_KEY
+            sudo cmp data/usenet/provider/provider.json restored/usenet/provider/provider.json
+            sudo cmp data/lightrays/state/runner-settings.json restored/lightrays/state/runner-settings.json
           fi
           curl --max-time 10 --retry 30 --retry-delay 3 --retry-all-errors --fail --silent --show-error \
             http://127.0.0.1:3000/api/install/status |

@@ -1232,7 +1232,7 @@ class TestConfig:
     def test_transcoding_config_defaults(self):
         cfg = TranscodingConfig()
         assert cfg.enabled is False
-        assert cfg.ffmpeg_path == "ffmpeg"
+        assert cfg.max_resolution == "1080p"
 
     def test_metadata_config_defaults(self):
         cfg = MetadataConfig()
@@ -1292,11 +1292,7 @@ class TestConfig:
         assert cfg.smtp_host == "mail.example.com"
         assert cfg.smtp_use_ssl is True
 
-    def test_transcoding_config_kubernetes(self):
-        cfg = TranscodingConfig(
-            kubernetes_enabled=True,
-            job_cpu_limit="4",
-            job_memory_limit="8Gi",
-        )
-        assert cfg.kubernetes_enabled is True
-        assert cfg.job_cpu_limit == "4"
+    def test_transcoding_config_does_not_manage_runtimes(self):
+        for setting in ("kubernetes_enabled", "job_cpu_limit", "ffmpeg_path"):
+            with pytest.raises(TypeError):
+                TranscodingConfig(**{setting: "ignored"})

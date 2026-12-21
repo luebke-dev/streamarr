@@ -7,54 +7,14 @@
     <template v-if="checks.graphics">
       <div v-for="(device, index) in checks.graphics.devices" :key="index" class="q-mt-sm">
         <div class="text-body2 text-weight-medium">
-          {{ device.name }}
+          {{ gpuLabel(checks.graphics.devices, device) }}
           <span v-if="device.memory"> · {{ (device.memory / 1024).toFixed(1) }} GiB</span>
         </div>
         <div class="text-caption text-grey-5">
           {{ t(device.accessible ? 'setupGuide.gpuAccess' : 'setupGuide.gpuHost') }}
           <span v-if="device.transcoding"> · {{ t('setupGuide.encoderCandidate') }}</span>
         </div>
-        <table v-if="device.codecs">
-          <caption>
-            {{
-              t('setupGuide.codecTest')
-            }}
-            ·
-            {{
-              new Date(device.tested * 1000).toLocaleDateString()
-            }}
-          </caption>
-          <thead>
-            <tr>
-              <th>Codec</th>
-              <th>{{ t('setupGuide.decode') }}</th>
-              <th>{{ t('setupGuide.encode') }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="(sample, codec) in device.codecs" :key="codec">
-              <th scope="row">{{ codecs[codec] }}</th>
-              <td v-for="op in ['decode', 'encode']" :key="op">
-                <q-icon
-                  :class="sample[op] ? 'text-positive' : 'text-grey-5'"
-                  size="18px"
-                  role="img"
-                  :aria-label="result(sample[op])"
-                  :name="
-                    sample[op]
-                      ? 'mdi-check-circle'
-                      : sample[op] === false
-                        ? 'mdi-close-circle-outline'
-                        : 'mdi-minus'
-                  "
-                >
-                  <q-tooltip>{{ result(sample[op]) }}</q-tooltip>
-                </q-icon>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-        <div v-else class="text-caption text-grey-5">{{ t('setupGuide.untested') }}</div>
+        <GpuCodecs :device="device" />
       </div>
       <p v-if="!checks.graphics.devices.length" class="q-mt-sm text-caption">
         {{ t('setupGuide.noDevice') }}
@@ -101,7 +61,13 @@
         <dt>{{ t('setupGuide.gameRole') }}</dt>
         <dd>
           {{
-            t(checks.graphics.gaming_ready ? 'setupGuide.gameReady' : 'setupGuide.gameUnavailable')
+            t(
+              checks.graphics.gaming_ready
+                ? 'setupGuide.gameReady'
+                : checks.graphics.runner_ready
+                  ? 'runner.needsDocker'
+                  : 'setupGuide.gameUnavailable',
+            )
           }}
         </dd>
       </dl>
@@ -115,48 +81,31 @@
 
 <script setup>
 import { useI18n } from 'vue-i18n'
+import GpuCodecs from './GpuCodecs.vue'
+import { gpuLabel, gpuChoices } from './gpuChoices'
 const props = defineProps({ checks: { type: Object, required: true }, modelValue: Object })
 const emit = defineEmits(['update:modelValue'])
-const codecs = { h264: 'H.264', hevc: 'HEVC', av1: 'AV1', vp9: 'VP9' }
 const labels = { video: 'videoRole', gaming: 'gameRole', ai: 'aiRole' }
-const result = (value) =>
-  t('setupGuide.' + (value === true ? 'passed' : value === false ? 'notPassed' : 'untested'))
 function hint(role) {
   const graphics = props.checks.graphics
-  if (role === 'video' && !graphics.docker_ready) return t('setupGuide.noEngine')
-  if (role === 'gaming' && !graphics.gaming_ready) return t('setupGuide.gameUnavailable')
+  if (role === 'video' && !graphics.video_ready) return t('setupGuide.noEngine')
+  if (role === 'gaming' && !graphics.gaming_ready)
+    return t(graphics.runner_ready ? 'runner.needsDocker' : 'setupGuide.gameUnavailable')
   if (role === 'ai') return t('setupGuide.aiHint')
   return ''
 }
 function options(role) {
-  return [
-    { value: 'auto', label: t('setupGuide.keep') },
-    { value: 'cpu', label: 'CPU' },
-    ...props.checks.graphics.devices.flatMap((d, i) =>
-      d.roles?.includes(role)
-        ? [
-            {
-              value: d.id,
-              label:
-                d.name +
-                (props.checks.graphics.devices.filter((x) => x.name === d.name).length > 1
-                  ? ' (' + (i + 1) + ')'
-                  : ''),
-            },
-          ]
-        : [],
-    ),
-  ]
+  return gpuChoices(props.checks.graphics.devices, role, t, props.modelValue?.[role])
 }
 function recommend() {
   const { devices } = props.checks.graphics
   const candidates = (role) => devices.filter((d) => d.roles?.includes(role))
   const video = candidates('video')
-    .filter((d) => d.codecs?.h264?.encode)
+    .filter((d) => d.codecs?.h264?.encode ?? d.encoders?.includes('h264'))
     .sort((a, b) => Number(a.vendor === 'NVIDIA') - Number(b.vendor === 'NVIDIA'))[0]
   const gaming = candidates('gaming').sort((a, b) => (b.memory || 0) - (a.memory || 0))[0]
   emit('update:modelValue', {
-    video: video ? video.id : 'cpu',
+    video: video?.id || 'auto',
     gaming: gaming ? gaming.id : 'auto',
     ai: candidates('ai')[0]?.id || 'auto',
   })
@@ -165,25 +114,6 @@ const { t } = useI18n()
 </script>
 
 <style scoped>
-table {
-  width: 100%;
-  margin: 8px 0 16px;
-  font-size: 12px;
-  border-collapse: collapse;
-}
-caption {
-  text-align: left;
-  color: #aaa;
-}
-th,
-td {
-  padding: 4px 0;
-  border-bottom: 1px solid #8883;
-  text-align: center;
-}
-th:first-child {
-  text-align: left;
-}
 .graphics {
   padding: 14px;
   border: 1px solid #8885;
