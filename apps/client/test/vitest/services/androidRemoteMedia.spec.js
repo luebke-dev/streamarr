@@ -39,6 +39,7 @@ afterEach(() => {
   stop?.()
   selectAndroidRemote({})
   vi.unstubAllGlobals()
+  vi.useRealTimers()
 })
 function run(items) {
   const publish = vi.fn().mockResolvedValue()
@@ -52,6 +53,8 @@ function run(items) {
   const ws = {
     currentPlayback: ref({}),
     isConnected: ref(true),
+    onReconnected: vi.fn(),
+    offReconnected: vi.fn(),
     onGlobalEvent: vi.fn(),
     offGlobalEvent: vi.fn(),
   }
@@ -207,6 +210,34 @@ it('keeps the existing card during a failed refresh but clears it on revoked acc
   document.dispatchEvent(new Event('visibilitychange'))
   await flushPromises()
   expect(publish).toHaveBeenLastCalledWith({})
+})
+
+it('keeps the active media card on a socket interruption and follows HTTP until reconnected', async () => {
+  vi.useFakeTimers()
+  const { ws, publish } = run([{ ...device }])
+  await flushPromises()
+  publish.mockClear()
+  ws.isConnected.value = false
+  await nextTick()
+  expect(publish).not.toHaveBeenCalled()
+  getMyDevices.mockResolvedValueOnce({ items: [{ ...device, current_playback_position: 33 }] })
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(publish.mock.lastCall[0].sessions[0].position).toBe(33)
+  getMyDevices.mockResolvedValueOnce({ items: [] })
+  ws.isConnected.value = true
+  ws.onReconnected.mock.lastCall[0]()
+  await flushPromises()
+  expect(publish).toHaveBeenLastCalledWith({})
+})
+
+it('recovers after the first Link snapshot fails before any card has appeared', async () => {
+  vi.useFakeTimers()
+  getMyDevices.mockRejectedValueOnce(new Error('network changed'))
+  const { publish } = run([{ ...device }])
+  await flushPromises()
+  expect(publish).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(10000)
+  expect(publish.mock.lastCall[0].sessions[0].guid).toBe('ep')
 })
 
 it('keeps browser and tablet sessions separate even for the same episode', async () => {

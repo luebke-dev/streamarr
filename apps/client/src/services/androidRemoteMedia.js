@@ -1,6 +1,6 @@
 import { shallowRef, watch } from 'vue'
 import { playbackScenePath, sceneCell } from 'src/utils/playbackScene'
-import { getMyDevices } from './mediaComponentsService'
+import { watchPlaybackDevices } from './playbackDevices'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { notificationArtwork } from 'src/composables/usePosterSource'
 import {
@@ -9,7 +9,6 @@ import {
   getTmdbStillUrl,
 } from 'src/composables/useMediaFormatters'
 import { getConfiguredServerUrl } from 'src/utils/authStorage'
-import { otherOnlineDevices } from 'src/utils/onlineDevices'
 
 // A toolbar selection can enrich one session without replacing the others.
 const kinds = new Set([
@@ -79,7 +78,6 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
       () => auth.initialized && auth.isLoggedIn && auth.user?.guid,
       () => auth.deviceId,
       getConfiguredServerUrl,
-      () => ws.isConnected.value,
       () => {
         const playback = ws.currentPlayback.value
         return (
@@ -87,15 +85,13 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
         )
       },
     ],
-    ([owner, local, , online, busy], _, cleanup) => {
-      if (!owner || !local || !online || busy) {
+    ([owner, local, , busy], _, cleanup) => {
+      if (!owner || !local || busy) {
         if (!owner) selected.value = null
         publish(busy && owner ? { localPlayback: true } : {})
         return
       }
-      let disposed = false,
-        loading = false,
-        resync = false
+      let disposed = false
       const devices = new Map()
       const details = new Map()
       function enrich(data) {
@@ -167,49 +163,25 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
         for (const id of details.keys()) if (!sessions.has(id)) details.delete(id)
         publish(sessions.size ? { sessions: [...sessions.values()].map(enrich) } : {})
       }
-      async function sync() {
-        if (loading || disposed) return
-        loading = true
-        try {
-          const { items } = await getMyDevices({ page_size: 100 })
-          if (disposed) return
-          const seen = new Set()
-          for (const device of otherOnlineDevices(items || [], local)) {
-            if (device.user_id !== owner) continue
-            seen.add(device.device_id)
-            const old = devices.get(device.device_id)
-            if (
-              !old ||
-              !(Date.parse(old.playback_updated_at) > Date.parse(device.playback_updated_at))
-            )
-              devices.set(device.device_id, device)
-          }
-          for (const id of devices.keys()) if (!seen.has(id)) devices.delete(id)
-          render()
-        } catch (error) {
-          // A timeout isn't a stop signal. Keep the last authoritative
-          // snapshot until a successful sync, logout or loss of permission.
-          if (!disposed && [401, 403].includes(error?.response?.status)) {
-            devices.clear()
-            selected.value = null
-            render()
-          }
-        } finally {
-          loading = false
-          if (resync) {
-            resync = false
-            void sync()
+      function snapshot(items) {
+        const seen = new Set()
+        for (const device of items) {
+          seen.add(device.device_id)
+          const old = devices.get(device.device_id)
+          if (
+            !old ||
+            !(Date.parse(old.playback_updated_at) > Date.parse(device.playback_updated_at))
+          ) {
+            devices.set(device.device_id, device)
           }
         }
+        for (const id of devices.keys()) if (!seen.has(id)) devices.delete(id)
+        render()
       }
-      function update(event) {
-        if (!event?.device_id || event.device_id === local) return
+      function update(event, sync) {
         const d = devices.get(event.device_id)
         if (!d) {
-          if (event.media_guid && kinds.has(event.media_type)) {
-            if (loading) resync = true
-            else void sync()
-          }
+          if (event.media_guid && kinds.has(event.media_type)) void sync()
           return
         }
         if (Date.parse(event.updated_at) < Date.parse(d.playback_updated_at)) return
@@ -225,21 +197,22 @@ export function watchAndroidRemote(auth, ws, localAudioActive) {
         render()
       }
       const manual = watch(selected, render)
-      ws.onGlobalEvent('device_playback', update)
-      // A disconnected device can disappear without a final stop event.
-      const timer = setInterval(() => {
-        if (details.size) void sync()
-      }, 30000)
-      document.addEventListener('visibilitychange', sync)
+      const unsubscribe = watchPlaybackDevices(ws, owner, local, {
+        snapshot,
+        update,
+        needsSync: () => details.size > 0,
+        revoked() {
+          selected.value = null
+          devices.clear()
+          render()
+        },
+      })
       cleanup(() => {
         disposed = true
         manual()
-        clearInterval(timer)
-        document.removeEventListener('visibilitychange', sync)
-        ws.offGlobalEvent('device_playback', update)
+        unsubscribe()
         publish({})
       })
-      void sync()
     },
     { immediate: true },
   )

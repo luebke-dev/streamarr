@@ -174,12 +174,10 @@ export default defineComponent({
     const sessions = ref([])
     const supportsGames = computed(() => !props.contentType || props.contentType === 'game')
     const supportsSessions = computed(() => props.contentType !== 'book')
-    const { playing, companions, sceneFor } = useActivePlayback(
-      () =>
-        props.contentType !== 'game' && (history.value.length || sessions.value.length)
-          ? authStore.user?.guid
-          : null,
+    const { playing, remote, companions, sceneFor } = useActivePlayback(
+      () => (props.contentType !== 'game' ? authStore.user?.guid : null),
       sessions,
+      () => loadContinueWatching(generation),
     )
     const mediaIds = (item) => [
       item.episode_guid,
@@ -188,15 +186,25 @@ export default defineComponent({
       item.media_item?.guid,
     ]
     // The resume list drops completed titles and groups episodes and songs.
-    // Keep an exact, temporary history row for each missing live companion.
+    // Keep an exact, temporary row for a playing item outside the resume list.
     const extra = ref(new Map())
+    const liveKind = (kind) =>
+      playbackTypeFor(
+        kind,
+        kind === 'audio' ? 'music' : kind === 'audiobook_chapter' ? 'book' : null,
+      )
     const liveMedia = computed(() => {
       const media = new Map()
+      function add(guid, data) {
+        const kind = liveKind(data.kind)
+        if (kind && kind !== 'game' && (!props.contentType || props.contentType === kind)) {
+          media.set(guid, data)
+        }
+      }
+      for (const data of remote.value.values()) add(data.guid, data)
       for (const { session_id, context } of sessions.value) {
         const guid = companions.value.get(session_id)
-        if (!guid) continue
-        const kind = context.media.kind === 'song' ? 'music' : context.media.kind
-        if (!props.contentType || props.contentType === kind) media.set(guid, context.media)
+        if (guid) add(guid, context.media)
       }
       return media
     })
@@ -337,7 +345,7 @@ export default defineComponent({
     })
 
     const loadContinueWatching = async (version) => {
-      if (!authStore.user) return
+      if (!authStore.user || loading.value) return
 
       loading.value = true
       try {
@@ -355,33 +363,56 @@ export default defineComponent({
       }
     }
 
-    watch([liveMedia, history, loading], ([live, items, busy], _, cleanup) => {
+    const pendingRows = new Set()
+    watch([liveMedia, history, loading], ([live, items, busy]) => {
       const known = new Set(items.flatMap(mediaIds))
       for (const guid of extra.value.keys()) {
         if (!live.has(guid) || known.has(guid)) extra.value.delete(guid)
       }
       if (busy || !authStore.user?.guid) return
-      let stale = false
-      cleanup(() => {
-        stale = true
-      })
+      const version = generation
       for (const guid of live.keys()) {
-        if (known.has(guid) || extra.value.has(guid)) continue
+        if (known.has(guid) || extra.value.has(guid) || pendingRows.has(guid)) continue
+        pendingRows.add(guid)
         getViewingHistory({ content_guid: guid, per_page: 1 })
           .then(({ items }) => {
             const row = items?.[0]
-            if (!stale && row && mediaIds(row).includes(guid)) extra.value.set(guid, row)
+            if (
+              version === generation &&
+              liveMedia.value.has(guid) &&
+              row &&
+              mediaIds(row).includes(guid) &&
+              (!props.contentType || liveKind(row.content_type) === props.contentType) &&
+              !history.value.some((entry) => mediaIds(entry).includes(guid))
+            )
+              extra.value.set(guid, row)
           })
           .catch(() => {
             /* Retry on the next session report. */
           })
+          .finally(() => {
+            if (version === generation) pendingRows.delete(guid)
+          })
       }
     })
+
+    // After a remote stop or episode change, retain the authoritative saved
+    // position. Ordinary position heartbeats never need a fresh history page.
+    watch(
+      () => new Set(liveMedia.value.keys()),
+      (live, before) => {
+        if (!document.hidden && [...before].some((id) => !live.has(id))) {
+          void loadContinueWatching(generation)
+        }
+      },
+    )
 
     watch(
       [() => props.contentType, () => authStore.user?.guid],
       () => {
         generation++
+        loading.value = false
+        pendingRows.clear()
         extra.value.clear()
         history.value = []
         sessions.value = []

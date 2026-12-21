@@ -224,6 +224,7 @@ it('marks a connected player on load and ignores an older event after pause', as
   const now = new Date().toISOString()
   const device = {
     device_id: 'tv',
+    user_id: 'me',
     is_ws_connected: true,
     is_playing: true,
     playback_updated_at: now,
@@ -258,6 +259,59 @@ it('marks a connected player on load and ignores an older event after pause', as
   expect(wrapper.find('.live-frame').exists()).toBe(false)
   wrapper.unmount()
   expect(ws.offGlobalEvent).toHaveBeenCalledWith('device_playback', update)
+})
+
+it('discovers a remote episode even when the initial resume list is empty', async () => {
+  let saved = []
+  const episode = { guid: 'entry', content_type: 'episode', episode_guid: 'ep', show_guid: 'show' }
+  const history = vi.fn(() => ({ data: { items: saved } }))
+  const lookup = vi.fn(() => ({ data: { items: [episode] } }))
+  mocks.get.mockImplementation(async (path, { params }) => {
+    if (path.endsWith('continue-watching')) return history()
+    if (path.endsWith('viewing-history')) return lookup(params)
+    if (path.endsWith('sessions')) return { data: [] }
+    return { data: { items: [] } }
+  })
+  await show()
+  expect(wrapper.find('[data-couch-item]').exists()).toBe(false)
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  const event = { device_id: 'pc', media_guid: 'ep', media_type: 'episode', is_playing: true }
+  update(event)
+  await flushPromises()
+  expect(wrapper.get('[data-couch-item="entry"]').classes()).toContain('live-frame')
+  expect(lookup).toHaveBeenCalledWith({ content_guid: 'ep', per_page: 1 })
+  update({ ...event, position_seconds: 45 })
+  await flushPromises()
+  expect(lookup).toHaveBeenCalledTimes(1)
+  expect(history).toHaveBeenCalledTimes(1)
+  saved = [episode]
+  update({ ...event, is_playing: false })
+  await flushPromises()
+  expect(history).toHaveBeenCalledTimes(2)
+  expect(wrapper.get('[data-couch-item="entry"]').classes()).not.toContain('live-frame')
+})
+
+it('reloads history on return and reconnect, keeping series out of movie rows', async () => {
+  let saved = []
+  const history = vi.fn(() => ({ data: { items: saved } }))
+  mocks.get.mockImplementation(async (path) => {
+    if (path.endsWith('continue-watching')) return history()
+    return { data: path.endsWith('sessions') ? [] : { items: [] } }
+  })
+  await show({ contentType: 'movie' })
+  const update = ws.onGlobalEvent.mock.calls[0][1]
+  update({ device_id: 'pc', media_guid: 'ep', media_type: 'episode', is_playing: true })
+  await flushPromises()
+  expect(mocks.get.mock.calls.some(([path]) => path.endsWith('viewing-history'))).toBe(false)
+  saved = [{ guid: 'resumed', content_type: 'movie', movie_guid: 'movie' }]
+  document.dispatchEvent(new Event('visibilitychange'))
+  await flushPromises()
+  expect(wrapper.find('[data-couch-item="resumed"]').exists()).toBe(true)
+  saved = []
+  ws.onReconnected.mock.lastCall[0]()
+  await flushPromises()
+  expect(history).toHaveBeenCalledTimes(3)
+  expect(wrapper.find('[data-couch-item="resumed"]').exists()).toBe(false)
 })
 
 it('requests a preview ticket and keeps the snapshot under the live canvas', async () => {
