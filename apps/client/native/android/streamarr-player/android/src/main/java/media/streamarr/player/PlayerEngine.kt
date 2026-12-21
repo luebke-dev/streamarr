@@ -368,7 +368,7 @@ class PlayerEngine(
         controller = null
         loaded = false
         if (current != null) {
-            if (PlaybackHolder.session != null) {
+            if (PlaybackHolder.session?.player === current) {
                 // The service owns the lifecycle: its `onDestroy` releases player and session,
                 // which is also what removes the notification.
                 PlaybackService.stop(context)

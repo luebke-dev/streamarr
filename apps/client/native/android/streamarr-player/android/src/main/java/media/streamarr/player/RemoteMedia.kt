@@ -45,7 +45,7 @@ internal object RemoteMedia {
     fun update(c: Context, data: JSONObject, background: Boolean = false) {
         if (background && (foreground || local)) return
         if (!background) local = data.optBoolean("localPlayback")
-        if (local || PlaybackHolder.session != null) return clear(c)
+        if (local || PlaybackHolder.player != null || PlaybackHolder.audio != null) return clear(c)
         val rows = data.optJSONArray("sessions") ?: return clear(c)
         val active = mutableSetOf<String>()
         for (index in 0 until rows.length()) {

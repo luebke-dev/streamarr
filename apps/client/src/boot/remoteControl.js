@@ -17,6 +17,7 @@ import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
 import { nativeNotice, watchNativeInbox } from 'src/services/nativeNotifications'
 import { watchAndroidRemote } from 'src/services/androidRemoteMedia'
+import { watchAndroidAudio } from 'src/services/androidAudio'
 import { watchAndroidGames, watchDesktopGames } from 'src/services/gameSessions'
 import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
 
@@ -57,8 +58,13 @@ export default boot(({ router, app }) => {
   const audio = useAudioPlayerStore()
   if (isAndroidApp()) {
     const stopGames = watchAndroidGames(router, authStore)
-    const stopRemote = watchAndroidRemote(authStore, ws, audio)
-    if (import.meta.hot) import.meta.hot.dispose(() => { stopGames(); stopRemote() })
+    const localAudio = watchAndroidAudio(authStore, audio)
+    const stopRemote = watchAndroidRemote(authStore, ws, localAudio.active)
+    if (import.meta.hot) import.meta.hot.dispose(() => {
+      localAudio.stop()
+      stopGames()
+      stopRemote()
+    })
   }
   const stopMusicSync = syncMusic(audio, ws, router.currentRoute, authStore)
   if (import.meta.hot) import.meta.hot.dispose(stopMusicSync)

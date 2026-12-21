@@ -278,14 +278,17 @@ internal object GameSessions {
         }
     }
 
-    internal fun decodePreview(encoded: String): Bitmap? = runCatching {
+    internal fun previewBytes(encoded: String): ByteArray? = runCatching {
         if (encoded.length > 350000) return null
         val bytes = Base64.decode(encoded, Base64.DEFAULT)
         val opts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
         if (opts.outWidth !in 1..640 || opts.outHeight !in 1..360) return null
-        BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        bytes
     }.getOrNull()
+
+    internal fun decodePreview(encoded: String): Bitmap? =
+        previewBytes(encoded)?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
 
     private fun render(c: Context, owner: String, rows: JSONArray, pictures: Map<String, Bitmap> = emptyMap()) {
         val manager = c.getSystemService(NotificationManager::class.java)

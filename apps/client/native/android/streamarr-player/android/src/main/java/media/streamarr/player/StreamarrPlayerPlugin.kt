@@ -47,6 +47,7 @@ import com.getcapacitor.annotation.CapacitorPlugin
 class StreamarrPlayerPlugin : Plugin() {
 
     private var asked = false
+    private var localAudio: AudioSessionPlayer? = null
     private val renewGameAccess: (String) -> Unit = { owner ->
         notifyListeners("gameAccessExpired", JSObject().apply { put("owner", owner) })
     }
@@ -54,6 +55,58 @@ class StreamarrPlayerPlugin : Plugin() {
     override fun handleOnNewIntent(intent: android.content.Intent) {
         super.handleOnNewIntent(intent)
         GameSessions.consume(context, intent)?.let { notifyListeners("gameSession", it, true) }
+    }
+
+    @PluginMethod
+    fun audioMedia(call: PluginCall) {
+        val target = activity ?: return call.reject("No activity")
+        target.runOnUiThread {
+            var created = false
+            runCatching {
+                if (call.getString("key").isNullOrBlank()) {
+                    clearAudio()
+                    return@runCatching
+                }
+                // Video owns the same notification while its native player is loaded.
+                if (PlaybackHolder.player != null) return@runCatching
+                val current = localAudio?.takeIf { it === PlaybackHolder.audio }
+                if (current != null) {
+                    current.update(call.data)
+                } else if (call.data.optBoolean("playing")) {
+                    val audio = AudioSessionPlayer { key, command, seconds ->
+                        notifyListeners("audio:command", JSObject().apply {
+                            put("key", key)
+                            put("command", command)
+                            if (seconds != null) put("position", seconds)
+                        })
+                    }
+                    audio.update(call.data)
+                    localAudio = audio
+                    PlaybackHolder.audio = audio
+                    RemoteMedia.clear(context.applicationContext)
+                    PlaybackService.start(context.applicationContext)
+                    created = true
+                }
+            }.onSuccess {
+                if (created) call.resolve(JSObject().apply { put("created", true) })
+                else call.resolve()
+            }.onFailure {
+                clearAudio()
+                call.reject("Audio controls unavailable", it as? Exception)
+            }
+        }
+    }
+
+    private fun clearAudio() {
+        val audio = localAudio ?: return
+        localAudio = null
+        if (audio !== PlaybackHolder.audio) return
+        PlaybackHolder.audio = null
+        if (PlaybackHolder.session?.player === audio.controls) {
+            if (PlaybackHolder.player == null) PlaybackService.stop(context.applicationContext)
+        } else {
+            audio.release()
+        }
     }
 
     @PluginMethod
@@ -705,6 +758,7 @@ class StreamarrPlayerPlugin : Plugin() {
         val previous = engine
         activity?.runOnUiThread {
             if (GameSessions.onUnauthorized === renewGameAccess) GameSessions.onUnauthorized = null
+            clearAudio()
             observeVolume(false)
             closeGamePeers()
             pad?.close()

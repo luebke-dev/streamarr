@@ -40,6 +40,19 @@ export async function playMusicQueue(player, ids, index, seconds) {
   return player.currentTrack?.guid === guid && !player.error
 }
 
+// A paused track is still controllable. A finished queue must disappear from
+// both Android and other devices, without flickering during a normal advance.
+export function musicPlaybackState(player) {
+  if (player.error) return 'stopped'
+  if (player.isLoading && player.requestedTrack) {
+    return player.statusMessage ? 'stopped' : 'switching'
+  }
+  if (!player.currentTrack) return 'stopped'
+  if (!player._audio?.ended) return 'active'
+  const repeating = player.repeat === 'one' && !player.currentTrack.bookGuid
+  return player.hasNext || repeating ? 'switching' : 'stopped'
+}
+
 export function syncMusic(player, ws, route, auth) {
   // A queued retry, a pending selection or a previous user's media URL must
   // not survive logout on a shared device.
@@ -54,31 +67,36 @@ export function syncMusic(player, ws, route, auth) {
   const currentQueue = computed(() => remoteMusicQueue(player.queue, player.queueIndex))
   let lastQueue = null
   const stopStatus = watch(
-    () => [
-      player.currentTrack?.guid,
-      player.currentTrack?.title,
-      player.isPlaying,
-      player.isLoading,
-      Math.floor(player.currentTime),
-      Math.floor(player.duration),
-      player.volume,
-      player.queueIndex,
-      currentQueue.value,
-      ws.isConnected.value,
-      path(),
+    [
+      () => player.currentTrack?.guid,
+      () => player.currentTrack?.title,
+      () => player.isPlaying,
+      () => player.isLoading,
+      () => player.statusMessage,
+      () => player.error,
+      () => player.requestedTrack,
+      () => Math.floor(player.currentTime),
+      () => Math.floor(player.duration),
+      () => player.volume,
+      () => player.queueIndex,
+      currentQueue,
+      ws.isConnected,
+      path,
     ],
     () => {
       if (path().startsWith('/play/')) {
         lastQueue = null
         return
       }
-      const track = player.currentTrack
-      if (!track) {
+      const state = musicPlaybackState(player)
+      if (state === 'switching') return
+      if (state === 'stopped') {
         if (ws.currentPlayback?.value?.mediaType === 'audio') ws.clearPlaybackStatus()
         lastQueue = null
         return
       }
-      const playing = player.isPlaying && !player.isLoading && !player.error
+      const track = player.currentTrack
+      const playing = player.isPlaying && !player.isLoading
       const queue = currentQueue.value
       const changed = queue !== lastQueue
       lastQueue = ws.isConnected.value ? queue : null

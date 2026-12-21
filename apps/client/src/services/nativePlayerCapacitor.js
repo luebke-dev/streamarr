@@ -24,6 +24,7 @@
 
 import { watch } from 'vue'
 import { getConfiguredServerUrl, getServerUrl } from 'src/utils/authStorage'
+import { isAndroidApp } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 
 /** Event names the plugin emits. Must match `StreamarrPlayerPlugin.kt`. */
@@ -59,6 +60,14 @@ export async function setAndroidGameMode(enabled) {
 function nativePlugin() {
   if (typeof window === 'undefined') return null
   return window.Capacitor?.Plugins?.StreamarrPlayer ?? null
+}
+
+// Only suppress the browser's media controls when the full native bridge exists.
+export function androidAudioControls() {
+  const plugin = isAndroidApp() && nativePlugin()
+  return typeof plugin?.audioMedia === 'function' && typeof plugin.addListener === 'function'
+    ? plugin
+    : null
 }
 
 /**

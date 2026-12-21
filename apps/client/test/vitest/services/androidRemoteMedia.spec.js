@@ -56,9 +56,25 @@ function run(items) {
     offGlobalEvent: vi.fn(),
   }
   getMyDevices.mockResolvedValue({ items })
-  stop = watchAndroidRemote(auth, ws, { hasTrack: false })
-  return { auth, ws, publish, event: ws.onGlobalEvent.mock.calls[0][1] }
+  const audio = ref(false)
+  stop = watchAndroidRemote(auth, ws, audio)
+  return { auth, ws, audio, publish, event: ws.onGlobalEvent.mock.calls[0][1] }
 }
+it('returns to remote music when the local queue ends, even with a stale socket status', async () => {
+  const { ws, audio, publish } = run([
+    { ...device, current_media_type: 'audio', current_media_title: 'Other song' },
+  ])
+  await flushPromises()
+  const remote = { title: 'Other song', device: 'desktop-a', kind: 'audio' }
+  expect(publish.mock.lastCall[0].sessions[0]).toMatchObject(remote)
+  ws.currentPlayback.value = { mediaType: 'audio', mediaGuid: 'local-song' }
+  audio.value = true
+  await nextTick()
+  expect(publish).toHaveBeenLastCalledWith({ localPlayback: true })
+  audio.value = false
+  await flushPromises()
+  expect(publish.mock.lastCall[0].sessions[0]).toMatchObject(remote)
+})
 it('mirrors only connected devices owned by the account', async () => {
   const { publish } = run([
     { ...device, user_id: 'other' },

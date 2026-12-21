@@ -62,7 +62,7 @@ async function artworkFor(item, kind, current) {
   return null
 }
 
-export function watchAndroidRemote(auth, ws, audio) {
+export function watchAndroidRemote(auth, ws, localAudioActive) {
   const plugin = window.Capacitor?.Plugins?.StreamarrPlayer
   if (typeof plugin?.remoteMedia !== 'function') return () => {}
   let stamp = ''
@@ -80,7 +80,12 @@ export function watchAndroidRemote(auth, ws, audio) {
       () => auth.deviceId,
       getConfiguredServerUrl,
       () => ws.isConnected.value,
-      () => Boolean(ws.currentPlayback.value?.mediaGuid || audio.hasTrack),
+      () => {
+        const playback = ws.currentPlayback.value
+        return (
+          localAudioActive.value || Boolean(playback?.mediaGuid && playback.mediaType !== 'audio')
+        )
+      },
     ],
     ([owner, local, , online, busy], _, cleanup) => {
       if (!owner || !local || !online || busy) {

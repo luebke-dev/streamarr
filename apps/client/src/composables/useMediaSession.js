@@ -1,6 +1,7 @@
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { usePosterSource } from './usePosterSource'
 import { historyPosterUrl } from 'src/utils/posters'
+import { androidAudioControls } from 'src/services/nativePlayerCapacitor'
 
 // Audio and video share browser media keys. An older view unmounting must
 // never clear the handlers belonging to a newer playback.
@@ -89,6 +90,8 @@ export function useMediaSession({
 }
 
 export function useAudioSession(player, artwork) {
+  // The Android shell uses its foreground Media3 session, including outside MainLayout.
+  if (androidAudioControls()) return
   const { publish, clear, ownsSession } = useSystemMedia(artwork)
   watch(
     [() => player.currentTrack, () => player.isPlaying],

@@ -39,10 +39,8 @@ import androidx.media3.ui.PlayerNotificationManager.NotificationListener
  *
  * # Why the player is created by the plugin and only *owned* here
  *
- * The play token is an `Authorization` header for every HLS segment and changes with every
- * title. A player owned by the service would need it shipped through the session or parked
- * in a process-wide holder that outlives the request. The plugin therefore builds the player
- * per request and hands it over; everything here is one process, so nothing is lost.
+ * The video player owns its request headers. Music and audiobooks already have a
+ * queue and decoder in the WebView, so they supply a Media3 transport instead.
  */
 // `PlayerNotificationManager` is Media3's unstable API: usable, but its shape may change
 // between minor versions. Opting in here keeps the intent visible.
@@ -53,18 +51,27 @@ class PlaybackService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        val player = PlaybackHolder.player
-        if (player == null) {
-            stopSelf()
-            return
-        }
+        ensureChannel()
+    }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val player = PlaybackHolder.player ?: PlaybackHolder.audio?.controls
+        if (player == null) {
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
+        if (session?.player !== player) {
+            releaseSession()
+            attach(player)
+        }
+        return if (player === PlaybackHolder.player) START_STICKY else START_NOT_STICKY
+    }
+
+    private fun attach(player: Player) {
         session = MediaSession.Builder(this, player)
             .setSessionActivity(openAppIntent())
             .build()
         PlaybackHolder.session = session
-
-        ensureChannel()
 
         val manager = PlayerNotificationManager.Builder(this, NOTIFICATION_ID, CHANNEL_ID)
             // A platform icon rather than media3's: the `media3_notification_small_icon` I first
@@ -81,26 +88,29 @@ class PlaybackService : Service() {
                     notification: Notification,
                     ongoing: Boolean,
                 ) {
-                    startForeground(notificationId, notification)
+                    if (session?.player === player) startForeground(notificationId, notification)
                 }
 
                 override fun onNotificationCancelled(notificationId: Int, dismissedByUser: Boolean) {
-                    // The user swiped the media notification away: that is a stop, not a hide.
+                    if (session?.player !== player) return
+                    if (dismissedByUser && player === PlaybackHolder.audio?.controls) player.stop()
                     stopSelf()
                 }
             })
             .build()
 
-        manager.setPlayer(player)
+        if (player === PlaybackHolder.audio?.controls) {
+            manager.setUseNextActionInCompactView(true)
+            manager.setUsePreviousActionInCompactView(true)
+        }
         // The platform token, not the support-lib one (`setMediaSessionToken` takes
         // `android.media.session.MediaSession$Token`, read out of the AAR). This is what puts the
         // transport controls on the lock screen and routes headset buttons through the session.
         session?.let { manager.setMediaSessionToken(it.platformToken) }
         notificationManager = manager
+        manager.setPlayer(player)
         Log.i(TAG, "Wiedergabe-Dienst gestartet")
     }
-
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int = START_STICKY
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -111,7 +121,7 @@ class PlaybackService : Service() {
      * things, and a foreground service announcing silence is a bug.
      */
     override fun onTaskRemoved(rootIntent: Intent?) {
-        val player = PlaybackHolder.player
+        val player = session?.player
         if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopSelf()
         }
@@ -119,16 +129,25 @@ class PlaybackService : Service() {
     }
 
     override fun onDestroy() {
+        releaseSession()
+        super.onDestroy()
+    }
+
+    private fun releaseSession() {
+        // Clearing the old notification also calls its cancellation listener.
+        // It must not stop a new session during an audio/video handoff.
+        val previous = session
+        session = null
         notificationManager?.setPlayer(null)
         notificationManager = null
-        session?.run {
+        previous?.run {
+            val owner = player
             if (PlaybackHolder.session === this) PlaybackHolder.session = null
-            if (PlaybackHolder.player === player) PlaybackHolder.player = null
-            player.release()
+            if (PlaybackHolder.player === owner) PlaybackHolder.player = null
+            if (PlaybackHolder.audio?.controls === owner) PlaybackHolder.audio = null
             release()
+            owner.release()
         }
-        session = null
-        super.onDestroy()
     }
 
     private fun ensureChannel() {
@@ -155,14 +174,13 @@ class PlaybackService : Service() {
 
         override fun createCurrentContentIntent(player: Player): PendingIntent? = openAppIntent()
 
-        override fun getCurrentContentText(player: Player): CharSequence? = null
+        override fun getCurrentContentText(player: Player): CharSequence? =
+            player.mediaMetadata.artist?.takeIf { it.isNotBlank() } ?: player.mediaMetadata.albumTitle
 
-        // No cover art: fetching it would mean a network round trip per notification update,
-        // and the interface already shows the poster where it belongs.
         override fun getCurrentLargeIcon(
             player: Player,
             callback: PlayerNotificationManager.BitmapCallback,
-        ): android.graphics.Bitmap? = null
+        ): android.graphics.Bitmap? = PlaybackHolder.audio?.takeIf { it.controls === player }?.cover
     }
 
     private fun openAppIntent(): PendingIntent {
@@ -185,7 +203,7 @@ class PlaybackService : Service() {
 
         /** Starts the foreground service for an already-created player. */
         fun start(context: Context) {
-            if (PlaybackHolder.player == null) return
+            if (PlaybackHolder.player == null && PlaybackHolder.audio == null) return
             ContextCompat.startForegroundService(
                 context,
                 Intent(context, PlaybackService::class.java),
@@ -208,4 +226,5 @@ class PlaybackService : Service() {
 object PlaybackHolder {
     var player: ExoPlayer? = null
     var session: MediaSession? = null
+    internal var audio: AudioSessionPlayer? = null
 }

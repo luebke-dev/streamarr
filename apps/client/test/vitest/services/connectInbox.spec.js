@@ -51,6 +51,45 @@ it('publishes the music queue once, updates time and leaves game playback alone'
   expect(player.pause).toHaveBeenCalledOnce()
   stop()
 })
+it('retains a paused song, then clears the remote controls at the end of the queue', async () => {
+  const song = { guid: 'a', title: 'A' }
+  const player = reactive({
+    currentTrack: song,
+    queue: [song],
+    queueIndex: 0,
+    isPlaying: true,
+    isLoading: false,
+    currentTime: 10,
+    duration: 30,
+    _audio: { ended: false },
+    hasNext: false,
+  })
+  const ws = {
+    updatePlaybackStatus: vi.fn(),
+    clearPlaybackStatus: vi.fn(),
+    isConnected: ref(true),
+    currentPlayback: ref({ mediaGuid: 'a', mediaType: 'audio' }),
+  }
+  const stop = syncMusic(player, ws, ref({ path: '/' }))
+  player.isPlaying = false
+  await nextTick()
+  expect(ws.updatePlaybackStatus.mock.lastCall[0]).toMatchObject({
+    isPlaying: false,
+    mediaGuid: 'a',
+  })
+  expect(ws.clearPlaybackStatus).not.toHaveBeenCalled()
+  player.currentTime = 30
+  player._audio.ended = true
+  await nextTick()
+  expect(ws.clearPlaybackStatus).toHaveBeenCalledOnce()
+  expect(ws.updatePlaybackStatus).toHaveBeenCalledOnce()
+  ws.currentPlayback.value = { mediaType: 'game' }
+  ws.isConnected.value = false
+  await nextTick()
+  expect(ws.clearPlaybackStatus).toHaveBeenCalledOnce()
+  stop()
+})
+
 it('restores music position and the exact duplicate queue entry', async () => {
   const id = '00000000-0000-4000-8000-000000000001'
   const player = { play: vi.fn(), currentTrack: { guid: id } }
