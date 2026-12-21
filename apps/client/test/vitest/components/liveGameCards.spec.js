@@ -516,23 +516,97 @@ it('uses poster captions below the paired previews, including game and episode y
 })
 
 it.each(['music', 'song', 'songs'])(
-  'keeps %s artwork square and resumes the saved song on tap',
+  'opens the %s album on the cover and resumes the saved song only on Play',
   async (content_type) => {
     const song = {
       guid: 'row',
       song_guid: 'song',
       content_type,
       progress_seconds: 85,
-      media_item: { guid: 'song', title: 'Track', poster_path: 'album.jpg' },
+      media_item: {
+        guid: 'song',
+        title: 'Track',
+        poster_path: '/api/song.jpg',
+        extra_data: '{"album_artist":"Artist"}',
+      },
+      music_context: {
+        guid: 'album',
+        title: 'Album',
+        media_type: 'ALBUMS',
+        poster_path: '/api/album.jpg',
+        release_date: '1993-11-09',
+      },
     }
     mocks.get.mockImplementation(async (path) => ({
       data: path.endsWith('sessions') ? [] : { items: [song] },
     }))
     await show({ contentType: 'music' })
-    expect(wrapper.get('.music-card .picture').attributes('ratio')).toBe('1')
-    await wrapper.get('.continue-watching-card').trigger('click')
+    const card = wrapper.get('.music-card')
+    expect(card.get('.picture').attributes('ratio')).toBe('1')
+    expect(card.getComponent({ name: 'ArtworkImage' }).props('src')).toBe('/api/album.jpg')
+    expect(card.get('.poster-caption strong').text()).toBe('Album')
+    expect(card.get('.poster-caption .ellipsis').text()).toBe('1993 · Artist')
+    await card.get('.music-cover').trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith('/media/album')
+    expect(mocks.music).not.toHaveBeenCalled()
+    expect(card.get('.play-icon').attributes('aria-label')).toContain('Track')
+    await card.get('.play-icon').trigger('click')
     await flushPromises()
     expect(mocks.music).toHaveBeenCalledWith({ guid: 'song' }, { resumeAt: 85 })
-    expect(mocks.push).not.toHaveBeenCalled()
+    expect(mocks.push).toHaveBeenCalledTimes(1)
   },
 )
+
+it('opens an artist for an albumless track and keeps the TV play shortcut', async () => {
+  const song = {
+    guid: 'row',
+    content_type: 'songs',
+    progress_seconds: 42,
+    media_item: { guid: 'song', parent_guid: 'placeholder', title: 'Track' },
+    music_context: { guid: 'artist', title: 'Artist', media_type: 'ARTISTS' },
+  }
+  mocks.get.mockImplementation(async (path) => ({
+    data: path.endsWith('sessions') ? [] : [song],
+  }))
+  await show()
+  const card = wrapper.get('.music-card .continue-watching-card')
+  expect(card.get('.poster-caption strong').text()).toBe('Artist')
+  await card.trigger('keydown.enter')
+  expect(mocks.push).toHaveBeenCalledWith('/media/artist')
+  expect(mocks.music).not.toHaveBeenCalled()
+  await card.trigger('tv-play')
+  await flushPromises()
+  expect(mocks.music).toHaveBeenCalledWith({ guid: 'song' }, { resumeAt: 42 })
+})
+
+it('pairs the playing song with the game once and restores the album card afterwards', async () => {
+  const media = { guid: 'new', kind: 'song', paused: false, position: 56 }
+  const context = { media, media_age_seconds: 1 }
+  const track = (guid) => ({
+    guid: guid + '-row',
+    content_type: 'songs',
+    duration_seconds: 120,
+    media_item: { guid, title: guid, parent_guid: 'album' },
+  })
+  const card = {
+    ...track('old'),
+    music_context: { guid: 'album', title: 'Album', media_type: 'ALBUMS' },
+  }
+  mocks.get.mockImplementation(async (path) => {
+    if (path.endsWith('sessions')) return { data: [{ ...active, context }] }
+    if (path.includes('devices')) return { data: { items: [] } }
+    if (path.endsWith('continue-watching')) return { data: [card] }
+    return { data: { items: [track('new')] } }
+  })
+  await show()
+  const playing = wrapper.get('.session-pair [data-couch-item="new-row"]')
+  expect(playing.get('.poster-caption strong').text()).toBe('Album')
+  expect(wrapper.find('[data-couch-item="old-row"]').exists()).toBe(false)
+  await playing.get('.music-play').trigger('click')
+  await flushPromises()
+  expect(mocks.music).toHaveBeenCalledWith({ guid: 'new' }, { resumeAt: 56 })
+  media.paused = true
+  await vi.advanceTimersByTimeAsync(8500)
+  expect(wrapper.find('.session-pair').exists()).toBe(false)
+  expect(wrapper.get('.music-card [data-couch-item="old-row"]').exists()).toBe(true)
+})

@@ -2,6 +2,7 @@
 
 import json
 import uuid
+from datetime import datetime
 
 import pytest
 import pytest_asyncio
@@ -1580,36 +1581,121 @@ class TestContinueWatchingGameFilter:
         test_user: User,
         user_headers,
     ):
-        """Only episodes share a continuation card with their grandparent."""
+        """Only the resume row groups tracks. The history still has both songs."""
         artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
-        album = MediaItem(title="Album", media_type=MediaType.ALBUMS, parent=artist)
+        album = MediaItem(
+            title="Album",
+            media_type=MediaType.ALBUMS,
+            parent=artist,
+            poster_path="/album.jpg",
+            release_date=datetime(1993, 11, 9, 12, 30),
+        )
         songs = [
             MediaItem(title=title, media_type=MediaType.SONGS, parent=album)
             for title in ("First", "Second")
         ]
         db_session.add_all(songs)
         await db_session.commit()
-        for song in songs:
+        for index, song in enumerate(songs):
             response = await client.post(
                 "/api/viewing-history",
                 headers=user_headers,
                 json={
                     "content_type": "music",
                     "song_guid": str(song.guid),
-                    "progress_seconds": 30,
+                    "progress_seconds": 30 + index * 55,
                     "duration_seconds": 240,
                 },
             )
             assert response.status_code == 200
+        # SQLite defaults to one-second resolution. Make the order deterministic.
+        from sqlalchemy import update
 
+        await db_session.execute(
+            update(ViewingHistory)
+            .where(ViewingHistory.media_item_guid == songs[0].guid)
+            .values(last_watched_at=datetime(2020, 1, 1))
+        )
+        await db_session.commit()
+
+        for query in ("", "?content_type=music", "?content_type=songs"):
+            resp = await client.get(
+                f"/api/viewing-history/continue-watching{query}", headers=user_headers
+            )
+            assert resp.status_code == 200
+            (card,) = resp.json()
+            assert card["music_context"]["guid"] == str(album.guid)
+            assert card["music_context"]["title"] == "Album"
+            assert card["music_context"]["media_type"] == "ALBUMS"
+            assert card["music_context"]["poster_path"] == "/album.jpg"
+            assert card["music_context"]["release_date"] == "1993-11-09"
+            assert card["song_guid"] == card["media_item"]["guid"] == str(songs[1].guid)
+            assert card["movie_guid"] is None
+            assert card["progress_seconds"] == 85
+        history = await client.get(
+            "/api/viewing-history?content_type=music", headers=user_headers
+        )
+        assert {card["media_item"]["guid"] for card in history.json()["items"]} == {
+            str(song.guid) for song in songs
+        }
+
+    async def test_music_groups_before_limit_and_uses_artist_without_album(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        test_user: User,
+        user_headers,
+    ):
+        artist = MediaItem(title="Artist", media_type=MediaType.ARTISTS)
+        first = MediaItem(
+            title="Self titled", media_type=MediaType.ALBUMS, parent=artist
+        )
+        second = MediaItem(
+            title="Self titled", media_type=MediaType.ALBUMS, parent=artist
+        )
+        missing = MediaItem(
+            title="Unknown Album", media_type=MediaType.ALBUMS, parent=artist
+        )
+        parents = [None, first, second, second, artist, missing, second]
+        songs = [
+            MediaItem(title=f"Track {n}", media_type=MediaType.SONGS, parent=parent)
+            for n, parent in enumerate(parents)
+        ]
+        for n, song in enumerate(songs):
+            db_session.add(
+                ViewingHistory(
+                    user_guid=test_user.guid,
+                    media_item=song,
+                    progress_seconds=n + 1,
+                    progress_percentage=25,
+                    last_watched_at=datetime(2025, 1, n + 1),
+                    is_completed=n == 6,
+                )
+            )
+        await db_session.commit()
         resp = await client.get(
-            "/api/viewing-history/continue-watching?content_type=music",
+            "/api/viewing-history/continue-watching?limit=3",
             headers=user_headers,
         )
         assert resp.status_code == 200
-        assert {card["media_item"]["guid"] for card in resp.json()} == {
-            str(song.guid) for song in songs
-        }
+        assert [row["song_guid"] for row in resp.json()] == [
+            str(songs[n].guid) for n in (5, 3, 1)
+        ]
+        assert [row["music_context"]["guid"] for row in resp.json()] == [
+            str(parent.guid) for parent in (artist, second, first)
+        ]
+        assert resp.json()[0]["music_context"]["media_type"] == "ARTISTS"
+
+        test_user.parental_max_age = 12
+        artist.min_age = 18
+        await db_session.commit()
+        for query in ("", "?content_type=music"):
+            result = await client.get(
+                f"/api/viewing-history/continue-watching{query}", headers=user_headers
+            )
+            (orphan,) = result.json()
+            assert orphan["music_context"] is None
+            assert orphan["song_guid"] == str(songs[0].guid)
 
     async def test_continue_watching_book_filter(
         self, client: AsyncClient, test_user: User, user_headers
@@ -1771,7 +1857,7 @@ async def test_next_up_queries_are_bounded_and_progress_is_user_scoped(
     connection = (await db_session.connection()).sync_connection
     queries = []
 
-    def count(conn, cursor, statement, params, context, many):
+    def count(_conn, _cursor, statement, _params, _context, _many):
         queries.append(statement)
 
     event.listen(connection, "before_cursor_execute", count)

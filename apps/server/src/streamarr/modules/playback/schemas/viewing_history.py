@@ -2,6 +2,7 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
+from streamarr.modules.media.schemas.person import MediaItemBrief
 from streamarr.shared.schemas import BaseSchema, PaginatedResponse
 
 if TYPE_CHECKING:
@@ -61,6 +62,8 @@ class ContinueWatchingItem(BaseSchema):
     content_type: str
     movie_guid: uuid.UUID | None = None
     episode_guid: uuid.UUID | None = None
+    song_guid: uuid.UUID | None = None
+    music_context: MediaItemBrief | None = None
     playlist_guid: uuid.UUID | None = None
     playlist_index: int | None = None
     progress_seconds: int

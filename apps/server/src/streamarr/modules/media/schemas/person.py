@@ -3,6 +3,8 @@
 import uuid
 from datetime import date, datetime
 
+from pydantic import field_validator
+
 from streamarr.shared.schemas import BaseSchema
 
 # ==================== Person Schemas ====================
@@ -65,7 +67,7 @@ class MediaCastRead(MediaCastBase):
 
 
 class MediaItemBrief(BaseSchema):
-    """Brief media item info for credits display."""
+    """Brief media item info for credits and linked cards."""
 
     guid: uuid.UUID
     title: str
@@ -73,6 +75,11 @@ class MediaItemBrief(BaseSchema):
     poster_path: str | None = None
     backdrop_path: str | None = None
     release_date: date | None = None
+
+    @field_validator("release_date", mode="before")
+    @classmethod
+    def calendar_date(cls, value):
+        return value.date() if isinstance(value, datetime) else value
 
 
 class MediaCastWithMedia(MediaCastBase):

@@ -408,13 +408,13 @@ async def test_home_posters_preserve_ratings_for_favorites_and_for_you(
 ):
     from types import SimpleNamespace
 
+    from streamarr.modules.collections.models.list import ListItemType
     from streamarr.modules.collections.routes.page_layouts import (
         _render_favorite_items,
         _render_list_section,
     )
-    from streamarr.modules.collections.models.list import ListItemType
-    from streamarr.modules.media.models.media import MediaItem, MediaType
     from streamarr.modules.collections.services.list import ListService
+    from streamarr.modules.media.models.media import MediaItem, MediaType
 
     movie = MediaItem(
         title="Poster",
@@ -452,7 +452,11 @@ async def test_home_posters_preserve_ratings_for_favorites_and_for_you(
 async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_user):
     from types import SimpleNamespace
 
-    from streamarr.modules.collections.models.page_layout import PageLayout, PageSection, SectionType
+    from streamarr.modules.collections.models.page_layout import (
+        PageLayout,
+        PageSection,
+        SectionType,
+    )
     from streamarr.modules.collections.routes.page_layouts import _render_layout_payload
     from streamarr.modules.media.models.media import MediaItem, MediaType
 
@@ -485,10 +489,51 @@ async def test_empty_catalog_uses_the_viewers_visible_library(db_session, test_u
     assert not await empty("MOVIES")
 
 
+async def test_music_layout_keeps_continue_row_for_song_history(db_session, test_user):
+    from types import SimpleNamespace
+
+    from streamarr.modules.collections.models.page_layout import (
+        PageLayout,
+        PageSection,
+        SectionType,
+    )
+    from streamarr.modules.collections.routes.page_layouts import _render_layout_payload
+    from streamarr.modules.media.models.media import MediaItem, MediaType
+    from streamarr.modules.playback.models.viewing_history import ViewingHistory
+
+    layout = PageLayout(name="Music", slug="music")
+    layout.sections = [
+        PageSection(section_type=SectionType.CONTINUE_WATCHING, order_index=0)
+    ]
+    db_session.add(layout)
+    db_session.add(
+        ViewingHistory(
+            user_guid=test_user.guid,
+            media_item=MediaItem(title="Song", media_type=MediaType.SONGS),
+            progress_seconds=45,
+            progress_percentage=25,
+        )
+    )
+    await db_session.flush()
+    permissions = SimpleNamespace(allowed_libraries=["movies", "music"])
+    music = await _render_layout_payload(
+        db_session, layout, "MUSIC", test_user, permissions
+    )
+    movies = await _render_layout_payload(
+        db_session, layout, "MOVIES", test_user, permissions
+    )
+    assert len(music["sections"]) == 1
+    assert not movies["sections"]
+
+
 async def test_rendered_titles_skip_the_catalog_lookup(monkeypatch, db_session, test_superuser):
     from unittest.mock import AsyncMock
 
-    from streamarr.modules.collections.models.page_layout import PageLayout, PageSection, SectionType
+    from streamarr.modules.collections.models.page_layout import (
+        PageLayout,
+        PageSection,
+        SectionType,
+    )
     from streamarr.modules.collections.routes import page_layouts
 
     layout = PageLayout(name="Populated", slug="populated")

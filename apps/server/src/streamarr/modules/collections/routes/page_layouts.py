@@ -675,7 +675,6 @@ async def _client_section_will_be_empty(
         # history. Their client section hides the row when empty.
         if not media_type or media_type.upper() in {"GAMES", "SHOWS", "EPISODES"}:
             return False
-        from streamarr.modules.media.models.media import MediaItem
         from streamarr.modules.playback.models.viewing_history import ViewingHistory
 
         stmt = (
@@ -685,7 +684,9 @@ async def _client_section_will_be_empty(
             .where(ViewingHistory.is_completed.is_(False))
             .where(ViewingHistory.progress_seconds > 0)
         )
-        stmt = stmt.where(MediaItem.media_type == media_type.upper()).limit(1)
+        stmt = stmt.where(
+            MediaItem.media_type.in_(media_types_for_library(media_type))
+        ).limit(1)
         row = (await db.execute(stmt)).first()
         return row is None
     # Unknown section types: don't second-guess them.

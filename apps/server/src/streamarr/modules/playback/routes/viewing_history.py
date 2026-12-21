@@ -21,8 +21,9 @@ from streamarr.modules.admin.services.admin_playbacks import (
 )
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.gaming.services.game_push import media_changed
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.schemas.media import MediaItemRead
+from streamarr.modules.media.schemas.person import MediaItemBrief
 from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.playback.models.viewing_history import ViewingHistory
 from streamarr.modules.playback.schemas.viewing_history import (
@@ -388,6 +389,8 @@ def _history_to_content(item) -> ViewingHistoryWithContent:
 def _history_to_continue_watching(item: Continuation) -> ContinueWatchingItem:
     """New episodes never inherit a position, duration or playlist from the previous one."""
     hierarchy = _extract_episode_hierarchy(item.media_item)
+    song = item.media_item.media_type == MediaType.SONGS
+    context = item.music_context
     history = item.history
     playlist_guid, playlist_index = _playlist_context(
         _load_extra_data(history.extra_data if history else None)
@@ -396,7 +399,9 @@ def _history_to_continue_watching(item: Continuation) -> ContinueWatchingItem:
     return ContinueWatchingItem(
         guid=history.guid if history else item.media_item.guid,
         content_type=hierarchy["content_type"],
-        movie_guid=hierarchy["movie_guid"],
+        movie_guid=None if song else hierarchy["movie_guid"],
+        song_guid=item.media_item.guid if song else None,
+        music_context=MediaItemBrief.model_validate(context) if context else None,
         episode_guid=hierarchy["episode_guid"],
         playlist_guid=playlist_guid,
         playlist_index=playlist_index,
@@ -832,7 +837,7 @@ async def get_continue_watching(
     current_user: CurrentUser,
     permissions: UserPermissionsDep,
     content_type: str | None = Query(
-        None, description="Filter by content type (movie, episode)"
+        None, description="Filter by content type (movie, episode, music, game, book)"
     ),
     limit: int = Query(10, ge=1, le=50, description="Number of items to return"),
 ):

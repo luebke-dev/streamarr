@@ -43,6 +43,23 @@ class Continuation:
     media_item: MediaItem
     last_watched_at: datetime
     history: ViewingHistory | None
+    context_guid: uuid.UUID | None = None
+
+    @property
+    def music_context(self) -> MediaItem | None:
+        """Use the same parent that won the ranking, leaving the playable song intact."""
+        if self.media_item.media_type != MediaType.SONGS or not self.context_guid:
+            return None
+        parent = self.media_item.parent
+        if parent and parent.guid != self.context_guid:
+            parent = parent.parent
+        if (
+            parent
+            and parent.guid == self.context_guid
+            and parent.media_type in (MediaType.ALBUMS, MediaType.ARTISTS)
+        ):
+            return parent
+        return None
 
 
 class _EpisodeChoice(NamedTuple):
@@ -63,20 +80,22 @@ def _episode_filter():
     )
 
 
-def _history_type(content_type: str | None):
-    """Use one type filter for complete history and the continue row."""
-    if content_type in {"episode", "episodes"}:
-        return _episode_filter()
+def _history_filter(content_type: str | None):
+    """Resolve the same aliases and filters for full history and the continue row."""
+    kind = (content_type or "").lower().removesuffix("s")
+    if kind == "episode":
+        return kind, _episode_filter()
     groups = {
         "movie": (MediaType.MOVIES,),
         "game": (MediaType.GAMES,),
         "music": (MediaType.SONGS,),
         "book": (MediaType.BOOKS, MediaType.AUDIOBOOK_CHAPTERS),
     }
-    kind = (content_type or "").lower().removesuffix("s")
     if kind == "song":
         kind = "music"
-    return MediaItem.media_type.in_(groups[kind]) if kind in groups else None
+    if kind not in groups:
+        return None, None
+    return kind, MediaItem.media_type.in_(groups[kind])
 
 
 def _in_progress():
@@ -274,9 +293,9 @@ class ViewingHistoryService:
         base = visible_items(base, user, permissions)
         if content_guid:
             base = base.where(ViewingHistory.media_item_guid == content_guid)
-        kind = _history_type(content_type)
-        if kind is not None:
-            base = base.where(kind)
+        _, type_filter = _history_filter(content_type)
+        if type_filter is not None:
+            base = base.where(type_filter)
         if status == "completed":
             base = base.where(ViewingHistory.is_completed.is_(True))
         elif status == "in_progress":
@@ -451,15 +470,27 @@ class ViewingHistoryService:
         parent = aliased(MediaItem)
         history = ViewingHistory
         episode = MediaItem.media_type.in_((MediaType.SHOWS, MediaType.EPISODES))
+        song = MediaItem.media_type == MediaType.SONGS
         # Typed episodes may belong directly to a show. A legacy SHOWS child
         # at that depth is a season, not a playable episode.
-        show_guid = case(
+        context_guid = case(
             (episode & parent.parent_guid.isnot(None), parent.parent_guid),
             (MediaItem.media_type == MediaType.EPISODES, parent.guid),
+            # Untagged tracks can sit under a scanner placeholder or the artist
+            # directly. Never merge unrelated albums just because titles match.
+            (
+                song
+                & (parent.media_type == MediaType.ALBUMS)
+                & func.lower(func.trim(parent.title)).in_(("", "unknown album")),
+                parent.parent_guid,
+            ),
+            (
+                song & parent.media_type.in_((MediaType.ALBUMS, MediaType.ARTISTS)),
+                parent.guid,
+            ),
         )
-        group = func.coalesce(show_guid, MediaItem.guid)
         rank = func.row_number().over(
-            partition_by=group,
+            partition_by=func.coalesce(context_guid, MediaItem.guid),
             order_by=(
                 history.is_completed,
                 history.last_watched_at.desc(),
@@ -469,24 +500,24 @@ class ViewingHistoryService:
         query = (
             select(
                 history.guid.label("entry"),
-                show_guid.label("show_guid"),
+                context_guid.label("context_guid"),
                 rank.label("priority"),
             )
             .join(history.media_item)
             .outerjoin(parent, MediaItem.parent_guid == parent.guid)
             .where(history.user_guid == user.guid)
         )
-        kind = _history_type(content_type)
-        if kind is not None:
-            query = query.where(kind)
+        kind, type_filter = _history_filter(content_type)
+        if type_filter is not None:
+            query = query.where(type_filter)
         candidates = _in_progress()
-        if kind is None or content_type in {"episode", "episodes"}:
-            # The next-up selector checks both the season and target. Also gate the
-            # original episode and its ancestors, including a newly restricted show.
+        if kind in {None, "episode", "music"}:
+            # Do not expose a restricted parent through a visible track or episode.
             visible = visible_items(select(MediaItem.guid), user, permissions)
             query = query.where(
                 or_(
-                    ~episode,
+                    ~(episode | song),
+                    and_(song, MediaItem.parent_guid.is_(None)),
                     and_(
                         parent.guid.in_(visible),
                         or_(
@@ -496,17 +527,18 @@ class ViewingHistoryService:
                     ),
                 )
             )
+        if kind in {None, "episode"}:
             candidates = or_(
                 candidates,
                 and_(
                     episode,
-                    show_guid.isnot(None),
+                    context_guid.isnot(None),
                     history.is_completed.is_(True),
                 ),
             )
         ranked = visible_items(query.where(candidates), user, permissions).subquery()
         return (
-            select(history, ranked.c.show_guid)
+            select(history, ranked.c.context_guid)
             .join(ranked, ranked.c.entry == history.guid)
             .where(ranked.c.priority == 1)
             .order_by(history.last_watched_at.desc(), history.guid.desc())
@@ -528,15 +560,22 @@ class ViewingHistoryService:
             rows = (await self.db.execute(query.offset(offset).limit(batch_size))).all()
             finished = [show_id for entry, show_id in rows if entry.is_completed]
             choices = await self._episode_choices(user, permissions, finished)
-            for entry, show_id in rows:
+            for entry, context_guid in rows:
                 if entry.is_completed:
-                    choice = choices.get(show_id)
+                    choice = choices.get(context_guid)
                     if choice is None or choice.action != "next":
                         continue  # Do not replay a finale or start an unrelated show.
-                    selected.append((choice.guid, entry.last_watched_at, None))
+                    selected.append(
+                        (choice.guid, entry.last_watched_at, None, context_guid)
+                    )
                 else:
                     selected.append(
-                        (entry.media_item_guid, entry.last_watched_at, entry)
+                        (
+                            entry.media_item_guid,
+                            entry.last_watched_at,
+                            entry,
+                            context_guid,
+                        )
                     )
                 if len(selected) == limit:
                     break
@@ -555,8 +594,8 @@ class ViewingHistoryService:
         )
         by_id = {item.guid: item for item in media}
         return [
-            Continuation(by_id[guid], watched_at, history)
-            for guid, watched_at, history in selected
+            Continuation(by_id[guid], watched_at, history, context_guid)
+            for guid, watched_at, history, context_guid in selected
             if guid in by_id
         ]
 

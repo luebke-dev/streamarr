@@ -4,6 +4,7 @@ from uuid import UUID
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.media.models.media import (
@@ -24,6 +25,7 @@ async def current_download(
     )
     result = await db.execute(
         select(Download)
+        .options(joinedload(Download.downloader))
         .join(
             MediaReleaseLink, Download.media_release_link_guid == MediaReleaseLink.guid
         )

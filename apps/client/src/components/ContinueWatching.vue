@@ -27,9 +27,9 @@
             isActive(item) ? getTitle(item) + ' · ' + $t('viewingHistory.liveGame') : getTitle(item)
           "
           :aria-disabled="!!item.live && !canJoinGame(item.live)"
-          role="button"
-          tabindex="0"
-          @keydown.enter.prevent="navigateToDetail(item)"
+          :role="isMusicItem(item) ? 'group' : 'button'"
+          :tabindex="isMusicItem(item) ? -1 : 0"
+          @keydown.enter.self.prevent="navigateToDetail(item)"
           class="continue-watching-card cursor-pointer"
           :class="{ 'live-frame': isActive(item) }"
           flat
@@ -65,9 +65,25 @@
                 class="absolute-bottom playback-progress"
               />
             </ArtworkImage>
+            <template v-if="isMusicItem(item)">
+              <button
+                type="button"
+                class="music-cover"
+                :aria-label="getTitle(item)"
+                @click.stop="navigateToDetail(item)"
+              />
+              <button
+                type="button"
+                class="play-icon music-play"
+                :aria-label="$t('common.play') + ' · ' + getHistoryTitle(item)"
+                @click.stop="navigateToPlay(item)"
+              >
+                <q-icon name="mdi-play-circle" size="40px" color="white" />
+              </button>
+            </template>
             <!-- QImg's overlay doesn't receive pointer events on icons. -->
             <q-icon
-              v-if="!item.live || canJoinGame(item.live)"
+              v-else-if="!item.live || canJoinGame(item.live)"
               name="mdi-play-circle"
               size="48px"
               color="white"
@@ -84,10 +100,11 @@
           <PosterCaption
             :item="{
               title: getTitle(item),
-              release_date: item.media_item?.release_date,
+              release_date: item.music_context?.release_date || item.media_item?.release_date,
               first_air_date: item.media_item?.first_air_date,
               year: item.media_item?.year,
             }"
+            :credit="musicCredit(item)"
           />
           <div v-if="item.live && !canJoinGame(item.live)" class="text-caption">
             {{ $t('viewingHistory.twoDevices') }}
@@ -119,6 +136,7 @@ import { getContinueWatching } from 'src/services/mediaComponentsService'
 import { activeGames, canJoinGame, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
 import { useActivePlayback } from 'src/composables/useActivePlayback'
 import { useInterval } from 'src/composables/useInterval'
+import { musicTags } from 'src/utils/musicTracks'
 import { logger } from 'src/utils/logger'
 
 export default defineComponent({
@@ -136,7 +154,20 @@ export default defineComponent({
     },
   },
   setup(props) {
-    const { getPosterUrl, getTitle, navigateToPlay: playHistory } = useViewingHistory()
+    const {
+      getPosterUrl,
+      getTitle: getHistoryTitle,
+      navigateToPlay: playHistory,
+    } = useViewingHistory()
+    const getTitle = (item) => item.music_context?.title || getHistoryTitle(item)
+    function musicCredit(item) {
+      if (!item.music_context) return
+      if (item.music_context.media_type === 'ARTISTS') return getHistoryTitle(item)
+      const tags = musicTags(item.media_item)
+      return (
+        tags.album_artist || tags.artist || item.media_item?.description || getHistoryTitle(item)
+      )
+    }
     const authStore = useAuthStore()
     const router = useRouter()
     const history = ref([])
@@ -156,7 +187,7 @@ export default defineComponent({
       item.song_guid,
       item.media_item?.guid,
     ]
-    // The resume list drops completed titles and only returns one episode per show.
+    // The resume list drops completed titles and groups episodes and songs.
     // Keep an exact, temporary history row for each missing live companion.
     const extra = ref(new Map())
     const liveMedia = computed(() => {
@@ -169,13 +200,29 @@ export default defineComponent({
       }
       return media
     })
+    const musicGroup = (item) =>
+      isMusicItem(item) ? item.music_context?.guid || item.media_item?.parent_guid : undefined
     const continueWatchingItems = computed(() => {
       const active = []
       const shows = new Set()
+      const music = new Set()
       const rows = [...extra.value.values(), ...history.value]
-      for (const item of rows) {
-        const id = mediaIds(item).find((guid) => liveMedia.value.has(guid))
+      for (const row of rows) {
+        const id = mediaIds(row).find((guid) => liveMedia.value.has(guid))
         if (!id) continue
+        let item = row
+        if (isMusicItem(row)) {
+          // A live companion can be another track on the same album. Retain
+          // its precise position and use the album card's existing artwork.
+          const parent = row.media_item?.parent_guid
+          if (!row.music_context && parent) {
+            const card = history.value.find((entry) => entry.media_item?.parent_guid === parent)
+            if (card?.music_context) item = { ...row, music_context: card.music_context }
+          }
+          const key = musicGroup(item)
+          if (key && music.has(key)) continue
+          if (key) music.add(key)
+        }
         if (item.show_guid) shows.add(item.show_guid)
         const position = liveMedia.value.get(id).position
         active.push(
@@ -190,7 +237,7 @@ export default defineComponent({
       }
       const rest = history.value.filter((item) => {
         const ids = mediaIds(item)
-        if (ids.some((id) => liveMedia.value.has(id))) return false
+        if (ids.some((id) => liveMedia.value.has(id)) || music.has(musicGroup(item))) return false
         return !shows.has(item.show_guid) || ids.some((id) => playing.value.has(id))
       })
       const combined = [...active, ...rest]
@@ -360,7 +407,12 @@ export default defineComponent({
     })
 
     function navigateToDetail(item) {
-      if (item.live || isMusicItem(item)) return navigateToPlay(item)
+      if (item.live) return navigateToPlay(item)
+      if (isMusicItem(item)) {
+        const target = musicGroup(item) || item.media_item?.guid || item.song_guid
+        if (target) return router.push(`/media/${target}`)
+        return
+      }
       // Navigate to the media item detail page (show for episodes, movie for movies)
       const guid = item.media_item?.guid || item.movie_guid || item.episode_guid
       if (guid) {
@@ -381,10 +433,8 @@ export default defineComponent({
       if (item.live?.preview) return 'data:image/jpeg;base64,' + item.live.preview
       if (isMusicItem(item)) {
         // For music, prefer poster (album cover) over backdrop
-        const mi = item.media_item
-        if (mi?.poster_path) {
-          return getArtworkImageUrl(mi.poster_path, { size: 'w300' })
-        }
+        const cover = item.music_context?.poster_path || item.media_item?.poster_path
+        if (cover) return getArtworkImageUrl(cover, { size: 'w300' })
       }
       const media = item.media_item
       if (media?.backdrop_path) return getMediaImageUrl(media)
@@ -406,6 +456,8 @@ export default defineComponent({
       getPosterUrl,
       getCardPosterUrl,
       getTitle,
+      getHistoryTitle,
+      musicCredit,
       isMusicItem,
       isActive,
       sectionTitle,
@@ -483,6 +535,7 @@ export default defineComponent({
   display: flex;
   overflow-x: auto;
   --card-width: clamp(210px, 22vw, 360px);
+  --preview-height: calc(var(--card-width) * 9 / 16);
   gap: 16px;
   padding: 12px 12px 12px 12px;
   margin: -12px -12px -4px -12px;
@@ -499,13 +552,14 @@ export default defineComponent({
 }
 
 .continue-watching-item {
+  display: grid;
   position: relative;
   flex: 0 0 var(--card-width);
   min-width: 0;
 }
 
 .continue-watching-item.music-card {
-  flex-basis: clamp(148px, 12.5vw, 220px);
+  flex-basis: var(--preview-height);
 }
 
 .continue-watching-card {
@@ -518,10 +572,8 @@ export default defineComponent({
 
 .session-pair {
   flex-basis: min(100%, calc(2 * var(--card-width) + 2px));
-  display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 2px;
-  align-self: flex-start;
   border-radius: 8px;
 }
 
@@ -538,7 +590,7 @@ export default defineComponent({
 }
 
 .session-pair .rounded-borders {
-  min-height: 118px;
+  min-height: var(--preview-height);
 }
 
 .session-link {
@@ -574,6 +626,35 @@ export default defineComponent({
     opacity 0.2s ease,
     transform 0.2s ease;
   filter: drop-shadow(0 2px 8px rgba(0, 0, 0, 0.7));
+}
+
+.music-cover,
+.music-play {
+  position: absolute;
+  padding: 0;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+}
+
+.music-cover {
+  inset: 0;
+  border-radius: inherit;
+}
+
+.music-play {
+  right: 4px;
+  bottom: 6px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  opacity: 1;
+}
+
+.music-play:focus-visible,
+.music-cover:focus-visible {
+  outline: 2px solid white;
+  outline-offset: -2px;
 }
 
 .centered-icon {
