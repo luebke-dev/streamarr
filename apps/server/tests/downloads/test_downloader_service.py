@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.clients.deluge import Deluge
 from streamarr.modules.downloads.clients.sabnzbd import Sabnzbd
-from streamarr.modules.downloads.clients.spotdl import Spotdl
+from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.schemas.downloader import DownloaderCreate, DownloaderUpdate
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.infrastructure.http.http import reset_circuit_breakers
@@ -220,19 +220,19 @@ class TestDownloaderClientFactory:
 
         assert isinstance(client, Sabnzbd)
 
-    def test_get_spotdl_client(self):
-        """Test creating a spotdl client."""
+    def test_get_torrent_downloader_client(self):
+        """Test creating a torrent_downloader client."""
         downloader = Downloader(
-            label="spotdl",
-            host="http://spotdl:3000",
+            label="torrent_downloader",
+            host="http://torrent-downloader:3000",
             api_key="",
-            type="spotdl",
+            type="torrent_downloader",
         )
 
         client = DownloaderService.get_client(downloader)
 
-        assert isinstance(client, Spotdl)
-        assert client.base_url == "http://spotdl:3000"
+        assert isinstance(client, TorrentDownloader)
+        assert client.base_url == "http://torrent-downloader:3000"
 
     def test_get_client_unknown_type_is_rejected(self):
         """Unknown types must not receive SABnzbd requests."""

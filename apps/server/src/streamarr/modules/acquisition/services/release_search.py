@@ -4,21 +4,23 @@ import logging
 import re
 import uuid
 from datetime import UTC, datetime
-from types import SimpleNamespace
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from streamarr.modules.acquisition.services.quality_profile import plugin_key_for
 from streamarr.modules.acquisition.services.release_matcher import ReleaseMatcher
 from streamarr.modules.indexers.services.indexer import IndexerService
 from streamarr.modules.libraries.types import get_plugin_instance
+from streamarr.modules.libraries.types.quality import QualityKind, kind_for_media_type
 from streamarr.modules.media.models.media import (
     MediaItem,
     MediaRelease,
     MediaReleaseLink,
     MediaType,
+    is_download_link,
 )
 from streamarr.modules.media.services.media_hierarchy import (
     empty_hierarchy,
@@ -147,7 +149,7 @@ class ReleaseSearchService:
             .options(
                 selectinload(MediaItem.external_ids),
                 selectinload(MediaItem.releases).selectinload(MediaRelease.links),
-                selectinload(MediaItem.parent),
+                selectinload(MediaItem.parent).selectinload(MediaItem.parent),
             )
         )
         return result.scalar_one_or_none()
@@ -155,7 +157,7 @@ class ReleaseSearchService:
     def _has_releases_with_links(self, media_item: MediaItem) -> bool:
         """Check if item already has releases WITH download links."""
         releases_with_links = [
-            r for r in (media_item.releases or []) if r.links
+            r for r in (media_item.releases or []) if any(map(is_download_link, r.links or []))
         ]
         if releases_with_links:
             logger.info(
@@ -178,6 +180,7 @@ class ReleaseSearchService:
         return {
             MediaType.MOVIES: self._search_movie_releases,
             MediaType.SONGS: self._search_music_releases,
+            MediaType.ALBUMS: self._search_music_releases,
             MediaType.BOOKS: self._search_book_releases,
             MediaType.GAMES: self._search_game_releases,
         }.get(media_type)
@@ -217,7 +220,6 @@ class ReleaseSearchService:
             "tmdb": None,
             "imdb": None,
             "tvdb": None,
-            "spotify": None,
             "openlibrary": None,
             "isbn": None,
             "igdb": None,
@@ -237,12 +239,6 @@ class ReleaseSearchService:
         ):
             logger.warning(
                 "No TMDB ID found for media item %s, cannot search releases",
-                media_item.title,
-            )
-            return False
-        if media_item.media_type == MediaType.SONGS and not ids["spotify"]:
-            logger.warning(
-                "No Spotify ID found for song %s, cannot search releases",
                 media_item.title,
             )
             return False
@@ -360,40 +356,41 @@ class ReleaseSearchService:
             episode=str(episode_number),
         )
 
+    @staticmethod
+    def _music_context(item: MediaItem) -> tuple[str, str | None, str | None]:
+        song = item.media_type == MediaType.SONGS
+        album = item.parent if song else item
+        artist = getattr(album, "parent", None)
+        tags = load_extra_data(item)
+        album_title = getattr(album, "title", None) or tags.get("album")
+        name = (
+            getattr(artist, "title", None) or tags.get("album_artist")
+            or tags.get("artist") or item.description or ""
+        )
+        return name, album_title, item.title if song else None
+
     async def _search_music_releases(
         self,
         media_item: MediaItem,
         indexer_service: IndexerService,
         ids: dict[str, str | None],
     ) -> list[dict[str, Any]]:
-        artist_name = media_item.description or ""
-        song_title = media_item.title
-        album_title = media_item.parent.title if media_item.parent else None
+        artist, album, song = self._music_context(media_item)
+        if not artist or artist == "Unknown Artist":
+            return []
 
-        search_query = f"{artist_name} {album_title or song_title}".strip()
-        logger.info(
-            "Searching for music releases: artist=%s, album=%s, query=%s",
-            artist_name,
-            album_title,
-            search_query,
+        def usable(hit):
+            return bool(
+                (hit.get("link") or hit.get("links"))
+                and ReleaseMatcher.match_music_release(
+                    hit.get("title") or "", artist, album, song
+                ).is_match
+                and not ReleaseMatcher.should_reject_release(hit, is_music=True)
+            )
+
+        return await indexer_service.search_music_releases(
+            artist=artist, album=album, song=song, accept=usable,
         )
-        releases_data = await indexer_service.search_music_releases(
-            query=search_query,
-            artist=artist_name or None,
-            album=album_title,
-        )
-
-        if ids["spotify"]:
-            try:
-                spotify_releases = await indexer_service.search_music(
-                    spotify_id=ids["spotify"],
-                    query=search_query if not ids["spotify"] else None,
-                )
-                releases_data.extend(spotify_releases)
-            except Exception as e:
-                logger.debug("Spotify music search failed: %s", e)
-
-        return releases_data
 
     async def _search_book_releases(
         self,
@@ -477,7 +474,7 @@ class ReleaseSearchService:
         show = show_context.get("show")
         date = media_item.release_date or show_context.get("parent_date") or getattr(show, "release_date", None)
         year = date.year if date else None
-        if media_item.media_type == MediaType.SONGS:
+        if media_item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
             return self._match_music_releases(media_item, releases_data, year)
 
         options: dict[str, Any] = {}
@@ -527,30 +524,15 @@ class ReleaseSearchService:
         releases_data: list[dict[str, Any]],
         media_year: int | None,
     ) -> list[tuple[dict[str, Any], Any]]:
-        """Match music releases: Newznab via matcher, Spotify as exact."""
-        artist_name = media_item.description or ""
-        song_title = media_item.title
-        album_title = None  # Already resolved at search time, not needed for match
-
-        newznab_releases = [r for r in releases_data if r.get("source") != "spotify"]
-        spotify_releases = [r for r in releases_data if r.get("source") == "spotify"]
-
-        matching_releases = ReleaseMatcher.filter_matching_releases(
-            releases=newznab_releases,
+        artist, album, song = self._music_context(media_item)
+        return ReleaseMatcher.filter_matching_releases(
+            releases=releases_data,
             media_title=media_item.title,
             media_year=media_year,
-            artist=artist_name or None,
-            album_title=album_title,
-            song_title=song_title,
-            min_score=0.0,
+            artist=artist,
+            album_title=album,
+            song_title=song,
         )
-
-        matching_releases.extend([
-            (r, SimpleNamespace(match_type="spotify_exact", score=1.0))
-            for r in spotify_releases
-        ])
-
-        return matching_releases
 
     async def _persist_releases(
         self,
@@ -559,21 +541,29 @@ class ReleaseSearchService:
     ) -> int:
         """Deduplicate and persist releases and their links to the database."""
         release_count = 0
-        seen_titles = {r.title for r in (media_item.releases or []) if r.title}
+        # Identical music releases on different networks may require different clients.
+        music = media_item.media_type in (MediaType.SONGS, MediaType.ALBUMS)
+        seen = {
+            (r.title, link.link_type if music else None)
+            for r in media_item.releases or []
+            for link in r.links or []
+            if r.title and is_download_link(link)
+        }
 
         library_plugin = self._library_plugin_for(media_item.media_type)
 
         for release_data, match_result in matching_releases:
             release_title = release_data.get("title")
 
-            # Skip duplicates
-            if release_title in seen_titles:
+            key = (release_title, release_data.get("link_type", "nzb") if music else None)
+            if key in seen:
                 continue
-            seen_titles.add(release_title)
+            seen.add(key)
 
             # Build enriched metadata
             release_metadata = await self._enrich_metadata(
-                release_title, match_result, release_data, library_plugin
+                release_title, match_result, release_data, library_plugin,
+                video=kind_for_media_type(media_item.media_type) == QualityKind.VIDEO,
             )
 
             # Parse publish_date
@@ -615,19 +605,8 @@ class ReleaseSearchService:
 
     @staticmethod
     def _library_plugin_for(media_type: MediaType):
-        """The library plugin whose parser knows this media type's releases.
-
-        Episodes and seasons use the shows plugin. Without a plugin no release
-        metadata is extracted at all: the resolution fell back to "480p" and the
-        quality profile rejected every episode release before any scoring ran.
-        """
-        if media_type == MediaType.MOVIES:
-            return get_plugin_instance("MOVIES")
-        if is_show_tree(media_type):
-            return get_plugin_instance("SHOWS")
-        if media_type == MediaType.GAMES:
-            return get_plugin_instance("GAMES")
-        return None
+        key = plugin_key_for(media_type)
+        return get_plugin_instance(key) if key else None
 
     async def _enrich_metadata(
         self,
@@ -635,6 +614,8 @@ class ReleaseSearchService:
         match_result: Any,
         release_data: dict[str, Any],
         library_plugin: Any,
+        *,
+        video: bool = True,
     ) -> dict[str, Any]:
         """Build enriched metadata from library plugin, match info, and category hints."""
         release_metadata: dict[str, Any] = {}
@@ -658,7 +639,7 @@ class ReleaseSearchService:
         release_metadata["match_score"] = match_result.score
 
         # Apply category-level language/resolution hints as fallbacks
-        if release_title:
+        if release_title and video:
             self._apply_category_hints(release_title, release_data, release_metadata)
 
         return release_metadata
@@ -709,10 +690,9 @@ class ReleaseSearchService:
         if "links" in release_data:
             links_to_add = release_data["links"]
         elif "link" in release_data:
-            default_link_type = "nzb"
-            if release_data.get("source") == "spotify":
-                default_link_type = "spotify"
-            links_to_add = [{"link": release_data["link"], "link_type": default_link_type}]
+            links_to_add = [{
+                "link": release_data["link"], "link_type": release_data.get("link_type", "nzb")
+            }]
 
         for link_data in links_to_add:
             if isinstance(link_data, dict):

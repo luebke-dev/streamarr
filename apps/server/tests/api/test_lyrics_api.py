@@ -32,6 +32,54 @@ async def _create_media_item(db: AsyncSession, **overrides) -> MediaItem:
 
 
 class TestGetMediaLyrics:
+    async def test_only_read_exact_local_song_sidecar_unless_overridden(
+        self, client, db_session, tmp_path, user_headers
+    ):
+        from streamarr.modules.media.models.media import MediaFile
+        from tests.music.test_local_collection import collection
+
+        root = tmp_path / "music"
+        root.mkdir()
+        library = await collection(db_session, root)
+        song = await _create_media_item(db_session)
+        track = root / "01 - First.mp3"
+        track.write_bytes(b"audio")
+        row = MediaFile(
+            media_item_guid=song.guid,
+            file_path=str(track),
+            library_guid=library.guid,
+            probe_data="broken",
+        )
+        db_session.add(row)
+        await db_session.commit()
+        url = f"/api/media/{song.guid}/lyrics"
+        outside = tmp_path / "other.lrc"
+        outside.write_text("outside")
+        sidecar = track.with_suffix(".lrc")
+        sidecar.symlink_to(outside)
+        assert (await client.get(url, headers=user_headers)).status_code == 404
+        sidecar.unlink()
+        sidecar.write_bytes(b"x" * 150000)
+        assert (await client.get(url, headers=user_headers)).status_code == 404
+        line = "[00:02.30]Test line"
+        sidecar.write_text(line, encoding="utf-8-sig")
+        assert (await client.get(url, headers=user_headers)).json() == {
+            "source": "lrc",
+            "synced": True,
+            "lyrics": line,
+        }
+        other = outside.with_suffix(".mp3")
+        other.write_bytes(b"audio")
+        row.file_path = str(other)
+        await db_session.commit()
+        assert (await client.get(url, headers=user_headers)).status_code == 404
+        row.file_path = str(track)
+        song.extra_data = {"lyrics": "Manual"}
+        await db_session.commit()
+        assert (await client.get(url, headers=user_headers)).json()[
+            "lyrics"
+        ] == "Manual"
+
     async def test_unauthenticated(self, client: AsyncClient):
         resp = await client.get(f"/api/media/{uuid.uuid4()}/lyrics")
         assert resp.status_code == 401

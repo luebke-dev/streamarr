@@ -1,5 +1,4 @@
 import hashlib
-import json
 import logging
 import time
 from typing import Any
@@ -9,23 +8,17 @@ import httpx
 from streamarr.core.config import settings
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import make_async_client
-from streamarr.modules.indexers.clients.base import IndexerBase
 from streamarr.modules.metadata.providers.base import TokenMetadataBase
+from streamarr.modules.metadata.providers.response_cache import CatalogCache
 from streamarr.shared.retry import http_with_retries
 
 logger = logging.getLogger(__name__)
 
-# Module-level response cache shared across instances. Access is intentionally
-# lock-free: dict operations are atomic under the GIL, and at worst two
-# concurrent callers will double-fetch the same uncached endpoint — the cache
-# is a best-effort optimisation, not a consistency boundary.
-_response_cache: dict[str, tuple[float, Any]] = {}
-_CACHE_TTL = 3600  # 1 hour
-_CACHE_MAX_SIZE = 2000
+_response_cache = CatalogCache()
 _MAX_RETRIES = 3
 
 
-class Spotify(TokenMetadataBase, IndexerBase):
+class Spotify(TokenMetadataBase):
     def __init__(
         self,
         client_id: str,
@@ -140,29 +133,6 @@ class Spotify(TokenMetadataBase, IndexerBase):
             logger.error(f"Failed to authenticate with Spotify API: {e}")
             return False
 
-    @staticmethod
-    def _cache_key(endpoint: str, params: dict) -> str:
-        raw = f"{endpoint}:{json.dumps(params, sort_keys=True)}"
-        return hashlib.sha256(raw.encode()).hexdigest()
-
-    @staticmethod
-    def _cache_get(key: str) -> Any | None:
-        entry = _response_cache.get(key)
-        if entry and time.time() < entry[0]:
-            return entry[1]
-        if entry:
-            _response_cache.pop(key, None)
-        return None
-
-    @staticmethod
-    def _cache_set(key: str, value: Any) -> None:
-        # Evict oldest entries if cache is too large
-        if len(_response_cache) >= _CACHE_MAX_SIZE:
-            oldest = sorted(_response_cache, key=lambda k: _response_cache[k][0])
-            for k in oldest[: _CACHE_MAX_SIZE // 4]:
-                _response_cache.pop(k, None)
-        _response_cache[key] = (time.time() + _CACHE_TTL, value)
-
     def _backoff_key(self) -> str:
         digest = hashlib.sha256(self.client_id.encode()).hexdigest()
         return f"spotify:backoff:{digest}"
@@ -186,8 +156,8 @@ class Spotify(TokenMetadataBase, IndexerBase):
     ) -> dict[str, Any]:
         """Make a request to the Spotify API with caching and retry on rate limit."""
         params = params or {}
-        cache_key = self._cache_key(endpoint, params)
-        cached = self._cache_get(cache_key)
+        cache_key = _response_cache.key(endpoint, params)
+        cached = _response_cache.get(cache_key)
         if cached is not None:
             return cached
 
@@ -235,7 +205,9 @@ class Spotify(TokenMetadataBase, IndexerBase):
         except ValueError as exc:
             logger.warning("Spotify invalid JSON for %s: %s", endpoint, exc)
             return {}
-        self._cache_set(cache_key, data)
+        if not isinstance(data, dict):
+            return {}
+        _response_cache.put(cache_key, data)
         return data
 
     @staticmethod
@@ -411,95 +383,6 @@ class Spotify(TokenMetadataBase, IndexerBase):
         if "categories" in result and "items" in result["categories"]:
             return result["categories"]["items"]
         return []
-
-    # --- IndexerPlugin interface ---
-
-    async def search_movie(
-        self, q: str | None = None, imdb_id: str | None = None, **kwargs
-    ) -> list[dict[str, Any]]:
-        return []
-
-    async def search_show(
-        self,
-        q: str | None = None,
-        tvdb_id: str | None = None,
-        season: str | None = None,
-        ep: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        return []
-
-    async def search_music(
-        self,
-        q: str | None = None,
-        spotify_id: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        """
-        Search for music releases on Spotify and return them as indexer results
-        suitable for download via spotdl.
-
-        If spotify_id is provided, fetches that specific track/album.
-        Otherwise searches by query string.
-
-        Returns releases with Spotify URLs that spotdl can download.
-        """
-        results = []
-
-        if spotify_id:
-            # Try as track first, then album
-            track = await self.get_track_details(spotify_id)
-            if track and track.get("type") == "track":
-                results.append(self._track_to_release(track))
-            else:
-                album = await self.get_album_details(spotify_id)
-                if album and album.get("tracks"):
-                    tracks = album["tracks"].get("items", [])
-                    for t in tracks:
-                        # Album track items lack album info, enrich them
-                        t["album"] = {
-                            "name": album.get("name"),
-                            "images": album.get("images", []),
-                            "id": album.get("id"),
-                        }
-                        results.append(self._track_to_release(t))
-        elif q:
-            tracks = await self.search_tracks(q, limit=kwargs.get("limit", 10))
-            for t in tracks:
-                results.append(self._track_to_release(t))
-
-        return results
-
-    def _track_to_release(self, track: dict[str, Any]) -> dict[str, Any]:
-        """Convert a Spotify track object into an indexer release dict."""
-        track_id = track.get("id", "")
-        artists = ", ".join(
-            a.get("name", "") for a in track.get("artists", [])
-        )
-        title = track.get("name", "Unknown")
-        album_name = ""
-        album_images = []
-        album_data = track.get("album", {})
-        if album_data:
-            album_name = album_data.get("name", "")
-            album_images = album_data.get("images", [])
-
-        duration_ms = track.get("duration_ms", 0)
-        # Estimate size: ~10MB per 3 min track at 320kbps
-        estimated_size = int((duration_ms / 1000) * 40000) if duration_ms else 0
-
-        return {
-            "title": f"{artists} - {title}" if artists else title,
-            "link": f"https://open.spotify.com/track/{track_id}",
-            "size": estimated_size,
-            "indexer_id": "spotify",
-            "source": "spotify",
-            "spotify_id": track_id,
-            "artist": artists,
-            "album": album_name,
-            "duration_ms": duration_ms,
-            "poster": album_images[0].get("url") if album_images else None,
-        }
 
     async def close(self) -> None:
         """Clean up plugin resources."""

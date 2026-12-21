@@ -55,6 +55,7 @@ _CONTENT_TYPE_EXT = {
 
 # Hosts whose artwork the proxy endpoint is allowed to fetch (SSRF guard).
 ARTWORK_PROXY_HOSTS = {
+    "coverartarchive.org",
     "image.tmdb.org",
     "images.igdb.com",
     "covers.openlibrary.org",

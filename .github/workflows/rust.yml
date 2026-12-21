@@ -1,7 +1,7 @@
 name: Rust CI
 
-# There is no cargo workspace: services/lightrays/ and the three services/downloaders/ services are
-# four independent crates, each with its own Cargo.toml and committed Cargo.lock.
+# There is no cargo workspace: services/lightrays/ and the two downloader services are
+# three independent crates, each with its own Cargo.toml and committed Cargo.lock.
 # Hence a matrix rather than one `cargo --workspace` invocation.
 #
 # System dependencies were derived from each crate's own build recipe and the
@@ -11,7 +11,6 @@ name: Rust CI
 #               -> distro headers and runtime plugins for CPU-only tests.
 #                  The image build verifies the pinned Wayland and Vulkan plugins.
 #   torrent     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
-#   spotify     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
 #   usenet      aws-lc-sys, libsqlite3-sys (bundled)  -> cc/cmake, preinstalled
 #
 # Lightrays gates formatting and lints. The downloader crates still report
@@ -69,9 +68,6 @@ jobs:
           - name: usenet-downloader
             path: services/downloaders/usenet
             apt: ""
-          - name: spotify-downloader
-            path: services/downloaders/spotify
-            apt: pkg-config libssl-dev
     defaults:
       run:
         working-directory: ${{ matrix.path }}
@@ -87,13 +83,7 @@ jobs:
           toolchain: stable
           components: rustfmt, clippy
           cache-workspaces: ${{ matrix.path }}
-          # The action exports RUSTFLAGS="-D warnings" unless told otherwise,
-          # which turns every warning into a compile error for all later steps
-          # -- `cargo test` included. With it, three of the four crates fail
-          # to build on dead-code warnings (and a lint expectation inside the
-          # vendored librespot-core) before a single test runs. Warnings are
-          # clippy's job below, where `-D warnings` is passed explicitly and
-          # only the downloader jobs allow existing warnings.
+          # Clippy applies the warning policy separately from the tests.
           rustflags: ""
       - name: cargo fmt
         continue-on-error: ${{ matrix.name != 'lightrays' }}

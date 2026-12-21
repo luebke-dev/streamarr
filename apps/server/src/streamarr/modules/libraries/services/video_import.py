@@ -1,9 +1,7 @@
 """Plan before touching the filesystem. Use the existing library plugins for probing and placement."""
 
 import asyncio
-import os
 import re
-import shutil
 import uuid
 from collections import defaultdict
 from pathlib import Path
@@ -159,29 +157,6 @@ async def import_episodes(db, plugin, context, plan):
         "episodes_imported": completed,
         "failed_episodes": errors,
     }
-
-
-def place(src: Path, dest: Path, link: bool) -> Path:
-    """Never overwrite the existing version, even when both names are identical."""
-    if dest.exists():
-        dest = dest.with_name(f"{dest.stem}.{uuid.uuid4().hex[:12]}{dest.suffix}")
-    if link:
-        try:
-            os.link(src, dest)
-            return dest
-        except FileExistsError:
-            raise
-        except OSError:
-            pass  # cross-filesystem or mount without hardlinks
-    tmp = dest.with_name(f".{uuid.uuid4().hex}.part")
-    try:
-        shutil.copy2(src, tmp)
-        if dest.exists():
-            raise FileExistsError(dest)
-        os.replace(tmp, dest)
-        return dest
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def _regular_file(path: Path) -> bool:

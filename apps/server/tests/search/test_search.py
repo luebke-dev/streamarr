@@ -884,11 +884,14 @@ class TestSearchProvider:
     @pytest.mark.asyncio
     async def test_music_search(self):
         db = MagicMock()
+        db.scalars = AsyncMock(return_value=[])
         svc = SearchService(db)
         svc._active_library_types = {"MUSIC"}
         svc._settings_service = MagicMock()
         svc._settings_service.get_spotify_credentials = AsyncMock(return_value=("id", "secret"))
 
+        svc._search_spotify_albums = AsyncMock(return_value={"hits": []})
+        svc._search_spotify_tracks = AsyncMock(return_value={"hits": []})
         with patch.object(svc, "_search_spotify_artists", new_callable=AsyncMock) as mock_artists:
             mock_artists.return_value = {"hits": [{"title": "A1", "score": 5}], "total": 1}
             req = _search_request("artist", SearchType.MUSIC)

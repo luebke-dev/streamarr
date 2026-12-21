@@ -3,12 +3,11 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 
-from streamarr.modules.downloads.clients.spotdl import Spotdl
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 
 
-@pytest.mark.parametrize("client_class", [Spotdl, TorrentDownloader, UsenetDownloader])
+@pytest.mark.parametrize("client_class", [TorrentDownloader, UsenetDownloader])
 @pytest.mark.asyncio
 async def test_internal_download_transport(client_class, monkeypatch):
     client = AsyncMock()
@@ -55,11 +54,6 @@ async def test_internal_download_transport(client_class, monkeypatch):
                 "speed_bps": 5,
                 "peers_connected": 4,
             },
-        ),
-        (
-            Spotdl,
-            {"status": "done", "output_path": "/data/downloads/a"},
-            {"status": "Completed", "path": "/spotdl-downloads/a", "progress": 100},
         ),
     ],
 )

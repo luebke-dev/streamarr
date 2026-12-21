@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
 import uuid
+from io import BytesIO
 from pathlib import Path
 
 _ALLOWED_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp", ".avif"}
@@ -36,9 +38,38 @@ def store_local_artwork(
         return None
     stat = source_path.stat()
     asset_name = f"{media_guid}-{image_type}-local-{stat.st_mtime_ns}{extension}"
+    return _store_artwork(media_guid, image_type, asset_name, source_path)
+
+
+def store_embedded_cover(media_guid: uuid.UUID, content: bytes) -> str | None:
+    """Verify a supported cover without letting file tags choose the asset name."""
+    from PIL import Image
+
+    try:
+        with Image.open(BytesIO(content), formats=["JPEG", "PNG", "WEBP"]) as image:
+            if image.width * image.height > 32_000_000 or getattr(
+                image, "is_animated", False
+            ):
+                return None
+            extension = {"JPEG": "jpg", "PNG": "png", "WEBP": "webp"}[image.format]
+            image.verify()
+    except (ValueError, SyntaxError, OSError, Image.DecompressionBombError):
+        return None
+    version = hashlib.sha256(content).hexdigest()[:20]
+    name = f"{media_guid}-poster-embedded-{version}.{extension}"
+    return _store_artwork(media_guid, "poster", name, content)
+
+
+def _store_artwork(media_guid, image_type, asset_name, source: Path | bytes) -> str:
     target = artwork_storage_root() / asset_name
-    if not target.exists():
-        staging = target.with_suffix(target.suffix + ".part")
-        shutil.copyfile(source_path, staging)
-        staging.replace(target)
+    if not target.is_file():
+        staging = target.with_name(f".{uuid.uuid4().hex}.part")
+        try:
+            if isinstance(source, bytes):
+                staging.write_bytes(source)
+            else:
+                shutil.copyfile(source, staging)
+            staging.replace(target)
+        finally:
+            staging.unlink(missing_ok=True)
     return f"/api/media/{media_guid}/images/{image_type}/content/{asset_name}"

@@ -129,6 +129,14 @@ def structure_probe_data(raw_ffprobe: dict) -> dict:
         }
 
         if codec_type == "video":
+            # Embedded cover art must not turn a song into a video stream.
+            if stream.get("disposition", {}).get("attached_pic"):
+                if stream.get("codec_name") in {"mjpeg", "png", "webp"}:
+                    front = "front" in str(tags.get("comment", "")).casefold()
+                    index = stream.get("index")
+                    if type(index) is int and (front or "cover_stream" not in structured):
+                        structured["cover_stream"] = index
+                continue
             base_info.update({
                 "width": stream.get("width"),
                 "height": stream.get("height"),
@@ -142,6 +150,8 @@ def structure_probe_data(raw_ffprobe: dict) -> dict:
             structured["video_streams"].append(base_info)
 
         elif codec_type == "audio":
+            if tags:
+                base_info["tags"] = tags
             base_info.update({
                 "channels": stream.get("channels"),
                 "channel_layout": stream.get("channel_layout"),
@@ -744,7 +754,7 @@ class LibraryBase(ABC):
         """
         mode = await get_import_mode(db)
         if mode == IMPORT_MODE_REGISTER or (
-            mode == "hardlink" and self.get_library_type() not in ("MOVIES", "SHOWS")
+            mode == "hardlink" and self.get_library_type() not in ("MOVIES", "SHOWS", "MUSIC")
         ):
             return {"success": True, "moved": False}
 

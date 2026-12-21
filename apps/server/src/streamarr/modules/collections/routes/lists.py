@@ -5,7 +5,11 @@ from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from streamarr.api.dependencies import CurrentSuperuser, DatabaseSession
+from streamarr.api.dependencies import (
+    CurrentSuperuser,
+    DatabaseSession,
+    get_user_permissions,
+)
 from streamarr.core.config import get_app_url
 from streamarr.infrastructure.cache.control import clear_rendered_layout_cache
 from streamarr.modules.auth.security.dependencies import (
@@ -14,6 +18,7 @@ from streamarr.modules.auth.security.dependencies import (
 )
 from streamarr.modules.collections.models.list import (
     List,
+    ListItemType,
     ListType,
     ListVisibility,
     UserListInteractionType,
@@ -34,12 +39,17 @@ from streamarr.modules.collections.schemas.list import (
     UserListInteractionCreate,
 )
 from streamarr.modules.collections.services.list import ListService
-from streamarr.modules.devices.schemas.device import (
-    DeviceCommandResponse,
+from streamarr.modules.devices.schemas.device import DeviceCommandResponse
+from streamarr.modules.libraries.services.library import LibraryService
+from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
+from streamarr.modules.media.schemas.media import MediaItemRead
+from streamarr.shared.extra_data import load_extra_data
+from streamarr.shared.remote_control import (
+    MAX_PLAY_MEDIA_TITLE,
+    MAX_PLAY_QUEUE_ITEMS,
     DeviceSessionPlayQueueCreate,
     DeviceSessionPlayQueueItem,
 )
-from streamarr.modules.media.schemas.media import MediaItemRead
 
 logger = logging.getLogger(__name__)
 
@@ -871,6 +881,9 @@ class PlaylistQueueItem(BaseModel):
     poster_path: str | None = None
     backdrop_path: str | None = None
     duration_seconds: int | None = None
+    artist: str | None = None
+    album_title: str | None = None
+    parent_guid: UUID | None = None
     is_current: bool = False
 
 
@@ -884,11 +897,22 @@ class PlaylistQueueResponse(BaseModel):
     items: list[PlaylistQueueItem]
     total: int
 
-
-
-
-
-
+    def for_device(self, request: PlaylistPlayOnDeviceRequest) -> DeviceSessionPlayQueueCreate:
+        """Keep the selected title and as many following tracks as the receiver accepts."""
+        offset = max(0, min(self.start_index, len(self.items) - MAX_PLAY_QUEUE_ITEMS))
+        return DeviceSessionPlayQueueCreate(
+            items=[
+                DeviceSessionPlayQueueItem(
+                    media_guid=item.media_item_guid,
+                    media_type=item.item_type,
+                    media_title=item.title[:MAX_PLAY_MEDIA_TITLE] if item.title else None,
+                )
+                for item in self.items[offset : offset + MAX_PLAY_QUEUE_ITEMS]
+            ],
+            start_index=self.start_index - offset,
+            start_position_seconds=request.start_position_seconds,
+            from_device_id=request.from_device_id,
+        )
 
 
 def _to_playlist_summary(list_obj: List) -> ListSummaryRead:
@@ -938,49 +962,68 @@ def _playlist_share_response(playlist: List) -> PlaylistShareResponse:
     )
 
 
+async def _playlist_entries(db, playlist, current_user):
+    service = ListService(db)
+    items = await service.get_ordered_list_items(playlist.guid)
+    media = await service.get_media_items_by_guids([item.item_guid for item in items])
+    if not current_user or not items or not all(item.item_type == ListItemType.MUSIC for item in items):
+        # A public playlist does not grant access to the contents of its albums.
+        return [(item, media.get(item.item_guid)) for item in items]
+
+    permissions = await get_user_permissions(current_user, db)
+    tracks = await LibraryService(db).get_music_tracks_bulk(
+        list(media.values()), current_user, permissions
+    )
+    # A user can deliberately add a missing song. Expanding a whole artist
+    # or album must never start downloads for every missing track.
+    return [
+        (item, song)
+        for item in items
+        for song in tracks.get(item.item_guid, [])
+        if song.guid == item.item_guid or song.availability_status == AvailabilityStatus.AVAILABLE
+    ]
+
+
+def _playlist_queue_row(item, media, index):
+    song = media is not None and media.media_type == MediaType.SONGS
+    tags = load_extra_data(media) if song else {}
+    duration = tags.get("duration_ms")
+    artist, album = tags.get("artist"), tags.get("album")
+    if song and (not isinstance(artist, str) or not artist):
+        artist = media.description
+    return PlaylistQueueItem(
+        playlist_item_id=item.guid,
+        media_item_guid=media.guid if media else item.item_guid,
+        item_type=item.item_type.value.lower(),
+        queue_index=index,
+        title=media.title if media else None,
+        poster_path=media.poster_path if media else None,
+        backdrop_path=media.backdrop_path if media else None,
+        duration_seconds=duration // 1000 if isinstance(duration, int) and duration > 0 else None,
+        artist=artist,
+        album_title=album if isinstance(album, str) else None,
+        parent_guid=media.parent_guid if song else None,
+    )
+
+
 async def _build_playlist_queue(
     db: DatabaseSession,
     playlist: List,
     *,
+    current_user,
     start_item_guid: UUID | None = None,
     start_index: int = 0,
 ) -> PlaylistQueueResponse:
-    service = ListService(db)
-    list_items = await service.get_ordered_list_items(playlist.guid)
-    media_guids = [item.item_guid for item in list_items]
-    media_map = await service.get_media_items_by_guids(media_guids)
-
-    queue_items: list[PlaylistQueueItem] = []
-    for index, list_item in enumerate(list_items):
-        media_item = media_map.get(list_item.item_guid)
-        duration_seconds = None
-        if media_item:
-            # Duration lives on files, not MediaItem; clients can resolve playback
-            # details when they start the selected item.
-            title = media_item.title
-            poster_path = media_item.poster_path
-            backdrop_path = media_item.backdrop_path
-        else:
-            title = None
-            poster_path = None
-            backdrop_path = None
-        queue_items.append(
-            PlaylistQueueItem(
-                playlist_item_id=list_item.guid,
-                media_item_guid=list_item.item_guid,
-                item_type=list_item.item_type.value.lower(),
-                queue_index=index,
-                title=title,
-                poster_path=poster_path,
-                backdrop_path=backdrop_path,
-                duration_seconds=duration_seconds,
-            )
-        )
+    entries = await _playlist_entries(db, playlist, current_user)
+    queue_items = [
+        _playlist_queue_row(item, media, index)
+        for index, (item, media) in enumerate(entries)
+    ]
 
     if start_item_guid:
-        for item in queue_items:
-            if item.media_item_guid == start_item_guid:
-                start_index = item.queue_index
+        for index, (item, _) in enumerate(entries):
+            if start_item_guid in (item.item_guid, queue_items[index].media_item_guid):
+                start_index = index
                 break
         else:
             raise HTTPException(status_code=404, detail="Start item not found")
@@ -1143,6 +1186,7 @@ async def get_playlist_queue(
     return await _build_playlist_queue(
         db,
         playlist,
+        current_user=current_user,
         start_item_guid=start_item_guid,
         start_index=start_index,
     )
@@ -1165,6 +1209,7 @@ async def play_playlist_on_device(
     queue = await _build_playlist_queue(
         db,
         playlist,
+        current_user=current_user,
         start_item_guid=body.start_item_guid,
         start_index=body.start_index,
     )
@@ -1173,19 +1218,7 @@ async def play_playlist_on_device(
 
     return await send_device_session_play_queue(
         body.device_id,
-        DeviceSessionPlayQueueCreate(
-            items=[
-                DeviceSessionPlayQueueItem(
-                    media_guid=item.media_item_guid,
-                    media_type=item.item_type,
-                    media_title=item.title,
-                )
-                for item in queue.items
-            ],
-            start_index=queue.start_index,
-            start_position_seconds=body.start_position_seconds,
-            from_device_id=body.from_device_id,
-        ),
+        queue.for_device(body),
         current_user,
         db,
     )

@@ -134,7 +134,6 @@ so the worker pod and the spawned Job pods see the same files.
 | scheduler        | Deployment   | Singleton                                                             |
 | frontend         | Deployment   | Quasar SPA on nginx, ClusterIP `:3000`                                |
 | lightrays        | Deployment   | Disabled by default. Privileged + hostPath state + optional GPU       |
-| spotdl           | Deployment   | Webhook-driven Spotify downloader                                     |
 | torrent          | Deployment   | UDP/6881 DHT exposed via NodePort by default                          |
 | RBAC             | SA + RoleB.  | `<release>-compute`: jobs + pods + pods/log inside the namespace      |
 | ingress          | Ingress      | Optional. Single host, separate paths for frontend/backend/lightrays  |

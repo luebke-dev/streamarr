@@ -108,8 +108,6 @@ def main(args: list[str]) -> int:
         if path.is_absolute() or ".." in path.parts or path.is_symlink():
             sys.exit(f"Invalid source path: {path}")
         tool = {".py": "python", ".rs": "2021"}.get(path.suffix, "ui")
-        if arg.startswith("services/downloaders/spotify/"):
-            tool = "2024"
         groups.setdefault(tool, []).append(path)
     failed = False
     for tool, paths in groups.items():

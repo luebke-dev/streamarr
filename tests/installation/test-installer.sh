@@ -32,7 +32,7 @@ assert services["frontend"]["depends_on"]["backend"]["condition"]=="service_heal
 IMAGE_TAG=beta docker compose --profile "*" config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
-for name in ("backend","migrate","frontend","lightrays","worker","scheduler","spotdl","torrent-downloader","usenet-downloader"):
+for name in ("backend","migrate","frontend","lightrays","worker","scheduler","torrent-downloader","usenet-downloader"):
     assert services[name]["image"].endswith(":beta"),name
 assert services["worker"]["environment"]["CHROMAPRINT_IMAGE"].endswith(":beta")
 '
@@ -49,11 +49,10 @@ docker compose --profile '*' config --format json | python3 -c '
 import json,sys
 services=json.load(sys.stdin)["services"]
 assert {"coturn","prometheus","grafana"}.isdisjoint(services)
-for name in ("torrent-downloader","usenet-downloader","spotdl"):
+for name in ("torrent-downloader","usenet-downloader"):
     assert name in services
-    if name != "spotdl":
-        state = next(v for v in services[name]["volumes"] if v["target"] == "/data")
-        assert state["type"] == "bind" and state["source"].endswith("/"+name.split("-")[0]+"/data")
+    state = next(v for v in services[name]["volumes"] if v["target"] == "/data")
+    assert state["type"] == "bind" and state["source"].endswith("/"+name.split("-")[0]+"/data")
 for svc in services.values():
     for port in svc.get("ports",[]):
         assert port["host_ip"]=="127.0.0.1"

@@ -1457,7 +1457,7 @@ class TestSearchServiceSearchProvider:
 
     @pytest.mark.asyncio
     async def test_search_provider_music(self):
-        """Music search returns only artists."""
+        """Music search returns each metadata type from the configured provider."""
         svc = _make_search_service()
         svc._active_library_types = {"MUSIC"}
         mock_spotify = AsyncMock()
@@ -1465,10 +1465,12 @@ class TestSearchServiceSearchProvider:
         svc._search_spotify_artists = AsyncMock(
             return_value={"hits": [{"title": "A1"}], "total": 1}
         )
+        svc._search_spotify_albums = AsyncMock(return_value={"hits": [{"title": "B1"}]})
+        svc._search_spotify_tracks = AsyncMock(return_value={"hits": [{"title": "C1"}]})
         req = SearchRequest(query="Music", search_type=SearchType.MUSIC)
         result = await svc._search_provider(req)
-        assert result["total"] == 1
-        assert result["hits"][0]["title"] == "A1"
+        assert result["total"] == 3
+        assert {hit["title"] for hit in result["hits"]} == {"A1", "B1", "C1"}
 
     @pytest.mark.asyncio
     async def test_search_provider_no_clients_available(self):

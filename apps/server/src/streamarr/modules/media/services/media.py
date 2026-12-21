@@ -261,6 +261,25 @@ class MediaService:
 
         return ext_id
 
+    async def set_missing_genres(self, names_by_item: dict[UUID, set[str]]) -> None:
+        """Fill empty genre lists in batches without replacing curated metadata."""
+        from streamarr.modules.media.models.genre import Genre
+
+        ids = list(names_by_item)
+        for start in range(0, len(ids), 500):
+            items = (await self.db.scalars(
+                select(MediaItem)
+                .where(MediaItem.guid.in_(ids[start:start + 500]), ~MediaItem.genres.any())
+                .options(selectinload(MediaItem.genres))
+            )).all()
+            names = sorted({name for item in items for name in names_by_item[item.guid]})
+            if not names:
+                continue
+            genres = await self._upsert_by_names(Genre, names)
+            for item in items:
+                item.genres = [genres[name] for name in sorted(names_by_item[item.guid]) if name in genres]
+            await self.db.flush()
+
     async def set_genres(
         self,
         media_item_guid: uuid.UUID,
@@ -617,7 +636,12 @@ class MediaService:
             query = query.order_by(MediaItem.sequence_number)
 
         result = await self.db.execute(query)
-        return list(result.scalars().all())
+        children = list(result.scalars().all())
+        if order_by_sequence and children and children[0].media_type == MediaType.SONGS:
+            from streamarr.modules.music.services.tracks import album_order
+
+            children.sort(key=album_order)
+        return children
 
     async def get_child_by_sequence(
         self,

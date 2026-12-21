@@ -6,16 +6,24 @@ import time
 import uuid as _uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, get_args
 from uuid import UUID
 
 from fastapi import WebSocket
+from pydantic import ValidationError
 
 from streamarr.infrastructure.messaging.redis_event import get_redis_event_service
 from streamarr.infrastructure.observability.metrics import (
     record_websocket_connection_event,
     record_websocket_message,
     set_websocket_stats,
+)
+from streamarr.shared.remote_control import (
+    MAX_PLAY_MEDIA_TITLE,
+    MAX_PLAY_QUEUE_ITEMS,
+    DeviceSessionPlayCommand,
+    DeviceSessionPlayQueueCreate,
+    RemoteControlCommand,
 )
 
 logger = logging.getLogger(__name__)
@@ -769,17 +777,10 @@ class WebSocketManager:
         self._rc_counters[key] = timestamps
         return True
 
-    _VALID_RC_COMMANDS = {
-        "play", "pause", "resume", "stop", "seek",
-        "volume", "mute", "next", "previous",
-        "skip_forward", "skip_backward", "play_media", "play_command",
-        "message", "browse",
-    }
+    _VALID_RC_COMMANDS = frozenset(get_args(RemoteControlCommand))
     _VALID_MEDIA_TYPES = {"movie", "episode", "music", "game"}
     _VALID_BROWSE_ROUTES = {"home", "search", "item", "view", "library", "favorites"}
-    _VALID_PLAY_COMMANDS = {
-        "play_now", "play_next", "play_last", "play_instant_mix", "play_shuffle",
-    }
+    _VALID_PLAY_COMMANDS = frozenset(get_args(DeviceSessionPlayCommand))
 
     def _sanitize_remote_control_payload(
         self,
@@ -793,6 +794,11 @@ class WebSocketManager:
             return self._play_payload(command, payload)
         if command == "play_command":
             return self._playlist_payload(payload)
+        if command == "play_queue":
+            try:
+                return DeviceSessionPlayQueueCreate.model_validate(payload).wire_payload()
+            except ValidationError as exc:
+                raise RemoteControlError("Invalid playback queue") from exc
         if command == "message":
             return self._message_payload(payload)
         if command == "browse":
@@ -815,7 +821,7 @@ class WebSocketManager:
             raise RemoteControlError(f"Invalid media_type: {media_type}")
         sanitized_payload["media_type"] = media_type
         sanitized_payload["media_guid"] = payload.get("media_guid")
-        sanitized_payload["media_title"] = str(payload.get("media_title", ""))[:200]
+        sanitized_payload["media_title"] = str(payload.get("media_title", ""))[:MAX_PLAY_MEDIA_TITLE]
         if payload.get("file_guid"):
             sanitized_payload["file_guid"] = payload["file_guid"]
 
@@ -833,7 +839,7 @@ class WebSocketManager:
                 "play_command requires non-empty 'item_ids' in payload"
             )
         sanitized_payload["item_ids"] = [
-            str(item_id) for item_id in item_ids[:500] if item_id
+            str(item_id) for item_id in item_ids[:MAX_PLAY_QUEUE_ITEMS] if item_id
         ]
         if not sanitized_payload["item_ids"]:
             raise RemoteControlError(

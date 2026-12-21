@@ -1,117 +1,20 @@
-import asyncio
 import logging
 from typing import Any
 
-from streamarr.modules.indexers.clients.base import IndexerError
 from streamarr.modules.indexers.clients.nab import NabIndexer
 
 logger = logging.getLogger(__name__)
 
 
 class Torznab(NabIndexer):
+    link_type = "torrent"
+
     def __init__(self, *args, **kwargs):
         self._init_common(**kwargs)
         self.id = kwargs.get("id", "torznab")
 
     def get_name(self) -> str:
         return "Torznab"
-
-    async def _search(
-        self, function: str, params: dict[str, str | None]
-    ) -> list[dict[str, Any]]:
-        """
-        Executes a search request to the Torznab API with controlled concurrency and retry logic.
-
-        Args:
-            function (str): The specific search function to call (e.g., "movie", "tvsearch").
-            params (dict): The parameters to send with the request.
-
-        Returns:
-            list[dict]: A list of items returned from the search, each enriched with an "indexer_id".
-        """
-        params = {k: v for k, v in params.items() if v is not None}
-        logger.debug("Torznab search: function=%s params=%s", function, params)
-
-        data = await self._request(function=function, params=params)
-        items = data.get("channel", {}).get("item", [])
-
-        offset_attr = data["channel"]["response"]["@attributes"]
-        offset = int(offset_attr["offset"]) + 100
-        total = int(offset_attr["total"])
-        max_offset = min(total, 1000)
-        semaphore = asyncio.Semaphore(self.concurrent_requests)
-
-        async def limited_request(offset: int) -> list[dict[str, Any]]:
-            async with semaphore:
-                task_params = {**params, "offset": offset}
-                response = await self._request(function=function, params=task_params)
-                return response.get("channel", {}).get("item", [])
-
-        tasks = [limited_request(offset) for offset in range(offset, max_offset, 100)]
-        for task in asyncio.as_completed(tasks):
-            try:
-                r = await task
-                items.extend(r)
-            except IndexerError:
-                return []
-        items = [
-            {
-                **item,
-                "indexer_id": self.id,
-                "publish_date": item.get("pubDate"),
-            }
-            for item in items
-        ]
-        logger.debug("Torznab search function=%s returned %d results", function, len(items))
-        return items
-
-    async def fetch_recent(self, *, limit: int = 100) -> list[dict[str, Any]]:
-        """Single-page latest feed (``t=search`` with no query) for RSS
-        sync. One request per indexer per tick; [] on any error."""
-        try:
-            data = await self._request(function="search", params={})
-        except IndexerError:
-            return []
-        except Exception as e:  # pragma: no cover - defensive
-            logger.warning("fetch_recent failed for %s: %s", self.id, e)
-            return []
-
-        raw = data.get("channel", {}).get("item", []) if isinstance(data, dict) else []
-        if isinstance(raw, dict):
-            raw = [raw]
-        if not isinstance(raw, list):
-            return []
-        items = [
-            {
-                **item,
-                "indexer_id": self.id,
-                "publish_date": item.get("pubDate"),
-            }
-            for item in raw[:limit]
-        ]
-        logger.debug("Torznab fetch_recent %s returned %d items", self.id, len(items))
-        return items
-
-    async def get_feed(self):
-        """Back-compat alias for the old (broken) stub name."""
-        return await self.fetch_recent()
-
-    async def search_music(
-        self,
-        q: str | None = None,
-        artist: str | None = None,
-        album: str | None = None,
-        categories: str | None = None,
-        **kwargs,
-    ) -> list[dict[str, Any]]:
-        """Search for music releases using Torznab audio search."""
-        params = {
-            "artist": artist,
-            "album": album,
-            "q": q,
-            "cat": categories,
-        }
-        return await self._search("music", params)
 
     async def search_book(
         self,

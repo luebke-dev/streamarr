@@ -19,10 +19,11 @@ from streamarr.api.dependencies import (
 from streamarr.infrastructure.http.net import safe_get
 from streamarr.modules.admin.schemas.activity_log import ActivityLogCreate
 from streamarr.modules.admin.services.activity_log import ActivityLogService
-from streamarr.modules.media.models.media import MediaItem
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.media.services.media_access import (
     get_visible_media_item as _get_visible_media_item,
 )
+from streamarr.modules.music.services.local_lyrics import local_lyrics
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.shared.extra_data import load_extra_data
 
@@ -60,10 +61,6 @@ class RemoteLyricsSearchResponse(BaseModel):
 class RemoteLyricsDownloadRequest(BaseModel):
     provider: str = Field(min_length=1)
     provider_id: str = Field(min_length=1)
-
-
-def _load_extra_data(media_item: MediaItem) -> dict:
-    return load_extra_data(media_item)
 
 
 def _parse_lyrics(extra_data: dict) -> LyricsResponse | None:
@@ -185,7 +182,7 @@ def _lyrics_search_params(
     *,
     query: str | None,
 ) -> dict[str, Any]:
-    extra_data = _load_extra_data(media_item)
+    extra_data = load_extra_data(media_item)
     artist = extra_data.get("artist") or extra_data.get("album_artist")
     album = extra_data.get("album") or extra_data.get("album_title")
     duration = extra_data.get("duration") or extra_data.get("duration_seconds")
@@ -322,7 +319,10 @@ async def get_media_lyrics(
 ):
     """Get lyrics for a media item."""
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
-    lyrics = _parse_lyrics(_load_extra_data(media_item))
+    lyrics = _parse_lyrics(load_extra_data(media_item))
+    if not lyrics and media_item.media_type == MediaType.SONGS:
+        if local := await local_lyrics(db, item_guid):
+            return LyricsResponse(**local)
     if not lyrics:
         raise HTTPException(status_code=404, detail="Lyrics not found")
     return lyrics
@@ -341,7 +341,7 @@ async def search_remote_lyrics(
     media_item = await _get_visible_media_item(db, item_guid, current_user, permissions)
     items = [
         result
-        for result in _remote_lyrics_candidates(_load_extra_data(media_item))
+        for result in _remote_lyrics_candidates(load_extra_data(media_item))
         if _matches_remote_lyrics_result(result, query=query, provider=provider)
     ]
     items.extend(
@@ -370,7 +370,7 @@ async def replace_media_lyrics(
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    extra_data = dict(_load_extra_data(media_item))
+    extra_data = dict(load_extra_data(media_item))
     extra_data["lyrics"] = body.model_dump(exclude_none=True)
     media_item.extra_data = extra_data
     await db.commit()
@@ -393,7 +393,7 @@ async def replace_media_lyrics(
         actor_guid=current_user.guid,
     )
 
-    lyrics = _parse_lyrics(_load_extra_data(media_item))
+    lyrics = _parse_lyrics(load_extra_data(media_item))
     if not lyrics:
         raise HTTPException(status_code=500, detail="Lyrics were not saved")
     return lyrics
@@ -411,7 +411,7 @@ async def download_remote_lyrics(
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    extra_data = dict(_load_extra_data(media_item))
+    extra_data = dict(load_extra_data(media_item))
     selected = next(
         (
             result
@@ -448,7 +448,7 @@ async def download_remote_lyrics(
     await db.commit()
     await db.refresh(media_item)
 
-    lyrics = _parse_lyrics(_load_extra_data(media_item))
+    lyrics = _parse_lyrics(load_extra_data(media_item))
     if not lyrics:
         raise HTTPException(status_code=500, detail="Lyrics were not saved")
 
@@ -484,7 +484,7 @@ async def delete_media_lyrics(
     if not media_item:
         raise HTTPException(status_code=404, detail="Media item not found")
 
-    extra_data = dict(_load_extra_data(media_item))
+    extra_data = dict(load_extra_data(media_item))
     extra_data.pop("lyrics", None)
     media_item.extra_data = extra_data
     await db.commit()

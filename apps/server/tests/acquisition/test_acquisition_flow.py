@@ -145,25 +145,29 @@ def native_downloader(src, dest, transfers, base):
 def local_transfer(tmp_path, scenario):
     if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
         pytest.skip("FFmpeg required")
-    src = tmp_path / "source.mkv"
-    subprocess.run(
+    audio = scenario == "music"
+    src = tmp_path / ("source.flac" if audio else "source.mkv")
+    source = (
         [
-            "ffmpeg",
-            "-v",
-            "error",
-            "-f",
-            "lavfi",
-            "-i",
-            "testsrc2=size=1280x720:duration=1",
-            "-c:v",
-            "mpeg4",
-            str(src),
-        ],
-        check=True,
+            "sine=frequency=440:duration=1",
+            "-metadata",
+            "artist=Test Artist",
+            "-metadata",
+            "album=Test Album",
+            "-metadata",
+            "title=Test Song",
+            "-metadata",
+            "track=1",
+        ]
+        if audio
+        else ["testsrc2=size=1280x720:duration=1", "-c:v", "mpeg4"]
+    )
+    subprocess.run(
+        ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", *source, str(src)], check=True
     )
     incoming = tmp_path / "incoming"
     incoming.mkdir()
-    dest = incoming / "Test.Movie.720p.WEB-DL.mkv"
+    dest = incoming / ("01 - Test Song.flac" if audio else "Test.Movie.720p.WEB-DL.mkv")
     transfers = []
     rejected = []
     callbacks = []
@@ -171,11 +175,37 @@ def local_transfer(tmp_path, scenario):
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path)
+            if audio and path.path == "/api":
+                from urllib.parse import parse_qs
+
+                fields = parse_qs(path.query)
+                if (
+                    fields.get("t"),
+                    fields.get("artist"),
+                    fields.get("album"),
+                    fields.get("cat"),
+                ) != (["music"], ["Test Artist"], ["Test Album"], ["3040"]):
+                    self.send_error(400)
+                    return
+                self.reply(
+                    json.dumps(
+                        {
+                            "channel": {
+                                "item": {
+                                    "title": "Test Artist - Test Album [FLAC]",
+                                    "size": src.stat().st_size,
+                                    "link": base + "/fixture",
+                                }
+                            }
+                        }
+                    ).encode()
+                )
+                return
             if path.path != "/fixture":
                 self.send_error(404)
                 return
             data = src.read_bytes()
-            if scenario == "native":
+            if scenario in ("native", "music"):
                 data = f'<nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"><file poster="test" date="{int(time.time())}" subject="&quot;{dest.name}&quot; yEnc (1/1)"><groups><group>test</group></groups><segments><segment bytes="{len(data)}" number="1">video@test</segment></segments></file></nzb>'.encode()
             self.reply(data)
 
@@ -214,7 +244,7 @@ def local_transfer(tmp_path, scenario):
         try:
             with (
                 native_downloader(src, dest, transfers, base)
-                if scenario == "native"
+                if scenario in ("native", "music")
                 else nullcontext(base) as host
             ):
                 yield base, src, dest, transfers, rejected, host, callbacks
@@ -407,13 +437,153 @@ async def test_request_download_import(
         )
 
 
+@pytest.mark.parametrize("scenario", ["music"])
+async def test_music_play_search_download_import(
+    scenario, db_session, test_user, monkeypatch, local_transfer
+):
+    """First play, release search, second play, real NNTP, import, ready to listen."""
+    from unittest.mock import AsyncMock
+
+    from streamarr.modules.acquisition.tasks import (
+        auto_download_media_item,
+        search_media_item_releases,
+    )
+    from streamarr.modules.indexers.models.indexer import Indexer, IndexerCategory
+    from streamarr.modules.playback.services.availability import check_availability
+    from streamarr.modules.playback.services.play import resolve_play_action
+
+    db = db_session
+    base, src, dest, transfers, _, host, callbacks = local_transfer
+    artist = MediaItem(media_type=MediaType.ARTISTS, title="Test Artist")
+    album = MediaItem(media_type=MediaType.ALBUMS, title="Test Album", parent=artist)
+    song = MediaItem(
+        media_type=MediaType.SONGS, title="Test Song", parent=album, sequence_number=1
+    )
+    indexer = Indexer(
+        guid=uuid4(),
+        type="newznab",
+        label="Audio",
+        host=base,
+        api_key="fixture",
+        categories=[
+            IndexerCategory(
+                guid=uuid4(),
+                category_type="music",
+                label="FLAC",
+                newznab_category_id=3040,
+            )
+        ],
+    )
+    downloader = Downloader(
+        guid=uuid4(), host=host, type="usenet_downloader", api_key="", label="Loopback"
+    )
+    db.add_all([song, indexer, downloader])
+    await db.commit()
+
+    @asynccontextmanager
+    async def session():
+        yield db
+
+    def loopback_only(url):
+        assert url == base + "/api"
+
+    monkeypatch.setattr(
+        "streamarr.modules.indexers.clients.base.assert_safe_url", loopback_only
+    )
+    monkeypatch.setattr(worker.sessionmanager, "session", session)
+    monkeypatch.setattr(
+        "streamarr.infrastructure.messaging.redis_event.get_redis_event_service",
+        lambda: AsyncMock(),
+    )
+    monkeypatch.setattr(
+        "streamarr.modules.libraries.services.music_collection.children_changed",
+        AsyncMock(),
+    )
+    tasks = (
+        search_media_item_releases,
+        auto_download_media_item,
+        worker.add_music_download,
+    )
+    for task in tasks:
+        monkeypatch.setattr(task, "kiq", AsyncMock())
+
+    async def run(task):
+        task.kiq.assert_awaited_once()
+        await task(*task.kiq.await_args.args)
+
+    first = await resolve_play_action(db, song, song.guid, test_user.guid)
+    assert first.status == "searching"
+    await run(search_media_item_releases)
+    assert not transfers
+    state = await check_availability(db, song, test_user.guid)
+    assert state.download_phase == "preparing"
+    second = await resolve_play_action(db, song, song.guid, test_user.guid)
+    assert second.status == "downloading"
+    await run(auto_download_media_item)
+    await run(worker.add_music_download)
+    download = (await db.scalars(select(Download))).one()
+    assert download.status == DownloadStatus.QUEUED
+    for _ in range(160):
+        if callbacks:
+            break
+        await asyncio.sleep(0.05)
+    assert len(callbacks) == 1 and len(transfers) == 1
+    assert callbacks[0][0] == "loopback-secret"
+    (output,) = dest.parent.rglob(dest.name)
+    assert output.read_bytes() == src.read_bytes()
+    result = await DownloadService(db).handle_completed_download(
+        download.external_id, str(output.parent)
+    )
+    assert result["success"], result
+    assert result["tracks_imported"] == [str(song.guid)]
+    row = (await db.scalars(select(MediaFile))).one()
+    assert (
+        row.media_item_guid == song.guid and row.codec == "flac" and row.duration == 1
+    )
+    assert row.quality == "lossless"
+    assert (
+        await resolve_play_action(db, song, song.guid, test_user.guid)
+    ).status == "ready"
+
+    # Check that a browser can seek in the exact file transferred by the
+    # downloader. A ready response alone does not establish that it is readable.
+    from streamarr.modules.playback.routes import stream
+    from streamarr.modules.playback.schemas.play_token import PlayTokenCreate
+
+    app = FastAPI()
+    app.include_router(stream.router)
+    monkeypatch.setattr(stream, "_ALLOWED_MEDIA_ROOTS", (output.parent,))
+    token = await stream.get_play_token_service().create_token(
+        PlayTokenCreate(
+            user_guid=test_user.guid,
+            content_type="music",
+            content_id=song.guid,
+            file_path=row.file_path,
+        )
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app), base_url="http://test"
+    ) as browser:
+        response = await browser.get(
+            "/audio/file",
+            params={"token": token.token},
+            headers={"Range": "bytes=0-63"},
+        )
+        assert response.status_code == 206
+        assert response.content == src.read_bytes()[:64]
+        assert response.headers["content-type"] == "audio/flac"
+        assert (await browser.get("/audio/file")).status_code == 401
+
+
 def test_native_priority_and_compose_paths(monkeypatch):
     from streamarr.modules.downloads.routes.webhooks import map_download_path
     from streamarr.modules.computing.services.computing import build_media_volumes
     from streamarr.modules.downloads.services.downloader import DownloaderService
 
     native = SimpleNamespace(type="usenet_downloader")
-    others = [SimpleNamespace(type=t) for t in ("sabnzbd", "spotdl", "deluge")]
+    others = [
+        SimpleNamespace(type=t) for t in ("sabnzbd", "torrent_downloader", "deluge")
+    ]
     assert DownloaderService.compatible_clients([*others, native], "nzb") == [native]
     assert not DownloaderService.compatible_clients(others[1:], "nzb")
     monkeypatch.delenv("DOWNLOADER_MOUNT_MAP", raising=False)

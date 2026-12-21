@@ -99,10 +99,10 @@ class SearchRequest(BaseSchema):
         description="Exclude items with any of these content ratings",
     )
 
-    @model_validator(mode="after")
-    def check_query_or_filters(self):
-        has_query = self.query and self.query.strip()
-        has_filters = (
+    @property
+    def has_library_filters(self) -> bool:
+        """Local criteria that public metadata providers cannot enforce."""
+        return bool(
             self.genre_id
             or self.genre_ids
             or self.genres
@@ -111,7 +111,6 @@ class SearchRequest(BaseSchema):
             or self.platform_id
             or self.platform_ids
             or self.exclude_platform_ids
-            or self.media_type
             or self.library_guid
             or self.availability is not None
             or self.has_poster is not None
@@ -132,6 +131,14 @@ class SearchRequest(BaseSchema):
             or self.exclude_years
             or self.year_from is not None
             or self.year_to is not None
+        )
+
+    @model_validator(mode="after")
+    def check_query_or_filters(self):
+        has_query = self.query and self.query.strip()
+        has_filters = (
+            self.has_library_filters
+            or self.media_type
             or self.sort_by != SearchSortBy.RELEVANCE
             or self.sort_order != SortOrder.DESC
         )
@@ -196,8 +203,12 @@ class SearchHit(BaseSchema):
     tmdb_id: int | None = Field(default=None, description="TMDB id")
     igdb_id: int | None = Field(default=None, description="IGDB id")
     spotify_id: str | None = Field(default=None, description="Spotify id")
+    musicbrainz_id: uuid.UUID | None = None
+    album_mbid: uuid.UUID | None = None
+    release_mbid: uuid.UUID | None = None
     openlibrary_id: str | None = None
     type: SearchType = Field(..., description="Item type")
+    music_type: str | None = Field(default=None, description="artist, album or track")
     score: float = Field(..., description="Relevance score")
 
     # Basic info
@@ -297,6 +308,9 @@ class SearchResponse[T](BaseSchema):
     provider: str | None = Field(
         default=None, description="Provider name (tmdb/elasticsearch)"
     )
+
+    partial: bool = False
+    errors: list[str] = Field(default_factory=list, description="Unavailable provider sections")
 
     # List search results (separate from media hits)
     list_hits: list[dict] = Field(

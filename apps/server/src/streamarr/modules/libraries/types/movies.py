@@ -11,7 +11,11 @@ from pathlib import Path
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
-from streamarr.modules.libraries.services.library_paths import library_file_stats
+from streamarr.modules.libraries.services.library_paths import (
+    library_file_stats,
+    place,
+    safe_library_child_path,
+)
 from streamarr.modules.libraries.types.base import (
     LibraryBase,
     extract_naming_metadata,
@@ -20,7 +24,6 @@ from streamarr.modules.libraries.types.base import (
 )
 from streamarr.modules.libraries.types.video_helpers import (
     VIDEO_EXTENSIONS,
-    safe_library_child_path,
     scan_video_files,
     valid_video_file,
 )
@@ -719,7 +722,6 @@ class MovieLibraryPlugin(LibraryBase):
         # copy would otherwise see a half-written file at the final path, record
         # its partial size (a 3.1 GB film logged as 478 MB) and, before the
         # path guard, even register a second row for it.
-        from streamarr.modules.libraries.services.video_import import place
         from streamarr.modules.libraries.types.base import get_import_mode
 
         dest = await asyncio.to_thread(

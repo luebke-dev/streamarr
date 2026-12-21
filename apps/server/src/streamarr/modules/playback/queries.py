@@ -6,7 +6,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
-from streamarr.modules.media.models.media import MediaRelease, MediaReleaseLink
+from streamarr.modules.media.models.media import (
+    DOWNLOAD_LINK_TYPES,
+    MediaRelease,
+    MediaReleaseLink,
+)
 
 
 async def current_download(
@@ -25,7 +29,8 @@ async def current_download(
         )
         .join(MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid)
         .where(
-            MediaRelease.media_item_guid == item_id, Download.status.notin_(excluded)
+            MediaRelease.media_item_guid == item_id, Download.status.notin_(excluded),
+            MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES),
         )
         .order_by(Download.created_at.desc().nullslast(), Download.guid)
         .limit(1)
@@ -38,17 +43,18 @@ async def release_flags(db: AsyncSession, item_id: UUID) -> tuple[bool, bool]:
     releases = select(MediaRelease.guid).where(MediaRelease.media_item_guid == item_id)
     linked = releases.join(
         MediaReleaseLink, MediaReleaseLink.media_release_guid == MediaRelease.guid
-    )
-    result = await db.execute(select(releases.exists(), linked.exists()))
-    has_releases, has_links = result.one()
-    return has_releases, has_links
+    ).where(MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
+    unlinked = releases.where(~MediaRelease.links.any())
+    result = await db.execute(select(unlinked.exists(), linked.exists()))
+    has_unlinked, has_links = result.one()
+    return has_unlinked or has_links, has_links
 
 
 async def song_sources_failed(db: AsyncSession, item_id: UUID) -> bool:
     """A rejected song link is not a pending download. Leave alternatives usable."""
     sources = select(MediaReleaseLink.guid).join(
         MediaRelease, MediaReleaseLink.media_release_guid == MediaRelease.guid
-    ).where(MediaRelease.media_item_guid == item_id)
+    ).where(MediaRelease.media_item_guid == item_id, MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
     usable = sources.where(
         MediaRelease.blacklisted_reason.is_(None),
         MediaReleaseLink.blacklisted_reason.is_(None),

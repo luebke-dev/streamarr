@@ -1367,6 +1367,24 @@ class TestAlbumTracks:
         )
         assert resp.status_code == 404
 
+    async def test_artist_playback_flattens_albums_in_disc_order(
+        self, client: AsyncClient, db_session: AsyncSession, user_headers
+    ):
+        artist = await _create_media_item(db_session, title="Band", media_type=MediaType.ARTISTS)
+        album = await _create_media_item(
+            db_session, title="Live", media_type=MediaType.ALBUMS, parent_guid=artist.guid,
+        )
+        for disc, number in ((2, 1), (1, 2), (1, 1)):
+            await _create_media_item(
+                db_session, title=f"{disc}-{number}", media_type=MediaType.SONGS,
+                sequence_number=number, parent_guid=album.guid, extra_data={"disc_number": disc},
+            )
+        url = f"/api/media/{artist.guid}/children"
+        assert [x["title"] for x in (await client.get(url, headers=user_headers)).json()] == ["Live"]
+        tracks = await client.get(url, headers=user_headers, params={"tracks_only": True})
+        assert tracks.status_code == 200
+        assert [x["title"] for x in tracks.json()] == ["1-1", "1-2", "2-1"]
+
     async def test_get_album_tracks(
         self, client: AsyncClient, db_session: AsyncSession, test_user: User, user_headers
     ):

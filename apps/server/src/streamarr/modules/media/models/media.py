@@ -452,6 +452,14 @@ class MediaRelease(Base):
     indexer = relationship("Indexer", foreign_keys=[indexer_guid])
 
 
+DOWNLOAD_LINK_TYPES = frozenset({"nzb", "magnet", "torrent"})
+
+
+def is_download_link(link) -> bool:
+    """Legacy catalog URLs are metadata, not fetchable releases."""
+    return getattr(link, "link_type", "nzb") in DOWNLOAD_LINK_TYPES
+
+
 class MediaReleaseLink(Base):
     """
     Unified table for release download links.

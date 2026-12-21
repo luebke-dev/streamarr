@@ -311,6 +311,7 @@ class ProviderSearchMixin:
         """Transform Spotify album result to unified search hit format."""
         return self._build_search_hit(overrides={
             "spotify_id": album.get("id"),
+            "music_type": "album",
             "type": SearchType.MUSIC,
             "score": self._relevance_score(album.get("popularity", 0), index),
             "title": album.get("name", ""),

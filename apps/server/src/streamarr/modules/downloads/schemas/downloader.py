@@ -1,7 +1,13 @@
 import uuid
 from datetime import datetime
+from typing import Literal, get_args
+
+from pydantic import field_validator
 
 from streamarr.shared.schemas import BaseSchema
+
+DownloaderType = Literal["sabnzbd", "deluge", "torrent_downloader", "usenet_downloader"]
+DOWNLOADER_TYPES = get_args(DownloaderType)
 
 
 class _DownloaderCommon(BaseSchema):
@@ -10,8 +16,13 @@ class _DownloaderCommon(BaseSchema):
     host: str
     ssl: bool = False
     verify_ssl: bool = True
-    type: str
+    type: DownloaderType
     label: str
+
+    @field_validator("type", mode="before")
+    @classmethod
+    def normalize_type(cls, value):
+        return value.lower() if isinstance(value, str) else value
 
 
 class DownloaderCreate(_DownloaderCommon):

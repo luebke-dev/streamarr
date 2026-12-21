@@ -502,12 +502,13 @@ async def test_missing_plugin_still_respects_required_links(db_session):
     item = _make_media_item(media_type=MediaType.MOVIES)
     blocked = _make_release(blacklisted_reason="failed")
     missing = _make_release(blacklisted_reason=None, links=[])
-    valid = _make_release(blacklisted_reason=None, links=[MagicMock(blacklisted_reason=None)])
+    retired = _make_release(blacklisted_reason=None, links=[MagicMock(link_type="spotify", blacklisted_reason=None)])
+    valid = _make_release(blacklisted_reason=None, links=[MagicMock(link_type="nzb", blacklisted_reason=None)])
     decisions = {}
     with patch("streamarr.modules.media.services.media.get_plugin_instance", return_value=None):
         result = await service.select_best_release(
-            item, [blocked, missing, valid], require_links=True,
+            item, [blocked, missing, retired, valid], require_links=True,
             user_preferences={}, decisions=decisions,
         )
     assert result is valid
-    assert [row["reason"] for row in decisions.values()] == ["blocked", "no_link", "selected"]
+    assert [row["reason"] for row in decisions.values()] == ["blocked", "no_link", "no_link", "selected"]

@@ -71,20 +71,20 @@ class TestExtractExternalId:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_extract_spotdl_id(self, db_session: AsyncSession):
-        """Spotdl response extracts job_id."""
+    async def test_extract_usenet_downloader_id(self, db_session: AsyncSession):
+        """usenet_downloader response extracts job_id."""
         svc = DownloadService(db_session)
-        downloader = _make_downloader(type="spotdl")
+        downloader = _make_downloader(type="usenet_downloader")
         result = await svc.extract_external_id_from_response(
             downloader, {"job_id": "job-456"}
         )
         assert result == "job-456"
 
     @pytest.mark.asyncio
-    async def test_extract_spotdl_no_job_id(self, db_session: AsyncSession):
-        """Spotdl response without job_id returns None."""
+    async def test_extract_usenet_downloader_no_job_id(self, db_session: AsyncSession):
+        """usenet_downloader response without job_id returns None."""
         svc = DownloadService(db_session)
-        downloader = _make_downloader(type="spotdl")
+        downloader = _make_downloader(type="usenet_downloader")
         result = await svc.extract_external_id_from_response(
             downloader, {}
         )

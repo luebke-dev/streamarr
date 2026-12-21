@@ -9,17 +9,17 @@ import uuid
 from collections.abc import Awaitable, Callable
 from typing import TypeVar
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.http.http import call_with_resilience, host_key
 from streamarr.modules.downloads.clients.deluge import Deluge
 from streamarr.modules.downloads.clients.sabnzbd import Sabnzbd
-from streamarr.modules.downloads.clients.spotdl import Spotdl
 from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
 from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.schemas.downloader import (
+    DOWNLOADER_TYPES,
     DownloaderCreate,
     DownloaderRead,
     DownloaderUpdate,
@@ -29,12 +29,11 @@ logger = logging.getLogger(__name__)
 
 T = TypeVar("T")
 WEBHOOK_DOWNLOADERS = {
-    "spotdl": "spotdl",
     "torrent": "torrent_downloader",
     "usenet": "usenet_downloader",
 }
 
-DownloaderClient = Sabnzbd | Deluge | Spotdl | TorrentDownloader | UsenetDownloader
+DownloaderClient = Sabnzbd | Deluge | TorrentDownloader | UsenetDownloader
 
 
 class DownloaderService:
@@ -63,7 +62,7 @@ class DownloaderService:
 
     async def get_models(self) -> list[Downloader]:
         """Internal client construction only. API responses must use get_all()."""
-        result = await self.db.execute(select(Downloader))
+        result = await self.db.execute(select(Downloader).where(func.lower(Downloader.type).in_(DOWNLOADER_TYPES)))
         rows = result.scalars().all()
         logger.debug("Retrieved %d downloaders", len(rows))
         return list(rows)
@@ -73,7 +72,7 @@ class DownloaderService:
         if isinstance(downloader_id, str):
             downloader_id = uuid.UUID(downloader_id)
         result = await self.db.execute(
-            select(Downloader).where(Downloader.guid == downloader_id)
+            select(Downloader).where(Downloader.guid == downloader_id, func.lower(Downloader.type).in_(DOWNLOADER_TYPES))
         )
         return result.scalar_one_or_none()
 
@@ -117,7 +116,7 @@ class DownloaderService:
             downloader: Downloader model instance
 
         Returns:
-            Instance of the appropriate downloader client (Sabnzbd, Deluge, or Spotdl)
+            Instance of the appropriate downloader client
 
         Raises:
             ValueError: If downloader type is not supported
@@ -135,11 +134,6 @@ class DownloaderService:
             return Sabnzbd(
                 base_url=downloader.host,
                 api_key=downloader.api_key,
-                verify_ssl=downloader.verify_ssl,
-            )
-        elif downloader_type == "spotdl":
-            return Spotdl(
-                base_url=downloader.host,
                 verify_ssl=downloader.verify_ssl,
             )
         elif downloader_type == "torrent_downloader":
@@ -165,7 +159,6 @@ class DownloaderService:
             "nzb": ("usenet_downloader", "sabnzbd"),
             "magnet": ("torrent_downloader", "deluge"),
             "torrent": ("torrent_downloader", "deluge"),
-            "spotify": ("spotdl",),
         }
         for kind in types.get((link_type or "").lower(), ()):
             matches = [d for d in downloaders if (d.type or "").lower() == kind]

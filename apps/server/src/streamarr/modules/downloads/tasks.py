@@ -34,8 +34,6 @@ async def refresh_downloads() -> None:
     loops internally and kicks off refresh_downloader tasks every
     10 seconds for the duration of one minute.
 
-    Note: spotdl also sends webhooks for immediate notifications,
-    but polling is kept as the primary mechanism for all downloaders.
     """
     await DownloadRefreshWorker(DownloaderService, DownloadService).refresh_downloads(
         refresh_downloader

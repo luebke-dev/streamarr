@@ -3,6 +3,7 @@
 import logging
 from datetime import UTC, datetime, timedelta
 
+from streamarr.modules.media.models.media import is_download_link
 from streamarr.shared.dates import release_timestamp
 
 logger = logging.getLogger(__name__)
@@ -81,7 +82,9 @@ def _usable(release, entry):
     if release.blacklisted_reason:
         entry.update(reason="blocked", detail=release.blacklisted_reason)
         return False
-    if any(not link.blacklisted_reason for link in release.links):
+    if any(
+        is_download_link(link) and not link.blacklisted_reason for link in release.links
+    ):
         return True
     reasons = {
         link.blacklisted_reason for link in release.links if link.blacklisted_reason

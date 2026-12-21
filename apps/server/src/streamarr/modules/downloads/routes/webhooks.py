@@ -1,6 +1,6 @@
 """Webhook endpoints for external service callbacks.
 
-All custom downloaders (spotify, torrent, usenet) emit the same terminal
+All custom downloaders (torrent, usenet) emit the same terminal
 webhook payload::
 
     {
@@ -127,7 +127,7 @@ async def _handle_downloader_webhook(payload: dict, db, downloader_name: str) ->
 async def _find_webhook_download(
     service: DownloadService, job_id: str, downloader_name: str
 ) -> Download | None:
-    # Race condition: for fast completions (e.g. spotdl cache hits), the webhook
+    # Race condition: for fast completions, the webhook
     # can arrive before the backend has finished creating the download record.
     # Retry a few times with a short delay.
     for attempt in range(5):
@@ -245,17 +245,6 @@ async def _fail_download(
         "error": error_msg,
         "media_item_guid": str(media_item_guid) if media_item_guid else None,
     }
-
-
-@router.post("/spotdl", status_code=200)
-async def spotdl_webhook(
-    payload: dict,
-    db: DatabaseSession,
-    x_webhook_secret: str | None = Header(default=None, alias="X-Webhook-Secret"),
-):
-    """Webhook for the Spotify downloader (spotify-downloader)."""
-    _verify_webhook_secret(x_webhook_secret, "spotdl")
-    return await _handle_downloader_webhook(payload, db, "spotdl")
 
 
 @router.post("/torrent", status_code=200)

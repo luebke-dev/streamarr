@@ -13,9 +13,6 @@ Services:
 {{- if .Values.downloaders.torrent.enabled }}
   • torrent-downloader svc/{{ include "streamarr.fullname" . }}-torrent-downloader:{{ .Values.downloaders.torrent.service.port }}
 {{- end }}
-{{- if .Values.downloaders.spotdl.enabled }}
-  • spotdl             svc/{{ include "streamarr.fullname" . }}-spotdl:{{ .Values.downloaders.spotdl.service.port }}
-{{- end }}
 
 {{- if .Values.ingress.enabled }}
 

@@ -572,7 +572,10 @@ class LibraryService:
             query = query.where(age_filter_clause(max_age))
 
         if media_type:
-            query = query.where(MediaItem.media_type == media_type)
+            query = query.where(
+                MediaItem.media_type.in_(media_type) if isinstance(media_type, tuple)
+                else MediaItem.media_type == media_type
+            )
         if allowed_media_types is not None:
             query = query.where(MediaItem.media_type.in_(allowed_media_types))
 
@@ -753,6 +756,43 @@ class LibraryService:
             order_by_sequence=order_by_sequence,
             load_options=_MEDIA_ITEM_LOAD_OPTIONS,
         )
+
+    async def get_music_tracks_bulk(
+        self, items: list[MediaItem], user, permissions, *, order_by_sequence: bool = True
+    ) -> dict[uuid.UUID, list[MediaItem]]:
+        """Resolve albums and artists in two bulk lookups, including visibility at every level."""
+        from streamarr.modules.media.services.media_access import can_read_media
+        from streamarr.modules.music.services.tracks import album_order
+
+        visible = [item for item in items if can_read_media(user, permissions, item)]
+        artists = [item.guid for item in visible if item.media_type == MediaType.ARTISTS]
+        albums = {item.guid for item in visible if item.media_type == MediaType.ALBUMS}
+        discographies = await self.get_children_bulk(artists, order_by_sequence=False)
+        for artist, children in discographies.items():
+            ordered = sorted(
+                (child for child in children if child.media_type == MediaType.ALBUMS
+                 and can_read_media(user, permissions, child)),
+                key=lambda album: (
+                    -(album.release_date.year if album.release_date else 0),
+                    album.title.casefold(),
+                    str(album.guid),
+                ),
+            )
+            discographies[artist] = ordered
+            albums.update(album.guid for album in ordered)
+
+        tracks = {item.guid: [item] for item in visible if item.media_type == MediaType.SONGS}
+        children_by_album = await self.get_children_bulk(list(albums), order_by_sequence=False)
+        for album, songs in children_by_album.items():
+            tracks[album] = [
+                song for song in songs if song.media_type == MediaType.SONGS
+                and can_read_media(user, permissions, song)
+            ]
+            if order_by_sequence:
+                tracks[album].sort(key=album_order)
+        for artist, records in discographies.items():
+            tracks[artist] = [song for record in records for song in tracks.get(record.guid, ())]
+        return tracks
 
     async def get_children_bulk(
         self,

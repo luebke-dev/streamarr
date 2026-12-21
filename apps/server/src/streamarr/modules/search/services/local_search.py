@@ -7,13 +7,23 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from streamarr.integrations.musicbrainz.provider import valid_mbid
 from streamarr.modules.libraries.services.library import LibraryService
 from streamarr.modules.media.models.media import MediaType
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
+from streamarr.modules.music.services.catalog import KINDS, PROVIDERS
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 from streamarr.modules.users.services.permission import MEDIA_TYPE_TO_LIBRARY
+from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
+
+MUSIC_KINDS = {kind: name for name, kind in KINDS.items()}
+
+
+def music_subtype(media_type: str | None) -> str | None:
+    item = MediaType.__members__.get((media_type or "").strip().upper())
+    return MUSIC_KINDS.get(item) if item else None
 
 
 class LocalSearchService:
@@ -91,6 +101,8 @@ class LocalSearchService:
         """
         facets = []
         for key, media_type in self.FACET_TYPES.items():
+            if key == "music" and filter_kwargs.get("include_music_children"):
+                media_type = tuple(MUSIC_KINDS)
             count = await self._library_service.count_media_items(
                 **{**filter_kwargs, "media_type": media_type}
             )
@@ -134,6 +146,7 @@ class LocalSearchService:
             # Browsing is top-level only, and an album hangs below its artist —
             # mapping MUSIC to ALBUMS therefore always matched zero rows.
             "MUSIC": MediaType.ARTISTS,
+            **{kind.value: kind for kind in MUSIC_KINDS},
             "BOOKS": MediaType.BOOKS,
         }
         return type_map.get(media_type.upper())
@@ -173,8 +186,12 @@ class LocalSearchService:
         max_age: int | None,
         allowed_media_types: list[MediaType] | None,
     ) -> dict[str, Any]:
+        explicit_music = music_subtype(request.media_type) is not None
+        include_music = bool((request.query or "").strip() or request.is_favorite) or explicit_music
+        music_search = include_music and media_type_enum == MediaType.ARTISTS and not explicit_music
         return {
-            "media_type": media_type_enum,
+            "media_type": tuple(MUSIC_KINDS) if music_search else media_type_enum,
+            "include_music_children": include_music,
             "genre_id": request.genre_id,
             "genre_ids": request.genre_ids,
             "genre_names": request.genres,
@@ -215,19 +232,26 @@ class LocalSearchService:
             MediaType.MOVIES: SearchType.MOVIES,
             MediaType.SHOWS: SearchType.SHOWS,
             MediaType.GAMES: SearchType.GAMES,
-            MediaType.ALBUMS: SearchType.MUSIC,
-            MediaType.ARTISTS: SearchType.MUSIC,
+            **dict.fromkeys(MUSIC_KINDS, SearchType.MUSIC),
             MediaType.BOOKS: SearchType.BOOKS,
         }
         hit_type = type_map.get(item.media_type, SearchType.MOVIES)
         tmdb_id, igdb_id, spotify_id = extract_external_ids(item.external_ids)
+        mbid = None
+        if item.media_type in MUSIC_KINDS:
+            mbid = next((ext.external_id for ext in item.external_ids
+                         if ext.provider == PROVIDERS[item.media_type]), None)
+            if item.media_type == MediaType.SONGS:
+                mbid = load_extra_data(item).get("musicbrainz_recording") or mbid
 
         return {
             "id": str(item.guid),
             "tmdb_id": tmdb_id,
             "igdb_id": igdb_id,
             "spotify_id": spotify_id,
+            "musicbrainz_id": valid_mbid(mbid) if mbid else None,
             "type": hit_type.value,
+            "music_type": MUSIC_KINDS.get(item.media_type),
             "score": 0.0,
             "title": item.title or "",
             "original_title": item.original_title,

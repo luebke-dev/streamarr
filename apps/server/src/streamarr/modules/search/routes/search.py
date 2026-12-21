@@ -8,6 +8,7 @@ The search works as follows:
 
 import logging
 from typing import Any
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, status
 from pydantic import BaseModel, Field
@@ -22,9 +23,14 @@ from streamarr.modules.media.services.media_access import (
     max_age_for_user,
     require_library_access,
 )
-from streamarr.modules.search.schemas.search import SearchRequest, SearchResponse
+from streamarr.modules.search.schemas.search import (
+    SearchRequest,
+    SearchResponse,
+    SearchType,
+)
 from streamarr.modules.search.services import local_queries, search
 from streamarr.modules.search.services.local_queries import SEARCH_TYPE_TO_LIBRARY
+from streamarr.modules.search.services.local_search import music_subtype
 
 router = APIRouter()
 
@@ -65,39 +71,9 @@ async def search_all_content(
     try:
         # If no query but filters are present → browse local DB
         has_query = search_request.query and search_request.query.strip()
-        has_filters = (
-            search_request.genre_id
-            or search_request.genre_ids
-            or search_request.genres
-            or search_request.exclude_genre_ids
-            or search_request.exclude_genres
-            or search_request.platform_id
-            or search_request.platform_ids
-            or search_request.exclude_platform_ids
-            or search_request.media_type
-            or search_request.library_guid
-            or search_request.availability
-            or search_request.has_poster is not None
-            or search_request.has_backdrop is not None
-            or search_request.has_description is not None
-            or search_request.is_favorite is not None
-            or search_request.is_played is not None
-            or search_request.person_guid is not None
-            or search_request.person_name
-            or search_request.exclude_person_guid is not None
-            or search_request.exclude_person_name
-            or search_request.studio_name
-            or search_request.container
-            or search_request.exclude_containers
-            or search_request.content_rating
-            or search_request.exclude_content_ratings
-            or search_request.years
-            or search_request.exclude_years
-            or search_request.year_from is not None
-            or search_request.year_to is not None
-            or search_request.sort_by.value != "_score"
-            or search_request.sort_order.value != "desc"
-        )
+        category = (search_request.media_type or "").upper()
+        if search_request.search_type == SearchType.ALL and (category == "MUSIC" or music_subtype(category)):
+            search_request = search_request.model_copy(update={"search_type": SearchType.MUSIC})
 
         user_max_age = max_age_for_user(current_user)
 
@@ -108,7 +84,8 @@ async def search_all_content(
         # a keyword search would otherwise see mature titles/posters/overviews
         # that browse_local and the suggestions endpoints correctly hide. For
         # gated accounts we serve the same age-filtered local results instead.
-        if (not has_query and has_filters) or user_max_age is not None:
+        local_music = search_request.search_type == SearchType.MUSIC and search_request.has_library_filters
+        if not has_query or user_max_age is not None or local_music:
             result = await local_queries.browse_visible(
                 search_service, search_request, current_user, permissions, check_search_type=has_query
             )
@@ -195,6 +172,9 @@ class GetOrImportRequest(BaseModel):
     tmdb_id: int | None = None
     igdb_id: int | None = None
     spotify_id: str | None = None
+    musicbrainz_id: UUID | None = None
+    album_mbid: UUID | None = None
+    release_mbid: UUID | None = None
     openlibrary_id: str | None = Field(None, pattern=r"^OL[0-9]{1,16}W$")
     media_type: str
 
@@ -245,11 +225,18 @@ async def get_or_import_media_item(
             detail="igdb_id is required for media_type GAMES",
         )
 
-    if request.media_type.upper() in ("MUSIC", "ARTISTS", "ALBUMS", "SONGS") and not request.spotify_id:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="spotify_id is required for media_type MUSIC",
-        )
+    music_ids = {}
+    if request.media_type.upper() in ("MUSIC", "ARTISTS", "ALBUMS", "SONGS"):
+        if bool(request.spotify_id) == bool(request.musicbrainz_id):
+            raise HTTPException(status_code=400, detail="Provide either musicbrainz_id or spotify_id for music")
+        if request.musicbrainz_id:
+            music_ids["musicbrainz_id"] = str(request.musicbrainz_id)
+            if request.media_type.upper() == "SONGS":
+                if not request.album_mbid or not request.release_mbid:
+                    raise HTTPException(status_code=400, detail="A recording requires its release group and release")
+                music_ids.update(album_mbid=str(request.album_mbid), release_mbid=str(request.release_mbid))
+    elif request.musicbrainz_id:
+        raise HTTPException(status_code=400, detail="Expected a music media type")
 
     if request.media_type.upper() in ("MOVIES", "SHOWS") and not request.tmdb_id:
         raise HTTPException(
@@ -265,6 +252,7 @@ async def get_or_import_media_item(
             spotify_id=request.spotify_id,
             openlibrary_id=request.openlibrary_id,
             media_type_str=request.media_type.upper(),
+            **music_ids,
         )
         if not result:
             raise HTTPException(

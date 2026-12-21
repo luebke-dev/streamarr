@@ -259,7 +259,10 @@ async def test_music_import(kind, scenario, monkeypatch):
 
     db = _mock_session()
     service = SpotifyMusicImportService(db)
-    service.media_service = AsyncMock()
+    service.collection.media = AsyncMock()
+    service.collection.reference = AsyncMock(return_value=_make_media_item())
+    service.collection.select_album = AsyncMock()
+    service._import_track = AsyncMock()
     service.media_service.get_by_external_id.return_value = _make_media_item() if scenario == "duplicate" else None
     service.media_service.create_media_item.return_value = _make_media_item()
     service._ensure_music_library = AsyncMock(return_value=scenario != "disabled")
@@ -268,7 +271,7 @@ async def test_music_import(kind, scenario, monkeypatch):
     details.return_value = None if scenario == "missing" else {"name": "Sample", "artists": [], "tracks": {"items": []}}
     if scenario == "error":
         details.side_effect = RuntimeError("offline")
-    client.get_album_tracks.return_value = []
+    client.get_album_tracks.return_value = [{"name":"Example","id":"recording"}]
     client.get_artist_albums.return_value = [{"id":"a"}, {}, {"id":"b"}]
     service._get_spotify_client = AsyncMock(return_value=None if scenario == "no_client" else client)
     monkeypatch.setattr(worker, "sessionmanager", SimpleNamespace(session=lambda: _fake_session_ctx(db)))
@@ -285,13 +288,13 @@ async def test_music_import(kind, scenario, monkeypatch):
     else:
         client.close.assert_awaited_once()
     if scenario == "ok":
-        service.media_service.create_media_item.assert_awaited_once()
-        if kind == "artist":
-            db.commit.assert_awaited_once()
-        else:
+        service.collection.reference.assert_awaited_once()
+        db.commit.assert_awaited_once()
+        if kind == "album":
             client.get_album_tracks.assert_awaited_once_with("track")
+            service._import_track.assert_awaited_once()
     else:
-        service.media_service.create_media_item.assert_not_awaited()
+        service.collection.reference.assert_not_awaited()
     assert [call.args[0] for call in queue.await_args_list] == (["a","b"] if kind == "artist" and scenario == "ok" else [])
 
 
@@ -528,7 +531,7 @@ class TestSearchMediaItemReleases:
 
     @pytest.mark.asyncio
     async def test_song_search(self):
-        """Test search for a song (spotify-based)."""
+        """Search by artist and song through active music indexers."""
         from streamarr.modules.acquisition.tasks import search_media_item_releases
 
         session = _mock_session()
@@ -546,18 +549,16 @@ class TestSearchMediaItemReleases:
         session.execute = AsyncMock(return_value=result_mock)
 
         mock_indexer_service = AsyncMock()
-        mock_indexer_service.search_music_releases.return_value = []
         releases_data = [
             {
                 "title": "Test Artist - Test Song",
                 "size": 10,
-                "link": "http://spotify.com/track/123",
-                "source": "spotify",
+                "link": "https://music.example/song.nzb",
                 "indexer_guid": None,
                 "publish_date": None,
             },
         ]
-        mock_indexer_service.search_music = AsyncMock(return_value=releases_data)
+        mock_indexer_service.search_music_releases = AsyncMock(return_value=releases_data)
 
         mock_redis_service = AsyncMock()
 
@@ -573,7 +574,7 @@ class TestSearchMediaItemReleases:
 
             await search_media_item_releases(str(song.guid))
 
-            mock_indexer_service.search_music.assert_awaited()
+            mock_indexer_service.search_music_releases.assert_awaited()
 
     @pytest.mark.asyncio
     async def test_no_spotify_id_for_song(self):
@@ -721,6 +722,7 @@ class TestAutoDownloadMediaItem:
     @pytest.mark.parametrize("kind,task", [
         (MediaType.MOVIES, "add_download"),
         (MediaType.SONGS, "add_music_download"),
+        (MediaType.ALBUMS, "add_music_download"),
         (MediaType.SHOWS, "add_show_download"),
         (MediaType.EPISODES, "add_show_download"),
     ])
@@ -730,6 +732,7 @@ class TestAutoDownloadMediaItem:
 
         session = _mock_session()
         link = _make_release_link()
+        link.blacklisted_reason = None
         release = _make_release(links=[link])
         item = _make_media_item(media_type=kind, releases=[release])
         service = AutoDownloadService(session)
@@ -737,7 +740,11 @@ class TestAutoDownloadMediaItem:
         service._is_eligible = AsyncMock(return_value=True)
         service._resolve_scoring_params = AsyncMock(return_value={})
         service._get_best_link = AsyncMock(return_value=link)
-        service._get_downloader = AsyncMock(return_value=SimpleNamespace(guid=uuid.uuid4()))
+        downloader = SimpleNamespace(guid=uuid.uuid4(), type="usenet_downloader")
+        monkeypatch.setattr(
+            "streamarr.modules.acquisition.services.auto_download.DownloaderService.get_all",
+            AsyncMock(return_value=[downloader]),
+        )
         scorer = AsyncMock(return_value=release)
         monkeypatch.setattr("streamarr.modules.acquisition.services.auto_download.MediaService.select_best_release", scorer)
         queue = AsyncMock()
@@ -1002,13 +1009,13 @@ class TestAutoDownloadMediaItem:
             await auto_download_media_item(str(media_item.guid))
 
     @pytest.mark.asyncio
-    async def test_song_no_spotdl_downloader(self):
-        """Song download with no spotdl downloader configured."""
+    async def test_song_no_torrent_downloader(self):
+        """A client for a different protocol cannot handle a music torrent."""
         from streamarr.modules.acquisition.tasks import auto_download_media_item
 
         session = _mock_session()
 
-        release_link = _make_release_link()
+        release_link = _make_release_link(link_type="torrent")
         release = _make_release(links=[release_link])
         media_item = _make_media_item(media_type=MediaType.SONGS)
         media_item.releases = [release]
@@ -1031,7 +1038,7 @@ class TestAutoDownloadMediaItem:
 
         session.execute = AsyncMock(side_effect=mock_execute)
 
-        # Only sabnzbd downloader, no spotdl
+        # Only a Usenet client is available.
         downloader = MagicMock()
         downloader.guid = uuid.uuid4()
         downloader.type = "sabnzbd"
@@ -2284,8 +2291,8 @@ class TestSearchReleasesEdgeCases:
             await search_media_item_releases(str(episode.guid))
 
     @pytest.mark.asyncio
-    async def test_song_combines_artist_title_and_spotify_id(self):
-        """Search the indexers by title and Spotify by ID."""
+    async def test_song_uses_catalogue_names_with_an_optional_metadata_id(self):
+        """An optional Spotify metadata ID must not replace the artist and song query."""
         from streamarr.modules.acquisition.tasks import search_media_item_releases
 
         session = _mock_session()
@@ -2303,7 +2310,6 @@ class TestSearchReleasesEdgeCases:
         session.execute = AsyncMock(return_value=result_mock)
 
         mock_indexer_service = AsyncMock()
-        mock_indexer_service.search_music = AsyncMock(return_value=[])
         mock_indexer_service.search_music_releases = AsyncMock(return_value=[])
 
         mock_redis_service = AsyncMock()
@@ -2318,10 +2324,11 @@ class TestSearchReleasesEdgeCases:
             sm.session.return_value = _fake_session_ctx(session)
             mock_auto_dl.kiq = AsyncMock()
             await search_media_item_releases(str(song.guid))
-            mock_indexer_service.search_music.assert_awaited_once_with(spotify_id="spotify123", query=None)
-            mock_indexer_service.search_music_releases.assert_awaited_once_with(
-                query="Test Artist Test Song", artist="Test Artist", album=None
-            )
+            mock_indexer_service.search_music_releases.assert_awaited_once()
+            args = mock_indexer_service.search_music_releases.await_args.kwargs
+            assert args["artist"] == "Test Artist"
+            assert args["song"] == "Test Song"
+            assert args["album"] is None
 
     @pytest.mark.asyncio
     async def test_release_string_link(self):

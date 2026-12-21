@@ -11,6 +11,7 @@ from sqlalchemy.orm import selectinload
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.media.models.media import (
+    DOWNLOAD_LINK_TYPES,
     MediaFile,
     MediaItem,
     MediaRelease,
@@ -70,12 +71,16 @@ class AutoDownloadService:
         if not await self._is_eligible(media_item, upgrade=upgrade, variant=requested_quality):
             return None
 
-        releases = self._usable_releases(media_item, requested_quality, platform)
+        downloaders, link_types = await self._download_options(media_item)
+        if not link_types:
+            logger.warning("No compatible music downloader configured")
+            return None
+        releases = self._usable_releases(media_item, requested_quality, platform, link_types)
         if not releases:
             media_item = await self._search_missing(media_item, user_guid)
             if not media_item:
                 return None
-            releases = self._usable_releases(media_item, requested_quality, platform)
+            releases = self._usable_releases(media_item, requested_quality, platform, link_types)
             if not releases:
                 logger.warning("No usable release for media item %s", media_item_guid)
                 return None
@@ -96,11 +101,11 @@ class AutoDownloadService:
             logger.warning("No suitable release found for media item %s", media_item.guid)
             return None
 
-        best_link = await self._eligible_link(media_item, best_release, upgrade, backfill)
+        best_link = await self._eligible_link(media_item, best_release, upgrade, backfill, link_types)
         if not best_link:
             return None
 
-        downloader = await self._get_downloader(media_item, best_link)
+        downloader = await self._get_downloader(media_item, best_link, downloaders)
         if not downloader:
             return None
 
@@ -120,8 +125,24 @@ class AutoDownloadService:
     # Internal helpers
     # ------------------------------------------------------------------ #
 
-    def _usable_releases(self, item, quality, platform):
+    async def _download_options(self, item):
+        """Check music transports before scoring interchangeable NZBs and torrents."""
+        if item.media_type not in (MediaType.SONGS, MediaType.ALBUMS):
+            return None, DOWNLOAD_LINK_TYPES
+        downloaders = await DownloaderService(self.db).get_all()
+        return downloaders, frozenset(
+            kind for kind in DOWNLOAD_LINK_TYPES
+            if DownloaderService.compatible_clients(downloaders, kind)
+        )
+
+    def _usable_releases(self, item, quality, platform, link_types=DOWNLOAD_LINK_TYPES):
         releases = self._filter_blacklisted(item.releases or [])
+        if item.media_type in (MediaType.SONGS, MediaType.ALBUMS):
+            # Resolution and gaming platform preferences do not apply to audio.
+            return [
+                release for release in releases
+                if any(link.link_type in link_types and not link.blacklisted_reason for link in release.links or [])
+            ]
         if quality != "auto":
             from streamarr.modules.acquisition.parsers.release_parser import (
                 ReleaseParser,
@@ -150,7 +171,7 @@ class AutoDownloadService:
             )
         return await self._load_media_item(str(guid), refresh=True)
 
-    async def _eligible_link(self, media_item, best_release, upgrade, backfill):
+    async def _eligible_link(self, media_item, best_release, upgrade, backfill, link_types):
         # Final upgrade guard: never replace an existing file unless the
         # chosen release is a genuine profile-allowed improvement.
         if upgrade:
@@ -187,7 +208,7 @@ class AutoDownloadService:
                 await self.db.commit()
                 return None
 
-        best_link = await self._get_best_link(best_release, profile)
+        best_link = await self._get_best_link(best_release, profile, link_types)
         if not best_link:
             logger.warning(
                 "Best release has no download links for media item %s",
@@ -420,7 +441,7 @@ class AutoDownloadService:
             "codec_mismatch_penalty": resolved_codec_mismatch_penalty,
         }
 
-    async def _get_best_link(self, release: MediaRelease, profile=None) -> MediaReleaseLink | None:
+    async def _get_best_link(self, release: MediaRelease, profile=None, link_types=DOWNLOAD_LINK_TYPES) -> MediaReleaseLink | None:
         """Choose from current non-blacklisted links, preferring the shortest configured delay.
 
         Links marked blacklisted by ``try_alternative_link`` (a known-dead NZB /
@@ -430,6 +451,7 @@ class AutoDownloadService:
         links_result = await self.db.execute(
             select(MediaReleaseLink).where(
                 MediaReleaseLink.media_release_guid == release.guid,
+                MediaReleaseLink.link_type.in_(link_types),
                 MediaReleaseLink.blacklisted_reason.is_(None),
             )
         )
@@ -441,16 +463,11 @@ class AutoDownloadService:
         return links[0] if links else None
 
     async def _get_downloader(
-        self, media_item: MediaItem, link: MediaReleaseLink
+        self, media_item: MediaItem, link: MediaReleaseLink, downloaders=None
     ) -> Any | None:
-        """Pick the downloader that can actually process this link.
-
-        Selection is driven by the *link type*, not the media type. A movie
-        with an ``nzb`` link must go to a usenet downloader even if the user
-        also has a spotdl configured, otherwise the job sits pending forever
-        because spotdl can't process nzb URLs (we hit this in production).
-        """
-        downloaders = await DownloaderService(self.db).get_all()
+        """Match NZB, torrent or magnet links to configured transports."""
+        if downloaders is None:
+            downloaders = await DownloaderService(self.db).get_all()
         if not downloaders:
             logger.warning("No downloaders configured")
             return None

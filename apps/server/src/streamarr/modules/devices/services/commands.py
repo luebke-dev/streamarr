@@ -150,24 +150,11 @@ async def send_device_session_play_queue(
     session: AsyncSession,
 ):
     """Ask one of the current user's active device sessions to play a queue."""
-    if body.start_index >= len(body.items):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="start_index is outside the queue",
-        )
-    payload = {
-        "items": [
-            item.model_dump(mode="json", exclude_none=True) for item in body.items
-        ],
-        "start_index": body.start_index,
-    }
-    if body.start_position_seconds is not None:
-        payload["start_position_seconds"] = body.start_position_seconds
     return await send_device_command_by_device_id(
         device_id,
         DeviceCommandCreate(
             command="play_queue",
-            payload=payload,
+            payload=body.wire_payload(),
             from_device_id=body.from_device_id,
         ),
         current_user,

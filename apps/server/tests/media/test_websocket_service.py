@@ -492,6 +492,45 @@ class TestDeviceStatusHandling:
             await mgr.disconnect(conn)
 
 
+@pytest.mark.asyncio
+async def test_device_queue_reaches_music_receiver_with_validated_positions():
+    from streamarr.infrastructure.messaging.websocket import RemoteControlError
+
+    with patch(
+        "streamarr.infrastructure.messaging.websocket.get_redis_event_service",
+        return_value=AsyncMock(),
+    ):
+        manager = WebSocketManager()
+        ws = _make_ws()
+        conn = await manager.connect(ws, user_id="music-owner", device_id="desktop")
+        item = {
+            "media_guid": "12d7742c-7c05-4d67-816a-a7e3b372d325",
+            "media_type": "music",
+        }
+        data = {"items": [item], "start_index": 0, "start_position_seconds": 56}
+        await manager.send_remote_control_command(
+            user_id="music-owner",
+            target_device_id="desktop",
+            command="play_queue",
+            payload={**data, "from_device_id": "untrusted", "admin_control": True},
+            from_device_id="phone",
+        )
+        envelope = ws.send_json.call_args[0][0]["data"]
+        assert envelope["command"] == "play_queue"
+        assert envelope["from_device_id"] == "phone"
+        assert envelope["payload"] == data
+        for invalid in [
+            {"items": []},
+            {"items": [{"media_guid": "bad"}]},
+            {"start_index": 1},
+        ]:
+            with pytest.raises(RemoteControlError):
+                manager._sanitize_remote_control_payload(
+                    "play_queue", {**data, **invalid}
+                )
+        await manager.disconnect(conn)
+
+
 def test_remote_command_options_are_scoped_to_playlist():
     from streamarr.infrastructure.messaging.websocket import RemoteControlError
 

@@ -8,7 +8,7 @@ Targets coverage gaps identified in:
 - genre.py (get_or_create ON CONFLICT logic)
 - storage_cleanup.py (error handling paths, DB exception paths)
 - play_token.py (_get_redis init, token parse errors)
-- indexer.py (_get_category_ids_for_type edge cases, search_music)
+- indexer.py (_get_category_ids_for_type edge cases)
 - release_matcher.py (fuzzy matching edge cases, filter_matching_releases)
 - group.py (edge cases: rate-limit merging, pagination)
 """
@@ -1076,90 +1076,6 @@ class TestIndexerCategoryEdgeCases:
 
         result = service._get_resolution_hints_for_type(indexer, "movie")
         assert result == []
-
-
-class TestIndexerSearchMusic:
-    """Cover search_music method."""
-
-    @pytest.mark.asyncio
-    async def test_search_music_no_credentials(self, db_session: AsyncSession):
-        from streamarr.modules.indexers.services.indexer import IndexerService
-
-        service = IndexerService(db_session)
-
-        with patch(
-            "streamarr.modules.settings.services.store.SettingsService"
-        ) as MockSettings:
-            mock_svc = MagicMock()
-            mock_svc.get_spotify_credentials = AsyncMock(
-                return_value=(None, None)
-            )
-            MockSettings.return_value = mock_svc
-
-            result = await service.search_music(query="test song")
-
-        assert result == []
-
-    @pytest.mark.asyncio
-    async def test_search_music_with_credentials(self, db_session: AsyncSession):
-        from streamarr.modules.indexers.services.indexer import IndexerService
-
-        service = IndexerService(db_session)
-
-        mock_spotify = AsyncMock()
-        mock_spotify.search_music = AsyncMock(
-            return_value=[{"title": "Test Song", "artist": "Test Artist"}]
-        )
-        mock_spotify.close = AsyncMock()
-
-        with patch(
-            "streamarr.modules.settings.services.store.SettingsService"
-        ) as MockSettings:
-            mock_svc = MagicMock()
-            mock_svc.get_spotify_credentials = AsyncMock(
-                return_value=("sp-id", "sp-sec")
-            )
-            MockSettings.return_value = mock_svc
-
-            with patch(
-                "streamarr.modules.indexers.services.indexer.Spotify", return_value=mock_spotify
-            ):
-                result = await service.search_music(query="test song")
-
-        assert len(result) == 1
-        assert result[0]["title"] == "Test Song"
-        mock_spotify.close.assert_called_once()
-
-    @pytest.mark.asyncio
-    async def test_search_music_exception_returns_empty(
-        self, db_session: AsyncSession
-    ):
-        from streamarr.modules.indexers.services.indexer import IndexerService
-
-        service = IndexerService(db_session)
-
-        mock_spotify = AsyncMock()
-        mock_spotify.search_music = AsyncMock(
-            side_effect=RuntimeError("API error")
-        )
-        mock_spotify.close = AsyncMock()
-
-        with patch(
-            "streamarr.modules.settings.services.store.SettingsService"
-        ) as MockSettings:
-            mock_svc = MagicMock()
-            mock_svc.get_spotify_credentials = AsyncMock(
-                return_value=("sp-id", "sp-sec")
-            )
-            MockSettings.return_value = mock_svc
-
-            with patch(
-                "streamarr.modules.indexers.services.indexer.Spotify", return_value=mock_spotify
-            ):
-                result = await service.search_music(query="test")
-
-        assert result == []
-        mock_spotify.close.assert_called_once()
 
 
 # ===========================================================================

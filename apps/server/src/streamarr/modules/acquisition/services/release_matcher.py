@@ -14,6 +14,7 @@ from difflib import SequenceMatcher
 from typing import Any
 
 from streamarr.modules.acquisition.parsers.release_parser import ReleaseParser
+from streamarr.modules.music.services.tracks import music_key
 from streamarr.shared.dates import publication_time, release_timestamp
 
 logger = logging.getLogger(__name__)
@@ -90,6 +91,7 @@ class ReleaseMatcher:
         is_single_episode: bool = False,
         media_release_date: str | None = None,
         is_book: bool = False,
+        is_music: bool = False,
     ) -> str | None:
         """
         Check if a release should be rejected before scoring.
@@ -108,11 +110,11 @@ class ReleaseMatcher:
 
         # Reject samples (< 50 MB for video content). Skip for books — eBooks
         # are legitimately tiny and would otherwise be 100% rejected.
-        if not is_book and size and 0 < size < cls.MIN_VIDEO_SIZE_BYTES:
+        if not (is_book or is_music) and size and 0 < size < cls.MIN_VIDEO_SIZE_BYTES:
             return "too_small_likely_sample"
 
         # Reject raw disc images
-        if cls._RAW_DISK_RE.search(title):
+        if cls._RAW_DISK_RE.search(re.sub(r'(?i)\bdisc\b', '', title) if is_music else title):
             return "raw_disk_image"
 
         # Reject multi-season packs when searching for a single episode
@@ -466,125 +468,27 @@ class ReleaseMatcher:
         song_title: str | None = None,
         release_year: int | None = None,
     ) -> MatchResult:
+        """Require both the artist and the requested album or track.
+
+        Artist-only matches or prefix matches can queue a different record.
+        Keep non-Latin titles and significant numbers when matching scene names.
         """
-        Match a release title against a music item (artist + album/song).
-
-        Args:
-            release_title: The full release title to match
-            artist: The artist name (mandatory for matching)
-            album_title: Album title to match against
-            song_title: Song title to match against
-            release_year: Year hint for scoring
-
-        Returns:
-            MatchResult with match status and score
-        """
-        from difflib import SequenceMatcher
-
         parsed = ReleaseParser.parse_music_release(release_title)
-
-        details = {
-            "parsed_artist": parsed.artist,
-            "parsed_title": parsed.title,
-            "parsed_year": parsed.year,
-            "expected_artist": artist,
-            "expected_album": album_title,
-            "expected_song": song_title,
-        }
-
-        # Reject releases that are too small (< 1MB — likely not a real music file)
-        # This is handled in should_reject_release, not here
-
-        # Normalize names for comparison
-        norm_artist = ReleaseParser.normalize_title(artist)
-        norm_parsed_artist = ReleaseParser.normalize_title(parsed.artist)
-
-        if not norm_parsed_artist or not norm_artist:
-            # Can't determine artist from release title — use title-based matching
-            # Match the whole release against "Artist Album/Song"
-            target = f"{artist} {album_title or song_title or ''}"
-            norm_target = ReleaseParser.normalize_title(target)
-            norm_release = ReleaseParser.normalize_title(release_title)
-
-            similarity = SequenceMatcher(None, norm_release, norm_target).ratio()
-            if similarity >= cls.FUZZY_THRESHOLD:
-                return MatchResult(
-                    is_match=True,
-                    score=similarity * 0.8,
-                    match_type="fuzzy_combined",
-                    details={**details, "similarity": similarity},
-                )
-            return MatchResult(
-                is_match=False, score=0.0, match_type="no_match",
-                details={**details, "reason": "cannot_parse_artist"},
-            )
-
-        # Artist match (mandatory)
-        artist_similarity = SequenceMatcher(
-            None, norm_parsed_artist, norm_artist
-        ).ratio()
-
-        if artist_similarity < cls.FUZZY_THRESHOLD:
-            return MatchResult(
-                is_match=False, score=0.0, match_type="no_match",
-                details={
-                    **details,
-                    "reason": "artist_mismatch",
-                    "artist_similarity": artist_similarity,
-                },
-            )
-
-        # Artist matches — now check album or song title
-        score = 0.0
-        match_type = "artist_only"
-        match_target = album_title or song_title or ""
-
-        if match_target:
-            norm_target = ReleaseParser.normalize_title(match_target)
-            norm_parsed_title = ReleaseParser.normalize_title(parsed.title)
-
-            if norm_parsed_title and norm_target:
-                # Exact match
-                if norm_parsed_title == norm_target:
+        actual_artist, actual_title = music_key(parsed.artist), music_key(parsed.title)
+        expected = music_key(artist)
+        details = {"parsed_artist": parsed.artist, "parsed_title": parsed.title, "year": parsed.year}
+        if expected and (not actual_artist or actual_artist == expected):
+            for kind, title in (("album", album_title), ("song", song_title)):
+                wanted = music_key(title or "")
+                if not wanted:
+                    continue
+                target = wanted if actual_artist else f"{expected} {wanted}"
+                if actual_title == target:
                     score = SCORE_EXACT_TITLE
-                    match_type = "exact"
-                # Partial match
-                elif norm_target in norm_parsed_title or norm_parsed_title in norm_target:
-                    score = SCORE_TITLE_AND_YEAR
-                    match_type = "partial"
-                else:
-                    # Fuzzy match
-                    title_similarity = SequenceMatcher(
-                        None, norm_parsed_title, norm_target
-                    ).ratio()
-                    if title_similarity >= cls.FUZZY_THRESHOLD:
-                        score = title_similarity * 0.9
-                        match_type = "fuzzy"
-                    else:
-                        # Artist matches but title doesn't — low score
-                        score = artist_similarity * 0.5
-                        match_type = "artist_only"
-            else:
-                score = artist_similarity * 0.6
-        else:
-            # No title to match — artist-only match
-            score = artist_similarity * 0.7
-            match_type = "artist_only"
-
-        # Year bonus
-        if release_year and parsed.year and release_year == parsed.year:
-            score = min(1.0, score + cls.YEAR_MATCH_BONUS)
-
-        return MatchResult(
-            is_match=score > 0.0,
-            score=score,
-            match_type=match_type,
-            details={
-                **details,
-                "artist_similarity": artist_similarity,
-                "matched_by": match_type,
-            },
-        )
+                    if parsed.year and parsed.year == release_year:
+                        score += cls.YEAR_MATCH_BONUS
+                    return MatchResult(True, score, f"artist_{kind}", details)
+        return MatchResult(False, 0.0, "no_match", details)
 
     @classmethod
     def _match_title(
@@ -786,7 +690,7 @@ class ReleaseMatcher:
                 rejection = cls.should_reject_release(
                     candidate,
                     is_single_episode, media_release_date,
-                    is_book=is_book,
+                    is_book=is_book, is_music=artist is not None,
                 )
                 if rejection:
                     logger.info("Rejected release '%s': %s", release_title, rejection)

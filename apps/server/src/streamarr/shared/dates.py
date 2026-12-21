@@ -7,8 +7,8 @@ from email.utils import parsedate_to_datetime
 logger = logging.getLogger(__name__)
 
 
-def parse_spotify_date(date_str: str | None):
-    """Parse a Spotify date string (YYYY, YYYY-MM, or YYYY-MM-DD) to a date or None."""
+def parse_partial_date(date_str: str | None) -> date | None:
+    """Parse a partial release date string (YYYY, YYYY-MM, or YYYY-MM-DD) to a date or None."""
     if not date_str:
         return None
     try:
@@ -18,8 +18,12 @@ def parse_spotify_date(date_str: str | None):
             return datetime.strptime(date_str, "%Y-%m").date()
         return datetime.strptime(date_str, "%Y-%m-%d").date()
     except (ValueError, TypeError):
-        logger.debug("Invalid Spotify release date: %s", date_str)
+        logger.debug("Invalid release date: %s", date_str)
         return None
+
+
+# Compatibility for existing integrations.
+parse_spotify_date = parse_partial_date
 
 
 def release_timestamp(value: object) -> datetime | None:

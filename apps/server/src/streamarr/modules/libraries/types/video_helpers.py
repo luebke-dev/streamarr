@@ -23,18 +23,6 @@ VIDEO_EXTENSIONS = {
 }
 
 
-def safe_library_child_path(root: str | Path, *parts: str | Path) -> Path | None:
-    """Resolve a path under a library root and reject path traversal."""
-    library_root = Path(root).resolve()
-    candidate = library_root
-    for part in parts:
-        candidate = candidate / part
-    resolved = candidate.resolve()
-    if not resolved.is_relative_to(library_root):
-        return None
-    return resolved
-
-
 def scan_video_files(path: str) -> list[dict[str, Any]]:
     """Read directory entries and sizes in the same worker thread."""
     files = []

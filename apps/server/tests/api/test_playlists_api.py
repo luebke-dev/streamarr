@@ -14,6 +14,48 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.users.models.user import User
 
 
+def test_album_expansion_preserves_selected_song_within_device_limit():
+    from streamarr.modules.collections.routes.lists import (
+        PlaylistPlayOnDeviceRequest,
+        PlaylistQueueItem,
+        PlaylistQueueResponse,
+    )
+    from streamarr.modules.devices.schemas.device import MAX_PLAY_QUEUE_ITEMS
+
+    album = uuid.uuid4()
+    items = [
+        PlaylistQueueItem(
+            playlist_item_id=album,
+            media_item_guid=uuid.uuid4(),
+            item_type="music",
+            queue_index=i,
+            title="A" * 250,
+        )
+        for i in range(MAX_PLAY_QUEUE_ITEMS * 2 + 5)
+    ]
+    for selected in (0, 3, MAX_PLAY_QUEUE_ITEMS, len(items) - 2):
+        queue = PlaylistQueueResponse(
+            playlist_id=uuid.uuid4(),
+            playlist_name="Anthology",
+            start_index=selected,
+            items=items,
+            total=len(items),
+        )
+        sent = queue.for_device(
+            PlaylistPlayOnDeviceRequest(device_id="desktop", start_position_seconds=40)
+        )
+        assert len(sent.items) == MAX_PLAY_QUEUE_ITEMS
+        assert (
+            sent.items[sent.start_index].media_guid == items[selected].media_item_guid
+        )
+        assert (
+            sent.items[sent.start_index + 1].media_guid
+            == items[selected + 1].media_item_guid
+        )
+        assert len(sent.items[0].media_title) == 200
+        assert sent.start_position_seconds == 40
+
+
 class _FakeRemoteControlManager:
     def __init__(self):
         self.calls = []
@@ -169,6 +211,98 @@ class TestPlaylists:
         )
 
         assert resp.status_code == 404
+
+    async def test_music_playlist_expands_visible_tracks_without_expanding_public_access(
+        self,
+        client: AsyncClient,
+        db_session: AsyncSession,
+        user_headers,
+        test_user: User,
+    ):
+        artist = await _create_media_item(
+            db_session,
+            title="Orchid",
+            media_type=MediaType.ARTISTS,
+        )
+        album = await _create_media_item(
+            db_session,
+            title="Dawn",
+            media_type=MediaType.ALBUMS,
+            parent_guid=artist.guid,
+        )
+        shared = dict(
+            parent_guid=album.guid,
+            media_type=MediaType.SONGS,
+            availability_status=AvailabilityStatus.AVAILABLE,
+        )
+        await _create_media_item(
+            db_session,
+            title="Second disc",
+            **shared,
+            sequence_number=1,
+            extra_data={
+                "disc_number": 2,
+                "album": "Dawn",
+                "artist": "Orchid",
+                "duration_ms": 94000,
+            },
+        )
+        first = await _create_media_item(
+            db_session,
+            title="First disc",
+            **shared,
+            sequence_number=3,
+            extra_data={"disc_number": 1},
+        )
+        missing = await _create_media_item(
+            db_session,
+            title="Missing song",
+            parent_guid=album.guid,
+            media_type=MediaType.SONGS,
+        )
+        await _create_media_item(
+            db_session, title="Age restricted", **shared, min_age=18
+        )
+        test_user.parental_max_age = 12
+        await db_session.commit()
+        response = await client.post(
+            "/api/playlists",
+            headers=user_headers,
+            json={"name": "Records", "visibility": "public"},
+        )
+        base = f"/api/playlists/{response.json()['guid']}"
+        for media in (artist, album, missing):
+            added = await client.post(
+                f"{base}/items",
+                headers=user_headers,
+                json={"item_type": "music", "item_guid": str(media.guid)},
+            )
+            assert added.status_code in (200, 201), added.text
+
+        result = await client.get(
+            f"{base}/queue",
+            headers=user_headers,
+            params={"start_item_guid": str(album.guid)},
+        )
+        assert result.status_code == 200, result.text
+        queue = result.json()
+        titles = ["First disc", "Second disc"] * 2 + ["Missing song"]
+        assert [row["title"] for row in queue["items"]] == titles
+        assert queue["start_index"] == 2
+        assert queue["current_item"]["media_item_guid"] == str(first.guid)
+        track = queue["next_item"]
+        assert (track["artist"], track["album_title"], track["duration_seconds"]) == (
+            "Orchid",
+            "Dawn",
+            94,
+        )
+        assert track["parent_guid"] == str(album.guid)
+        anonymous = await client.get(f"{base}/queue")
+        assert [row["title"] for row in anonymous.json()["items"]] == [
+            "Orchid",
+            "Dawn",
+            "Missing song",
+        ]
 
     async def test_playlist_queue_uses_ordered_items(
         self,

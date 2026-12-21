@@ -23,7 +23,7 @@ async def test_song_failure_requires_every_link_to_be_blocked(db_session):
     db_session.add(
         MediaReleaseLink(
             media_release_guid=release.guid,
-            link_type="spotify",
+            link_type="nzb",
             link="a",
             blacklisted_reason="failed",
         )
@@ -31,7 +31,7 @@ async def test_song_failure_requires_every_link_to_be_blocked(db_session):
     await db_session.flush()
     assert await song_sources_failed(db_session, song.guid)
     db_session.add(
-        MediaReleaseLink(media_release_guid=release.guid, link_type="spotify", link="b")
+        MediaReleaseLink(media_release_guid=release.guid, link_type="nzb", link="b")
     )
     await db_session.flush()
     assert not await song_sources_failed(db_session, song.guid)

@@ -731,10 +731,10 @@ class TestDownloadService:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_extract_external_id_spotdl(self):
+    async def test_extract_external_id_usenet_downloader(self):
         svc = self._make_service()
         downloader = MagicMock()
-        downloader.type = "SpotDL"
+        downloader.type = "usenet_downloader"
 
         result = await svc.extract_external_id_from_response(
             downloader, {"job_id": "job-42"}
@@ -742,10 +742,10 @@ class TestDownloadService:
         assert result == "job-42"
 
     @pytest.mark.asyncio
-    async def test_extract_external_id_spotdl_missing(self):
+    async def test_extract_external_id_usenet_downloader_missing(self):
         svc = self._make_service()
         downloader = MagicMock()
-        downloader.type = "SpotDL"
+        downloader.type = "usenet_downloader"
 
         result = await svc.extract_external_id_from_response(downloader, {})
         assert result is None
@@ -1002,17 +1002,6 @@ class TestDownloadService:
         result = await svc.update_downloads_from_client(downloader, mock_client)
 
         assert len(result.failed) == 1
-
-    @pytest.mark.asyncio
-    async def test_add_music_download_no_spotdl(self):
-        mock_db = AsyncMock()
-        svc = self._make_service(db=mock_db)
-
-        downloader = MagicMock()
-        downloader.type = "sabnzbd"
-
-        result = await svc.add_music_download("guid", [downloader])
-        assert result is None
 
     @pytest.mark.asyncio
     async def test_blacklist_download_no_release_link(self):

@@ -42,17 +42,6 @@ KNOWN_DOWNLOADER_TYPES = [
         config_schema={},
     ),
     DownloaderTypeInfo(
-        domain="spotdl",
-        name="SpotDL",
-        description="Spotify music downloader",
-        config_schema={},
-    ),
-    # The two downloaders that ship with Streamarr itself (downloaders/usenet,
-    # downloaders/torrent). DownloaderService.get_client() has always been able
-    # to build them, but they were missing from this list, so the admin UI could
-    # not create them - only an API call could, which is how this instance was
-    # set up.
-    DownloaderTypeInfo(
         domain="usenet_downloader",
         name="Streamarr Usenet",
         description="Built-in NNTP downloader (downloaders/usenet)",
@@ -90,7 +79,6 @@ async def list_downloaders(db: DatabaseSession, current_user: CurrentSuperuser):
 _INTERNAL = {
     "usenet_downloader": ("usenet", "http://usenet-downloader:3000"),
     "torrent_downloader": ("torrent", "http://torrent-downloader:3000"),
-    "spotdl": ("spotify", "http://spotdl:3000"),
 }
 
 
@@ -115,14 +103,8 @@ async def _probe(client: httpx.AsyncClient, plugin: DownloaderTypeInfo) -> Inter
             data = response.json()
             if not isinstance(data, dict) or data.get("status") != "ok":
                 return result
-            if plugin.domain == "spotdl":
-                result.detected = response.status_code in (200, 503) and data.get("spotify") in (
-                    "connected", "absent", "invalid"
-                )
-                result.ready = response.status_code == 200 and data.get("spotify") == "connected"
-            else:
-                result.detected = response.status_code == 200
-                result.ready = result.detected and data.get("configured", True) is True
+            result.detected = response.status_code == 200
+            result.ready = result.detected and data.get("configured", True) is True
     except (TimeoutError, httpx.HTTPError, ValueError):
         pass
     return result

@@ -6,6 +6,18 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from streamarr.shared.remote_control import (
+    MAX_PLAY_MEDIA_TITLE,
+    MAX_PLAY_QUEUE_ITEMS,
+    DeviceSessionPlayCommand,
+    RemoteControlCommand,
+)
+from streamarr.shared.remote_control import (
+    DeviceSessionPlayQueueCreate as DeviceSessionPlayQueueCreate,
+)
+from streamarr.shared.remote_control import (
+    DeviceSessionPlayQueueItem as DeviceSessionPlayQueueItem,
+)
 from streamarr.shared.schemas import BaseSchema
 
 
@@ -78,34 +90,6 @@ class DeviceAdminListResponse(BaseModel):
     page_size: int
 
 
-RemoteControlCommand = Literal[
-    "play",
-    "pause",
-    "resume",
-    "stop",
-    "seek",
-    "volume",
-    "mute",
-    "next",
-    "previous",
-    "skip_forward",
-    "skip_backward",
-    "play_media",
-    "play_command",
-    "play_queue",
-    "message",
-    "browse",
-]
-
-DeviceSessionPlayCommand = Literal[
-    "play_now",
-    "play_next",
-    "play_last",
-    "play_instant_mix",
-    "play_shuffle",
-]
-
-
 class DeviceCommandCreate(BaseModel):
     """Remote-control command to send to a connected device."""
 
@@ -128,26 +112,8 @@ class DeviceSessionPlayMediaCreate(BaseModel):
 
     media_guid: uuid.UUID
     media_type: str | None = Field(default=None, max_length=50)
-    media_title: str | None = Field(default=None, max_length=200)
+    media_title: str | None = Field(default=None, max_length=MAX_PLAY_MEDIA_TITLE)
     file_guid: uuid.UUID | None = None
-    from_device_id: str | None = Field(default=None, max_length=255)
-
-
-class DeviceSessionPlayQueueItem(BaseModel):
-    """One item in a remote play queue command."""
-
-    media_guid: uuid.UUID
-    media_type: str | None = Field(default=None, max_length=50)
-    media_title: str | None = Field(default=None, max_length=200)
-    file_guid: uuid.UUID | None = None
-
-
-class DeviceSessionPlayQueueCreate(BaseModel):
-    """Ordered playback queue request for a connected device session."""
-
-    items: list[DeviceSessionPlayQueueItem] = Field(min_length=1, max_length=500)
-    start_index: int = Field(default=0, ge=0)
-    start_position_seconds: int | None = Field(default=None, ge=0)
     from_device_id: str | None = Field(default=None, max_length=255)
 
 
@@ -155,7 +121,7 @@ class DeviceSessionPlayCommandCreate(BaseModel):
     """Compatible play instruction for a connected device session."""
 
     media_type: Literal["audio"] | None = None
-    item_ids: list[uuid.UUID] = Field(min_length=1, max_length=500)
+    item_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_PLAY_QUEUE_ITEMS)
     play_command: DeviceSessionPlayCommand = "play_now"
     start_position_seconds: int | None = Field(default=None, ge=0)
     start_position_ticks: int | None = Field(default=None, ge=0)

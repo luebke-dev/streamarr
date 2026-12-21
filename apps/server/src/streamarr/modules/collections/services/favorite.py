@@ -2,7 +2,7 @@ import logging
 import uuid
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -68,12 +68,12 @@ class FavoriteService:
         return media_item
 
     async def resolve_root_item(self, media_item: MediaItem) -> MediaItem:
-        """Walk up the parent chain and return the root (top-level) media item.
+        """Keep music favorites independent. Other types use the series or root item.
 
         Loads up to 3 ancestor levels in a single batch query using a recursive
         CTE, avoiding the N+1 pattern of one query per level.
         """
-        if media_item.parent_guid is None:
+        if media_item.parent_guid is None or category_for(media_item.media_type) == "MUSIC":
             return media_item
 
         from sqlalchemy import literal_column
@@ -254,10 +254,12 @@ class FavoriteService:
         ParentItem = aliased(MediaItem)
         RootItem = aliased(MediaItem)
 
-        poster_col = func.coalesce(
-            RootItem.poster_path,
-            ParentItem.poster_path,
-            MediaItem.poster_path,
+        poster_col = case(
+            (
+                MediaItem.media_type.in_(media_types_for_library("MUSIC")),
+                func.coalesce(MediaItem.poster_path, ParentItem.poster_path, RootItem.poster_path),
+            ),
+            else_=func.coalesce(RootItem.poster_path, ParentItem.poster_path, MediaItem.poster_path),
         )
 
         query = (

@@ -4,6 +4,7 @@ import asyncio
 import logging
 from abc import ABC, abstractmethod
 from typing import Any
+from xml.etree import ElementTree
 
 import httpx
 
@@ -17,6 +18,51 @@ class IndexerError(Exception):
     """Raised when an indexer call fails non-retryably (HTTP error, rate-limit,
     or exhausted retries). Subclassing the bare Exception keeps the public
     surface small; callers branch on the message string today."""
+
+
+class UnsupportedSearchError(IndexerError):
+    """The indexer explicitly does not support a search function."""
+
+
+class _FeedBuilder(ElementTree.TreeBuilder):
+    def doctype(self, *args):
+        raise IndexerError("Unexpected document type in indexer feed")
+
+
+def _rss_payload(content: bytes) -> dict[str, Any]:
+    """Torznab servers can return namespaced RSS even when asked for JSON."""
+    if len(content) > 8 * 1024 * 1024:
+        raise IndexerError("Oversized indexer feed")
+    try:
+        root = ElementTree.fromstring(
+            content, parser=ElementTree.XMLParser(target=_FeedBuilder())
+        )
+    except (ElementTree.ParseError, ValueError, LookupError) as exc:
+        raise IndexerError("Invalid indexer feed") from exc
+
+    def decode(element, depth=0):
+        if depth > 12:
+            raise IndexerError("Unexpected nesting in indexer feed")
+        if not len(element) and not element.attrib:
+            return element.text or ""
+        obj = {"@attributes": element.attrib} if element.attrib else {}
+        for child in element:
+            key = child.tag.rsplit("}", 1)[-1]
+            value = decode(child, depth + 1)
+            if key not in obj:
+                obj[key] = value
+            elif isinstance(obj[key], list):
+                obj[key].append(value)
+            else:
+                obj[key] = [obj[key], value]
+        return obj
+
+    name = root.tag.rsplit("}", 1)[-1]
+    if name == "error":
+        return {"error": decode(root)}
+    if name not in ("rss", "caps"):
+        raise IndexerError("Unexpected indexer response")
+    return decode(root) or {}
 
 
 class IndexerBase(ABC):
@@ -90,7 +136,15 @@ class IndexerBase(ABC):
                     },
                 )
                 response.raise_for_status()
-                return response.json()
+                if response.content.lstrip(b"\xef\xbb\xbf \n\t\r").startswith(b"<"):
+                    return _rss_payload(response.content)
+                try:
+                    data = response.json()
+                except ValueError as exc:
+                    raise IndexerError("Invalid indexer response") from exc
+                if not isinstance(data, dict):
+                    raise IndexerError("Unexpected indexer response")
+                return data
 
             except httpx.TimeoutException:
                 logger.warning(
@@ -99,6 +153,8 @@ class IndexerBase(ABC):
                 )
             except httpx.HTTPStatusError as e:
                 logger.warning("Indexer HTTP failure: %s", e.response.status_code)
+                if function == "music" and e.response.status_code in {400, 404, 405, 501}:
+                    raise UnsupportedSearchError("Audio search unavailable") from e
                 if e.response.status_code == 429:
                     logger.warning("Rate limited by %s", self.id)
                     raise IndexerError(

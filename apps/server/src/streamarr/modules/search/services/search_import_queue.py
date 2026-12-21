@@ -1,22 +1,7 @@
-"""
-Import-queue and locking behaviour for the search service.
-
-This module extracts the *import-queue* responsibility out of the search God
-module (``streamarr.modules.search.services.search``): Redis import locks, the background
-import-queue dispatch, and the per-provider synchronous import fetchers.
-
-The behaviour is intentionally identical to the original ``SearchService``
-methods — this is a pure move. ``SearchService`` mixes this class in, so all
-methods bind to the same instance (``self``) and keep sharing the client
-cache, DB session and Redis connection held on the facade. Cross-cutting
-helpers that stay on the facade (``_get_redis``, ``_get_*_client``,
-``_exists_in_library``, ``_resolve_hit_provider`` …) are reached via ``self``.
-"""
+"""Shared background import locks and dispatch for search results."""
 
 import logging
 from typing import Any, TypedDict
-
-from sqlalchemy import select
 
 from streamarr.modules.search.schemas.search import SearchType
 
@@ -72,8 +57,6 @@ class SearchImportQueueMixin:
     async def _dispatch_import(hit_type, hit: dict, external_id) -> None:
         """Send a single item to the appropriate import worker task."""
         from streamarr.modules.metadata.tasks import (
-            import_album,
-            import_artist,
             import_book,
             import_game,
             import_movie,
@@ -92,13 +75,6 @@ class SearchImportQueueMixin:
         elif hit_type == SearchType.GAMES:
             await import_game.kiq(external_id)
             logger.debug("Queued game import: IGDB %s", external_id)
-        elif hit_type == SearchType.MUSIC:
-            if hit.get("music_type") == "artist":
-                await import_artist.kiq(external_id)
-                logger.debug("Queued artist import: Spotify %s", external_id)
-            else:
-                await import_album.kiq(external_id)
-                logger.debug("Queued album import: Spotify %s", external_id)
 
     async def _queue_imports(self, hits: list[dict], search_type: SearchType) -> None:
         """
@@ -118,9 +94,8 @@ class SearchImportQueueMixin:
                     continue
                 external_id, provider, type_str, media_type = resolved
 
-                # Spotify suggestions can fan out into hundreds of album/track calls.
-                # get-or-import handles the artist the user actually opens.
-                if provider == "spotify":
+                # Import only the music that the user explicitly opens.
+                if type_str == "MUSIC":
                     continue
                 if type_str not in active_types:
                     logger.info(
@@ -198,145 +173,3 @@ class SearchImportQueueMixin:
             await media_service.set_genres(media_item.guid, genres, commit=False)
 
         return media_item
-
-    async def _import_spotify_album(self, external_id, media_service) -> Any:
-        """Fetch and persist an album from Spotify. Returns the new MediaItem."""
-        from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
-
-        spotify = await self._get_spotify_client()
-        if not spotify:
-            logger.error("Spotify client not available for synchronous import")
-            return None
-
-        details = await spotify.get_album_details(str(external_id))
-        if not details:
-            logger.error("Spotify returned no details for album %s", external_id)
-            return None
-
-        release_date = self._parse_spotify_date(details.get("release_date"))
-
-        artists = details.get("artists", [])
-        artist_names = [a.get("name") for a in artists if a.get("name")]
-        description = ", ".join(artist_names) if artist_names else None
-
-        media_item = await media_service.create_media_item(
-            media_type=MediaType.ALBUMS,
-            title=details.get("name", "Unknown"),
-            description=description,
-            release_date=release_date,
-            poster_path=self._spotify_image_url(details.get("images", [])),
-            availability_status=AvailabilityStatus.DOWNLOADABLE,
-            commit=False,
-        )
-
-        await media_service.add_external_id(
-            media_item_guid=media_item.guid,
-            provider="spotify",
-            external_id=str(external_id),
-            commit=False,
-        )
-
-        # Spotify rarely populates genres at album level;
-        # fall back to the primary artist's genres.
-        genres = details.get("genres", [])
-        if not genres and artists:
-            primary_artist_id = artists[0].get("id")
-            if primary_artist_id:
-                artist_details = await spotify.get_artist_details(primary_artist_id)
-                genres = artist_details.get("genres", [])
-        if genres:
-            await media_service.set_genres(media_item.guid, genres, commit=False)
-
-        return media_item
-
-    async def _import_spotify_artist(self, external_id, media_service) -> Any:
-        """Fetch and persist an artist from Spotify. Returns the new MediaItem."""
-        from streamarr.modules.media.models.media import AvailabilityStatus, MediaType
-
-        spotify = await self._get_spotify_client()
-        if not spotify:
-            logger.error("Spotify client not available for synchronous import")
-            return None
-
-        details = await spotify.get_artist_details(str(external_id))
-        if not details:
-            logger.error("Spotify returned no details for artist %s", external_id)
-            return None
-
-        media_item = await media_service.create_media_item(
-            media_type=MediaType.ARTISTS,
-            title=details.get("name", "Unknown"),
-            poster_path=self._spotify_image_url(details.get("images", [])),
-            availability_status=AvailabilityStatus.DOWNLOADABLE,
-            commit=False,
-        )
-
-        await media_service.add_external_id(
-            media_item_guid=media_item.guid,
-            provider="spotify",
-            external_id=str(external_id),
-            commit=False,
-        )
-
-        genres = details.get("genres", [])
-        if genres:
-            await media_service.set_genres(media_item.guid, genres, commit=False)
-
-        # Queue album imports for this artist in the background
-        try:
-            from streamarr.modules.metadata.tasks import (
-                import_album as import_album_task,
-            )
-
-            artist_albums = await spotify.get_artist_albums(str(external_id), limit=20)
-            for album in artist_albums:
-                album_id = album.get("id")
-                if album_id:
-                    await import_album_task.kiq(album_id)
-        except Exception as e:
-            logger.warning("Failed to queue artist album imports: %s", e)
-
-        return media_item
-
-    async def _import_spotify_song(self, external_id) -> ImportedItem | None:
-        """Import a song by importing its parent album, then look up the track."""
-        from streamarr.modules.media.models.media import (
-            MediaExternalId,
-            MediaItem,
-            MediaType,
-        )
-
-        spotify = await self._get_spotify_client()
-        if not spotify:
-            logger.error("Spotify client not available for synchronous import")
-            return None
-
-        track_details = await spotify.get_track_details(str(external_id))
-        if not track_details:
-            logger.error("Spotify returned no details for track %s", external_id)
-            return None
-
-        album_spotify_id = track_details.get("album", {}).get("id")
-        if not album_spotify_id:
-            logger.error("Track %s has no parent album", external_id)
-            return None
-
-        # Import the full album hierarchy (creates artist -> album -> songs)
-        from streamarr.modules.metadata.tasks import import_album as _sync_import_album
-        await _sync_import_album(album_spotify_id)
-
-        result = await self.db.execute(
-            select(MediaItem.guid)
-            .join(MediaExternalId)
-            .where(MediaExternalId.external_id == str(external_id))
-            .where(MediaExternalId.provider == "spotify")
-            .where(MediaItem.media_type == MediaType.SONGS)
-            .limit(1)
-        )
-        row = result.first()
-        if row:
-            await self.db.commit()
-            return {"guid": str(row[0]), "library_guid": None}
-
-        logger.error("Song %s not found after album import", external_id)
-        return None

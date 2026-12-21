@@ -14,7 +14,7 @@ Run `bash tests/installation/test-installer.sh` from the repository root for off
 
 The Quadlet model is the leanest single-host option and ships **SABnzbd as its
 only downloader**. It intentionally does **not** include the Rust
-spotdl/torrent/usenet downloader services or the backend nginx proxy that the
+torrent/usenet downloader services or the backend nginx proxy that the
 Docker Compose (prod) and Helm models run — the backend unit publishes port
 8000 directly. If you need the full downloader set or the proxy, use the Docker
 Compose prod model or Helm. Bringing the quadlets to full parity is deferred;

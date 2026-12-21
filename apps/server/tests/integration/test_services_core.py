@@ -743,20 +743,20 @@ class TestExtractExternalId:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_spotdl_extracts_job_id(self, db_session: AsyncSession):
+    async def test_torrent_downloader_extracts_job_id(self, db_session: AsyncSession):
         svc = _download_service(db_session)
         dl = MagicMock(spec=Downloader)
-        dl.type = "SpotDL"
+        dl.type = "torrent_downloader"
         result = await svc.extract_external_id_from_response(
             dl, {"job_id": "job-xyz"}
         )
         assert result == "job-xyz"
 
     @pytest.mark.asyncio
-    async def test_spotdl_returns_none_without_job_id(self, db_session: AsyncSession):
+    async def test_torrent_downloader_returns_none_without_job_id(self, db_session: AsyncSession):
         svc = _download_service(db_session)
         dl = MagicMock(spec=Downloader)
-        dl.type = "SpotDL"
+        dl.type = "torrent_downloader"
         result = await svc.extract_external_id_from_response(dl, {})
         assert result is None
 
@@ -879,41 +879,6 @@ class TestAddMediaDownload:
         assert pending.status == "pending"  # still retryable
         assert pending.error_reason
         assert "ReadTimeout" in pending.error_reason
-
-
-# ===========================================================================
-# DownloadService -- add_music_download
-# ===========================================================================
-
-
-class TestMusicDownloadWrapper:
-    @pytest.mark.asyncio
-    async def test_add_music_download_filters_spotdl(
-        self, db_session: AsyncSession
-    ):
-        """add_music_download filters to only spotdl downloaders."""
-        svc = _download_service(db_session)
-
-        sab = MagicMock(spec=Downloader)
-        sab.type = "sabnzbd"
-        spotdl = MagicMock(spec=Downloader)
-        spotdl.type = "spotdl"
-
-        with patch.object(
-            svc, "add_media_download", new_callable=AsyncMock, return_value=None
-        ) as mock_add:
-            await svc.add_music_download("guid3", [sab, spotdl])
-            mock_add.assert_awaited_once_with("guid3", [spotdl], "music", None)
-
-    @pytest.mark.asyncio
-    async def test_add_music_download_no_spotdl_returns_none(
-        self, db_session: AsyncSession
-    ):
-        svc = _download_service(db_session)
-        sab = MagicMock(spec=Downloader)
-        sab.type = "sabnzbd"
-        result = await svc.add_music_download("guid4", [sab])
-        assert result is None
 
 
 # ===========================================================================

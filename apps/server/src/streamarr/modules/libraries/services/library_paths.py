@@ -6,6 +6,8 @@ import asyncio
 import json
 import logging
 import os
+import shutil
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -100,3 +102,38 @@ def library_file_stats(
     except OSError as exc:
         logger.error("Error reading library stats for %s: %s", path, exc)
     return stats
+
+
+def place(src: Path, dest: Path, link: bool) -> Path:
+    """Never overwrite the existing version, even when both names are identical."""
+    if dest.exists():
+        dest = dest.with_name(f"{dest.stem}.{uuid.uuid4().hex[:12]}{dest.suffix}")
+    if link:
+        try:
+            os.link(src, dest)
+            return dest
+        except FileExistsError:
+            raise
+        except OSError:
+            pass  # cross-filesystem or mount without hardlinks
+    tmp = dest.with_name(f".{uuid.uuid4().hex}.part")
+    try:
+        shutil.copy2(src, tmp)
+        if dest.exists():
+            raise FileExistsError(dest)
+        os.replace(tmp, dest)
+        return dest
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def safe_library_child_path(root: str | Path, *parts: str | Path) -> Path | None:
+    """Resolve a path under a library root and reject path traversal."""
+    library_root = Path(root).resolve()
+    candidate = library_root
+    for part in parts:
+        candidate = candidate / part
+    resolved = candidate.resolve()
+    if not resolved.is_relative_to(library_root):
+        return None
+    return resolved

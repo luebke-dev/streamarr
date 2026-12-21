@@ -636,70 +636,36 @@ class ReleaseParser:
             "Artist - Album - 2024 - FLAC - GROUP"
         """
         original = release_title
-        title = release_title
+        title = re.sub(r"[._]+", " ", release_title).strip()
+        audio_format = cls.extract_audio_format(title)
+        bitrate = cls.extract_bitrate(title)
+        years = list(cls.YEAR_PATTERN.finditer(title))
+        year = int(years[-1].group(1)) if years else None
 
-        # Remove file extension
-        title = cls.CONTAINER_PATTERN.sub("", title)
-
-        # Remove release group at end
-        title = cls.RELEASE_GROUP_PATTERN.sub("", title)
-
-        # Extract audio format
-        audio_format = None
-        fmt_match = cls.AUDIO_FORMAT_PATTERN_MUSIC.search(title)
-        if fmt_match:
-            audio_format = fmt_match.group(1).upper()
-
-        # Extract bitrate
-        bitrate = None
-        br_match = cls.BITRATE_PATTERN.search(title)
-        if br_match:
-            bitrate = br_match.group(1) or br_match.group(2)
-            if bitrate and bitrate.isdigit():
-                bitrate = f"{bitrate}kbps"
-
-        # Extract year
-        year = None
-        year_match = cls.YEAR_PATTERN.search(title)
-        if year_match:
-            year = int(year_match.group(1))
-
-        # Remove technical tokens (format, bitrate, year, brackets)
+        # A plain trailing "-word" can belong to the artist/song. Strip scene
+        # groups only after a technical suffix, preserving e.g. "Re-Entry".
+        title = re.sub(
+            r"(?i)(?<=[\]\)])-[a-z\d]+$|(?<=\d{4})-[a-z][a-z\d]*$",
+            "", title,
+        ) if not audio_format else title
+        if audio_format:
+            title = re.sub(
+                rf"(?i)(\b{re.escape(audio_format)}\b(?:[\s-]+(?:WEB|CD|VBR|CBR|\d{{4}}|\d+k))*)-[a-z][a-z0-9]*$",
+                r"\1", title,
+            )
         cleaned = re.sub(
-            r"\[.*?\]|\((?:\d{4}|FLAC|MP3|AAC|WEB|CD|Vinyl|Lossless|320kbps?|256kbps?|V0|VBR|CBR)\)",
-            "",
-            title,
-            flags=re.IGNORECASE,
+            r"(?i)\[(?:[^]]*\b(?:FLAC|MP3|AAC|ALAC|OGG|Opus|M4A|WAV|WEB|CD|Lossless|VBR|CBR|\d{4})\b[^]]*)\]"
+            r"|\((?:\d{4}|FLAC|MP3|AAC|WEB|CD|Vinyl|Lossless|320kbps?|256kbps?|V0|VBR|CBR)\)",
+            " ", title,
         )
-        # Remove format/bitrate/year tokens from the remaining string
-        cleaned = cls.AUDIO_FORMAT_PATTERN_MUSIC.sub("", cleaned)
-        cleaned = cls.BITRATE_PATTERN.sub("", cleaned)
-        cleaned = re.sub(r"\b(WEB|CD|Vinyl|Retail|SCENE)\b", "", cleaned, flags=re.IGNORECASE)
-
-        # Try to split on "Artist - Title" separator
+        cleaned = cls.AUDIO_FORMAT_PATTERN_MUSIC.sub(" ", cleaned)
+        cleaned = cls.BITRATE_PATTERN.sub(" ", cleaned)
+        cleaned = re.sub(r"(?i)\b(WEB|CD|Vinyl|Retail|SCENE|\d+CD|Dis[ck]\s*\d+)\b", " ", cleaned)
         parts = cls.MUSIC_SEPARATOR_RE.split(cleaned, maxsplit=1)
-        if len(parts) >= 2:
-            artist = parts[0].strip()
-            album_title = parts[1].strip()
-        else:
-            # No separator — try dot/underscore separator
-            cleaned_dots = re.sub(r"[._]+", " ", cleaned)
-            parts = cls.MUSIC_SEPARATOR_RE.split(cleaned_dots, maxsplit=1)
-            if len(parts) >= 2:
-                artist = parts[0].strip()
-                album_title = parts[1].strip()
-            else:
-                # Can't split — use whole string as title, empty artist
-                artist = ""
-                album_title = cleaned_dots.strip()
-
-        # Clean up whitespace
-        artist = re.sub(r"\s+", " ", artist).strip()
-        album_title = re.sub(r"\s+", " ", album_title).strip()
-
-        # Remove trailing year/noise from album title
-        album_title = re.sub(r"\s*\(?\d{4}\)?\s*$", "", album_title).strip()
-        album_title = re.sub(r"\s*[-–]\s*$", "", album_title).strip()
+        artist = parts[0].strip() if len(parts) == 2 else ""
+        album_title = " ".join(parts[-1].split()).strip(" -–—")
+        # Strip only a suffix, never an entirely numeric title like "1989".
+        album_title = re.sub(r"(?<=\S)[\s-]+(?:19|20)\d{2}$", "", album_title).strip(" -–—")
 
         result = ParsedMusicRelease(
             artist=artist,

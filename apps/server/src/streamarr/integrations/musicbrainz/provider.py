@@ -10,94 +10,180 @@ Cover art is fetched from the Cover Art Archive (coverartarchive.org).
 
 import asyncio
 import logging
+import time
 from typing import Any
+from uuid import UUID
 
 import httpx
+from redis.exceptions import RedisError
 
+from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.modules.metadata.providers.base import MetadataBase
+from streamarr.modules.metadata.providers.response_cache import CatalogCache
+from streamarr.modules.music.services.tracks import music_key, music_query_words
 
 logger = logging.getLogger(__name__)
 
-# MusicBrainz requires 1 req/s rate limiting. The lock keeps two concurrent
-# coroutines from racing the timestamp check and each firing a request in the
-# same second.
-_RATE_LIMIT_DELAY = 1.1  # seconds between requests
+_RATE_LIMIT_DELAY = 1.1
+_USER_AGENT = "Streamarr/1.0 (https://github.com/luebke-dev/streamarr)"
 _last_request_time = 0.0
-_rate_limit_lock = asyncio.Lock()
+_response_cache = CatalogCache()
+
+
+def _phrase(text: str) -> str:
+    """Search literal names, including quotes and Lucene operators."""
+    return '"' + " ".join(text.split()).replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def _title_query(text: str, artist: str | None = None) -> str:
+    if artist:
+        return f"{_phrase(text)} AND artist:{_phrase(artist)}"
+    # The default index searches the title. Also try artist + title in either
+    # order without spending another request per word or losing title-only hits.
+    clauses = [_phrase(text)]
+    words = music_query_words(text)
+    if 1 < len(words) <= 7 and len(text.encode()) <= 96:
+        for i in range(1, len(words)):
+            left = _phrase(" ".join(words[:i]))
+            right = _phrase(" ".join(words[i:]))
+            clauses.extend(
+                (f"(artist:{left} AND {right})^3", f"({left} AND artist:{right})^3")
+            )
+    return " OR ".join(clauses)
+
+
+def _edition_order(release: dict) -> tuple:
+    group = release["release-group"]
+    return (
+        release.get("status") != "Official",
+        group.get("primary-type") != "Album",
+        bool(group.get("secondary-types")),
+        release.get("date") or "9999",
+    )
+
+
+def valid_mbid(value: object) -> str | None:
+    try:
+        return str(UUID(str(value)))
+    except ValueError:
+        return None
+
+
+async def _reserve_request() -> bool:
+    """Share the public service's quota across API processes and workers."""
+    global _last_request_time
+    deadline = time.monotonic() + 6
+    while time.monotonic() < deadline:
+        delay = _last_request_time + _RATE_LIMIT_DELAY - time.monotonic()
+        if delay > 0:
+            await asyncio.sleep(delay)
+            continue
+        try:
+            redis = await get_redis()
+            if not await redis.set("metadata:musicbrainz:rate", "1", nx=True, px=1100):
+                await asyncio.sleep(0.25)
+                continue
+        except (RedisError, OSError):
+            if time.monotonic() - _last_request_time < _RATE_LIMIT_DELAY:
+                continue
+        _last_request_time = time.monotonic()
+        return True
+    return False
+
+
+def _credit(row: dict) -> str:
+    return "".join(
+        (credit.get("name") or (credit.get("artist") or {}).get("name") or "")
+        + (credit.get("joinphrase") or "")
+        for credit in row.get("artist-credit") or []
+        if isinstance(credit, dict)
+    ).strip()
 
 
 class MusicBrainz(MetadataBase):
     def __init__(
         self,
         client: httpx.AsyncClient | None = None,
+        *,
+        disabled: bool = False,
+        include_global_search: bool = False,
     ) -> None:
+        self.disabled = disabled
+        self.include_global_search = include_global_search
         self.base_url = "https://musicbrainz.org/ws/2"
-        self.cover_art_url = "https://coverartarchive.org"
         self.client = client or make_async_client()
 
     def get_name(self) -> str:
         return "MusicBrainz"
 
     def get_config_schema(self) -> dict[str, Any]:
-        return {}
+        return {
+            "disabled": {
+                "type": "boolean",
+                "label": "Disable MusicBrainz lookups",
+                "required": False,
+            },
+            "include_global_search": {
+                "type": "boolean",
+                "label": "Also send general searches to MusicBrainz",
+                "required": False,
+            },
+        }
 
     async def _request(
         self, endpoint: str, params: dict | None = None
     ) -> dict[str, Any]:
-        """Make a rate-limited request to the MusicBrainz API."""
-        import time
-
-        global _last_request_time
-
-        # Rate limiting: 1 request per second. The async lock serialises the
-        # check-then-update so two coroutines can't both see "elapsed > delay"
-        # and fire simultaneously.
-        async with _rate_limit_lock:
-            now = time.monotonic()
-            elapsed = now - _last_request_time
-            if elapsed < _RATE_LIMIT_DELAY:
-                await asyncio.sleep(_RATE_LIMIT_DELAY - elapsed)
-            _last_request_time = time.monotonic()
-
-        if params is None:
-            params = {}
-        params["fmt"] = "json"
-
-        try:
-            response = await self.client.get(
-                f"{self.base_url}/{endpoint}",
-                params=params,
-                headers={
-                    "User-Agent": "streamarr.media/1.0 (https://streamarr.media)",
-                    "Accept": "application/json",
-                },
-                timeout=15.0,
-            )
-            response.raise_for_status()
-            return response.json()
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code == 503:
-                logger.warning("MusicBrainz rate limited, retrying after delay")
-                await asyncio.sleep(2.0)
-                return await self._request(endpoint, params)
-            logger.error("MusicBrainz API error on %s: %s", endpoint, e)
+        if self.disabled:
             return {}
-        except Exception as e:
-            logger.error("MusicBrainz request error on %s: %s", endpoint, e)
-            return {}
+        key = _response_cache.key(endpoint, params)
+        if cached := _response_cache.get(key):
+            return cached
+        for attempt in range(2):
+            if not await _reserve_request():
+                return {}
+            try:
+                response = await self.client.get(
+                    f"{self.base_url}/{endpoint}",
+                    params={**(params or {}), "fmt": "json"},
+                    headers={"User-Agent": _USER_AGENT, "Accept": "application/json"},
+                    timeout=6.0,
+                )
+                if not attempt and response.status_code in {429, 503}:
+                    wait = response.headers.get("Retry-After", "2")
+                    if not wait.isdecimal() or len(wait) > 2 or int(wait) > 4:
+                        return {}
+                    await asyncio.sleep(max(1, int(wait)))
+                    continue
+                response.raise_for_status()
+                result = response.json()
+                if not isinstance(result, dict):
+                    return {}
+                _response_cache.put(key, result)
+                return result
+            except (httpx.HTTPError, ValueError):
+                logger.warning(
+                    "MusicBrainz lookup unavailable for %s", endpoint.split("/")[0]
+                )
+                return {}
+        return {}
 
     # ==================== Search ====================
 
-    async def search_artists(
-        self, query: str, limit: int = 20
-    ) -> list[dict[str, Any]]:
+    async def _search_rows(self, endpoint: str, query: str, limit: int) -> list[dict]:
+        if self.disabled:
+            return []
+        result = await self._request(endpoint, {"query": query, "limit": limit})
+        rows = result.get(endpoint + "s")
+        if not isinstance(rows, list):
+            # Let the shared provider aggregator mark just this section as
+            # unavailable. A real, successful zero-hit result is an empty list.
+            raise ConnectionError(f"MusicBrainz {endpoint} search unavailable")
+        return [row for row in rows if isinstance(row, dict)]
+
+    async def search_artists(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         """Search for artists by name."""
-        result = await self._request(
-            "artist",
-            params={"query": query, "limit": limit},
-        )
-        artists = result.get("artists", [])
+        artists = await self._search_rows("artist", _phrase(query), limit)
         return [
             {
                 "name": a.get("name", ""),
@@ -115,32 +201,76 @@ class MusicBrainz(MetadataBase):
         self, query: str, artist: str | None = None, limit: int = 20
     ) -> list[dict[str, Any]]:
         """Search for albums (release groups) by name, optionally filtered by artist."""
-        q = query
-        if artist:
-            q = f'releasegroup:"{query}" AND artist:"{artist}"'
-
-        result = await self._request(
-            "release-group",
-            params={"query": q, "limit": limit},
+        groups = await self._search_rows(
+            "release-group", _title_query(query, artist), limit
         )
-        groups = result.get("release-groups", [])
         return [
             {
                 "title": rg.get("title", ""),
                 "mbid": rg.get("id", ""),
                 "primary_type": rg.get("primary-type", ""),
                 "first_release_date": rg.get("first-release-date", ""),
-                "artist_name": rg["artist-credit"][0]["name"]
-                if rg.get("artist-credit")
-                else "",
-                "artist_mbid": rg["artist-credit"][0]["artist"]["id"]
-                if rg.get("artist-credit")
-                and rg["artist-credit"][0].get("artist")
-                else "",
+                "artist_name": _credit(rg),
+                "artist_mbid": (
+                    (rg.get("artist-credit") or [{}])[0].get("artist") or {}
+                ).get("id"),
                 "score": rg.get("score", 0),
             }
             for rg in groups
         ]
+
+    async def search_tracks(self, query: str, limit: int = 15) -> list[dict[str, Any]]:
+        """A song belongs to an edition, so keep its release-group with the recording."""
+        # Prefer official albums without suppressing singles or live-only tracks.
+        studio = "" if "live" in music_key(query).split() else " AND NOT comment:live"
+        lookup = (
+            f"({_title_query(query)}) AND NOT video:true AND "
+            f"((status:official AND primarytype:album{studio})^3 OR *:*)"
+        )
+        recordings = await self._search_rows("recording", lookup, limit)
+        # MusicBrainz can return live and studio takes with the same title.
+        # Rank exact matches ahead of covers and prefer an original release.
+        wanted = music_key(query)
+        ranked = []
+        for recording in recordings:
+            releases = [
+                release
+                for release in recording.get("releases") or []
+                if valid_mbid(release.get("id"))
+                and valid_mbid((release.get("release-group") or {}).get("id"))
+            ]
+            if not releases:
+                continue
+            release = min(releases, key=_edition_order)
+            artist = _credit(recording)
+            name = recording.get("title") or ""
+            exact = wanted in (
+                music_key(name),
+                music_key(f"{artist} {name}"),
+                music_key(f"{name} {artist}"),
+            )
+            # A concert can appear as a bonus track on the original release
+            # group. Inspect the recording as well as the chosen edition.
+            live = "live" in music_key(recording.get("disambiguation") or "").split()
+            rank = (
+                (0, live and bool(studio), *_edition_order(release), -len(releases))
+                if exact
+                else (1,)
+            )
+            track = {
+                "title": name,
+                "disambiguation": recording.get("disambiguation"),
+                "mbid": recording.get("id"),
+                "score": recording.get("score"),
+                "artist_name": artist,
+                "album": release.get("title"),
+                "album_mbid": release["release-group"]["id"],
+                "release_mbid": release.get("id"),
+                "first_release_date": release.get("date"),
+            }
+            ranked.append((rank, track))
+        ranked.sort(key=lambda pair: pair[0])
+        return [track for _, track in ranked]
 
     # ==================== Details ====================
 
@@ -148,7 +278,7 @@ class MusicBrainz(MetadataBase):
         """Get detailed artist information by MBID."""
         result = await self._request(
             f"artist/{mbid}",
-            params={"inc": "tags+release-groups"},
+            params={"inc": "tags release-groups"},
         )
         if not result or "error" in result:
             return {}
@@ -181,7 +311,7 @@ class MusicBrainz(MetadataBase):
         """
         result = await self._request(
             f"release-group/{mbid}",
-            params={"inc": "artists+tags+releases"},
+            params={"inc": "artists tags releases"},
         )
         if not result or "error" in result:
             return {}
@@ -189,9 +319,18 @@ class MusicBrainz(MetadataBase):
         artists = result.get("artist-credit", [])
         artist_names = [a.get("name", "") for a in artists if a.get("name")]
 
-        # Get the first official release for track listing
-        releases = result.get("releases", [])
-        first_release_mbid = releases[0]["id"] if releases else None
+        releases = [
+            row for row in result.get("releases") or [] if valid_mbid(row.get("id"))
+        ]
+        preferred = min(
+            releases,
+            key=lambda row: (
+                row.get("status") != "Official",
+                row.get("date") or "9999",
+                row["id"],
+            ),
+            default={},
+        )
 
         return {
             "title": result.get("title", ""),
@@ -203,23 +342,25 @@ class MusicBrainz(MetadataBase):
             if artists and artists[0].get("artist")
             else "",
             "tags": [t.get("name") for t in result.get("tags", [])],
-            "first_release_mbid": first_release_mbid,
+            "first_release_mbid": preferred.get("id"),
+            "release_ids": [row["id"] for row in releases],
             "release_count": len(releases),
         }
 
-    async def get_album_tracks(self, release_group_mbid: str) -> list[dict[str, Any]]:
-        """Get tracks for an album by fetching the first release of the release-group."""
-        # First get the release group to find a release
-        rg = await self.get_album_details(release_group_mbid)
-        release_mbid = rg.get("first_release_mbid")
+    async def get_album_tracks(
+        self, release_group_mbid: str, *, release_mbid: str | None = None
+    ) -> list[dict[str, Any]]:
         if not release_mbid:
+            details = await self.get_album_details(release_group_mbid)
+            release_mbid = details.get("first_release_mbid")
+        if not valid_mbid(release_mbid):
             return []
-
-        # Fetch the release with recordings
         result = await self._request(
             f"release/{release_mbid}",
-            params={"inc": "recordings"},
+            params={"inc": "recordings artist-credits release-groups"},
         )
+        if (result.get("release-group") or {}).get("id") != release_group_mbid:
+            return []
         if not result or "error" in result:
             return []
 
@@ -230,7 +371,9 @@ class MusicBrainz(MetadataBase):
                 recording = track.get("recording", {})
                 tracks.append(
                     {
-                        "title": recording.get("title", track.get("title", "")),
+                        "title": track.get("title") or recording.get("title", ""),
+                        "artist": _credit(track) or _credit(recording),
+                        "track_mbid": track.get("id"),
                         "mbid": recording.get("id", ""),
                         "position": track.get("position", 0),
                         "disc_number": disc_number,
@@ -242,10 +385,18 @@ class MusicBrainz(MetadataBase):
 
     # ==================== Cover Art ====================
 
+    @staticmethod
+    def cover_url(release_group_mbid: str) -> str | None:
+        """Only issue URLs for known release-group identifiers."""
+        group = valid_mbid(release_group_mbid)
+        return (
+            f"https://coverartarchive.org/release-group/{group}/front-500"
+            if group
+            else None
+        )
+
     async def get_cover_art_url(self, release_group_mbid: str) -> str | None:
-        """Get the front cover art URL for a release group from Cover Art Archive."""
-        # Cover Art Archive redirects to the image — just build the URL
-        return f"{self.cover_art_url}/release-group/{release_group_mbid}/front-500"
+        return self.cover_url(release_group_mbid)
 
     # ==================== Search interface (MetadataBase) ====================
 
@@ -270,26 +421,14 @@ class MusicBrainz(MetadataBase):
 
     async def validate_config(self, config: dict[str, Any]) -> dict[str, Any]:
         """Validate MusicBrainz configuration (no credentials needed)."""
-        # Test connectivity by doing a simple search
-        try:
-            test_client = httpx.AsyncClient()
-            response = await test_client.get(
-                f"{self.base_url}/artist",
-                params={"query": "test", "limit": 1, "fmt": "json"},
-                headers={
-                    "User-Agent": "streamarr.media/1.0 (https://streamarr.media)",
-                },
-                timeout=10.0,
-            )
-            await test_client.aclose()
-            if response.status_code == 200:
-                return {"valid": True, "errors": []}
-            return {
-                "valid": False,
-                "errors": [f"MusicBrainz API returned status {response.status_code}"],
-            }
-        except Exception as e:
-            return {"valid": False, "errors": [f"Connection failed: {e}"]}
+        if config.get("disabled"):
+            return {"valid": True, "errors": []}
+        data = await self._request("artist", {"query": "Mozart", "limit": 1})
+        return (
+            {"valid": True, "errors": []}
+            if "artists" in data
+            else {"valid": False, "errors": ["MusicBrainz is not available"]}
+        )
 
 
 # Export plugin class for loader

@@ -797,6 +797,9 @@ async def get_media_item_children(
     order_by_sequence: bool = Query(
         True, description="Order by sequence number (season #, episode #, track #)"
     ),
+    tracks_only: bool = Query(
+        False, description="Flatten an artist's visible albums into tracks"
+    ),
 ):
     """
     Get child media items.
@@ -819,16 +822,26 @@ async def get_media_item_children(
         hide_age_denials=True,
     )
 
-    children = [
-        child
-        for child in await service.get_children(
-            parent_guid=item_guid, order_by_sequence=order_by_sequence
+    if tracks_only and parent.media_type in (MediaType.ARTISTS, MediaType.ALBUMS):
+        queues = await service.get_music_tracks_bulk(
+            [parent], current_user, permissions, order_by_sequence=order_by_sequence
         )
-        if can_read_media(current_user, permissions, child)
-    ]
+        children = queues.get(item_guid, [])
+    else:
+        children = [
+            child
+            for child in await service.get_children(
+                parent_guid=item_guid, order_by_sequence=order_by_sequence
+            )
+            if can_read_media(current_user, permissions, child)
+        ]
 
-    child_guids = [child.guid for child in children]
-    grandchild_counts = await MediaService(db).get_child_counts(child_guids)
+    child_guids = [
+        child.guid for child in children if child.media_type != MediaType.SONGS
+    ]
+    grandchild_counts = (
+        await MediaService(db).get_child_counts(child_guids) if child_guids else {}
+    )
 
     result = []
     for child in children:

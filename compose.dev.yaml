@@ -97,7 +97,6 @@ services:
       - ${BOOKS_DIR:-${DATA_DIR:-./data}/library/books}:/library/books:rw,z
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
-      - ${DATA_DIR:-./data}/spotdl/downloads:/spotdl-downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
@@ -163,7 +162,6 @@ services:
       - ${GAMES_DIR:-${DATA_DIR:-./data}/library/games}:/library/games:rw,z
       - ${LIGHTRAYS_HOST_STATE_DIR}:/state/lightrays:ro,z
       - ${DATA_DIR:-./data}/usenet-remote/downloads:/downloads:rw,z
-      - ${DATA_DIR:-./data}/spotdl/downloads:/spotdl-downloads:rw,z
       - ${DATA_DIR:-./data}/torrent/downloads:/torrent-downloads:rw,z
       - ${DATA_DIR:-./data}/usenet/downloads:/usenet-downloads:rw,z
       - ${DATA_DIR:-./data}/cache:/cache:rw,z
@@ -276,22 +274,6 @@ services:
     ports:
       - "${LIGHTRAYS_PORT:-8009}:8080"
       - "8099:8081"
-
-  # ---------------------------------------------------------------------------
-  # Spotify downloader
-  # ---------------------------------------------------------------------------
-  spotdl:
-    build:
-      context: ./services/downloaders
-      dockerfile: spotify/Containerfile
-    restart: unless-stopped
-    environment:
-      WEBHOOK_URL: http://backend:8000/api/webhooks/spotdl
-      WEBHOOK_SECRET: ${DOWNLOADER_WEBHOOK_SECRET}
-    volumes:
-      - ${DATA_DIR:-./data}/spotdl:/data:rw,z
-    ports:
-      - "${SPOTDL_PORT:-3004}:3000"
 
   # ---------------------------------------------------------------------------
   # Torrent downloader

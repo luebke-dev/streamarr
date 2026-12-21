@@ -29,7 +29,7 @@ from collections import Counter
 from typing import Any
 
 import redis.asyncio as aioredis
-from sqlalchemy import or_, select, tuple_
+from sqlalchemy import and_, or_, select, tuple_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -37,9 +37,11 @@ from sqlalchemy.orm import selectinload
 from streamarr.infrastructure.cache.redis_client import get_redis
 from streamarr.infrastructure.search.elasticsearch import elasticsearch_service
 from streamarr.integrations.igdb.provider import IGDB
+from streamarr.integrations.musicbrainz.provider import MusicBrainz
 from streamarr.integrations.spotify.provider import Spotify
 from streamarr.integrations.tmdb.provider import TMDB
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.services.library_filters import media_text_match
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -49,7 +51,13 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
 from streamarr.modules.metadata.services.metadata_refresh import MetadataService
+from streamarr.modules.music.services import catalog
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
+from streamarr.modules.search.services.local_search import (
+    MUSIC_KINDS,
+    LocalSearchService,
+    music_subtype,
+)
 from streamarr.modules.search.services.provider_search import (
     TRANSIENT_SEARCH_ERRORS,
     ProviderSearchMixin,
@@ -86,6 +94,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         self._tmdb: TMDB | None = None
         self._igdb: IGDB | None = None
         self._spotify: Spotify | None = None
+        self._musicbrainz: MusicBrainz | None = None
         self._settings_service = SettingsService(db)
         self._active_library_types: set[str] | None = None
         self._redis: aioredis.Redis | None = None
@@ -154,6 +163,17 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             label="IGDB",
         )
 
+    async def _get_musicbrainz_client(self, *, general: bool = False) -> MusicBrainz | None:
+        if self._musicbrainz is None:
+            if general and await self._settings_service.get("plugin.musicbrainz.include_global_search") is not True:
+                return None
+            if await self._settings_service.get("plugin.musicbrainz.disabled") is True:
+                return None
+            self._musicbrainz = MusicBrainz(include_global_search=general)
+        if general and not self._musicbrainz.include_global_search:
+            return None
+        return self._musicbrainz
+
     async def _get_spotify_client(self) -> Spotify | None:
         """Get or create Spotify client with credentials from settings."""
         return await self._get_or_create_client(
@@ -174,8 +194,6 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         """
         if self._active_library_types is not None:
             return self._active_library_types
-
-        from streamarr.modules.libraries.models.library import Library
 
         result = await self.db.execute(
             select(Library.type).where(Library.enabled == True).distinct()  # noqa: E712
@@ -239,8 +257,6 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
     async def search_lists(self, query: str, user_guid) -> list[dict]:
         """Search lists by name. Returns system lists, own lists, and public lists."""
-        from sqlalchemy import and_, or_
-
         from streamarr.modules.collections.models.list import (
             List,
             ListItem,
@@ -329,6 +345,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
         if hit_type == SearchType.MUSIC:
             music_type = hit.get("music_type", "album")
+            if mbid := hit.get("musicbrainz_id"):
+                kind = catalog.KINDS.get(music_type)
+                return (str(mbid), catalog.PROVIDERS[kind], "MUSIC", kind) if kind else None
             external_id = hit.get("spotify_id")
             if music_type == "artist":
                 media_type = MediaType.ARTISTS
@@ -345,13 +364,6 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if hit_type == SearchType.MOVIES:
             return (external_id, "tmdb", "MOVIES", MediaType.MOVIES) if external_id else None
         return (external_id, "tmdb", "SHOWS", MediaType.SHOWS) if external_id else None
-
-    @staticmethod
-    def _parse_spotify_date(date_str: str | None):
-        """Parse a Spotify date string (YYYY, YYYY-MM, or YYYY-MM-DD) to a date or None."""
-        from streamarr.shared.dates import parse_spotify_date
-
-        return parse_spotify_date(date_str)
 
     @staticmethod
     def _extract_external_ids(external_ids) -> tuple:
@@ -382,6 +394,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if self._igdb:
             await self._igdb.close()
             self._igdb = None
+        if self._musicbrainz:
+            await self._musicbrainz.close()
+            self._musicbrainz = None
         if self._spotify:
             await self._spotify.close()
             self._spotify = None
@@ -405,6 +420,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         Returns:
             dict: Search results with hits, total count, and metadata
         """
+        provider_results = None
         try:
             # Try metadata provider first
             provider_results = await self._search_provider(request, allowed_libraries)
@@ -420,26 +436,29 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         except TRANSIENT_SEARCH_ERRORS as e:
             logger.warning("Metadata provider search failed, falling back to local: %s", e)
 
-        # Fall back to local search (Elasticsearch)
-        local_results = await self._search_local(request)
-        return self._filter_results_by_allowed_libraries(
-            local_results,
-            allowed_libraries,
-        )
+        if request.search_type == SearchType.MUSIC:
+            # The video and book search index cannot answer music queries.
+            local = await self.browse_local(request, allowed_libraries=allowed_libraries)
+        else:
+            local = self._filter_results_by_allowed_libraries(
+                await self._search_local(request), allowed_libraries
+            )
+        if provider_results and provider_results.get("partial"):
+            local.update(partial=True, errors=provider_results["errors"])
+        return local
 
     async def _installed_games(self, query: str) -> list[dict]:
-        """Include playable titles without external IDs in the provider result set."""
-        from streamarr.modules.search.services.local_search import LocalSearchService
+        return await self._available_hits(query, (MediaType.GAMES,))
 
+    async def _available_hits(self, query: str, kinds: tuple[MediaType, ...]) -> list[dict]:
+        """Include playable titles without external IDs in the provider result set."""
+        music = any(kind in MUSIC_KINDS for kind in kinds)
         rows = await self.db.scalars(
             select(MediaItem)
             .where(
-                MediaItem.media_type == MediaType.GAMES,
+                MediaItem.media_type.in_(kinds),
                 MediaItem.availability_status == AvailabilityStatus.AVAILABLE,
-                or_(
-                    MediaItem.title.icontains(query.strip(), autoescape=True),
-                    MediaItem.original_title.icontains(query.strip(), autoescape=True),
-                ),
+                media_text_match(query.strip(), title_only=not music, include_music_children=music),
             )
             .options(selectinload(MediaItem.genres), selectinload(MediaItem.external_ids))
             .order_by(MediaItem.title.asc(), MediaItem.guid)
@@ -463,7 +482,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         request: SearchRequest,
         allowed_libraries: list[str] | None = None,
     ) -> dict[str, Any] | None:
-        """Search metadata providers (TMDB, IGDB, Spotify). Only searches types with active libraries."""
+        """Search enabled metadata providers for active, accessible libraries."""
         if not request.query or not request.query.strip():
             return None
 
@@ -475,11 +494,12 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             logger.info("No active libraries for requested search types")
             return self._no_active_provider_result(request)
 
+        installed = await self._installed_games(request.query) if search_flags["games"] else []
+        music = (
+            await self._available_hits(request.query, tuple(MUSIC_KINDS)) if search_flags["music"] else []
+        )
         try:
             tmdb, igdb, spotify = await self._provider_clients(search_flags)
-            installed = []
-            if search_flags["games"] and request.query and request.query.strip():
-                installed = await self._installed_games(request.query)
 
             tasks = self._provider_tasks(
                 request,
@@ -488,6 +508,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 igdb=igdb,
                 spotify=spotify,
             )
+            if search_flags["music"] and not spotify:
+                tasks.update(await self._musicbrainz_tasks(request))
 
             if tmdb:
                 logger.debug(
@@ -500,11 +522,33 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
             # A slow metadata server must not hide an already playable game
             # behind the desktop HTTP timeout. Preserve faster providers.
-            if installed:
-                tasks = {key: asyncio.wait_for(job, timeout=2) for key, job in tasks.items()}
+            if installed or music:
+                # The public catalog spaces artist, album and track requests.
+                # Give explicit music searches their own bounded request budget.
+                tasks = {
+                    key: job if key.startswith("musicbrainz_") and request.search_type == SearchType.MUSIC
+                    else asyncio.wait_for(job, timeout=2)
+                    for key, job in tasks.items()
+                }
             hits, errors = await self._collect_provider_results(tasks)
+            if not hits and spotify and search_flags["music"] and request.search_type == SearchType.MUSIC:
+                # A missing Spotify result, including a provider backoff, should not
+                # disable the keyless catalog. Only fall back for explicit music searches.
+                fallback = await self._musicbrainz_tasks(request)
+                if fallback:
+                    hits, failures = await self._collect_provider_results(fallback)
+                    errors.extend(failures)
             if installed:
                 hits = self._merge_games(installed, hits)
+            if music:
+                # The same title may be an artist, an album and a recording.
+                known = {(hit.get("music_type"), key, str(hit[key])) for hit in music
+                         for key in ("spotify_id", "musicbrainz_id") if hit.get(key)}
+                hits = music + [
+                    hit for hit in hits
+                    if not any((hit.get("music_type"), key, str(hit.get(key))) in known
+                               for key in ("spotify_id", "musicbrainz_id"))
+                ]
             if not hits and not tmdb and not search_flags["music"] and not search_flags["books"]:
                 logger.warning("No provider clients available, skipping provider search")
                 return None
@@ -514,6 +558,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
         except TRANSIENT_SEARCH_ERRORS as e:
             logger.error("TMDB search error: %s", e)
+            if installed or music:
+                return self._provider_response(request, installed + music)
             return None
 
     async def _provider_search_flags(
@@ -565,6 +611,20 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             self._get_spotify_client() if search_flags["music"] else _none(),
         )
 
+    async def _musicbrainz_tasks(self, request: SearchRequest) -> dict[str, Any]:
+        if not request.query:
+            return {}
+        brainz = await self._get_musicbrainz_client(
+            general=request.search_type != SearchType.MUSIC and (request.media_type or "").upper() != "MUSIC"
+        )
+        if brainz is None:
+            return {}
+        requested = music_subtype(request.media_type)
+        return {
+            f"musicbrainz_{kind}": catalog.search_music(brainz, request.query, kind)
+            for kind in ((requested,) if requested else catalog.KINDS)
+        }
+
     def _provider_tasks(
         self,
         request: SearchRequest,
@@ -582,7 +642,14 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if igdb and search_flags["games"]:
             tasks["igdb_games"] = self._search_igdb_games(igdb, request)
         if spotify and search_flags["music"]:
-            tasks["spotify_artists"] = self._search_spotify_artists(spotify, request)
+            requested = music_subtype(request.media_type)
+            if not requested or requested == "artist":
+                tasks["spotify_artists"] = self._search_spotify_artists(spotify, request)
+            if request.search_type == SearchType.MUSIC or (request.media_type or "").upper() == "MUSIC":
+                if not requested or requested == "album":
+                    tasks["spotify_albums"] = self._search_spotify_albums(spotify, request)
+                if not requested or requested == "track":
+                    tasks["spotify_tracks"] = self._search_spotify_tracks(spotify, request)
         if search_flags["books"]:
             tasks["openlibrary_books"] = self._search_openlibrary_books(request)
         return tasks
@@ -676,7 +743,11 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
         if request.media_type:
             wanted = request.media_type.strip().lower()
-            hits = [hit for hit in hits if str(hit.get("type", "")).lower() == wanted]
+            subtype = music_subtype(wanted)
+            if subtype:
+                hits = [hit for hit in hits if hit.get("music_type") == subtype]
+            else:
+                hits = [hit for hit in hits if str(hit.get("type", "")).lower() == wanted]
 
         total = len(hits)
         start_idx = (request.page - 1) * request.per_page
@@ -695,6 +766,8 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         }
         if facets is not None:
             response["facets"] = facets
+        if hits and all(hit.get("source") == "local" for hit in hits):
+            response.update(source="local", provider="database")
         if errors:
             response["partial"] = True
             response["errors"] = errors
@@ -845,6 +918,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             if (
                 hit.get("type") == SearchType.MUSIC
                 and hit.get("music_type") == "track"
+                and hit.get("spotify_id")
             ):
                 ext_id = hit.get("spotify_id")
                 resolved = (ext_id, "spotify", "MUSIC", MediaType.SONGS) if ext_id else None
@@ -917,6 +991,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         spotify_id: str | None = None,
         media_type_str: str = "",
         openlibrary_id: str | None = None,
+        musicbrainz_id: str | None = None,
+        album_mbid: str | None = None,
+        release_mbid: str | None = None,
     ) -> ImportedItem | None:
         """
         Get a media item from the local DB or import it synchronously from a provider.
@@ -937,6 +1014,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             tmdb_id=tmdb_id,
             igdb_id=igdb_id,
             spotify_id=spotify_id,
+            musicbrainz_id=musicbrainz_id,
             openlibrary_id=openlibrary_id,
         )
 
@@ -949,6 +1027,12 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             provider=provider,
             external_id=external_id,
         )
+        if existing and media_type == MediaType.ARTISTS:
+            # Opening the parent of an imported album can be the first time
+            # this artist's discography has been requested.
+            info = await self.db.scalar(select(MediaItem.extra_data).where(MediaItem.guid == uuid.UUID(existing["guid"])))
+            if info is None or (isinstance(info, dict) and "release_groups" not in info):
+                existing = None
         if existing:
             logger.info(
                 "%s %s already in library, returning existing item",
@@ -966,7 +1050,13 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             )
             return None
 
-        if not await self._acquire_import_lock(type_upper, external_id):
+        # A recording selection materializes an album. Serialize selections
+        # of that same album regardless of which search result was opened.
+        lock_type = "ALBUMS" if provider in {catalog.RECORDING, catalog.ALBUM} else type_upper
+        lock_id = album_mbid if provider == catalog.RECORDING else external_id
+        if not lock_id:
+            return None
+        if not await self._acquire_import_lock(lock_type, lock_id):
             logger.info(
                 "Import already in progress for %s %s, returning existing if present",
                 provider,
@@ -979,6 +1069,20 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             )
 
         try:
+            if provider in catalog.PROVIDERS.values():
+                brainz = await self._get_musicbrainz_client()
+                if not brainz:
+                    return None
+                importer = catalog.MusicCatalog(self.db, brainz)
+                if provider == catalog.ARTIST:
+                    result = await importer.artist(str(external_id))
+                elif provider == catalog.ALBUM:
+                    result = await importer.album(str(external_id))
+                elif album_mbid and release_mbid:
+                    result = await importer.album(album_mbid, recording=str(external_id), edition=release_mbid)
+                else:
+                    return None
+                return {"guid": str(result.guid), "library_guid": None} if result else None
             return await self._import_external_item(
                 type_upper=type_upper,
                 media_type=media_type,
@@ -1007,7 +1111,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             await self.db.rollback()
             return None
         finally:
-            await self._release_import_lock(type_upper, external_id)
+            await self._release_import_lock(lock_type, lock_id)
 
     @staticmethod
     def _resolve_import_target(
@@ -1017,6 +1121,7 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         igdb_id: int | None,
         spotify_id: str | None,
         openlibrary_id: str | None = None,
+        musicbrainz_id: str | None = None,
     ) -> tuple[MediaType, int | str | None, str]:
         type_map: dict[str, tuple] = {
             "BOOKS":   (MediaType.BOOKS, openlibrary_id, "openlibrary"),
@@ -1027,9 +1132,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             "SONGS":   (MediaType.SONGS,   spotify_id,  "spotify"),
             "MOVIES":  (MediaType.MOVIES,  tmdb_id,     "tmdb"),
         }
-        return type_map.get(
-            type_upper, (MediaType.SHOWS, tmdb_id, "tmdb")
-        )
+        target = type_map.get(type_upper, (MediaType.SHOWS, tmdb_id, "tmdb"))
+        if musicbrainz_id and target[0] in catalog.PROVIDERS:
+            return target[0], musicbrainz_id, catalog.PROVIDERS[target[0]]
+        return target
 
     async def _existing_imported_item(
         self,
@@ -1078,8 +1184,28 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
             return await self._existing_imported_item(
                 media_type=media_type, provider=provider, external_id=external_id
             )
-        if media_type == MediaType.SONGS:
-            return await self._import_spotify_song(external_id)
+        if provider == "spotify":
+            from streamarr.integrations.spotify.music_import import (
+                SpotifyMusicImportService,
+            )
+
+            client = await self._get_spotify_client()
+            if not client:
+                return None
+            service = SpotifyMusicImportService(self.db, client=client)
+            if media_type == MediaType.ARTISTS:
+                await service.import_artist(str(external_id), refresh=True)
+            elif media_type == MediaType.ALBUMS:
+                await service.import_album(str(external_id))
+            elif media_type == MediaType.SONGS:
+                details = await client.get_track_details(str(external_id))
+                album_id = ((details or {}).get("album") or {}).get("id")
+                if not album_id:
+                    return None
+                await service.import_album(album_id)
+            return await self._existing_imported_item(
+                media_type=media_type, provider=provider, external_id=external_id
+            )
 
         if media_type in (MediaType.MOVIES, MediaType.SHOWS):
             tmdb = await self._get_tmdb_client()
@@ -1089,16 +1215,10 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
                 tmdb, str(external_id), "tmdb", media_type, include_seasons=False
             )
             media_item = result.item if result else None
+        elif media_type == MediaType.GAMES:
+            media_item = await self._import_igdb_game(external_id, MediaService(self.db))
         else:
-            handler = {
-                MediaType.GAMES: self._import_igdb_game,
-                MediaType.ALBUMS: self._import_spotify_album,
-                MediaType.ARTISTS: self._import_spotify_artist,
-            }.get(media_type)
-            if not handler:
-                logger.error("No import handler for media type %s", media_type)
-                return None
-            media_item = await handler(external_id, MediaService(self.db))
+            return None
         if not media_item:
             return None
 

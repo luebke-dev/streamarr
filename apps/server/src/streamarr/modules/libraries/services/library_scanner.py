@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,6 +22,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.artwork.services.artwork_storage import store_local_artwork
 from streamarr.modules.libraries.models.library import Library
+from streamarr.modules.libraries.services.music_collection import (
+    MusicCollection,
+    inspect_track,
+)
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
     MediaExternalId,
@@ -29,11 +34,13 @@ from streamarr.modules.media.models.media import (
     MediaType,
     media_platform_table,
 )
+from streamarr.modules.media.services.probing import MediaFileService
 from streamarr.modules.metadata.providers.local import (
     clean_provider_ids,
     provider_ids_from_name,
     read_local_metadata,
 )
+from streamarr.shared.extra_data import load_extra_data
 
 
 @dataclass(slots=True)
@@ -117,6 +124,10 @@ class LibraryScanner:
         )
         by_path = dict(zip(map(str, resolved_paths), existing_files, strict=True))
         by_identity = self._rename_candidates(existing_files, current_paths)
+        music = library.type.upper() == "MUSIC"
+        if music:
+            self.music = MusicCollection(self.db)
+            track_files = Counter(row.media_item_guid for row in existing_files)
 
         processed = set()
         for entry, file, resolved in safe_entries:
@@ -128,10 +139,15 @@ class LibraryScanner:
             row = by_path.get(str(resolved))
             if row is None:
                 row = by_identity.pop(file["identity_key"], None)
+            if music:
+                entry = await inspect_track(entry, file, resolved, row)
+                entry["shared"] = bool(row and track_files[row.media_item_guid] > 1)
             if row is None:
                 await self._register_file(library, root, scan_id, result, entry, file, resolved)
             else:
                 await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row)
+        if music:
+            await self.music.media.set_missing_genres(self.music.genres)
         for row, original in zip(existing_files, resolved_paths, strict=True):
             if row.file_path in current_paths or str(original) in current_paths:
                 continue
@@ -233,16 +249,33 @@ class LibraryScanner:
         row.library_root = str(root)
         row.last_seen_scan_id = scan_id
         changed = self._update_file(row, file) or renamed
-        result.updated += int(changed)
         item = await self.db.get(MediaItem, row.media_item_guid)
         if item:
-            local_changed = await self._apply_local_metadata(
-                item, await asyncio.to_thread(self._enrich_local, entry, resolved, library.type)
-            )
+            info = await asyncio.to_thread(self._enrich_local, entry, resolved, library.type)
+            if library.type.upper() == "MUSIC" and item.media_type == MediaType.SONGS:
+                old_parent = item.parent_guid
+                before = item.title, item.sequence_number, load_extra_data(item)
+                if file.get("probe"):
+                    MediaFileService.apply_probe_data(row, file["probe"])
+                if not before[2].get("locked_fields"):
+                    track = await self._resolve_music(info, resolved, item, changed=bool(file.get("probe")))
+                    if track.guid != item.guid:
+                        row.media_item_guid = track.guid
+                        await self.db.flush()
+                        await self._mark_missing_if_empty(item)
+                        item = track
+                        changed = True
+                    elif old_parent != item.parent_guid:
+                        await self.db.flush()
+                        await self._refresh_parent_availability(old_parent)
+                        changed = True
+                    changed |= before != (item.title, item.sequence_number, load_extra_data(item))
+            local_changed = await self._apply_local_metadata(item, info)
             await self._mark_available(item)
             if changed or local_changed:
                 result.media_item_guids.append(str(item.guid))
-        if changed or not row.probe_data:
+        result.updated += int(changed)
+        if not row.probe_data or (changed and library.type.upper() != "MUSIC"):
             result.probe_file_guids.append(str(row.guid))
 
     async def _register_file(self, library, root, scan_id, result, entry, file, resolved):
@@ -261,6 +294,8 @@ class LibraryScanner:
             )
         ).scalars().first()
         if clash is not None:
+            if file.get("probe"):
+                MediaFileService.apply_probe_data(clash, file["probe"])
             clash.library_guid = library.guid
             clash.library_root = str(root)
             clash.last_seen_scan_id = scan_id
@@ -299,17 +334,23 @@ class LibraryScanner:
             or Path(path).suffix.lstrip("."),
             imported_at=datetime.now(UTC),
         )
+        if file.get("probe"):
+            MediaFileService.apply_probe_data(row, file["probe"])
         self.db.add(row)
         await self.db.flush()
         await self._mark_available(item)
         result.added += 1
-        result.probe_file_guids.append(str(row.guid))
+        if not row.probe_data:
+            result.probe_file_guids.append(str(row.guid))
         result.media_item_guids.append(str(item.guid))
 
     async def _remove_missing(self, row):
         item = await self.db.get(MediaItem, row.media_item_guid)
         await self.db.delete(row)
         await self.db.flush()
+        await self._mark_missing_if_empty(item)
+
+    async def _mark_missing_if_empty(self, item):
         if item and not await self._has_files(item.guid):
             item.availability_status = AvailabilityStatus.UNKNOWN
             await self._refresh_parent_availability(item.parent_guid)
@@ -448,10 +489,10 @@ class LibraryScanner:
             item.release_date,
             item.poster_path,
             item.backdrop_path,
-            dict(item.extra_data or {}),
+            dict(load_extra_data(item)),
         )
         values = local.get("values") or {}
-        extra = dict(item.extra_data or {})
+        extra = dict(load_extra_data(item))
         locked_fields = set(extra.get("locked_fields") or [])
         locked_fields.update(local.get("locked_fields") or [])
         provenance = dict(extra.get("metadata_provenance") or {})
@@ -601,6 +642,15 @@ class LibraryScanner:
         await self._attach_provider_ids(show, ids)
         return show
 
+    async def _resolve_music(self, info, path, current=None, *, changed=False):
+        song = await self.music.resolve(info, current=current, shared=info.get("shared", False))
+        await self.music.apply_cover(
+            song, path,
+            source=info["_local_metadata"].pop("poster_path", None),
+            index=info.get("_cover_stream"), changed=changed,
+        )
+        return song
+
     async def _resolve_item(self, library_type: str, info: dict[str, Any], path: Path):
         info = await asyncio.to_thread(self._enrich_local, info, path, library_type)
         kind = library_type.upper()
@@ -624,20 +674,7 @@ class LibraryScanner:
             return item
 
         if kind == "MUSIC":
-            artist = await self._get_or_create(
-                MediaType.ARTISTS, str(info.get("artist") or "Unknown Artist")
-            )
-            album = await self._get_or_create(
-                MediaType.ALBUMS,
-                str(info.get("album") or "Unknown Album"),
-                artist.guid,
-            )
-            item = await self._get_or_create(
-                MediaType.SONGS,
-                str(info.get("title") or path.stem),
-                album.guid,
-                info.get("track"),
-            )
+            item = await self._resolve_music(info, path)
             await self._apply_local_metadata(item, info)
             return item
 

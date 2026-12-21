@@ -39,6 +39,7 @@ from streamarr.modules.libraries.types import (
 )
 from streamarr.modules.libraries.types.books import ALL_EXTENSIONS as BOOK_EXTENSIONS
 from streamarr.modules.media.models.media import (
+    DOWNLOAD_LINK_TYPES,
     MediaFile,
     MediaItem,
     MediaRelease,
@@ -53,6 +54,7 @@ from streamarr.modules.media.services.media_hierarchy import (
     show_level,
     show_parents,
 )
+from streamarr.modules.music.services.tracks import AUDIO_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
@@ -414,7 +416,7 @@ class DownloadService:
                     "Failed to get torrent hash from Deluge response: %s", status
                 )
                 return None
-        elif downloader_type in ("spotdl", "torrent_downloader", "usenet_downloader"):
+        elif downloader_type in ("torrent_downloader", "usenet_downloader"):
             external_id = status.get("job_id")
             if not external_id:
                 logger.error(
@@ -577,31 +579,6 @@ class DownloadService:
             await self.db.commit()
         return None
 
-    async def add_music_download(
-        self,
-        release_guid: str,
-        downloaders: list[Downloader],
-        user_guid: uuid.UUID | None = None,
-    ) -> Download | None:
-        """Add a music download to the first available spotdl downloader.
-
-        Args:
-            release_guid: GUID of the MediaReleaseLink
-            downloaders: List of available downloaders
-            user_guid: Optional GUID of the user who started the download
-
-        Returns:
-            The created or updated Download object if successful, None otherwise
-        """
-        # Filter to spotdl downloaders only
-        spotdl_downloaders = [d for d in downloaders if d.type.lower() == "spotdl"]
-        if not spotdl_downloaders:
-            logger.error("No spotdl downloader configured for music downloads")
-            return None
-        return await self.add_media_download(
-            release_guid, spotdl_downloaders, "music", user_guid
-        )
-
     async def update_downloads_from_client(
         self, downloader: Downloader, client: DownloaderClient
     ) -> DownloadRefresh:
@@ -641,7 +618,6 @@ class DownloadService:
         return report
 
     VIDEO_EXTENSIONS = {".mkv", ".mp4", ".avi", ".mov", ".wmv", ".flv", ".mpg", ".mpeg"}
-    AUDIO_EXTENSIONS = {".mp3", ".flac", ".m4a", ".aac", ".ogg", ".opus", ".wav", ".wma"}
 
     def is_valid_video_file(self, file_path: Path) -> bool:
         """Check if a file is a valid video file.
@@ -667,7 +643,7 @@ class DownloadService:
         """Check if a file is a valid audio file."""
         if not file_path.is_file():
             return False
-        return file_path.suffix.lower() in self.AUDIO_EXTENSIONS
+        return file_path.suffix.lower() in AUDIO_EXTENSIONS
 
     def is_valid_book_file(self, file_path: Path) -> bool:
         """Check if a file is a valid ebook or audiobook file."""
@@ -961,10 +937,11 @@ class DownloadService:
                 select(MediaReleaseLink)
                 .where(MediaReleaseLink.media_release_guid == release.guid)
                 .where(MediaReleaseLink.guid != failed_link.guid)
+                .where(MediaReleaseLink.link_type.in_(DOWNLOAD_LINK_TYPES))
                 .where(MediaReleaseLink.blacklisted_reason.is_(None))
             )
-            alt_link = result.scalars().first()
-            if not alt_link:
+            alternatives = result.scalars().all()
+            if not alternatives:
                 return None
 
             # Get the downloader to queue the alternative
@@ -976,6 +953,12 @@ class DownloadService:
                 downloader = dl_result.scalar_one_or_none()
 
             if not downloader:
+                return None
+            alt_link = next((
+                other for other in alternatives
+                if DownloaderService.compatible_clients([downloader], other.link_type)
+            ), None)
+            if not alt_link:
                 return None
 
             client = self.get_downloader_client(downloader)
@@ -1199,11 +1182,14 @@ class DownloadService:
         return await asyncio.to_thread(probe)
 
     async def _completed_files(self, folder: Path, media_type, expected_files) -> list[Path]:
-        books = get_library_type_for_media_item_type(media_type) == "BOOKS"
+        kind = get_library_type_for_media_item_type(media_type)
+        books = kind == "BOOKS"
+        nested = books or kind == "MUSIC"
+
         def single_file() -> list[Path] | None:
             if not folder.is_file():
                 return None
-            if books and (folder.is_symlink() or not self.is_valid_book_file(folder)):
+            if nested and (folder.is_symlink() or not self.is_valid_media_file(folder, media_type)):
                 return []
             return [folder]
 
@@ -1215,11 +1201,11 @@ class DownloadService:
 
         def scan() -> list[Path]:
             try:
-                candidates = folder.rglob("*") if books else folder.iterdir()
+                candidates = folder.rglob("*") if nested else folder.iterdir()
                 files = [
                     path for path in candidates
                     if (not whitelist or path.relative_to(folder) in whitelist)
-                    and (not books or not path.is_symlink()) and path.is_file()
+                    and (not nested or not path.is_symlink()) and path.is_file()
                 ]
                 media = [path for path in files if self.is_valid_media_file(path, media_type)]
                 if books and not media:
@@ -1360,7 +1346,8 @@ class DownloadService:
                 record,
             )
 
-            for item_id in result.get("episodes_imported", [str(media_item.guid)]):
+            imported_ids = result.get("tracks_imported") or result.get("episodes_imported")
+            for item_id in imported_ids or [str(media_item.guid)]:
                 record(
                     self.db, uuid.UUID(item_id), "import", f"Import · {download.title}"
                 )

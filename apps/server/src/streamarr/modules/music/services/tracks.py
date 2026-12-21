@@ -1,0 +1,147 @@
+"""Track identity, ordering and local metadata shared by scans and imports."""
+
+from __future__ import annotations
+
+import math
+import re
+import unicodedata
+from pathlib import Path
+from typing import Any
+
+from streamarr.shared.extra_data import load_extra_data
+
+AUDIO_EXTENSIONS = {
+    ".mp3",
+    ".flac",
+    ".m4a",
+    ".aac",
+    ".ogg",
+    ".opus",
+    ".wav",
+    ".wma",
+    ".ape",
+    ".alac",
+}
+_DISC_FOLDER = re.compile(r"(?:cd|dis[ck])[\s._-]*(\d{1,3})", re.I)
+# Includes the D-TT prefix written by the library importer. A title like 1979
+# with no separator and no following text is not a track number.
+_NUMBERED = re.compile(r"^(?:(\d{1,2})-)?(\d{1,3})(?:\s*[-._]\s*|\s+(?=\D))(.+)$")
+
+
+def positive_number(value: object) -> int | None:
+    """Parse conventional number/total tags without accepting totals as positions."""
+    head = str(value).partition("/")[0].strip()
+    if head.isdecimal() and len(head) <= 5 and int(head):
+        return int(head)
+    return None
+
+
+def disc_number(item) -> int:
+    return positive_number(load_extra_data(item).get("disc_number")) or 1
+
+
+def name_key(title: str) -> str:
+    return " ".join(unicodedata.normalize("NFKC", title).casefold().split())
+
+
+def music_key(value: str) -> str:
+    """Comparable tokens for file tags, catalog names and indexer release titles."""
+    folded = unicodedata.normalize("NFKD", value.casefold())
+    folded = "".join(c for c in folded if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[\W_]+", " ", folded).split())
+
+
+def music_query_words(value: str) -> list[str]:
+    """Accept an optional spaced separator without splitting names like Wu-Tang."""
+    parts = [word for word in value.split() if word not in {"-", "–", "—"}]
+    return parts or [value]
+
+
+def album_order(track) -> tuple:
+    number = positive_number(track.sequence_number)
+    return (
+        disc_number(track),
+        number is None,
+        number or 0,
+        name_key(track.title),
+        str(track.guid),
+    )
+
+
+def track_from_path(path: Path, root: Path) -> dict[str, Any]:
+    """Use directory names only as a fallback for missing audio tags."""
+    folders = path.relative_to(root).parts[:-1]
+    disc_dir = _DISC_FOLDER.fullmatch(folders[-1]) if folders else None
+    if disc_dir:
+        folders = folders[:-1]
+    match = _NUMBERED.match(path.stem)
+    return {
+        "title": match[3].strip() if match else path.stem,
+        "artist": folders[0] if len(folders) >= 2 else "Unknown Artist",
+        "album": folders[1] if len(folders) >= 2 else "Unknown Album",
+        "track": positive_number(match[2]) if match else None,
+        "disc_number": (positive_number(match[1]) if match else None)
+        or (positive_number(disc_dir[1]) if disc_dir else None)
+        or 1,
+    }
+
+
+async def probe_track(path: Path) -> dict | None:
+    """Keep the same bounded file-only probe and stream schema used by playback."""
+    from streamarr.modules.computing.services.media_probe import probe_local_file
+    from streamarr.modules.libraries.types.base import structure_probe_data
+
+    raw = await probe_local_file(str(path))
+    if not raw:
+        return None
+    data = structure_probe_data(raw)
+    return data if data["audio_streams"] else None
+
+
+def track_tags(probe: dict | None) -> dict[str, str]:
+    """ID3/MP4 format tags and Vorbis comments on the audio stream."""
+    probe = probe or {}
+    streams = probe.get("audio_streams")
+    audio = streams[0] if isinstance(streams, list) and streams else None
+    tags = {}
+    for source in (audio, probe.get("format")):
+        fields = source.get("tags") if isinstance(source, dict) else None
+        if not isinstance(fields, dict):
+            continue
+        for key, value in fields.items():
+            if isinstance(value, str) and value.strip():
+                tags[re.sub(r"[\s_-]+", "", key.casefold())] = value.strip()
+    return tags
+
+
+def tagged_track(fallback: dict, probe: dict | None) -> dict:
+    tags = track_tags(probe)
+    fmt = (probe or {}).get("format") or {}
+    artist = tags.get("artist") or tags.get("albumartist") or fallback.get("artist")
+    info = {
+        **fallback,
+        "title": tags.get("title") or fallback["title"],
+        "artist": artist or "Unknown Artist",
+        "album_artist": tags.get("albumartist")
+        or fallback.get("album_artist")
+        or artist
+        or "Unknown Artist",
+        "album": tags.get("album") or fallback.get("album") or "Unknown Album",
+        "track": positive_number(tags.get("track") or tags.get("tracknumber"))
+        or fallback.get("track"),
+        "disc_number": positive_number(tags.get("disc") or tags.get("discnumber"))
+        or positive_number(fallback.get("disc_number"))
+        or 1,
+    }
+    date = tags.get("date") or tags.get("year") or ""
+    if re.match(r"[1-9]\d{3}(?:\D|$)", date):
+        info["year"] = int(date[:4])
+    if tags.get("genre"):
+        info["genre"] = tags["genre"]
+    try:
+        duration = float(fmt.get("duration") or 0)
+        if math.isfinite(duration) and 0 < duration < 2**31:
+            info["duration_ms"] = round(duration * 1000)
+    except (ValueError, TypeError):
+        pass
+    return info

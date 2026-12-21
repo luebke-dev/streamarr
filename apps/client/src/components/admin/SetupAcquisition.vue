@@ -213,8 +213,7 @@ function configured(service) {
 }
 function status(s) {
   if (!s.detected) return t('setupGuide.profileMissing', { profile: s.profile })
-  if (!s.ready)
-    return t(s.type === 'spotdl' ? 'setupGuide.signInRequired' : 'setupGuide.providerSetup')
+  if (!s.ready) return t('setupGuide.providerSetup')
   return t(configured(s) ? 'setupGuide.connected' : 'setupGuide.detected')
 }
 function closeIndexer() {

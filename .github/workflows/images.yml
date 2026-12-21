@@ -188,10 +188,6 @@ jobs:
             name: streamarr-usenet
             context: services/downloaders
             file: services/downloaders/usenet/Containerfile
-          - image: downloaders/spotify
-            name: streamarr-spotify
-            context: services/downloaders
-            file: services/downloaders/spotify/Containerfile
           - image: retro
             name: streamarr-retro
             context: images/retroarch
@@ -391,7 +387,7 @@ jobs:
             tags="dev main"
           fi
           echo "tags=$tags" >> "$GITHUB_OUTPUT"
-          images=(backend frontend fingerprint lightrays torrent usenet spotify retro)
+          images=(backend frontend fingerprint lightrays torrent usenet retro)
           for image in "${images[@]}"; do
             ref="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/streamarr-$image"
             docker buildx imagetools inspect "$ref:build-$GITHUB_RUN_ID" >/dev/null

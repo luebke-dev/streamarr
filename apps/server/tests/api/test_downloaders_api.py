@@ -40,13 +40,11 @@ class TestListDownloaderTypes:
         assert set(by_domain) == {
             "sabnzbd",
             "deluge",
-            "spotdl",
             "usenet_downloader",
             "torrent_downloader",
         }
         assert by_domain["sabnzbd"]["name"] == "SABnzbd"
         assert by_domain["deluge"]["description"] == "Deluge BitTorrent client"
-        assert by_domain["spotdl"]["config_schema"] == {}
         assert by_domain["usenet_downloader"]["name"] == "Streamarr Usenet"
         assert by_domain["torrent_downloader"]["name"] == "Streamarr Torrent"
 
@@ -82,7 +80,6 @@ class TestListDownloaderTypes:
         assert [entry["domain"] for entry in data] == [
             "sabnzbd",
             "deluge",
-            "spotdl",
             "usenet_downloader",
             "torrent_downloader",
         ]
@@ -243,8 +240,6 @@ async def test_internal_discovery_is_read_only(client, admin_headers, monkeypatc
         assert request.url.port == 3000
         if request.url.host == "torrent-downloader":
             return httpx.Response(200, json={"status": "ok"})
-        if request.url.host == "spotdl":
-            return httpx.Response(503, json={"status": "ok", "spotify": "absent"})
         assert request.url.host == "usenet-downloader"
         raise httpx.ConnectError("unavailable")
 
@@ -252,9 +247,8 @@ async def test_internal_discovery_is_read_only(client, admin_headers, monkeypatc
     response = await client.get("/api/downloaders/internal", headers=admin_headers)
     assert response.status_code == 200
     items = {d["type"]: d for d in response.json()}
-    assert len(items) == 3
+    assert len(items) == 2
     assert items["torrent_downloader"]["ready"]
-    assert items["spotdl"]["detected"] and not items["spotdl"]["ready"]
     assert not items["usenet_downloader"]["detected"]
     assert (await client.get("/api/downloaders", headers=admin_headers)).json() == []
 

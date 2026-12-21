@@ -2,6 +2,7 @@
 
 import json
 import logging
+import math
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -65,16 +66,36 @@ class MediaFileService:
             logger.error("Media file %s not found for probe update", media_file_guid)
             raise ValueError(f"Media file {media_file_guid} not found")
 
+        self.apply_probe_data(file, probe_data)
+        await self.db.commit()
+        logger.info(
+            "Updated media file %s from probe data: quality=%s, duration=%.1fs, codec=%s",
+            media_file_guid, file.quality, file.duration or 0, file.codec,
+        )
+        return file
+
+    @staticmethod
+    def apply_probe_data(file: MediaFile, probe_data: dict) -> None:
+        """Apply an existing probe inside the caller's import transaction."""
         file.probe_data = json.dumps(probe_data)
 
         # Extract format-level metadata
-        format_info = probe_data.get("format", {})
-        if format_info.get("duration"):
-            file.duration = float(format_info["duration"])
-        if format_info.get("size"):
-            file.file_size = int(format_info["size"])
-        if format_info.get("bit_rate"):
-            file.bitrate = int(format_info["bit_rate"]) // 1000  # kbps
+        format_info = probe_data.get("format") or {}
+        # Individual ffprobe fields can be "N/A" for valid streaming formats.
+        # Do not let a missing bitrate discard the other streams or the album.
+        try:
+            duration = float(format_info.get("duration") or 0)
+            if math.isfinite(duration) and duration > 0:
+                file.duration = duration
+        except (ValueError, TypeError, OverflowError):
+            pass
+        for key, field, divisor in (("size", "file_size", 1), ("bit_rate", "bitrate", 1000)):
+            try:
+                value = int(format_info.get(key) or 0)
+                if 0 < value < 2**63:
+                    setattr(file, field, value // divisor)
+            except (ValueError, TypeError, OverflowError):
+                continue
 
         # Extract video stream metadata
         video_streams = probe_data.get("video_streams", [])
@@ -86,13 +107,9 @@ class MediaFileService:
                 file.height = first_video["height"]
             if first_video.get("codec_name"):
                 file.codec = first_video["codec_name"]
+        elif audio := probe_data.get("audio_streams"):
+            file.codec = audio[0].get("codec_name") or file.codec
+            file.width = file.height = None
 
         # Derive quality from resolution
-        file.quality = self.quality_from_height(file.height)
-
-        await self.db.commit()
-        logger.info(
-            "Updated media file %s from probe data: quality=%s, duration=%.1fs, codec=%s",
-            media_file_guid, file.quality, file.duration or 0, file.codec,
-        )
-        return file
+        file.quality = MediaFileService.quality_from_height(file.height)

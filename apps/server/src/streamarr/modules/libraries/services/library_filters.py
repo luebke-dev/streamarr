@@ -3,9 +3,10 @@
 import uuid
 from typing import TypedDict
 
-from sqlalchemy import String, cast, extract, func, or_, select
+from sqlalchemy import ColumnElement, String, and_, cast, extract, func, or_, select
 
 from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
     MediaFile,
     MediaItem,
     MediaRelease,
@@ -13,11 +14,12 @@ from streamarr.modules.media.models.media import (
     media_genre_table,
     media_platform_table,
 )
+from streamarr.modules.music.services.tracks import music_query_words
 
 
 class MediaFilters(TypedDict, total=False):
     library_guid: uuid.UUID | None
-    media_type: MediaType | None
+    media_type: MediaType | tuple[MediaType, ...] | None
     parent_guid: uuid.UUID | None
     genre_id: int | None
     genre_ids: list[int] | None
@@ -25,6 +27,7 @@ class MediaFilters(TypedDict, total=False):
     exclude_genre_ids: list[int] | None
     exclude_genre_names: list[str] | None
     top_level_only: bool
+    include_music_children: bool
     availability: str | None
     has_poster: bool | None
     has_description: bool | None
@@ -266,25 +269,75 @@ def _user_history(query, filters: MediaFilters):
     return query
 
 
+def _availability(query, availability):
+    if not availability:
+        return query
+    files: ColumnElement[bool] = MediaItem.guid.in_(select(MediaFile.media_item_guid))
+    # A local artist or album is playable through its tracks.
+    files = or_(
+        files,
+        MediaItem.media_type.in_((MediaType.ARTISTS, MediaType.ALBUMS))
+        & (MediaItem.availability_status == AvailabilityStatus.AVAILABLE),
+    )
+    releases = MediaItem.guid.in_(select(MediaRelease.media_item_guid))
+    if availability == "local":
+        return query.where(files)
+    if availability == "releases":
+        return query.where(~files, releases)
+    if availability == "none":
+        return query.where(~files, ~releases)
+    return query
+
+
+def media_text_match(
+    term: str, *, title_only: bool = False, include_music_children: bool = False
+) -> ColumnElement[bool]:
+    """The local catalog and provider results must find the same matching titles."""
+    text = term if title_only else term.strip()
+    matches: list[ColumnElement[bool]] = [
+        MediaItem.title.icontains(text, autoescape=True),
+        MediaItem.original_title.icontains(text, autoescape=True),
+    ]
+    if title_only:
+        return or_(*matches)
+    matches.append(MediaItem.description.icontains(text, autoescape=True))
+    if include_music_children:
+        # Track and album credits are stored separately from the title. Keep this
+        # predicate in SQL so pagination, access restrictions and facet counts agree.
+        words = music_query_words(term)
+        if 1 < len(words) <= 12:
+            credit = MediaItem.title + " " + func.coalesce(MediaItem.description, "")
+            matches.append(
+                and_(
+                    MediaItem.media_type.in_((MediaType.ALBUMS, MediaType.SONGS)),
+                    *(credit.icontains(word, autoescape=True) for word in words),
+                )
+            )
+    return or_(*matches)
+
+
 def apply_media_filters(query, filters: MediaFilters):
     """Apply identical predicates regardless of projection or pagination."""
     if unknown := filters.keys() - MediaFilters.__annotations__.keys():
         raise TypeError(f"Unknown media filters: {sorted(unknown)}")
     term = filters.get("search_term")
     if term is not None and (term or filters.get("title_only")):
-        title_only = filters.get("title_only")
-        pattern = f"%{term if title_only else term.strip()}%"
-        matches = [
-            MediaItem.title.ilike(pattern),
-            MediaItem.original_title.ilike(pattern),
-        ]
-        if not title_only:
-            matches.append(MediaItem.description.ilike(pattern))
-        query = query.where(or_(*matches))
+        query = query.where(
+            media_text_match(
+                term,
+                title_only=filters.get("title_only", False),
+                include_music_children=filters.get("include_music_children", False),
+            )
+        )
     if (parent := filters.get("parent_guid")) is not None:
         query = query.where(MediaItem.parent_guid == parent)
     elif filters.get("top_level_only"):
-        query = query.where(MediaItem.parent_guid.is_(None))
+        root: ColumnElement[bool] = MediaItem.parent_guid.is_(None)
+        if filters.get("include_music_children"):
+            root = or_(
+                root, MediaItem.media_type.in_((MediaType.ALBUMS, MediaType.SONGS))
+            )
+        query = query.where(root)
 
     query = _genres(
         query,
@@ -316,13 +369,4 @@ def apply_media_filters(query, filters: MediaFilters):
     query = _artwork_and_description(query, filters)
     query = _user_history(query, filters)
 
-    availability = filters.get("availability")
-    files = MediaItem.guid.in_(select(MediaFile.media_item_guid))
-    releases = MediaItem.guid.in_(select(MediaRelease.media_item_guid))
-    if availability == "local":
-        return query.where(files)
-    if availability == "releases":
-        return query.where(~files, releases)
-    if availability == "none":
-        return query.where(~files, ~releases)
-    return query
+    return _availability(query, filters.get("availability"))

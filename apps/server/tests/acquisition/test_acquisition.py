@@ -16,6 +16,7 @@ from streamarr.modules.media.models.media import (
 from streamarr.modules.acquisition.models.media_watch import ArchivedFile
 from streamarr.modules.acquisition.services import acquisition as ac
 from streamarr.modules.libraries.services import video_import as vi
+from streamarr.modules.libraries.services.library_paths import place
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.modules.playback.services.availability import _check_leaf_availability
 from streamarr.modules.downloads.services.download import DownloadService
@@ -76,9 +77,9 @@ async def test_restore_and_refuse_collision(tmp_path, db_session):
     db = db_session
     src = tmp_path / "a.mkv"
     src.write_bytes(b"original")
-    dest = vi.place(src, tmp_path / "lib.mkv", True)
+    dest = place(src, tmp_path / "lib.mkv", True)
     assert dest.samefile(src)
-    assert vi.place(src, dest, False) != dest
+    assert place(src, dest, False) != dest
     a = item()
     f = MediaFile(guid=uuid4(), media_item_guid=a.guid, file_path=str(dest))
     db.add_all([a, f])

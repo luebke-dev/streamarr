@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from streamarr.infrastructure.observability.metrics import observe_indexer_search
-from streamarr.integrations.spotify.provider import Spotify
 from streamarr.modules.admin.services.system_monitor import record_indexer
 from streamarr.modules.indexers.clients.newznab import Newznab
 from streamarr.modules.indexers.clients.torznab import Torznab
@@ -330,34 +329,19 @@ class IndexerService:
         artist: str | None = None,
         album: str | None = None,
         categories: str | None = None,
+        *,
+        song: str | None = None,
+        accept=None,
     ) -> list[dict[str, Any]]:
-        """Search for music releases across Newznab/Torznab indexers.
-
-        Uses tiered strategy like movies/shows:
-        - Tier 0: artist + album params (t=music)
-        - Tier 1: combined text query fallback
-        """
+        """Let each configured audio indexer exhaust its own supported queries."""
         indexers = await self.get_indexers_by_category("music")
         if not indexers:
             return []
-
-        results = []
-
-        # Tier 0: Structured search with artist + album
-        if artist:
-            results = await self._search_across_indexers(
-                indexers, "music",
-                artist=artist, album=album, categories=categories,
-            )
-
-        # Tier 1: Text query fallback
-        if not results and query:
-            results = await self._search_across_indexers(
-                indexers, "music",
-                query=query, categories=categories,
-            )
-
-        return self.deduplicate_releases(results)
+        rows = await self._search_across_indexers(
+            indexers, "music", query=query, artist=artist, album=album, song=song,
+            categories=categories, accept=accept,
+        )
+        return self.deduplicate_releases([row for row in rows if not accept or accept(row)])
 
     async def search_books(
         self,
@@ -395,36 +379,6 @@ class IndexerService:
             )
 
         return self.deduplicate_releases(results)
-
-    async def search_music(
-        self,
-        query: str | None = None,
-        spotify_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """Search for music using the Spotify indexer plugin (for spotdl downloads).
-
-        Unlike movie/show indexers which are user-configured DB entries,
-        the Spotify indexer is a built-in plugin that uses Spotify API
-        credentials from system settings.
-        """
-        from streamarr.modules.settings.services.store import SettingsService
-
-        settings_service = SettingsService(self.db)
-        client_id, client_secret = await settings_service.get_spotify_credentials()
-        if not client_id or not client_secret:
-            logger.warning("Spotify credentials not configured, cannot search music")
-            return []
-
-        spotify = Spotify(client_id=client_id, client_secret=client_secret)
-        try:
-            return await spotify.search_music(
-                q=query, spotify_id=spotify_id
-            )
-        except Exception as e:
-            logger.error("Spotify music search failed: %s", e)
-            return []
-        finally:
-            await spotify.close()
 
     async def search_across_all_indexers(
         self, content_type: str, **search_params
@@ -486,6 +440,7 @@ class IndexerService:
     ) -> list[dict[str, Any]]:
         """Search a single indexer for content"""
         indexer_type = (indexer.type or "unknown").lower().strip()
+        client = None
         try:
             with observe_indexer_search(indexer_type, content_type) as result_count:
                 client = self._create_indexer_client(indexer)
@@ -515,6 +470,8 @@ class IndexerService:
                         q=search_params.get("query"),
                         artist=search_params.get("artist"),
                         album=search_params.get("album"),
+                        song=search_params.get("song"),
+                        accept=search_params.get("accept"),
                         categories=search_params.get("categories"),
                     )
                 elif content_type == "book":
@@ -543,8 +500,11 @@ class IndexerService:
 
         except Exception as e:
             await record_indexer(indexer, False)
-            logger.error("Error searching indexer %s (%s): %s", indexer.label, indexer.host, e)
+            logger.error("Search on %s failed (%s)", indexer.label, type(e).__name__)
             return []
+        finally:
+            if client is not None:
+                await client.close()
 
     async def process_and_score_releases(
         self, raw_results: list[dict[str, Any]], content_type: str = "movie"
@@ -568,16 +528,15 @@ class IndexerService:
     def deduplicate_releases(
         self, releases: list[dict[str, Any]]
     ) -> list[dict[str, Any]]:
-        """Remove duplicate releases based on title and size"""
+        """Remove duplicate releases without discarding alternative download transports."""
         seen = set()
         deduplicated = []
 
         for release in releases:
-            # Create a deduplication key based on title and size
             title = release.get("title", "").lower().strip()
             size = release.get("size", 0)
 
-            dedup_key = (title, size)
+            dedup_key = (title, size, release.get("link_type", "nzb"))
             if dedup_key not in seen:
                 seen.add(dedup_key)
                 deduplicated.append(release)

@@ -264,48 +264,48 @@ class TestExtractExternalId:
         assert result is None
 
     @pytest.mark.asyncio
-    async def test_extract_spotdl_id(
+    async def test_extract_torrent_downloader_id(
         self,
         download_service: DownloadService,
         db_session: AsyncSession,
     ):
-        """Test extracting external ID from spotdl response."""
-        spotdl_downloader = Downloader(
+        """Test extracting external ID from torrent_downloader response."""
+        torrent_downloader_downloader = Downloader(
             guid=uuid.uuid4(),
-            label="Test spotdl",
-            type="spotdl",
+            label="Test torrent_downloader",
+            type="torrent_downloader",
             host="http://localhost:3000",
             api_key="",
         )
-        db_session.add(spotdl_downloader)
+        db_session.add(torrent_downloader_downloader)
         await db_session.commit()
 
         status = {"job_id": "f7e3a7a4-a814-4e3c-b9fb-845d02264bb4"}
         result = await download_service.extract_external_id_from_response(
-            spotdl_downloader, status
+            torrent_downloader_downloader, status
         )
         assert result == "f7e3a7a4-a814-4e3c-b9fb-845d02264bb4"
 
     @pytest.mark.asyncio
-    async def test_extract_spotdl_id_missing(
+    async def test_extract_torrent_downloader_id_missing(
         self,
         download_service: DownloadService,
         db_session: AsyncSession,
     ):
-        """Test extracting when spotdl response has no job_id."""
-        spotdl_downloader = Downloader(
+        """Test extracting when torrent_downloader response has no job_id."""
+        torrent_downloader_downloader = Downloader(
             guid=uuid.uuid4(),
-            label="Test spotdl",
-            type="spotdl",
+            label="Test torrent_downloader",
+            type="torrent_downloader",
             host="http://localhost:3000",
             api_key="",
         )
-        db_session.add(spotdl_downloader)
+        db_session.add(torrent_downloader_downloader)
         await db_session.commit()
 
         status = {}
         result = await download_service.extract_external_id_from_response(
-            spotdl_downloader, status
+            torrent_downloader_downloader, status
         )
         assert result is None
 

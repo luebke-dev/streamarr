@@ -390,7 +390,7 @@ def _search_payload(filters: dict[str, Any], media_type: str | None, limit: int)
         payload["media_type"] = media_type
     payload["per_page"] = limit
     payload["page"] = 1
-    payload["search_type"] = str(payload.get("media_type") or "all").lower()
+    payload["search_type"] = (category_for(payload.get("media_type")) or "all").lower()
     return payload
 
 
@@ -580,6 +580,19 @@ async def _render_section(
                     limit,
                 )
             }
+        if (media_type or "").upper() == "MUSIC" and not source_type:
+            # The default Home layout has no explicit source. A music library
+            # may have no online metadata provider or trending list at all.
+            albums = await _render_search_items(
+                db,
+                {"media_type": "ALBUMS", "availability": "local", "sort_by": "created_at"},
+                media_type,
+                current_user,
+                permissions,
+                limit,
+            )
+            if albums:
+                return {"rendered_items": albums}
         return await _gate_section_payload(
             db,
             {"rendered_items": await _render_trending_items(db, media_type, current_user)},

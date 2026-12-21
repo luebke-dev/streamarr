@@ -37,7 +37,7 @@ class DownloadControlService:
         self.db = db
 
     async def _clients(self) -> list[tuple[Downloader, Any]]:
-        rows = (await self.db.execute(select(Downloader))).scalars().all()
+        rows = await DownloaderService(self.db).get_models()
         clients: list[tuple[Downloader, Any]] = []
         for downloader in rows:
             try:
