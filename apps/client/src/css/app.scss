@@ -38,8 +38,9 @@ body:has(.game-stream-wrapper.handheld) :is(.q-header, .q-footer, .q-drawer) {
 // Everything that paints an opaque background on the way down has to be included: Quasar wraps
 // the page in several containers, and missing one leaves a grey band wherever the picture
 // should be.
-body:has(.pip-target:not(.desktop)) {
-  &, #q-app, .q-layout, .q-page-container, .q-page, .game-stream-wrapper, .stream-container {
+body:has(.pip-target:not(.desktop)),
+body.streamarr-native-video:has(.native-playback, .game-stream-wrapper) {
+  &, #q-app, .q-layout, .q-page-container, .play-page, .game-stream-wrapper, .stream-container {
     background: transparent !important;
   }
 }
@@ -55,19 +56,7 @@ body.game-system-pip {
   }
 }
 
-body.streamarr-native-video .game-stream-wrapper,
-body.streamarr-native-video .stream-container,
-body.streamarr-native-video,
-body.streamarr-native-video #q-app,
-body.streamarr-native-video .q-layout,
-body.streamarr-native-video .q-page-container,
-body.streamarr-native-video .q-page,
-body.streamarr-native-video .q-drawer,
-body.streamarr-native-video .q-header {
-  background: transparent !important;
-}
-
-body.streamarr-native-video:has(.native-playback) .q-header {
+body.streamarr-native-video:has(.native-playback) :is(.q-header, .q-drawer, .q-footer) {
   visibility: hidden;
 }
 

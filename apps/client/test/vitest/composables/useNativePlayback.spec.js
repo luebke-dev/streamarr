@@ -15,7 +15,7 @@ vi.mock('src/utils/logger', () => ({
   logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), debug: vi.fn() },
 }))
 
-import { effectScope } from 'vue'
+import { effectScope, nextTick } from 'vue'
 import { invoke } from '@tauri-apps/api/core'
 import {
   applyVideoBackdrop,
@@ -258,6 +258,26 @@ describe('applyVideoBackdrop', () => {
     applyVideoBackdrop(false)
 
     expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+  })
+
+  it('restores the desktop chrome when leaving before the player stops', async () => {
+    const scope = effectScope()
+    const playback = scope.run(() => useNativePlayback())
+    playback.state.value.active = true
+    await nextTick()
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
+    scope.stop()
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(false)
+  })
+
+  it('leaves the game backdrop to the game when the video overlay closes', async () => {
+    applyVideoBackdrop(true)
+    const scope = effectScope()
+    const playback = scope.run(() => useNativePlayback({ gameOverlay: true }))
+    playback.state.value.active = true
+    await nextTick()
+    scope.stop()
+    expect(document.body.classList.contains('streamarr-native-video')).toBe(true)
   })
 
   it('coerces anything unexpected rather than leaving a stale class', () => {

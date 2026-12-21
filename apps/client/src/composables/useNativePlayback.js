@@ -157,9 +157,11 @@ export function useNativePlayback({ releaseSession, onProgress, onSeek, onParty,
   // one place: the page is see-through exactly while the shell says a picture is playing.
   watch(
     () => state.value.active,
-    (active) => {
-      // Android game streaming owns the WebView backdrop while Media3 floats above it.
-      if (!gameOverlay && getNativePlayer()?.platform === 'desktop') applyVideoBackdrop(active)
+    (active, _, onCleanup) => {
+      if (!active || gameOverlay || getNativePlayer()?.platform !== 'desktop') return
+      applyVideoBackdrop(true)
+      // The route may unmount before the asynchronous player stop event arrives.
+      onCleanup(() => applyVideoBackdrop(false))
     },
     { immediate: true },
   )
