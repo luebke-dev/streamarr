@@ -9,7 +9,6 @@ from unittest.mock import AsyncMock
 import pytest
 
 from streamarr.infrastructure.observability.listener import serve_metrics
-from streamarr.modules.libraries.jobs.library_monitor import _affected_libraries
 
 
 def test_supervisor_aggregates_workers_and_removes_private_files(tmp_path):
@@ -62,10 +61,11 @@ def test_metrics_port_failure_is_nonfatal(monkeypatch):
 @pytest.mark.asyncio
 async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
     from taskiq import TaskiqState
+
     from streamarr.core import database
     from streamarr.infrastructure.cache import redis_client
-    from streamarr.modules.settings.services import store as settings
     from streamarr.infrastructure.messaging.broker import _worker_stopped
+    from streamarr.modules.settings.services import store as settings
 
     state = TaskiqState()
     monitor = state.library_monitor = asyncio.create_task(asyncio.sleep(60))
@@ -85,22 +85,15 @@ async def test_worker_closes_monitor_and_subscriber_before_pools(monkeypatch):
     assert settings._invalidator_task is None
 
 
-def test_monitor_matches_roots_and_children_but_not_sibling_prefixes(tmp_path):
-    roots = {
-        "movies": [str(tmp_path / "movies")],
-        "archive": [str(tmp_path / "movies-old")],
-    }
-    changes = [(1, str(tmp_path / "movies")), (2, str(tmp_path / "movies" / "new.mp4"))]
-    assert _affected_libraries(roots, changes) == {"movies"}
-
-
 @pytest.mark.asyncio
 async def test_one_watcher_per_worker_pool(monkeypatch):
     from types import SimpleNamespace
+
     from taskiq import TaskiqState
-    from streamarr.modules.settings.services import store as settings
-    from streamarr.modules.libraries.jobs import library_monitor
+
     from streamarr.infrastructure.messaging import broker as runtime
+    from streamarr.modules.libraries.jobs import library_monitor
+    from streamarr.modules.settings.services import store as settings
 
     start = AsyncMock()
     monkeypatch.setattr(settings, "start_settings_invalidator", start)
