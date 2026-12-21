@@ -1,72 +1,44 @@
-###############################################################################
-# lightrays Containerfile
-#
-# Multi-stage build:
-#   Stage 1:  Compile gst-wayland-display (Smithay-based Wayland compositor)
-#   Stage 1b: Compile lightrays binary (Rust — axum + GStreamer + bollard)
-#   Stage 2:  Ubuntu 24.04 runtime with GStreamer, PulseAudio
-###############################################################################
-
-# ─────────────────────────────────────────────────────────────────────────────
-# Stage 1: Build gst-wayland-display from source (Rust)
-# ─────────────────────────────────────────────────────────────────────────────
-FROM docker.io/library/ubuntu:24.04 AS gst-wl-builder
-
+# Lightrays. Use --target gst-wl-builder for the compositor plugins alone.
+FROM docker.io/library/ubuntu:26.04 AS gst-wl-deps
 ENV DEBIAN_FRONTEND=noninteractive
-
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl gcc g++ make pkg-config git ca-certificates \
-        libwayland-dev libxkbcommon-dev libinput-dev libgbm-dev libdrm-dev \
-        libudev-dev libseat-dev libssl-dev \
-        libegl-dev libgl-dev \
+        curl gcc g++ make pkg-config git ca-certificates xz-utils \
+        libwayland-dev wayland-protocols libxkbcommon-dev libxkbcommon-x11-dev \
+        libinput-dev libgbm-dev libdrm-dev libnice-dev \
+        libudev-dev libseat-dev libssl-dev libegl-dev libgl-dev \
         libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
         libgstreamer-plugins-bad1.0-dev \
-        libclang-dev \
+        libclang-dev libvulkan-dev meson ninja-build glslang-tools libshaderc-dev \
     && rm -rf /var/lib/apt/lists/*
 
-ENV RUSTUP_HOME=/usr/local/rustup \
+ENV CARGO_BUILD_JOBS=4 \
+    RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH="/usr/local/cargo/bin:$PATH"
 
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-    | sh -s -- -y --default-toolchain 1.89.0 \
+RUN curl --proto '=https' --tlsv1.2 --retry 4 -sSf https://sh.rustup.rs \
+    | sh -s -- -y --profile minimal --default-toolchain 1.94.0 \
     && cargo --version
 
+FROM gst-wl-deps AS gst-wl-builder
 # Pin upstream so the local patches keep applying cleanly. Bump the SHA
 # when you pull in new upstream fixes and re-verify the patches.
-ARG GST_WAYLAND_DISPLAY_REV=bc021a4
+ARG GST_WAYLAND_DISPLAY_REV=a4148c13a450388e5185fdbd3cb63275c85c1282
 RUN git clone https://github.com/games-on-whales/gst-wayland-display.git \
         /build/gst-wayland-display \
     && git -C /build/gst-wayland-display checkout "$GST_WAYLAND_DISPLAY_REV"
 WORKDIR /build/gst-wayland-display
-
-# Local patches on top of upstream. Resize patch: let VideoInfo updates hit
-# the wayland Output after it's been created so games see the new resolution.
+# Build the Vulkan subset with the encoder patches from this exact revision.
+COPY docker/build-vulkan.sh /tmp/
+RUN curl -fsSL --retry 4 https://gstreamer.freedesktop.org/src/gst-plugins-bad/gst-plugins-bad-1.28.4.tar.xz -o /tmp/bad.tar.xz \
+    && echo "332b7320f30c60f2d5941446d03b9d05e3781f2c2561befbe88718bd777f0e47  /tmp/bad.tar.xz" | sha256sum -c - \
+    && sh /tmp/build-vulkan.sh /tmp/bad.tar.xz "$PWD/patches" /output \
+    && rm /tmp/bad.tar.xz
 COPY docker/gst-wayland-display-*.patch docker/build-wayland.sh docker/nv12.rs docker/nv12.cu /tmp/
 ARG GST_WAYLAND_CUDA=auto
 RUN sh /tmp/build-wayland.sh
 
-# ─────────────────────────────────────────────────────────────────────────────
-# Stage 1b: Build lightrays binary
-# ─────────────────────────────────────────────────────────────────────────────
-FROM docker.io/library/ubuntu:24.04 AS builder
-
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update && apt-get install -y --no-install-recommends \
-        curl gcc g++ make pkg-config ca-certificates \
-        libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
-        libgstreamer-plugins-bad1.0-dev \
-        libnice-dev libssl-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-ENV RUSTUP_HOME=/usr/local/rustup \
-    CARGO_HOME=/usr/local/cargo \
-    PATH="/usr/local/cargo/bin:$PATH"
-
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
-    | sh -s -- -y --default-toolchain 1.89.0
-
+FROM gst-wl-deps AS builder
 # Build the RTP congestion controller against the same GStreamer ABI as
 # webrtcbin. The upstream crate ships a lockfile and supports GStreamer 1.20+.
 WORKDIR /build/rsrtp
@@ -81,13 +53,13 @@ WORKDIR /build/lightrays-stream
 COPY Cargo.toml Cargo.lock ./
 COPY src/ ./src/
 
-RUN cargo build --release \
+RUN cargo build --locked --release \
     && strip target/release/lightrays
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Stage 2: Runtime image
 # ─────────────────────────────────────────────────────────────────────────────
-FROM docker.io/library/ubuntu:24.04
+FROM docker.io/library/ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -111,23 +83,27 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         hwdata \
         # Runtime deps for gst-wayland-display (Smithay compositor)
         libwayland-server0 libxkbcommon0 libinput10 libgbm1 \
-        libegl1 libdrm2 libseat1 libudev1 \
+        libegl1 libdrm2 libseat1 libudev1 libvulkan1 mesa-vulkan-drivers \
         # PulseAudio
         pulseaudio pulseaudio-utils \
         ca-certificates \
     && rm -rf /var/lib/apt/lists/*
 
 # ── gst-wayland-display GStreamer plugin ─────────────────────────────────────
+COPY --from=gst-wl-builder /output/libgstvulkan-1.0.so.0 /usr/local/lib/
 COPY --from=gst-wl-builder /output/*.so /usr/local/lib/gstreamer-1.0/
 COPY --from=builder /build/rsrtp/target/release/libgstrsrtp.so /usr/local/lib/gstreamer-1.0/
 COPY --from=builder /build/rsrtp/LICENSE-MPL-2.0 /usr/share/doc/gst-plugin-rtp/
 ENV GST_PLUGIN_PATH="/usr/local/lib/gstreamer-1.0"
 # Do not cache a GPU-less registry in the runtime image.
-RUN export GST_REGISTRY=/tmp/lightrays-build-registry.bin \
+RUN ldconfig \
+    && export GST_REGISTRY=/tmp/lightrays-build-registry.bin \
+    && gst-inspect-1.0 waylanddisplaysrc | grep -q 'memory:VulkanImage' \
+    && gst-inspect-1.0 vulkandownload | grep -q '/usr/local/lib/gstreamer-1.0/libgstvulkan.so' \
+    && gst-inspect-1.0 rtpav1pay >/dev/null \
     && gst-inspect-1.0 rtpgccbwe >/dev/null \
     && gst-inspect-1.0 rtphdrexttwcc >/dev/null \
     && rm -f "$GST_REGISTRY"
-RUN ldconfig
 
 WORKDIR /app
 

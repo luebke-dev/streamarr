@@ -1,9 +1,10 @@
 #!/bin/sh
 set -eu
-git apply /tmp/gst-wayland-display-resize.patch
+git apply /tmp/gst-wayland-display-initial-size.patch
 git apply /tmp/gst-wayland-display-pacing.patch
 git apply /tmp/gst-wayland-display-timing.patch
 git apply /tmp/gst-wayland-display-nv12.patch
+git apply /tmp/gst-wayland-display-readback.patch
 cp /tmp/nv12.rs /tmp/nv12.cu wayland-display-core/src/utils/allocator/cuda/
 
 # The driver loads at runtime. The plugin and its core crate both need CUDA.

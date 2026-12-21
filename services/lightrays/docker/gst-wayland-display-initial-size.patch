@@ -1,0 +1,85 @@
+diff --git a/wayland-display-core/src/tests/client.rs b/wayland-display-core/src/tests/client.rs
+index fba87e9..32c1fa0 100644
+--- a/wayland-display-core/src/tests/client.rs
++++ b/wayland-display-core/src/tests/client.rs
+@@ -502,6 +502,10 @@ impl WaylandClient {
+         self.state.windows[idx].ack_last();
+     }
+
++    pub fn toplevel(&self, idx: usize) -> &xdg_toplevel::XdgToplevel {
++        &self.state.windows[idx].xdg_toplevel
++    }
++
+     /// Commit window `idx`'s surface.
+     pub fn commit_window(&self, idx: usize) {
+         self.state.windows[idx].commit();
+diff --git a/wayland-display-core/src/tests/test_early_window.rs b/wayland-display-core/src/tests/test_early_window.rs
+index ee3f409..a8449d7 100644
+--- a/wayland-display-core/src/tests/test_early_window.rs
++++ b/wayland-display-core/src/tests/test_early_window.rs
+@@ -336,3 +336,30 @@ fn window_destroyed_after_configure_is_not_reconfigured() {
+     assert_eq!(f.server.space.elements().count(), 1);
+     assert!(f.server.pending_windows.is_empty());
+ }
++
++/// Wayland sinks can request fullscreen as soon as the toplevel exists. The
++/// first configure still belongs to the initial commit, with the output size.
++#[test]
++fn mode_request_before_initial_commit() {
++    for fullscreen in [true, false] {
++        let mut f = Fixture::new();
++        f.client.create_window_uncommitted();
++        let top = f.client.toplevel(0);
++        if fullscreen {
++            top.set_fullscreen(None);
++        } else {
++            top.set_maximized();
++        }
++        f.round_trip();
++        assert_eq!(f.client.configure_count(), 0);
++        f.client.commit_window(0);
++        f.round_trip();
++        assert_configures(&f, 0, 1, (320, 240));
++
++        // Once configured, the client must still get an answer to a request.
++        f.client.ack_window(0);
++        f.client.toplevel(0).set_fullscreen(None);
++        f.round_trip();
++        assert_configures(&f, 0, 2, (320, 240));
++    }
++}
+diff --git a/wayland-display-core/src/wayland/handlers/xdg.rs b/wayland-display-core/src/wayland/handlers/xdg.rs
+index 5c061eb..4b78e22 100644
+--- a/wayland-display-core/src/wayland/handlers/xdg.rs
++++ b/wayland-display-core/src/wayland/handlers/xdg.rs
+@@ -4,7 +4,7 @@ use smithay::{
+         find_popup_root_surface, get_popup_toplevel_coords,
+     },
+     input::{Seat, pointer::Focus},
+-    reexports::wayland_server::protocol::wl_seat::WlSeat,
++    reexports::wayland_server::protocol::{wl_output::WlOutput, wl_seat::WlSeat},
+     utils::Serial,
+     wayland::{
+         seat::WaylandFocus,
+@@ -26,6 +26,21 @@ impl XdgShellHandler for State {
+         self.pending_windows.push(window);
+     }
+
++    // Smithay answers both requests with send_configure(). Before the
++    // initial commit this would send an unsized configure and skip the
++    // output-sized one in CompositorHandler::commit.
++    fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
++        if surface.is_initial_configure_sent() {
++            surface.send_configure();
++        }
++    }
++
++    fn maximize_request(&mut self, surface: ToplevelSurface) {
++        if surface.is_initial_configure_sent() {
++            surface.send_configure();
++        }
++    }
++
+     fn toplevel_destroyed(&mut self, surface: ToplevelSurface) {
+         // A toplevel destroyed before it mapped must not linger in either holding list.
+         let other = |w: &Window| w.toplevel().map(|t| t != &surface).unwrap_or(true);

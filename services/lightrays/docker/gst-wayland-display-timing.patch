@@ -1,28 +1,24 @@
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index 82e7160..6ed101c 100644
 --- a/wayland-display-core/src/comp/mod.rs
 +++ b/wayland-display-core/src/comp/mod.rs
-@@ -435,12 +435,25 @@
-                             Some(ref tracer) => Some(tracer.trace("render")),
-                             None => None,
-                         };
-+                        // Exclude the frame scheduler wait. Carry the render and sync
-+                        // duration on the frame without mapping its pixel memory.
+@@ -1122,8 +1122,19 @@ pub(crate) fn init(
+                             state.should_quit = true;
+                             return;
+                         }
++                        // Measure the render and producer synchronization, excluding the pacing wait.
 +                        static CLOCK: std::sync::LazyLock<(Instant, gst::Caps)> =
 +                            std::sync::LazyLock::new(|| (Instant::now(),
 +                                gst::Caps::builder("timestamp/x-lightrays-capture").build()));
-+                        let (origin, reference) = &*CLOCK;
++                        let (epoch, reference) = &*CLOCK;
 +                        let started = Instant::now();
-                         if let Err(_) = match state.create_frame() {
+                         if match state.create_frame() {
 -                            Ok((buf, render_result)) => {
 +                            Ok((mut buf, render_result)) => {
-                                 render_result
-                                     .sync
-                                     .wait()
-                                     .expect("Error during render_result.sync"); // we need to wait before giving a hardware buffer to gstreamer or we might not be done writing to it
-+                                let elapsed = started.elapsed();
 +                                gst::ReferenceTimestampMeta::add(
 +                                    buf.make_mut(), reference,
-+                                    gst::ClockTime::from_nseconds(started.duration_since(*origin).as_nanos() as u64),
-+                                    gst::ClockTime::from_nseconds(elapsed.as_nanos() as u64),
++                                    gst::ClockTime::from_nseconds(started.duration_since(*epoch).as_nanos() as u64),
++                                    gst::ClockTime::from_nseconds(started.elapsed().as_nanos() as u64),
 +                                );
                                  let res = buffer_sender.send(Ok(buf));
                                  let rendered_states = &render_result.states;

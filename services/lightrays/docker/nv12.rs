@@ -2,7 +2,6 @@
 //! owned by CUDAImage. Every consumer gets a reference to the completed
 //! NV12 memory, never to the compositor target that will be rendered again.
 use super::*;
-use crate::cuda_call;
 use gst_video::{VideoFormat, VideoInfo, VideoMeta};
 use std::ffi::{CString, c_char};
 
@@ -89,8 +88,8 @@ impl Converter {
             || frame.plane_count != 1
             || frame.width != width
             || frame.height != height
-            || width % 2 != 0
-            || height % 2 != 0
+            || !width.is_multiple_of(2)
+            || !height.is_multiple_of(2)
             || width == 0
             || height == 0
             || frame.num_channels != 4
@@ -118,14 +117,12 @@ impl Converter {
         if ptx.is_null() {
             return Err("NVRTC compilation failed".into());
         }
-        let loaded = cuda_call!(CuModuleLoadData(&mut result.module, ptx.cast()));
+        let loaded = cuda_call(unsafe { CuModuleLoadData(&mut result.module, ptx.cast()) });
         unsafe { glib_ffi::g_free(ptx.cast()) };
         loaded?;
-        cuda_call!(CuModuleGetFunction(
-            &mut result.function,
-            result.module,
-            c"to_nv12".as_ptr()
-        ))?;
+        cuda_call(unsafe {
+            CuModuleGetFunction(&mut result.function, result.module, c"to_nv12".as_ptr())
+        })?;
         let resource = Resource {
             kind: 0,
             array,
@@ -139,12 +136,9 @@ impl Converter {
             flags: 1,
             reserved: [0; 21],
         };
-        cuda_call!(CuTexObjectCreate(
-            &mut result.texture,
-            &resource,
-            &desc,
-            ptr::null()
-        ))?;
+        cuda_call(unsafe {
+            CuTexObjectCreate(&mut result.texture, &resource, &desc, ptr::null())
+        })?;
         Ok(result)
     }
 
@@ -230,20 +224,22 @@ impl Converter {
         ];
         // The GL target can be reused as soon as we return. Complete all texture
         // reads before handing back ownership and publishing the output.
-        let result = cuda_call!(CuLaunchKernel(
-            self.function,
-            width.div_ceil(32),
-            height.div_ceil(16),
-            1,
-            16,
-            8,
-            1,
-            0,
-            stream,
-            args.as_mut_ptr(),
-            ptr::null_mut()
-        ))
-        .and_then(|_| cuda_call!(CuStreamSynchronize(stream)));
+        let result = cuda_call(unsafe {
+            CuLaunchKernel(
+                self.function,
+                width.div_ceil(32),
+                height.div_ceil(16),
+                1,
+                16,
+                8,
+                1,
+                0,
+                stream,
+                args.as_mut_ptr(),
+                ptr::null_mut(),
+            )
+        })
+        .and_then(|_| cuda_call(unsafe { CuStreamSynchronize(stream) }));
         unsafe { gst_ffi::gst_memory_unmap(mem, &mut map) };
         result?;
         if buffer.meta::<VideoMeta>().is_none() {

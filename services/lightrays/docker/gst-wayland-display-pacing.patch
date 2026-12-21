@@ -1,55 +1,81 @@
+diff --git a/wayland-display-core/src/comp/mod.rs b/wayland-display-core/src/comp/mod.rs
+index a1cdb20..82e7160 100644
 --- a/wayland-display-core/src/comp/mod.rs
 +++ b/wayland-display-core/src/comp/mod.rs
-@@ -419,21 +419,16 @@
-                     state.input_context.path_add_device(&path);
+@@ -752,6 +752,16 @@ pub(crate) fn frame_interval(fps: gst::Fraction) -> Option<Duration> {
+     ))
+ }
+
++/// Keep the original frame grid across small overruns. After a stall use the
++/// actual start as the new origin, leaving at least half a frame to the next
++/// deadline. This also covers a timer that fires well after its deadline.
++fn frame_origin(deadline: Instant, started: Instant, interval: Option<Duration>) -> Instant {
++    match interval {
++        Some(period) if started.saturating_duration_since(deadline) <= period / 2 => deadline,
++        _ => started,
++    }
++}
++
+ /// The time one refresh lasts for a mode refresh in mHz, or `None` when it is unknown (0).
+ pub(crate) fn refresh_interval(refresh_mhz: i32) -> Option<Duration> {
+     (refresh_mhz > 0).then(|| Duration::from_secs_f64(1_000f64 / refresh_mhz as f64))
+@@ -1085,12 +1095,14 @@ pub(crate) fn init(
+                     state.add_input_device(&path);
                  }
                  Event::Msg(Command::Buffer(buffer_sender, tracer)) => {
--                    let wait = if let Some(last_render) = state.last_render {
--                        let base_info = state.video_info.as_ref().unwrap().clone();
--                        let framerate = base_info.fps();
--                        let duration = Duration::from_secs_f64(
--                            framerate.denom() as f64 / framerate.numer() as f64,
--                        );
--                        let time_passed = Instant::now().duration_since(last_render);
--                        if time_passed < duration {
--                            Some(duration - time_passed)
--                        } else {
--                            None
--                        }
--                    } else {
--                        None
--                    };
-+                    // Keep the cadence on the original timeline. Timer setup and
-+                    // wakeup jitter must not accumulate on every frame.
+-                    let wait = state.last_render.and_then(|last_render| {
+-                        let duration = frame_interval(state.video_info.as_ref()?.fps())?;
+-                        duration.checked_sub(Instant::now().duration_since(last_render))
+-                    });
+-
+-                    let render = move |state: &mut State, now: Instant| {
++                    let interval = state.video_info.as_ref().and_then(|info| frame_interval(info.fps()));
 +                    let now = Instant::now();
-+                    let deadline = state.last_render.map(|last| {
-+                        let fps = state.video_info.as_ref().unwrap().fps();
-+                        let period = Duration::from_secs_f64(fps.denom() as f64 / fps.numer() as f64);
-+                        let next = last + period;
-+                        // Rebase after stalls instead of emitting a catch-up burst.
-+                        if now.saturating_duration_since(next) > period / 2 { now } else { next }
-+                    }).unwrap_or(now);
++                    let deadline = state.last_render.zip(interval)
++                        .and_then(|(last, period)| last.checked_add(period))
++                        .unwrap_or(now);
++
++                    let render = move |state: &mut State, scheduled: Instant| {
++                        let origin = frame_origin(scheduled, Instant::now(), interval);
+                         let _span = tracer.as_ref().map(|tracer| tracer.trace("render"));
+                         // Derive + signal the OUTPUT HDR state every frame (no-op unless
+                         // it is enabled). Runs before the buffer check so transitions
+@@ -1175,7 +1187,7 @@ pub(crate) fn init(
+                                     }
+                                 }
 
-                     let render = move |state: &mut State, now: Instant| {
-                         let _span = match tracer {
-@@ -523,10 +518,9 @@
+-                                state.last_render = Some(now);
++                                state.last_render = Some(origin);
+                                 res
+                             }
+                             Err(err) => {
+@@ -1190,21 +1202,20 @@ pub(crate) fn init(
                          }
                      };
 
 -                    match wait {
 -                        Some(duration) => {
-+                    if deadline > now {
-                             if let Err(err) = state.handle.insert_source(
+-                            if let Err(err) = state.handle.insert_source(
 -                                Timer::from_duration(duration),
-+                                Timer::from_deadline(deadline),
-                                 move |now, _, data| {
-                                     render(data, now);
-                                     TimeoutAction::Drop
-@@ -535,9 +529,9 @@
-                                 tracing::error!(?err, "Event loop error.");
-                                 state.should_quit = true;
-                             };
--                        }
+-                                move |now, _, data| {
+-                                    render(data, now);
+-                                    TimeoutAction::Drop
+-                                },
+-                            ) {
+-                                tracing::error!(?err, "Event loop error.");
+-                                state.should_quit = true;
+-                            };
++                    if deadline > now {
++                        if let Err(err) = state.handle.insert_source(
++                            Timer::from_deadline(deadline),
++                            move |scheduled, _, data| {
++                                render(data, scheduled);
++                                TimeoutAction::Drop
++                            },
++                        ) {
++                            tracing::error!(?err, "Event loop error.");
++                            state.should_quit = true;
+                         }
 -                        None => render(state, Instant::now()),
 -                    };
 +                    } else {
@@ -58,3 +84,42 @@
                  }
                  #[cfg(feature = "cuda")]
                  Event::Msg(Command::UpdateCUDABufferPool(pool)) => {
+@@ -1471,6 +1482,38 @@ mod frame_timing_tests {
+         assert_eq!(frame_interval(Fraction::new(0, 1)), None);
+     }
+
++    #[test]
++    fn small_overruns_do_not_move_the_frame_grid() {
++        let start = Instant::now();
++        for fps in [
++            Fraction::new(30, 1),
++            Fraction::new(60_000, 1001),
++            Fraction::new(120, 1),
++        ] {
++            let period = frame_interval(fps).unwrap();
++            let mut last = start;
++            for frame in 1..=240 {
++                let deadline = last + period;
++                let started = deadline + Duration::from_micros(100);
++                last = frame_origin(deadline, started, Some(period));
++                assert_eq!(last, start + period * frame);
++            }
++        }
++    }
++
++    #[test]
++    fn a_stall_rebases_instead_of_emitting_catch_up_frames() {
++        let deadline = Instant::now();
++        let period = Duration::from_millis(10);
++        let boundary = deadline + period / 2;
++        assert_eq!(frame_origin(deadline, boundary, Some(period)), deadline);
++        let late = boundary + Duration::from_nanos(1);
++        assert_eq!(frame_origin(deadline, late, Some(period)), late);
++        let stalled = deadline + period * 10;
++        assert_eq!(frame_origin(deadline, stalled, Some(period)), stalled);
++        assert_eq!(frame_origin(deadline, boundary, None), boundary);
++    }
++
+     #[test]
+     fn refresh_interval_inverts_refresh_mhz() {
+         let interval = refresh_interval(refresh_mhz(Fraction::new(60, 1))).unwrap();
