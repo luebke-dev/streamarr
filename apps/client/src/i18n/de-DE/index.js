@@ -798,6 +798,11 @@ export default {
     timeout: 'Inaktivitätsgrenze',
     ticket: 'Gültigkeit des Verbindungstickets',
     hostDefaults: 'Neue Spiele starten',
+    vulkan: 'Vulkan Video bevorzugen (experimentell)',
+    vulkanHelp:
+      'Bei jedem neuen Spiel prüft Lightrays die gewählte GPU mit einem Testbild. Falls Vulkan nicht funktioniert, startet das Spiel mit dem bisherigen Verfahren.',
+    vulkanFound: 'Der Runner meldet Unterstützung für {codecs}.',
+    vulkanUnavailable: 'Der Runner meldet aktuell keinen Vulkan-Encoder.',
     hostHelp:
       'Das Standard-Image gilt für das integrierte Steam-Profil. Der Server erlaubt nur freigegebene Registries. Der Compositor gilt ab dem nächsten Spielstart.',
     steamImage: 'Steam-Image',
@@ -3714,6 +3719,7 @@ export default {
     gameLoss: 'Paketverlust',
     gameIdle: 'Ohne Eingabe',
     hostGpu: 'GPU des Hosts',
+    gameCapture: 'Bildaufnahme',
     startRate: 'Startbitrate',
     resourcesUnavailable: 'Ressourcendaten nicht verfügbar',
     latestSample: 'Letzter Messwert',

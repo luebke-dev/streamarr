@@ -25,6 +25,7 @@
         {{ new Date(stats.sampled_at * 1000).toLocaleTimeString() }}</span
       >
       <span v-if="stats">{{ tr('gameLoss') }} {{ stats.loss.toFixed(2) }} %</span>
+      <span v-if="game.capture">{{ tr('gameCapture') }} {{ game.capture }}</span>
       <span v-if="game.target_kbps"
         >{{ tr('startRate') }} {{ game.target_kbps / 1000 }} Mbit/s</span
       >

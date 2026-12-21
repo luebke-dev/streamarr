@@ -157,6 +157,9 @@ class RunnerDefaults(BaseModel):
     ws_ticket_ttl_secs: int = Field(ge=10, le=600)
     gow_image: str = Field(min_length=1, max_length=255)
     gow_compositor: Literal["sway", "gamescope"]
+    # Older runners reject unknown settings. Only forward this preference
+    # when the runner advertised it and the admin included it in the form.
+    prefer_vulkan: bool | None = Field(default=None, strict=True)
 
 
 class RunnerSettings(RunnerDefaults):
@@ -172,6 +175,7 @@ class RunnerUpdate(RunnerDefaults, extra="forbid"):
 class Inventory(BaseModel):
     runtime: str
     compositor: str
+    vulkan_encoders: list[str] = Field(default_factory=list)
     memory_mb: int | None
     cpu_millis: int | None
     max_sessions: int
@@ -246,11 +250,11 @@ def validated_env(env: dict[str, str]) -> dict[str, str]:
     return env
 
 
-@router.put("/settings", response_model=RunnerSettings)
+@router.put("/settings", response_model=RunnerSettings, response_model_exclude_none=True)
 async def configure_runner(body: RunnerUpdate, admin: CurrentSuperuser, response: Response):
     """Apply one versioned update on the runner. Never return the TURN password."""
     response.headers["Cache-Control"] = "private, no-store"
-    payload = body.model_dump(exclude={"turn_password"})
+    payload = body.model_dump(exclude={"turn_password"}, exclude_none=True)
     payload["turn_password"] = body.turn_password.get_secret_value()
     try:
         return RunnerSettings.model_validate(await save_runner_settings(str(admin.guid), payload))

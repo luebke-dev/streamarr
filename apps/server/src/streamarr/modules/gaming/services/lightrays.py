@@ -452,6 +452,8 @@ async def monitored_sessions(admin_id: str) -> list[dict]:
             k: row.get(k)
             for k in ("session_id", "user_id", "title", "devices", "input_idle_seconds", "target_kbps")
         }
+        if row.get("capture") in ("Vulkan", "CUDA", "CPU"):
+            item["capture"] = row["capture"]
         if owner == row["user_id"]:
             if start:
                 item["duration_seconds"] = max(0, int(now - float(start)))

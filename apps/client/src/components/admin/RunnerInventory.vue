@@ -29,6 +29,7 @@
       <RunnerDefaults
         v-if="data.settings"
         :settings="data.settings"
+        :vulkan-encoders="data.vulkan_encoders"
         @saved="applySettings"
         @refresh="load"
       />

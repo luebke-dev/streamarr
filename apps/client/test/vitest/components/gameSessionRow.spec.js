@@ -11,6 +11,7 @@ it('loads runtime stats only on expansion and hides telemetry after disconnect',
     session_id: 'abc',
     user_name: 'Sam',
     title: 'AoE',
+    capture: 'Vulkan',
     devices: 2,
     stats: { sampled_at: 1700000000, fps: 60, loss: 0.4, ping: 8, mbps: 12, codec: 'AV1' },
   }
@@ -26,6 +27,7 @@ it('loads runtime stats only on expansion and hides telemetry after disconnect',
   await flushPromises()
   expect(gameContainerStats).toHaveBeenCalledWith('abc')
   expect(wrapper.text()).toContain('CPU 5.0 %')
+  expect(wrapper.text()).toContain('adminDashboard.gameCapture Vulkan')
   expect(wrapper.text()).toContain('0.40 %')
   await wrapper.setProps({ game: { ...game, devices: 0 } })
   expect(wrapper.text()).toContain('adminDashboard.parked')

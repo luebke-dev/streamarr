@@ -74,6 +74,14 @@ Open **Admin → Game Runtimes** to inspect the images reported by your Lightray
 
 Use **Per game** for isolated installations. Use **Per user** for games that share a launcher and the same user data. Check the image tag, host paths and any CPU or memory limits before saving. Test a new runner on one game before assigning the rest of the library.
 
+### Vulkan Video
+
+In **Admin → Game Runtimes → Game launch defaults**, enable **Prefer Vulkan Video (experimental)** to try GPU capture and encoding through Vulkan. Save the settings and start a new game. Current sessions keep their original capture path. You can switch back in the same place without restarting the runner.
+
+The list of codecs comes from the runner. At launch, Lightrays verifies the selected GPU, output size and encoders with actual frames. If the check fails, it retries with the existing capture settings before starting the game. Expand a session under **Active playback** to check its capture path.
+
+Try this first at the resolution and frame rate you use. Vulkan can be slower than CUDA on NVIDIA cards, especially on ultrawide displays. The native path currently uses 8-bit SDR. The Vulkan AV1 encoder supports widths up to 4096 pixels. Additional viewers, resized streams and broadcasts use a shared copy in system memory.
+
 ## Storage cleanup
 
 A scheduled cleanup job runs **every 6 hours** and removes stale transcode temp files, old download records, orphaned media files, and duplicates. Tune it via `GET`/`PUT /api/settings/storage`:

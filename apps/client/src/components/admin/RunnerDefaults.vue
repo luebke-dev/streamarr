@@ -113,6 +113,23 @@
             :label="t('runner.compositor')"
           />
         </div>
+        <div v-if="typeof form.prefer_vulkan === 'boolean'" class="q-mt-sm">
+          <q-toggle
+            v-model="form.prefer_vulkan"
+            :disable="busy"
+            :label="t('runner.vulkan')"
+            color="primary"
+            dense
+          />
+          <p class="q-mt-sm">
+            {{ t('runner.vulkanHelp') }}
+            {{
+              codecs.length
+                ? t('runner.vulkanFound', { codecs: codecs.join(', ') })
+                : t('runner.vulkanUnavailable')
+            }}
+          </p>
+        </div>
       </section>
       <div v-if="problem || issue" role="alert" class="text-amber q-pb-md">
         {{ t('runner.' + (problem || issue)) }}
@@ -155,7 +172,19 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { saveRunnerSettings } from 'src/services/gameRuntimesService'
 
-const props = defineProps({ settings: { type: Object, required: true } })
+const props = defineProps({
+  settings: { type: Object, required: true },
+  vulkanEncoders: { type: Array, default: () => [] },
+})
+const codecs = computed(() =>
+  [
+    ['vulkanh264', 'H.264'],
+    ['vulkanh265', 'HEVC'],
+    ['vulkanav1', 'AV1'],
+  ]
+    .filter(([prefix]) => props.vulkanEncoders.some((name) => name.startsWith(prefix)))
+    .map(([, label]) => label),
+)
 const emit = defineEmits(['saved', 'refresh'])
 const { t } = useI18n()
 const $q = useQuasar()
@@ -176,6 +205,7 @@ const limits = [
 function reset() {
   form.value = { ...props.settings }
   delete form.value.turn_password_set
+  if (form.value.prefer_vulkan == null) delete form.value.prefer_vulkan
   password.value = ''
   issue.value = ''
   relay.value = Boolean(props.settings.turn_server)

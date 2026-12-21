@@ -29,6 +29,30 @@ const settings = {
   ws_ticket_ttl_secs: 120,
 }
 
+it('offers Vulkan on updated runners and deduplicates per-device encoders', () => {
+  const wrapper = mount(RunnerDefaults, {
+    props: {
+      settings: { ...settings, prefer_vulkan: false },
+      vulkanEncoders: ['vulkanh264enc', 'vulkanh264device1enc', 'vulkanav1enc'],
+    },
+  })
+  expect(wrapper.vm.codecs).toEqual(['H.264', 'AV1'])
+  expect(wrapper.text()).toContain('runner.vulkanFound')
+  expect(wrapper.vm.dirty).toBe(false)
+  wrapper.vm.form.prefer_vulkan = true
+  expect(wrapper.vm.body.prefer_vulkan).toBe(true)
+  expect(wrapper.vm.dirty).toBe(true)
+})
+
+it('keeps new options out of writes to an older runner', () => {
+  const wrapper = mount(RunnerDefaults, {
+    props: { settings: { ...settings, prefer_vulkan: null } },
+  })
+  expect(wrapper.text()).not.toContain('runner.vulkanHelp')
+  expect(wrapper.vm.body).not.toHaveProperty('prefer_vulkan')
+  expect(wrapper.vm.dirty).toBe(false)
+})
+
 it('sends changes without a password placeholder and renders the new limits', async () => {
   service.getRunnerInventory.mockResolvedValueOnce({ settings, apps: [] })
   const wrapper = mount(RunnerInventory)

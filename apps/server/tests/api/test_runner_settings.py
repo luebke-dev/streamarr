@@ -49,10 +49,22 @@ async def test_settings_are_admin_only(client, user_headers, admin_headers, runn
     assert runner.await_args.args[1] == request
 
 
+async def test_vulkan_preference_round_trips_as_a_boolean(
+    client, admin_headers, runner
+):
+    request = {**PAYLOAD, "prefer_vulkan": True}
+    runner.return_value = {**request, "revision": 1, "turn_password_set": False}
+    result = await client.put(WRITE, json=request, headers=admin_headers)
+    assert result.status_code == 200
+    assert result.json()["prefer_vulkan"] is True
+    assert runner.await_args.args[1]["prefer_vulkan"] is True
+
+
 @pytest.mark.parametrize(
     "field,value",
     [
         ("gow_compositor", "unknown"),
+        ("prefer_vulkan", "true"),
         ("twitch_grace_secs", -1),
         ("max_sessions_per_user", -1),
         ("ws_ticket_ttl_secs", 1),

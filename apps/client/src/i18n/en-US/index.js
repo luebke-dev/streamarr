@@ -793,6 +793,11 @@ export default {
     timeout: 'Idle timeout',
     ticket: 'Connection ticket lifetime',
     hostDefaults: 'Game launch defaults',
+    vulkan: 'Prefer Vulkan Video (experimental)',
+    vulkanHelp:
+      'Before each new game, Lightrays tests the selected GPU with a sample frame. If Vulkan fails, the game starts with the existing capture method.',
+    vulkanFound: 'The runner reports support for {codecs}.',
+    vulkanUnavailable: 'The runner currently reports no Vulkan encoder.',
     hostHelp:
       'The default image applies to the built-in Steam profile. The server restricts images to allowed registries. The compositor applies on the next launch.',
     steamImage: 'Steam image',
@@ -3695,6 +3700,7 @@ export default {
     gameLoss: 'Packet loss',
     gameIdle: 'No input',
     hostGpu: 'Host GPU',
+    gameCapture: 'Video capture',
     startRate: 'Initial bitrate',
     resourcesUnavailable: 'Resource data unavailable',
     latestSample: 'Latest sample',
