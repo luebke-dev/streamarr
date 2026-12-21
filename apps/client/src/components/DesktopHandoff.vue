@@ -54,7 +54,10 @@ async function transfer(device) {
       controller.signal,
       props.queue,
     ))
-    if (!failed.value && source === props.guid && !controller.signal.aborted) emit('sent')
+    if (!failed.value && source === props.guid && !controller.signal.aborted) {
+      remote.setTargetDevice(device)
+      emit('sent')
+    }
   } catch {
     failed.value = true
   } finally {

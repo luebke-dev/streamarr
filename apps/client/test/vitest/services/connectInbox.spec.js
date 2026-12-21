@@ -1,7 +1,7 @@
 import { it, expect, vi } from 'vitest'
 import { ref, reactive, nextTick } from 'vue'
 import { gameNotice } from 'src/services/inbox'
-import { syncMusic, controlMusic, playMusicQueue } from 'src/services/musicConnect'
+import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
 vi.mock('src/composables/useUnifiedMedia', () => ({
   getMediaItem: vi.fn(async () => ({ title: 'Selected' })),
 }))
@@ -62,4 +62,14 @@ it('restores music position and the exact duplicate queue entry', async () => {
     1,
   )
   expect(await playMusicQueue(player, ['../invalid'], 0, 0)).toBe(false)
+})
+
+it('accepts both music payloads in the same order and leaves mixed queues alone', () => {
+  const ids = ['one', 'two', 'one']
+  const items = ids.map((media_guid) => ({ media_guid, media_type: 'music' }))
+  expect(musicQueueIds('play_command', { media_type: 'audio', item_ids: ids })).toEqual(ids)
+  expect(musicQueueIds('play_queue', { items })).toEqual(ids)
+  expect(musicQueueIds('play_queue', { items: [...items, { media_type: 'episode' }] })).toBeNull()
+  expect(musicQueueIds('play_queue', { items: [] })).toBeNull()
+  expect(musicQueueIds('pause', { items })).toBeNull()
 })

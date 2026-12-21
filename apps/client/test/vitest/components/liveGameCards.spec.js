@@ -3,8 +3,9 @@ import { reactive } from 'vue'
 import { beforeEach, afterEach, expect, it, vi } from 'vitest'
 import ContinueWatching from 'src/components/ContinueWatching.vue'
 
-const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn() }))
+const mocks = vi.hoisted(() => ({ get: vi.fn(), push: vi.fn(), music: vi.fn() }))
 vi.mock('boot/axios', () => ({ api: { get: mocks.get } }))
+vi.mock('src/services/musicPlayback', () => ({ playLibraryMusic: mocks.music }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
 const ws = {
@@ -48,6 +49,7 @@ beforeEach(() => {
   ws.onGlobalEvent.mockClear()
   auth.user = { guid: 'me' }
   mocks.push.mockReset()
+  mocks.music.mockReset()
   mocks.get.mockReset().mockImplementation(async (path) => ({
     data: path.endsWith('sessions')
       ? [active]
@@ -114,6 +116,7 @@ it('promotes one live preview above history and joins the same session via TV pl
   expect(wrapper.find('.takeover').exists()).toBe(false)
   expect(wrapper.text()).not.toContain('viewingHistory.takeOverGame')
   await cards[0].trigger('click')
+  expect(cards[0].find('.picture .play-icon').exists()).toBe(false)
   await cards[0].get('.play-icon').trigger('click')
   await cards[0].trigger('keydown.enter')
   expect(mocks.push).toHaveBeenCalledTimes(4)
@@ -511,3 +514,25 @@ it('uses poster captions below the paired previews, including game and episode y
   expect(pair.findAll('.preview q-linear-progress-stub')).toHaveLength(1)
   expect(pair.get('.preview .session-link').exists()).toBe(true)
 })
+
+it.each(['music', 'song', 'songs'])(
+  'keeps %s artwork square and resumes the saved song on tap',
+  async (content_type) => {
+    const song = {
+      guid: 'row',
+      song_guid: 'song',
+      content_type,
+      progress_seconds: 85,
+      media_item: { guid: 'song', title: 'Track', poster_path: 'album.jpg' },
+    }
+    mocks.get.mockImplementation(async (path) => ({
+      data: path.endsWith('sessions') ? [] : { items: [song] },
+    }))
+    await show({ contentType: 'music' })
+    expect(wrapper.get('.music-card .picture').attributes('ratio')).toBe('1')
+    await wrapper.get('.continue-watching-card').trigger('click')
+    await flushPromises()
+    expect(mocks.music).toHaveBeenCalledWith({ guid: 'song' }, { resumeAt: 85 })
+    expect(mocks.push).not.toHaveBeenCalled()
+  },
+)

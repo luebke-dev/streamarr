@@ -15,8 +15,8 @@ export function transportFailure({ errorCode, httpStatus, code, response } = {})
   )
 }
 
-// At most one timer per player. New items invalidate pending attempts even on A -> B -> A.
-export function usePlaybackRetry(guid) {
+// Shared by the audio store and view-scoped video players.
+export function createPlaybackRetry() {
   const waiting = ref(false)
   let timer,
     attempts = 0,
@@ -27,14 +27,13 @@ export function usePlaybackRetry(guid) {
     waiting.value = false
     attempts = 0
   }
-  watch(guid, cancel, { flush: 'sync' })
-  onScopeDispose(() => {
+  function dispose() {
     disposed = true
     cancel()
-  })
+  }
 
   function schedule(restart) {
-    if (disposed || !guid.value) return false
+    if (disposed) return false
     if (waiting.value) return true
     if (Date.now() - lastAttempt > 60000) attempts = 0
     if (attempts === playbackRetryDelays.length) return false
@@ -46,5 +45,17 @@ export function usePlaybackRetry(guid) {
     }, playbackRetryDelays[attempts++])
     return true
   }
-  return { schedule, cancel, waiting }
+  return { schedule, cancel, waiting, dispose }
+}
+
+// At most one timer per player. New items invalidate pending attempts even on A -> B -> A.
+export function usePlaybackRetry(guid) {
+  const retry = createPlaybackRetry()
+  watch(guid, retry.cancel, { flush: 'sync' })
+  onScopeDispose(retry.dispose)
+  return {
+    schedule: (restart) => Boolean(guid.value) && retry.schedule(restart),
+    cancel: retry.cancel,
+    waiting: retry.waiting,
+  }
 }

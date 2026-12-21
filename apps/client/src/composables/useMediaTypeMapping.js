@@ -28,15 +28,15 @@ export function useMediaTypeMapping() {
   }
 
   function getCardType(result) {
-    return getItemType({ type: result?.type || result?.media_type })
+    return getItemType(result)
   }
 
   /**
    * Returns the upper-case media_type string used by the import endpoint.
-   * Spotify results are special-cased based on result.music_type.
+   * Music providers share the artist, album and track result kinds.
    */
   function getImportMediaType(result) {
-    if (result?.spotify_id) {
+    if (result?.musicbrainz_id || result?.spotify_id) {
       const musicType = result.music_type || 'album'
       if (musicType === 'artist') return 'ARTISTS'
       if (musicType === 'track') return 'SONGS'
@@ -51,6 +51,8 @@ export function useMediaTypeMapping() {
 
   function getResultKey(result) {
     if (result?.id) return result.id
+    if (result?.musicbrainz_id)
+      return ['mb', result.music_type || 'album', result.musicbrainz_id].join('-')
     if (result?.tmdb_id) return `tmdb-${result.type}-${result.tmdb_id}`
     if (result?.spotify_id) return `spotify-${result.music_type || 'album'}-${result.spotify_id}`
     return `${result?.type}-${result?.title}`
@@ -58,6 +60,7 @@ export function useMediaTypeMapping() {
 
   function getSubtitle(result) {
     const parts = []
+    if (result?.music_type && result.description) parts.push(result.description)
     if (result?.release_date) parts.push(result.release_date.substring(0, 4))
     else if (result?.first_air_date) parts.push(result.first_air_date.substring(0, 4))
     if (result?.vote_average) parts.push(`${result.vote_average.toFixed(1)}`)

@@ -32,8 +32,16 @@ export function useViewingHistory() {
 
   function navigateToPlay(item) {
     const contentType = playbackTypeFor(item.content_type, item.content_type)
-    const guid =
-      (contentType === 'episode' ? item.episode_guid : item.movie_guid) || item.media_item?.guid
+    const guid = item.song_guid || item.episode_guid || item.movie_guid || item.media_item?.guid
+    if (guid && contentType === 'music') {
+      const resumeAt = item.is_completed ? 0 : Number(item.progress_seconds || 0)
+      return import('src/services/musicPlayback')
+        .then(({ playLibraryMusic }) => playLibraryMusic({ guid }, { resumeAt }))
+        .catch((error) => {
+          logger.warn('Unable to resume music', error)
+          return router.push('/media/' + guid)
+        })
+    }
     if (!guid) return
     router.push({
       path: `/play/${guid}`,

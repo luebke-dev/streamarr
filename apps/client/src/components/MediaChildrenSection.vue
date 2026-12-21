@@ -64,12 +64,12 @@
     </div>
   </section>
 
-  <div v-if="isArtist && children.length > 0" class="children-section full-width q-mt-xl">
+  <div v-if="isArtist && albums.length > 0" class="children-section full-width q-mt-lg">
     <h5 class="text-white q-mb-md">{{ $t('artist.discography') }}</h5>
     <div class="children-grid full-width">
       <MediaChildCard
-        v-for="album in children"
-        :key="album.guid"
+        v-for="album in albums"
+        :key="album.guid || album.musicbrainz_id || album.spotify_id"
         :child="album"
         :parent-item="mediaItem"
         kind="album"
@@ -78,29 +78,58 @@
     </div>
   </div>
 
-  <div v-if="isAlbum && children.length > 0" class="children-section full-width q-mt-xl">
+  <div v-if="isAlbum && children.length > 0" class="children-section full-width q-mt-lg">
     <h5 class="text-white q-mb-md">{{ $t('album.tracks') }}</h5>
-    <template v-for="(disc, discIndex) in groupedTracks" :key="discIndex">
-      <h6 v-if="isMultiDisc" class="text-grey-4 q-mt-lg q-mb-sm">Disc {{ disc.discNumber }}</h6>
-      <div class="track-list">
-        <template v-for="(track, trackIndex) in disc.tracks" :key="track.guid">
-          <q-separator v-if="trackIndex > 0" class="bg-grey-8" />
-          <div class="track-item cursor-pointer" @click="$emit('play-track', track)">
-            <div class="track-number text-grey-5">
-              {{ track.sequence_number || '-' }}
+    <template v-for="disc in groupedTracks" :key="disc.discNumber">
+      <h6 v-if="isMultiDisc" class="text-grey-4 q-mt-lg q-mb-sm">
+        {{ $t('audioPlayer.disc', { number: disc.discNumber }) }}
+      </h6>
+      <q-list dark>
+        <q-item
+          v-for="track in disc.tracks"
+          :key="track.guid"
+          clickable
+          class="track-item"
+          :active="track.guid === activeSong"
+          active-class="track-active"
+          @click="$emit('play-track', track)"
+        >
+          <q-item-section side class="track-number">
+            <q-icon v-if="track.guid === activeSong" name="mdi-equalizer" />
+            <template v-else>{{ track.sequence_number || '·' }}</template>
+          </q-item-section>
+          <q-item-section>
+            <q-item-label class="ellipsis text-weight-medium">{{ track.title }}</q-item-label>
+            <q-item-label caption class="ellipsis">
+              {{ musicTags(track).artist || track.description || musicTags(track).album_artist }}
+            </q-item-label>
+          </q-item-section>
+          <q-item-section side class="track-time">
+            <q-icon
+              v-if="!localSong(track)"
+              size="xs"
+              name="mdi-cloud-download-outline"
+              :aria-label="$t('audioPlayer.onDemand')"
+            >
+              <q-tooltip>{{ $t('audioPlayer.onDemand') }}</q-tooltip>
+            </q-icon>
+            {{ formatTrackDuration(track) }}
+          </q-item-section>
+          <q-item-section side class="q-pa-none">
+            <div class="row no-wrap">
+              <MusicQueueButton v-if="canQueue" @queue="$emit('queue-track', $event, track)" />
+              <q-btn
+                flat
+                round
+                dense
+                icon="mdi-information-outline"
+                :aria-label="$t('common.posterDetails')"
+                @click.stop="$emit('view-child', track)"
+              />
             </div>
-            <div class="track-info">
-              <div class="text-body1 text-white ellipsis">{{ track.title }}</div>
-              <div v-if="track.description" class="text-caption text-grey-5 ellipsis">
-                {{ track.description }}
-              </div>
-            </div>
-            <div class="track-duration text-grey-5">
-              {{ formatTrackDuration(track) || '' }}
-            </div>
-          </div>
-        </template>
-      </div>
+          </q-item-section>
+        </q-item>
+      </q-list>
     </template>
   </div>
 </template>
@@ -111,7 +140,10 @@ import { loadMediaChildren } from 'src/services/mediaService'
 import EpisodeListItem from 'src/components/EpisodeListItem.vue'
 import MediaChildCard from 'src/components/MediaChildCard.vue'
 
-defineEmits(['view-child', 'play-episode', 'play-track'])
+import MusicQueueButton from 'src/components/MusicQueueButton.vue'
+import { artistAlbums, localSong, musicTags } from 'src/utils/musicTracks'
+
+defineEmits(['view-child', 'play-episode', 'play-track', 'queue-track'])
 
 const props = defineProps({
   currentSeason: String,
@@ -131,13 +163,17 @@ const props = defineProps({
   isShow: Boolean,
   isSeason: Boolean,
   isArtist: Boolean,
+  canImport: Boolean,
   isAlbum: Boolean,
   isMultiDisc: Boolean,
+  activeSong: String,
+  canQueue: Boolean,
   formatTrackDuration: {
     type: Function,
     required: true,
   },
 })
+const albums = computed(() => artistAlbums(props.mediaItem, props.children, props.canImport))
 const chosen = ref(null)
 const pending = ref(false)
 const failed = ref(false)
@@ -211,45 +247,29 @@ watch(
   gap: 1rem;
 }
 
-.track-list {
-  display: flex;
-  flex-direction: column;
-}
-
 .track-item {
-  display: flex;
-  align-items: center;
-  gap: 1rem;
-  padding: 10px 12px;
-  border-radius: 6px;
-  transition: background-color 0.2s;
-
-  &:hover {
-    background-color: rgba(255, 255, 255, 0.05);
-  }
-
-  & + .track-item {
-    border-top: 1px solid rgba(255, 255, 255, 0.05);
+  padding: 8px 4px;
+  min-height: 60px;
+  border-radius: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.track-active {
+  color: #80d8ff;
+  background: #2894fb14;
+  :deep(.q-item__section--side),
+  :deep(.q-item__label--caption) {
+    color: #a4d5ef;
   }
 }
-
 .track-number {
-  width: 32px;
-  min-width: 32px;
-  text-align: center;
-  font-size: 0.9rem;
-  font-variant-numeric: tabular-nums;
+  width: 36px;
+  align-items: center;
+  padding-right: 8px;
 }
-
-.track-info {
-  flex: 1;
-  min-width: 0;
-}
-
-.track-duration {
-  min-width: 48px;
-  text-align: right;
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
+.track-time {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
 }
 </style>

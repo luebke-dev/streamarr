@@ -96,6 +96,22 @@
             />
           </div>
 
+          <q-banner
+            v-if="incompleteMusic && !loading"
+            rounded
+            :inline-actions="$q.screen.gt.xs"
+            class="bg-transparent q-mb-sm text-grey-4"
+            role="status"
+          >
+            <template #avatar>
+              <q-icon name="mdi-cloud-alert-outline" color="amber-5" />
+            </template>
+            {{ $t('searchResultsPage.incompleteMusic') }}
+            <template #action>
+              <q-btn flat no-caps color="primary" :label="$t('searchResultsPage.retryMusic')" @click="retrySearch" />
+            </template>
+          </q-banner>
+
           <!-- Skeletons keep the grid in place instead of collapsing to a spinner. -->
           <div v-if="loading" class="results-grid">
             <div v-for="n in 12" :key="n" class="skeleton-card">
@@ -213,7 +229,7 @@ const searches = new WeakMap()
 </script>
 <script setup>
 import { usePersonResults } from 'src/composables/usePersonResults'
-import { getTmdbImageUrl } from 'src/composables/useMediaFormatters'
+import { getTmdbImageUrl, libraryForType } from 'src/composables/useMediaFormatters'
 import SearchGrid from 'components/SearchGrid.vue'
 import PosterCaption from 'components/PosterCaption.vue'
 import { useAuthStore } from 'src/stores/auth'
@@ -273,6 +289,8 @@ const {
   containerOptions,
   contentRatingOptions,
   performSearch,
+  incompleteMusic,
+  retrySearch,
   loadMore,
   navigateToResult,
   filterGenreOptions,
@@ -384,6 +402,7 @@ const allCount = computed(() =>
 const activeTab = computed(() => {
   const mediaType = filters.value.media_type
   if (!mediaType) return 'all'
+  if (libraryForType(mediaType) === 'MUSIC') return 'music'
   const match = Object.entries(TYPE_TO_MEDIA_TYPE).find(([, value]) => value === mediaType)
   return match ? match[0] : 'all'
 })

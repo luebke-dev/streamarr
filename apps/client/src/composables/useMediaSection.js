@@ -10,6 +10,10 @@ export function useMediaSection() {
   }
 
   function getItemSubtitle(item) {
+    if (['album', 'song'].includes(getItemType(item))) {
+      const byline = item.artist || item.description
+      if (byline) return byline
+    }
     const date = item.release_date || item.first_air_date
     return date ? formatYear(date) : ''
   }
@@ -37,6 +41,17 @@ export function useMediaRowActions() {
       return
     }
     const type = getItemType(item)
+
+    if (['album', 'artist', 'song', 'music'].includes(type)) {
+      try {
+        const { playLibraryMusic } = await import('src/services/musicPlayback')
+        if (!(await playLibraryMusic(item))) navigateToItem(item)
+      } catch (error) {
+        logger.warn('Unable to play this music selection', error)
+        navigateToItem(item)
+      }
+      return
+    }
 
     if (type === 'show') {
       try {

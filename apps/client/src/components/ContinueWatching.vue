@@ -1,6 +1,6 @@
 <template>
   <div
-    v-if="groups.length || (!supportsGames && contentType !== 'episode')"
+    v-if="groups.length || (!supportsGames && !['episode', 'music'].includes(contentType))"
     class="continue-watching-section"
   >
     <div v-if="showTitle" class="section-header">
@@ -11,7 +11,10 @@
         v-for="group in groups"
         :key="group[0].guid"
         class="continue-watching-item"
-        :class="{ 'session-pair': group.length === 2 }"
+        :class="{
+          'session-pair': group.length === 2,
+          'music-card': group.length === 1 && isMusicItem(group[0]),
+        }"
         :role="group.length === 2 ? 'group' : undefined"
         :aria-label="group.length === 2 ? $t('viewingHistory.sharedSession') : undefined"
       >
@@ -51,16 +54,6 @@
                 :key="scenes.get(item).key"
                 :path="scenes.get(item).path"
               />
-              <!-- Play button in center -->
-              <q-icon
-                v-if="!item.live || canJoinGame(item.live)"
-                name="mdi-play-circle"
-                size="48px"
-                color="white"
-                class="play-icon centered-icon"
-                @click.stop="navigateToPlay(item)"
-              />
-
               <q-linear-progress
                 v-if="
                   !['game', 'games'].includes(item.content_type) && item.progress_percentage !== 0
@@ -72,6 +65,15 @@
                 class="absolute-bottom playback-progress"
               />
             </ArtworkImage>
+            <!-- QImg's overlay doesn't receive pointer events on icons. -->
+            <q-icon
+              v-if="!item.live || canJoinGame(item.live)"
+              name="mdi-play-circle"
+              size="48px"
+              color="white"
+              class="play-icon centered-icon"
+              @click.stop="navigateToPlay(item)"
+            />
             <q-icon
               v-if="group.length === 2 && index === 0"
               class="session-link"
@@ -107,7 +109,11 @@ import { useRouter } from 'vue-router'
 import { useAuthStore } from 'stores/auth'
 import { useI18n } from 'vue-i18n'
 import { useViewingHistory } from 'src/composables/useViewingHistory'
-import { getArtworkImageUrl, getMediaImageUrl } from 'src/composables/useMediaFormatters'
+import {
+  getArtworkImageUrl,
+  getMediaImageUrl,
+  playbackTypeFor,
+} from 'src/composables/useMediaFormatters'
 import { getViewingHistory } from 'src/services/userMediaService'
 import { getContinueWatching } from 'src/services/mediaComponentsService'
 import { activeGames, canJoinGame, gameRoute, mergeLiveGames } from 'src/services/gameSessions'
@@ -354,7 +360,7 @@ export default defineComponent({
     })
 
     function navigateToDetail(item) {
-      if (item.live) return navigateToPlay(item)
+      if (item.live || isMusicItem(item)) return navigateToPlay(item)
       // Navigate to the media item detail page (show for episodes, movie for movies)
       const guid = item.media_item?.guid || item.movie_guid || item.episode_guid
       if (guid) {
@@ -368,7 +374,7 @@ export default defineComponent({
     }
 
     function isMusicItem(item) {
-      return item.content_type === 'music'
+      return playbackTypeFor(item.content_type, null) === 'music'
     }
 
     function getCardPosterUrl(item) {
@@ -498,6 +504,10 @@ export default defineComponent({
   min-width: 0;
 }
 
+.continue-watching-item.music-card {
+  flex-basis: clamp(148px, 12.5vw, 220px);
+}
+
 .continue-watching-card {
   transition: transform 0.2s ease;
   border-radius: 8px;
@@ -552,6 +562,7 @@ export default defineComponent({
   transform: scale(1.025);
 }
 
+.continue-watching-card:focus-visible .play-icon,
 .continue-watching-card[data-tv-focus] .play-icon,
 .continue-watching-card:hover .play-icon {
   opacity: 1;
@@ -574,5 +585,15 @@ export default defineComponent({
 
 .continue-watching-card:hover .centered-icon {
   transform: translate(-50%, -50%) scale(1.1);
+}
+@media (pointer: coarse) {
+  .continue-watching-card .centered-icon {
+    top: auto;
+    left: auto;
+    right: 6px;
+    bottom: 8px;
+    transform: none;
+    opacity: 1;
+  }
 }
 </style>

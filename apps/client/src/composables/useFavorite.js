@@ -30,13 +30,21 @@ export function useFavorite(targetSource) {
   const monitored = ref(false)
   const toggling = ref(false)
 
+  let request = 0
+
   async function checkStatus() {
+    const id = ++request
     const target = resolveTarget(targetSource)
     if (!target?.guid || !target?.typePrefix) return
     try {
       const response = await api.get(`/api/favorites/${target.typePrefix}/${target.guid}/status`)
       const current = resolveTarget(targetSource)
-      if (current?.guid !== target.guid || current?.typePrefix !== target.typePrefix) return
+      if (
+        request !== id ||
+        current?.guid !== target.guid ||
+        current?.typePrefix !== target.typePrefix
+      )
+        return
       isFavorited.value = response.data.is_favorited
       monitored.value = response.data.monitored ?? false
       return true
@@ -48,12 +56,20 @@ export function useFavorite(targetSource) {
   async function toggle() {
     const target = resolveTarget(targetSource)
     if (!target?.guid || !target?.typePrefix) return
+    const id = ++request
     toggling.value = true
     try {
-      const response = await api.post(`/api/favorites/${target.typePrefix}/${target.guid}`)
+      const response = await api.post('/api/favorites/' + target.typePrefix + '/' + target.guid)
+      const current = resolveTarget(targetSource)
+      invalidateApiCache(['/api/favorites', '/api/page-layouts/', '/api/media/' + target.guid])
+      if (
+        request !== id ||
+        current?.guid !== target.guid ||
+        current?.typePrefix !== target.typePrefix
+      )
+        return
       isFavorited.value = response.data.is_favorited
       monitored.value = response.data.monitored ?? false
-      invalidateApiCache(['/api/favorites', '/api/page-layouts/', `/api/media/${target.guid}`])
     } catch (err) {
       logger.error('Error toggling favorite:', err)
     } finally {

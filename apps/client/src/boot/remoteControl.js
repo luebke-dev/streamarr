@@ -7,8 +7,9 @@
  */
 
 import { useAudioPlayerStore } from 'stores/audioPlayer'
-import { syncMusic, controlMusic, playMusicQueue } from 'src/services/musicConnect'
+import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
 import { Notify } from 'quasar'
+import { watch } from 'vue'
 import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
@@ -59,10 +60,10 @@ export default boot(({ router, app }) => {
     const stopRemote = watchAndroidRemote(authStore, ws, audio)
     if (import.meta.hot) import.meta.hot.dispose(() => { stopGames(); stopRemote() })
   }
-  const stopMusicSync = syncMusic(audio, ws, router.currentRoute)
+  const stopMusicSync = syncMusic(audio, ws, router.currentRoute, authStore)
   if (import.meta.hot) import.meta.hot.dispose(stopMusicSync)
 
-  unsubscribe = ws.on('remote_control', async (data) => {
+  async function handleCommand(data) {
     const { command, payload, from_device_id, from_user_id } = data
 
     const adminControl = data.admin_control === true && ['pause','resume','message','stop'].includes(command)
@@ -87,8 +88,9 @@ export default boot(({ router, app }) => {
 
     if (!payload) return
     if (!/^\/(offline\/)?play\//.test(router.currentRoute?.value?.path || "")) {
-      if (command === 'play_command' && payload.media_type === 'audio') {
-        await playMusicQueue(audio, payload.item_ids, payload.start_index || 0, payload.start_position_seconds)
+      const queue = musicQueueIds(command, payload)
+      if (queue) {
+        await playMusicQueue(audio, queue, payload.start_index || 0, payload.start_position_seconds)
         return
       }
       if (controlMusic(audio, command, payload)) return
@@ -121,7 +123,18 @@ export default boot(({ router, app }) => {
       if (!await revealDesktop()) return
       router.push({ path: `/play/${mediaId}`, query })
     }
-  })
+  }
 
-  logger.debug('[RemoteControl] Global handler registered')
+  // Logout clears all socket subscribers. A subsequent login creates a new
+  // session without re-running Quasar boot files, including on a cold launch.
+  unsubscribe = watch(
+    () => authStore.isAuthenticated,
+    (authenticated, _, onCleanup) => {
+      if (!authenticated) return
+      const off = ws.on('remote_control', handleCommand)
+      onCleanup(off)
+    },
+    { immediate: true },
+  )
+  if (import.meta.hot) import.meta.hot.dispose(unsubscribe)
 })

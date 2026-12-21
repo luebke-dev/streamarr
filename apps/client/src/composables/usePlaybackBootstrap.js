@@ -48,16 +48,9 @@ export function usePlaybackBootstrap({
 
     try {
       if (contentType.value === 'music') {
-        const { useAudioPlayerStore } = await import('stores/audioPlayer')
-        const audioPlayer = useAudioPlayerStore()
-        const mediaData = await getMediaItem(id, {
-          load_files: true,
-          load_releases: false,
-          load_external_ids: false,
-        })
-        if (!current()) return
-        audioPlayer.play({ guid: id, title: mediaData.title, ...mediaData })
-        router.back()
+        const { playLibraryMusic } = await import('src/services/musicPlayback')
+        await playLibraryMusic({ guid: id }, { current })
+        if (current()) router.back()
         return
       }
 

@@ -1,4 +1,5 @@
 import { api } from 'src/boot/axios'
+import { MAX_REMOTE_TRACKS } from 'src/utils/musicTracks'
 
 const endpoint = (device) => '/api/devices/by-id/' + encodeURIComponent(device.device_id)
 async function nowPlaying(device) {
@@ -9,16 +10,16 @@ async function nowPlaying(device) {
 // media and position. Never issue a stop based solely on a successful POST.
 export async function sendPlayback(remote, device, guid, position, signal, queue = null) {
   const start = Math.max(0, Math.floor(position || 0))
-  const before = await nowPlaying(device)
   if (signal.aborted) return false
-  remote.setTargetDevice(device)
   const options = { startPositionSeconds: start }
   if (queue) {
-    if (queue.ids[queue.index] !== guid || queue.ids.length > 500) return false
+    if (queue.ids[queue.index] !== guid || queue.ids.length > MAX_REMOTE_TRACKS) return false
     Object.assign(options, { startIndex: queue.index, mediaType: 'audio' })
   }
+  const before = await nowPlaying(device)
+  if (signal.aborted) return false
   const sentAt = Date.now()
-  if (!(await remote.sendPlayCommand(queue?.ids || [guid], options))) return false
+  if (!(await remote.sendPlayCommand(queue?.ids || [guid], options, device))) return false
   for (let i = 0; i < 20 && !signal.aborted; i++) {
     await new Promise((resolve) => setTimeout(resolve, 750))
     if (signal.aborted) return false

@@ -161,7 +161,8 @@ describe('handoff', () => {
     const result = sendPlayback(remote, device, 'a', 65.5, new AbortController().signal)
     await vi.advanceTimersByTimeAsync(16000)
     expect(await result).toBe(false)
-    expect(remote.sendPlayCommand).toHaveBeenCalledWith(['a'], { startPositionSeconds: 65 })
+    expect(remote.setTargetDevice).not.toHaveBeenCalled()
+    expect(remote.sendPlayCommand).toHaveBeenCalledWith(['a'], { startPositionSeconds: 65 }, device)
   })
 })
 

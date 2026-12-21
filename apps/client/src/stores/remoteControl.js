@@ -77,19 +77,11 @@ export function createRemoteControl() {
     targetSessionError.value = null
     targetCastStatus.value = null
     targetCastStatusError.value = null
-    logger.debug('[RemoteControl] Target device set:', device.name || device.browser)
+    logger.debug('[RemoteControl] Target device:', device?.name || device?.browser || 'local')
   }
 
-  // Clear target device
   function clearTargetDevice() {
-    sessionVersion++
-    targetSessionLoading.value = false
-    targetDevice.value = null
-    targetSession.value = null
-    targetSessionError.value = null
-    targetCastStatus.value = null
-    targetCastStatusError.value = null
-    logger.debug('[RemoteControl] Target device cleared')
+    setTargetDevice(null)
   }
 
   // Send remote command to target device
@@ -262,8 +254,7 @@ export function createRemoteControl() {
     targetSession.value.now_playing = status.media_guid ? status : null
   }
 
-  async function sendDeviceSessionCommand(command, payload = {}) {
-    const device = targetDevice.value
+  async function sendDeviceSessionCommand(command, payload = {}, device = targetDevice.value) {
     if (!device?.device_id) return false
     try {
       const endpoint = deviceSessionEndpoint(command)
@@ -305,8 +296,8 @@ export function createRemoteControl() {
     })
   }
 
-  function sendPlayCommand(itemIds, options = {}) {
-    return sendRemoteCommand('play_command', {
+  function sendPlayCommand(itemIds, options = {}, destination = null) {
+    const payload = {
       item_ids: itemIds,
       ...(options.mediaType ? { media_type: options.mediaType } : {}),
       play_command: options.playCommand || options.play_command || 'play_now',
@@ -315,7 +306,11 @@ export function createRemoteControl() {
       media_source_id: options.mediaSourceId || options.media_source_id,
       audio_stream_index: options.audioStreamIndex ?? options.audio_stream_index,
       subtitle_stream_index: options.subtitleStreamIndex ?? options.subtitle_stream_index,
-    })
+    }
+    // A handoff probes a connected Streamarr player before selecting it as a target.
+    return destination
+      ? sendDeviceSessionCommand('play_command', payload, destination)
+      : sendRemoteCommand('play_command', payload)
   }
 
   // Send pause command to remote device

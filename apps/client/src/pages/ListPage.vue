@@ -257,7 +257,8 @@ import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'src/stores/auth'
 import { useListsStore } from 'src/stores/lists'
 import ListItemPicker from 'src/components/ListItemPicker.vue'
-import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { playTracks } from 'src/services/musicPlayback'
+import { playerTrack } from 'src/utils/musicTracks'
 import PosterCaption from 'src/components/PosterCaption.vue'
 import PosterCard from 'src/components/PosterCard.vue'
 import { logger } from 'src/utils/logger'
@@ -283,7 +284,6 @@ const router = useRouter()
 const $q = useQuasar()
 const authStore = useAuthStore()
 const listsStore = useListsStore()
-const audioPlayerStore = useAudioPlayerStore()
 
 const { getListName, getListDescription, typeLabel } = useListTranslation()
 const error = ref(null)
@@ -391,15 +391,13 @@ function navigateToItem(item) {
 }
 
 function queueItemToAudioTrack(item) {
-  return {
+  return playerTrack({
+    ...item,
     guid: item.media_item_guid,
     title: item.title || t('listPage.unknownItem'),
-    artist: list.value ? getListName(list.value) : '',
-    albumTitle: list.value ? getListName(list.value) : '',
-    albumArt: item.poster_path || item.backdrop_path || null,
-    duration: item.duration_seconds || 0,
-    mediaType: item.item_type,
-  }
+    playlistTitle: getListName(list.value),
+    playlistGuid: list.value.guid,
+  })
 }
 
 async function playPlaylist() {
@@ -413,11 +411,11 @@ async function playPlaylist() {
       return
     }
 
-    const audioItems = queue.items.filter((item) => item.item_type === 'music')
+    const audioItems = queue.items.filter((item) => item.item_type?.toLowerCase() === 'music')
     if (audioItems.length === queue.items.length) {
       const tracks = queue.items.map(queueItemToAudioTrack)
       const startIndex = Math.min(queue.start_index || 0, tracks.length - 1)
-      await audioPlayerStore.play(tracks[startIndex], tracks)
+      await playTracks(tracks, startIndex)
       return
     }
 

@@ -20,6 +20,7 @@ import { overlayServeUrl } from 'src/utils/posters'
 
 const TMDB_IMAGE_BASE = 'https://image.tmdb.org/t/p'
 const ARTWORK_PROXY_HOSTS = new Set([
+  'coverartarchive.org',
   'image.tmdb.org',
   'images.igdb.com',
   'covers.openlibrary.org',
@@ -337,6 +338,8 @@ export function formatEpisodeTitle({
  * @returns {string} 'movie' | 'show' | 'game' | 'music' | 'book'
  */
 export function getItemType(item) {
+  if (item?.music_type)
+    return item.music_type === 'track' ? 'song' : itemKind(item.music_type) || 'music'
   return itemKind(item?.media_type || item?.type) || 'movie'
 }
 

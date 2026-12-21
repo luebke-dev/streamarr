@@ -1,6 +1,19 @@
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { confirmPlayback } from 'src/services/mediaHandoff'
+import { MAX_REMOTE_TRACKS, playerTrack, remoteMusicQueue } from 'src/utils/musicTracks'
+
+// The session and playlist APIs describe an ordered queue in different shapes.
+export function musicQueueIds(command, payload) {
+  if (command === 'play_command' && payload?.media_type === 'audio') {
+    return payload.item_ids || []
+  }
+  if (command !== 'play_queue' || !Array.isArray(payload?.items) || !payload.items.length)
+    return null
+  return payload.items.every((item) => ['music', 'audio'].includes(item?.media_type))
+    ? payload.items.map((item) => item.media_guid)
+    : null
+}
 
 // Queue metadata is reconstructed locally. Only IDs travel between devices.
 let loading = 0
@@ -8,7 +21,7 @@ export async function playMusicQueue(player, ids, index, seconds) {
   if (
     !Array.isArray(ids) ||
     !ids[index] ||
-    ids.length > 500 ||
+    ids.length > MAX_REMOTE_TRACKS ||
     !ids.every((id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))
   )
     return false
@@ -22,15 +35,25 @@ export async function playMusicQueue(player, ids, index, seconds) {
     load_external_ids: false,
   })
   if (request !== loading || previous !== player._loadId || !item?.title) return false
-  queue[index] = { guid, title: item.title, artist: item.artist || item.parent_title || '' }
+  queue[index] = playerTrack({ ...item, guid })
   await player.play(queue[index], queue, seconds, index)
   return player.currentTrack?.guid === guid && !player.error
 }
 
-export function syncMusic(player, ws, route) {
+export function syncMusic(player, ws, route, auth) {
+  // A queued retry, a pending selection or a previous user's media URL must
+  // not survive logout on a shared device.
+  const stopOwner = watch(
+    () => auth?.user?.guid,
+    (owner, previous) => {
+      if (previous && owner !== previous) player.close({ report: false })
+    },
+    { flush: 'sync' },
+  )
   const path = () => route?.value?.path || ''
-  let lastQueue = ''
-  return watch(
+  const currentQueue = computed(() => remoteMusicQueue(player.queue, player.queueIndex))
+  let lastQueue = null
+  const stopStatus = watch(
     () => [
       player.currentTrack?.guid,
       player.currentTrack?.title,
@@ -40,26 +63,25 @@ export function syncMusic(player, ws, route) {
       Math.floor(player.duration),
       player.volume,
       player.queueIndex,
-      player.queue.length,
+      currentQueue.value,
       ws.isConnected.value,
       path(),
     ],
     () => {
       if (path().startsWith('/play/')) {
-        lastQueue = ''
+        lastQueue = null
         return
       }
       const track = player.currentTrack
       if (!track) {
         if (ws.currentPlayback?.value?.mediaType === 'audio') ws.clearPlaybackStatus()
-        lastQueue = ''
+        lastQueue = null
         return
       }
       const playing = player.isPlaying && !player.isLoading && !player.error
-      const queue = player.queue.slice(0, 500).map((t) => t.guid)
-      const stamp = player.queueIndex + ':' + queue.join(',')
-      const changed = stamp !== lastQueue
-      lastQueue = ws.isConnected.value ? stamp : ''
+      const queue = currentQueue.value
+      const changed = queue !== lastQueue
+      lastQueue = ws.isConnected.value ? queue : null
       ws.updatePlaybackStatus({
         mediaGuid: track.guid,
         mediaType: 'audio',
@@ -68,12 +90,16 @@ export function syncMusic(player, ws, route) {
         position: player.currentTime,
         duration: player.duration,
         volume: player.volume,
-        queue: changed ? { ids: queue, index: player.queueIndex } : undefined,
+        queue: changed && queue ? queue : undefined,
       })
       if (playing && player.currentTime > 0)
         void confirmPlayback(track.guid, player.currentTime).catch(() => {})
     },
   )
+  return () => {
+    stopOwner()
+    stopStatus()
+  }
 }
 
 export function controlMusic(player, command, payload) {

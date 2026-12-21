@@ -1,5 +1,5 @@
 <template>
-  <div class="media-hero" :class="{ 'season-hero': seasonShow }">
+  <div class="media-hero" :class="{ 'season-hero': seasonShow, 'record-hero': music }">
     <div class="media-backdrop" :class="{ 'has-art': backdropUrl }" :style="{ minHeight: height }">
       <ArtworkImage
         v-if="backdropUrl"
@@ -109,6 +109,7 @@ const failedLogo = ref(null)
 const props = defineProps({
   logoPath: String,
   seasonShow: Object,
+  music: Boolean,
   /**
    * URL for the backdrop image
    */
@@ -347,9 +348,58 @@ const posterStyle = computed(() => ({
   }
 }
 
+// An album cover is square. Keep the whole artwork legible in front of its tint.
+.record-hero {
+  .hero-art {
+    filter: blur(28px) brightness(0.7);
+    transform: scale(1.09);
+  }
+  .hero-body {
+    padding-block: 84px 18px;
+  }
+  .media-info-hero h1 {
+    font-size: clamp(2rem, 4vw, 4.2rem);
+  }
+}
 @media (max-width: 768px) {
   .hero-cover {
     display: none;
+  }
+  .record-hero {
+    .hero-art,
+    .bg-gradient-overlay {
+      position: absolute;
+      inset: 0;
+      height: 100%;
+      aspect-ratio: auto;
+    }
+    .bg-gradient-overlay {
+      background: linear-gradient(180deg, #0002, #000e 86%, #000);
+    }
+    .hero-body,
+    .has-art .hero-body {
+      margin: 0;
+      padding-block: 26px 8px;
+    }
+    .hero-cover {
+      display: flex;
+      justify-content: center;
+      width: 100%;
+      margin: 0 0 22px;
+    }
+    .hero-cover + .col {
+      width: 100%;
+      flex: 0 0 100%;
+    }
+    .media-poster-large {
+      width: clamp(128px, 45vw, 230px) !important;
+      height: auto !important;
+      aspect-ratio: 1;
+      border-radius: 12px;
+    }
+    .media-info-hero h1 {
+      font-size: clamp(24px, 6.6vw, 32px);
+    }
   }
   .season-hero .hero-cover + .col {
     flex: 0 0 100%;

@@ -108,7 +108,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useDialogPluginComponent } from 'quasar'
 import { useI18n } from 'vue-i18n'
-import { useListsStore } from 'stores/lists'
+import { listItemTypeFromSearchResult, useListsStore } from 'stores/lists'
 import { useAuthStore } from 'stores/auth'
 import { useListTranslation } from 'src/composables/useListTranslation'
 import { logger } from 'src/utils/logger'
@@ -142,21 +142,11 @@ const filteredLists = computed(() => {
   return lists.value.filter((list) => getListName(list).toLowerCase().includes(q))
 })
 
-// Map frontend media types to backend list item types
-function getItemType(mediaType) {
-  const typeMap = {
-    MOVIES: 'movie',
-    SHOWS: 'show',
-    GAMES: 'game',
-  }
-  return typeMap[mediaType] || 'movie'
-}
-
 async function selectList(list) {
   addingToList.value = list.guid
   try {
     await listsStore.addItemToList(list.guid, {
-      item_type: getItemType(props.mediaType),
+      item_type: listItemTypeFromSearchResult({ media_type: props.mediaType }),
       item_guid: props.mediaGuid,
     })
     onDialogOK({ list })
@@ -174,7 +164,7 @@ async function createAndAdd() {
   try {
     const newList = await listsStore.createList({ name })
     await listsStore.addItemToList(newList.guid, {
-      item_type: getItemType(props.mediaType),
+      item_type: listItemTypeFromSearchResult({ media_type: props.mediaType }),
       item_guid: props.mediaGuid,
     })
     onDialogOK({ list: newList })

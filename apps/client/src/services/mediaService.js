@@ -1,10 +1,29 @@
 import { api } from 'boot/axios'
+import { useMediaTypeMapping } from 'src/composables/useMediaTypeMapping'
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
 import {
   getMediaItem,
   invalidateMediaCache,
   getMediaItemChildren,
 } from 'src/composables/useUnifiedMedia'
+
+/** Resolve an explicit selection from search or an artist's discography. */
+export async function resolveMediaSelection(item) {
+  if (item?.guid) return item.guid
+  if (item?.in_library && item.id) return item.id
+  const key = ['openlibrary_id', 'igdb_id', 'musicbrainz_id', 'spotify_id', 'tmdb_id'].find(
+    (field) => item?.[field],
+  )
+  if (!key) return null
+  const type = useMediaTypeMapping().getImportMediaType(item)
+  const payload = { media_type: type, [key]: item[key] }
+  if (key === 'musicbrainz_id' && type === 'SONGS') {
+    payload.album_mbid = item.album_mbid
+    payload.release_mbid = item.release_mbid
+  }
+  const { data } = await api.post('/api/search/get-or-import', payload)
+  return data.guid
+}
 
 export function loadMediaItem(guid, options = {}) {
   return getMediaItem(guid, options)
@@ -14,8 +33,8 @@ export function invalidateChildren(guid) {
   return invalidateApiCache((key) => key.split('|')[3] === `/api/media/${guid}/children`)
 }
 
-export function loadMediaChildren(guid, orderBySequence = true, onRefresh) {
-  return getMediaItemChildren(guid, orderBySequence, onRefresh)
+export function loadMediaChildren(guid, orderBySequence = true, onRefresh, options) {
+  return getMediaItemChildren(guid, orderBySequence, onRefresh, options)
 }
 
 export async function searchMediaReleases(guid) {

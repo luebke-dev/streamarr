@@ -1,6 +1,14 @@
 <template>
   <div>
+    <MusicHero
+      v-if="itemType === 'music'"
+      :items="items"
+      :loading="loading"
+      @navigate-to-item="$emit('navigate-to-item', $event)"
+      @play-item="$emit('play-item', $event)"
+    />
     <HeroCarousel
+      v-else
       :items="items"
       :loading="loading"
       :item-type="itemType"
@@ -19,6 +27,7 @@
 
 <script setup>
 import { ref, computed, watch } from 'vue'
+import MusicHero from './MusicHero.vue'
 import { useI18n } from 'vue-i18n'
 import { cachedApiPost } from 'src/composables/useApiResponseCache'
 import { getShowResume } from 'src/services/mediaComponentsService'
@@ -109,7 +118,7 @@ async function fetchShowResumeInfo() {
 // Both the rendered layout and the editor's search return local hits with id.
 function carouselItems(rows) {
   return (rows || [])
-    .filter((item) => item.backdrop_path || getPosterUrl(item))
+    .filter((item) => itemType.value === 'music' || item.backdrop_path || getPosterUrl(item))
     .map((item) => (item.in_library && item.id && !item.guid ? { ...item, guid: item.id } : item))
 }
 

@@ -1,5 +1,6 @@
 <template>
   <MediaRowSection
+    v-if="mediaType?.toUpperCase() !== 'MUSIC' || loading || items.length"
     @play-item="$emit('play-item', $event)"
     @item-click="$emit('navigate-to-item', $event)"
     :title="sectionTitle"

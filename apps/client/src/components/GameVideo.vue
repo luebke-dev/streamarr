@@ -449,6 +449,7 @@ import GameMediaPicker from './GameMediaPicker.vue'
 import { getMediaImageUrl, formatTime } from 'src/composables/useMediaFormatters'
 import { getMediaItem } from 'src/composables/useUnifiedMedia'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { playerTrack } from 'src/utils/musicTracks'
 import { ref, shallowRef, computed, watch, onBeforeUnmount } from 'vue'
 import {
   getMyDevices,
@@ -1287,11 +1288,9 @@ async function chooseMedia(item, queue) {
     }
     emit('show-toolbar')
     emit('game-volume', levels.value.pipGameVolume / 100)
-    const track = { ...item.media_item, guid: item.song_guid }
-    await audio.play(
-      track,
-      queue?.filter((song) => song?.guid),
-    )
+    const track = playerTrack({ ...item.media_item, guid: item.song_guid })
+    const playlist = queue?.filter((song) => song?.guid).map((song) => playerTrack(song))
+    await audio.play(track, playlist)
     return
   }
   if (current) report(player.state.value.position, duration.value)

@@ -1,7 +1,83 @@
 import { playbackTypeFor } from 'src/composables/useMediaFormatters'
-import { startPlayback, getDirectFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
+import {
+  startPlayback,
+  getAudioFileUrl,
+  getDirectFileUrl,
+  getPlaylistUrl,
+} from 'src/composables/usePlay'
 import { getServerUrl } from 'src/utils/authStorage'
 import { playbackMimeType } from 'src/utils/playbackSource'
+import { remoteMusicQueue } from 'src/utils/musicTracks'
+
+function absoluteUrl(url) {
+  if (!url) return null
+  if (/^https?:\/\//i.test(url)) return url
+  const baseUrl = getServerUrl(window.location.origin)
+  return new URL(url, baseUrl).toString()
+}
+
+function getCastMediaUrl(playResponse) {
+  if (!playResponse?.token) return null
+  if (playResponse.audio_only) return getAudioFileUrl(playResponse.token)
+  if (playResponse.direct_file_url) {
+    return absoluteUrl(playResponse.direct_file_url)
+  }
+  if (playResponse.session_id && !playResponse.direct_play) {
+    return absoluteUrl(getPlaylistUrl(playResponse.session_id, playResponse.token))
+  }
+  return absoluteUrl(getDirectFileUrl(playResponse.token))
+}
+
+async function castItem(
+  remoteControlStore,
+  mediaGuid,
+  { title, subtitle, image, files, audio, seconds },
+) {
+  const playResponse = await startPlayback(
+    mediaGuid,
+    remoteControlStore.playbackOptionsForTarget(remoteControlStore.targetDevice),
+  )
+  if (playResponse?.status !== 'ready') {
+    return false
+  }
+
+  const mediaUrl = getCastMediaUrl(playResponse)
+  if (!mediaUrl) return false
+
+  return await remoteControlStore.sendRemoteCommand('play', {
+    media_url: mediaUrl,
+    title: title || '',
+    mime_type: playbackMimeType(playResponse, files, audio),
+    start_position: seconds ?? playResponse.start_position ?? 0,
+    artwork_url: absoluteUrl(image),
+    metadata: {
+      title: title || '',
+      subtitle: subtitle || '',
+    },
+  })
+}
+
+export async function playRemoteMusicQueue(remoteControlStore, tracks, index = 0, seconds = 0) {
+  const queue = remoteMusicQueue(tracks, index)
+  if (!remoteControlStore.hasRemoteTarget || !queue) return false
+  if (remoteControlStore.isNativeCastTarget(remoteControlStore.targetDevice)) {
+    const selected = tracks[index]
+    return castItem(remoteControlStore, selected.guid, {
+      title: selected.title,
+      subtitle: selected.artist,
+      image: selected.albumArt,
+      files: [],
+      audio: true,
+      seconds,
+    })
+  }
+  return remoteControlStore.sendPlayCommand(queue.ids, {
+    playCommand: 'play_now',
+    mediaType: 'audio',
+    startIndex: queue.index,
+    startPositionSeconds: seconds,
+  })
+}
 
 /**
  * Cast / remote-target playback routing for the media detail page.
@@ -9,71 +85,33 @@ import { playbackMimeType } from 'src/utils/playbackSource'
  * Encapsulates how a play action is dispatched to a remote target: native
  * Cast devices get a resolved media URL + metadata pushed via a remote
  * command, while other remote targets receive higher-level play-media/queue
- * commands. Also exposes the play-type resolvers and the audio-player track
- * mapper shared between the page's play handlers.
+ * commands. Also exposes the play-type resolvers shared between play handlers.
  *
  * @param {Object} deps
  * @param {import('vue').Ref} deps.mediaItem
  * @param {import('vue').Ref} deps.files
- * @param {import('vue').Ref} deps.parentItem
  * @param {import('vue').Ref} deps.heroTitle
  * @param {import('vue').Ref} deps.heroPosterUrl
  * @param {ReturnType<typeof import("./useMediaTypeFlags").useMediaTypeFlags>} deps.typeFlags
  * @param {Object} deps.remoteControlStore
- * @param {Function} deps.getPosterUrl
  */
 export function useMediaCastPlayback({
   mediaItem,
   files,
-  parentItem,
   heroTitle,
   heroPosterUrl,
   typeFlags,
   remoteControlStore,
-  getPosterUrl,
 }) {
   const { mediaType, isSong, isMusicType } = typeFlags
 
-  function absoluteUrl(url) {
-    if (!url) return null
-    if (/^https?:\/\//i.test(url)) return url
-    const baseUrl = getServerUrl(window.location.origin)
-    return new URL(url, baseUrl).toString()
-  }
-
-  function getCastMediaUrl(playResponse) {
-    if (!playResponse?.token) return null
-    if (playResponse.direct_file_url) {
-      return absoluteUrl(playResponse.direct_file_url)
-    }
-    if (playResponse.session_id && !playResponse.direct_play) {
-      return absoluteUrl(getPlaylistUrl(playResponse.session_id, playResponse.token))
-    }
-    return absoluteUrl(getDirectFileUrl(playResponse.token))
-  }
-
-  async function playNativeCastTarget(mediaGuid) {
-    const playResponse = await startPlayback(
-      mediaGuid,
-      remoteControlStore.playbackOptionsForTarget(remoteControlStore.targetDevice),
-    )
-    if (playResponse?.status !== 'ready') {
-      return false
-    }
-
-    const mediaUrl = getCastMediaUrl(playResponse)
-    if (!mediaUrl) return false
-
-    return await remoteControlStore.sendRemoteCommand('play', {
-      media_url: mediaUrl,
-      title: mediaItem.value?.title || '',
-      mime_type: playbackMimeType(playResponse, files.value, isSong.value || isMusicType.value),
-      start_position: playResponse.start_position || 0,
-      artwork_url: absoluteUrl(heroPosterUrl.value),
-      metadata: {
-        title: mediaItem.value?.title || '',
-        subtitle: heroTitle.value || '',
-      },
+  function playNativeCastTarget(mediaGuid) {
+    return castItem(remoteControlStore, mediaGuid, {
+      title: mediaItem.value?.title,
+      subtitle: heroTitle.value,
+      image: heroPosterUrl.value,
+      files: files.value,
+      audio: isSong.value || isMusicType.value,
     })
   }
 
@@ -89,16 +127,6 @@ export function useMediaCastPlayback({
       mediaGuid,
       mediaItem.value?.title || '',
     )
-  }
-
-  async function playSelectedRemoteQueue(itemIds) {
-    if (!remoteControlStore.hasRemoteTarget || itemIds.length === 0) {
-      return false
-    }
-    if (remoteControlStore.isNativeCastTarget(remoteControlStore.targetDevice)) {
-      return false
-    }
-    return await remoteControlStore.sendPlayCommand(itemIds, { playCommand: 'play_now' })
   }
 
   async function playSelectedRemoteInstantMix(itemIds) {
@@ -120,30 +148,13 @@ export function useMediaCastPlayback({
     return playbackTypeFor(item?.media_type, getPlayType())
   }
 
-  // Convert a media item / child to audio player track format
-  function trackToPlayerTrack(track) {
-    return {
-      guid: track.guid,
-      title: track.title,
-      artist: track.description || mediaItem.value?.title || '',
-      artistGuid: track.parent_guid || parentItem.value?.guid || null,
-      mediaType: track.media_type || mediaType.value || null,
-      albumTitle: mediaItem.value?.title || '',
-      albumGuid: track.parent_guid || mediaItem.value?.guid || null,
-      albumArt: getPosterUrl(track) || getPosterUrl(mediaItem.value),
-      duration: track.duration || track.runtime || 0,
-    }
-  }
-
   return {
     absoluteUrl,
     getCastMediaUrl,
     playNativeCastTarget,
     playSelectedRemoteTarget,
-    playSelectedRemoteQueue,
     playSelectedRemoteInstantMix,
     getPlayType,
     getPlayTypeForItem,
-    trackToPlayerTrack,
   }
 }

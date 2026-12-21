@@ -5,7 +5,7 @@ import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
 import { logger } from 'src/utils/logger'
 import { useWebSocket } from 'src/composables/useWebSocket'
-import { useMediaTypeMapping } from 'src/composables/useMediaTypeMapping'
+import { resolveMediaSelection } from 'src/services/mediaService'
 import { buildSearchPayload as buildPayload } from 'src/utils/searchPayload'
 
 // Keep both the shared filter-object API and the original search-box signature.
@@ -29,7 +29,6 @@ export function buildSearchPayload(query, filters = {}, options = {}) {
 export function useSearchAPI(router) {
   const $q = useQuasar()
   const { t } = useI18n()
-  const { getImportMediaType } = useMediaTypeMapping()
   const { subscribe, unsubscribe } = useWebSocket()
 
   // Search results state
@@ -37,6 +36,7 @@ export function useSearchAPI(router) {
   const listResults = ref([])
   const totalResults = ref(0)
   const searchSource = ref(null)
+  const incompleteMusic = ref(false)
   const loading = ref(false)
 
   // Pagination / facets
@@ -53,6 +53,7 @@ export function useSearchAPI(router) {
     listResults,
     totalResults,
     searchSource,
+    incompleteMusic,
     currentPage,
     totalPages,
     typeCounts,
@@ -107,7 +108,10 @@ export function useSearchAPI(router) {
 
     lastSearch = { query, filters }
     if (append) loadingMore.value = true
-    else loading.value = true
+    else {
+      incompleteMusic.value = false
+      loading.value = true
+    }
     try {
       // The search page keeps the URL-derived contract: string/array filters,
       // search_type always 'all', and the trimmed text query. Facets are opt-in
@@ -126,6 +130,10 @@ export function useSearchAPI(router) {
       currentPage.value = response.data?.page ?? page
       totalPages.value = response.data?.total_pages ?? 0
       searchSource.value = response.data?.source || null
+      incompleteMusic.value = !!(
+        response.data?.partial &&
+        response.data.errors?.some((source) => /^(musicbrainz|spotify)_/.test(source))
+      )
 
       // Facets come back only from paths that can count exactly. When they are
       // absent the tabs simply render without counts rather than guessing.
@@ -182,27 +190,9 @@ export function useSearchAPI(router) {
   }
 
   async function navigateToResult(result) {
-    if (result.in_library && result.id) {
-      router.push(`/media/${result.id}`)
-      return
-    }
-
-    if (!result.tmdb_id && !result.igdb_id && !result.spotify_id && !result.openlibrary_id) {
-      return
-    }
-
-    const mediaTypeStr = getImportMediaType(result)
-
     try {
-      const importPayload = { media_type: mediaTypeStr }
-      if (result.openlibrary_id) importPayload.openlibrary_id = result.openlibrary_id
-      else if (result.igdb_id) importPayload.igdb_id = result.igdb_id
-      else if (result.spotify_id) importPayload.spotify_id = result.spotify_id
-      else importPayload.tmdb_id = result.tmdb_id
-
-      const response = await api.post('/api/search/get-or-import', importPayload)
-      const { guid } = response.data
-      router.push(`/media/${guid}`)
+      const guid = await resolveMediaSelection(result)
+      if (guid) router.push('/media/' + guid)
     } catch (error) {
       notifyError('searchResultsPage.importFailed', error)
     }
@@ -329,6 +319,7 @@ export function useSearchAPI(router) {
     listResults,
     totalResults,
     searchSource,
+    incompleteMusic,
     loading,
     loadingMore,
     hasMore,
@@ -345,6 +336,7 @@ export function useSearchAPI(router) {
     resume,
     // actions
     performSearch,
+    retrySearch: () => performSearch(lastSearch.query, lastSearch.filters),
     loadMore,
     navigateToResult,
     filterGenreOptions,

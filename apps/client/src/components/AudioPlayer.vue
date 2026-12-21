@@ -1,516 +1,399 @@
 <template>
-  <transition name="slide-up">
-    <div v-if="playerStore.isVisible" class="audio-player">
-      <div
-        v-if="playerStore.error || playerStore.statusMessage"
-        class="audio-notice row items-center no-wrap q-px-md q-py-xs"
-        role="status"
-      >
-        <span class="col ellipsis">
-          {{ playerStore.requestedTrack?.title || playerStore.currentTrack?.title }} ·
-          {{ $t('audioPlayer.' + noticeKey) }}
+  <div v-if="player.isVisible" class="audio-player">
+    <div v-if="noticeKey" class="audio-notice" role="status">
+      <span class="ellipsis">{{ player.requestedTrack?.title || track?.title }} · {{ $t('audioPlayer.' + noticeKey) }}</span>
+      <q-btn v-if="player.error && player.requestedTrack" flat dense no-caps
+        :label="$t('audioPlayer.retry')" @click="player.retry()" />
+      <q-btn flat round dense icon="mdi-close" :aria-label="$t('audioPlayer.close')" @click="player.close()" />
+    </div>
+
+    <section class="mini" :aria-label="$t('audioPlayer.nowPlaying')">
+      <button type="button" class="audio-identity" :aria-label="$t('audioPlayer.open') + ' · ' + track?.title"
+        :disabled="!track" @click="expanded = true">
+        <span class="mini-cover">
+          <img v-if="artwork" :src="artwork" alt="" />
+          <q-icon v-else :name="placeholder" size="24px" />
         </span>
-      </div>
-      <!-- Progress bar at top of player -->
-      <div class="progress-bar-container" @click="onProgressClick" @mousedown="onProgressDragStart">
-        <div class="progress-bar-bg" />
-        <div class="progress-bar-fill" :style="{ width: `${playerStore.progress * 100}%` }" />
-        <div class="progress-bar-handle" :style="{ left: `${playerStore.progress * 100}%` }" />
-      </div>
+        <span class="identity-text">
+          <strong class="ellipsis">{{ track?.title || $t('audioPlayer.noTrack') }}</strong>
+          <span v-if="byline" class="ellipsis">{{ byline }}</span>
+        </span>
+      </button>
 
-      <div class="audio-player-content row items-center no-wrap q-px-sm">
-        <!-- Track info (left) -->
-        <div class="track-info row items-center no-wrap col-shrink">
-          <q-avatar
-            v-if="playerStore.currentTrack?.albumArt"
-            size="48px"
-            square
-            class="q-mr-sm album-art"
-          >
-            <q-img
-              :src="playerStore.currentTrack.albumArt"
-              :alt="playerStore.currentTrack.albumTitle || playerStore.currentTrack.title"
-            />
-          </q-avatar>
-          <q-avatar v-else size="48px" square class="q-mr-sm album-art bg-grey-8">
-            <q-icon name="mdi-music-note" color="grey-5" />
-          </q-avatar>
+      <AudioTransport compact />
 
-          <div class="text-section" style="min-width: 0">
-            <div class="text-body2 text-white ellipsis">
-              {{ playerStore.currentTrack?.title || $t('audioPlayer.noTrack') }}
-            </div>
-            <div
-              v-if="playerStore.currentTrack?.artist || playerStore.currentTrack?.albumTitle"
-              class="text-caption text-grey-5 ellipsis"
-            >
-              <a
-                v-if="playerStore.currentTrack?.artistGuid"
-                class="artist-link"
-                @click.stop="router.push(`/media/${playerStore.currentTrack.artistGuid}`)"
-              >
-                {{ playerStore.currentTrack.artist }}
-              </a>
-              <span v-else-if="playerStore.currentTrack?.artist">{{
-                playerStore.currentTrack.artist
-              }}</span>
-              <template
-                v-if="playerStore.currentTrack?.artist && playerStore.currentTrack?.albumTitle"
-              >
-                ·
-              </template>
-              <a
-                v-if="playerStore.currentTrack?.albumGuid"
-                class="artist-link"
-                @click.stop="router.push(`/media/${playerStore.currentTrack.albumGuid}`)"
-              >
-                {{ playerStore.currentTrack.albumTitle }}
-              </a>
-              <span v-else-if="playerStore.currentTrack?.albumTitle">{{
-                playerStore.currentTrack.albumTitle
-              }}</span>
-            </div>
-          </div>
+      <div class="mini-utilities">
+        <span class="mini-time">{{ player.formattedCurrentTime }} / {{ player.formattedDuration }}</span>
+        <AudioHandoff v-if="song" class="mini-handoff" />
+        <q-btn v-if="song" round dense flat :icon="saveIcon" :aria-label="saveLabel" :loading="toggling"
+          :class="{ saved: isFavorited }" @click="toggle()" />
+        <q-btn v-if="song" flat round dense class="large-only" icon="mdi-microphone-variant"
+          :aria-label="$t('mediaDetail.lyrics')" @click="panel='lyrics'" />
+        <q-btn flat round dense class="large-only" icon="mdi-playlist-music" :aria-label="$t('audioPlayer.queue')"
+          @click="panel='queue'" />
+        <div class="sound">
+          <q-btn flat round dense :icon="volumeIcon"
+            :aria-label="$t(player.volume ? 'audioPlayer.mute' : 'audioPlayer.unmute')" @click="toggleMute" />
+          <q-slider color="white" dense :model-value="player.volume" :min="0" :max="1" :step="0.01"
+            :aria-label="$t('audioPlayer.volume')" @update:model-value="player.setVolume($event,false)"
+            @change="player.setVolume($event)" />
         </div>
+        <q-btn flat round dense class="large-only" icon="mdi-close" :aria-label="$t('audioPlayer.close')"
+          @click="player.close()" />
+      </div>
+      <AudioTimeline compact />
+    </section>
 
-        <q-space />
-
-        <!-- Playback controls (center) -->
-        <div class="playback-controls row items-center no-wrap">
-          <q-btn v-if="playerStore.currentTrack?.bookGuid" flat round dense icon="mdi-tune" :aria-label="$t('audioPlayer.bookOptions')">
-            <q-menu><q-list>
-              <q-item-label header>{{ $t('audioPlayer.bookSpeed') }}</q-item-label>
-              <q-item v-for="speed in [0.75,1,1.25,1.5,1.75,2]" :key="speed" clickable v-close-popup
-                :active="playerStore.bookSpeed===speed" @click="playerStore.setBookSpeed(speed)">{{speed}}×</q-item>
-              <q-item-label header>{{ $t('audioPlayer.bookSleep') }}</q-item-label>
-              <q-item v-for="minutes in [0,15,30,45,60]" :key="'timer'+minutes" clickable v-close-popup
-                :active="playerStore.sleepMinutes===minutes" @click="playerStore.setSleepTimer(minutes)">{{minutes? minutes+' min':$t('audioPlayer.timerOff')}}</q-item>
-            </q-list></q-menu>
-          </q-btn>
-          <q-btn
-            v-else flat round dense
-            :icon="shuffleIcon"
-            :color="playerStore.shuffle ? 'primary' : 'grey-5'"
-            size="sm"
-            class="gt-xs"
-            @click="playerStore.toggleShuffle()"
-          />
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-skip-previous"
-            color="white"
-            size="md"
-            :disable="!playerStore.hasPrevious"
-            @click="playerStore.previous()"
-          />
-          <q-btn
-            round
-            :icon="playPauseIcon"
-            color="white"
-            text-color="dark"
-            size="md"
-            :loading="playerStore.isLoading"
-            @click="playerStore.togglePlay()"
-          />
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-skip-next"
-            color="white"
-            size="md"
-            :disable="!playerStore.hasNext"
-            @click="playerStore.next()"
-          />
-          <q-btn
-            flat
-            round
-            dense
-            v-if="!playerStore.currentTrack?.bookGuid"
-            :icon="repeatIcon"
-            :color="playerStore.repeat !== 'off' ? 'primary' : 'grey-5'"
-            size="sm"
-            class="gt-xs"
-            @click="playerStore.toggleRepeat()"
-          />
-        </div>
-
-        <q-space />
-
-        <!-- Time display + Volume + Close (right) -->
-        <div class="right-controls row items-center no-wrap col-shrink">
-          <q-btn v-if="!playerStore.currentTrack?.bookGuid" flat round dense icon="mdi-devices" :aria-label="$t('playPage.nativePlayback.transfer')">
-            <q-menu><div class="q-pa-md column">
-              <DesktopHandoff v-if="playerStore.currentTrack" :guid="playerStore.currentTrack.guid"
-                :position="playerStore.currentTime" :queue="{ids:playerStore.queue.map(t => t.guid),index:playerStore.queueIndex}"
-                @sent="playerStore.pause()" />
-            </div></q-menu>
-          </q-btn>
-          <!-- Time display -->
-          <div class="time-display text-caption text-grey-5 q-mr-sm gt-xs">
-            {{ playerStore.formattedCurrentTime }} / {{ playerStore.formattedDuration }}
+    <q-dialog v-model="expanded" maximized transition-show="slide-up" transition-hide="slide-down">
+      <div class="now-playing" role="region" :aria-label="$t('audioPlayer.nowPlaying')">
+        <img v-if="artwork" class="wash" :src="artwork" alt="" />
+        <header class="playing-header">
+          <q-btn v-close-popup flat round icon="mdi-chevron-down" size="lg" :aria-label="$t('audioPlayer.collapse')" />
+          <div class="text-center ellipsis">
+            <span>{{ $t('audioPlayer.' + contextKey) }}</span>
+            <strong v-if="contextTitle" class="ellipsis">{{ contextTitle }}</strong>
           </div>
-
-          <!-- Volume -->
-          <div class="volume-control row items-center no-wrap gt-sm">
-            <q-btn
-              flat
-              round
-              dense
-              :icon="volumeIcon"
-              color="grey-5"
-              size="sm"
-              @click="toggleMute"
-            />
-            <q-slider
-              :model-value="playerStore.volume"
-              :min="0"
-              :max="1"
-              :step="0.01"
-              color="white"
-              track-size="3px"
-              thumb-size="12px"
-              style="width: 80px"
-              @update:model-value="playerStore.setVolume($event)"
-            />
-          </div>
-
-          <!-- Queue button -->
-          <q-btn
-            flat
-            round
-            dense
-            v-if="!playerStore.currentTrack?.bookGuid"
-            icon="mdi-text-box-music-outline"
-            :color="playerStore.lyrics ? 'primary' : 'grey-5'"
-            size="sm"
-            class="q-ml-xs"
-            :loading="playerStore.lyricsLoading"
-            @click="showLyrics = true"
-          />
-
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-playlist-music"
-            color="grey-5"
-            size="sm"
-            class="q-ml-xs"
-          >
-            <q-menu anchor="top right" self="bottom right" class="bg-dark" max-height="400px">
-              <q-list dark dense separator style="min-width: 280px">
-                <q-item-label header class="text-grey-4">
-                  {{ $t('audioPlayer.queue') }} ({{ playerStore.queue.length }})
-                </q-item-label>
-                <q-item
-                  v-for="(track, idx) in playerStore.queue"
-                  :key="idx"
-                  clickable
-                  :active="idx === playerStore.queueIndex"
-                  active-class="bg-grey-8"
-                  @click="playFromQueue(idx)"
-                >
-                  <q-item-section avatar>
-                    <q-icon
-                      :name="
-                        idx === playerStore.queueIndex && playerStore.isPlaying
-                          ? 'mdi-volume-high'
-                          : 'mdi-music-note'
-                      "
-                      :color="idx === playerStore.queueIndex ? 'primary' : 'grey-5'"
-                      size="xs"
-                    />
-                  </q-item-section>
-                  <q-item-section>
-                    <q-item-label class="ellipsis">{{ track.title }}</q-item-label>
-                    <q-item-label caption class="ellipsis">{{ track.artist }}</q-item-label>
-                  </q-item-section>
-                  <q-item-section side>
-                    <q-btn
-                      flat
-                      round
-                      dense
-                      icon="mdi-close"
-                      size="xs"
-                      color="grey-5"
-                      @click.stop="playerStore.removeFromQueue(idx)"
-                    />
-                  </q-item-section>
-                </q-item>
-                <q-item v-if="playerStore.queue.length === 0">
-                  <q-item-section class="text-grey-5 text-center">
-                    {{ $t('audioPlayer.emptyQueue') }}
-                  </q-item-section>
+          <q-btn flat round icon="mdi-dots-vertical" :aria-label="$t('audioPlayer.options')">
+            <q-menu>
+              <q-list dark>
+                <q-item v-for="action in actions" :key="action.label" clickable v-close-popup @click="action.run">
+                  <q-item-section avatar><q-icon :name="action.icon" /></q-item-section>
+                  <q-item-section>{{ $t(action.label) }}</q-item-section>
                 </q-item>
               </q-list>
             </q-menu>
           </q-btn>
-
-          <!-- Close button -->
-          <q-btn
-            flat
-            round
-            dense
-            icon="mdi-close"
-            color="grey-5"
-            size="sm"
-            class="q-ml-xs"
-            @click="playerStore.close()"
-          />
+        </header>
+        <div class="now-body">
+          <div class="sleeve">
+            <img v-if="artwork" :key="artwork" :src="artwork" :alt="track?.albumTitle || track?.title" />
+            <q-icon v-else :name="placeholder" size="100px" />
+          </div>
+          <div class="deck">
+            <div class="track-heading">
+              <div>
+                <h1 class="ellipsis-2-lines">{{ track?.title }}</h1>
+                <button v-if="track?.artistGuid" type="button" class="artist ellipsis" @click="details(track.artistGuid)">
+                  {{ byline }}
+                </button>
+                <span v-else-if="byline" class="artist ellipsis">{{ byline }}</span>
+              </div>
+              <q-btn v-if="song" flat round :icon="saveIcon" :aria-label="saveLabel" :loading="toggling"
+                size="lg" :class="{ saved:isFavorited }" @click="toggle()" />
+            </div>
+            <div v-if="noticeKey" class="ellipsis text-caption text-grey-4" role="status">
+              {{ $t('audioPlayer.' + noticeKey) }} · {{ player.requestedTrack?.title || track?.title }}
+            </div>
+            <AudioTimeline />
+            <AudioTransport />
+            <div class="secondary">
+              <template v-if="song">
+                <AudioHandoff />
+                <q-btn flat round icon="mdi-microphone-variant" :aria-label="$t('mediaDetail.lyrics')" @click="panel='lyrics'" />
+                <q-btn flat round icon="mdi-playlist-plus" :aria-label="$t('common.addToList')" @click="addToList" />
+              </template>
+              <template v-else-if="track?.bookGuid">
+                <q-btn flat round icon="mdi-rewind-15" :aria-label="$t('audioPlayer.chapterBack')"
+                  @click="player.seek(player.currentTime - 15)" />
+                <q-btn flat round icon="mdi-fast-forward-15" :aria-label="$t('audioPlayer.chapterForward')"
+                  @click="player.seek(player.currentTime + 15)" />
+              </template>
+              <q-btn flat round icon="mdi-playlist-music" :aria-label="$t('audioPlayer.queue')" @click="panel='queue'" />
+            </div>
+          </div>
         </div>
       </div>
-
-      <q-dialog v-model="showLyrics" position="bottom">
-        <q-card dark class="lyrics-card">
-          <q-card-section class="row items-center no-wrap q-pb-sm">
-            <div class="col">
-              <div class="text-subtitle1 ellipsis">
-                {{ playerStore.currentTrack?.title || 'Lyrics' }}
-              </div>
-              <div class="text-caption text-grey-5 ellipsis">
-                {{ playerStore.currentTrack?.artist || '' }}
-              </div>
-              <q-chip
-                v-if="playerStore.lyrics"
-                dense
-                size="sm"
-                :color="playerStore.lyrics.synced ? 'positive' : 'blue-grey-8'"
-                text-color="white"
-                class="q-mt-xs"
-              >
-                {{
-                  playerStore.lyrics.synced
-                    ? $t('mediaDetail.syncedLyrics')
-                    : $t('mediaDetail.plainLyrics')
-                }}
-              </q-chip>
-            </div>
-            <q-btn flat round dense icon="mdi-refresh" @click="playerStore.loadLyrics()" />
-            <q-btn v-close-popup flat round dense icon="mdi-close" />
-          </q-card-section>
-          <q-separator dark />
-          <q-card-section class="lyrics-body">
-            <q-spinner-dots v-if="playerStore.lyricsLoading" color="primary" size="32px" />
-            <pre v-else-if="playerStore.lyrics?.lyrics" class="lyrics-text">{{
-              playerStore.lyrics.lyrics
-            }}</pre>
-            <div v-else class="text-grey-5">No lyrics available</div>
-          </q-card-section>
-        </q-card>
-      </q-dialog>
-    </div>
-  </transition>
+    </q-dialog>
+    <AudioPanels v-if="panel" :panel="panel" @close="panel=''" />
+  </div>
 </template>
 
 <script setup>
-import DesktopHandoff from 'src/components/DesktopHandoff.vue'
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
+import { useI18n } from 'vue-i18n'
+import { useQuasar } from 'quasar'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { useFavorite } from 'src/composables/useFavorite'
+import { usePosterSource } from 'src/composables/usePosterSource'
+import { useAudioSession } from 'src/composables/useMediaSession'
+import AddToListDialog from 'src/components/AddToListDialog.vue'
+import AudioHandoff from './audio/AudioHandoff.vue'
+import AudioPanels from './audio/AudioPanels.vue'
+import AudioTimeline from './audio/AudioTimeline.vue'
+import AudioTransport from './audio/AudioTransport.vue'
 
 const router = useRouter()
-const playerStore = useAudioPlayerStore()
+const $q = useQuasar()
+const { t } = useI18n()
+const player = useAudioPlayerStore()
+const expanded = ref(false)
+const panel = ref('')
+const track = computed(() => player.currentTrack || player.requestedTrack)
+const song = computed(() => !player.currentTrack?.bookGuid && player.currentTrack?.guid)
+const artwork = usePosterSource(() => track.value?.albumArt)
+const byline = computed(() => track.value?.artist || track.value?.albumTitle)
+const placeholder = computed(() => track.value?.bookGuid ? 'mdi-book-music-outline' : 'mdi-album')
+const contextTitle = computed(() => track.value?.playlistTitle || track.value?.albumTitle)
+const contextKey = computed(() => {
+  if (track.value?.playlistTitle) return 'fromPlaylist'
+  return track.value?.albumTitle && !track.value?.bookGuid ? 'fromAlbum' : 'nowPlaying'
+})
 const noticeKey = computed(() => {
-  if (playerStore.error === 'request') return 'request'
-  if (playerStore.error) return 'unavailable'
-  return playerStore.statusMessage === 'searching' ? 'searching' : 'preparing'
+  if (player.error === 'request') return 'request'
+  if (player.error) return 'unavailable'
+  if (!player.statusMessage) return ''
+  if (player.statusMessage === 'reconnecting') return 'reconnecting'
+  return player.statusMessage === 'searching' ? 'searching' : 'preparing'
 })
+const { isFavorited, toggling, checkStatus, toggle } = useFavorite(() => ({ typePrefix: 'music', guid: song.value }))
+const saveLabel = computed(() => t(isFavorited.value ? 'common.removeFromFavorites' : 'common.addToFavorites'))
+const saveIcon = computed(() => isFavorited.value ? 'mdi-check-circle' : 'mdi-plus-circle-outline')
 const previousVolume = ref(0.8)
-const showLyrics = ref(false)
+const volumeIcon = computed(() => player.volume === 0 ? 'mdi-volume-off' : player.volume < 0.5 ? 'mdi-volume-medium' : 'mdi-volume-high')
 
-const playPauseIcon = computed(() => {
-  if (playerStore.isLoading) return 'mdi-loading'
-  return playerStore.isPlaying ? 'mdi-pause' : 'mdi-play'
+watch(song, guid => {
+  isFavorited.value = false
+  if (guid) void checkStatus()
+}, { immediate:true })
+watch(() => player.isVisible, visible => {
+  if (!visible) { expanded.value = false; panel.value = '' }
 })
 
-const shuffleIcon = computed(() => 'mdi-shuffle-variant')
-
-const repeatIcon = computed(() => {
-  if (playerStore.repeat === 'one') return 'mdi-repeat-once'
-  return 'mdi-repeat'
-})
-
-const volumeIcon = computed(() => {
-  if (playerStore.volume === 0) return 'mdi-volume-off'
-  if (playerStore.volume < 0.3) return 'mdi-volume-low'
-  if (playerStore.volume < 0.7) return 'mdi-volume-medium'
-  return 'mdi-volume-high'
-})
+useAudioSession(player, artwork)
 
 function toggleMute() {
-  if (playerStore.volume > 0) {
-    previousVolume.value = playerStore.volume
-    playerStore.setVolume(0)
-  } else {
-    playerStore.setVolume(previousVolume.value || 0.8)
-  }
+  if (player.volume) {
+    previousVolume.value = player.volume
+    player.setVolume(0)
+  } else player.setVolume(previousVolume.value)
 }
-
-function onProgressClick(event) {
-  const rect = event.currentTarget.getBoundingClientRect()
-  const percent = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width))
-  playerStore.seekPercent(percent)
+function details(guid) {
+  expanded.value = false
+  router.push('/media/' + guid)
 }
-
-function onProgressDragStart(event) {
-  const container = event.currentTarget
-
-  function onMouseMove(e) {
-    const rect = container.getBoundingClientRect()
-    const percent = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width))
-    playerStore.seekPercent(percent)
-  }
-
-  function onMouseUp() {
-    document.removeEventListener('mousemove', onMouseMove)
-    document.removeEventListener('mouseup', onMouseUp)
-  }
-
-  document.addEventListener('mousemove', onMouseMove)
-  document.addEventListener('mouseup', onMouseUp)
+function addToList() {
+  if (!song.value) return
+  $q.dialog({ component: AddToListDialog, componentProps: {
+    mediaGuid: song.value, mediaTitle: player.currentTrack.title, mediaType: 'SONGS',
+  }})
 }
-
-async function playFromQueue(idx) {
-  playerStore.queueIndex = idx
-  await playerStore._loadAndPlay(playerStore.queue[idx])
-}
+const actions = computed(() => {
+  const item = track.value
+  const items = []
+  if (item?.guid) items.push({ icon:'mdi-information-outline', label:'common.posterDetails', run: () => details(item.bookGuid || item.guid) })
+  if (item?.artistGuid) items.push({ icon:'mdi-account-music-outline', label:'audioPlayer.artist', run: () => details(item.artistGuid) })
+  if (item?.albumGuid) items.push({ icon:'mdi-album', label:'audioPlayer.album', run: () => details(item.albumGuid) })
+  if (song.value) items.push({ icon:'mdi-playlist-plus', label:'common.addToList', run:addToList })
+  items.push({ icon:'mdi-stop', label:'audioPlayer.close', run: () => player.close() })
+  return items
+})
 </script>
 
 <style lang="scss" scoped>
 .audio-player {
-  background: var(--q-dark, #1d1d1d);
-  border-top: 1px solid rgba(255, 255, 255, 0.1);
-}
-
-.audio-player-content {
-  height: 64px;
-}
-
-.artist-link {
-  color: inherit;
-  text-decoration: none;
-  cursor: pointer;
-
-  &:hover {
-    color: white;
-    text-decoration: underline;
-  }
-}
-
-.audio-notice {
-  background: #17191f;
-  color: white;
-  font-size: 13px;
-}
-
-// Progress bar
-.progress-bar-container {
+  background: #101621;
+  color: #fff;
   position: relative;
-  height: 4px;
-  cursor: pointer;
-  transition: height 0.15s ease;
-
-  &:hover {
-    height: 6px;
-
-    .progress-bar-handle {
-      opacity: 1;
-      transform: translateX(-50%) scale(1);
-    }
-  }
 }
-
-.progress-bar-bg {
-  position: absolute;
-  inset: 0;
-  background: rgba(255, 255, 255, 0.15);
+.audio-notice {
+  display:flex;
+  align-items:center;
+  gap: 8px;
+  padding: 5px 16px 10px;
+  font-size: 13px;
+  .ellipsis { flex: 1; }
 }
-
-.progress-bar-fill {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 0;
-  background: var(--q-primary, #1976d2);
-  transition: width 0.1s linear;
+.mini {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0,1fr);
+  align-items: center;
+  min-height: 78px;
+  padding: 8px 18px;
+  gap: 12px;
 }
-
-.progress-bar-handle {
-  position: absolute;
-  top: 50%;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  background: white;
-  transform: translateX(-50%) scale(0);
-  transition:
-    opacity 0.15s,
-    transform 0.15s;
-  opacity: 0;
-  margin-top: -6px;
-}
-
-// Track info
-.track-info {
-  max-width: 250px;
-}
-
-.album-art {
-  border-radius: 4px;
+.mini-cover, .sleeve {
+  aspect-ratio: 1;
+  background: linear-gradient(135deg,#223145,#111723);
+  display: grid;
+  place-items: center;
+  color: #aab9cd;
   overflow: hidden;
-  flex-shrink: 0;
+  img { display: block; width: 100%; height: 100%; object-fit: cover; }
 }
-
-.text-section {
-  overflow: hidden;
+.mini-cover {
+  flex: 0 0 52px;
+  border-radius: 6px;
 }
-
-// Right controls
-.time-display {
+.audio-identity, .artist {
+  display: flex;
+  padding: 0;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  text-align: left;
+  border: none;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+button { cursor: pointer; }
+button:focus-visible { outline: 2px solid #78d5ff; outline-offset: 3px; }
+.identity-text {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 15px;
+  span { font-size:13px; color:#b6c0cd; }
+}
+.mini-utilities, .sound {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.mini-time {
+  margin-right:12px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: #c4cfdf;
   white-space: nowrap;
 }
+.sound { margin: 0 6px; .q-slider { width: clamp(72px,6vw,128px); } }
+.saved { color: #65d5ff; }
 
-.lyrics-card {
-  width: min(720px, 100vw);
-  max-height: min(70vh, 640px);
-}
-
-.lyrics-body {
-  max-height: calc(min(70vh, 640px) - 76px);
-  overflow: auto;
-}
-
-.lyrics-text {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-family: inherit;
-  font-size: 0.95rem;
-  line-height: 1.7;
-  color: white;
-}
-
-// Transitions
-.slide-up-enter-active,
-.slide-up-leave-active {
-  transition:
-    transform 0.3s ease,
-    opacity 0.3s ease;
-}
-
-.slide-up-enter-from,
-.slide-up-leave-to {
-  transform: translateY(100%);
-  opacity: 0;
-}
-
-// Responsive
-@media (max-width: 599px) {
-  .track-info {
-    max-width: 120px;
+.now-playing {
+  color: #fff;
+  background: #0c111a;
+  position: relative;
+  isolation: isolate;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: max(10px,env(safe-area-inset-top,0px)) max(22px,env(safe-area-inset-right,0px))
+    max(20px,env(safe-area-inset-bottom,0px)) max(22px,env(safe-area-inset-left,0px));
+  display:flex;
+  flex-direction:column;
+  &::before {
+    content:'';
+    position:absolute;
+    inset:0;
+    z-index:-1;
+    background:linear-gradient(to bottom, #142b4944 0%, #0c111ad0 68%, #090d14 100%);
+    pointer-events:none;
   }
 }
+.wash {
+  position: absolute;
+  z-index: -2;
+  inset: 0;
+  width: 100%;
+  height: 84%;
+  object-fit: cover;
+  filter: blur(85px) saturate(130%);
+  opacity: .67;
+  pointer-events: none;
+}
+.playing-header {
+  align-self:center;
+  display:grid;
+  grid-template-columns: 52px minmax(0, 1fr) 52px;
+  align-items:center;
+  justify-items:center;
+  gap: 5px;
+  width: min(1120px,100% + 24px);
+  .text-center { max-width:100%; line-height:1.35; font-size:12px; color:#e8ebf2; }
+  strong { display:block; font-size:14px; color:white; }
+}
+.now-body {
+  flex:1;
+  margin:auto;
+  padding-top:clamp(10px,2.4dvh,38px);
+  width: min(100%, 495px);
+  display:flex;
+  flex-direction:column;
+  align-items:center;
+  justify-content:space-evenly;
+  gap: clamp(24px, 5dvh,72px);
+}
+.sleeve {
+  flex:none;
+  width:min(100%, max(154px, calc(100dvh - 411px)));
+  border-radius:12px;
+  box-shadow:0 20px 58px rgba(0,0,0,.33);
+}
+.deck {
+  width: 100%;
+  display:grid;
+  min-width:0;
+  gap:clamp(10px,2.6dvh,32px);
+}
+.track-heading {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto;
+  align-items:center;
+  gap:8px;
+  h1 {
+    font-size:clamp(23px,3.55vw,34px);
+    line-height:1.18;
+    letter-spacing:-.03em;
+    font-weight:750;
+    margin:0;
+    overflow-wrap:anywhere;
+  }
+  .q-btn { margin-right:-9px; }
+}
+.artist {
+  display:block;
+  max-width:100%;
+  margin-top:5px;
+  font-size:clamp(15px,2.6vw,18px);
+  line-height:1.3;
+  color: #c4cbd7;
+}
+button.artist:hover { text-decoration: underline; }
+.secondary { display:flex; align-items:center; justify-content:space-between; color: #dee6f2; }
+@media (min-width: 900px), (min-width: 580px) and (orientation: landscape) {
+  .now-body {
+    max-width:1100px;
+    width:100%;
+    flex-direction:row;
+    justify-content:center;
+    padding-bottom:min(70px,6vh);
+    gap:clamp(28px,6vw,116px);
+  }
+  .sleeve { width:min(48%, 70dvh); }
+  .deck { max-width:480px; width:47%; }
+}
+@media (max-height: 480px) and (orientation: landscape) {
+  .now-playing { padding-top:env(safe-area-inset-top,0px); padding-bottom:env(safe-area-inset-bottom,0px); }
+  .now-body { padding-block:6px; }
+  .deck { gap:6px; }
+  .sleeve { width:min(42%, 65dvh); }
+  .track-heading h1 { font-size:20px; }
+}
+@media (max-width: 1250px) { .mini-time { display:none; } }
+@media (max-width: 1023px) { .sound { display:none; } }
+@media (max-width: 760px) { .mini-utilities { gap:0; } }
+@media (max-width: 699px) {
+  .audio-player {
+    border-radius: 12px;
+    background: #1b2534;
+    margin: 3px 8px;
+    box-shadow: 0 6px 20px #0003;
+  }
+  .mini {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    min-height:62px;
+    padding:7px 5px 9px 8px;
+    gap:2px;
+  }
+  .large-only { display:none; }
+  .mini-utilities { grid-area:1 / 2; gap:3px; }
+  .mini-cover { flex-basis:44px; }
+  .audio-identity { gap:10px; }
+  .identity-text { font-size:14px; span { font-size:12px; } }
+}
+@media (max-width: 359px) { .mini-handoff { display:none; } }
 </style>

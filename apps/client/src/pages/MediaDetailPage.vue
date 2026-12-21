@@ -33,13 +33,15 @@
         :poster-url="heroPosterUrl"
         :season-show="isSeason ? showItem : null"
         :title="heroTitle"
+        :music="isMusicType"
+        :height="isMusicType ? 'auto' : undefined"
         :logo-path="!isSeason && !isEpisode ? mediaItem.extra_data?.logo_path : null"
         :original-title="isEpisode || isSong ? mediaItem.title : mediaItem.original_title"
         :tagline="mediaItem.tagline"
         :placeholder-icon="placeholderIcon"
         :placeholder-text="placeholderText"
-        :poster-width="isMusicType ? '180px' : '150px'"
-        :poster-height="isMusicType ? '180px' : '225px'"
+        :poster-width="isMusicType ? 'clamp(180px,16vw,258px)' : '150px'"
+        :poster-height="isMusicType ? 'clamp(180px,16vw,258px)' : '225px'"
       >
         <template #back-button>
           <q-btn
@@ -53,6 +55,14 @@
             class="no-background"
             @click="returnToLibrary"
           />
+        </template>
+
+        <template v-if="isMusicType" #pre-title>
+          <div class="record-credit">
+            <span>{{ $t(isArtist ? 'audioPlayer.artistType' : isAlbum ? 'audioPlayer.albumType' : 'audioPlayer.trackType') }}</span>
+            <router-link v-if="isSong && showItem && showItem.guid !== parentItem?.guid" :to="'/media/'+showItem.guid">{{ showItem.title }}</router-link>
+            <router-link v-if="parentItem" :to="'/media/'+parentItem.guid">{{ parentItem.title }}</router-link>
+          </div>
         </template>
 
         <template #meta-chips>
@@ -90,7 +100,7 @@
               />
               <q-chip
                 v-if="isAlbum && children.length > 0"
-                :label="`${children.length} ${children.length === 1 ? 'Track' : 'Tracks'}`"
+                :label="[$t('audioPlayer.trackCount', children.length), albumLength].filter(Boolean).join(' · ')"
                 color="info"
                 text-color="white"
                 size="sm"
@@ -144,7 +154,7 @@
             :played-loading="togglingPlayed"
             :instant-mix-loading="loadingInstantMix"
             :refresh-metadata-loading="refreshingMetadata"
-            :play-loading="isSearching || (isGame && playingMedia)"
+            :play-loading="isSearching || ((isGame || isMusicType) && playingMedia)"
             :play-label="
               isUnavailable
                 ? availability?.is_watched
@@ -180,6 +190,10 @@
               />
             </template>
             <template #custom-actions>
+              <MusicQueueButton
+                v-if="canQueue && isMusicType && !isUnavailable"
+                @queue="queueMusic"
+              />
               <q-btn
                 v-if="showOffline"
                 data-test="offline-download"
@@ -241,7 +255,7 @@
         <div class="detail-grid" :class="{ 'with-cast': castMembers.length }">
           <div class="detail-main">
             <!-- Description/Overview -->
-            <div v-if="mediaItem.description" class="media-description">
+            <div v-if="mediaItem.description && !(isMusicType && [parentItem?.title, showItem?.title].includes(mediaItem.description))" class="media-description">
               <p class="text-grey-3 text-body1 line-height-lg">
                 {{ mediaItem.description }}
               </p>
@@ -259,8 +273,12 @@
               :is-show="isShow"
               :is-season="isSeason"
               :is-artist="isArtist"
+              :can-import="authStore.isSuperuser"
               :is-album="isAlbum"
               :is-multi-disc="isMultiDisc"
+              :active-song="activeSong"
+              :can-queue="canQueue"
+              @queue-track="queueMusic"
               :format-track-duration="formatTrackDuration"
               @view-child="viewChild"
               @play-episode="playEpisode"
@@ -327,7 +345,9 @@ import { useI18n } from 'vue-i18n'
 import { useGameResume } from 'src/composables/useGameResume'
 import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'stores/auth'
-import { useAudioPlayerStore } from 'stores/audioPlayer'
+import { useDetailMusic } from 'src/composables/useDetailMusic'
+import { playerTrack } from 'src/utils/musicTracks'
+import MusicQueueButton from 'src/components/MusicQueueButton.vue'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { useMediaAdminActions } from 'src/composables/useMediaAdminActions'
 import { useMediaAvailability } from 'src/composables/useMediaAvailability'
@@ -337,7 +357,6 @@ import { useMediaCastPlayback } from 'src/composables/useMediaCastPlayback'
 import {
   getTmdbImageUrl,
   getFileName,
-  formatTime,
   libraryForType,
 } from 'src/composables/useMediaFormatters'
 import { useWebSocket } from 'src/composables/useWebSocket'
@@ -379,6 +398,7 @@ export default {
     SimilarMediaRow,
     MediaCastRow,
     MediaChildrenSection,
+    MusicQueueButton,
     MediaExternalLinks,
   },
   setup() {
@@ -409,7 +429,6 @@ export default {
     })
     const $q = useQuasar()
     const authStore = useAuthStore()
-    const audioPlayerStore = useAudioPlayerStore()
     const remoteControlStore = useRemoteControlStore()
     const { subscribe, unsubscribe, onReconnected } = useWebSocket()
     const playbackTimers = useTimeoutRegistry()
@@ -511,31 +530,6 @@ export default {
       canDownload && allowed.value && (isMovie.value || isBook.value || isEpisode.value),
     )
 
-    // Multi-disc album support
-    const groupedTracks = computed(() => {
-      const discs = {}
-      for (const track of children.value) {
-        let discNum = 1
-        if (track.extra_data) {
-          try {
-            const data =
-              typeof track.extra_data === 'string' ? JSON.parse(track.extra_data) : track.extra_data
-            discNum = data?.disc_number || 1
-          } catch (e) {
-            // Malformed extra_data; default to disc 1
-            logger.debug('Failed to parse track extra_data', e)
-          }
-        }
-        if (!discs[discNum]) {
-          discs[discNum] = { discNumber: discNum, tracks: [] }
-        }
-        discs[discNum].tracks.push(track)
-      }
-      return Object.values(discs).sort((a, b) => a.discNumber - b.discNumber)
-    })
-    const isMultiDisc = computed(() => groupedTracks.value.length > 1)
-
-    // Episode-specific hero computed properties
     const heroTitle = computed(() => {
       if (isEpisode.value && showItem.value) {
         const showTitle = showItem.value.title || ''
@@ -548,16 +542,6 @@ export default {
       if (isSeason.value && showItem.value) {
         return `${showItem.value.title} · ${mediaItem.value?.title || ''}`
       }
-      // For albums: show "ArtistName · AlbumTitle"
-      if (isAlbum.value && parentItem.value) {
-        return `${parentItem.value.title} · ${mediaItem.value?.title || ''}`
-      }
-      // For songs: show "ArtistName · AlbumTitle · SongTitle"
-      if (isSong.value && parentItem.value) {
-        const albumTitle = parentItem.value.title || ''
-        const artistTitle = showItem.value?.title || ''
-        return artistTitle ? `${artistTitle} · ${albumTitle}` : albumTitle
-      }
       return mediaItem.value?.title || ''
     })
 
@@ -566,7 +550,7 @@ export default {
       if ((isEpisode.value || isSeason.value) && showItem.value) {
         return getPosterUrl(showItem.value) || getPosterUrl(mediaItem.value)
       }
-      // For albums: use album poster (which is the Spotify album art)
+      // For albums: use the album cover
       if (isAlbum.value) return getPosterUrl(mediaItem.value)
       // For songs: use parent album poster
       if (isSong.value && parentItem.value) return getPosterUrl(parentItem.value)
@@ -594,21 +578,21 @@ export default {
     // Cast / remote-target playback routing (shares the type flags + hero refs)
     const {
       playSelectedRemoteTarget,
-      playSelectedRemoteQueue,
       playSelectedRemoteInstantMix,
       getPlayType,
       getPlayTypeForItem,
-      trackToPlayerTrack,
     } = useMediaCastPlayback({
       mediaItem,
       files,
-      parentItem,
       heroTitle,
       heroPosterUrl,
       typeFlags,
       remoteControlStore,
-      getPosterUrl,
     })
+
+    const {
+      groupedTracks, albumLength, isMultiDisc, activeSong, canQueue, playTrack, playTracks, queueMusic, formatTrackDuration,
+    } = useDetailMusic({ mediaItem, parentItem, showItem, children, getPosterUrl })
 
     // Dynamic labels and routes based on media type
     const backRoute = computed(() => {
@@ -940,22 +924,8 @@ export default {
           return
         }
 
-        // For albums, play all tracks in the audio player
-        if (isAlbum.value && children.value.length > 0) {
-          if (await playSelectedRemoteQueue(children.value.map((track) => track.guid))) {
-            return
-          }
-          const tracks = children.value.map(trackToPlayerTrack)
-          audioPlayerStore.playAlbum(tracks)
-          return
-        }
-
-        // For songs, play in the audio player
-        if (isSong.value) {
-          if (await playSelectedRemoteTarget(mediaItem.value.guid, 'music')) {
-            return
-          }
-          audioPlayerStore.play(trackToPlayerTrack(mediaItem.value))
+        if (isMusicType.value) {
+          await playTrack()
           return
         }
 
@@ -995,9 +965,22 @@ export default {
     }
 
     // View child item (season for shows, episode for seasons, album for artists, song for albums)
-    function viewChild(child) {
-      if (!child || !mediaItem.value) return
-      router.push(`/media/${child.guid}`)
+    let resolvingChild = false
+    async function viewChild(child) {
+      if (!child || !mediaItem.value || resolvingChild) return
+      if (child.guid) return router.push('/media/' + child.guid)
+      if (!authStore.isSuperuser || !(child.musicbrainz_id || child.spotify_id)) return
+      const parent = mediaItem.value.guid
+      resolvingChild = true
+      try {
+        const guid = await mediaService.resolveMediaSelection(child)
+        if (guid && mediaItem.value?.guid === parent && route.params.guid === parent)
+          await router.push('/media/' + guid)
+      } catch {
+        $q.notify({ type: 'negative', message: t('searchResultsPage.importFailed') })
+      } finally {
+        resolvingChild = false
+      }
     }
 
     async function playInstantMix() {
@@ -1009,15 +992,11 @@ export default {
         if (items.length === 0) return
         const itemIds = items.map((item) => item.guid).filter(Boolean)
 
-        if (await playSelectedRemoteInstantMix(itemIds)) {
+        if (isMusicType.value) {
+          await playTracks(items.map((item) => playerTrack(item, { getPosterUrl })))
           return
         }
-
-        if (isSong.value || isAlbum.value || isArtist.value || isMusic.value) {
-          const tracks = items.map(trackToPlayerTrack)
-          await audioPlayerStore.playAlbum(tracks)
-          return
-        }
+        if (await playSelectedRemoteInstantMix(itemIds)) return
 
         const first = items[0]
         if (first?.guid) {
@@ -1030,15 +1009,6 @@ export default {
       }
     }
 
-    // Play a single track from the album track list
-    async function playTrack(track) {
-      if (await playSelectedRemoteTarget(track.guid, 'music')) {
-        return
-      }
-      const allTracks = children.value.map(trackToPlayerTrack)
-      const playerTrack = trackToPlayerTrack(track)
-      audioPlayerStore.play(playerTrack, allTracks)
-    }
 
     // Play episode directly
     async function playEpisode(episode) {
@@ -1122,20 +1092,6 @@ export default {
       }
     }
 
-    // Format track duration from milliseconds (from Spotify extra_data)
-    function formatTrackDuration(item) {
-      if (!item?.extra_data) return null
-      try {
-        const data =
-          typeof item.extra_data === 'string' ? JSON.parse(item.extra_data) : item.extra_data
-        const ms = data?.duration_ms
-        return ms ? formatTime(Math.floor(ms / 1000)) : null
-      } catch (e) {
-        // Malformed extra_data; treat duration as unknown
-        logger.debug('Failed to parse item extra_data', e)
-        return null
-      }
-    }
 
     // WebSocket event handlers
     function handleReleasesUpdated(data) {
@@ -1283,7 +1239,11 @@ export default {
       playInstantMix,
       formatTrackDuration,
       groupedTracks,
+      albumLength,
       isMultiDisc,
+      activeSong,
+      canQueue,
+      queueMusic,
       getTmdbImageUrl,
     }
   },
@@ -1291,6 +1251,24 @@ export default {
 </script>
 
 <style lang="scss" scoped>
+.record-credit {
+  display:flex;
+  align-items:center;
+  flex-wrap:wrap;
+  column-gap:10px;
+  margin-bottom:8px;
+  color:#e4e9f4;
+  font-weight:550;
+  span { text-transform:uppercase; font-size:11px; font-weight:700; letter-spacing:.12em; color:#bcd2ef; }
+  a {
+    text-decoration:none;
+    color:inherit;
+    overflow-wrap:anywhere;
+    &:hover,&:focus-visible { text-decoration:underline; }
+    + a::before { content:'·'; margin-right:10px; }
+  }
+}
+
 .language-flags {
   display: inline-flex;
   gap: 4px;

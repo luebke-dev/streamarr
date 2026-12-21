@@ -1,36 +1,51 @@
-/**
- * MediaSession composable for the play page.
- *
- * Wraps navigator.mediaSession metadata + action-handler setup so the
- * page does not have to keep the boilerplate inline. Registers play /
- * pause / seekforward / seekbackward handlers (and nexttrack /
- * previoustrack for episode content) and clears them on unmount so
- * media keys do not keep firing into a stale player after the user
- * leaves the page.
- *
- * Inputs (all reactive refs):
- *   - contentInfo: ref of the loaded media item
- *   - contentType: ref<string> ('movie' | 'episode' | ...)
- *   - videoJsPlayer: ref to the underlying video.js player (for
- *       play / pause / currentTime() control)
- *   - playNextEpisode: () => Promise<void>  — episode 'nexttrack'
- *   - playPreviousEpisode: () => Promise<void>  — episode 'previoustrack'
- *   - getTmdbImageUrl: (path, size) => string  — artwork helper
- */
-
 import { onBeforeUnmount, shallowRef, watch } from 'vue'
 import { usePosterSource } from './usePosterSource'
 import { historyPosterUrl } from 'src/utils/posters'
-import { logger } from 'src/utils/logger'
 
-const HANDLED_ACTIONS = [
-  'play',
-  'pause',
-  'seekforward',
-  'seekbackward',
-  'nexttrack',
-  'previoustrack',
-]
+// Audio and video share browser media keys. An older view unmounting must
+// never clear the handlers belonging to a newer playback.
+function useSystemMedia(artwork) {
+  let metadata
+  const actions = new Set()
+
+  function ownsSession() {
+    return metadata && navigator.mediaSession?.metadata === metadata
+  }
+  function applyArtwork(url) {
+    if (ownsSession()) metadata.artwork = url ? [{ src: url }] : []
+  }
+  watch(artwork, applyArtwork)
+
+  function setAction(name, handler) {
+    try {
+      navigator.mediaSession.setActionHandler(name, handler || null)
+      if (handler) actions.add(name)
+    } catch {
+      // WebKit supports only a subset of the action types.
+    }
+  }
+
+  function publish(info, handlers) {
+    if (!navigator.mediaSession || typeof MediaMetadata === 'undefined') return
+    metadata = new MediaMetadata(info)
+    navigator.mediaSession.metadata = metadata
+    applyArtwork(artwork.value)
+    for (const [name, handler] of Object.entries(handlers)) setAction(name, handler)
+  }
+
+  function clear() {
+    if (ownsSession()) {
+      for (const action of actions) setAction(action, null)
+      navigator.mediaSession.metadata = null
+      navigator.mediaSession.playbackState = 'none'
+      navigator.mediaSession.setPositionState?.()
+    }
+    actions.clear()
+    metadata = null
+  }
+  onBeforeUnmount(clear)
+  return { publish, clear, ownsSession }
+}
 
 export function useMediaSession({
   contentInfo,
@@ -41,98 +56,82 @@ export function useMediaSession({
   getTmdbImageUrl,
 }) {
   const artworkSource = shallowRef(null)
-  const artwork = usePosterSource(artworkSource)
-  let metadata
-  function applyArtwork(url) {
-    if (metadata && navigator.mediaSession?.metadata === metadata) {
-      metadata.artwork = url ? [{ src: url }] : []
-    }
+  const { publish } = useSystemMedia(usePosterSource(artworkSource))
+  function seekBy(offset) {
+    const video = videoJsPlayer.value
+    if (video) video.currentTime(Math.max(0, video.currentTime() + offset))
   }
-  watch(artwork, applyArtwork)
-  const setupMediaSession = () => {
-    if (!('mediaSession' in navigator)) {
-      logger.debug('MediaSession API not supported')
-      return
-    }
-
-    // Set metadata for the media session
-    const title = contentInfo.value?.title || contentInfo.value?.name || 'Unknown'
-    let artist = ''
-    let album = ''
-
-    if (contentType.value === 'episode') {
-      artist = contentInfo.value?.show_name || ''
-      album = `Season ${contentInfo.value?.season_number || ''}`
-    }
-
-    metadata = new MediaMetadata({ title, artist, album })
-    navigator.mediaSession.metadata = metadata
+  function setupMediaSession() {
+    if (!navigator.mediaSession) return
     const media = contentInfo.value
+    const episode = contentType.value === 'episode'
     artworkSource.value =
       historyPosterUrl({ media_item: media }) ||
       getTmdbImageUrl(media?.poster_path || media?.still_path, 'w500')
-    applyArtwork(artwork.value)
-
-    // Only register next/previous handlers for episodes
-    if (contentType.value === 'episode') {
-      navigator.mediaSession.setActionHandler('nexttrack', async () => {
-        logger.debug('MediaSession: nexttrack action triggered')
-        await playNextEpisode()
-      })
-
-      navigator.mediaSession.setActionHandler('previoustrack', async () => {
-        logger.debug('MediaSession: previoustrack action triggered')
-        await playPreviousEpisode()
-      })
-    } else {
-      navigator.mediaSession.setActionHandler('nexttrack', null)
-      navigator.mediaSession.setActionHandler('previoustrack', null)
-    }
-
-    // Handle play/pause
-    navigator.mediaSession.setActionHandler('play', () => {
-      if (videoJsPlayer.value) {
-        videoJsPlayer.value.play()
-      }
-    })
-
-    navigator.mediaSession.setActionHandler('pause', () => {
-      if (videoJsPlayer.value) {
-        videoJsPlayer.value.pause()
-      }
-    })
-
-    // Handle seek forward/backward
-    navigator.mediaSession.setActionHandler('seekforward', (details) => {
-      if (videoJsPlayer.value) {
-        const skipTime = details.seekOffset || 10
-        videoJsPlayer.value.currentTime(videoJsPlayer.value.currentTime() + skipTime)
-      }
-    })
-
-    navigator.mediaSession.setActionHandler('seekbackward', (details) => {
-      if (videoJsPlayer.value) {
-        const skipTime = details.seekOffset || 10
-        videoJsPlayer.value.currentTime(Math.max(0, videoJsPlayer.value.currentTime() - skipTime))
-      }
-    })
-
-    logger.debug('MediaSession handlers registered')
+    publish(
+      {
+        title: media?.title || media?.name || 'Unknown',
+        artist: episode ? media?.show_name || '' : '',
+        album: episode ? 'Season ' + (media?.season_number || '') : '',
+      },
+      {
+        play: () => videoJsPlayer.value?.play(),
+        pause: () => videoJsPlayer.value?.pause(),
+        nexttrack: episode ? () => playNextEpisode() : null,
+        previoustrack: episode ? () => playPreviousEpisode() : null,
+        seekforward: ({ seekOffset }) => seekBy(seekOffset || 10),
+        seekbackward: ({ seekOffset }) => seekBy(-(seekOffset || 10)),
+        seekto: ({ seekTime }) => videoJsPlayer.value?.currentTime(seekTime),
+      },
+    )
   }
-
-  // Auto-clear handlers + metadata when the page unmounts so media
-  // keys do not continue firing into a torn-down player.
-  onBeforeUnmount(() => {
-    if (!('mediaSession' in navigator)) return
-    for (const action of HANDLED_ACTIONS) {
-      try {
-        navigator.mediaSession.setActionHandler(action, null)
-      } catch {
-        // browser may not support an action; ignore
-      }
-    }
-    navigator.mediaSession.metadata = null
-  })
-
   return { setupMediaSession }
+}
+
+export function useAudioSession(player, artwork) {
+  const { publish, clear, ownsSession } = useSystemMedia(artwork)
+  watch(
+    [() => player.currentTrack, () => player.isPlaying],
+    ([track, playing], old) => {
+      if (!track) return clear()
+      if (playing && (!ownsSession() || track !== old?.[0])) {
+        publish(
+          {
+            title: track.title,
+            artist: track.artist || '',
+            album: track.albumTitle || '',
+          },
+          {
+            play: () => player.resume(),
+            pause: () => player.pause(),
+            nexttrack: () => player.next(),
+            previoustrack: () => player.previous(),
+            seekforward: ({ seekOffset }) => player.seek(player.currentTime + (seekOffset || 10)),
+            seekbackward: ({ seekOffset }) => player.seek(player.currentTime - (seekOffset || 10)),
+            seekto: ({ seekTime }) => player.seek(seekTime),
+          },
+        )
+      }
+      if (ownsSession()) navigator.mediaSession.playbackState = playing ? 'playing' : 'paused'
+    },
+    { immediate: true },
+  )
+  watch(
+    [
+      () => Math.floor(player.currentTime),
+      () => player.duration,
+      () => player.bookSpeed,
+      () => player.isPlaying,
+    ],
+    () => {
+      const duration = player.duration
+      if (!ownsSession() || !(duration > 0) || !Number.isFinite(duration)) return
+      navigator.mediaSession.setPositionState?.({
+        duration,
+        position: Math.min(duration, Math.max(0, player.currentTime)),
+        playbackRate: player.currentTrack?.bookGuid ? player.bookSpeed : 1,
+      })
+    },
+    { immediate: true },
+  )
 }

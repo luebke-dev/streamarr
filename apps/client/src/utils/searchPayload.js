@@ -64,7 +64,10 @@ export function buildSearchPayload(filters = {}, options = {}) {
 
   const payload = { search_type: 'all', per_page: perPage, page }
   if (withFacets) payload.with_facets = true
-  if (deriveSearchType && f.media_type) payload.search_type = f.media_type.toLowerCase()
+  if (deriveSearchType && f.media_type) {
+    const kind = f.media_type.toLowerCase()
+    payload.search_type = ['artists', 'songs', 'albums'].includes(kind) ? 'music' : kind
+  }
 
   if (f.query) payload.query = f.query
 

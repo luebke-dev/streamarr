@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
+import { nextTick, reactive } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
@@ -9,7 +10,7 @@ vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow })
 const mockWs = vi.hoisted(() => ({
   isConnected: { value: false },
   send: vi.fn(),
-  on: vi.fn(),
+  on: vi.fn(() => vi.fn()),
 }))
 
 vi.mock('composables/useWebSocket', () => ({
@@ -17,26 +18,19 @@ vi.mock('composables/useWebSocket', () => ({
 }))
 
 // Mock auth store
-const mockAuthStore = vi.hoisted(() => ({
-  user: null,
-}))
+const mockAuthStore = reactive({ user: null, isAuthenticated: true })
 
 vi.mock('stores/auth', () => ({
   useAuthStore: () => mockAuthStore,
 }))
 
-vi.mock('boot/axios', () => ({
-  api: {
-    post: vi.fn(),
-    get: vi.fn(),
-  },
-}))
+const api = vi.hoisted(() => ({ post: vi.fn(), get: vi.fn() }))
+vi.mock('boot/axios', () => ({ api }))
 
 vi.mock('quasar/wrappers', () => ({
   boot: (fn) => fn,
 }))
 
-import { api } from 'boot/axios'
 import { useRemoteControlStore } from 'src/stores/remoteControl'
 import bootRemoteControl from 'src/boot/remoteControl'
 
@@ -371,6 +365,21 @@ describe('useRemoteControlStore', () => {
     })
   })
 
+  it('does not retarget the next song when a handoff command fails', async () => {
+    const store = useRemoteControlStore()
+    store.setTargetDevice({ device_id: 'laptop' })
+    api.post.mockRejectedValueOnce(new Error('offline'))
+    const sent = await store.sendPlayCommand(
+      ['song'], { mediaType: 'audio' }, { device_id: 'phone' },
+    )
+    expect(sent).toBe(false)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/devices/by-id/phone/playing',
+      expect.objectContaining({ item_ids: ['song'], media_type: 'audio' }),
+    )
+    expect(store.targetDevice.device_id).toBe('laptop')
+  })
+
   describe('boot handler (remote_control)', async () => {
     function registerBootHandler() {
       const router = { push: vi.fn() }
@@ -378,6 +387,30 @@ describe('useRemoteControlStore', () => {
       const call = mockWs.on.mock.calls.find(([event]) => event === 'remote_control')
       return { router, handler: call?.[1] }
     }
+
+    it('reinstalls exactly one receiver after login without a page reload', async () => {
+      mockAuthStore.isAuthenticated = false
+      const { router } = registerBootHandler()
+      expect(mockWs.on).not.toHaveBeenCalled()
+      mockAuthStore.user = { guid: 'one' }
+      mockAuthStore.isAuthenticated = true
+      await nextTick()
+      expect(mockWs.on).toHaveBeenCalledTimes(1)
+      const off = mockWs.on.mock.results[0].value
+      mockAuthStore.isAuthenticated = false
+      mockAuthStore.user = null
+      await nextTick()
+      expect(off).toHaveBeenCalledTimes(1)
+      mockAuthStore.user = { guid: 'two' }
+      mockAuthStore.isAuthenticated = true
+      await nextTick()
+      expect(mockWs.on).toHaveBeenCalledTimes(2)
+      const last = mockWs.on.mock.calls.at(-1)[1]
+      await last({ command: 'play_media', payload: { media_guid: 'item' }, from_user_id: 'one' })
+      expect(router.push).not.toHaveBeenCalled()
+      await last({ command: 'play_media', payload: { media_guid: 'item' }, from_user_id: 'two' })
+      expect(router.push).toHaveBeenCalledTimes(1)
+    })
 
     it('registers remote_control handler on the WebSocket', async () => {
       const { handler } = registerBootHandler()
