@@ -59,7 +59,7 @@ Set `DATA_DIR` before first start. Changing it later selects another database an
 | `search` | Elasticsearch 9.2.0. Without it Streamarr uses PostgreSQL. |
 | `link` | Local TLS gateway for opt-in Streamarr Link remote access. No published ports. |
 | `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
-| `spotify`, `torrent`, `usenet` | Individual downloaders. Use the setup assistant to detect the internal downloaders and enter your Usenet provider credentials. |
+| `torrent`, `usenet` | Individual downloaders. Use the setup assistant to detect the internal downloaders and enter your Usenet provider credentials. |
 | `sabnzbd` | Optional external Usenet client. |
 
 ### Streamarr Link

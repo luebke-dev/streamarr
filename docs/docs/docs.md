@@ -38,7 +38,7 @@ Explore an actor’s filmography or [search](user-guide/search.md) across librar
 Streamarr can replace your *arr stack. Configure your indexers and download clients once, then follow a series to have new episodes added to your library automatically.
 
 - Newznab/Torznab [indexers](administration/indexers.md) with configurable quality and language scoring
-- [Built-in downloaders](administration/downloaders.md#the-built-in-downloader-services) for Usenet, BitTorrent and Spotify
+- [Built-in downloaders](administration/downloaders.md#the-built-in-downloader-services) for Usenet and BitTorrent
 - Auto-download for monitored favorites, quality-upgrade scans, RSS sync, live download queue
 - Rule-based [smart collections and poster overlays](administration/smart-collections.md), fed by Trakt, IMDb, Letterboxd, AniList, MyAnimeList, MDBList, and TMDB lists
 
@@ -68,7 +68,7 @@ graph TB
     C --> W[TaskIQ Workers]
     W --> H[Metadata providers<br/>TMDB · TVDB · IGDB · MusicBrainz · OpenLibrary · Spotify]
     C --> I[Newznab/Torznab indexers]
-    C --> J[Downloader services<br/>usenet · torrent · spotify · SABnzbd · Deluge]
+    C --> J[Downloader services<br/>usenet · torrent · SABnzbd · Deluge]
     C --> K[FFmpeg transcode containers<br/>Docker / Kubernetes Jobs]
     C --> L[Lightrays<br/>game streaming]
     A -.->|WebRTC| L
@@ -83,7 +83,7 @@ graph TB
 | **Data** | PostgreSQL, Redis, Elasticsearch |
 | **Transcoding** | jellyfin-ffmpeg in per-task containers (Intel QSV) |
 | **Game streaming** | Lightrays — Rust, GStreamer, WebRTC |
-| **Downloaders** | Rust — axum, librqbit, librespot, native NNTP |
+| **Downloaders** | Rust — axum, librqbit, native NNTP |
 | **Deployment** | Docker Compose, Helm/Kubernetes, Podman quadlets |
 
 ## Getting started

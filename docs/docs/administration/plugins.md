@@ -22,7 +22,7 @@ Navigate to **Admin** → **Metadata Providers**. Each provider appears as an ex
 | **TheTVDB** | TV shows | API Key, optional Subscriber PIN |
 | **IGDB** | Games | Twitch Client ID + Client Secret |
 | **Spotify** | Music (artists, albums, tracks) | Client ID + Client Secret |
-| **MusicBrainz** | Music | None |
+| **MusicBrainz** | Artists, albums, recordings and release tracklists | None |
 | **Shazam** | Song identification from audio | None |
 
 !!! note "Books"
@@ -42,9 +42,13 @@ Navigate to **Admin** → **Metadata Providers**. Each provider appears as an ex
 
     IGDB authenticates through Twitch. Create an application at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) and enter its **Client ID** and **Client Secret**.
 
+=== "MusicBrainz"
+
+    Music search can look up artists, release groups and recordings without an API key. The server requests the tracklist when you open a specific album. Artwork comes from the Cover Art Archive when available. You can disable the provider or opt in to including it in general searches.
+
 === "Spotify"
 
-    Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and enter its **Client ID** and **Client Secret**. This is metadata only — it is separate from the Spotify downloader service.
+    Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and enter its **Client ID** and **Client Secret**. Spotify is an optional source for music metadata. When configured, Streamarr checks Spotify first. If it returns no results for an explicit music search and MusicBrainz is enabled, Streamarr checks MusicBrainz. Playback uses files on your server.
 
 ### Configuring and testing
 

@@ -25,7 +25,7 @@ Every library type shares the same unified media model, so browsing, search, fav
 |------------|----------|------------|
 | 🎬 Movies | TMDB | Trailers, cast, collections, release automation — see [Movies & Shows](../user-guide/movies.md) |
 | 📺 Shows | TVDB / TMDB | Seasons and episodes, next-up, per-episode automation — see [Shows in Detail](../user-guide/shows.md) |
-| 🎵 Music | MusicBrainz, Spotify import | Artists, albums, songs; persistent player with queue and lyrics — see [Music](../user-guide/music.md) |
+| 🎵 Music | MusicBrainz, optional Spotify metadata | Artists, albums, songs; persistent player with queue and lyrics — see [Music](../user-guide/music.md) |
 | 🎮 Games | IGDB, Steam import | Playable in the browser via cloud game streaming — see [Games](../user-guide/games.md) |
 | 📖 Books | OpenLibrary | Authors and books with an in-app EPUB reader — see [Books](../user-guide/books.md) |
 

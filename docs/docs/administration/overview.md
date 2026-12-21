@@ -16,7 +16,7 @@ After [installation](../getting-started/installation.md), the setup wizard at `/
 1. **Configure metadata providers** — TMDB/TVDB for movies and shows, IGDB for games, MusicBrainz/Spotify for music, OpenLibrary for books → [Plugins](plugins.md)
 2. **Enable libraries** for the media types you want to serve → [Libraries](libraries.md)
 3. **Add indexers** — Newznab/Torznab sources for automated release searching → [Indexers](indexers.md)
-4. **Set up download clients** — SABnzbd, Deluge, or the built-in torrent/usenet/Spotify downloaders → [Download Clients](downloaders.md)
+4. **Set up download clients** — SABnzbd, Deluge, or the built-in torrent/usenet downloaders → [Download Clients](downloaders.md)
 5. **Review transcoding** — containerized FFmpeg settings and playback profiles → [Transcoding](transcoding.md)
 6. **Invite users** — create accounts, groups, permissions, and parental controls → [Users & Groups](user-management.md)
 7. **Customize the experience** — home page layouts, banners, curated content → [Page Layouts](page-layouts.md)

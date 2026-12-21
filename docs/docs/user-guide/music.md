@@ -1,68 +1,83 @@
 ---
-description: Browse artists and albums, manage your music queue and play missing tracks on demand with Streamarr’s built-in Spotify downloader.
+description: Find local music by artist, album or song, play an album in disc order and continue listening on a second device.
 ---
 
 # Music
 
-streamarr.media includes a full music library alongside movies, shows, games, and books. Music is organized in a hierarchy of **artists → albums → songs**, with metadata pulled from **Spotify** and **MusicBrainz** (including cover art), and plays in a persistent audio player that keeps running while you browse the rest of the app.
+Open **Music** to browse the albums on your server. Tap a cover to see the tracks or use the play button on the featured album. You can keep listening while you browse.
 
-## Browsing the Music Library
+[![The Music library with eight album shortcuts, a featured album and favorites](../assets/screenshots/previews/music-800.webp)](../assets/screenshots/music.jpg)
 
-Open **Music** from the Libraries section of the sidebar. Like every library page, it is built from configurable sections — typically **Trending Now** (kept up to date automatically from Spotify's charts), genre rows, latest additions, and your favorites. Click any card to open its detail page.
+## Find music
 
-=== "Artist"
+**Albums**, **Artists** and **Songs** narrow the results. Try an artist and a title together, in either order. For example, `Morning Choir Open Window` and `Open Window - Morning Choir` both find the same local track. **Favorites** shows your saved music. You can save a song, its album and the artist separately.
 
-    The artist page shows the artist's photo, overview, and a **Discography** section with a card for each album. Click an album to drill down.
+- Local search works without a streaming account. Streamarr reads audio tags and uses folder and file names when tags are missing.
+- MusicBrainz can supply artists, release groups and tracklists. An administrator can import a selected result. Opening an artist does not import their entire discography. If a provider is busy, your local results remain available. Use **Search again** to check the missing source.
+- Spotify is an optional metadata source. Playback uses files on your server.
 
-=== "Album"
+## Organize files
 
-    Select **Play** to queue the whole album. Select a track to start there and queue the rest of the album. On multi-disc releases, tracks are grouped by disc.
+Use one folder per artist, then one per album. For a compilation, set the same album artist on all tracks and tag each track with its own performer. Track and disc numbers keep multi-disc albums in order. Streamarr looks for folder artwork such as `cover.jpg` and can also read a cover embedded in the audio file.
 
-    [![Daft Punk’s Random Access Memories with album controls above the tracks and their durations](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
+```text
+Music/
+  Artist/
+    Album/
+      cover.jpg
+      CD 1/
+        01 - Opening.flac
+      CD 2/
+        01 - Finale.flac
+```
 
-=== "Song"
+[![An album with track numbers, individual durations and the active player](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
 
-    A song has its own detail page too, with the album art and the usual actions. Pressing play starts it in the audio player.
+## The audio player
 
-All the familiar actions work on music as well: **Add to List** (see [Lists & Collections](lists.md)), the heart button for [favorites](favorites.md), and **Instant Mix**, which fills the queue with a mix of similar tracks and starts playing.
+Select **Listen** to play an album or choose a song to start there. When only part of an album is on the server, the queue favors available tracks. Choose a missing song explicitly to request it.
 
-## Adding Music
+You can mix songs, albums and artists in a music playlist. When you press **Play**, Streamarr expands each album or artist into the tracks you can already play, in disc and track order. If you send a long queue to another device, the receiving player gets up to 500 tracks, including the one you selected.
 
-The [search](search.md) is not limited to what your server already has — it also returns artists, albums, and songs from Spotify. Opening such a result imports it into the library automatically: importing an album brings its track list along, and importing an artist queues their albums for import in the background.
+[![The expanded player with artwork, a seek bar and playback controls](../assets/screenshots/previews/music-player-800.webp)](../assets/screenshots/music-player.jpg)
 
-!!! note
-    Importing adds **metadata only** — no audio files yet. The files arrive when you press play (see below) or when an admin downloads them.
+| Action | How it works |
+| --- | --- |
+| Expand or collapse | Select the cover or title in the mini player. Use the down arrow to return to browsing. |
+| Play next | While music is playing, use the queue action beside a song or album to play it next or append it. |
+| Queue | Select another entry to jump there, or remove a track. The queue follows shuffle order. |
+| Previous | Restarts the current song after three seconds. Press again to go back. |
+| Shuffle and repeat | Shuffle upcoming songs or repeat one track or the full queue. The player remembers these settings. |
+| Save | Select the plus in the player to save just the current song to Favorites. Use the list button to add it to a playlist. |
+| Lyrics | Open the microphone icon to show available lyrics. Select a line in synchronized lyrics to seek to it. |
+| Change device | Open the [device selector](devices.md) to choose a playback target. Supported Streamarr clients can receive a queue. |
 
-## The Audio Player
+To move a playing song, open the player’s device menu and choose another connected Streamarr client signed in to your account. The sending player pauses once the other device confirms playback of the same song at the expected position.
 
-Playing any track opens a player bar pinned to the bottom of the screen. It stays there while you navigate — browse other libraries, open detail pages, even manage settings, and the music keeps playing. The bar shows the album art, title, and clickable artist and album links that jump to the matching detail pages.
+Pause on one device and open **Continue Listening** on another with the same account. Select the track to resume at its saved position. If the track belongs to an album, Streamarr rebuilds the queue from its available tracks.
 
-| Control | What it does |
-|---------|--------------|
-| **Play/Pause, Previous, Next** | Standard transport controls |
-| **Shuffle** | Picks the next track randomly from the queue |
-| **Repeat** | Cycles through off → repeat all → repeat one |
-| **Progress bar** | Click or drag the thin bar on top to seek |
-| **Volume** | Slider and mute toggle |
-| **Queue** | Opens the current queue — jump to any track or remove tracks |
-| **Lyrics** | Opens the lyrics panel for the current track |
-| **Close** | Hides the player and stops playback |
+If your connection drops during a song, the player tries to reconnect at the last playback position. Pausing, closing the player or starting another track cancels the retries.
 
-Shuffle and repeat settings are remembered across sessions.
+### On a phone
 
-!!! tip "Play it elsewhere"
-    If you have another device signed in, you can send music playback there instead of playing locally — see [Devices, Casting & Offline](devices.md).
+The mini player stays above the navigation bar. Tap the cover to expand it or use the device icon to send your queue to another signed-in device.
 
-### Lyrics
+[![Music library with the mini player above the navigation bar](../assets/screenshots/previews/music-mobile-320.webp)](../assets/screenshots/music-mobile.jpg)
+[![Expanded player with a full-width cover and playback controls](../assets/screenshots/previews/music-player-mobile-320.webp)](../assets/screenshots/music-player-mobile.jpg)
 
-The lyrics button in the player opens a panel with the words to the current track, fetched automatically from an online lyrics provider. A badge tells you whether they are **Synced lyrics** or **Plain lyrics**, and a refresh button re-fetches them.
+[Recordings and artwork credits](../assets/screenshots/credits.md#music)
 
-### Playing songs you don't have yet
+## Local lyrics
 
-Music gets the same Smart Play treatment as [movies and shows](movies.md): pressing play on a track whose file isn't on the server yet triggers a download through the built-in Spotify downloader. The player shows the download status and starts playback automatically once the file is ready.
+Put a UTF-8 file named `01 - Opening.lrc` next to `01 - Opening.flac` in your music library. Each timed line starts with a timestamp such as `[00:18.75]`. Open **Lyrics** in the player and select a line to jump to that part of the song.
 
-!!! warning "Admin setup required"
-    On-demand music downloads only work if your admin has configured the Spotify downloader, which requires a **Spotify Premium** account (see [Download Clients](../administration/downloaders.md)). Without it, only music that already has files on the server is playable.
+Streamarr checks for a text saved by an administrator first, then the matching `.lrc` file, then the lyrics tag from the most recent audio scan. Use the refresh button in the lyrics panel after editing a sidecar. A tag change requires a file scan.
+
+## Playing missing songs
+
+With on-demand access enabled, Streamarr can search your [music indexers](../administration/indexers.md#music-searches) for the song or its album. It chooses a release compatible with a configured [download client](../administration/downloaders.md). Playback can begin when the selected track has been imported. A matching catalog entry alone does not guarantee a playable file.
+
+If the title stays unavailable, check your permissions, the music categories on each indexer and the download client's access to the library directory.
 
 ## What's That Song?
 

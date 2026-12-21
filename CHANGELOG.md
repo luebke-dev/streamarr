@@ -7,8 +7,31 @@ the matching Compose file, installation tools and signed clients.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- The optional Spotify downloader has been removed. If you enabled the
+  `spotify` Compose profile, stop its `spotdl` service with your old Compose
+  file and remove that profile from your startup configuration before updating.
+  Existing files, playlists and favorites are preserved. Spotify can still
+  supply metadata. For on-demand music, configure a music indexer and a
+  compatible Usenet or torrent client.
+
+### Added
+
+- The [music library and player](docs/docs/user-guide/music.md) now support
+  album shortcuts, a mini player, timed lyrics and sending a queue to
+  another signed-in device. Songs resume at the saved position after reconnecting.
+- MusicBrainz supplies artists, albums and tracklists. A local scan reads
+  audio tags, disc numbers and embedded cover art.
+- Experimental [Apple development targets](apps/client/native/apple/README.md)
+  share the existing Quasar interface on iPhone and iPad and a SwiftUI client
+  on Mac and Apple TV. These targets require Xcode and are source only.
+
 ### Changed
 
+- Music searches use each indexer's artist and album fields when available.
+  Text search covers indexers without those fields and missing results.
+  Completed albums can satisfy a request for a single track.
 - The compact view of lists and playlists loads more titles as you scroll.
   Switching between posters and rows keeps previously loaded titles.
 - Sign-in, registration and setup now share the Streamarr logo and slogan,

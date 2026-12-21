@@ -35,7 +35,8 @@ Go to **Administration → Metadata**. Each provider shows whether it is **Confi
 | TMDB | Movies & shows | API key (Bearer token) |
 | TVDB | TV shows | API key, optional subscriber PIN |
 | IGDB | Games | Twitch Client ID + Client Secret |
-| Spotify | Music | Client ID + Client Secret |
+| MusicBrainz | Music | No key required |
+| Spotify | Extra music metadata (optional) | Client ID + Client Secret |
 | MusicBrainz | Music | none required |
 | OpenLibrary | Books | none required |
 
@@ -60,7 +61,7 @@ Skip this section if you only stream existing files. With at least one indexer a
 
 === "Download clients"
 
-    Under **Administration → Downloaders**, configure a built-in Usenet, BitTorrent or Spotify service or connect an external client. See [Download Clients](../administration/downloaders.md) for the corresponding Compose profiles and credentials.
+    Under **Administration → Downloaders**, configure a built-in Usenet or BitTorrent service or connect an external client. See [Download Clients](../administration/downloaders.md) for the corresponding Compose profiles and credentials.
 
 ## 5. Import trending content (optional)
 

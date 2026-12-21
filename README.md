@@ -51,7 +51,7 @@ The native apps support media playback and native game streaming. On Windows, in
 - **Game streaming.** Stream games at up to **120 FPS** on supported hardware with Lightrays. Play with a controller, mouse and keyboard or touch controls.
 - **Android.** [Watch a series while you play](#playing-on-android). Users with download permission can also save movies and episodes on their device for offline playback.
 - **Watch together.** Share a six-digit code to start a synchronised watch party or control playback on another screen in your home.
-- **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet, BitTorrent and Spotify downloaders in one queue. Start watching while a download is in progress.
+- **Library automation.** Replace your *arr stack. Search indexers, follow new releases and manage built-in Usenet and BitTorrent downloaders in one queue. Start watching while a download is in progress.
 - **Access controls.** Invite users, set group permissions and manage parental controls from the admin interface.
 - **[MCP access](https://streamarr.luebke.dev/administration/mcp/).** Connect remote assistants over HTTPS with read-only keys scoped to individual users.
 
@@ -75,6 +75,15 @@ The timeline marks the intro in gold, the outro in purple and chapter breaks in 
 </p>
 
 *Sintel* © copyright Blender Foundation | [durian.blender.org](https://durian.blender.org/sharing/) · [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/)
+
+### Music
+
+Start an album, queue a song and keep listening while you browse. Open the player for synchronized lyrics or choose another device.
+
+<p align="center">
+  <a href="docs/docs/assets/screenshots/music.jpg"><img src="docs/docs/assets/screenshots/previews/music-800.webp" width="75%" alt="Music library with album shortcuts, a listening suggestion and favorites" /></a>
+  <a href="docs/docs/assets/screenshots/music-player-mobile.jpg"><img src="docs/docs/assets/screenshots/previews/music-player-mobile-320.webp" width="21%" alt="Now playing on a phone with album artwork, a timeline and playback controls" /></a>
+</p>
 
 ### Books and EPUB reader
 

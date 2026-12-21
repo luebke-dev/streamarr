@@ -68,6 +68,14 @@ Searches fan out concurrently to every enabled indexer whose categories match th
 
 Results are de-duplicated across tiers and indexers. Transient network errors are retried; a rate-limited indexer (HTTP 429) fails that search rather than hammering the service.
 
+### Music searches
+
+Enable the music categories your indexer supports and configure a matching [download client](downloaders.md). A catalog provider supplies names and tracklists. The indexer finds files.
+
+For a song, Streamarr looks for the artist and album as well as a matching track. Each Newznab or Torznab indexer gets its own search. If structured music search is unsupported or yields no suitable result, Streamarr tries a text query in the same categories. It rejects artist-only matches. An authentication or rate-limit error stops requests to that indexer for the search.
+
+If two networks offer the same release, Streamarr keeps both download options and checks which clients you configured before automatic selection. When a release contains an album, Streamarr matches files by tags, disc, track number and title. Only use sources you have permission to access.
+
 ## Release matching and scoring
 
 Returned releases go through a strict pipeline before anything is grabbed:

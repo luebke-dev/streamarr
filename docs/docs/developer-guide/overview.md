@@ -13,7 +13,7 @@ streamarr.media is a monorepo: a Python backend, a Quasar/Vue frontend, several 
 | `apps/server/` | FastAPI REST API + TaskIQ workers (Python 3.13, SQLModel/SQLAlchemy async, Alembic) |
 | `apps/client/` | Quasar 2 / Vue 3 SPA — web, Tauri 2 desktop, Capacitor 7 Android |
 | `services/lightrays/` | WebRTC game-streaming server (Rust, GStreamer) |
-| `services/downloaders/` | `torrent/`, `spotify/`, `usenet/` — standalone Rust downloader services |
+| `services/downloaders/` | `torrent/` and `usenet/` — standalone Rust downloader services |
 | `deployment/` | Docker Compose, Helm chart, Podman quadlets, installer, backup tooling |
 | `images/` | FFmpeg, proxy configuration, Wine and RetroArch |
 | `tests/` | Browser and deployment tests across applications |
@@ -46,7 +46,7 @@ The default `compose.yaml` loads the installer's production stack from
 `deployment/docker/docker-compose.yml`. It uses published images. For local builds
 select the development file explicitly. Keep the two projects and their data separate.
 
-The development file `compose.dev.yaml` builds all images locally and starts the complete stack — nginx backend proxy, API, worker, scheduler, frontend, Lightrays, the three downloaders, PostgreSQL, Redis and Elasticsearch. Create a `.env` in the repo root first (at minimum `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`), then:
+The development file `compose.dev.yaml` builds all images locally and starts the complete stack — nginx backend proxy, API, worker, scheduler, frontend, Lightrays, both downloaders, PostgreSQL, Redis and Elasticsearch. Create a `.env` in the repo root first (at minimum `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`), then:
 
 ```bash
 docker compose -f compose.dev.yaml up -d --build
@@ -95,7 +95,7 @@ docker compose -f compose.dev.yaml up -d --build
     Each downloader is a standard Cargo project:
 
     ```bash
-    cd services/downloaders/torrent   # or spotify/, usenet/
+    cd services/downloaders/torrent   # or usenet/
     cargo build --release
     ./target/release/torrent-downloader
     ```
@@ -171,7 +171,7 @@ The Commit checks workflow validates new non-merge commits on pull requests and 
 | Backend (nginx proxy) | 8000 | Proxies to the FastAPI container |
 | Frontend | 3001 | `yarn dev` uses **9000** instead |
 | Lightrays | 8009 (API), 8099 (stream WS) | |
-| Torrent / usenet / spotify downloader | 3002 / 3003 / 3004 | Each listens on 3000 internally |
+| Torrent / usenet downloader | 3002 / 3003 | Each listens on 3000 internally |
 | PostgreSQL / Elasticsearch | 5432 / 9200 | Bound to localhost only |
 
 !!! tip

@@ -61,9 +61,9 @@ Click a cast member on any detail page to open their **person page**, with photo
 
 ## Finding Media You Don't Have Yet
 
-Text searches ask the metadata providers first — TMDB for movies and shows, IGDB for games, Spotify for music, OpenLibrary for books — so results include titles that are not in your library yet. If the provider cannot be reached, the search automatically falls back to your local index.
+Search can return local items alongside catalog matches from TMDB for movies and shows, IGDB for games and OpenLibrary for books. The **Music** filter includes local artists, albums and songs. MusicBrainz can supply additional results. Spotify is an optional metadata source.
 
-Newly discovered items are queued for import automatically, and the results update live as soon as an item has been added to the library. Clicking a result that is already in the library opens its detail page right away.
+For music, an administrator can select the artist, album or song to import. Other newly discovered items can be queued for import automatically, and the results update live as soon as an item has been added to the library. Clicking a result that is already in the library opens its detail page right away.
 
 !!! note "Importing on click"
     Opening a result that has not been imported yet fetches its metadata on the fly — this instant import requires administrator rights. Other users can open discovered items as soon as the automatic background import has picked them up.
