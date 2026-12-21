@@ -169,8 +169,8 @@ import { useRouter, useRoute } from 'vue-router'
 import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
-import { getConfiguredServerUrl, setServerUrl } from 'src/utils/authStorage'
-import { isDesktopApp } from 'src/utils/desktopPlatform'
+import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/utils/authStorage'
+import { isDesktopApp, isIosApp } from 'src/utils/desktopPlatform'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
 import PairingCode from 'src/components/PairingCode.vue'
 import { logger } from 'src/utils/logger'
@@ -214,7 +214,8 @@ export default defineComponent({
     const isValidUrl = (val, { requireHttps = false } = {}) => {
       try {
         const url = new URL(val)
-        if (requireHttps) return url.protocol === 'https:'
+        if (url.username || url.password || url.search || url.hash) return false
+        if (requireHttps || isIosApp()) return url.protocol === 'https:'
         return url.protocol === 'https:' || url.protocol === 'http:'
       } catch {
         return false
@@ -227,6 +228,7 @@ export default defineComponent({
         loading.value = true
         error.value = ''
 
+        if (!isValidUrl(serverUrl.value)) throw new Error(t('auth.serverAddressInvalid'))
         // Save server URL – axios interceptor picks it up automatically on the next request
         lockServerUrl(serverUrl.value)
 
@@ -263,6 +265,7 @@ export default defineComponent({
       const previous = getConfiguredServerUrl()
       let rollback
       try {
+        if (!isValidUrl(server)) throw new Error(t('auth.serverAddressInvalid'))
         if (isDesktopApp()) rollback = await selectPairingProfile(server)
         setServerUrl(server)
         await authStore.qrLogin(grant, verifier)
@@ -317,7 +320,7 @@ export default defineComponent({
           // Otherwise: network error, timeout, or SPA HTML → no backend here
         }
       }
-      probeCurrentOrigin()
+      if (!isNativePlatform() && !isDesktopApp()) probeCurrentOrigin()
     })
 
     return {

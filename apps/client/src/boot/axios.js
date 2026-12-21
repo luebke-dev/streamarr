@@ -3,7 +3,7 @@ import axios from 'axios'
 import { startLinkRouting } from 'src/services/linkRouting'
 import { useAuthStore } from 'src/stores/auth'
 import { getAccessToken, getServerUrl, isNativePlatform } from 'src/utils/authStorage'
-import { isAndroidApp, isDesktopApp } from 'src/utils/desktopPlatform'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { installShellTransport } from 'src/utils/shellTransport'
 import { invoke } from '@tauri-apps/api/core'
 import { logger } from 'src/utils/logger'
@@ -230,7 +230,7 @@ export default defineBoot(async ({ app, router }) => {
   app.config.globalProperties.$api = api
   // ^ ^ ^ this will allow you to use this.$api (for Vue Options API form)
   //       so you can easily perform requests against your app's API
-  if (isAndroidApp()) {
+  if (isNative) {
     retryRoute = await startLinkRouting(api, authStore)
   }
 })

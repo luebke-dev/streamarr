@@ -7,6 +7,8 @@ import {
   getAccessToken,
   getRefreshToken,
   isNativePlatform,
+  needsServerAddress,
+  restoreNativeSession,
   saveAuthTokens,
 } from 'src/utils/authStorage'
 import { getDeviceInfo, getOrCreateDeviceId } from 'src/utils/deviceIdentity'
@@ -67,9 +69,10 @@ export const useAuthStore = defineStore('auth', () => {
     }
   }
 
-  function saveTokensToStorage(newAccessToken, newRefreshToken) {
+  async function saveTokensToStorage(newAccessToken, newRefreshToken) {
     cancelRefresh()
-    saveAuthTokens(newAccessToken, newRefreshToken)
+    const stored = saveAuthTokens(newAccessToken, newRefreshToken)
+    if (stored) await stored
     accessToken.value = newAccessToken
     refreshToken.value = newRefreshToken
   }
@@ -82,9 +85,9 @@ export const useAuthStore = defineStore('auth', () => {
 
   function clearTokensFromStorage() {
     cancelRefresh()
-    clearAuthTokens()
     accessToken.value = null
     refreshToken.value = null
+    return clearAuthTokens()
   }
 
   const serverUnavailable = ref(false)
@@ -173,7 +176,7 @@ export const useAuthStore = defineStore('auth', () => {
       })
 
       const { access_token, refresh_token } = response.data
-      saveTokensToStorage(access_token, refresh_token)
+      await saveTokensToStorage(access_token, refresh_token)
       isAuthenticated.value = true
 
       // Benutzerinformationen laden
@@ -200,14 +203,11 @@ export const useAuthStore = defineStore('auth', () => {
     const urlRefreshToken = hashParams.get('refresh_token')
 
     if (urlAccessToken) {
-      saveTokensToStorage(urlAccessToken, urlRefreshToken)
-      isAuthenticated.value = true
-
-      // URL bereinigen
       window.history.replaceState({}, document.title, window.location.pathname)
-
-      // Benutzerinformationen laden
-      return fetchUserInfo()
+      return saveTokensToStorage(urlAccessToken, urlRefreshToken).then(() => {
+        isAuthenticated.value = true
+        return fetchUserInfo()
+      })
     } else {
       throw new Error('No tokens found in callback URL')
     }
@@ -250,7 +250,7 @@ export const useAuthStore = defineStore('auth', () => {
       refreshController = null
 
       const { access_token, refresh_token } = response.data
-      saveTokensToStorage(access_token, refresh_token)
+      await saveTokensToStorage(access_token, refresh_token)
 
       return response.data
     } catch (error) {
@@ -270,7 +270,11 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function clearAuthState() {
-    clearTokensFromStorage()
+    try {
+      await clearTokensFromStorage()
+    } catch {
+      logger.warn('Native session could not be removed from the device')
+    }
     // The shell keeps its own copy of the credentials in the OS keyring, so clearing
     // only the browser storage would leave the session restorable on the next start —
     // the user would appear logged out and then be logged back in.
@@ -354,7 +358,13 @@ export const useAuthStore = defineStore('auth', () => {
     try {
       const nativeConnection = await synchronizeDesktopConnection()
       if (nativeConnection) deviceId.value = nativeConnection.device_id
+      if (needsServerAddress()) return
       // Token aus Storage laden (native) bzw. Memory (web)
+      try {
+        await restoreNativeSession()
+      } catch {
+        logger.warn('Native session could not be read from the device')
+      }
       loadTokensFromStorage()
 
       // Web: the in-memory access token does not survive a reload, but an

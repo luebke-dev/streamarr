@@ -3,6 +3,7 @@
 
 import { defineConfig } from '#q-app/wrappers'
 import { fileURLToPath } from 'node:url'
+import { dirname, join } from 'node:path'
 import { createRequire } from 'node:module'
 
 const { version, description } = createRequire(import.meta.url)('./package.json')
@@ -10,7 +11,13 @@ const { version, description } = createRequire(import.meta.url)('./package.json'
 export default defineConfig((ctx) => {
   const isTauri = Boolean(process.env.TAURI_ENV_PLATFORM)
 
+  // Packaged clients load their UI from a local origin. HTML audio and
+  // video use the selected server directly, outside the Axios transport.
+  const mediaServers =
+    isTauri || ctx.mode.capacitor ? (ctx.targetName === 'ios' ? ' https:' : ' https: http:') : ''
+
   return {
+    htmlVariables: { mediaServers },
     // https://v2.quasar.dev/quasar-cli-vite/prefetch-feature
     // preFetch: true,
 
@@ -86,7 +93,7 @@ export default defineConfig((ctx) => {
             ssr: ctx.modeName === 'ssr',
 
             // you need to set i18n resource including paths !
-            include: [fileURLToPath(new URL('./src/i18n', import.meta.url))],
+            include: [join(dirname(fileURLToPath(import.meta.url)), 'src/i18n')],
           },
         ],
 

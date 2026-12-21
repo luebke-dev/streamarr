@@ -18,11 +18,19 @@ export function isDesktopApp() {
  * Android too, and it must keep the web player. `getPlatform()` is only meaningful when
  * `isNativePlatform()` is true, so both are checked.
  */
-export function isAndroidApp() {
+function isCapacitorApp(platform) {
   if (typeof window === 'undefined') return false
   const capacitor = window.Capacitor
   if (!capacitor?.isNativePlatform?.()) return false
-  return capacitor.getPlatform?.() === 'android'
+  return capacitor.getPlatform?.() === platform
+}
+
+export function isAndroidApp() {
+  return isCapacitorApp('android')
+}
+
+export function isIosApp() {
+  return isCapacitorApp('ios')
 }
 
 export function reloadDesktopWindow() {

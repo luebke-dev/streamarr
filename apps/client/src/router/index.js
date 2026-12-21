@@ -6,6 +6,7 @@ import {
   createWebHashHistory,
 } from 'vue-router'
 import routes from './routes'
+import { needsServerAddress } from 'src/utils/authStorage'
 import { synchronizeDesktopConnection } from 'src/utils/desktopConnection'
 import { offlineItems, offlineItem } from 'src/services/offlineLibrary'
 import { useAuthStore } from 'src/stores/auth'
@@ -43,7 +44,7 @@ export default defineRouter(function (/* { store, ssrContext } */) {
   // needs another check after setup, and a temporary outage must be retried.
   let installed = false
   async function ensureInstalled() {
-    if (installed) return true
+    if (installed || needsServerAddress()) return true
     try {
       const data = await getInstallStatus()
       installed = data?.installed === true

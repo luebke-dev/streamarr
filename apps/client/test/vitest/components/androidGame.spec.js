@@ -28,7 +28,7 @@ vi.mock('src/services/mediaComponentsService', () => ({
 vi.mock('src/composables/usePlay', () => ({}))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: leave }))
 const platform = vi.hoisted(() => ({ android: true }))
-vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => platform.android }))
+vi.mock('src/utils/desktopPlatform', () => ({ isDesktopApp: () => false, isAndroidApp: () => platform.android, isIosApp: () => false }))
 vi.mock('src/utils/gamePreferences', async (original) => ({
   ...(await original()),
   hasTouchGameControls: () => true,

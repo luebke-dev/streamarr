@@ -1,10 +1,11 @@
 import { defineBoot } from '#q-app/wrappers'
 import { api } from 'src/boot/axios'
+import { needsServerAddress } from 'src/utils/authStorage'
 import { logger } from 'src/utils/logger'
 import { applyBranding } from 'src/utils/brandingTheme'
 
 export default defineBoot(async () => {
-  if (typeof document === 'undefined' || navigator.onLine === false) return
+  if (typeof document === 'undefined' || navigator.onLine === false || needsServerAddress()) return
 
   try {
     const [configurationResponse, themeResponse] = await Promise.all([

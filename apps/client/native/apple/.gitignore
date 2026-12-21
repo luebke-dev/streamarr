@@ -1,0 +1,6 @@
+.generated/
+.build/
+.swiftpm/
+*.xcodeproj/
+.DS_Store
+__pycache__/
