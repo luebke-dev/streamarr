@@ -111,7 +111,6 @@ pub enum GamepadEvent {
 pub struct RemoteGamepad {
     socket: Option<UdpSocket>,
     target: String,
-    port: u16,
     /// Last sent state per button bit, so we only transmit real changes.
     buttons: u16,
     /// Last sent value per (stick, axis), to avoid spamming identical axes.
@@ -125,15 +124,9 @@ impl RemoteGamepad {
         Self {
             socket: None,
             target: format!("{host}:{}", DEFAULT_REMOTE_GAMEPAD_PORT + player as u16),
-            port: DEFAULT_REMOTE_GAMEPAD_PORT + player as u16,
             buttons: 0,
             axes: [[0; 2]; 2],
         }
-    }
-
-    /// Target UDP port this gamepad sends to (for logging/tests).
-    pub fn port(&self) -> u16 {
-        self.port
     }
 
     fn send_raw(&mut self, packet: &[u8]) {
@@ -232,12 +225,7 @@ pub fn encode_joypad(port: i32, id: i32, pressed: bool) -> [u8; REMOTE_MESSAGE_L
 /// Encode an analog axis message: `device = RETRO_DEVICE_ANALOG`, with the
 /// stick in `index` and the axis in `id`; `value` goes into the 16-bit
 /// `state` field as its two's-complement bit pattern.
-pub fn encode_analog(
-    port: i32,
-    stick: i32,
-    axis: i32,
-    value: i16,
-) -> [u8; REMOTE_MESSAGE_LEN] {
+pub fn encode_analog(port: i32, stick: i32, axis: i32, value: i16) -> [u8; REMOTE_MESSAGE_LEN] {
     encode_message(port, RETRO_DEVICE_ANALOG, stick, axis, value as u16)
 }
 
@@ -248,7 +236,13 @@ pub fn encode_analog(
 /// giving `sizeof == 20`. RetroArch discards any packet whose length does not
 /// match exactly, so the two trailing zero bytes are load-bearing, not
 /// cosmetic (see the module docs).
-fn encode_message(port: i32, device: i32, index: i32, id: i32, state: u16) -> [u8; REMOTE_MESSAGE_LEN] {
+fn encode_message(
+    port: i32,
+    device: i32,
+    index: i32,
+    id: i32,
+    state: u16,
+) -> [u8; REMOTE_MESSAGE_LEN] {
     let mut buf = [0u8; REMOTE_MESSAGE_LEN];
     buf[0..4].copy_from_slice(&port.to_le_bytes());
     buf[4..8].copy_from_slice(&device.to_le_bytes());
@@ -359,9 +353,10 @@ mod tests {
 
     #[test]
     fn port_advances_per_player() {
-        assert_eq!(RemoteGamepad::new("10.0.0.1", 0).port(), 55400);
-        assert_eq!(RemoteGamepad::new("10.0.0.1", 1).port(), 55401);
-        assert_eq!(RemoteGamepad::new("10.0.0.1", 3).port(), 55403);
+        for (index, port) in [(0, 55400), (1, 55401), (3, 55403)] {
+            let pad = RemoteGamepad::new("localhost", index);
+            assert_eq!(pad.target, format!("localhost:{port}"));
+        }
     }
 
     #[test]

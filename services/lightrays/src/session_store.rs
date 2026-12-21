@@ -84,6 +84,8 @@ pub struct AppState {
     pub runtime: Option<Arc<dyn Runtime>>,
 }
 
+type CachedPreview = (Instant, u32, Option<Vec<u8>>);
+
 pub struct Session {
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
@@ -107,7 +109,7 @@ pub struct Session {
     pub container_dead_rx: tokio::sync::watch::Receiver<Option<i64>>,
     pub last_activity_at: Mutex<Instant>,
     pub peers: Mutex<Peers>,
-    pub preview: Mutex<Option<(Instant, u32, Option<Vec<u8>>)>>,
+    pub preview: Mutex<Option<CachedPreview>>,
     pub compositor_error: tokio::sync::watch::Receiver<bool>,
     pub had_first_connect: AtomicBool,
 }

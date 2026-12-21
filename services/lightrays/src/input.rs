@@ -226,97 +226,6 @@ pub fn parse_gamepad_event(data: &serde_json::Value, deadzone: f64) -> Option<Ga
     }
 }
 
-#[cfg(test)]
-mod gamepad_tests {
-    use super::*;
-
-    #[test]
-    fn gamepad_transport_includes_analog_pressure() {
-        for kind in ["gamepadbutton", "gamepadaxis", "gamepadtrigger"] {
-            assert!(is_gamepad_message(kind));
-        }
-        assert!(!is_gamepad_message("gamepad"));
-        assert!(!is_gamepad_message("key"));
-    }
-
-    #[test]
-    fn maps_standard_gamepad_layout_to_retropad() {
-        assert_eq!(browser_gamepad_button(0), Some(RetroPadButton::A));
-        assert_eq!(browser_gamepad_button(1), Some(RetroPadButton::B));
-        assert_eq!(browser_gamepad_button(2), Some(RetroPadButton::X));
-        assert_eq!(browser_gamepad_button(3), Some(RetroPadButton::Y));
-        assert_eq!(browser_gamepad_button(4), Some(RetroPadButton::L));
-        assert_eq!(browser_gamepad_button(5), Some(RetroPadButton::R));
-        assert_eq!(browser_gamepad_button(8), Some(RetroPadButton::Select));
-        assert_eq!(browser_gamepad_button(9), Some(RetroPadButton::Start));
-        assert_eq!(browser_gamepad_button(12), Some(RetroPadButton::Up));
-        assert_eq!(browser_gamepad_button(15), Some(RetroPadButton::Right));
-    }
-
-    #[test]
-    fn guide_button_and_unknown_indices_are_ignored() {
-        assert_eq!(browser_gamepad_button(16), None);
-        assert_eq!(browser_gamepad_button(99), None);
-    }
-
-    #[test]
-    fn parses_button_press() {
-        let v = serde_json::json!({"type":"gamepadbutton","index":9,"pressed":true});
-        assert_eq!(
-            parse_gamepad_event(&v, 0.0),
-            Some(GamepadEvent::Button {
-                button: RetroPadButton::Start,
-                pressed: true,
-            })
-        );
-    }
-
-    #[test]
-    fn parses_axis_with_deadzone_applied() {
-        let v = serde_json::json!({"type":"gamepadaxis","stick":0,"axis":1,"value":-1.0});
-        match parse_gamepad_event(&v, 0.15) {
-            Some(GamepadEvent::Axis { stick, axis, value }) => {
-                assert_eq!((stick, axis), (0, 1));
-                assert_eq!(value, -i16::MAX);
-            }
-            other => panic!("expected axis event, got {other:?}"),
-        }
-    }
-
-    #[test]
-    fn malformed_gamepad_messages_are_rejected() {
-        assert_eq!(parse_gamepad_event(&serde_json::json!({}), 0.0), None);
-        assert_eq!(
-            parse_gamepad_event(&serde_json::json!({"type":"gamepadbutton"}), 0.0),
-            None
-        );
-        assert_eq!(
-            parse_gamepad_event(
-                &serde_json::json!({"type":"gamepadbutton","index":99,"pressed":true}),
-                0.0
-            ),
-            None
-        );
-        // A keyboard message must not be mistaken for a gamepad one.
-        assert_eq!(
-            parse_gamepad_event(&serde_json::json!({"type":"key","code":"KeyA"}), 0.0),
-            None
-        );
-    }
-
-    #[test]
-    fn out_of_range_stick_and_axis_are_clamped() {
-        let v = serde_json::json!({"type":"gamepadaxis","stick":7,"axis":-3,"value":0.5});
-        match parse_gamepad_event(&v, 0.0) {
-            Some(GamepadEvent::Axis { stick, axis, .. }) => {
-                assert_eq!((stick, axis), (1, 0));
-            }
-            other => panic!("expected axis event, got {other:?}"),
-        }
-    }
-}
-
-
 // ─────────────────────────────────────────────────────────────────────────────
 // GStreamer input dispatch
 // ─────────────────────────────────────────────────────────────────────────────
@@ -415,5 +324,95 @@ pub fn handle_input_json(
             send_gst_upstream(compositor_element, s);
         }
         _ => {} // Unknown input type — silently ignore
+    }
+}
+
+#[cfg(test)]
+mod gamepad_tests {
+    use super::*;
+
+    #[test]
+    fn gamepad_transport_includes_analog_pressure() {
+        for kind in ["gamepadbutton", "gamepadaxis", "gamepadtrigger"] {
+            assert!(is_gamepad_message(kind));
+        }
+        assert!(!is_gamepad_message("gamepad"));
+        assert!(!is_gamepad_message("key"));
+    }
+
+    #[test]
+    fn maps_standard_gamepad_layout_to_retropad() {
+        assert_eq!(browser_gamepad_button(0), Some(RetroPadButton::A));
+        assert_eq!(browser_gamepad_button(1), Some(RetroPadButton::B));
+        assert_eq!(browser_gamepad_button(2), Some(RetroPadButton::X));
+        assert_eq!(browser_gamepad_button(3), Some(RetroPadButton::Y));
+        assert_eq!(browser_gamepad_button(4), Some(RetroPadButton::L));
+        assert_eq!(browser_gamepad_button(5), Some(RetroPadButton::R));
+        assert_eq!(browser_gamepad_button(8), Some(RetroPadButton::Select));
+        assert_eq!(browser_gamepad_button(9), Some(RetroPadButton::Start));
+        assert_eq!(browser_gamepad_button(12), Some(RetroPadButton::Up));
+        assert_eq!(browser_gamepad_button(15), Some(RetroPadButton::Right));
+    }
+
+    #[test]
+    fn guide_button_and_unknown_indices_are_ignored() {
+        assert_eq!(browser_gamepad_button(16), None);
+        assert_eq!(browser_gamepad_button(99), None);
+    }
+
+    #[test]
+    fn parses_button_press() {
+        let v = serde_json::json!({"type":"gamepadbutton","index":9,"pressed":true});
+        assert_eq!(
+            parse_gamepad_event(&v, 0.0),
+            Some(GamepadEvent::Button {
+                button: RetroPadButton::Start,
+                pressed: true,
+            })
+        );
+    }
+
+    #[test]
+    fn parses_axis_with_deadzone_applied() {
+        let v = serde_json::json!({"type":"gamepadaxis","stick":0,"axis":1,"value":-1.0});
+        match parse_gamepad_event(&v, 0.15) {
+            Some(GamepadEvent::Axis { stick, axis, value }) => {
+                assert_eq!((stick, axis), (0, 1));
+                assert_eq!(value, -i16::MAX);
+            }
+            other => panic!("expected axis event, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn malformed_gamepad_messages_are_rejected() {
+        assert_eq!(parse_gamepad_event(&serde_json::json!({}), 0.0), None);
+        assert_eq!(
+            parse_gamepad_event(&serde_json::json!({"type":"gamepadbutton"}), 0.0),
+            None
+        );
+        assert_eq!(
+            parse_gamepad_event(
+                &serde_json::json!({"type":"gamepadbutton","index":99,"pressed":true}),
+                0.0
+            ),
+            None
+        );
+        // A keyboard message must not be mistaken for a gamepad one.
+        assert_eq!(
+            parse_gamepad_event(&serde_json::json!({"type":"key","code":"KeyA"}), 0.0),
+            None
+        );
+    }
+
+    #[test]
+    fn out_of_range_stick_and_axis_are_clamped() {
+        let v = serde_json::json!({"type":"gamepadaxis","stick":7,"axis":-3,"value":0.5});
+        match parse_gamepad_event(&v, 0.0) {
+            Some(GamepadEvent::Axis { stick, axis, .. }) => {
+                assert_eq!((stick, axis), (1, 0));
+            }
+            other => panic!("expected axis event, got {other:?}"),
+        }
     }
 }

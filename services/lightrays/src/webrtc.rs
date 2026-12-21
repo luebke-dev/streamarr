@@ -479,6 +479,43 @@ pub fn setup_data_channel(
     }
 }
 
+// BUNDLE uses one sender. Feed estimates back to the existing per-peer
+// quality controller so the user cap and manual mode remain authoritative.
+pub fn enable_gcc(
+    bin: &gst::Element,
+    kbps: u32,
+    tx: tokio::sync::mpsc::UnboundedSender<SignalingMessage>,
+) {
+    bin.connect("request-aux-sender", false, move |_| {
+        let Ok(gcc) = gst::ElementFactory::make("rtpgccbwe")
+            .property("max-bitrate", 160_000_000u32)
+            // Static menus can look like a slow path. Keep a conservative
+            // pacing window for the next burst. Actual encoder rate can
+            // still fall below it on loss, jitter or delayed packets.
+            .property("min-bitrate", kbps.clamp(1000, 15000) * 1000)
+            .property("estimated-bitrate", kbps.clamp(1000, 150000) * 1000)
+            .build()
+        else {
+            return Some(None::<gst::Element>.to_value());
+        };
+        let last = std::sync::Mutex::new(None::<std::time::Instant>);
+        let sender = tx.clone();
+        gcc.connect_notify(Some("estimated-bitrate"), move |obj, _| {
+            let Ok(mut last) = last.try_lock() else {
+                return;
+            };
+            if last.is_some_and(|t| t.elapsed().as_millis() < 250) {
+                return;
+            }
+            *last = Some(std::time::Instant::now());
+            let _ = sender.send(SignalingMessage::Bandwidth(
+                obj.property::<u32>("estimated-bitrate") / 1000,
+            ));
+        });
+        Some(gcc.to_value())
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -522,41 +559,4 @@ mod tests {
         // not crash and should leave it untouched.
         assert_eq!(redact_turn_url("host:3478"), "host:3478");
     }
-}
-
-// BUNDLE uses one sender. Feed estimates back to the existing per-peer
-// quality controller so the user cap and manual mode remain authoritative.
-pub fn enable_gcc(
-    bin: &gst::Element,
-    kbps: u32,
-    tx: tokio::sync::mpsc::UnboundedSender<SignalingMessage>,
-) {
-    bin.connect("request-aux-sender", false, move |_| {
-        let Ok(gcc) = gst::ElementFactory::make("rtpgccbwe")
-            .property("max-bitrate", 160_000_000u32)
-            // Static menus can look like a slow path. Keep a conservative
-            // pacing window for the next burst. Actual encoder rate can
-            // still fall below it on loss, jitter or delayed packets.
-            .property("min-bitrate", kbps.clamp(1000, 15000) * 1000)
-            .property("estimated-bitrate", kbps.clamp(1000, 150000) * 1000)
-            .build()
-        else {
-            return Some(None::<gst::Element>.to_value());
-        };
-        let last = std::sync::Mutex::new(None::<std::time::Instant>);
-        let sender = tx.clone();
-        gcc.connect_notify(Some("estimated-bitrate"), move |obj, _| {
-            let Ok(mut last) = last.try_lock() else {
-                return;
-            };
-            if last.is_some_and(|t| t.elapsed().as_millis() < 250) {
-                return;
-            }
-            *last = Some(std::time::Instant::now());
-            let _ = sender.send(SignalingMessage::Bandwidth(
-                obj.property::<u32>("estimated-bitrate") / 1000,
-            ));
-        });
-        Some(gcc.to_value())
-    });
 }

@@ -29,11 +29,13 @@ fn parse(s: &str) -> Option<Request> {
         .then(|| Request::Paste(text.into()))
 }
 
+type PasteKey = dyn Fn(Option<&str>) -> bool + Send + Sync;
+
 pub struct Clipboard {
     dir: PathBuf,
     busy: Arc<AtomicBool>,
     // None checks admission without sending a key.
-    key: Arc<dyn Fn(Option<&str>) -> bool + Send + Sync>,
+    key: Arc<PasteKey>,
 }
 impl Clipboard {
     pub fn new(dir: PathBuf, key: impl Fn(Option<&str>) -> bool + Send + Sync + 'static) -> Self {
