@@ -6,6 +6,18 @@ tmp=$(mktemp -d)
 trap 'rm -r -- "$tmp"' EXIT
 INSTALL_DIR=$tmp
 DATA_DIR=$tmp/data
+# Exercise the interactive defaults with no legacy service ports in the environment.
+(
+    unset LIGHTRAYS_PORT SABNZBD_PORT
+    configure < <(printf '\n\n\n\nn\n') >/dev/null
+    validate_configuration
+    for invalid in 0 65536 abc; do
+        if (FRONTEND_PORT=$invalid; validate_configuration) >/dev/null 2>&1; then
+            echo "Installer accepted invalid port $invalid" >&2
+            exit 1
+        fi
+    done
+)
 write_docker_compose
 cmp "$tmp/docker-compose.yml" "$SCRIPT_DIR/docker/docker-compose.yml"
 cd "$tmp"

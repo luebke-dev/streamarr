@@ -14,7 +14,7 @@ DATA_DIR="/var/lib/streamarr"
 COMPOSE_FILE="docker-compose.yml"
 ENV_FILE=".env"
 
-# Default ports
+# Only the frontend publishes a port by default.
 FRONTEND_PORT=3000
 
 # Optional services (disabled by default)
@@ -240,6 +240,18 @@ configure() {
     echo ""
 }
 
+validate_configuration() {
+    local path file
+    for path in "$INSTALL_DIR" "$DATA_DIR"; do
+        [[ "$(realpath -m "$path")" != / ]] || fatal "Choose a dedicated directory"
+        [[ "$path" =~ ^/[a-zA-Z0-9._/-]+$ && "$path" != *..* ]] || fatal "Use an absolute directory without spaces or '..'"
+    done
+    [[ "$FRONTEND_PORT" =~ ^[1-9][0-9]{0,4}$ && "$FRONTEND_PORT" -le 65535 ]] || fatal "Invalid TCP port"
+    for file in .env compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+        [[ ! -e "$INSTALL_DIR/$file" ]] || fatal "Existing installation. Use docker compose in $INSTALL_DIR."
+    done
+}
+
 # The interactive installer only prepares Compose inputs. The same init
 # service handles storage, keys and migrations for both installation paths.
 write_env_file() {
@@ -351,16 +363,7 @@ main() {
     fi
 
     configure
-    for path in "$INSTALL_DIR" "$DATA_DIR"; do
-        [[ "$(realpath -m "$path")" != / ]] || fatal "Choose a dedicated directory"
-        [[ "$path" =~ ^/[a-zA-Z0-9._/-]+$ && "$path" != *..* ]] || fatal "Use an absolute directory without spaces or '..'"
-    done
-    for port in "$FRONTEND_PORT" "$LIGHTRAYS_PORT" "$SABNZBD_PORT"; do
-        [[ "$port" =~ ^[1-9][0-9]{0,4}$ && "$port" -le 65535 ]] || fatal "Invalid TCP port"
-    done
-    for file in .env compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
-        [[ ! -e "$INSTALL_DIR/$file" ]] || fatal "Existing installation. Use docker compose in $INSTALL_DIR."
-    done
+    validate_configuration
     install_docker
     local version
     version=$(docker compose version --short)
