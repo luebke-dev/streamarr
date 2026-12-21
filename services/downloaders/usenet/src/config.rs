@@ -134,8 +134,31 @@ fn env_or(key: &str, default: &str) -> String {
     env::var(key).unwrap_or_else(|_| default.to_string())
 }
 
+#[derive(Default, serde::Deserialize)]
+pub struct JobSettings {
+    pipeline_requests: Option<usize>,
+    max_concurrent_jobs: Option<usize>,
+    direct_unpack: Option<bool>,
+}
+
+impl JobSettings {
+    pub fn apply(&self, config: &mut Config, defaults: &Config) {
+        config.nntp.pipeline_requests = self
+            .pipeline_requests
+            .unwrap_or(defaults.nntp.pipeline_requests);
+        config.download.max_concurrent_jobs = self
+            .max_concurrent_jobs
+            .unwrap_or(defaults.download.max_concurrent_jobs);
+        config.download.direct_unpack = self
+            .direct_unpack
+            .unwrap_or(defaults.download.direct_unpack);
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct Provider {
+    #[serde(flatten)]
+    settings: JobSettings,
     host: String,
     port: u16,
     username: String,
@@ -147,25 +170,30 @@ struct Provider {
 impl UsenetConfig {
     // The setup file is atomically replaced by the admin API. Legacy
     // environment settings remain in force until the first explicit save.
-    pub fn provider(&self) -> Option<Self> {
+    pub fn provider(&self) -> Option<(Self, JobSettings)> {
         self.provider_at(std::path::Path::new("/run/streamarr-nntp/provider.json"))
     }
 
-    fn provider_at(&self, path: &std::path::Path) -> Option<Self> {
-        let config = match std::fs::read(path) {
+    fn provider_at(&self, path: &std::path::Path) -> Option<(Self, JobSettings)> {
+        let (config, settings) = match std::fs::read(path) {
             Ok(raw) => {
                 let p: Provider = serde_json::from_slice(&raw).ok()?;
-                Self {
-                    host: p.host,
-                    port: p.port,
-                    tls: p.tls,
-                    username: p.username,
-                    password: p.password,
-                    connections: p.connections,
-                    ..self.clone()
-                }
+                (
+                    Self {
+                        host: p.host,
+                        port: p.port,
+                        tls: p.tls,
+                        username: p.username,
+                        password: p.password,
+                        connections: p.connections,
+                        ..self.clone()
+                    },
+                    p.settings,
+                )
             }
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => self.clone(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                (self.clone(), JobSettings::default())
+            }
             Err(_) => return None,
         };
         if config.host.is_empty()
@@ -173,10 +201,16 @@ impl UsenetConfig {
             || config.password.is_empty()
             || config.port == 0
             || config.connections == 0
+            || settings
+                .pipeline_requests
+                .is_some_and(|n| !(1..=16).contains(&n))
+            || settings
+                .max_concurrent_jobs
+                .is_some_and(|n| !(1..=16).contains(&n))
         {
             return None;
         }
-        Some(config)
+        Some((config, settings))
     }
 }
 
@@ -217,10 +251,24 @@ mod provider_tests {
                 "username": "demo", "password": "test", "connections": connections
             });
             std::fs::write(&file, data.to_string()).unwrap();
-            let provider = defaults.provider_at(&file).unwrap();
+            let (provider, settings) = defaults.provider_at(&file).unwrap();
+            assert!(settings.pipeline_requests.is_none());
             assert_eq!(provider.connections, connections);
             assert!(provider.tls);
         }
+        let mut data = serde_json::json!({
+            "host": "news.example.org", "port": 563, "tls": true,
+            "username": "demo", "password": "test", "connections": 10,
+            "pipeline_requests": 4, "max_concurrent_jobs": 2, "direct_unpack": true
+        });
+        std::fs::write(&file, data.to_string()).unwrap();
+        let (_, settings) = defaults.provider_at(&file).unwrap();
+        assert_eq!(settings.pipeline_requests, Some(4));
+        assert_eq!(settings.max_concurrent_jobs, Some(2));
+        assert_eq!(settings.direct_unpack, Some(true));
+        data["pipeline_requests"] = 0.into();
+        std::fs::write(&file, data.to_string()).unwrap();
+        assert!(defaults.provider_at(&file).is_none());
         std::fs::write(&file, "{}").unwrap();
         assert!(defaults.provider_at(&file).is_none());
         std::fs::remove_file(file).unwrap();

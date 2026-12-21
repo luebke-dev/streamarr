@@ -134,13 +134,13 @@ impl DownloadWorker {
     }
 
     pub async fn run(mut self) {
-        let semaphore = Arc::new(tokio::sync::Semaphore::new(
-            self.config.download.max_concurrent_jobs,
-        ));
-
-        let defaults = self.config.usenet.clone();
-        if !self.control.is_paused() && defaults.provider().as_ref() == Some(&defaults) {
-            self.nntp_pool.prewarm().await;
+        let mut active = tokio::task::JoinSet::new();
+        let defaults = self.config.clone();
+        if !self.control.is_paused() {
+            if let Some((provider, settings)) = defaults.usenet.provider() {
+                self.apply_settings(&defaults, provider, settings);
+                self.nntp_pool.prewarm().await;
+            }
         }
         let mut keepalive = tokio::time::interval(Duration::from_secs(60));
         keepalive.tick().await;
@@ -155,25 +155,47 @@ impl DownloadWorker {
                     continue;
                 }
             };
-            let permit = semaphore.clone().acquire_owned().await.unwrap();
-            self.control.wait_if_paused().await;
-            // Jobs already in flight retain their own pool until completion.
-            let provider = loop {
-                if let Some(provider) = defaults.provider() {
-                    break provider;
+            // Read one atomic snapshot before each job. Lowering the limit
+            // drains running jobs, raising it unblocks a waiting queue.
+            loop {
+                self.control.wait_if_paused().await;
+                while let Some(done) = active.try_join_next() {
+                    if let Err(e) = done {
+                        error!("Download task failed: {e}");
+                    }
                 }
-                tokio::time::sleep(Duration::from_secs(2)).await;
-            };
-            if self.config.usenet != provider {
-                self.config.usenet = provider;
-                self.nntp_pool = Self::pool(&self.config, &self.control);
+                if let Some((provider, settings)) = defaults.usenet.provider() {
+                    self.apply_settings(&defaults, provider, settings);
+                    if active.len() < self.config.download.max_concurrent_jobs.max(1) {
+                        break;
+                    }
+                }
+                tokio::select! {
+                    done = active.join_next(), if !active.is_empty() => {
+                        if let Some(Err(e)) = done {
+                            error!("Download task failed: {e}");
+                        }
+                    }
+                    _ = tokio::time::sleep(Duration::from_secs(2)) => {}
+                }
             }
             let worker = self.clone();
+            active.spawn(async move { worker.process_job(entry.job_id).await });
+        }
+    }
 
-            tokio::spawn(async move {
-                worker.process_job(entry.job_id).await;
-                drop(permit);
-            });
+    fn apply_settings(
+        &mut self,
+        defaults: &Config,
+        provider: crate::config::UsenetConfig,
+        settings: crate::config::JobSettings,
+    ) {
+        let old_depth = self.config.nntp.pipeline_requests;
+        settings.apply(&mut self.config, defaults);
+        if self.config.usenet != provider || self.config.nntp.pipeline_requests != old_depth {
+            self.config.usenet = provider;
+            // Each in-flight job holds its previous pool until it finishes.
+            self.nntp_pool = Self::pool(&self.config, &self.control);
         }
     }
 
