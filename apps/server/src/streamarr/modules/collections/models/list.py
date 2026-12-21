@@ -107,6 +107,22 @@ class List(Base):
     like_count: Mapped[int] = mapped_column(default=0)
     follow_count: Mapped[int] = mapped_column(default=0)
 
+    @property
+    def is_rotating_recommendation(self) -> bool:
+        """Only private, automatically managed rows tied to this exact title."""
+        return (
+            self.list_type == ListType.SYSTEM
+            and self.owner_guid is not None
+            and self.visibility == ListVisibility.PRIVATE
+            and self.auto_update
+            and self.is_active
+            and self.context_item_guid is not None
+            and self.update_source in (
+                f"rec:because:{self.context_item_guid}:movies",
+                f"rec:because:{self.context_item_guid}:shows",
+            )
+        )
+
     # Relationships
     owner = relationship("User", back_populates="owned_lists")
     items = relationship(

@@ -497,6 +497,9 @@ class ListService:
 
         from datetime import UTC, datetime
 
+        # A manual deletion opts this generated row out of future rotation.
+        if db_list.is_rotating_recommendation:
+            db_list.auto_update = False
         db_list.deleted_at = datetime.now(UTC)
         await self.db.commit()
         logger.info("Soft-deleted list %s (%s)", db_list.guid, db_list.name)

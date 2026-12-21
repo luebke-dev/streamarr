@@ -743,9 +743,25 @@ class RecommendationService:
         anchors = await self._recent_anchors(user_uuid, mt, limit=max_anchors)
         watched = await self._watched_guids(user_uuid, mt)
         produced: list[List] = []
-        kept_source_values: set[str] = set()
+        suffix = self._mt_suffix(mt)
+        sources = {a.guid: f"rec:because:{a.guid}:{suffix}" for a in anchors}
+
+        # A hidden row still owns its (owner, source) key. Fetch visible rows
+        # and just the returning anchors, without loading the whole trash.
+        previous = await self.db.scalars(
+            select(List).where(
+                List.owner_guid == user_uuid,
+                List.update_source.like(f"rec:because:%:{suffix}"),
+                or_(List.deleted_at.is_(None), List.update_source.in_(sources.values())),
+            )
+        )
+        remaining = {row.update_source: row for row in previous}
 
         for anchor in anchors:
+            source = sources[anchor.guid]
+            existing = remaining.get(source)
+            if existing is not None and not existing.is_rotating_recommendation:
+                continue
             ids = await self.retrieve_by_anchor(anchor, mt, limit=60)
             candidates = [g for g in ids if g not in watched and g != anchor.guid]
             if not candidates:
@@ -757,9 +773,9 @@ class RecommendationService:
                 continue
             ranked = [(c.guid, c.score) for c in scored][:20]
 
-            suffix = self._mt_suffix(mt)
-            source = f"rec:because:{anchor.guid}:{suffix}"
-            kept_source_values.add(source)
+            remaining.pop(source, None)
+            if existing is not None and existing.deleted_at is not None:
+                await self._list_service.restore(existing)
             title_en = f"Because you watched {anchor.title}"
             title_de = f"Weil du {anchor.title} geschaut hast"
             lst = await self._list_service.get_or_create_system_list(
@@ -778,18 +794,8 @@ class RecommendationService:
             )
             produced.append(lst)
 
-        # Soft-delete obsolete BYW lists for this user+mt whose source is no
-        # longer in the kept set.
-        suffix = self._mt_suffix(mt)
-        stale_res = await self.db.execute(
-            select(List).where(
-                List.owner_guid == user_uuid,
-                List.update_source.like(f"rec:because:%:{suffix}"),
-                List.deleted_at.is_(None),
-            )
-        )
-        for old in stale_res.scalars().all():
-            if old.update_source not in kept_source_values:
+        for old in remaining.values():
+            if old.is_rotating_recommendation and old.deleted_at is None:
                 old.deleted_at = datetime.now(UTC)
         await self.db.commit()
 
