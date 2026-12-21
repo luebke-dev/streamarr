@@ -89,21 +89,37 @@ pub async fn control(
         }
         Action::Start | Action::BandwidthTest | Action::Relay => {
             let relay = matches!(cmd.action, Action::Relay);
-            if !relay && std::env::var("CONTENTCREATORR_OWNER").ok().as_deref() == Some(principal.subject.as_str()) {
+            if !relay
+                && std::env::var("CONTENTCREATORR_OWNER").ok().as_deref()
+                    == Some(principal.subject.as_str())
+            {
                 return Err(StatusCode::FORBIDDEN);
             }
             let ingest = if relay {
-                if std::env::var("CONTENTCREATORR_OWNER").ok().as_deref() != Some(principal.subject.as_str()) {
+                if std::env::var("CONTENTCREATORR_OWNER").ok().as_deref()
+                    != Some(principal.subject.as_str())
+                {
                     return Err(StatusCode::FORBIDDEN);
                 }
-                let base = std::env::var("CONTENTCREATORR_INGEST").map_err(|_|StatusCode::CONFLICT)?;
-                let secret = std::env::var("CONTENTCREATORR_INGEST_KEY").map_err(|_|StatusCode::CONFLICT)?;
-                if !(base.starts_with("rtmp://") || base.starts_with("rtmps://")) ||
-                    secret.len()<24 || !secret.bytes().all(|c|c.is_ascii_alphanumeric() || c==b'_' || c==b'-') {
+                let base =
+                    std::env::var("CONTENTCREATORR_INGEST").map_err(|_| StatusCode::CONFLICT)?;
+                let secret = std::env::var("CONTENTCREATORR_INGEST_KEY")
+                    .map_err(|_| StatusCode::CONFLICT)?;
+                if !(base.starts_with("rtmp://") || base.starts_with("rtmps://"))
+                    || secret.len() < 24
+                    || !secret
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || c == b'_' || c == b'-')
+                {
                     return Err(StatusCode::CONFLICT);
                 }
-                Some((format!("{}/placeholder",base.trim_end_matches('/')),format!("streamarr?user=streamarr&pass={secret}")))
-            } else {None};
+                Some((
+                    format!("{}/placeholder", base.trim_end_matches('/')),
+                    format!("streamarr?user=streamarr&pass={secret}"),
+                ))
+            } else {
+                None
+            };
             if !relay && !valid_key(&cmd.key) {
                 return Err(StatusCode::BAD_REQUEST);
             }
@@ -138,10 +154,22 @@ pub async fn control(
                     cmd.key
                 };
                 tokio::task::spawn_blocking(move || {
-                    let result = publish(frames, sink, ingest.unwrap_or_else(|| ("rtmps://live.twitch.tv:443/app/placeholder".to_owned(), key)), rx, &status, &upload_start, || {
-                        !diagnostic || weak.upgrade()
-                            .is_some_and(|s| s.peers.blocking_lock().len() > 0)
-                    });
+                    let result = publish(
+                        frames,
+                        sink,
+                        ingest.unwrap_or_else(|| {
+                            ("rtmps://live.twitch.tv:443/app/placeholder".to_owned(), key)
+                        }),
+                        rx,
+                        &status,
+                        &upload_start,
+                        || {
+                            !diagnostic
+                                || weak
+                                    .upgrade()
+                                    .is_some_and(|s| s.peers.blocking_lock().len() > 0)
+                        },
+                    );
                     if result.is_err() {
                         log::warn!("Twitch broadcast failed");
                     }
@@ -166,7 +194,7 @@ pub async fn control(
     Ok(Json(result))
 }
 
-fn graph(gpu: bool, nv: bool, sink: &str) -> String {
+pub(crate) fn graph(gpu: bool, nv: bool, sink: &str) -> String {
     let convert = if nv {
         if gpu {
             "cudaconvertscale add-borders=true ! video/x-raw(memory:CUDAMemory),format=NV12"
@@ -198,14 +226,13 @@ fn publish(
     started: &OnceLock<Instant>,
     connected: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let gpu = crate::pipeline::compositor::gpu_capture();
+    let gpu = frames.cuda_capture();
     let nv = gpu
         || ["nvh264enc", "cudaupload", "cudaconvertscale"]
             .iter()
             .all(|n| gst::ElementFactory::find(n).is_some());
     let pipeline=gst::parse::launch(&graph(gpu,nv,"rtmp2sink name=out sync=false async=false timeout=10 location=rtmps://live.twitch.tv:443/app/placeholder"))?
         .downcast::<gst::Pipeline>().map_err(|_|anyhow::anyhow!("pipeline"))?;
-    frames.apply_cuda_context(&pipeline);
     let get = |name| {
         pipeline
             .by_name(name)
@@ -229,7 +256,8 @@ fn publish(
     if *rx.borrow() {
         return Ok(());
     }
-    let sub = frames.attach(src);
+    frames.bind(&pipeline, &src, false)?;
+    let sub = frames.attach(src, None);
     let run = || -> anyhow::Result<()> {
         pipeline.set_state(gst::State::Playing)?;
         let mut bytes = 0;

@@ -14,9 +14,7 @@ use gstreamer_app as gst_app;
 
 use std::os::unix::fs::PermissionsExt;
 
-/// Remove stale `wayland-*` and `sway-ipc.*` sockets left behind by a
-/// crashed previous session — `waylanddisplaysrc` refuses to bind a
-/// socket name that already exists.
+/// Remove abandoned Wayland sockets while preserving live sessions and Sway IPC.
 pub fn cleanup_stale_sockets(xdg_runtime_dir: &str) {
     let dir = match std::fs::read_dir(xdg_runtime_dir) {
         Ok(d) => d,
@@ -85,15 +83,84 @@ pub fn gpu_capture() -> bool {
                 && available("cudaupload")))
 }
 
-/// Start the `waylanddisplaysrc` compositor pipeline at the given size
-/// and frame rate. Returns the populated [`Compositor`] plus the socket
-/// name (`wayland-0`, ...).
+pub(super) fn nv12_available(memory: &'static str) -> bool {
+    gst::ElementFactory::find("waylanddisplaysrc").is_some_and(|factory| {
+        let caps = gst::Caps::builder("video/x-raw")
+            .features([memory])
+            .field("format", "NV12")
+            .build();
+        factory
+            .static_pad_templates()
+            .iter()
+            .any(|pad| pad.caps().can_intersect(&caps))
+    })
+}
+
+/// Probe before launching the game. A failed Vulkan attempt must release
+/// the display and all GPU resources before retrying the usual path.
 pub fn start(
+    xdg: &str,
+    node: &str,
+    size: (u32, u32),
+    fps: u32,
+    prefer_vulkan: bool,
+    frames: &super::bridge::Frames,
+) -> anyhow::Result<(Compositor, String)> {
+    let run = |options: Vec<super::vulkan::Encoder>| {
+        let vulkan = !options.is_empty();
+        let (compositor, display) = launch(xdg, node, size.0, size.1, fps, vulkan)?;
+        let prepare = || -> anyhow::Result<()> {
+            let source = compositor
+                .element
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("missing compositor source"))?;
+            let sink = compositor
+                .sink
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("missing compositor sink"))?;
+            if vulkan {
+                frames.prepare_vulkan(source, sink, options, size, fps)?;
+            } else {
+                frames.install(source, sink);
+            }
+            Ok(())
+        };
+        if let Err(err) = prepare() {
+            let _ = compositor.pipeline.set_state(gst::State::Null);
+            return Err(err);
+        }
+        Ok((compositor, display))
+    };
+    if prefer_vulkan {
+        let options = if size.0.is_multiple_of(2)
+            && size.1.is_multiple_of(2)
+            && std::path::Path::new(node).exists()
+        {
+            super::vulkan::candidates(node)
+        } else {
+            vec![]
+        };
+        if options.is_empty() {
+            log::info!(
+                "No compatible Vulkan Video path for {node} at {size:?}, using default capture"
+            );
+        } else {
+            match run(options) {
+                Ok(session) => return Ok(session),
+                Err(err) => log::warn!("Vulkan startup failed, retrying default capture: {err:#}"),
+            }
+        }
+    }
+    run(vec![])
+}
+
+fn launch(
     xdg_runtime_dir: &str,
     render_node: &str,
     width: u32,
     height: u32,
     fps: u32,
+    vulkan: bool,
 ) -> anyhow::Result<(Compositor, String)> {
     std::fs::create_dir_all(xdg_runtime_dir).ok();
     cleanup_stale_sockets(xdg_runtime_dir);
@@ -105,25 +172,25 @@ pub fn start(
         "software".to_string()
     };
 
-    let cuda = cuda_device().filter(|_| gpu_capture());
-    let device = cuda
-        .map(|id| format!("cuda-device-id={id}"))
-        .unwrap_or_default();
-    let (kind, upload) = if let Some(id) = cuda {
+    let cuda = if vulkan {
+        None
+    } else {
+        cuda_device().filter(|_| gpu_capture())
+    };
+    let device = if vulkan {
+        "vulkan=true".into()
+    } else {
+        cuda.map(|id| format!("cuda-device-id={id}"))
+            .unwrap_or_default()
+    };
+    let (kind, upload) = if vulkan {
+        ("video/x-raw(memory:VulkanImage),format=NV12", "")
+    } else if let Some(id) = cuda {
         log::info!("Native CUDA capture on device {id}");
         let nv12 = std::env::var("LIGHTRAYS_CUDA_NV12").as_deref() == Ok("1")
-            && width % 2 == 0
-            && height % 2 == 0
-            && gst::ElementFactory::find("waylanddisplaysrc").is_some_and(|factory| {
-                let caps = gst::Caps::builder("video/x-raw")
-                    .features(["memory:CUDAMemory"])
-                    .field("format", "NV12")
-                    .build();
-                factory
-                    .static_pad_templates()
-                    .iter()
-                    .any(|pad| pad.caps().can_intersect(&caps))
-            });
+            && width.is_multiple_of(2)
+            && height.is_multiple_of(2)
+            && nv12_available("memory:CUDAMemory");
         if nv12 {
             ("video/x-raw(memory:CUDAMemory),format=NV12,colorimetry=bt709,interlace-mode=progressive,pixel-aspect-ratio=1/1", "")
         } else {
@@ -162,7 +229,10 @@ pub fn start(
         .bus()
         .ok_or_else(|| anyhow::anyhow!("No bus on compositor pipeline"))?;
 
-    pipeline.set_state(gst::State::Playing)?;
+    if let Err(error) = pipeline.set_state(gst::State::Playing) {
+        let _ = pipeline.set_state(gst::State::Null);
+        return Err(error.into());
+    }
 
     // Wait for the WAYLAND_DISPLAY application message (5 s timeout)
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);

@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::mpsc;
 
-use crate::encoder::{build_encoder_pipeline, H264_MAX_WIDTH};
+use crate::pipeline::video::{self, Plan};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Signaling messages (sent from GStreamer threads → async WS handler)
@@ -365,7 +365,7 @@ impl StreamSession {
 
     /// Start the waylanddisplaysrc compositor pipeline.
     /// Returns the WAYLAND_DISPLAY socket name.
-    pub fn start_compositor(&self) -> anyhow::Result<String> {
+    pub fn start_compositor(&self, prefer_vulkan: bool) -> anyhow::Result<String> {
         let (xdg, render, w, h, fps) = {
             let inner = self.inner.lock();
             if inner.phase != Phase::Created {
@@ -386,22 +386,20 @@ impl StreamSession {
         // Build the compositor without holding the lock — wayland startup
         // can take a few hundred ms and the lock is shared with signal
         // callbacks that fire on GStreamer's internal threads.
-        let (compositor, display) = crate::pipeline::compositor::start(&xdg, &render, w, h, fps)?;
+        let (compositor, display) = crate::pipeline::compositor::start(
+            &xdg,
+            &render,
+            (w, h),
+            fps,
+            prefer_vulkan,
+            &self.frames,
+        )?;
 
         let mut inner = self.inner.lock();
         inner.compositor_watch_stop.store(false, Ordering::SeqCst);
         // Watch the compositor bus so a waylanddisplaysrc crash tears the
         // session down instead of silently freezing the stream (R-M4).
         let watch_bus = compositor.pipeline.bus();
-        if let Some(source) = compositor.element.as_ref() {
-            self.frames.bind_cuda_context(source);
-        }
-        self.frames.install(
-            compositor
-                .sink
-                .as_ref()
-                .ok_or_else(|| anyhow::anyhow!("missing compositor sink"))?,
-        );
         inner.compositor = Some(compositor);
         inner.phase = Phase::CompositorRunning;
         if let Some(bus) = watch_bus {
@@ -419,6 +417,9 @@ impl StreamSession {
     /// encoder callbacks. Never hold the game lock during scaling or JPEG work.
     pub fn latest_frame(&self) -> Option<gst::Sample> {
         let sink = self.inner.lock().compositor.as_ref()?.sink.clone()?;
+        if self.frames.vulkan_capture() {
+            return self.frames.snapshot();
+        }
         sink.property::<Option<gst::Sample>>("last-sample")
     }
 
@@ -476,100 +477,32 @@ impl StreamSession {
         inner.webrtc_stun_server = stun_server.to_string();
         inner.webrtc_turn_server = turn_server.to_string();
 
-        let (encoder_name, is_h265) = inner.video_preference.select(inner.width);
-        let av1 = encoder_name == "nvav1enc";
-        let full =
-            inner.video_preference == VideoPreference::Hevc444 && encoder_name == "nvh265enc";
-        // Pin the encoder's input resolution with a videoscale + caps filter.
-        // The wayland compositor's caps don't switch instantly during a
-        // resolution change (`change_resolution` updates the compositor
-        // capsfilter, but in-flight frames are still at the old size). Without
-        // this filter the VA-API encoder sees a caps change on the first
-        // post-resize frame and stalls (the `gst_video_frame_copy` assertion
-        // the pipeline-rebuild was supposed to avoid). With a fixed downstream
-        // caps, videoscale absorbs the transient mismatch and the encoder
-        // only ever sees one resolution.
-        let (out_w, out_h) = if !av1 && !is_h265 && inner.width > H264_MAX_WIDTH {
-            let scale = H264_MAX_WIDTH as f64 / inner.width as f64;
-            let scaled_h = ((inner.height as f64 * scale) as u32) & !1; // even number
-            log::info!(
-                "Scaling {}x{} → {}x{} for H.264 compatibility",
-                inner.width,
-                inner.height,
-                H264_MAX_WIDTH,
-                scaled_h
-            );
-            (H264_MAX_WIDTH, scaled_h)
-        } else {
-            (inner.width, inner.height)
-        };
-        let nv = matches!(
-            encoder_name.as_str(),
-            "nvav1enc" | "nvh265enc" | "nvh264enc"
+        let Plan {
+            encoder_name,
+            codec,
+            size,
+            fragment,
+            tunable,
+            direct,
+        } = Plan::new(
+            &self.frames,
+            inner.video_preference,
+            (inner.width, inner.height),
+            inner.fps,
+            bitrate_kbps,
+            inner.busy,
         );
-        let cuda = nv
-            && !full
-            && std::env::var_os("LIGHTRAYS_DISABLE_CUDA_CONVERT").is_none()
-            && ["cudaupload", "cudaconvertscale"]
-                .iter()
-                .all(|n| gst::ElementFactory::find(n).is_some());
-        let scale_fragment = if cuda {
-            String::new()
-        } else {
-            let download = if crate::pipeline::compositor::gpu_capture() {
-                "cudadownload ! video/x-raw ! "
-            } else {
-                ""
-            };
-            format!("{download}videoscale ! capsfilter name=streamarr_size caps=\"video/x-raw,width={out_w},height={out_h},pixel-aspect-ratio=1/1\" ! ")
-        };
-        let encoder_fragment = if nv {
-            crate::encoder::nv_video(
-                &encoder_name,
-                bitrate_kbps,
-                inner.fps,
-                full,
-                cuda.then_some((out_w, out_h)),
-                inner.busy,
-            )
-        } else {
-            build_encoder_pipeline(&encoder_name, bitrate_kbps, inner.fps, is_h265)
-        };
-        let encoder_fragment = if cuda && crate::pipeline::compositor::gpu_capture() {
-            encoder_fragment
-                .strip_prefix("cudaupload ! ")
-                .unwrap_or(&encoder_fragment)
-        } else {
-            &encoder_fragment
-        };
         let gcc = inner.gcc
-            && nv
+            && tunable
             && ["rtpgccbwe", "rtphdrexttwcc"]
                 .iter()
                 .all(|n| gst::ElementFactory::find(n).is_some());
 
-        // Match RTP encoding-name to the selected bitstream.
-        let (parse_pay, rtp_caps) = if av1 {
-            (
-                "av1parse ! rtpav1pay pt=96".to_string(),
-                "application/x-rtp,media=video,encoding-name=AV1,payload=96".to_string(),
-            )
-        } else if is_h265 {
-            (
-                "h265parse config-interval=-1 ! rtph265pay aggregate-mode=zero-latency config-interval=-1 pt=96".to_string(),
-                "application/x-rtp,media=video,encoding-name=H265,payload=96".to_string(),
-            )
-        } else {
-            (
-                "h264parse config-interval=-1 ! rtph264pay aggregate-mode=zero-latency config-interval=-1 pt=96".to_string(),
-                "application/x-rtp,media=video,encoding-name=H264,payload=96".to_string(),
-            )
-        };
-
+        let (parse_pay, rtp_caps) = video::packetizer(codec);
         let rtp_caps = if gcc {
             format!("{rtp_caps},extmap-3=(string)http://www.ietf.org/id/draft-holmer-rmcat-transport-wide-cc-extensions-01,rtcp-fb-transport-cc=(boolean)true")
         } else {
-            rtp_caps
+            rtp_caps.to_string()
         };
 
         // Audio source
@@ -593,7 +526,7 @@ impl StreamSession {
             "appsrc name=wolf_wl_src is-live=true do-timestamp=true \
                format=time max-buffers=1 block=false leaky-type=downstream \
              ! queue max-size-buffers=1 max-size-bytes=0 max-size-time=0 leaky=downstream \
-             ! {scale_fragment}{encoder_fragment}\
+             ! {fragment}\
              {parse_pay} \
              ! {rtp_caps} \
              ! webrtcbin name=webrtc bundle-policy=max-bundle \
@@ -615,7 +548,6 @@ impl StreamSession {
             .downcast::<gst::Pipeline>()
             .map_err(|_| anyhow::anyhow!("Not a Pipeline"))?;
 
-        self.frames.apply_cuda_context(&pipeline);
         let webrtcbin = pipeline
             .by_name("webrtc")
             .ok_or_else(|| anyhow::anyhow!("webrtcbin not found in pipeline"))?;
@@ -648,8 +580,7 @@ impl StreamSession {
         crate::webrtc::setup_signals(&webrtcbin, &pipeline, &self.inner);
 
         // Pad probes to measure framerate at various pipeline stages
-        let encoder = pipeline
-            .by_name("streamarr_nvenc")
+        let encoder = video::tunable_encoder(&pipeline)
             .or_else(|| pipeline.by_name("vaapiencodeh264-0"))
             .or_else(|| pipeline.by_name("vaapiencodeh265-0"))
             .or_else(|| pipeline.by_name("vah264lpenc0"))
@@ -667,42 +598,7 @@ impl StreamSession {
             });
         *self.timing.lock() = Default::default();
         if let Some(encoder) = encoder {
-            let start = std::time::Instant::now();
-            // Input pad
-            if let Some(pad) = encoder.static_pad("sink") {
-                let counter = Arc::new(AtomicU64::new(0));
-                let timing = self.timing.clone();
-                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
-                    let now = Instant::now();
-                    if let Some(pts) = crate::pipeline::timing::running_time(pad, info) {
-                        timing.lock().enter(pts, now);
-                    }
-                    let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
-                    if n % 60 == 0 {
-                        let secs = start.elapsed().as_secs_f64();
-                        log::info!("Encoder INPUT: {} frames, {:.1} fps", n, n as f64 / secs);
-                    }
-                    gst::PadProbeReturn::Ok
-                });
-            }
-            // Output pad
-            if let Some(pad) = encoder.static_pad("src") {
-                let counter = Arc::new(AtomicU64::new(0));
-                let start2 = std::time::Instant::now();
-                let timing = self.timing.clone();
-                pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
-                    let now = Instant::now();
-                    if let Some(pts) = crate::pipeline::timing::running_time(pad, info) {
-                        timing.lock().leave(pts, now);
-                    }
-                    let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
-                    if n % 60 == 0 {
-                        let secs = start2.elapsed().as_secs_f64();
-                        log::info!("Encoder OUTPUT: {} frames, {:.1} fps", n, n as f64 / secs);
-                    }
-                    gst::PadProbeReturn::Ok
-                });
-            }
+            crate::pipeline::timing::Timing::watch_encoder(&self.timing, &encoder);
         }
 
         let src = pipeline
@@ -710,6 +606,7 @@ impl StreamSession {
             .ok_or_else(|| anyhow::anyhow!("missing encoder source"))?
             .downcast::<gst_app::AppSrc>()
             .map_err(|_| anyhow::anyhow!("expected appsrc"))?;
+        self.frames.bind(&pipeline, &src, direct.is_some())?;
         // Pace this peer before scaling and encoding. Never slow the shared compositor.
         let limit = self.fps_limit.clone();
         let clock = Instant::now();
@@ -762,7 +659,7 @@ impl StreamSession {
             inner.motion,
             self.clipboard.clone(),
         );
-        let subscription = self.frames.attach(src);
+        let subscription = self.frames.attach(src, direct);
 
         // Actively poll the WebRTC pipeline bus for fatal errors (R-M3).
         // bridge_stop doubles as the watch's stop flag: stop_webrtc sets it
@@ -777,7 +674,7 @@ impl StreamSession {
         }
 
         inner.webrtc = Some(Webrtc {
-            output_size: (out_w, out_h),
+            output_size: size,
             rtt: Default::default(),
             pipeline,
             webrtcbin,
@@ -1049,9 +946,11 @@ impl StreamSession {
             if let Some(encoder) = inner
                 .webrtc
                 .as_ref()
-                .and_then(|w| w.pipeline.by_name("streamarr_nvenc"))
+                .and_then(|w| video::tunable_encoder(&w.pipeline))
             {
-                encoder.set_property("vbv-buffer-size", crate::encoder::vbv(bitrate, fps));
+                if encoder.find_property("vbv-buffer-size").is_some() {
+                    encoder.set_property("vbv-buffer-size", crate::encoder::vbv(bitrate, fps));
+                }
                 encoder.set_property("bitrate", bitrate);
                 inner.webrtc_bitrate_kbps = bitrate;
             }
@@ -1424,7 +1323,7 @@ mod tests {
         let session = new_session();
         session.stop();
         let err = session
-            .start_compositor()
+            .start_compositor(false)
             .expect_err("phase guard rejects after stop");
         assert!(err.to_string().contains("expected Created"), "{err}");
     }

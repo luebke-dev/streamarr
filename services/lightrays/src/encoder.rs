@@ -48,6 +48,34 @@ pub fn detect_h265_encoder() -> Option<String> {
     None
 }
 
+/// Encoded format on the wire, independent of the capture and encoder APIs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Codec {
+    H264,
+    Hevc,
+    Av1,
+}
+
+impl Codec {
+    pub fn rtp_available(self, available: impl Fn(&str) -> bool) -> bool {
+        let required = match self {
+            Self::Av1 => ["av1parse", "rtpav1pay"],
+            Self::Hevc => ["h265parse", "rtph265pay"],
+            Self::H264 => ["h264parse", "rtph264pay"],
+        };
+        required.into_iter().all(available)
+    }
+
+    pub fn nv_available(self, available: impl Fn(&str) -> bool) -> bool {
+        let encoder = match self {
+            Self::Av1 => "nvav1enc",
+            Self::Hevc => "nvh265enc",
+            Self::H264 => "nvh264enc",
+        };
+        available(encoder) && self.rtp_available(available)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum VideoPreference {
     H264,
@@ -68,23 +96,11 @@ impl VideoPreference {
         }
     }
 
-    pub fn from_client(codecs: &str, available: impl Fn(&str) -> bool) -> Self {
+    pub fn from_client(codecs: &str, available: impl Fn(Codec) -> bool) -> Self {
         for codec in codecs.split(',') {
             match codec {
-                "av1"
-                    if ["nvav1enc", "av1parse", "rtpav1pay"]
-                        .into_iter()
-                        .all(&available) =>
-                {
-                    return Self::Av1;
-                }
-                "hevc"
-                    if ["nvh265enc", "h265parse", "rtph265pay"]
-                        .into_iter()
-                        .all(&available) =>
-                {
-                    return Self::Hevc;
-                }
+                "av1" if available(Codec::Av1) => return Self::Av1,
+                "hevc" if available(Codec::Hevc) => return Self::Hevc,
                 "h264" => break,
                 _ => {}
             }
@@ -92,23 +108,20 @@ impl VideoPreference {
         Self::H264
     }
 
-    pub fn select(self, width: u32) -> (String, bool) {
-        if self == Self::Av1
-            && ["nvav1enc", "av1parse", "rtpav1pay"]
-                .iter()
-                .all(|n| gst::ElementFactory::find(n).is_some())
+    pub fn select(self, width: u32) -> (String, Codec) {
+        if self == Self::Av1 && Codec::Av1.nv_available(|n| gst::ElementFactory::find(n).is_some())
         {
-            return ("nvav1enc".into(), false);
+            return ("nvav1enc".into(), Codec::Av1);
         }
         if self == Self::Hevc444 && gst::ElementFactory::find("nvh265enc").is_some() {
-            return ("nvh265enc".into(), true);
+            return ("nvh265enc".into(), Codec::Hevc);
         }
         if self != Self::H264 && (self != Self::Auto || width > H264_MAX_WIDTH) {
             if let Some(name) = detect_h265_encoder().filter(|n| n != "x265enc") {
-                return (name, true);
+                return (name, Codec::Hevc);
             }
         }
-        select_encoder(width)
+        (select_encoder(width), Codec::H264)
     }
 }
 
@@ -116,11 +129,11 @@ impl VideoPreference {
 fn respects_client_codecs_and_missing_plugins() {
     use VideoPreference::*;
     assert_eq!(
-        VideoPreference::from_client("av1,h264", |p| p != "av1parse"),
+        VideoPreference::from_client("av1,h264", |c| c.nv_available(|p| p != "av1parse")),
         H264
     );
     assert_eq!(
-        VideoPreference::from_client("av1,hevc", |p| p != "rtpav1pay"),
+        VideoPreference::from_client("av1,hevc", |c| c.nv_available(|p| p != "rtpav1pay")),
         Hevc
     );
     assert_eq!(VideoPreference::from_client("av1,hevc", |_| true), Av1);
@@ -163,13 +176,12 @@ pub fn nv_video(
 }
 
 /// Pick the best encoder for the given width.
-/// Returns `(encoder_name, is_h265)`.
 ///
 /// H.265 is not supported by most browsers via WebRTC (Firefox, Chrome
 /// only behind flags), so we always use H.264 for maximum compatibility.
 /// When the width exceeds the H.264 limit the video is scaled down by a
 /// `videoscale` element added by the caller.
-pub fn select_encoder(width: u32) -> (String, bool) {
+fn select_encoder(width: u32) -> String {
     if width > H264_MAX_WIDTH {
         log::warn!(
             "Width {} exceeds H.264 limit ({}) — video will be scaled to {}px wide \
@@ -179,8 +191,7 @@ pub fn select_encoder(width: u32) -> (String, bool) {
             H264_MAX_WIDTH
         );
     }
-    let name = detect_h264_encoder().unwrap_or_else(|| "x264enc".to_string());
-    (name, false)
+    detect_h264_encoder().unwrap_or_else(|| "x264enc".to_string())
 }
 
 /// Build the pre-processing + encoder GStreamer fragment.
@@ -297,9 +308,9 @@ mod tests {
     fn select_encoder_falls_back_to_software_when_nothing_detected() {
         // In the test environment GStreamer factories aren't usually
         // registered; the function must still produce a usable name.
-        let (name, is_h265) = select_encoder(1920);
+        let (name, codec) = VideoPreference::H264.select(1920);
         assert!(!name.is_empty());
-        assert!(!is_h265);
+        assert_eq!(codec, Codec::H264);
     }
 }
 

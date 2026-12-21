@@ -28,6 +28,8 @@ pub struct RunnerSettings {
     pub ws_ticket_ttl_secs: u64,
     pub gow_image: String,
     pub gow_compositor: String,
+    #[serde(default)]
+    pub(crate) prefer_vulkan: Option<bool>,
 }
 
 impl RunnerSettings {
@@ -54,10 +56,15 @@ impl RunnerSettings {
             gow_image: std::env::var("LIGHTRAYS_GOW_IMAGE")
                 .or_else(|_| std::env::var("LIGHTRAYS_DEFAULT_IMAGE"))
                 .unwrap_or_else(|_| "ghcr.io/games-on-whales/steam:edge".into()),
+            prefer_vulkan: Some(false),
             gow_compositor: std::env::var("LIGHTRAYS_GOW_COMPOSITOR")
                 .unwrap_or_else(|_| "gamescope".into())
                 .to_ascii_lowercase(),
         }
+    }
+
+    pub fn prefer_vulkan(&self) -> bool {
+        self.prefer_vulkan.unwrap_or(false)
     }
 
     pub fn public(&self) -> Value {
@@ -75,6 +82,7 @@ impl RunnerSettings {
             "ws_ticket_ttl_secs": self.ws_ticket_ttl_secs,
             "gow_image": self.gow_image,
             "gow_compositor": self.gow_compositor,
+            "prefer_vulkan": self.prefer_vulkan(),
         })
     }
 
@@ -263,6 +271,9 @@ impl RunnerStore {
         if old.revision != next.revision {
             return Err(SaveFailure::Stale);
         }
+        // An older API can edit the timeouts without knowing this preference.
+        next.prefer_vulkan
+            .get_or_insert_with(|| old.prefer_vulkan());
         if next.turn_server.trim().is_empty() {
             next.turn_username.clear();
             next.turn_password.clear();
@@ -316,6 +327,7 @@ pub(crate) fn test_config() -> RunnerSettings {
         ws_ticket_ttl_secs: 120,
         gow_image: "image:tag".into(),
         gow_compositor: "gamescope".into(),
+        prefer_vulkan: Some(false),
         max_sessions_global: 0,
         max_sessions_per_user: 0,
     }
@@ -348,6 +360,31 @@ mod tests {
             stun_server: "stun:Relay.Example.org:3478".into(),
             ..test_config()
         }
+    }
+
+    #[test]
+    fn legacy_runners_keep_the_default_until_an_admin_enables_vulkan() {
+        let mut previous = serde_json::to_value(test_config()).unwrap();
+        previous.as_object_mut().unwrap().remove("prefer_vulkan");
+        let legacy: RunnerSettings = serde_json::from_value(previous).unwrap();
+        assert_eq!(legacy.public()["prefer_vulkan"], false);
+        let scratch = Scratch::new();
+        let store = RunnerStore::open(&scratch.0, legacy, &[]).unwrap();
+        let running = store.get();
+        let mut updated = (*running).clone();
+        updated.prefer_vulkan = Some(true);
+        assert_eq!(store.save(updated, &[]).unwrap()["prefer_vulkan"], true);
+        assert!(!running.prefer_vulkan());
+        let mut old_client = (*store.get()).clone();
+        old_client.prefer_vulkan = None;
+        assert_eq!(store.save(old_client, &[]).unwrap()["prefer_vulkan"], true);
+        assert!(RunnerStore::open(&scratch.0, test_config(), &[])
+            .unwrap()
+            .get()
+            .prefer_vulkan());
+        let mut disabled = (*store.get()).clone();
+        disabled.prefer_vulkan = Some(false);
+        assert_eq!(store.save(disabled, &[]).unwrap()["prefer_vulkan"], false);
     }
 
     #[test]

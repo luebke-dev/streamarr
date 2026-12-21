@@ -130,6 +130,39 @@ pub fn running_time(pad: &gst::Pad, info: &gst::PadProbeInfo) -> Option<gst::Clo
 }
 
 impl Timing {
+    /// Measure before and after the selected encoder on the same running-time
+    /// axis. Hardware tests and live diagnostics share these probes.
+    pub fn watch_encoder(timing: &Arc<Mutex<Self>>, encoder: &gst::Element) {
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let start = Instant::now();
+        for (name, input) in [("sink", true), ("src", false)] {
+            let Some(pad) = encoder.static_pad(name) else {
+                continue;
+            };
+            let counter = AtomicU64::new(0);
+            let timing = timing.clone();
+            pad.add_probe(gst::PadProbeType::BUFFER, move |pad, info| {
+                let now = Instant::now();
+                if let Some(pts) = running_time(pad, info) {
+                    if input {
+                        timing.lock().enter(pts, now);
+                    } else {
+                        timing.lock().leave(pts, now);
+                    }
+                }
+                let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
+                if n.is_multiple_of(60) {
+                    let label = if input { "INPUT" } else { "OUTPUT" };
+                    log::info!(
+                        "Encoder {label}: {n} frames, {:.1} fps",
+                        n as f64 / start.elapsed().as_secs_f64()
+                    );
+                }
+                gst::PadProbeReturn::Ok
+            });
+        }
+    }
+
     pub fn capture(&mut self, buffer: &gst::BufferRef) {
         for meta in buffer.iter_meta::<gst::ReferenceTimestampMeta>() {
             if meta

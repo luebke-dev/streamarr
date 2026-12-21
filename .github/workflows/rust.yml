@@ -8,18 +8,14 @@ name: Rust CI
 # `*-sys` crates in its Cargo.lock:
 #
 #   lightrays   gstreamer-{,app,sdp,video,webrtc}-sys, glib/gobject/gio-sys
-#               -> exactly the apt list from services/lightrays/docker/Containerfile's
-#                  ubuntu:24.04 builder stage, which is what ubuntu-latest is.
+#               -> distro headers and runtime plugins for CPU-only tests.
+#                  The image build verifies the pinned Wayland and Vulkan plugins.
 #   torrent     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
 #   spotify     openssl-sys, libsqlite3-sys (bundled) -> pkg-config + libssl-dev
 #   usenet      aws-lc-sys, libsqlite3-sys (bundled)  -> cc/cmake, preinstalled
 #
-# `cargo fmt --all --check` currently fails on all four crates (verified locally
-# with rustfmt 1.9.0: lightrays 19 hunks/6 files, torrent 17/6, usenet 106/11,
-# spotify 19/7), so it reports rather than gates until someone runs `cargo fmt`.
-# clippy is likewise reporting-only because its warning baseline has never been
-# measured. `cargo test` is the real gate -- it compiles the lib, the bin and the
-# test targets, and these sources are what the production images build.
+# Lightrays gates formatting and lints. The downloader crates still report
+# their existing warnings while cargo test remains required for every crate.
 
 on:
   push:
@@ -62,6 +58,7 @@ jobs:
               libgstreamer-plugins-bad1.0-dev
               libnice-dev
               gstreamer1.0-nice
+              gstreamer1.0-plugins-base
               gstreamer1.0-plugins-bad
           - name: downloader-common
             path: services/downloaders/common
@@ -96,13 +93,13 @@ jobs:
           # to build on dead-code warnings (and a lint expectation inside the
           # vendored librespot-core) before a single test runs. Warnings are
           # clippy's job below, where `-D warnings` is passed explicitly and
-          # the step only reports.
+          # only the downloader jobs allow existing warnings.
           rustflags: ""
       - name: cargo fmt
-        continue-on-error: true # all four crates are unformatted today -- see header
+        continue-on-error: ${{ matrix.name != 'lightrays' }}
         run: cargo fmt --all --check
       - name: cargo clippy
-        continue-on-error: true # warning baseline not yet measured -- see header
+        continue-on-error: ${{ matrix.name != 'lightrays' }}
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: cargo test
         # `cargo test` compiles the lib, the bin and the test targets, so this

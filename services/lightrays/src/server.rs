@@ -604,7 +604,10 @@ async fn handle_launch(
         let timer = metrics::LAUNCH_STAGE_DURATION_SECONDS
             .with_label_values(&["compositor"])
             .start_timer();
-        match tokio::task::spawn_blocking(move || stream_clone.start_compositor()).await {
+        let prefer_vulkan = runner.prefer_vulkan();
+        match tokio::task::spawn_blocking(move || stream_clone.start_compositor(prefer_vulkan))
+            .await
+        {
             Ok(Ok(display)) => {
                 timer.observe_duration();
                 log::info!("Compositor started, WAYLAND_DISPLAY={}", display);
@@ -941,7 +944,11 @@ async fn handle_runner_inventory(
         vec![]
     };
     let (memory, cpu, _) = crate::docker::resource_limits();
+    let vulkan = tokio::task::spawn_blocking(crate::pipeline::vulkan::inventory)
+        .await
+        .unwrap_or_default();
     Json(serde_json::json!({
+        "vulkan_encoders": vulkan,
         "runtime": format!("{:?}", cfg.runtime_backend),
         "compositor": runner.gow_compositor,
         "settings": runner.public(),
@@ -987,6 +994,7 @@ async fn handle_sessions(
         if monitor {
             row["user_id"] = s.owner_sub.clone().into();
             row["target_kbps"] = s.bitrate_kbps.into();
+            row["capture"] = s.stream.frames.capture_name().into();
         } else if owner.has_scope("lightrays:preview") {
             if let Some(image) = preview_frame(&s, false).await {
                 row["preview"] = serde_json::Value::String(glib::base64_encode(&image).to_string());
@@ -1252,8 +1260,8 @@ async fn handle_ws_upgrade(
     }
 
     let preference = match query.codecs.as_deref() {
-        Some(codecs) => crate::encoder::VideoPreference::from_client(codecs, |name| {
-            gstreamer::ElementFactory::find(name).is_some()
+        Some(codecs) => crate::encoder::VideoPreference::from_client(codecs, |codec| {
+            session.stream.frames.available(codec)
         }),
         None => crate::encoder::VideoPreference::from_header(
             headers.get("x-streamarr-hevc").map(|v| v.as_bytes()),
@@ -1433,7 +1441,7 @@ async fn handle_websocket(
     let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(ready_timeout);
     let mut waiting = shared || handoff;
-    let (aura_tx, mut aura_rx) = tokio::sync::mpsc::channel::<String>(1);
+    let (aura_tx, mut aura_rx) = tokio::sync::mpsc::channel(1);
     let mut last_aura = None::<Instant>;
     let mut aura_busy = false;
     let mut aura_pts = None;
@@ -1458,18 +1466,20 @@ async fn handle_websocket(
                                 if let Ok(req) = serde_json::from_str::<crate::aura::Request>(&text) {
                                     if req.icon.len() == 144 {
                                         last_aura = Some(Instant::now());
-                                        if let Some(frame) = session.stream.latest_frame() {
-                                            let pts = frame.buffer().and_then(|b| b.pts());
-                                            if pts.is_some() && pts != aura_pts {
-                                                aura_pts = pts;
-                                                aura_busy = true;
-                                                let tx = aura_tx.clone();
-                                                tokio::task::spawn_blocking(move || {
-                                                    let present = crate::aura::inspect(&frame, &req.icon);
-                                                    let _ = tx.try_send(serde_json::json!({"type":"aura","id":req.id,"present":present}).to_string());
-                                                });
-                                            }
-                                        }
+                                        aura_busy = true;
+                                        let tx = aura_tx.clone();
+                                        let stream = session.stream.clone();
+                                        tokio::task::spawn_blocking(move || {
+                                            // A Vulkan preview can wait for the next frame. Keep the
+                                            // signalling loop responsive and discard repeated PTS.
+                                            let result = stream.latest_frame().and_then(|frame| {
+                                                let pts = frame.buffer()?.pts()?;
+                                                if Some(pts) == aura_pts { return None; }
+                                                let present = crate::aura::inspect(&frame, &req.icon);
+                                                Some((pts,serde_json::json!({"type":"aura","id":req.id,"present":present}).to_string()))
+                                            });
+                                            let _ = tx.try_send(result);
+                                        });
                                     }
                                 }
                             }
@@ -1529,7 +1539,10 @@ async fn handle_websocket(
             }
             Some(result) = aura_rx.recv() => {
                 aura_busy = false;
-                if ws_tx.send(Message::Text(result)).await.is_err() { break; }
+                if let Some((pts, message)) = result {
+                    aura_pts = Some(pts);
+                    if ws_tx.send(Message::Text(message)).await.is_err() { break; }
+                }
             }
             sig = sig_rx.recv() => {
                 match sig {
