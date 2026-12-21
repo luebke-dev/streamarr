@@ -96,6 +96,7 @@
 </template>
 
 <script setup>
+import { downloadLabelKey } from 'src/utils/downloadPhase'
 import { overlayServeUrl } from 'src/utils/posters'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { computed } from 'vue'
@@ -182,31 +183,7 @@ const descriptionLine = computed(() => {
 
 const isImporting = computed(() => ['importing', 'completed'].includes(props.downloadPhase))
 
-const downloadStepLabel = computed(() => {
-  const step = props.downloadPhase
-
-  if (step === 'probing') return t('playPage.probingFile')
-  if (step === 'retrying_release' || step === 'retrying' || step === 'failed') {
-    return t('playPage.downloadStatusRetryingRelease')
-  }
-  if (step === 'searching') {
-    return t('playPage.downloadStatusSearching')
-  }
-  if (step === 'queued' || step === 'pending') {
-    return t('playPage.downloadStatusQueued')
-  }
-  if (step === 'downloading') {
-    return t('playPage.downloadStatusDownloading')
-  }
-  if (isImporting.value) {
-    return t('playPage.downloadStatusImporting')
-  }
-  if (step === 'preparing') {
-    return t('playPage.downloadStatusPreparing')
-  }
-
-  return t('playPage.preparingStream')
-})
+const downloadStepLabel = computed(() => t(downloadLabelKey(props.downloadPhase)))
 </script>
 
 <style scoped>

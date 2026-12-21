@@ -653,17 +653,23 @@ class ReleaseParser:
                 rf"(?i)(\b{re.escape(audio_format)}\b(?:[\s-]+(?:WEB|CD|VBR|CBR|\d{{4}}|\d+k))*)-[a-z][a-z0-9]*$",
                 r"\1", title,
             )
+        # Split before removing technical fields. Replacing WEB-FLAC with
+        # spaces would otherwise manufacture an artist separator (" - ").
+        parts = cls.MUSIC_SEPARATOR_RE.split(title, maxsplit=1)
+        artist = parts[0].strip() if len(parts) == 2 else ""
+        # Only drop a scene format tag directly attached to the medium.
+        # An album name ending in e.g. "The EP" keeps its last word.
+        name = re.sub(r"(?i)-(?:EP|LP|CDS)(?=-(?:WEB|CD|Vinyl)\b)", "", parts[-1])
         cleaned = re.sub(
             r"(?i)\[(?:[^]]*\b(?:FLAC|MP3|AAC|ALAC|OGG|Opus|M4A|WAV|WEB|CD|Lossless|VBR|CBR|\d{4})\b[^]]*)\]"
             r"|\((?:\d{4}|FLAC|MP3|AAC|WEB|CD|Vinyl|Lossless|320kbps?|256kbps?|V0|VBR|CBR)\)",
-            " ", title,
+            " ", name,
         )
         cleaned = cls.AUDIO_FORMAT_PATTERN_MUSIC.sub(" ", cleaned)
         cleaned = cls.BITRATE_PATTERN.sub(" ", cleaned)
+        cleaned = re.sub(r"(?i)\b\d{2,3}(?: \d{1,2})?[- ]*kHz\b", " ", cleaned)
         cleaned = re.sub(r"(?i)\b(WEB|CD|Vinyl|Retail|SCENE|\d+CD|Dis[ck]\s*\d+)\b", " ", cleaned)
-        parts = cls.MUSIC_SEPARATOR_RE.split(cleaned, maxsplit=1)
-        artist = parts[0].strip() if len(parts) == 2 else ""
-        album_title = " ".join(parts[-1].split()).strip(" -–—")
+        album_title = " ".join(cleaned.split()).strip(" -–—")
         # Strip only a suffix, never an entirely numeric title like "1989".
         album_title = re.sub(r"(?<=\S)[\s-]+(?:19|20)\d{2}$", "", album_title).strip(" -–—")
 

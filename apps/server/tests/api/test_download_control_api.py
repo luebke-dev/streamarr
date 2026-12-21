@@ -1,6 +1,7 @@
 """Tests for the queue-level download control (/api/downloads/overview, /control/*)."""
 
 import uuid
+from unittest.mock import AsyncMock
 
 import pytest
 from httpx import AsyncClient
@@ -8,7 +9,19 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
+from streamarr.modules.downloads.services.download_control import (
+    DownloadControlService,
+    playback_download_phase,
+)
 from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.media.models.media import (
+    MediaItem,
+    MediaRelease,
+    MediaReleaseLink,
+    MediaType,
+)
+from streamarr.modules.playback.services.availability import check_availability
+from streamarr.modules.playback.services.play import resolve_play_action
 
 
 class StubClient:
@@ -84,6 +97,69 @@ async def stub_downloader(db_session: AsyncSession, monkeypatch):
         DownloaderService, "get_client", staticmethod(lambda _downloader: stub)
     )
     return stub
+
+
+class TestPlaybackQueueState:
+    async def test_play_and_poll_expose_global_pause_without_changing_job(
+        self, db_session, stub_downloader
+    ):
+        item_id, release_id, link_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        db_session.add(
+            MediaItem(guid=item_id, media_type=MediaType.SONGS, title="Song")
+        )
+        await db_session.flush()
+        db_session.add(
+            MediaRelease(guid=release_id, media_item_guid=item_id, title="EP")
+        )
+        await db_session.flush()
+        db_session.add(
+            MediaReleaseLink(
+                guid=link_id, media_release_guid=release_id, link_type="nzb", link="a"
+            )
+        )
+        await db_session.flush()
+        db_session.add(
+            Download(
+                title="EP",
+                type="SONGS",
+                downloader_id=stub_downloader.guid,
+                status="Queued",
+                media_release_link_guid=link_id,
+            )
+        )
+        await db_session.commit()
+        db_session.expire_all()
+        item = await db_session.get(MediaItem, item_id)
+        stub_downloader.paused = True
+        stub_downloader.get_control = AsyncMock(wraps=stub_downloader.get_control)
+        stub_downloader.get_downloads = AsyncMock()
+        play = await resolve_play_action(db_session, item, item_id)
+        poll = await check_availability(db_session, item, uuid.uuid4())
+        for result in (play, poll):
+            assert result.status == "downloading"
+            assert result.download_phase == "paused"
+            assert result.download_status == "Queued"
+        stub_downloader.get_control.assert_awaited_once()
+        stub_downloader.get_downloads.assert_not_called()
+        assert stub_downloader.closed and not stub_downloader.calls
+        await DownloadControlService(db_session).resume_all()
+        poll = await check_availability(db_session, item, uuid.uuid4())
+        assert poll.download_phase == "queued"
+        assert stub_downloader.calls == ["resume"]
+
+    async def test_control_error_falls_back_to_job_phase(
+        self, db_session, stub_downloader
+    ):
+        stub_downloader.get_control = AsyncMock(side_effect=TimeoutError)
+        client = await db_session.get(Downloader, stub_downloader.guid)
+        job = Download(downloader=client, status="Downloading")
+        assert await playback_download_phase(job) == "downloading"
+        assert stub_downloader.closed
+        job.status = "Completed"
+        assert await playback_download_phase(job) == "importing"
+        job.status = "Paused"
+        assert await playback_download_phase(job) == "paused"
+        stub_downloader.get_control.assert_awaited_once()
 
 
 class TestDownloadOverview:
@@ -241,12 +317,7 @@ async def test_paused_queue_preview_keeps_identity_and_full_counts(
 
 
 async def test_storage_protection(client, admin_headers, monkeypatch):
-    from unittest.mock import AsyncMock
-
     from streamarr.modules.storage.services import storage_cleanup
-    from streamarr.modules.downloads.services.download_control import (
-        DownloadControlService,
-    )
 
     service = DownloadControlService(None)
     service.pause_all = AsyncMock()

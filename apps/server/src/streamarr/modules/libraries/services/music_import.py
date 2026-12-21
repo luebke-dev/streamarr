@@ -67,7 +67,7 @@ async def _parent(db, item):
 
 
 async def _plan_import(
-    paths, owners, candidates, album_name, artist_name, *, allow_new
+    paths, owners, candidates, album_name, artist_name, *, collection, allow_new
 ):
     """Probe the whole pack before creating or moving any catalog items."""
     plan = []
@@ -83,7 +83,8 @@ async def _plan_import(
         key = music_key(info["title"])
         if not key:
             continue
-        match = _track_for(info, candidates.get(key, []))
+        exact = candidates.get(key)
+        match = _track_for(info, exact) if exact else collection.credit_variant(info)
         # A partial pack must not create unknown tracks just because the release
         # title matched an album. Only populate an empty, explicitly chosen album.
         if not match and not allow_new:
@@ -135,6 +136,7 @@ async def import_tracks(db, plugin, context, files):
         candidates,
         album_name,
         artist_name,
+        collection=collection,
         allow_new=not single and not candidates,
     )
     if not plan or (

@@ -53,6 +53,32 @@ def test_album_or_track_not_an_artist_only_match(title, expected):
     assert bool(rows) == expected
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    [
+        "16BIT-44-KHZ-WEB-FLAC-2019-GROUP",
+        "24BIT-44.1kHz-WEB-FLAC-2019-GROUP",
+        "EP-WEB-2019-GROUP",
+    ],
+)
+def test_scene_audio_suffix_is_not_a_title_or_an_artist_separator(suffix):
+    artist = "Two-Tone Choir"
+    album = "Night Music (From the Documentary Series)"
+    title = f"{artist}-{album}-{suffix}"
+    match = ReleaseMatcher.match_music_release
+    assert match(title, artist, album, "Rain").is_match
+    assert not match(title, "Another Choir", album, "Rain").is_match
+    assert not match(title, artist, "Night Music", "Rain").is_match
+    assert not match(title, artist, f"{album} 2", "Rain").is_match
+
+
+def test_music_edition_words_and_title_hyphens_remain_significant():
+    match = ReleaseMatcher.match_music_release
+    title = "Two-Tone Choir - Re-Entry EP (2019) [FLAC]"
+    assert match(title, "Two-Tone Choir", "Re-Entry EP").is_match
+    assert not match(title, "Two-Tone Choir", "Re-Entry").is_match
+
+
 def test_music_unicode_and_numeric_titles():
     match = ReleaseMatcher.match_music_release
     assert match("Björk - 1989 (2024) [FLAC]", "Bjork", "1989").is_match

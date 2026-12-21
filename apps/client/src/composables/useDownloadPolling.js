@@ -3,6 +3,7 @@ import { useInterval } from 'src/composables/useInterval'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { getMediaAvailability } from 'src/services/mediaService'
 import { logger } from 'src/utils/logger'
+import { readDownloadPhase, readDownloadProgress } from 'src/utils/downloadPhase'
 
 /**
  * Polls the backend for download progress while a media item is still being
@@ -33,28 +34,12 @@ export function useDownloadPolling({ uuid, status, loading, onAvailable }) {
   let active = null
   const poller = useInterval(() => active?.poll(), 5000)
 
-  function normalizeDownloadStatus(value) {
-    return String(value || '')
-      .trim()
-      .toLowerCase()
-      .replace(/[\s-]+/g, '_')
-  }
-
-  function normalizeProgress(value) {
-    if (value == null) return null
-    const progress = Number(value)
-    if (!Number.isFinite(progress)) return null
-    return Math.min(100, Math.max(0, progress))
-  }
-
   // Both play and availability responses carry the server's normalized phase.
   // Older servers only supply a status. Never infer a retry from a progress drop.
   function setDownloadState(response) {
-    const phase = normalizeDownloadStatus(
-      response.download_phase || response.download_status || response.status,
-    )
+    const phase = readDownloadPhase(response)
     if (phase) downloadPhase.value = phase
-    const progress = normalizeProgress(response.download_progress)
+    const progress = readDownloadProgress(response.download_progress)
     if (phase === 'probing') downloadProgress.value = 0
     else if (phase === 'importing' || phase === 'completed') downloadProgress.value = 100
     else if (progress != null) downloadProgress.value = progress

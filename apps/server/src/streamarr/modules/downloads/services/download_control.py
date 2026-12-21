@@ -13,21 +13,53 @@ release link.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
+from uuid import UUID
 
+from cachetools import TTLCache
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_status import download_phase
 from streamarr.modules.downloads.services.downloader import DownloaderService
 
 logger = logging.getLogger(__name__)
 
 # Row statuses that still have work ahead of them.
 _ACTIVE_STATUSES = ("queued", "pending", "in_progress", "downloading", "paused")
+_queue_paused: TTLCache[UUID, bool] = TTLCache(maxsize=128, ttl=3)
+
+
+async def playback_download_phase(download: Download) -> str | None:
+    """Include the active client's queue pause without modifying a job."""
+    phase = download_phase(download.status)
+    if phase not in _ACTIVE_STATUSES or phase == "paused":
+        return phase
+    downloader = getattr(download, "downloader", None)
+    if not isinstance(downloader, Downloader):
+        return phase
+    paused = _queue_paused.get(downloader.guid)
+    if paused is None:
+        client = None
+        try:
+            # Only read the lightweight control endpoint. A full history can
+            # contain thousands of entries and is irrelevant to the player.
+            client = DownloaderService.get_client(downloader)
+            async with asyncio.timeout(0.7):
+                control = await client.get_control()
+            paused = bool(control and control.get("paused"))
+            _queue_paused[downloader.guid] = paused
+        except Exception:
+            logger.debug("Queue state unavailable for %s", downloader.guid)
+        finally:
+            if client is not None:
+                await _close(client)
+    return "paused" if paused else phase
 
 
 class DownloadControlService:
@@ -84,6 +116,8 @@ class DownloadControlService:
                 entry["reachable"] = True
                 if control:
                     entry["paused"] = control.get("paused")
+                    if isinstance(entry["paused"], bool):
+                        _queue_paused[downloader.guid] = entry["paused"]
                     entry["speed_limit_kbps"] = control.get("speed_limit_kbps")
             except Exception as exc:  # noqa: BLE001 - report, don't fail the page
                 entry["error"] = str(exc)[:200]
@@ -193,6 +227,7 @@ class DownloadControlService:
                     await client.pause_queue()
                 else:
                     await client.resume_queue()
+                _queue_paused[downloader.guid] = action == "pause"
                 entry["ok"] = True
             except Exception as exc:  # noqa: BLE001
                 entry["error"] = str(exc)[:200]

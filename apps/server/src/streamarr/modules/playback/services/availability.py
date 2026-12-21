@@ -11,7 +11,9 @@ from sqlalchemy.exc import ProgrammingError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.acquisition.models.media_watch import MediaWatch
-from streamarr.modules.downloads.services.download_status import download_phase
+from streamarr.modules.downloads.services.download_control import (
+    playback_download_phase,
+)
 from streamarr.modules.media.models.media import (
     MediaFile,
     MediaItem,
@@ -127,7 +129,7 @@ async def _check_leaf_availability(
             target_guid=item_guid,
             download_progress=download.progress or 0.0,
             download_status=download.status,
-            download_phase=download_phase(download.status),
+            download_phase=await playback_download_phase(download),
             download_status_detail=download.error_reason,
         )
 

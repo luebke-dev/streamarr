@@ -27,6 +27,7 @@ from streamarr.modules.music.services.tracks import (
     disc_number,
     name_key,
     probe_track,
+    same_recording_without_guest,
     tagged_track,
 )
 from streamarr.shared.extra_data import load_extra_data, load_json_object
@@ -90,6 +91,7 @@ class MusicCollection:
         self.album = None
         self.albums = {}
         self.songs = {}
+        self._positions = {}
         self._covered_albums = set()
 
     async def reference(
@@ -189,12 +191,23 @@ class MusicCollection:
         if self.album is not album:
             self.album = album
             self.songs = {}
+            self._positions = {}
             for song in await self.media.get_children(album.guid):
                 if song.media_type == MediaType.SONGS:
-                    self.songs.setdefault(
-                        (disc_number(song), song.sequence_number, name_key(song.title)),
-                        song,
+                    position = (disc_number(song), song.sequence_number)
+                    self.songs.setdefault((*position, name_key(song.title)), song)
+                    # Conflicting catalog entries disable the guest-credit fallback.
+                    self._positions[position] = (
+                        None if position in self._positions else song
                     )
+
+    def credit_variant(self, info):
+        if not info.get("track"):
+            return None
+        song = self._positions.get((info["disc_number"], info["track"]))
+        if song and same_recording_without_guest(song, info):
+            return song
+        return None
 
     async def apply_cover(self, song, path, *, source=None, index=None, changed=False):
         """Share album art across the album and tracks, respecting manual artwork."""
@@ -250,6 +263,11 @@ class MusicCollection:
         album = self.album
         key = (info["disc_number"], info.get("track"), name_key(info["title"]))
         song = self.songs.get(key)
+        if song is None:
+            variant = self.credit_variant(info)
+            if variant and (current is None or current.guid == variant.guid):
+                self.merge_tags(variant, info)
+                return variant
         if song is None and current is not None and not shared:
             # Keep references such as playlists when a local file is retagged.
             if current.parent_guid == album.guid:

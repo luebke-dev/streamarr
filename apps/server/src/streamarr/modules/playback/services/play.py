@@ -5,7 +5,9 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from streamarr.modules.downloads.services.download_status import download_phase
+from streamarr.modules.downloads.services.download_control import (
+    playback_download_phase,
+)
 from streamarr.modules.media.models.media import MediaFile
 from streamarr.modules.playback.queries import (
     current_download,
@@ -172,7 +174,7 @@ async def _local_play_action(file) -> PlayAction:
     )
 
 
-def _download_action(existing_download) -> PlayAction:
+async def _download_action(existing_download) -> PlayAction:
     from streamarr.modules.downloads.models.downloads import DownloadStatus
 
     if existing_download.status == DownloadStatus.COMPLETED:
@@ -188,7 +190,7 @@ def _download_action(existing_download) -> PlayAction:
         message=f"Download in progress: {existing_download.status}",
         download_progress=existing_download.progress or 0.0,
         download_status=existing_download.status,
-        download_phase=download_phase(existing_download.status),
+        download_phase=await playback_download_phase(existing_download),
         download_status_detail=existing_download.error_reason,
     )
 
@@ -262,7 +264,7 @@ async def resolve_play_action(
         return await _local_play_action(file)
     download = await current_download(db, media_id)
     if download:
-        return _download_action(download)
+        return await _download_action(download)
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
 

@@ -1,7 +1,7 @@
 <template>
   <div v-if="player.isVisible" class="audio-player">
-    <div v-if="noticeKey" class="audio-notice" role="status">
-      <span class="ellipsis">{{ player.requestedTrack?.title || track?.title }} · {{ $t('audioPlayer.' + noticeKey) }}</span>
+    <div v-if="notice" class="audio-notice" role="status">
+      <span class="ellipsis">{{ notice }} · {{ track?.title }}</span>
       <q-btn v-if="player.error && player.requestedTrack" flat dense no-caps
         :label="$t('audioPlayer.retry')" @click="player.retry()" />
       <q-btn flat round dense icon="mdi-close" :aria-label="$t('audioPlayer.close')" @click="player.close()" />
@@ -81,8 +81,8 @@
               <q-btn v-if="song" flat round :icon="saveIcon" :aria-label="saveLabel" :loading="toggling"
                 size="lg" :class="{ saved:isFavorited }" @click="toggle()" />
             </div>
-            <div v-if="noticeKey" class="ellipsis text-caption text-grey-4" role="status">
-              {{ $t('audioPlayer.' + noticeKey) }} · {{ player.requestedTrack?.title || track?.title }}
+            <div v-if="notice" class="ellipsis text-caption text-grey-4" role="status">
+              {{ notice }} · {{ track?.title }}
             </div>
             <AudioTimeline />
             <AudioTransport />
@@ -114,6 +114,7 @@ import { useRouter } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useQuasar } from 'quasar'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
+import { downloadLabelKey } from 'src/utils/downloadPhase'
 import { useFavorite } from 'src/composables/useFavorite'
 import { usePosterSource } from 'src/composables/usePosterSource'
 import { useAudioSession } from 'src/composables/useMediaSession'
@@ -139,12 +140,18 @@ const contextKey = computed(() => {
   if (track.value?.playlistTitle) return 'fromPlaylist'
   return track.value?.albumTitle && !track.value?.bookGuid ? 'fromAlbum' : 'nowPlaying'
 })
-const noticeKey = computed(() => {
-  if (player.error === 'request') return 'request'
-  if (player.error) return 'unavailable'
-  if (!player.statusMessage) return ''
-  if (player.statusMessage === 'reconnecting') return 'reconnecting'
-  return player.statusMessage === 'searching' ? 'searching' : 'preparing'
+const notice = computed(() => {
+  if (player.error === 'request') return t('audioPlayer.request')
+  if (player.error === 'paused') return t(downloadLabelKey('paused'))
+  if (player.error) return t('audioPlayer.unavailable')
+  const phase = player.statusMessage
+  if (!phase) return ''
+  if (['reconnecting', 'searching', 'preparing'].includes(phase)) return t('audioPlayer.' + phase)
+  const label = t(downloadLabelKey(phase))
+  const progress = player.downloadProgress
+  return progress > 0 && ['downloading', 'transferring', 'in_progress'].includes(phase)
+    ? Math.round(progress) + '% · ' + label
+    : label
 })
 const { isFavorited, toggling, checkStatus, toggle } = useFavorite(() => ({ typePrefix: 'music', guid: song.value }))
 const saveLabel = computed(() => t(isFavorited.value ? 'common.removeFromFavorites' : 'common.addToFavorites'))

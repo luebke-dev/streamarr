@@ -2,13 +2,6 @@
   <section class="music-home" :aria-label="t('audioPlayer.browse')">
     <nav class="kinds" :aria-label="t('music')">
       <q-btn
-        round
-        flat
-        icon="mdi-magnify"
-        :aria-label="t('audioPlayer.openSearch')"
-        to="/search?media_type=MUSIC"
-      />
-      <q-btn
         v-for="group in groups"
         :key="group.label"
         no-caps
@@ -168,10 +161,6 @@ function cover(item) {
     background: #ffffff12;
     color: #f0f5ff;
     font-weight: 550;
-  }
-  .q-btn:first-child {
-    background: #2084ee;
-    color: white;
   }
   .has-icon span {
     margin-left: 6px;
@@ -347,7 +336,6 @@ function cover(item) {
       font-size: 13px;
       padding-inline: clamp(8px, 2.7vw, 14px);
     }
-    .q-btn:first-child,
     .has-icon {
       padding: 0;
       width: 38px;

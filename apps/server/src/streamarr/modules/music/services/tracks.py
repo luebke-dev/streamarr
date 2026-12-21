@@ -23,6 +23,7 @@ AUDIO_EXTENSIONS = {
     ".alac",
 }
 _DISC_FOLDER = re.compile(r"(?:cd|dis[ck])[\s._-]*(\d{1,3})", re.I)
+_GUEST_CREDIT = re.compile(r"[\[(](?:feat(?:uring)?|ft)\.?\s+[^\[\]()]+[\])]", re.I)
 # Includes the D-TT prefix written by the library importer. A title like 1979
 # with no separator and no following text is not a track number.
 _NUMBERED = re.compile(r"^(?:(\d{1,2})-)?(\d{1,3})(?:\s*[-._]\s*|\s+(?=\D))(.+)$")
@@ -49,6 +50,22 @@ def music_key(value: str) -> str:
     folded = unicodedata.normalize("NFKD", value.casefold())
     folded = "".join(c for c in folded if not unicodedata.combining(c))
     return " ".join(re.sub(r"[\W_]+", " ", folded).split())
+
+
+def same_recording_without_guest(item, info: dict) -> bool:
+    """Compare two titles at the same album position when one omits a guest."""
+    catalog, tagged = item.title, info["title"]
+    if bool(_GUEST_CREDIT.search(catalog)) == bool(_GUEST_CREDIT.search(tagged)):
+        return False
+    title = music_key(_GUEST_CREDIT.sub(" ", catalog))
+    if not title or title != music_key(_GUEST_CREDIT.sub(" ", tagged)):
+        return False
+    try:
+        expected = int(load_extra_data(item).get("duration_ms"))
+        actual = int(info.get("duration_ms"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return min(expected, actual) > 0 and abs(expected - actual) <= 2000
 
 
 def music_query_words(value: str) -> list[str]:

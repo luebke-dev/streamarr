@@ -6,6 +6,7 @@ import { api } from 'src/boot/axios'
 import { getAudioFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
+import { readDownloadPhase, readDownloadProgress } from 'src/utils/downloadPhase'
 import { playerTrack } from 'src/utils/musicTracks'
 
 export const useAudioPlayerStore = defineStore('audioPlayer', {
@@ -35,6 +36,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
     isLoading: false,
     error: null, // terminal playback failures only
     requestedTrack: null,
+    downloadProgress: null,
     statusMessage: null, // transient status text (e.g. "still downloading")
     lyrics: null,
     lyricsStatus: 'idle',
@@ -231,6 +233,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       this._flushProgress()
       const loadId = ++this._loadId
       this.error = this.statusMessage = null
+      this.downloadProgress = null
       // A new selection owns the queue immediately. Never play or report
       // the previous title while waiting for the selected download.
       if (this.currentTrack) {
@@ -307,15 +310,23 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
 
         for (let attempt = 0; playback.status && playback.status !== 'ready'; attempt++) {
           if (attempt >= maxAttempts || loadId !== this._loadId) return null
-          if (['unavailable', 'failed', 'error', 'request'].includes(playback.status) ||
-              ['failed', 'error'].includes(playback.download_status)) {
-            this.error = playback.status === 'request' ? 'request' : 'unavailable'
+          const phase = readDownloadPhase(playback)
+          if (playback.status === 'request') {
+            this.error = 'request'
             return null
           }
-
-          // File not ready yet — show transient status (NOT an error) and poll
-          // the read-only availability endpoint until the file is on disk
-          this.statusMessage = playback.status === 'searching' ? 'searching' : 'preparing'
+          if (['unavailable', 'failed', 'error'].includes(playback.status) ||
+              ['failed', 'error', 'cancelled', 'canceled', 'probe_failed'].includes(phase)) {
+            this.error = 'unavailable'
+            return null
+          }
+          if (phase === 'paused') {
+            // Only a new user action may resume waiting after a deliberate pause.
+            this.error = 'paused'
+            return null
+          }
+          this.statusMessage = phase || 'preparing'
+          this.downloadProgress = readDownloadProgress(playback.download_progress)
           await new Promise((resolve) => setTimeout(resolve, pollInterval))
           if (loadId !== this._loadId) return null
 
@@ -329,7 +340,7 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
           if (loadId !== this._loadId) return null
           const state = availabilityResp.data
           const readyToAcquire = awaitingRelease && state?.status === 'downloading' &&
-            (state.download_phase || state.download_status) === 'preparing'
+            readDownloadPhase(state) === 'preparing'
           if (readyToAcquire || state?.status === 'available') {
             awaitingRelease = false
             playback = await requestPlayback()

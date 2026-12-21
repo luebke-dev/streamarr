@@ -82,10 +82,16 @@ it('follows search with one acquisition request then waits for availability', as
     .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'queued' } })
   api.get
     .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'preparing' } })
-    .mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'transferring' } })
+    .mockResolvedValueOnce({
+      data: { status: 'downloading', download_phase: 'transferring', download_progress: 38 },
+    })
     .mockResolvedValueOnce({ data: { status: 'available' } })
   const playing = player.play(tracks[2])
-  await vi.advanceTimersByTimeAsync(10000)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(player.statusMessage).toBe('queued')
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(player.statusMessage).toBe('transferring')
+  expect(player.downloadProgress).toBe(38)
   expect(player._audio.play).not.toHaveBeenCalled()
   expect(api.post).toHaveBeenCalledTimes(2)
   await vi.advanceTimersByTimeAsync(5000)
@@ -93,6 +99,42 @@ it('follows search with one acquisition request then waits for availability', as
   expect(api.post).toHaveBeenCalledTimes(3)
   expect(player._audio.src).toBe('local/prepared')
   expect(player.currentTrack.guid).toBe('three')
+})
+
+it('ends waiting on a queue pause without resuming or submitting another download', async () => {
+  const player = setup()
+  api.post.mockResolvedValueOnce({ data: { status: 'downloading', download_phase: 'queued' } })
+  api.get.mockResolvedValueOnce({
+    data: { status: 'downloading', download_status: 'Queued', download_phase: 'paused' },
+  })
+  const playing = player.play(tracks[1])
+  await vi.advanceTimersByTimeAsync(5000)
+  await playing
+  expect(player.isLoading).toBe(false)
+  expect(player.error).toBe('paused')
+  expect(player.statusMessage).toBeNull()
+  expect(player.requestedTrack.guid).toBe('two')
+  await vi.advanceTimersByTimeAsync(60000)
+  expect(api.post).toHaveBeenCalledTimes(1)
+  expect(api.get).toHaveBeenCalledTimes(1)
+  expect(player._audio.play).not.toHaveBeenCalled()
+  await player.retry()
+  expect(player.error).toBeNull()
+  expect(player.currentTrack.guid).toBe('two')
+  expect(player._audio.src).toBe('local/prepared')
+})
+
+it.each([
+  ['Paused', 'paused'],
+  ['Failed', 'unavailable'],
+  ['Cancelled', 'unavailable'],
+])('does not poll an already stopped %s download from an older server', async (status, error) => {
+  const player = setup()
+  api.post.mockResolvedValueOnce({ data: { status: 'downloading', download_status: status } })
+  await player.play(tracks[0])
+  expect(player.error).toBe(error)
+  expect(player.isLoading).toBe(false)
+  expect(api.get).not.toHaveBeenCalled()
 })
 
 it('does not continue the old song or expose its lyrics under a failed selection', async () => {

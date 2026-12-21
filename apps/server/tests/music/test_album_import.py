@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from streamarr.modules.libraries.services.music_collection import MusicCollection
 from streamarr.modules.libraries.types.music import MusicLibraryPlugin
 from streamarr.modules.media.models.media import (
     AvailabilityStatus,
@@ -155,6 +156,92 @@ async def test_populates_only_a_selected_empty_album(db_session, tmp_path):
     assert not (
         await import_files(db_session, album, [audio(tmp_path / "y.flac", "Wrong", 1)])
     )["success"]
+
+
+@requires_probe
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("catalog", "tag", "fits"),
+    [
+        ("Rain (feat. Guest)", "Rain", True),
+        ("Rain (feat. Guest) - (Skit)", "Rain [Skit]", True),
+        ("Rain", "Rain [ft. Guest]", True),
+        ("Rain (feat. Guest)", "Rain (feat. Other)", False),
+        ("Rain (feat. Guest)", "Rain (Live)", False),
+        ("Rain (feat. Guest) (Skit)", "Rain", False),
+    ],
+)
+async def test_guest_credit_needs_the_same_recording(
+    db_session, tmp_path, catalog, tag, fits
+):
+    artist = MediaItem(media_type=MediaType.ARTISTS, title="Actor")
+    album = MediaItem(media_type=MediaType.ALBUMS, title="Sounds", parent=artist)
+    song = MediaItem(
+        media_type=MediaType.SONGS,
+        title=catalog,
+        parent=album,
+        sequence_number=1,
+        extra_data={"duration_ms": 251},
+    )
+    db_session.add(song)
+    await db_session.commit()
+    await SettingsService(db_session).set("automation.import_mode", "register")
+    source = audio(tmp_path / "pack" / "track.flac", tag, 1)
+    assert (await import_files(db_session, song, [source]))["success"] is fits
+    files = list(await db_session.scalars(select(MediaFile)))
+    assert [f.media_item_guid for f in files] == ([song.guid] if fits else [])
+    assert song.title == catalog
+
+
+@pytest.mark.asyncio
+async def test_guest_credit_preserves_identity_only_at_one_matching_album_position(
+    db_session,
+):
+    album = MediaItem(media_type=MediaType.ALBUMS, title="Sounds")
+    song = MediaItem(
+        media_type=MediaType.SONGS,
+        title="Rain (featuring Guest)",
+        parent=album,
+        sequence_number=2,
+        extra_data={"duration_ms": 180000, "disc_number": 2},
+    )
+    db_session.add(song)
+    await db_session.commit()
+    collection = MusicCollection(db_session)
+    await collection.select_album(album)
+    info = {
+        "disc_number": 2,
+        "track": 2,
+        "title": "Rain",
+        "artist": "Actor",
+        "duration_ms": 180013,
+    }
+    for mismatch in (
+        {"disc_number": 1},
+        {"track": 1},
+        {"track": None},
+        {"duration_ms": 183000},
+        {"duration_ms": None},
+        {"duration_ms": "invalid"},
+    ):
+        assert collection.credit_variant({**info, **mismatch}) is None
+    for current in (None, song):
+        assert await collection.resolve_track(info, current=current) is song
+    assert song.title == "Rain (featuring Guest)"
+    assert len(collection.songs) == 1
+    db_session.add(
+        MediaItem(
+            media_type=MediaType.SONGS,
+            title="Rain (feat. Another Guest)",
+            parent=album,
+            sequence_number=2,
+            extra_data={"duration_ms": 180000, "disc_number": 2},
+        )
+    )
+    await db_session.commit()
+    refreshed = MusicCollection(db_session)
+    await refreshed.select_album(album)
+    assert refreshed.credit_variant(info) is None
 
 
 def test_bad_stream_field_does_not_make_audio_unusable():
