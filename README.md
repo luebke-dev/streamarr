@@ -78,12 +78,14 @@ The timeline marks the intro in gold, the outro in purple and chapter breaks in 
 
 ### Music
 
-Start an album, queue a song and keep listening while you browse. Open the player for synchronized lyrics or choose another device.
+Start an album and keep browsing while it plays. Open the player to follow synchronized lyrics, change the queue or switch devices.
 
 <p align="center">
-  <a href="docs/docs/assets/screenshots/music.jpg"><img src="docs/docs/assets/screenshots/previews/music-800.webp" width="75%" alt="Music library with album shortcuts, a listening suggestion and favorites" /></a>
-  <a href="docs/docs/assets/screenshots/music-player-mobile.jpg"><img src="docs/docs/assets/screenshots/previews/music-player-mobile-320.webp" width="21%" alt="Now playing on a phone with album artwork, a timeline and playback controls" /></a>
+  <a href="docs/docs/assets/screenshots/audio.jpg"><img src="docs/docs/assets/screenshots/previews/audio-800.webp" width="74%" alt="Enter the Wu-Tang (36 Chambers) with C.R.E.A.M. highlighted in the track list and playing in the mini player" /></a>
+  <a href="docs/docs/assets/screenshots/music-player-mobile.jpg"><img src="docs/docs/assets/screenshots/previews/music-player-mobile-320.webp" width="23%" alt="C.R.E.A.M. by Wu-Tang Clan in the expanded phone player" /></a>
 </p>
+
+[Music library](https://streamarr.luebke.dev/#music) · [Full player](https://streamarr.luebke.dev/#music-player) · [Play queue](docs/docs/assets/screenshots/music-queue-mobile.jpg)
 
 ### Books and EPUB reader
 

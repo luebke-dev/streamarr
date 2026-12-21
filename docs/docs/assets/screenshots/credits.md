@@ -20,22 +20,9 @@ The [player](player.jpg), [scene preview](player-intro.jpg) and [closing credits
 
 ## Music
 
-The [library](music.jpg), [album](audio.jpg), [wide player](music-player.jpg), [mini player](music-mobile.jpg) and [expanded phone player](music-player-mobile.jpg) show the web client connected to an isolated test library. The recordings and artwork are separate from the app.
+The [music library](music.jpg), [album view](audio.jpg) and [full player](music-player.jpg) show the Streamarr web app playing *C.R.E.A.M.* by Wu-Tang Clan from *Enter the Wu-Tang (36 Chambers)*. The [mini player](music-mobile.jpg), [expanded player](music-player-mobile.jpg) and [queue](music-queue-mobile.jpg) show the same song at phone width.
 
-The players show *Hydrogen* from [Everything is Free](https://github.com/ichbinsoftware/everythingisfree) by Software-Entwicklungskit, with digital artwork by Maubere, released under [CC0](https://creativecommons.org/publicdomain/zero/1.0/).
-
-The classical selections use recordings from Wikimedia Commons. The library pairs them with public-domain artwork from [The Met Open Access](https://www.metmuseum.org/hubs/open-access).
-
-| Composer | Recording | Cover |
-| --- | --- | --- |
-| Tomaso Albinoni | [Oboe Concerto in D Minor](https://commons.wikimedia.org/wiki/File:Albinoni%2C_Concerto_for_Oboe_and_Strings_No._2_in_D_minor%2C_Op._9%2C_I._Allegro_e_con_presto.ogg) | [Venice, from the Porch of Madonna della Salute](https://www.metmuseum.org/art/collection/search/437853) by Joseph Mallord William Turner |
-| Antonio Vivaldi | [Mandolin Concerto](https://commons.wikimedia.org/wiki/File:Antonio_Vivaldi%2C_Mandolin_Concerto_in_C_major%2C_RV_425.ogg) | [Oleanders](https://www.metmuseum.org/art/collection/search/436530) by Vincent van Gogh |
-| Johann Sebastian Bach | [Goldberg Variations](https://commons.wikimedia.org/wiki/File:Bach%2C_Goldberg_Variations%2C_Aria_%28Musopen_version%29.ogg) | [Young Woman with a Water Pitcher](https://www.metmuseum.org/art/collection/search/437881) by Johannes Vermeer |
-| Bedřich Smetana | [Má vlast](https://commons.wikimedia.org/wiki/File:Bedrich_Smetana_-_ma_vlast_-_i._vltava_%27the_moldau%27.ogg) | [Wheat Field with Cypresses](https://www.metmuseum.org/art/collection/search/436535) by Vincent van Gogh |
-| Alexander Borodin | [String Quartet No. 2](https://commons.wikimedia.org/wiki/File:Borodin_-_String_Quartet_No._2_in_D_major_-_I._Allegro_moderato_%28Musopen_String_Quartet%29.flac) | [The Spanish Singer](https://www.metmuseum.org/art/collection/search/436944) by Edouard Manet |
-| Johannes Brahms | [Symphony No. 1](https://commons.wikimedia.org/wiki/File:Brahms_-_Symphony_No._1_in_C_minor%2C_Op._68_-_III._Un_poco_allegretto_e_grazioso_%28Musopen_Symphony%29.flac) | [Irises](https://www.metmuseum.org/art/collection/search/436528) by Vincent van Gogh |
-| Camille Saint-Saëns | [Cello Concerto No. 1](https://commons.wikimedia.org/wiki/File:Camille_Saint-Saens_-_cello_concerto_no._1_in_a_minor%2C_op._33_-_ii._allegretto_con_mot.ogg) | [The Dance Class](https://www.metmuseum.org/art/collection/search/438817) by Edgar Degas |
-| Frédéric Chopin | [Nocturnes](https://commons.wikimedia.org/wiki/File:Chopin_-_Nocturne-op-55-no-1.ogg) | [Under the Wave off Kanagawa (Kanagawa oki nami ura), also known as The Great Wave, from the series Thirty-six Views of Mount Fuji (Fugaku sanjūrokkei)](https://www.metmuseum.org/art/collection/search/45434) by Katsushika Hokusai |
+The captures use a separate library with local FLAC playback and Wu-Tang Clan cover art. The album and single artwork belongs to its respective rights holders. Streamarr includes no music or cover art.
 
 ## Books and EPUB reader
 

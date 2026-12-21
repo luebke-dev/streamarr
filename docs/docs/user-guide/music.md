@@ -6,7 +6,7 @@ description: Find local music by artist, album or song, play an album in disc or
 
 Open **Music** to browse the albums on your server. Tap a cover to see the tracks or use the play button on the featured album. You can keep listening while you browse.
 
-[![The Music library with eight album shortcuts, a featured album and favorites](../assets/screenshots/previews/music-800.webp)](../assets/screenshots/music.jpg)
+[![Music library with Wu-Tang Clan albums, a singles collection and the mini player](../assets/screenshots/previews/music-800.webp)](../assets/screenshots/music.jpg)
 
 ## Find music
 
@@ -31,7 +31,7 @@ Music/
         01 - Finale.flac
 ```
 
-[![An album with track numbers, individual durations and the active player](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
+[![Enter the Wu-Tang (36 Chambers) with C.R.E.A.M. playing from the track list](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
 
 ## The audio player
 
@@ -39,7 +39,7 @@ Select **Listen** to play an album or choose a song to start there. When only pa
 
 You can mix songs, albums and artists in a music playlist. When you press **Play**, Streamarr expands each album or artist into the tracks you can already play, in disc and track order. If you send a long queue to another device, the receiving player gets up to 500 tracks, including the one you selected.
 
-[![The expanded player with artwork, a seek bar and playback controls](../assets/screenshots/previews/music-player-800.webp)](../assets/screenshots/music-player.jpg)
+[![C.R.E.A.M. in the expanded player with album artwork, a seek bar and playback controls](../assets/screenshots/previews/music-player-800.webp)](../assets/screenshots/music-player.jpg)
 
 | Action | How it works |
 | --- | --- |
@@ -60,12 +60,15 @@ If your connection drops during a song, the player tries to reconnect at the las
 
 ### On a phone
 
-The mini player stays above the navigation bar. Tap the cover to expand it or use the device icon to send your queue to another signed-in device.
+The mini player stays above the navigation bar. Tap the cover to expand it. Open **Queue** to pick a different song or remove a track. The device icon sends your queue to another signed-in device.
 
-[![Music library with the mini player above the navigation bar](../assets/screenshots/previews/music-mobile-320.webp)](../assets/screenshots/music-mobile.jpg)
-[![Expanded player with a full-width cover and playback controls](../assets/screenshots/previews/music-player-mobile-320.webp)](../assets/screenshots/music-player-mobile.jpg)
+<p>
+  <a href="../../assets/screenshots/music-mobile.jpg"><img src="../../assets/screenshots/previews/music-mobile-320.webp" width="32%" loading="lazy" alt="Music library with the mini player above the navigation bar"></a>
+  <a href="../../assets/screenshots/music-player-mobile.jpg"><img src="../../assets/screenshots/previews/music-player-mobile-320.webp" width="32%" loading="lazy" alt="Full-size cover and playback controls on a phone"></a>
+  <a href="../../assets/screenshots/music-queue-mobile.jpg"><img src="../../assets/screenshots/previews/music-queue-mobile-320.webp" width="32%" loading="lazy" alt="Album queue with C.R.E.A.M. highlighted and a remove button for each song"></a>
+</p>
 
-[Recordings and artwork credits](../assets/screenshots/credits.md#music)
+[Music screenshot credits](../assets/screenshots/credits.md#music)
 
 ## Local lyrics
 
