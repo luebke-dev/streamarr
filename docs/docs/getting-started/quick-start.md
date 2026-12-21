@@ -24,7 +24,7 @@ Give the service user (UID 1001 in Compose) permission to read the file and trav
 ## Steps 1–4 · Create the administrator
 
 1. **System Configuration**. Enter the private setup key from your server. To replace a missing or expired key, run the command below in your Compose directory. Choose **Site Name** and **Language**.
-2. **System checks**. Review database access, storage and graphics devices. A missing GPU, Docker access or Lightrays connection need not block direct playback. A detected GPU alone does not confirm codec support.
+2. **System checks**. Review database access, storage and graphics devices. Check the [Lightrays host](../administration/lightrays.md) and its tested codecs. Direct playback needs a file delivery host. It works without a GPU or Docker socket.
 3. **Administrator Account**. Enter your first and last names, email address and password.
 4. **Review account**. Select **Create account and continue**. The first account invalidates the key. If sign-in is interrupted, sign in with that account and resume the unfinished wizard at `/admin/setup`.
 
@@ -43,8 +43,8 @@ For a local playback test, select **Skip optional steps and review** and go to [
 | Step | What to check |
 | --- | --- |
 | **6 · Metadata** | Connect [providers](../administration/plugins.md) for artwork, descriptions and cast. This is separate from finding files. |
-| **7 · Playback** | Start with direct play. Check [FFmpeg access](installation.md#transcoding) before enabling transcoding. |
-| **8 · Extensions** | Add an [indexer](../administration/indexers.md) and [download client](../administration/downloaders.md) for on-demand transfers. For detected internal services use **Check again** or **Use service**. Usenet requires separate NNTP credentials. |
+| **7 · Playback** | Configure [conversion options](../administration/transcoding.md). The included Lightrays host can transcode on the CPU. |
+| **8 · Extensions** | Add an [indexer](../administration/indexers.md) and [download client](../administration/downloaders.md) for on-demand transfers. Compose starts both internal services. Select **Use service** for the one you want. Enter your NNTP credentials for Usenet here or later in **Administration → Downloaders**. |
 | **9 · Server address** | Save the origin users can reach, including the scheme and any port. Omit paths. It is used in invitations and sign-in. Saving it does not open a port. |
 | **10 · Streamarr Link** | [Connect the server](../administration/link.md) for optional remote access or relayed gaming. Select **Continue** to stay local. |
 

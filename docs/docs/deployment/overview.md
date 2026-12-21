@@ -16,7 +16,7 @@ Use [Docker Compose on Linux](../getting-started/installation.md) for a first in
 
 The production Compose frontend publishes `127.0.0.1:3000` and proxies API and WebSocket traffic. The backend, PostgreSQL, Redis, worker and scheduler stay on the internal network. Set `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. For a remote reverse proxy, forward WebSocket upgrades as well as HTTP requests.
 
-The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming, a Link gateway or downloaders. The `gaming` profile uses host networking. Review the [runner's network requirements](../administration/game-streaming.md) before exposing any ports.
+[Included services](../getting-started/installation.md#included-services) run on the private Compose network. Lightrays, the Link gateway, Usenet and Torrent start by default. The [gaming override](../getting-started/installation.md#game-containers) gives Lightrays host networking and Docker access. Review the [runner's network requirements](../administration/game-streaming.md) before launching games.
 
 Upgrading an older stack? Remove `monitoring` from the profile list. Compose no longer manages coturn, Prometheus or Grafana. Confirm external relay connectivity and preserve monitoring data before retiring any older services.
 
@@ -56,9 +56,9 @@ helm template streamarr ./deployment/helm/streamarr \
 
 The application Secret needs `secret-key`, `lightrays-jwt-secret` and `downloader-webhook-secret`. The example uses a separate database password Secret. For chart-managed PostgreSQL, also supply `postgres-password` in the application Secret.
 
-- **Storage**. Choose RWX-capable volumes for shared claims. With `hostPath`, place the application and its FFmpeg Jobs on nodes with the same files at the same paths.
-- **Compute**. Check the compute ServiceAccount and RBAC for Jobs, pods and logs. Review `transcoding.nodeSelector` and tolerations.
-- **Gaming**. Lightrays is optional. Its Kubernetes runtime starts game pods using the session namespace and RBAC. Keep them on the node with the compositor sockets. Docker mode needs a trusted Docker host and socket.
+- **Storage**. Use ReadWriteMany volumes for shared claims. With `hostPath`, place all components on nodes with access to the same storage at the same paths.
+- **Media**. The chart includes one [Lightrays host](../administration/lightrays.md) for delivery, media analysis and transcoding. Place it using `lightrays.nodeSelector`. To share DRM devices, review `lightrays.gpu.enabled`. For vendor device plugins, set `lightrays.resources.limits`.
+- **Gaming**. Set `lightrays.gaming=true` to start game pods using the session namespace and RBAC. Keep them on the node with the compositor sockets. Docker mode needs a trusted Docker host and socket.
 - **Transfers**. The chart supports an in-cluster Usenet worker with a provider Secret and persistent state. Configure its image explicitly. Review the torrent DHT NodePort against your cluster's allowed range. Setting it to zero disables this NodePort.
 
 ## Podman quadlets

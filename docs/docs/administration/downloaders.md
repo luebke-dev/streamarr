@@ -8,7 +8,7 @@ An [indexer](indexers.md) finds releases. A downloader transfers the selected fi
 
 ## The built-in downloader services
 
-Enable the `usenet` or `torrent` [Compose profile](../getting-started/installation.md#optional-services) before opening the **Extensions** step of setup. Use both profiles if you want both protocols. Use **Check again** after a service starts.
+The current [Compose installation](../getting-started/installation.md#included-services) starts both services on its private network. Open **Administration → Downloaders** or **Extensions** during setup. Select **Check again** to refresh detection, then **Use service** to review and save a client. A detected service can wait for configuration without receiving any jobs.
 
 | Service | Address inside the standard Compose network | Accepts |
 | --- | --- | --- |
@@ -19,16 +19,19 @@ The service addresses are for the server containers. Keep them private. You can 
 
 ### Usenet provider
 
-1. During setup, expand **Usenet provider (NNTP)** in **Extensions**.
+1. Expand **Usenet provider (NNTP)** in **Administration → Downloaders** or in **Extensions** during setup.
 2. Enter the NNTP host as a hostname, the provider’s port and TLS setting, your username and password, and the number of connections allowed by your plan.
-3. Save and check the provider status. An indexer API key belongs on [Indexers](indexers.md). It cannot authenticate to the NNTP server.
+3. Under **Advanced settings**, choose the number of requests per connection and simultaneous downloads (1–16 each). Leave early extraction off if your archives need repair before extraction.
+4. Save and check the provider status. An indexer API key belongs on [Indexers](indexers.md). It cannot authenticate to the NNTP server.
 
-After setup, the downloader editor manages the service URL. The NNTP form is currently part of setup. To change the provider later, use the administrator API on the same server.
+New jobs pick up these settings without a restart. Jobs in progress keep their current connection pool. Leave the password blank to keep it when changing limits. Enter a password when changing the host, port, TLS mode or username.
+
+### Administrator API
 
 | Operation | Purpose |
 | --- | --- |
 | `GET /api/downloaders/internal/usenet` | Read the host, port, TLS flag, username and connection count. The password is omitted. |
-| `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Supply `password` on first setup and when changing host, port, TLS or username. |
+| `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Optional fields are `pipeline_requests`, `max_concurrent_jobs` and `direct_unpack`. Supply `password` on first setup and when changing host, port, TLS or username. |
 
 Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 
@@ -41,7 +44,7 @@ The default stack shares each completed-download folder with the server.
 | Usenet | `/downloads` | `/usenet-downloads` |
 | Torrent | `/downloads` | `/torrent-downloads` |
 
-The services send status callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Standard Compose provisions the shared webhook secret. A custom deployment must supply the same secret to the API and downloader. Keep the ports and callbacks inside the service network.
+The services send status callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Standard Compose provisions the shared webhook secret. Check service health with `docker compose ps`. The default deployment publishes neither downloader API to the host. A custom deployment must supply the same secret to the API and downloader. Keep the ports and callbacks inside the service network.
 
 ## Managing downloaders
 

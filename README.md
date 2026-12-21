@@ -36,6 +36,8 @@ Paste the setup key from the last command into the wizard. It expires after 30 m
 
 Open [Streamarr](http://localhost:3000/install) on the host to create your admin account and scan your first library. Streamarr generates its keys on first start and listens on localhost by default.
 
+Compose starts one [Lightrays host](https://streamarr.luebke.dev/administration/lightrays/) for playback, media analysis and transcoding, plus the Link gateway and both built-in downloaders. CPU playback works out of the box. Give Lightrays access to GPUs in Docker and assign them to tasks in Streamarr. Running game containers requires [host permission](https://streamarr.luebke.dev/getting-started/installation/#game-containers). Remote access and downloads stay under your control.
+
 [Remote setup, gaming and transcoding](https://streamarr.luebke.dev/getting-started/installation/) · [Compose file](deployment/docker/docker-compose.yml)
 
 ### Android and desktop
@@ -135,7 +137,7 @@ Backend is Python (FastAPI) with background workers, frontend is Vue/Quasar, and
 
 Follow the [development setup](docs/docs/developer-guide/overview.md#git-hooks) and run `prek install` once per clone. Use [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(setup): keep library edits in the wizard`.
 
-Keep local configuration and secrets out of Git. The [example environment file](deployment/docker/.env.example) lists production Compose options.
+Keep local configuration and secrets out of Git. The [example environment file](deployment/docker/.env.example) lists the four common deployment settings.
 
 ## License
 

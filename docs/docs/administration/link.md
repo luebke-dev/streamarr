@@ -17,11 +17,11 @@ The default service address is `https://api.streamarr.luebke.dev`. Only operator
 
 ## Remote access
 
-For Docker Compose, add `link` to `COMPOSE_PROFILES` in your existing `.env` and run `docker compose up -d --wait` in the installation directory. Preserve other enabled profiles. The included gateway listens internally on `link-gateway:443`. Set `STREAMARR_LINK_GATEWAY` only to override that destination.
+The current Compose stack starts the local gateway automatically. It listens internally on `link-gateway:443`. Set `STREAMARR_LINK_GATEWAY` only to override that destination.
 
 Select **Allow access over the internet** and confirm. When the status reads **Tunnel connected**, open the assigned HTTPS address on a second network. Sign in with an account on your own server. Use the local address for administration. Turning off access closes the current tunnels.
 
-If the tunnel stays pending, check **Connection diagnostics**, the gateway profile, the server's remote access policy and name resolution. If you restrict `ALLOWED_HOSTS`, include the assigned hostname. The gateway requests a certificate on the first visit.
+If the tunnel stays pending, check **Connection diagnostics**, the health of the `link-gateway` container, the server's remote access policy and name resolution. If you restrict `ALLOWED_HOSTS`, include the assigned hostname. The gateway requests a certificate on the first visit.
 
 ## Relay for games
 

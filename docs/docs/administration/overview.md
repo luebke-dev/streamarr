@@ -38,6 +38,6 @@ Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md)
 
 ## Configure services
 
-In **Playback & Streaming**, open [Transcoding](transcoding.md) for video conversion, [Game Runtimes](game-streaming.md) for Lightrays or [Streamarr Link](link.md) for optional hosted services.
+In **Playback & Streaming**, open [Transcoding](transcoding.md) for video conversion, [Lightrays](lightrays.md) for hosts, GPUs and [game runtimes](game-streaming.md) or [Streamarr Link](link.md) for optional hosted services.
 
 In **System**, use [Settings](system-configuration.md) for the server address, sign-in, permissions, automation and backups. [Metadata](plugins.md) supplies catalog information. [Indexers](indexers.md) find releases. [Downloaders](downloaders.md) transfer files. Configure only the services you intend to use.

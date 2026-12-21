@@ -9,6 +9,19 @@ the matching Compose file, installation tools and signed clients.
 
 ### Upgrade notes
 
+- The preview starts Lightrays, the Link gateway, Usenet and Torrent with the
+  standard Compose stack. The downloader APIs are internal. Review [the upgrade
+  instructions](docs/docs/getting-started/installation.md#existing-installations)
+  before changing Compose files. Existing game hosts need `gaming.yaml` and
+  an explicit Docker GPU grant for hardware rendering.
+- Lightrays handles file delivery, analysis and FFmpeg. The Python API and
+  worker no longer need the Docker socket or Kubernetes Job permissions.
+  Drain active conversions, update the proxy and runner with the server and
+  check [task assignments](docs/docs/administration/lightrays.md) after upgrading.
+  Hosts can share storage and select different GPUs for gaming and transcoding.
+- Manage the Usenet provider and limits under **Administration → Downloaders**.
+  The same form is available during setup. **Administration → Lightrays** controls the
+  runner's display name and optional log collection.
 - The optional Spotify downloader has been removed. If you enabled the
   `spotify` Compose profile, stop its `spotdl` service with your old Compose
   file and remove that profile from your startup configuration before updating.

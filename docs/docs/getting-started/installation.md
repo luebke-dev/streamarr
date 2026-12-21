@@ -37,6 +37,8 @@ curl -fsSLo compose.yaml "https://github.com/luebke-dev/streamarr/releases/downl
 
 See [Android](../user-guide/android.md) for the two APK variants and [Desktop](../user-guide/desktop.md#installation) for the Linux and Windows clients. Removing an app can delete its offline files.
 
+The four included services below describe the current preview. Older releases, including `2026.12.0-beta.2`, still use the matching release's Compose profiles.
+
 ## First run
 
 The init container creates missing secrets and directories under `./data`. PostgreSQL 16 and Redis 7 start, Alembic migrates the database, and the API, worker, scheduler and frontend start. Only the web port is published. Check startup with `docker compose ps -a`. Both `init` and `migrate` should exit with code 0. For startup failures use `docker compose logs --tail=80 init db migrate backend frontend`.
@@ -45,28 +47,42 @@ The default host directories are `data/library/movies`, `shows`, `music`, `books
 
 Follow [Quick Start](quick-start.md) to create the administrator, enable a library and start the first scan. For LAN access set `FRONTEND_BIND` to the server's LAN address before starting Compose. Save the browser address in the **Server address** step of setup. A saved address takes precedence over the optional `APP_URL` override. For remote access, use [Streamarr Link](../administration/link.md) or terminate HTTPS at your own reverse proxy, forward WebSocket upgrades and point the proxy at the web port.
 
+## Deployment settings
+
+The current preview runs without a `.env` file. To override a default, put the setting in `.env` next to `compose.yaml`. Keep it private. The [example](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/.env.example) contains four settings.
+
+| Setting | Default | When to change it |
+| --- | --- | --- |
+| `DATA_DIR` | `./data` | Select the storage directory before first start. Use its absolute path for game containers. Changing the directory selects a different database and keys. |
+| `IMAGE_TAG` | `main` | Pin the Streamarr version or choose an update channel. |
+| `FRONTEND_BIND` | `127.0.0.1` | Bind the web port to a specific LAN address for other devices. |
+| `FRONTEND_PORT` | `3000` | Choose a free web port on the host. |
+
+### Included services
+
+Lightrays, the Link gateway, Streamarr Usenet and Streamarr Torrent start with the stack. They communicate on the private Compose network. The default installation publishes only the web port. Starting the stack does not link an account, enable remote access, select a download client or give Lightrays the Docker socket.
+
+- **Playback**. One [Lightrays host](../administration/lightrays.md) handles file delivery, media analysis and FFmpeg. It works on the CPU by default. Give Docker access to the GPUs you want to use. Check the detected codecs and choose a GPU for each task in **Administration → Lightrays**.
+- **Games**. Open **Administration → Lightrays** to set a server name, session limits, STUN and TURN. Follow [Game containers](#game-containers) before launching containerized games.
+- **Downloads**. Open **Administration → Downloaders** or **Extensions** in setup to select a [built-in service](../administration/downloaders.md). Enter the NNTP credentials there. Supply your own indexers and media.
+- **Link**. Pair the server when you want to use the remote services.
+
 ## Optional services
 
-Create a file named `.env` next to `compose.yaml` and set its permissions to `600`. [Download the example](https://raw.githubusercontent.com/luebke-dev/streamarr/main/deployment/docker/.env.example) for additional options. A minimal example for an installation on a dedicated disk is
+PostgreSQL handles search by default. To add Elasticsearch, set `COMPOSE_PROFILES=search` and run `docker compose up -d --wait`. The optional `sabnzbd` profile remains available for an external client. A comma-separated list enables both. Stop a service before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
 
-```dotenv
-DATA_DIR=/srv/streamarr/data
-COMPOSE_PROFILES=search
-```
+### Game containers
 
-Set `DATA_DIR` before first start. Changing it later selects another database and key directory. To change profiles run `docker compose up -d --wait`. Stop a service explicitly before removing its profile, for example `docker compose --profile search stop elasticsearch`. Recreate the backend and worker after enabling search so they detect Elasticsearch.
+The Lightrays management API starts on the internal network. To launch Docker games on a trusted Linux host, review the [gaming override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/gaming.yaml). It enables host networking and gives Lightrays the Docker socket, which grants control of the host. Keep the runner ports private, including API port 8009. Review the network for your [game runtime](../administration/game-streaming.md).
 
-| Profile | Services and requirements |
-| --- | --- |
-| `search` | Elasticsearch 9.2.0. Without it Streamarr uses PostgreSQL. |
-| `link` | Local TLS gateway for opt-in Streamarr Link remote access. No published ports. |
-| `gaming` | Lightrays on the host network, API port 8009. Requires an absolute `DATA_DIR`, compatible GPU configuration and Docker socket access. Restrict its ports with the host firewall and configure TURN for remote clients. |
-| `torrent`, `usenet` | Individual downloaders. Use the setup assistant to detect the internal downloaders and enter your Usenet provider credentials. |
-| `sabnzbd` | Optional external Usenet client. |
+1. Set `DATA_DIR` in `.env` to the **absolute path of the existing data directory**. Check the directory before restarting.
+2. Download the matching override beside the main Compose file. The Linux installer already copies it. For the preview, run `curl -fsSLo gaming.yaml https://streamarr.luebke.dev/gaming.yaml`.
+3. Add `COMPOSE_FILE=compose.yaml:gaming.yaml` to `.env`. Use `docker-compose.yml` as the first filename for the installer. For hardware rendering, [grant GPU access](../administration/lightrays.md#give-docker-access-to-a-gpu) and include that file too, for example `COMPOSE_FILE=compose.yaml:gaming.yaml:gpu.yaml`.
+4. Run `docker compose config -q`, then `docker compose up -d --wait`. Refresh **Administration → Lightrays**. The built-in mount allowlist covers only the games directory under `DATA_DIR/library`. Review custom mounts separately.
 
 ### Streamarr Link
 
-Open [Administration → Streamarr Link](../administration/link.md) to pair your server and choose remote access, relay or encrypted backups. Only internet access through the bundled gateway needs the `link` Compose profile.
+Open [Administration → Streamarr Link](../administration/link.md) to pair your server and choose remote access, relay or encrypted backups. The bundled gateway stays internal until you enable remote access. You can also pair during initial setup.
 
 For recovery on another machine, keep the old host offline. Put the standalone Compose file and `manage.sh` in a clean directory. Copy the protected snapshot's `.env` or create it if absent. Use the same Link service address and a fresh absolute `DATA_DIR`. A snapshot taken **after pairing** must contain the installation identity.
 
@@ -74,9 +90,9 @@ Run `bash manage.sh fetch-link /path/to/snapshot` and enter the recovery key whe
 
 ### Your own TURN server
 
-The `gaming` profile can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
+Lightrays can use an existing TURN relay such as coturn on your own hardware or VPS. You can run your own relay without a Link account.
 
-1. Open **Administration → Game Runtimes → Network and server limits**.
+1. Open **Administration → Lightrays → Network and server limits**.
 2. Enable **Use my own TURN server** and enter its endpoint, for example `turn:relay.example.org:3478`. Use a dedicated TURN username and password. WebRTC clients receive these credentials. Never enter an administrator password or a TURN signing secret.
 3. Save and connect from a second network. A reachable private relay takes priority. If you have enabled the Link relay it can supply short-lived credentials. For direct connections only, leave both relays off.
 
@@ -87,20 +103,21 @@ This panel also controls STUN, global and per-user session limits, disconnect an
 Lightrays stores the configuration in `runner-settings.json` in its persistent state directory. Treat this file as a secret. Keep this directory in your deployment backup. Link database backups exclude it.
 
 !!! note "Upgrading from environment settings"
-    Update the API and Lightrays with the previous Compose configuration first. Review the inherited values in Game Runtimes and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
+    Update the API and Lightrays with the previous Compose configuration first. Review the inherited values in Lightrays and save them before switching Compose files. For Usenet, save the existing provider in Streamarr before upgrading. Keep the same data directory and remove obsolete relay and provider variables from `.env` once the saved configuration is verified.
 
 Both Lightrays and the player must be able to reach the listener and the advertised relay address. Allow the configured UDP relay port range on the TURN host. When testing from a different network, check for a selected ICE candidate pair with a `relay` candidate in the browser's WebRTC diagnostics. A successful direct connection does not test TURN.
 
 ### Transcoding
 
-The base install supports direct playback. Streamarr can launch sibling FFmpeg containers through an optional Docker override. **Access to the Docker socket gives control over the host.** Enable it only on a trusted host. The same applies to the privileged gaming profile.
+The included Lightrays service runs FFmpeg directly. CPU and [GPU transcoding](../administration/lightrays.md#give-docker-access-to-a-gpu) work without access to the Docker socket. Choose codecs and playback limits in [Administration → Transcoding](../administration/transcoding.md).
+
+For a separate container per conversion, review the [optional override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/transcoding.yaml). It grants Lightrays control of the Docker host. Use it only on a trusted host. The Linux installer supplies the file. For the preview, you can also download it.
 
 ```bash
 curl -fsSLo transcoding.yaml https://streamarr.luebke.dev/transcoding.yaml
-stat -c %g /var/run/docker.sock
 ```
 
-In `.env`, set `DATA_DIR` to the **absolute path of your existing data** and `DOCKER_GID` to the number printed above. Add `COMPOSE_FILE=compose.yaml:transcoding.yaml` (use `docker-compose.yml` for the installer). Run `docker compose up -d --wait`. Configure codecs under Administration → Transcoding. Hardware acceleration is optional. Set `ENABLE_HARDWARE_ACCEL=true` and `FFMPEG_DEVICE_GIDS` where required by the device. GPU visibility inside the API container alone does not establish that the encoder works.
+Set `COMPOSE_FILE=compose.yaml:transcoding.yaml` in `.env`, preserving any other overrides. For the installer use `docker-compose.yml` as the base name. Run `docker compose config -q`, then `docker compose up -d --wait --wait-timeout 300`. Use the same approach on a separate runner with `runner.yaml` as the base.
 
 ## Updates and recovery
 
@@ -122,7 +139,7 @@ bash manage.sh backup
 bash manage.sh update
 ```
 
-Use this helper beside the standalone production file. For a checkout with the top-level include, preserve the included files too. Review the helper before running it. Update takes a fresh snapshot, pulls images and starts Compose with readiness checks. It leaves local Compose files in place. Compare release configuration changes before upgrades. Copy the protected `snapshots/` directory off the host. Snapshots include a PostgreSQL dump, keys, Compose configuration and any `.env`. Keep your own overrides, media, downloads, game state and user files backed up separately.
+Use this helper beside the standalone production file. For a checkout with the top-level include, preserve the included files too. Review the helper before running it. Update takes a fresh snapshot, pulls images and starts Compose with readiness checks. It leaves local Compose files in place. Compare release configuration changes before upgrades. Copy the protected `snapshots/` directory off the host. Snapshots include a PostgreSQL dump, keys, Compose configuration, any `.env`, and saved NNTP and runner settings. The local `keys.tar` can contain passwords. Restrict access to the snapshot. Link cloud backups still contain only database data. Keep your own overrides, media, downloads, game state and user files backed up separately.
 
 To restore, prepare a **new project directory** and copy a trusted snapshot's `compose.yaml`, optional `.env`, any extra override files and `manage.sh` into it. Select a fresh absolute `DATA_DIR`, a free frontend port and matching database credentials. Run `bash manage.sh restore /absolute/path/to/snapshot`. The helper checks the snapshot and refuses an existing database or keys. For a manual database restore, stop API, worker and scheduler processes first and start them again afterwards to clear cached settings. Restore the media files separately. Verify sign-in and library paths before retiring the old installation.
 
@@ -149,11 +166,22 @@ Example for Torrent with the default data directory, run from the old Compose pr
 )
 ```
 
-Verify the database copy before upgrading. Keep the original backup until the queue is visible again. Enable the same profiles when starting the new stack.
+Verify the database copy before upgrading. Keep the original backup until the queue is visible again. The current stack starts both built-in downloaders automatically.
 
 ### Existing installations
 
-Back up the old database, configuration, media and secrets first. Keep the same PostgreSQL major version. Preserve the existing `DATA_DIR` and `.env` with the original database password and signing keys. The first run imports these keys. Replace example placeholders and select the profiles previously used. API port 8000 is internal. Point reverse proxies at port 3000. Existing development deployments with source mounts require a separate migration. Keep only one production Compose file in the project directory.
+Back up the old database, configuration, media and secrets first. Keep the same PostgreSQL major version. Preserve the existing `DATA_DIR` and `.env` with the original database password and signing keys. The first run imports these keys. Replace example placeholders before starting.
+
+Before moving to the new preview, check the following items.
+
+- Let active games and conversions finish. Back up the shared data first. Update Lightrays, API, worker and web proxy together. The proxy authorizes requests through the API and reads media from Lightrays. Keep library and download mounts read-only on the runner. Grant write access to shared `cache` and `temp` directories.
+- Replace any old transcoding override. Remove Docker socket and GPU grants from Python services. Reapply [GPU grants](../administration/lightrays.md#give-docker-access-to-a-gpu) to Lightrays. Verify the devices and tasks in **Administration → Lightrays**, especially if you had selected a device explicitly.
+- Save the public address in **Administration → Settings**. Verify that **Lightrays** has saved your relay settings. On hosts running coturn separately, keep the credentials that service still reads.
+- Save your NNTP provider in **Administration → Downloaders**. The API and downloader need the same `/run/streamarr-nntp` directory, writable only by the API. Earlier versions may offer this form only during setup. Back up the provider file and verify detection before removing old credentials.
+- Remove `gaming`, `link`, `usenet` and `torrent` from `COMPOSE_PROFILES`. If this leaves no values, remove the line. Set up [host permission](#game-containers) to retain Docker gaming. Check any custom mappings, state directories and device permissions.
+- The standard Compose file passes named settings to each service. Review any custom environment variables and assign them only to the services that use them. Third-party clients using old host downloader ports will need a separate, restricted mapping.
+
+API port 8000 is internal. Point reverse proxies at port 3000. Existing development deployments with source mounts require a separate migration. Keep only one production Compose file in the project directory.
 
 
 ## Kubernetes (Helm)

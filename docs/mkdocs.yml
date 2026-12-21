@@ -114,6 +114,7 @@ nav:
     - Users and groups: administration/user-management.md
     - Packages and vouchers: administration/membership.md
     - Streamarr Link: administration/link.md
+    - Lightrays hosts: administration/lightrays.md
     - Transcoding: administration/transcoding.md
     - Game streaming: administration/game-streaming.md
     - MCP access: administration/mcp.md

@@ -10,27 +10,20 @@ Open **Administration → Transcoding** for media conversion settings. A compati
 
 The server considers the client’s capabilities, source file, selected tracks and playback limits. A compatible file can play directly. The server can also repackage a compatible stream or convert incompatible tracks with FFmpeg.
 
-Check the runtime before enabling conversion.
-
-- **Docker Compose** uses separate FFmpeg containers. Follow the [transcoding override instructions](../getting-started/installation.md#transcoding) for the Docker socket, group and absolute host paths. The base Compose installation does not grant this access.
-- **Kubernetes** uses short-lived Jobs. Check the [Helm deployment](../deployment/overview.md#kubernetes-helm), service account permissions, mounted volumes and resource requests.
-
-Use an FFmpeg image supported by your runtime. Verify that `ffmpeg` and `ffprobe` are available and the selected encoder is included.
+[Lightrays](lightrays.md) runs FFmpeg and FFprobe in the included service on Docker Compose and Kubernetes. Keep at least one reachable host enabled for transcoding and one for file delivery. Media analysis can use another host with the same storage. For [isolated FFmpeg containers](../getting-started/installation.md#transcoding) give only that runner the Docker socket.
 
 ## Settings
 
 | Section | Setting | Notes |
 |---------|---------|-------|
 | General | **Enable transcoding** | Master switch. When off, only directly compatible files can be played. |
-| General | **FFmpeg Docker Image** | Image used for transcode, probe, and trickplay containers. |
-| General | **Temporary Directory** | Where HLS segments and trickplay sprites are written. Needs disk space. |
-| Video | **Allowed Video Codecs** | H.264, H.265/HEVC, AV1, VP9. The actual codec is negotiated with the client; H.264 is the compatibility baseline. |
+| General | **FFmpeg Docker Image** | Shown for isolated conversions. Choose a supported LinuxServer FFmpeg image. The runner uses its own tools for analysis. |
+| Video | **Allowed Video Codecs** | H.264, H.265/HEVC, AV1, VP9. The actual codec is negotiated with the client. H.264 is the compatibility baseline. |
 | Video | **Maximum Resolution** | 480p up to 2160p (4K). |
-| Video | **Default Video Bitrate** | Fixed bitrate; leave empty for CRF mode. |
+| Video | **Default Video Bitrate** | Leave empty for CRF mode. |
 | Video | **CRF Value** | 0–51, default 23. Recommended 18–28. Ignored when a bitrate is set. |
 | Audio | **Allowed Audio Codecs** | AAC, Opus, MP3. |
 | Audio | **Default Audio Bitrate** | 128k is fine for most content, 256k+ for music. |
-| Performance | **Enable hardware acceleration** | See below. |
 | Performance | **Threads** | 0 = FFmpeg decides. |
 | Performance | **Prefer compatible codecs for downloads** | Makes automatic release selection favor codecs your users can direct-play. |
 | Performance | **HLS Segment Duration** | 2–15 s, default 6. Shorter = faster seeking, more overhead. |
@@ -39,7 +32,7 @@ Per-user and per-group limits — **Max Concurrent Streams**, **Max Concurrent T
 
 ## Hardware acceleration
 
-Turn on **Enable hardware acceleration** and check the device setting. Choose a GPU that the runtime can access and that supports the target codec. Linux render nodes can be used for VA-API or QSV. An NVIDIA worker needs access to its NVIDIA devices and a compatible encoder. Setting `ENABLE_HARDWARE_ACCEL=false` disables the Docker acceleration path.
+Pass your GPU to Lightrays in [Docker or Kubernetes](lightrays.md#give-docker-access-to-a-gpu). In **Administration → Lightrays**, choose a host and review its detected codecs. Select automatic assignment, software processing or a particular device for transcoding. For example, reserve one GPU for gaming and use a second for video conversion. Allow space for HLS output in `/temp` and preview sheets in `/cache`.
 
 Test with a file that actually needs conversion. Check the encoder used under **Active Sessions** and **Logs**. A file that direct plays does not exercise the hardware encoder.
 
@@ -57,10 +50,4 @@ Use [Active Sessions](dashboard.md#active-playbacks) for playback details and [L
 
 Episode analysis can compare audio fingerprints across a season. Movie credits and episode markers are separate from chapter and thumbnail generation. The [player settings](../user-guide/settings.md#playback) determine how a detected segment is used. Missing markers can reflect insufficient matching material or an analysis failure.
 
-The worker uses a fingerprint image for Chromaprint. A custom installation can set `CHROMAPRINT_IMAGE` on the worker. From the repository root, you can build a local image.
-
-```bash
-docker build --target fingerprint -f images/ffmpeg/Containerfile -t streamarr-fingerprint:local images/ffmpeg
-```
-
-Make the image available to the worker’s runtime and point `CHROMAPRINT_IMAGE` at that tag. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.
+The worker requests audio fingerprints from a host with **Media analysis** enabled. The Lightrays image includes Chromaprint. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.

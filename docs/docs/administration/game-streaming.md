@@ -8,9 +8,9 @@ Lightrays runs games for the [Android, desktop and browser players](../user-guid
 
 ## Prepare the host
 
-1. Enable the [gaming profile](../getting-started/installation.md#optional-services) or configure the [Helm runtime](../deployment/overview.md#kubernetes-helm). Standard Compose requires an absolute `DATA_DIR`, a compatible GPU setup and access to the Docker socket. Its privileged runtime uses host networking. Use a trusted host and restrict access to its management port.
+1. Compose starts Lightrays automatically. For Docker sessions on a trusted host, [grant host access](../getting-started/installation.md#game-containers). On Kubernetes configure the [Helm runtime](../deployment/overview.md#kubernetes-helm). A reachable API can accept settings before the host is ready to launch games.
 2. Open **Administration → Libraries → Games**. Enable the library, check the mounted path and choose any platform filters.
-3. Open **Administration → Game Runtimes**. Refresh the **Lightrays** inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
+3. Open **Administration → Lightrays**. Select a [host](lightrays.md), enable **Gaming**, check the GPU assignment and refresh its inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
 4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.
 
 ## PC games and launch profiles
@@ -36,11 +36,13 @@ Private bindings belong to the game server. Creating a profile from a listed ima
 
 ## Network and server limits
 
-Expand **Network and server limits** under **Game Runtimes**. Use **Refresh** if another administrator has changed the settings. Save the defaults here for the running Lightrays service.
+Expand **Network and server limits** under **Lightrays**. Use **Refresh** if another administrator has changed the settings. Save the defaults here for the running Lightrays service.
 
 - **WebRTC connections** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
 - **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.
-- **Game launch defaults** controls the built-in Steam image and compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Lightrays test the selected GPU before launch and fall back when necessary.
+- **Game launch defaults** includes the display name for the server, the built-in Steam image and the compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Lightrays test the selected GPU before launch and fall back when necessary.
+
+Enable **Include recent container logs when a game exits** only while troubleshooting. The last 80 lines of a game container can include private information. Turn it off when finished.
 
 **Notify on Android after inactivity** sends a reminder after the configured minutes without input. Input from any attached device counts. This notification leaves the game running.
 
