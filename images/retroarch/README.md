@@ -1,18 +1,10 @@
 # streamarr-retro — libretro (RetroArch) kiosk container
 
-One container for **many** retro systems (NES, SNES, N64, GB/GBC, GBA,
-Genesis/MD, Mega-CD, Master System, Game Gear, PC Engine, PSX, Atari 2600, 3DO,
-Arcade). RetroArch runs as a
-**menu-less kiosk**: a core + ROM are passed on the command line so it boots
-straight into the game, and `menu_driver = "null"` removes the launcher UI
-entirely. RetroArch quits when the content closes — one game per container.
-
-This is the libretro sibling of `images/wine`: same gamescope +
-nested-Wayland streaming contract, GOW-free, self-built.
+The [RetroArch runtime](../../docs/docs/administration/game-streaming.md#retroarch) starts one game per container. Streamarr resolves a core and a ROM and launches them directly in kiosk mode. RetroArch quits when you close the game. Like [the Wine image](../wine), it runs through gamescope on a nested Wayland display.
 
 ## Launch contract
 
-lightrays injects (read-only, never set by us):
+[Lightrays](../../services/lightrays) supplies the following values and devices.
 
 | Var / device | Meaning |
 | --- | --- |
@@ -22,21 +14,16 @@ lightrays injects (read-only, never set by us):
 | `GAMESCOPE_WIDTH/HEIGHT/REFRESH` | session geometry |
 | `/dev/dri`, `/dev/uinput` | render node + virtual input |
 
-Per-game env (from the container profile + game `app_env`):
+The container profile and the game’s `app_env` supply the per-game environment.
 
 | Var | Required | Meaning |
 | --- | --- | --- |
-| `RETRO_CORE` | yes | core name (`snes9x`) or full `*_libretro.so` / path |
+| `RETRO_CORE` | Set by Streamarr | core name (`snes9x`) or full `*_libretro.so` / path |
 | `RETRO_ROM` | yes | absolute ROM path (the game's `app_ref`) |
 | `RETRO_SYSTEM_DIR` | no | BIOS dir, default `/system` (mounted read-only) |
 | `GAMESCOPE_ARGS` / `RETROARCH_ARGS` | no | extra flags (word-split) |
 
-`RETRO_CORE` is **pinned by the backend** (`container_profiles._derive_rom_launch`)
-from the ROM's full path, not just its extension. This matters because several
-systems share one extension — `.bin` is Atari 2600 *and* Mega Drive *and* a raw
-PSX track, `.chd` is Mega-CD *and* PSX — so only the ROM-set directory it came
-from identifies the system. `run.sh`'s `core_for_ext` remains a last-resort
-fallback for a manually launched ROM.
+The backend resolves `RETRO_CORE` using the [ROM path](../../apps/server/src/streamarr/modules/gaming/services/container_profiles.py) and [platform registry](../../apps/server/src/streamarr/modules/gaming/services/game_platforms.py). Place files with ambiguous extensions such as `.bin` or `.chd` in a named system folder. For a manual launch, `run.sh` can infer the core from a supported extension.
 
 ## Mounts (per-game, via `app_mounts`)
 
@@ -44,39 +31,22 @@ fallback for a manually launched ROM.
 | --- | --- | --- |
 | `/home/retro` | per-game app-state dir | saves + savestates + config (persistent) |
 | `/rom` | host ROM directory (ro) | `RETRO_ROM` points inside it |
-| `/system` | host BIOS dir (ro) | only for cores that need BIOS (PSX, Mega-CD, 3DO, Neo-Geo) |
+| `/system` | host BIOS dir (ro) | when the game has a matching BIOS folder |
 
-The `/system` mount is derived automatically: `game_platforms._BIOS_DIRS` lists
-the platforms whose core cannot boot without a BIOS, and the matching
-`roms/bios/<system>/` folder is mounted **flat** at `/system` (cores look their
-BIOS up by bare filename, e.g. `scph1001.bin`). Cartridge systems get no mount.
-If the folder is absent the game still launches and the core reports the missing
-BIOS, rather than failing on a bad bind source.
+Streamarr checks for a user-supplied `roms/bios/<system>/` folder for PlayStation, Mega-CD, 3DO, ColecoVision and arcade titles. A matching folder mounts directly at `/system`. A missing folder can prevent the core from starting a game that requires firmware. See [BIOS files](../../docs/docs/administration/game-streaming.md#bios-files).
 
 ## Bundled cores
 
-`nestopia snes9x mupen64plus_next gambatte mgba genesis_plus_gx
-mednafen_pce_fast pcsx_rearmed mednafen_psx_hw fbneo stella opera` — fetched
-from the libretro nightly buildbot at build time into `/cores`. Most are
-software-rendered; N64 (GLideN64) and `mednafen_psx_hw` use OpenGL.
-`pcsx_rearmed` is the no-BIOS-friendly PSX default (HLE BIOS);
-`mednafen_psx_hw` is the higher-accuracy PSX core (needs a real BIOS in
-`/system`). `stella` runs Atari 2600, `opera` runs 3DO, and `genesis_plus_gx`
-covers Genesis, Mega-CD, Master System and Game Gear. Add a core to the `CORES`
-build arg + a row in the backend `game_platforms` registry to support a new
-system.
+The [supported systems table](../../docs/docs/administration/game-streaming.md#supported-systems) maps game folders to the default core. The `CORES` argument in the [Containerfile](Containerfile) controls the libraries fetched at build time. Keep that list and the backend registry in sync. The image includes `mednafen_psx_hw` as an alternative to the default `pcsx_rearmed`.
 
-## Saves & BIOS
+## Saves and BIOS
 
-- **Saves/savestates** land under `/home/retro/{saves,states}` → persisted per
-  game (`state_scope = "game"`).
-- **BIOS** (PSX region BIOS, Mega-CD `bios_CD_*.bin`, 3DO `panafz*.bin`,
-  Neo-Geo `neogeo.zip`, …) must be user-provided under the games library's
-  `roms/bios/<system>/` folder; the backend mounts the right one at `/system`
-  per game. Cartridge systems need none.
+Save files and save states live under `/home/retro/saves` and `/home/retro/states`. Preserve the corresponding per-game state mount. Back up your game data and user-supplied firmware separately from the Streamarr database.
 
 ## Build
 
-```
-docker build -t ghcr.io/luebke-dev/streamarr-retro:latest images/retroarch
+From the repository root, run the following command.
+
+```sh
+docker build -f images/retroarch/Containerfile -t ghcr.io/luebke-dev/streamarr-retro:latest images/retroarch
 ```

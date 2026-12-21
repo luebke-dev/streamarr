@@ -40,7 +40,7 @@ Open [Streamarr](http://localhost:3000/install) on the host to create your admin
 
 ### Android and desktop
 
-[Download clients for Android, Linux and Windows](https://github.com/luebke-dev/streamarr/releases) · [Setup guide](https://streamarr.luebke.dev/user-guide/desktop/)
+[Download clients for Android, Linux and Windows](https://github.com/luebke-dev/streamarr/releases) · [Android guide](https://streamarr.luebke.dev/user-guide/android/) · [Desktop guide](https://streamarr.luebke.dev/user-guide/desktop/)
 
 The native apps support media playback and native game streaming. On Windows, install GStreamer and mpv first. CalVer betas include signed Android APKs, desktop installers with Sigstore bundles and SHA-256 checksums.
 
@@ -122,10 +122,11 @@ Captured in the web app, the Linux desktop app and on a Google Pixel. [Screensho
 
 ## Development
 
-The whole stack builds from the repository root — after a `.env` with at least `SECRET_KEY`, `DATABASE_URL` and `REDIS_URL`:
+The root `compose.yaml` uses published images. For local builds, prepare a separate checkout with the [development configuration](docs/docs/developer-guide/overview.md#running-the-full-stack). Run these commands there after creating the development `.env`.
 
 ```bash
-docker compose up -d --build
+docker compose -f compose.dev.yaml config -q
+docker compose -f compose.dev.yaml up -d --build
 ```
 
 The [repository layout](docs/docs/developer-guide/overview.md#monorepo-layout) separates the [server](apps/server/), [client](apps/client/), [Rust services](services/) and [deployment files](deployment/).
@@ -134,9 +135,8 @@ Backend is Python (FastAPI) with background workers, frontend is Vue/Quasar, and
 
 Follow the [development setup](docs/docs/developer-guide/overview.md#git-hooks) and run `prek install` once per clone. Use [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(setup): keep library edits in the wizard`.
 
-Secrets are never committed; each subproject ships its own `.env.example` template.
+Keep local configuration and secrets out of Git. The [example environment file](deployment/docker/.env.example) lists production Compose options.
 
 ## License
 
-MIT — see [LICENSE](LICENSE). Use it, fork it, ship it; the only thing asked in
-return is that the copyright notice travels along.
+Streamarr is available under the [MIT license](LICENSE).

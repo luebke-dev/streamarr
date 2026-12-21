@@ -54,7 +54,9 @@ You can mix songs, albums and artists in a music playlist. When you press **Play
 
 To move a playing song, open the player’s device menu and choose another connected Streamarr client signed in to your account. The sending player pauses once the other device confirms playback of the same song at the expected position.
 
-Pause on one device and open **Continue Listening** on another with the same account. Select the track to resume at its saved position. If the track belongs to an album, Streamarr rebuilds the queue from its available tracks.
+In the current app, **Continue Listening** groups tracks by album. A track without an album is grouped under its artist. Select the cover to open the album or artist. Use the play button to continue the most recent track at its saved position. If the song belongs to an album, Streamarr rebuilds the queue from available tracks.
+
+To keep your current queue as you switch devices, use [remote control](devices.md#remote-control). On [Android](android.md), check the system media controls for play, pause and track changes.
 
 If your connection drops during a song, the player tries to reconnect at the last playback position. Pausing, closing the player or starting another track cancels the retries.
 
@@ -62,11 +64,13 @@ If your connection drops during a song, the player tries to reconnect at the las
 
 The mini player stays above the navigation bar. Tap the cover to expand it. Open **Queue** to pick a different song or remove a track. The device icon sends your queue to another signed-in device.
 
-<p>
-  <a href="../../assets/screenshots/music-mobile.jpg"><img src="../../assets/screenshots/previews/music-mobile-320.webp" width="32%" loading="lazy" alt="Music library with the mini player above the navigation bar"></a>
-  <a href="../../assets/screenshots/music-player-mobile.jpg"><img src="../../assets/screenshots/previews/music-player-mobile-320.webp" width="32%" loading="lazy" alt="Full-size cover and playback controls on a phone"></a>
-  <a href="../../assets/screenshots/music-queue-mobile.jpg"><img src="../../assets/screenshots/previews/music-queue-mobile-320.webp" width="32%" loading="lazy" alt="Album queue with C.R.E.A.M. highlighted and a remove button for each song"></a>
-</p>
+<div class="phone-shots" markdown="1">
+
+[![Music library with the mini player above the navigation bar](../assets/screenshots/previews/music-mobile-320.webp){ loading=lazy }](../assets/screenshots/music-mobile.jpg)
+[![Full-size cover and playback controls on a phone](../assets/screenshots/previews/music-player-mobile-320.webp){ loading=lazy }](../assets/screenshots/music-player-mobile.jpg)
+[![Album queue with C.R.E.A.M. highlighted and a remove button for each song](../assets/screenshots/previews/music-queue-mobile-320.webp){ loading=lazy }](../assets/screenshots/music-queue-mobile.jpg)
+
+</div>
 
 [Music screenshot credits](../assets/screenshots/credits.md#music)
 
@@ -84,7 +88,9 @@ If the title stays unavailable, check your permissions, the music categories on 
 
 ## What's That Song?
 
-When you're watching a movie or show and want to know what's playing in the background, open the video player's **Identify Song** action (on small screens it's in the **⋮** menu). The server analyzes the audio at your current playback position with Shazam and shows you the matched title, artist, and album — no microphone needed.
+While watching a movie or episode, select **Identify Song** in the video player. On smaller screens, open the **⋮** menu. Streamarr uses the audio in the server file at your playback position. It does not use your microphone.
+
+The server extracts a short sample with FFmpeg and uses Shazam for recognition. A match can include the title, artist and album. If no match appears, try a section with less dialogue. If extraction fails, ask your administrator to check the [compute configuration](../administration/transcoding.md).
 
 ## Next Steps
 

@@ -4,41 +4,24 @@ description: Learn how the desktop shell embeds video playback and manages the n
 
 # Desktop playback and remote control
 
-The desktop can receive `play_media` and `play_command` while the library is open,
-not only while a player is mounted. A remote start brings its window forward.
-Native mpv pause/resume/stop/seek/volume commands are handled by the native player;
-its real state is published on the device WebSocket (position changes at one-second
-resolution). No successful playback is inferred from command delivery alone.
+A desktop with an authenticated connection can receive `play_media` and `play_command` while the library is open. A remote start brings the window forward. The native video player reports its actual position and playback state over the device WebSocket. Confirm a change in state after sending a command.
 
-At startup, the frontend reads the server URL and stable device ID from the native
-shell before authentication. This prevents `tauri://localhost` or an old browser
-UUID being used for the WebSocket. After login, it advertises measured native
-codecs and the implemented command set. Queue control and native mute are not
-advertised. Access/refresh credentials remain in the existing native keyring.
+1. Before authentication, the frontend reads the server URL and stable device ID from the Tauri shell. The shell prefers the native keyring for access and refresh credentials. See [desktop profiles](../user-guide/desktop.md#profiles) for the file fallback.
+2. After login, `apps/client/src/utils/desktopConnection.js` registers measured codecs, containers and command capabilities at `/api/devices/me/{guid}/capabilities`.
+3. `apps/client/src/boot/remoteControl.js` routes playback commands to the appropriate player. The desktop advertises play, pause, resume, stop, seek, volume, next, previous and skip commands. Actual availability depends on the active media and queue.
+4. A music start can include a list of tracks and a start position. The desktop still advertises `supports_play_queue: false` for remote queue management. Native mute is absent from the advertised commands.
 
-`--background` hides the main window at startup; a subsequent normal launch or a
-remote start shows it. A runtime-container launcher may set
-`STREAMARR_EXTERNAL_DESKTOP_HANDLER=1` to keep its existing host-side URI handler
-rather than registering a raw executable that cannot load host native libraries.
+`--background` hides the main window at startup. A subsequent normal launch or remote start shows it. A launcher with its own host-side URI handler can set `STREAMARR_EXTERNAL_DESKTOP_HANDLER=1` to preserve that handler.
 
 ## Embedded Linux build
 
-Linux desktop releases use `apps/client/src-tauri/tauri.linux.conf.json`, which adds
-`libmpv` alongside `gamestream`. Other platform configurations are unchanged.
-The explicit build entry is `apps/client/src-tauri/scripts/build-embedded-linux.sh`.
-It builds the Quasar assets and the release binary with `custom-protocol`;
-without that feature a binary still points at the development URL.
+The Linux configuration enables `libmpv` and `gamestream`. Use `apps/client/src-tauri/scripts/build-embedded-linux.sh` to build the Quasar assets and a release binary with `custom-protocol`. That feature selects packaged web assets instead of the development URL.
 
-Video uses an EGL/GLES Wayland subsurface inside the existing Streamarr top-level.
-The render worker exclusively owns EGL and `mpv_render_*`; the separate control
-worker handles options, events, playback, and stop. A stop leaves rendering running
-until the libmpv command completes, then frees the render context on its creator
-thread. Both workers use a thread-local C numeric locale so GTK's German UI locale
-cannot break decimal resume/seek values. Options are applied before rendering is started. Linux currently advertises
-SDR tone mapping: this RGBA8 surface does not yet implement HDR color metadata.
+Video uses an EGL/GLES Wayland subsurface in the Streamarr window. The render worker owns EGL and `mpv_render_*`. The control worker applies options, handles events and stops playback. A stop completes before the renderer frees the context on its creator thread. Both workers use a thread-local C numeric locale for decimal resume and seek values. The RGBA8 surface uses SDR tone mapping.
 
-`embedded-check` is an isolated diagnostic binary: a local generated clip only,
-no server login, keyring access, or device registration. It exercises two complete
+## Test a local clip
+
+`embedded-check` plays a generated clip without signing in, accessing the keyring or registering a device. It exercises two complete
 play/pause/resume/seek/resize/stop cycles. `STREAMARR_RENDER_DIAGNOSTICS=1` also
 reports whether the rendered framebuffer has varied RGB data. It saves no images
 unless an explicit `STREAMARR_RENDER_FRAME_PATH` is supplied for the isolated test.
@@ -46,19 +29,18 @@ unless an explicit `STREAMARR_RENDER_FRAME_PATH` is supplied for the isolated te
 exercise HTTPS media with `STREAMARR_CHECK_SERVER` set to the server URL. `STREAMARR_CHECK_START` sets its resume position.
 No credentials or stream URL are printed. Property observers use native numeric
 and boolean formats, independent of GTK/MPV locale.
-Run the local check from `apps/client/src-tauri` with FFmpeg and libmpv installed.
+Use a private test machine with FFmpeg and libmpv. Run this from `apps/client/src-tauri`. The diagnostic reads a fixed file in `/tmp`. Check that the name is free before generating the clip.
 
 ```sh
 ffmpeg -f lavfi -i testsrc2=size=960x540:rate=30 \
   -f lavfi -i sine=frequency=220:sample_rate=48000 -t 30 \
-  -c:v mpeg4 -q:v 5 -c:a aac -y /tmp/streamarr-embedded-check.mkv
-cargo run --release --features libmpv --bin embedded-check
+  -c:v mpeg4 -q:v 5 -c:a aac -n /tmp/streamarr-embedded-check.mkv
+cargo run --locked --release --features libmpv --bin embedded-check
 ```
 
 The diagnostic mutes its audio output. Verify real audio separately with existing
 media before replacing the installed binary.
 
-Validation covers remote starts from the library, native controls, malformed seek
-values, owner checks, connection metadata, capability registration and web token
-storage semantics. Real playback state must be verified separately through
-`GET /api/devices/by-id/{device_id}/session`.
+## Verify remote playback
+
+Use a second signed-in device on the same account. Start a title remotely and try pause, resume, seek and stop. Check `GET /api/devices/by-id/{device_id}/session` for actual playback state. Test with both a film and a music queue. See [device controls](../user-guide/devices.md#remote-control) for the UI.

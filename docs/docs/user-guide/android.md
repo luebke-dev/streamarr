@@ -1,0 +1,48 @@
+---
+description: Choose a Streamarr Android APK, sign in, control music from the lock screen, keep episodes offline and join a game with touch controls or a gamepad.
+search:
+  boost: 1.8
+---
+
+# Android
+
+Choose a signed APK, connect to your Streamarr server and use your phone to play media or control another screen.
+
+## Choose an app
+
+Open [Streamarr releases](https://github.com/luebke-dev/streamarr/releases) and expand **Assets** for the version you want. Both signed APKs run the same player and use the same application ID. Install one on your device.
+
+| Build | How it receives session updates |
+| --- | --- |
+| **Firebase** | Uses Firebase Cloud Messaging on devices with Google services. The default Streamarr push bridge is available to self-hosted servers. |
+| **Direct** | Connects to your Streamarr server over a WebSocket. Use it without Google services. Your server must be reachable from the phone. |
+
+Install a newer build over the existing app to preserve its data. Android requires the same signing identity and a compatible version code. Opening Streamarr in a browser on the phone uses the web player.
+
+## Connect your phone
+
+1. Enter the address of **your server** including `https://` and the port if required. On your phone, `localhost` points to the phone itself.
+2. [Sign in](account.md) with the method offered by your server. Allow notifications when Android prompts you.
+3. Open **Library** in the bottom bar for your libraries, lists and **Viewing History**. Use **Search** for a title across libraries.
+4. To sign in on a second screen, open **Settings → My Devices → Sign in a device with QR** on the phone. Scan the code displayed on that screen and compare the numbers before approving.
+
+## Control playback from Android
+
+Play a movie or episode, then open the Android notification shade. Use the system media card to pause, resume or seek. Previous and next episode actions depend on the queue.
+
+!!! note "Music in current development builds"
+    Start a track and leave the app. The media card shows its title, artist, artwork when available and playback position. You can pause, resume, seek or change tracks from the notification shade or lock screen. Audiobook chapters use the same controls. This requires an updated APK, even if your server is already up to date.
+
+When a local session ends, [remote controls](devices.md#remote-control) can reappear for playback on your other signed-in devices. Game sessions have separate notifications. Session updates register at sign-in. If the phone is missing updates, check Android's notification permission, background restrictions and connectivity to the server. Administrators can check the [push configuration](../developer-guide/android-push.md).
+
+## Take an episode with you
+
+With download permission, open a movie or episode and choose **Save to device**. Wait for **Available on this device** before disconnecting. Use the regular play button to watch the saved copy.
+
+Under **Settings → Playback**, turn on **Download upcoming episodes on unmetered Wi-Fi** to prepare the next episodes while watching. [Offline files](devices.md#offline-downloads) explains the limits and cleanup options.
+
+## Play a game
+
+Open an installed game and choose **Play**. Use a connected controller or the touch layout. The game toolbar opens the media controls so you can watch an episode or play music alongside the game. [Learn how to customize controls and leave a session](games.md).
+
+[![A game with touch controls on Android](../assets/screenshots/previews/rdr-android-touch-800.webp)](../assets/screenshots/rdr-android-touch.jpg)

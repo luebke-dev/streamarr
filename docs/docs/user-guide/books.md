@@ -33,7 +33,9 @@ data/library/books/
     └── 02.mp3
 ```
 
-Select `/library/books` in Streamarr and run a library scan.
+Use `/library/books` in the [Books library settings](../administration/libraries.md) and run a scan. The path must be visible inside the server container.
+
+Open the audiobook and start playback. Its audio files become an ordered queue in the [audio player](music.md#the-audio-player). Use numbered filenames to make the order clear. The queue represents files, so a single M4B appears as one track.
 
 ### Metadata
 
@@ -55,8 +57,8 @@ Open a book's detail page and press **Read**. What happens next depends on the f
 | **PDF, CBZ, CBR** | Streamarr’s page viewer with zoom and page navigation |
 | Other formats such as MOBI or AZW3 | Select **Download** to open the file in another reading app |
 
-!!! note "Book not on the server yet?"
-    Just like movies and episodes, pressing **Read** on a book that has no file yet lets streamarr.media search the server's indexers and download it — you'll see the familiar waiting screen, and the book opens automatically once the download finishes. This depends on your administrator having download automation set up. See [Streaming & Playback](streaming.md) for how this works.
+!!! note "Book missing?"
+    A catalog match provides metadata. To read the book, Streamarr also needs a file. If your server permits on-demand downloads and a matching release is available, the app can wait for it to be imported. See [Smart Play](streaming.md#smart-play).
 
 ### The EPUB reader
 

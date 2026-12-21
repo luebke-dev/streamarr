@@ -1,12 +1,12 @@
 # Lightrays
 
-WebRTC desktop streaming server written in Rust. Lightrays streams a virtual Wayland compositor through GStreamer using VA-API, NVENC or experimental Vulkan Video. It manages application containers through the Docker API using [Games on Whales](https://games-on-whales.github.io/) images.
+WebRTC desktop streaming server written in Rust. Lightrays streams a virtual Wayland compositor through GStreamer using VA-API, NVENC or experimental Vulkan Video. It can launch games as Docker containers or Kubernetes pods. [Games on Whales](https://games-on-whales.github.io/) images are supported. See [server setup](../../docs/docs/administration/game-streaming.md) and [player controls](../../docs/docs/user-guide/games.md).
 
 ## Features
 
 - **WebRTC streaming** with H.264, HEVC and optional AV1 encoding
 - **Virtual Wayland compositor** (Smithay-based `gst-wayland-display`)
-- **Docker container management** via bollard (no Docker CLI needed)
+- **Game runtimes** for Docker via bollard and Kubernetes with a session namespace
 - **Keyboard, mouse & pointer lock** input forwarding over WebRTC data channels
 - **PulseAudio** per-session audio sinks
 - **Ultra-wide support** — automatic H.265 fallback for resolutions wider than 4096px
@@ -193,11 +193,7 @@ the frame counter advances after the interruption. The diagnostic reuses its
 short-lived test ticket. The signed-in desktop app requests a new ticket
 from Streamarr and uses **Join** when recovering an attached stream.
 
-The bundled coturn service uses ports 49200–49220. A single device may
-reserve multiple ports. Lightrays closes its libnice agent before stopping
-the pipeline. The desktop app uses the WebRTC close action on GStreamer
-1.28 and later. Compose also requests a 120-second allocation limit for
-abandoned peers. Active connections refresh their leases.
+Production Compose does not bundle coturn. Configure [your own TURN server](../../docs/docs/getting-started/installation.md#your-own-turn-server) or [the Link relay](../../docs/docs/administration/link.md). One device can reserve multiple relay ports. Lightrays closes its libnice agent before stopping the pipeline. The desktop app uses the WebRTC close action on GStreamer 1.28 and later. Allocation lifetimes depend on your relay.
 
 For a regression check, use a dedicated relay and repeat the join and
 disconnect cycle more times than there are relay ports. Check that the
@@ -249,35 +245,31 @@ stable because renaming it changes that ID.
 
 ## Twitch broadcasting
 
-In Streamarr, open **Settings → Gaming → Twitch** and save your Twitch stream key over HTTPS. Streamarr encrypts the key per account using the server secret. Changing `SECRET_KEY` requires entering the key again. Keep GStreamer debug logging disabled during public broadcasts because protocol traces can include credentials.
+Use **Settings → Cloud Gaming → Broadcast and session**. Follow the [broadcast guide](../../docs/docs/user-guide/games.md#broadcast-a-game) for account linking, chat and optional ContentCreatorr integration. Protect the server secret and keep protocol trace logging off during broadcasts because traces may contain credentials.
 
-Select the Twitch icon in the game toolbar to start a public broadcast. Select the red stop button to end it. The game server sends the session compositor and its PulseAudio monitor to Twitch over RTMPS. Anything displayed inside the game container is visible to viewers. Client controls, companion media and the phone microphone stay local. The broadcast ends when the session closes or the configured broadcast grace period expires after the last device disconnects.
+For direct Twitch output, the server sends the game compositor and its PulseAudio monitor over RTMPS. Everything displayed inside the game container can be public. Companion media, local controls and chat are excluded. Ending the session stops this broadcast. Disconnecting the client can leave it on air until the applicable time limit. With ContentCreatorr, the studio chooses the public scene and may keep a fallback program on air.
 
 The independent output uses H.264 at 1080p60 and 6 Mbps with stereo AAC at 160 kbps. It requires a spare encoder and adequate server upload bandwidth. The game server needs GStreamer with `rtmp2sink`, TLS support, `flvmux`, `voaacenc`, `aacparse`, `h264parse`, `videorate` and the session audio source. CUDA capture uses NVENC. System-memory capture can also use x264.
 
 ## Quick Start
 
-Lightrays ships two compose overrides:
+For a normal Streamarr server, use the [gaming profile](../../docs/docs/getting-started/installation.md#optional-services) in the production Compose stack. It reads a generated service key and uses port 8009 for the management API by default. Keep the host paths absolute. Enable and configure games in [Administration](../../docs/docs/administration/game-streaming.md).
+
+For standalone service development, work from `services/lightrays/docker`. Combine the base file with **one** override. Check the mounts, host networking, capabilities, Docker socket and device access in the rendered configuration first. The development override disables authentication and grants callers administrative access. Use it only on an isolated test host.
 
 ```bash
-# Local development — auth disabled, verbose logging, source bind-mount.
-cd docker
+docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
-
-# Hardened production — fails fast unless LIGHTRAYS_JWT_SECRET and
-# LIGHTRAYS_CORS_ORIGINS are provided by the environment.
-LIGHTRAYS_JWT_SECRET=$(openssl rand -hex 32) \
-LIGHTRAYS_CORS_ORIGINS=https://streamarr.example.com \
-  docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-The privileged bits required for desktop streaming (host networking,
-Docker socket, `/dev/dri`, `/dev/input`, `SYS_ADMIN`/`NET_ADMIN`) live in
-the base file and apply to both modes — they're intrinsic to running
-container-backed streams. The overrides only change what's safe to differ
-between dev and prod.
+For the production override, supply a persistent `LIGHTRAYS_JWT_SECRET` shared with the trusted backend and restrict `LIGHTRAYS_CORS_ORIGINS` to your client origins. Keep both out of version control.
 
-Open `http://localhost:8080` in your browser (dev mode).
+```bash
+docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+```
+
+The standalone service provides an API. Check `GET /health` and `GET /ready` on its configured API port, then use a Streamarr client to play. A source bind mount alone does not recompile the server.
 
 ## Configuration
 
@@ -285,7 +277,7 @@ Open **Administration → Game Runtimes → Network and server limits** in Strea
 
 Keep `LIGHTRAYS_STATE_DIR` writable and persistent. The first save creates `runner-settings.json` with mode `0600`. Treat it as a secret. Saving checks the configuration revision to prevent concurrent overwrites. Reload the form if another administrator saved first.
 
-Deployment options and initial values are listed below. After the first save, the file takes precedence for all settings in the admin form.
+The table lists standalone defaults. Compose and Helm may override them. After the first save, the settings file takes precedence for fields in the admin form. See the [Helm notes](../../deployment/helm/streamarr/README.md#optional-services) for Kubernetes session placement.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -301,6 +293,7 @@ Deployment options and initial values are listed below. After the first save, th
 | `LIGHTRAYS_TURN_USERNAME` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_TURN_PASSWORD` | *(empty)* | TURN credentials |
 | `LIGHTRAYS_CORS_ORIGINS` | `*` | Comma-separated allowed CORS origins |
+| `LIGHTRAYS_RUNTIME` | `docker` | Runtime backend, `docker` or `kubernetes` |
 | `LIGHTRAYS_DOCKER_SOCKET` | `/var/run/docker.sock` | Docker socket path |
 | `LIGHTRAYS_STATE_DIR` | `/etc/lightrays` | Persistent state directory |
 | `LIGHTRAYS_GOW_IMAGE` | `ghcr.io/games-on-whales/steam:edge` | Image used by the built-in `gow-steam` runtime profile |
@@ -340,12 +333,11 @@ stops movement. This setting affects the entire virtual keyboard.
 
 ## Authentication
 
-When `LIGHTRAYS_JWT_SECRET` is set, every API and WebSocket endpoint requires
-a valid HS256 token:
+When `LIGHTRAYS_JWT_SECRET` is set, management calls and session signaling require a valid HS256 token. Health and readiness probes have separate handlers. Keep the management and metrics listeners private.
 
 - **HTTP endpoints** (`/api/launch`, `/api/stop`, `/api/stats/:session_id`):
   `Authorization: Bearer <jwt>` is required. The token's `sub` claim binds
-  the resulting session to the principal; `/api/stop` and
+  the resulting session to the principal. `/api/stop` and
   `/api/stats/:session_id` are restricted to the owning subject or callers
   holding the `lightrays:admin` scope.
 - **WebSocket** (`/api/lightrays-ws/:session_id`): browsers connect with
@@ -354,7 +346,7 @@ a valid HS256 token:
   bound to the `session_id`, and lives for the configured WebSocket ticket
   lifetime. Query-string `?token=` is rejected.
 - **Disabling auth**: set `LIGHTRAYS_AUTH_DISABLED=true` to start without
-  a secret. All callers are then treated as anonymous admins; this is
+  a secret. All callers are then treated as anonymous admins. This is
   intended for local development and clearly logged at startup.
 
 ## Observability
@@ -430,7 +422,7 @@ Stop a session and its container.
 
 After launching, connect a WebSocket to the returned `ws_url` for WebRTC
 signaling. Browser clients authenticate by passing `["lightrays", ws_ticket]`
-as WebSocket subprotocols; query-string bearer tokens are not accepted.
+as WebSocket subprotocols. Query-string bearer tokens are rejected.
 
 **Server → Client:**
 
@@ -461,7 +453,7 @@ Input messages can also be sent over the WebRTC data channel (label: `input`) fo
 4. Exchange `ice` candidates
 5. Receive video/audio tracks via WebRTC
 6. Send input via WebSocket or data channel
-7. `POST /api/stop` or close WebSocket to end
+7. Use `POST /api/stop` to end the game. Closing the WebSocket detaches one client. The game and public broadcast can continue according to the configured limits.
 
 ## Architecture
 
@@ -470,23 +462,23 @@ Browser  <──WebRTC──>  lightrays (Rust)
                           ├── axum HTTP/WS server
                           ├── GStreamer WebRTC pipeline
                           ├── Smithay Wayland compositor
-                          └── bollard Docker API
-                                └── GOW app containers
+                          └── Docker or Kubernetes runtime
+                                └── Game containers or pods
 ```
 
 ## Requirements
 
-- Docker with compose
-- GPU with VA-API support (AMD/Intel) for hardware encoding
-- Host networking (for WebRTC ICE)
+- Docker with Compose or an appropriately configured Kubernetes node
+- A compatible encoder and matching GStreamer plugins
+- Reachable signaling and ICE candidates, or a working TURN relay
 
 ## License
 
-MIT — see [LICENSE](../LICENSE).
+[MIT](../../LICENSE).
 
 ## Versioned game saves for Docker
 
-Set `LIGHTRAYS_SAVE_CONFIG=/state/lightrays/saves.json` in the Lightrays service environment. The Compose service reads the project .env file. The feature is off by default. Only Docker triggers automatic backups, after confirming removal of the game container. Parking a session or connecting another device does not run the backup. Kubernetes pod deletion is asynchronous and does not trigger this hook.
+Set `LIGHTRAYS_SAVE_CONFIG=/state/lightrays/saves.json` in the Lightrays service environment. For production Compose, pass the variable explicitly through a service override. Adding a name to `.env` alone does not inject it into the container. The feature is off by default. Only Docker triggers automatic backups, after confirming removal of the game container. Parking a session or connecting another device does not run the backup. Kubernetes pod deletion is asynchronous and does not trigger this hook.
 
 Place the following operator-owned JSON in the mounted state directory. Substitute the authenticated owner subject and the complete application ID produced by Streamarr's `compute_app_id`. These can be different from the library title. A shared launcher uses one app ID, so select a save folder containing the intended games. Paths refer to the filesystem inside Lightrays.
 

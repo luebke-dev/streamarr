@@ -1,9 +1,9 @@
-site_name: Streamarr Documentation
+site_name: Streamarr Docs
 site_url: https://streamarr.luebke.dev
 site_description: Self-host movies, TV, music, books and audiobooks with Streamarr. Stream games from one GPU to multiple players, download on demand and automate your library.
 site_author: Streamarr Team
 
-repo_name: streamarr
+repo_name: GitHub
 repo_url: https://github.com/luebke-dev/streamarr
 
 theme:
@@ -12,32 +12,38 @@ theme:
   language: en
   logo: assets/logo.png
   favicon: assets/favicon.ico
+  font: false
+  icon:
+    repo: fontawesome/brands/github
   palette:
-    # Palette toggle for light mode
-    - scheme: default
-      primary: custom
-      accent: custom
-      toggle:
-        icon: material/brightness-7
-        name: Switch to dark mode
-    # Palette toggle for dark mode
     - scheme: slate
       primary: custom
       accent: custom
       toggle:
-        icon: material/brightness-4
+        icon: material/weather-sunny
         name: Switch to light mode
+    - scheme: default
+      primary: custom
+      accent: custom
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
   features:
-    - navigation.tabs
-    - navigation.sections
-    - navigation.expand
     - navigation.path
     - navigation.top
+    - navigation.footer
     - search.highlight
     - search.share
     - toc.follow
     - content.code.copy
     - content.code.annotate
+
+validation:
+  nav:
+    omitted_files: warn
+  links:
+    anchors: warn
+    unrecognized_links: warn
 
 plugins:
   - search
@@ -47,6 +53,9 @@ markdown_extensions:
       anchor_linenums: true
       line_spans: __span
       pygments_lang_class: true
+  - pymdownx.emoji:
+      emoji_index: !!python/name:material.extensions.emoji.twemoji
+      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.inlinehilite
   - pymdownx.snippets
   - pymdownx.superfences:
@@ -71,67 +80,78 @@ markdown_extensions:
   - pymdownx.tilde
 
 nav:
-  - Home: /
-  - Apps: /apps/
-  - Streamarr Link: /link/
   - Documentation: docs.md
-  - Getting Started:
-    - Media and Game Streaming: getting-started/overview.md
-    - Installation: getting-started/installation.md
-    - Quick Start: getting-started/quick-start.md
-  - User Guide:
-    - Account & Login: user-guide/account.md
-    - Dashboard & Home: user-guide/dashboard.md
+  - Get started:
+    - Choose your setup: getting-started/overview.md
+    - Install the server: getting-started/installation.md
+    - First library: getting-started/quick-start.md
+    - Sign in: user-guide/account.md
+  - Your library:
+    - Home and navigation: user-guide/dashboard.md
     - Search: user-guide/search.md
-    - Movies & Shows: user-guide/movies.md
-    - Shows in Detail: user-guide/shows.md
+    - Movies: user-guide/movies.md
+    - Shows and episodes: user-guide/shows.md
     - Music: user-guide/music.md
+    - Books and audiobooks: user-guide/books.md
     - Games: user-guide/games.md
-    - Books: user-guide/books.md
-    - Streaming & Playback: user-guide/streaming.md
-    - Desktop App: user-guide/desktop.md
-    - Devices, Casting & Offline: user-guide/devices.md
-    - Lists & Collections: user-guide/lists.md
-    - Favorites: user-guide/favorites.md
-    - Viewing History: user-guide/history.md
-    - Watch Parties: user-guide/watch-parties.md
-    - Friends & Invites: user-guide/friends.md
-    - User Settings: user-guide/settings.md
+    - Favorites and ratings: user-guide/favorites.md
+    - Lists and playlists: user-guide/lists.md
+    - Viewing history: user-guide/history.md
+  - Playback and apps:
+    - Video player: user-guide/streaming.md
+    - Devices and offline files: user-guide/devices.md
+    - Android: user-guide/android.md
+    - Desktop: user-guide/desktop.md
+    - Personal settings: user-guide/settings.md
+  - Sharing:
+    - Friends and invites: user-guide/friends.md
+    - Watch parties: user-guide/watch-parties.md
     - Membership: user-guide/membership.md
-  - Administration:
-    - Server Administration: administration/overview.md
-    - MCP Access: administration/mcp.md
-    - Dashboard: administration/dashboard.md
-    - Libraries: administration/libraries.md
-    - Plugins: administration/plugins.md
-    - Indexers: administration/indexers.md
-    - Download Clients: administration/downloaders.md
-    - Requests and acquisition: administration/acquisition.md
+  - Manage the server:
+    - Admin navigation: administration/overview.md
+    - Dashboard and sessions: administration/dashboard.md
+    - System settings: administration/system-configuration.md
+    - Users and groups: administration/user-management.md
+    - Packages and vouchers: administration/membership.md
+    - Streamarr Link: administration/link.md
     - Transcoding: administration/transcoding.md
-    - Retro Game Streaming: administration/game-streaming.md
-    - Smart Collections & Overlays: administration/smart-collections.md
-    - Page Layouts: administration/page-layouts.md
+    - Game streaming: administration/game-streaming.md
+    - MCP access: administration/mcp.md
+  - Manage libraries:
+    - Libraries: administration/libraries.md
+    - Metadata providers: administration/plugins.md
+    - Indexers: administration/indexers.md
+    - Downloaders: administration/downloaders.md
+    - Requests and reports: administration/acquisition.md
+    - Collections and overlays: administration/smart-collections.md
+    - Page layouts: administration/page-layouts.md
     - Banners: administration/banners.md
-    - Users & Groups: administration/user-management.md
-    - Membership & Vouchers: administration/membership.md
-    - System Settings: administration/system-configuration.md
-    - Maintenance & Backups: administration/maintenance.md
+  - Operations:
+    - Deployment options: deployment/overview.md
+    - Maintenance and backups: administration/maintenance.md
     - Monitoring: administration/monitoring.md
   - Development:
-    - Development Setup: developer-guide/overview.md
-    - Versioning & Releases: developer-guide/releases.md
+    - Development environment: developer-guide/overview.md
+    - Versions and releases: developer-guide/releases.md
     - Android push: developer-guide/android-push.md
     - Desktop releases: developer-guide/desktop-release.md
     - Desktop playback: developer-guide/desktop-playback.md
-  - Deployment:
-    - Deployment Options: deployment/overview.md
+  - Screenshot credits: assets/screenshots/credits.md
 
 extra:
+  homepage: /docs/
   social:
-    - icon: fontawesome/brands/github
+    - name: Discord
+      icon: fontawesome/brands/discord
+      link: https://discord.gg/q2fNSBRNFC
+    - name: GitHub
+      icon: fontawesome/brands/github
       link: https://github.com/luebke-dev/streamarr
 
 copyright: Copyright &copy; 2024&ndash;2026 Streamarr Team
 
 extra_css:
   - stylesheets/extra.css
+
+extra_javascript:
+  - javascripts/navigation.js

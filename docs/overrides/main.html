@@ -4,3 +4,32 @@
   {{ super() }}
   {% include "social.html" %}
 {% endblock %}
+
+{% block header %}
+  <header class="md-header" data-md-component="header">
+    <nav class="md-header__inner md-grid" aria-label="Streamarr">
+      <label class="md-header__button md-icon" for="__drawer" title="Open navigation" aria-label="Open navigation" tabindex="0">
+        {% include ".icons/material/menu.svg" %}
+      </label>
+      <a class="doc-brand" href="/" aria-label="Streamarr home">
+        {% include "partials/logo.html" %}<span>Streamarr</span>
+      </a>
+      <a class="doc-home" href="{{ 'docs/' | url }}">Docs</a>
+      <div class="md-header__title" data-md-component="header-title">
+        {% include "partials/product-links.html" %}
+      </div>
+      {% if "material/search" in config.plugins %}
+        {% set search = config.plugins["material/search"] | attr("config") %}
+        {% if search.enabled %}
+          <label class="md-header__button md-icon" for="__search" title="Search documentation">
+            {% include ".icons/material/magnify.svg" %}
+          </label>
+          {% include "partials/search.html" %}
+        {% endif %}
+      {% endif %}
+      {% include "partials/palette.html" %}
+      {% include "partials/javascripts/palette.html" %}
+      {% include "partials/community-links.html" %}
+    </nav>
+  </header>
+{% endblock %}

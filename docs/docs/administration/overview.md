@@ -1,74 +1,43 @@
 ---
-description: Administer a Streamarr server. Manage libraries, user access, metadata sources, automated downloads and playback.
+description: Find the Streamarr administration pages for playback, downloads, libraries, permissions, game runtimes and server maintenance.
 ---
 
-# Manage your Streamarr server
+# Administration
 
-This section covers the administration features of streamarr.media. The admin area lives at `/admin` and is reachable via the **user menu (top right) → Administration**.
+Sign in with an administrator account. Open the account menu and select **Administration**, or open `/admin`. The **Home** link returns to your personal library.
 
-!!! note "Who can access the admin area?"
-    Only users with **superuser privileges** can open `/admin`. Regular permissions and groups control what users can see and play — they never grant admin access. See [Users & Groups](user-management.md).
+For a new server, follow the [setup assistant](../getting-started/quick-start.md). Completing it closes the installer. Make subsequent changes in the administration pages below.
 
-## First Steps as Admin
+## Check the server
 
-After [installation](../getting-started/installation.md), the setup wizard at `/install` creates your admin account. From there, a typical setup order is:
+| Menu | Use it to |
+| --- | --- |
+| [Dashboard](dashboard.md) | Check what is playing, what is downloading and how much of the catalog has files. |
+| [Active Sessions](dashboard.md#active-playbacks) | Inspect playback details and stop a media or game session. |
+| [Downloads](downloaders.md#monitoring-the-download-queue) | Inspect queued transfers and control the download queue. |
+| [System health](monitoring.md) | Review recent resource usage, disks and service checks. |
+| [Tasks and Logs](maintenance.md) | Inspect scheduled jobs, run a task or investigate a failure. |
 
-1. **Configure metadata providers** — TMDB/TVDB for movies and shows, IGDB for games, MusicBrainz/Spotify for music, OpenLibrary for books → [Plugins](plugins.md)
-2. **Enable libraries** for the media types you want to serve → [Libraries](libraries.md)
-3. **Add indexers** — Newznab/Torznab sources for automated release searching → [Indexers](indexers.md)
-4. **Set up download clients** — SABnzbd, Deluge, or the built-in torrent/usenet downloaders → [Download Clients](downloaders.md)
-5. **Review transcoding** — containerized FFmpeg settings and playback profiles → [Transcoding](transcoding.md)
-6. **Invite users** — create accounts, groups, permissions, and parental controls → [Users & Groups](user-management.md)
-7. **Customize the experience** — home page layouts, banners, curated content → [Page Layouts](page-layouts.md)
+## Manage content
 
-## Admin Areas
+Under **Libraries**, choose [Movies, Shows, Games, Music or Books](libraries.md). Each built-in library has its own options. Set a path that the server container can read before scanning.
 
-The tables below follow the four sections of the admin sidebar.
+| Content | What you control |
+| --- | --- |
+| [Requests and reports](acquisition.md) | Review user requests and reports, missing items, upgrades, trash and rules. |
+| [Lists](../user-guide/lists.md) and [Smart Collections](smart-collections.md) | Curate titles or fill lists from rules and sources. |
+| Poster Overlays | Choose the information added to poster artwork. |
+| Mass Operations | Apply changes to multiple items. Review the selection and take a backup first. |
+| [Page Layouts](page-layouts.md) and [Banners](banners.md) | Choose which sections and notices users see. |
 
-### Monitoring & Queues
+## Manage access
 
-| Menu item | What it does | Documentation |
-|-----------|--------------|---------------|
-| **Dashboard** | System health, active streams, downloads, user stats, library sizes, storage | [Dashboard](dashboard.md) |
-| **Downloads** | Live download queue with progress and speed | [Download Clients](downloaders.md) |
-| **Active Sessions** | Running transcoding/streaming sessions | [Monitoring](monitoring.md) |
+- [Users, Groups and Invites](user-management.md) control who can sign in and what they can use.
+- **Devices** lists signed-in clients. **Parties** lists [watch parties](../user-guide/watch-parties.md).
+- [Subscription Packages and Vouchers](membership.md) appear when subscriptions are enabled.
 
-### Libraries
+## Configure services
 
-Each library type (Movies, Shows, Games, Music, Books) has its own settings page, covering paths, metadata, quality profiles, and release scoring. See [Libraries](libraries.md).
+In **Playback & Streaming**, open [Transcoding](transcoding.md) for video conversion, [Game Runtimes](game-streaming.md) for Lightrays or [Streamarr Link](link.md) for optional hosted services.
 
-### Users & Curation
-
-| Menu item | What it does | Documentation |
-|-----------|--------------|---------------|
-| **Users** / **Groups** | Accounts, groups, permissions, parental controls | [Users & Groups](user-management.md) |
-| **Invites** | Invitation-based registration | [Users & Groups](user-management.md) |
-| **Devices** | Registered devices across all users | [Users & Groups](user-management.md); user side: [Devices, Casting & Offline](../user-guide/devices.md) |
-| **Lists** | Browse and manage all user and system lists by type, visibility, and owner | [Smart Collections & Overlays](smart-collections.md) |
-| **Smart Collections** | Rule-based lists populated automatically from external sources (Trakt, IMDb, Letterboxd, …) on a cron schedule | [Smart Collections & Overlays](smart-collections.md) |
-| **Poster Overlays** | Composite badges (4K, HDR, streaming logos, …) onto posters via conditional templates | [Smart Collections & Overlays](smart-collections.md) |
-| **Mass Operations** | Rule-based bulk metadata edits (genres, studios, sort titles, …) | [Smart Collections & Overlays](smart-collections.md) |
-| **Page Layouts** | Configure home and library page sections | [Page Layouts](page-layouts.md) |
-
-### System
-
-| Menu item | What it does | Documentation |
-|-----------|--------------|---------------|
-| **Banners** | System-wide announcements shown to users | [Banners](banners.md) |
-| **Subscription Packages** | Plans users can subscribe to via Stripe, with group assignments | [Membership & Vouchers](membership.md) |
-| **Vouchers** | Redeemable membership codes, batch creation and CSV export | [Membership & Vouchers](membership.md) |
-| **Settings** | Site name, public URL, sign-in, subscriptions, invitations, friends, permissions, favorites automation and backups | [System Settings](system-configuration.md) |
-| **Transcoding** | FFmpeg transcoding configuration | [Transcoding](transcoding.md) |
-| **Downloaders** | Download client connections | [Download Clients](downloaders.md) |
-| **Indexers** | Newznab/Torznab indexer management | [Indexers](indexers.md) |
-| **Metadata** | Metadata provider configuration | [Plugins](plugins.md) |
-| **Game Runtimes** | Game environments, default image, compositor, TURN and session limits | [System Settings](system-configuration.md); hosting: [Deployment](../deployment/overview.md) |
-| **Tasks** | Manually trigger background tasks and inspect run history | [Maintenance & Backups](maintenance.md) |
-| **Logs** | Transcoding session logs and filterable activity logs (event type, severity, entity, date) | [Monitoring](monitoring.md) |
-| **Parties** | Overview of active watch parties and connected users | [Monitoring](monitoring.md); user side: [Watch Parties](../user-guide/watch-parties.md) |
-
-!!! tip "Some entries are conditional"
-    **Subscription Packages** and **Vouchers** only appear in the sidebar while subscriptions are enabled under **Settings → Subscriptions & Payments**. When disabled, all users have unrestricted access and subscription UI is hidden.
-
-!!! warning "Back up before bulk changes"
-    Mass operations, overlay re-renders, and database restores affect many items at once. Export a settings or database backup first — see [Maintenance & Backups](maintenance.md).
+In **System**, use [Settings](system-configuration.md) for the server address, sign-in, permissions, automation and backups. [Metadata](plugins.md) supplies catalog information. [Indexers](indexers.md) find releases. [Downloaders](downloaders.md) transfer files. Configure only the services you intend to use.

@@ -4,31 +4,19 @@ description: Stream PC and retro games from your server with Lightrays. Play on 
 
 # Games
 
-streamarr.media includes a full games library with IGDB metadata — and you don't install anything to play: games run on the server and stream to your browser, Android app or desktop app via **Lightrays**, streamarr.media's cloud-gaming service.
+[Lightrays](../administration/game-streaming.md) runs games on your server and sends video and sound to your device. You need a configured game, a compatible runtime and permission to play. A catalog entry from IGDB supplies artwork and details only.
 
-## The Games Library
+## The games library
 
 Open **Games** to launch a title or pick up a recent game under **Continue Playing**. Your library can also show new arrivals, platforms, favorites and trending games from IGDB.
 
 [![Red Dead Redemption 2 and a row of recent games including World of Warcraft Forever and Age of Empires IV](../assets/screenshots/previews/games-800.webp)](../assets/screenshots/games.jpg)
 
-!!! note "The games page needs its own layout"
-    Browse pages only use a layout whose **Library** field points at their library, and a fresh install only seeds the `home` layout. The `home` sections are built for video (a trending carousel, genre rows, trailers), so a games library that falls back to `home` shows nothing. Create a layout for the games library and bind it, or use the pencil button in the page toolbar to add sections in place. See [Page Layouts](../administration/page-layouts.md).
+If the Games page has no rows, try [Search](search.md). An administrator can [assign a layout](../administration/page-layouts.md) to the Games library and add sections there. The pencil appears on editable library pages and Home.
 
-Games also show up in the global [search](search.md) with their own results section, and can be added to [lists](lists.md) and marked as [favorites](favorites.md) just like movies and shows.
+[IGDB](../administration/plugins.md) provides game descriptions, covers, screenshots, release dates, genres, platforms, studios and ratings. What you see depends on the matched title.
 
-### Metadata
-
-Game metadata comes from the **Internet Game Database (IGDB)** and includes:
-
-- Title and description
-- Cover art and screenshots
-- Release date
-- Genres and platforms (shown as chips with platform logos on the detail page)
-- Developers and publishers
-- Ratings and game modes
-
-## Playing a Game
+## Playing a game
 
 1. Open a game's detail page and press **Play**.
 2. Choose the resolution for this session. The picker starts with your device preference. Changing it here leaves that preference intact.
@@ -39,60 +27,49 @@ Game metadata comes from the **Internet Game Database (IGDB)** and includes:
 
     If an existing session started in ultrawide format, save your progress and start a new session to change the aspect ratio. Reconnecting can scale the video but keeps the original virtual display.
 
-!!! note "Download & play"
-    If the version you picked isn't stored on the server yet, streamarr.media starts downloading it and shows the same waiting screen used for movies and episodes: *"The game is downloading — this can take a moment."* The game launches automatically once the download finishes.
-
-!!! tip "Steam games"
-    Games that run on the Steam runtime open in Steam's Big Picture interface inside the stream. You only need to sign in to Steam once — your login and game data are kept per user and shared across all your Steam game sessions.
+**Download & play** depends on the platform, permissions and configured sources. For PC games, the server needs a working launcher or direct game entry. You may still need to sign in to a game store inside the session.
 
 ## Choosing a client
 
-These features describe the current development build. On Linux the native game video and controls share the main Streamarr window. See the [desktop guide](desktop.md#games) for dependencies and shortcuts.
+Choose a client for the available controls and codecs. All three can join a running game, play music or a video alongside it, adjust the two volumes separately and display connection diagnostics. Some options below require a recent client and server.
 
-| Feature | Android app | Native desktop | Browser |
-| --- | --- | --- | --- |
-| Game video | Android WebRTC with WebView fallback | GStreamer and SDL2 | Browser WebRTC |
-| LightRays codec selection | H.264, HEVC or AV1 depending on hardware | Auto, H.264, HEVC, HEVC 4:4:4 or AV1 with compatible plugins | H.264 by default |
-| Active game preview and join from a live card | Yes | Yes | Yes |
-| Take over from a notification | Yes, when a slot is free | Native notification actions where supported | No notification action |
-| Keep playing on a second device | Up to two devices per session | Same limit | Same limit |
-| Disconnect choice | Keep active or end session | Same options | Same options |
-| Physical gamepad and vibration | Android input | SDL2 | Gamepad API, browser dependent |
-| Virtual sticks, stick lock, trackpad and keyboard | Touch controls | Control panel | Touch devices with a coarse primary pointer |
-| Default and per-game control profiles | Yes | Control panel | Touch controls |
-| Guide button and D-pad navigation of the in-game toolbar | Yes | Guide opens the control panel | When the browser exposes Guide |
-| Fullscreen and match resolution | Yes | Yes | Yes |
-| Automatic bitrate changes based on packet loss | Optional | Optional | Optional |
-| Stream diagnostics | Tap status area | Click status area in panel | Click status area |
-| Clock, session duration and phone or controller battery | Android toolbar, battery when reported | Clock and duration | Clock and duration |
-| Watch a movie or series while playing | In-game video | Embedded on Linux or a separate player window depending on build | Video.js overlay |
-| Move and resize video | Drag and layout editor | Control panel and embedded player | Drag and layout editor |
-| Seek, change episode or skip marked segments | Yes | Yes | Yes |
-| Automatic next episode and available audio or subtitle tracks | Automatic next episode and track selection | Automatic next episode and track selection | Automatic next episode only |
-| Music from the in-game media picker | Yes | Yes | Yes |
-| Separate game and media levels | Mixer with Android volume controls | Game and media sliders | Game and media sliders |
-| Lower game audio during dialogue | Optional | Optional | Unavailable |
-| Session notifications and inactivity reminders | With notification access and server settings | System alerts while the app runs | No |
+=== "Android"
 
-For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the LightRays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
+    The [Android app](android.md) uses native WebRTC with WebView fallback. Hardware support determines whether you can use H.264, HEVC or AV1. Play with a controller or customize the on-screen gamepad, sticks, trackpad and keyboard.
+
+    Tap the status area for diagnostics. The toolbar also shows phone and controller battery levels when available. Android notifications let you return to games running on another device.
+
+=== "Desktop"
+
+    The [desktop app](desktop.md#games) uses GStreamer and SDL2. Choose Auto, H.264, HEVC, HEVC 4:4:4 or AV1 where the encoder and decoder support them. The Linux build keeps the game, controls and companion video in the same window.
+
+    Use **Guide** or **Ctrl + Alt + Shift + M** to open the controls. Click the status area for diagnostics. Desktop alerts depend on the operating system and require the app to be running.
+
+=== "Browser"
+
+    The browser uses WebRTC and defaults to H.264. Click the game for mouse capture or use a gamepad. Button mapping and vibration depend on the browser. Touch controls appear on devices with a coarse primary pointer.
+
+    Press **Ctrl + M** to show the toolbar. Click the status area for diagnostics. To rejoin from another browser, open the live card on Home.
+
+For **5120 × 1440**, use the [native desktop HEVC path](desktop.md#ultrawide-screens) with a compatible host and decoder. Streamarr currently limits the Lightrays H.264 encoder path to 4096 pixels wide. Check the incoming resolution in diagnostics.
 
 ### Switch devices during a game
 
-Open **Continue Watching** on another device signed in to the same account. A game and its picture-in-picture video share a colored frame with a link icon in the middle. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
+Open **Continue** on another device signed in to the same account. A game and its picture-in-picture video share a colored frame with a link icon in the middle. Select the live game card to **join** the existing game. Both devices can send input. A third device cannot connect while both slots are occupied.
 
 [![A single frame connects a live game on the left with its episode on the right](../assets/screenshots/previews/paired-session-800.webp)](../assets/screenshots/paired-session.jpg)
 
 A pulsing multicolor frame marks a running game. With reduced motion enabled the frame stays still. Selecting the card keeps the first device connected and moves sound and picture-in-picture playback to the joining device. Open **Connected devices** in the game toolbar to move sound and PiP back or disconnect the other player. Both devices must run a compatible version. The other player needs to be reachable to process a disconnect. If contact is lost, the remaining player can recover audio after about 12 seconds.
 
-To replace that connection, choose **Take over** in the Android notification or the desktop in-app alert.
+To move a session instead of sharing it, choose **Take over** in the Android notification or a supported desktop notification.
 
-During a takeover, the original device stays connected until the new player reports its first frame. LightRays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
+During a takeover, the original device stays connected until the new player reports its first frame. Lightrays then releases held keys, mouse buttons and controller inputs from the old device. When two devices play together, disconnecting one preserves controls still held by the other.
 
-LightRays fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
+Lightrays fits the outgoing video to each device’s display or selected streaming resolution. It keeps the original aspect ratio and leaves the game and virtual monitor at their existing resolution. For example, a 5120 × 1440 game fits a 1920 × 1080 screen as 1920 × 540 with bars above and below. Moving back to a larger display can recover detail up to the source resolution and codec limit.
 
-On desktop, closing the game window or pressing **Ctrl+Alt+Shift+Q** opens the same dialog. In a browser, use **Disconnect** or navigate back within Streamarr. Closing the browser tab bypasses the dialog. **End session** stops the game for everyone connected.
+On desktop, use **Ctrl + Alt + Shift + Q** to choose whether to disconnect or end the session. In a browser, use **Disconnect** or navigate back within Streamarr. Closing the browser tab bypasses the dialog. **End session** stops the game for everyone connected.
 
-On Android, use **Take over** in the notification to replace the other connection. The notification also lets you end your own session. The persistent notification stays hidden when this phone is the only connected device. The administrator controls the inactivity reminder separately.
+Android can also end your own session from the notification. Check which devices are still connected first.
 
 | What you want to keep | What happens when you switch |
 | --- | --- |
@@ -106,20 +83,17 @@ The device playing audio reports progress every 2.5 seconds and when you pause, 
 
 ### Android push notifications
 
-Android automatically registers for media session updates at sign-in and for game session updates when the account has gaming access. Allow notifications in Android to see session cards.
+When a game runs on another device, the Android notification can take you back to it. The game notification is separate from system media controls. If the phone is your only connected game client, the persistent game notification can stay hidden. Check [the Android guide](android.md) for notification permissions and build differences.
 
-- **Direct** maintains a WebSocket to your server and shows a silent Android connection notification. This connection indicator is separate from the game card. No Google services are required.
-- **Firebase** receives an update signal through the push bridge. The official bridge is free for self-hosted users, with up to 500 notifications per device token per day, resetting at midnight UTC. No Link subscription is required. The phone loads the session details and preview directly from your server. It must still be able to reach the server outside your home network.
-
-If push is unavailable, the app continues periodic checks. Android may defer these in the background. After a force stop, open the app again.
-
-## Controls During a Session
+## Controls during a session
 
 On supported hardware, choose up to **120 FPS** in the game stream settings. The status area shows the current frame rate, latency and bitrate. A high refresh rate display, a fast decoder and enough bandwidth help maintain the target.
 
 [![A Pixel showing the touch gamepad and a 120 FPS game stream](../assets/screenshots/previews/rdr-android-touch-800.webp)](../assets/screenshots/rdr-android-touch.jpg)
 
-Tap the gamepad icon to hide the touch controls. When a movie or episode is playing alongside the game, its playback controls sit just below the main toolbar.
+Tap the gamepad icon to hide the touch controls. Choose **Media** to play a movie, episode or music. The media controls dock below the main toolbar. Use them to seek, change episodes or skip marked segments. When a series continues, the next episode starts automatically.
+
+Drag the companion video to move it. Use the layout editor to resize it, and lock the layout to keep it in place. Android and desktop can also select available audio and subtitle tracks and lower game volume during dialogue.
 
 [![An episode plays over the game with the touch controls hidden](../assets/screenshots/previews/rdr-android-pip-800.webp)](../assets/screenshots/rdr-android-pip.jpg)
 
@@ -131,7 +105,14 @@ Open the sliders icon and expand **Game toolbar** to choose which details and sh
 
 Android offers two optional limits under **Save energy**. Battery Saver, severe thermal stress or a battery level of 20% or less while unplugged can limit the game to 30 FPS and 8 Mbit/s. A separate slider limits game bitrate on cellular networks. Both are off by default. When conditions change, the player restores your configured limits.
 
-Use **Media** for video or music and **Volume** to balance game and media audio. Automatic bitrate uses the stream resolution and frame rate. At 60 FPS the default is 10 Mbit/s for 720p, 20 Mbit/s for 1080p and 40 Mbit/s for 1440p. A manual target overrides this calculation. **Adaptive bitrate** reduces the target after two consecutive samples with at least 2% packet loss or one sample with at least 10% loss. After a reduction it waits two samples before cutting again. Below 75% of the target, six healthy samples restore a quarter of the gap. Closer to the target, it increases by 5% of the configured bitrate after 12 healthy samples. Recovery requires less than 0.5% loss and advancing frames when frame counts are available. Live bitrate changes require a compatible host encoder.
+Use **Media** for video or music and **Volume** to balance game and media audio.
+
+At 60 FPS the automatic bitrate starts at 10 Mbit/s for 720p, 20 Mbit/s for 1080p and 40 Mbit/s for 1440p. A manual target overrides this calculation. Leave adaptive quality enabled for an unstable connection. The client can lower the bitrate during packet loss and gradually restore it when the stream recovers. Live changes require a compatible host encoder.
+
+??? info "How bitrate recovery works"
+    Two consecutive samples with at least 2% packet loss or one with at least 10% trigger a reduction. The client waits two samples before cutting again. A healthy sample has less than 0.5% loss and advancing frames when frame counts are available.
+
+    Below 75% of the target, six healthy samples restore a quarter of the gap. Closer to the target, 12 healthy samples increase the bitrate by 5% of the configured target.
 
 ### Controller and touch input
 
@@ -141,7 +122,6 @@ When you switch apps on Android, the system picture-in-picture window shows the 
 
 On Android the controls can reach both edges of the screen, including the camera side. Increase the horizontal inset in the layout settings if the camera covers a button. In the native desktop window, **Guide** opens the control panel. Use either stick or the D-pad to navigate, **A** to select and **B** to go back. Press **Guide** again to return to the game. In browsers that reserve **Guide**, use **Ctrl+M** to toggle the toolbar.
 
-
 In a browser, focus the stream and press a controller button. If the right stick moves the camera and also activates a shoulder button, check whether a controller remapper is running. Streamarr sends stick movements, shoulder buttons and analog trigger pressure separately. The [desktop app](desktop.md#gamepads) uses SDL2 for controller input.
 
 On a touchscreen with a coarse primary pointer, open the stream toolbar to show or hide the on-screen gamepad. A connected controller takes priority and hides the touch controls. You can steer with both thumbs and hold a shoulder button or trigger at the same time. Switching away from the stream releases held controls.
@@ -150,40 +130,39 @@ On a touchscreen with a coarse primary pointer, open the stream toolbar to show 
 
 Open the touch control settings and switch from the default layout to the current game. Move the D-pad and face buttons as groups, resize controls or set the stick lock threshold. Save the layout to reuse it when the game starts. Signed-in users can sync these profiles across clients. Changing an individual game layout leaves the default intact.
 
-## Gaming Settings
+## Gaming settings
 
-Under [User Settings](settings.md) you'll find two sections that only affect game streaming:
+Use **Settings → Cloud Gaming** for video and network preferences, input settings and **Broadcast and session**. The options vary by client. Change the device defaults there, then use a game-specific profile for exceptions. [Desktop shortcuts](desktop.md#in-game-shortcuts) include **Ctrl + Alt + Shift + M** to switch between the toolbar and the captured mouse.
 
-- **Cloud Gaming** — choose your **Keyboard Layout** and **Mouse Speed** for streaming sessions.
-- **Controller** — gamepad behaviour for retro game sessions: **Analog stick deadzone** and **D-Pad mode** (D-Pad, left analog stick, or right analog stick).
+## Availability and limits
 
-Changes apply to your next session.
+Treat game video as SDR. Choosing 120 FPS, HEVC or AV1 does not enable HDR. The [video player](streaming.md#hdr-playback) has separate HDR support.
 
-## Availability & Limits
+A game can stay active on the server after the last device disconnects. Where **Session without connected devices** is available, set how long the game and any broadcast may continue. The broadcast timeout cannot exceed the game timeout. A shorter server limit still applies.
 
-!!! warning "Server-side feature"
-    Cloud gaming has to be set up by your administrator (it needs a GPU-equipped streaming service). Administrators configure ROM folders, BIOS files, and emulator cores in [Retro Game Streaming](../administration/game-streaming.md). They can also limit how many game streams your account may run at once, or disable game streaming for an account entirely, and on servers with paid plans it may be part of a specific [membership](membership.md) tier. If **Play** fails with a permission error, contact your admin.
+!!! warning "Leaving a game running can keep it public"
+    Check **When leaving the game running** before disconnecting. Use the broadcast stop action first if you want to stop publishing while the game stays open. Use **End session** to stop the game for all connected devices. Save in the game before ending it.
 
-## Broadcast a game on Twitch
+## Broadcast a game
 
-Open **Settings → Gaming → Twitch** and choose **Connect with Twitch**. Confirm the displayed code on Twitch. If the button is missing, ask your admin to [configure the public client ID](../administration/game-streaming.md#twitch-account-linking). You can also use a manual stream key for broadcasting only.
+Open **Settings → Cloud Gaming → Broadcast and session**. The account panel shows the integration available on your server. To start from the game, use the broadcast icon on the toolbar. When configured, you can choose **Yes**, **No** or **Ask every time** for automatic start. You can also open chat automatically and adjust how long messages stay visible.
 
-When you link an account, two switches control automatic updates. The first sets the title to the game name and changes the category only on a unique match. The second replaces the current Twitch tags with tags based on the title and genres. Both are enabled by default. Changes persist on Twitch after the broadcast ends.
+### Twitch
 
-In the game toolbar, select **Twitch** to open the controls. **Go live** publishes game video and game audio from the server. **Sending** indicates an active upload. **LIVE** means Twitch has also reported the linked channel online. Choose **Stop** to end the broadcast.
+Choose **Connect with Twitch** and follow the authorization prompt. An administrator may need to [set the public client ID](../administration/game-streaming.md#twitch-account-linking). If the account panel offers a stream key, it supports broadcasting without the linked account features. Keep the key private.
 
-**Chat** shows incoming messages locally. Your chat overlay, companion media, touch controls and microphone stay out of the broadcast.
+A linked account can update the title, category and tags. Review the settings before going live. The category needs a matching game. Metadata changes can remain after you stop.
 
-## Next Steps
+Select **Go live** to send game video and game audio from the server. **Sending** confirms an upload. Check the linked channel’s live status to confirm publication. Companion video, local chat and touch controls stay on your own screen.
 
-- [Streaming & Playback](streaming.md) — how video streaming works
-- [Lists & Collections](lists.md) — organize games into lists
-- [User Settings](settings.md) — all per-user preferences
+### ContentCreatorr
 
-## Facecam and microphone with ContentCreatorr
+On a server configured for ContentCreatorr, Streamarr supplies the game input. The studio controls the public program and destinations. Stopping this input can leave a fallback program on air. Check the destination if you need to stop publication completely.
 
-During a live ContentCreatorr game broadcast, open the broadcast bar and select the camera or microphone icon. Grant the requested permission on that device. Both start off. Select the same icon again to stop sharing. A red indicator remains visible while the bar is hidden. Use headphones to prevent microphone pickup of game audio.
+### Facecam and microphone { #facecam-and-microphone-with-contentcreatorr }
 
-ContentCreatorr adds the facecam in the upper right and mixes your microphone into the public program, including enabled recordings and clips. The local game view shows a preview of the same camera crop, even when the controls hide. The preview lets touches pass through and moves aside for the media window. Its placement does not change the public broadcast. Switching apps, entering Android system picture-in-picture or ending the stream stops sharing. Enable the inputs again when you return. The feature requires the configured studio owner and a secure app or browser context.
+During a ContentCreatorr broadcast, select the camera or microphone in the broadcast bar and grant permission on this device. Both inputs start off. Use the same buttons to stop sharing. On desktop, select devices and use **Test locally** under **Settings → Cloud Gaming → Broadcast and session → Camera and microphone**.
 
-**Settings → Gaming → ContentCreatorr → Remove facecam background** is enabled by default for the next camera activation. The local preview always shows the original camera crop. ContentCreatorr receives that crop, removes the background on the server, and blends the foreground into the broadcast and its recordings. No extra video stream is downloaded for the preview. Keep sensitive items out of view because segmentation can make mistakes. Update ContentCreatorr first, as older servers cannot accept background removal requests.
+The preview shows your local camera crop. The studio scene controls placement on the public output. Camera and microphone can also appear in recordings and clips. Check the sharing indicator when you return to the game.
+
+Use **Remove facecam background** in the ContentCreatorr panel for the next camera activation. The studio receives the original crop and removes the background on the server. The local preview still shows the background. Keep sensitive items out of view because segmentation can miss details.

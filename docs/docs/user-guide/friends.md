@@ -2,12 +2,9 @@
 description: Connect with friends on your Streamarr server and manage friend requests.
 ---
 
-# Friends & Invites
+# Friends and invitations
 
-streamarr.media has a built-in social layer: add other users on your server as **friends**, and bring new people on board with personal **invite links**. Friends and invites live on two separate pages, both reached from the user menu in the top-right corner.
-
-!!! note "Availability"
-    Both features are controlled by your administrator. The **Friends** and **Invite Friends** entries only appear in the user menu when the corresponding feature is enabled on the server.
+Use **Friends** if someone already has an account on your server. Use **Invite Friends** if they need an account. Your administrator controls which options appear in the account menu.
 
 ## Friends
 
@@ -18,7 +15,7 @@ Open **User menu → Friends** (or navigate to `/friends`).
 1. In the **Add Friend** card, enter the email address the other person uses on this server.
 2. Click **Send Friend Request**.
 
-If something is off, the form tells you right away — for example when no user exists with that address, a request is already pending, or you are already friends. Your friend will see the request the next time they use streamarr.media.
+If something is off, the form tells you right away — for example when no user exists with that address, a request is already pending, or you are already friends. Your friend will see the request the next time they use Streamarr.
 
 ### Handling requests
 
@@ -34,7 +31,7 @@ Accepted friends are listed with their avatar, display name, and email address. 
 | Feature | What it does |
 |---------|--------------|
 | **Friends' Parties** | Active watch parties of your friends show up in the watch-party menu, ready to join with one click — see [Watch Parties](watch-parties.md) |
-| **Friends are watching** | Friend activity feeds your personal recommendations, including a *"Friends are watching"* row — see [Dashboard & Home](dashboard.md) |
+| **Friends are watching** | Friend activity feeds your personal recommendations, including a *"Friends are watching"* row — see [Home and libraries](dashboard.md) |
 | **Instant friendship on invites** | Anyone who registers through your invite link becomes your friend automatically |
 
 ## Invites
@@ -75,8 +72,8 @@ To revoke an invite, click the trash icon and confirm — the link stops working
 
 ### What the invited person sees
 
-1. Opening the link leads to the registration page, which validates the invite and shows who sent it and until when it is valid.
-2. They fill in their details and create an account — see [Account & Login](account.md).
+1. Opening the link leads to [registration](account.md#create-an-account-with-an-invitation), where Streamarr checks that the invitation is valid.
+2. They fill in their details and create an account.
 3. The invite switches to **Accepted**, with their name in the **Accepted by** column.
 
 !!! tip "Instant friends"
@@ -85,5 +82,5 @@ To revoke an invite, click the trash icon and confirm — the link stops working
 ## Next steps
 
 - [Watch Parties](watch-parties.md) — watch together with your friends
-- [Dashboard & Home](dashboard.md) — where friend-based recommendations appear
+- [Home and libraries](dashboard.md) — where friend-based recommendations appear
 - [User Settings](settings.md) — profile, language, and playback preferences

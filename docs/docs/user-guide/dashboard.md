@@ -1,90 +1,40 @@
 ---
-description: Customize your Streamarr home screen and find recently added titles, favorites and unfinished movies and episodes.
+description: Find your next episode, continue an album or rejoin a game from Home. Choose which rows appear and in what order.
 ---
 
-# Dashboard & Home Page
+# Home and libraries
 
-Open **Home** to pick up a game or episode where you left off. Your administrator can arrange the rows and carousels on Home and in each library.
+**Home** brings the libraries you can access together. Open a library to focus on one kind of media. For example, the recommendations in **Music** stay within music.
 
-[![Family Guy above the Continue row with World of Warcraft Forever and Stargate Universe](../assets/screenshots/previews/home-800.webp)](../assets/screenshots/home.jpg)
+[![Home with a featured show and a Continue row for a game and an episode](../assets/screenshots/previews/home-800.webp)](../assets/screenshots/home.jpg)
 
-## Home Page Sections
+## Continue
 
-Depending on how your instance is configured, the home page can contain any combination of these sections, in any order:
+The row changes as you watch, listen, read or play. Its name can change in a single library, for example to **Continue Listening**.
 
-| Section | What it shows |
-|---------|---------------|
-| **Hero Carousel** | Full-width rotating showcase with backdrop art, title, and a play button. Fed by trending titles, a specific list, or a dynamic search. Rotates automatically and pauses while you hover over it. |
-| **Continue** | Resume a movie, an episode or a game from the same row. |
-| **Specific Genre** | A row of media from a single genre (e.g. Action, Comedy). |
-| **All Genres** | One row per genre, generated automatically from your libraries. |
-| **List** | The contents of a curated list — for example a trending list or a [smart collection](../administration/smart-collections.md). |
-| **Dynamic Search** | A row driven by a saved search query and filters (media type, genre, year range, availability, sort order, and more). |
-| **Latest Items** | The most recently added items, newest first. |
-| **Favorites** | Your [favorited media](favorites.md) as a poster row. |
-| **Platforms** | Game platforms with their logos — click one to browse its games. |
-| **Trailers** | Titles with trailers, ready to explore. |
+| Card | Where it takes you |
+| --- | --- |
+| Movie or episode | Resume at the saved position. After a completed episode, the next available episode can take its place. |
+| Music | In the current app, select the cover to open the album, or the artist if the song has no album. Press play to resume the last track in that group. |
+| Book or audiobook | Return to your saved reading or listening position. |
+| Game | Rejoin a running session. An active session has a pulsing border. |
 
-Each section can carry a custom title, and most can be limited to a maximum number of items.
+When you play a game and watch a video alongside it, Streamarr can show the two cards together. You can still open each one separately.
 
-!!! note "Layouts are shared"
-    Everyone on the server sees the same arrangement of sections. **Continue** and **Favorites** show your own titles.
+[![A connected game and video session on Home](../assets/screenshots/previews/paired-session-800.webp)](../assets/screenshots/paired-session.jpg)
 
-### Library Page Layouts
+For older items, open [Viewing History](history.md).
 
-Every library page (Movies, Shows, Games, Music, Books) can have its own layout with its own sections. If a library has no layout of its own, it falls back to the **Home** layout.
+## Change your Home rows
 
-## Editing Layouts (Administrators)
+1. Open **Settings → Home**.
+2. Choose the rows to show and use the arrows to move them up or down.
+3. Select **Save**. To return to the server's layout, select **Reset** and then **Save**.
 
-Administrators can rearrange any page directly in place:
+These preferences apply to your account. Administrators can [edit the shared layout](../administration/page-layouts.md) on Home and library pages, including featured titles, collections and genre rows.
 
-1. Click the **pencil icon** in the toolbar (visible to admins only) — the tooltip reads **Edit Layout**.
-2. In edit mode, every section gains a toolbar:
-    - **Move up / Move down** — reorder sections with the arrow buttons
-    - **Toggle** — temporarily disable a section without deleting it (it is marked *Disabled* and hidden for users)
-    - **Pencil** — open the configuration dialog (section type, optional title, data source, filters, max items)
-    - **Delete** — remove the section after a confirmation
-3. Use the **Add Section** buttons between sections (and at the end of the page) to insert new ones exactly where you want them.
-4. Click the pencil icon again (**Exit Edit Mode**) when you are done.
+## Find your way around
 
-If a page has no layout yet, admins see a *"No layout configured for this page. Create one?"* prompt with a **Create Layout** button. Layouts can also be managed centrally under **Admin → Page Layouts** — see [Page Layouts](../administration/page-layouts.md).
-
-## Navigation
-
-### Sidebar (Main Menu)
-
-Open the menu via the hamburger icon in the top left:
-
-- **Home** — back to the home page
-- **History** — your [viewing history](history.md)
-- **Libraries** — the libraries enabled on your server that you have access to (e.g. Movies, Shows, Games, Music, Books)
-- **My Lists** — your personal [lists](lists.md), with filter tabs by list type and a **+** button to create a new list
-
-### Toolbar
-
-The toolbar at the top contains:
-
-- **Menu button** — opens the sidebar
-- **Site name** — the name of your instance
-- **Watch party button** — create or join [watch parties](watch-parties.md)
-- **Remote control** — control playback on your other signed-in [devices](devices.md)
-- **User menu** — settings, membership, friends, admin area, log out
-- **Search** — opens the global search
-
-!!! tip "Quick search"
-    Press `/` anywhere to jump straight into the search. Type at least two characters to get live suggestions, and press `Escape` to close it again. See [Search](search.md) for details.
-
-### Global Banners
-
-Admins can display system-wide banners at the top of every page — for example for maintenance announcements or news.
-
-## Audio Player
-
-When you play music, a persistent audio player appears at the bottom of the screen and keeps playing while you browse. See [Music](music.md).
-
-## Next Steps
-
-- [Movies & Shows](movies.md) — discover and play media
-- [Search](search.md) — find anything in your libraries
-- [Lists & Collections](lists.md) — curate your own rows
-- [Streaming & Playback](streaming.md) — how playback works
+- On a phone, use **Home**, **Search** and **Library** in the bottom bar. Open **Library** to find your libraries, lists and history.
+- On a larger screen, use the library links and the side menu. Select the magnifying glass or press `/` to [search](search.md).
+- Open the account menu for [Settings](settings.md). The [audio player](music.md#the-audio-player) stays available while you browse.

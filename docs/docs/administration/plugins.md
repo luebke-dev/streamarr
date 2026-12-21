@@ -1,85 +1,39 @@
 ---
-description: Connect and test metadata providers for movies, series, music, books and games in Streamarr.
+description: Choose metadata providers for artwork, cast, credits, music and books. Test provider access and troubleshoot missing Streamarr details.
 ---
 
-# Plugins & Metadata Providers
+# Metadata providers
 
-"Plugins" in streamarr.media covers two things today:
+Open **Administration → Metadata** or use **Metadata** during setup. These services supply information about your media. File searches and transfers use [indexers](indexers.md) and [downloaders](downloaders.md).
 
-1. **Metadata providers** — external services (TMDB, TheTVDB, IGDB, Spotify, MusicBrainz, Shazam) that supply titles, artwork, descriptions, and identification. These are configured in the admin UI.
-2. **The plugin package registry** — a metadata-only record of plugin repositories and package lifecycle state, managed via the API and displayed read-only in the admin UI.
+## Choose a source
 
-!!! warning "No executable plugins"
-    streamarr.media does **not** download or execute plugin code. The plugin registry stores repository, lifecycle, capability, and notification metadata only. Library types (movies, shows, music, games, books) are built into the server and cannot be installed or removed.
+| Provider | What it supplies | What to enter |
+| --- | --- | --- |
+| Local NFO / Artwork | Information and artwork alongside existing files | No provider account |
+| TMDB | Movie and TV details, artwork, translations and cast | API read access token in the API key field |
+| TheTVDB | Series information | API key and a subscriber PIN if applicable |
+| IGDB | Games, platforms and artwork | Twitch developer client ID and secret |
+| MusicBrainz | Artists, albums, recordings and release tracklists | No credentials |
+| Spotify | Optional artist, album and track metadata | Client ID and secret |
+| Shazam | Music identification from video audio | No credentials |
 
-## Metadata Providers
+[Books](../user-guide/books.md) also use Open Library and local book metadata. Open Library is integrated into the book search flow. Spotify does not supply audio files for the music player. For local albums, start with [file organization](../user-guide/music.md#organize-files).
 
-Navigate to **Admin** → **Metadata Providers**. Each provider appears as an expandable entry with a status chip: **Configured**, **Not Configured**, or **No Config Needed**.
+## Configure and test
 
-| Provider | Supplies metadata for | Credentials required |
-|----------|----------------------|----------------------|
-| **TMDB** | Movies & TV shows | API Key (Bearer token) |
-| **TheTVDB** | TV shows | API Key, optional Subscriber PIN |
-| **IGDB** | Games | Twitch Client ID + Client Secret |
-| **Spotify** | Music (artists, albums, tracks) | Client ID + Client Secret |
-| **MusicBrainz** | Artists, albums, recordings and release tracklists | None |
-| **Shazam** | Song identification from audio | None |
+1. Expand the provider. Check whether it needs credentials.
+2. Enter credentials for the correct application. For example, an IGDB developer client secret and a Twitch broadcast key serve different purposes.
+3. Use **Test Connection** when available, then **Save**.
+4. Open a known title and use **Refresh Metadata** where available. Check the title, year, artwork and cast before refreshing the rest of the library.
 
-!!! note "Books"
-    Book metadata comes from OpenLibrary, which needs no API key and therefore does not appear on this page. See [Books](../user-guide/books.md) for the reader experience.
+## Missing or incorrect information
 
-### Getting credentials
+- Check local sidecars, filenames and the media type. A movie and a show may share the same numeric provider ID.
+- For a season, check the parent show and the selected season number. For a song, verify artist, album, disc and track tags.
+- Review [Tasks and Logs](monitoring.md) for recent errors, especially authentication failures or rate limits. A successful provider test does not guarantee artwork or cast for every title.
+- If the title has metadata but no playable source, follow [the acquisition flow](acquisition.md).
 
-=== "TMDB"
+## Plugin package registry
 
-    Create an API key at [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) and paste it into the **API Key** field. TMDB powers movie and show metadata, including translations and trending lists.
-
-=== "TheTVDB"
-
-    Get an API key from your [TheTVDB dashboard](https://thetvdb.com/dashboard/account/apikey). The **Subscriber PIN** is optional and only needed for subscriber features.
-
-=== "IGDB"
-
-    IGDB authenticates through Twitch. Create an application at [dev.twitch.tv/console/apps](https://dev.twitch.tv/console/apps) and enter its **Client ID** and **Client Secret**.
-
-=== "MusicBrainz"
-
-    Music search can look up artists, release groups and recordings without an API key. The server requests the tracklist when you open a specific album. Artwork comes from the Cover Art Archive when available. You can disable the provider or opt in to including it in general searches.
-
-=== "Spotify"
-
-    Create an app in the [Spotify Developer Dashboard](https://developer.spotify.com/dashboard) and enter its **Client ID** and **Client Secret**. Spotify is an optional source for music metadata. When configured, Streamarr checks Spotify first. If it returns no results for an explicit music search and MusicBrainz is enabled, Streamarr checks MusicBrainz. Playback uses files on your server.
-
-### Configuring and testing
-
-1. Expand the provider and fill in its fields (secrets are masked; use the eye icon to reveal them).
-2. Click **Test Connection** to verify the credentials.
-3. Click **Save**.
-
-!!! tip
-    **Test Connection** uses the values currently in the form, so you can verify credentials before saving. With an empty form it tests the stored configuration instead.
-
-Configure the metadata providers for your media types before scanning the corresponding libraries. See [Libraries](libraries.md).
-
-## Plugin Package Registry
-
-Superusers can record plugin repositories and package metadata through the REST API under `/api/plugins`. The admin UI shows this data in the **Plugin Runtime Metadata** section of **Admin** → **Packages** (shared with [subscription packages](membership.md)): installed/enabled counts, the runtime scope, configured repositories with a per-repository **sync** action, and a table of packages with status, version, runtime kind, capabilities, and notification events.
-
-Package statuses are: Installed, Disabled, Update available, Restart required, Failed, Uninstalled.
-
-Key endpoints (superuser only):
-
-| Endpoint | Purpose |
-|----------|---------|
-| `GET/PUT /api/plugins/repositories` | List or replace repository entries |
-| `POST /api/plugins/repositories/{id}/sync` | Queue a repository metadata refresh |
-| `GET/PUT /api/plugins/installed` | List or replace package metadata |
-| `POST /api/plugins/installed/{id}` | Create/replace one package's metadata (plus `/enable`, `/disable`, `/update`) |
-| `GET /api/plugins/runtime-policy` | The server's runtime contract (metadata-only) |
-| `GET /api/plugins/validation` | Validate stored metadata |
-
-Validation enforces that plugin-advertised notification event types use the `plugin.` prefix, don't collide with the core notification catalog or other plugins, and that capability tokens are lowercase. All registry changes are recorded in the activity log.
-
-## What is *not* a plugin
-
-Indexers and download clients have their own configuration pages — see [Indexers](indexers.md) and [Download Clients](downloaders.md).
+When subscriptions are enabled, **Subscription Packages → Plugin Runtime Metadata** displays registry information. The server also keeps repository and package metadata under `/api/plugins`. Its registry records versions, capabilities and lifecycle state. It does not execute downloaded plugin code. The built-in library types are managed under [Libraries](libraries.md).

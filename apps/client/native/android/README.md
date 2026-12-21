@@ -4,17 +4,17 @@ The Capacitor app uses the shared Quasar frontend. Media3 plays films and episod
 
 ## Debug build
 
-From the frontend directory, use JDK 21, the Android SDK for API 35, build tools 34 and 35, Node and Yarn Classic. Set ANDROID_HOME and JAVA_HOME before building.
+From `apps/client`, use JDK 21, the Android SDK for API 35, build tools 34 and 35, Node 22 and Yarn Classic. Set ANDROID_HOME and JAVA_HOME before building.
 
 ```sh
 yarn install --frozen-lockfile
 (cd src-capacitor && yarn install --frozen-lockfile)
 ./node_modules/.bin/quasar build -m capacitor -T android --skip-pkg
 cd src-capacitor/android
-./gradlew assembleDebug :streamarr-capacitor-player:testDebugUnitTest
+./gradlew -PstreamarrPush=direct :streamarr-capacitor-player:testDebugUnitTest :app:assembleDebug
 ```
 
-The Capacitor sync hook runs android-resources/prepare.sh. Edit the source templates and the local streamarr-player plugin. Capacitor can regenerate the Android project.
+For Firebase and both container builds, see [Android push](../../../../docs/docs/developer-guide/android-push.md). The Capacitor sync hook runs `android-resources/prepare.sh`. Edit the source templates and the local `streamarr-player` plugin. Capacitor can regenerate the Android project.
 
 Install the debug APK on a connected test device from src-capacitor/android. The Android application ID is `dev.luebke.streamarr`. Earlier previews used a different ID. Android installs this build alongside them and requires a fresh sign-in. Back up any local data before removing an older preview. Future updates require the same signing key and a compatible version code.
 
@@ -27,4 +27,5 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 - Play an episode, double-tap each side to seek, switch tracks and press Home during playback to check picture-in-picture on supported devices.
 - Download an episode and check playback with the network disconnected.
 - Launch a game and check landscape mode, simultaneous touch input and independent stick, bumper and trigger events. Check the decoder in the debug overlay. Native playback shows Android alongside the decoder name when reported. Rumble requires a controller vibrator exposed by Android.
-- With game controls hidden, press Back to show them. Press Back again to leave. Verify session teardown and restoration of orientation and system bars.
+- Press Back in a game and check the disconnect choices. Keep the game active, rejoin and then end it. Verify the screen orientation and system bars are restored.
+- Play a local song on the device. Check the system media card, track change and queue controls. Stop the song, then check remote playback controls for another signed-in device on the same account.

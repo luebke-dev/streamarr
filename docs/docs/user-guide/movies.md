@@ -2,28 +2,11 @@
 description: Find movies in Streamarr, select a release and use Smart Play to download and watch titles missing from your server.
 ---
 
-# Movies & Shows
+# Movies
 
-streamarr.media manages movies and shows as **media libraries**. Each library is created by an admin and can have its own page layout, release scoring rules, and storage paths. This page covers browsing, the media detail page, and how new content gets into your library — including Smart Play, which downloads what you press play on.
+Open **Movies** or [search](search.md) for a title. Select a poster for the synopsis, artwork and actions. The rows on the Movies page depend on your server’s [layout](../administration/page-layouts.md).
 
-## Browsing a Library
-
-Open a library from the **Libraries** section of the sidebar (e.g. *Movies* or *Shows*). Like the home page, a library page is built from configurable sections:
-
-- **Hero Carousel** with highlighted titles and a direct play button
-- **Genre rows** (a single genre or all genres)
-- **Latest Items**, **Continue Watching**, **Favorites**
-- **Lists**, **Platforms**, and **Dynamic Search** sections
-- **Trailers** — titles that have trailers in their metadata, with year and trailer count
-
-Media appear as **poster cards** showing the artwork, title, an age-rating badge where set, and — in recommendation rows — which of your friends watched it. Click a card to open the detail page.
-
-!!! note
-    Admins choose which sections appear and in what order (see [Page Layouts](../administration/page-layouts.md)) and can edit the layout inline right on the page. Parental controls may hide titles above your age rating.
-
-## The Media Detail Page
-
-Open a title to see its poster, synopsis and playback options. The page also shows the release year, runtime, age rating and genres when available.
+## The media detail page
 
 [![Interstellar with the Watch button, movie actions and cast beside the synopsis](../assets/screenshots/previews/movie-800.webp)](../assets/screenshots/movie.jpg)
 
@@ -36,7 +19,7 @@ Open a title to see its poster, synopsis and playback options. The page also sho
 | **Add to List** | Opens a dialog to pick one of your [lists](lists.md) |
 | **Favorite** | Heart icon — adds the title to your [favorites](favorites.md) |
 | **Like** / **Not interested** | [Rate this movie](favorites.md#adjusting-personal-recommendations) or select the same thumb again to clear your vote |
-| **Mark played** | Change the movie’s watched status |
+| **Mark as played** / **Mark as unplayed** | Change the movie’s watched status |
 | **Report Problem** | Select the flag to report an issue with the movie. |
 | **Acquisition** | Admins can select the sliders to review release decisions for this movie. |
 | **Instant Mix** | Starts playback of a mix of similar items |
@@ -57,31 +40,8 @@ Shows add a season/episode browser on top of this — see [Shows in Detail](show
 !!! note
     Admins additionally see a management panel with the media files (codec info, probing), scored releases, active downloads, and repair tools for subtitles and artwork. Regular users don't see this section.
 
-## Adding & Requesting Media
+## Get a missing movie
 
-You are not limited to what is already in the library. The [search](search.md) queries the metadata providers too, so results include titles the server doesn't have yet. Opening such a result imports it — with full metadata — and takes you straight to its detail page. From there you can:
+Use **Watch** when it is available. If the file needs to be acquired, [Smart Play](streaming.md#smart-play) checks your access and the server's download options. Depending on the server, you may be able to request the movie or follow it with **Notify when available**.
 
-1. mark it with **Notify when available**,
-2. **favorite it** and let monitoring auto-download it, or
-3. just press **Watch** and let Smart Play get it now.
-
-## Smart Play
-
-Pressing **Watch** on something that isn't on disk yet doesn't fail — it triggers the acquisition chain:
-
-1. **File available** → streaming starts immediately.
-2. **Download already running** → you land on a status screen with progress, speed, and remaining time.
-3. **Releases known** → the best-scored release is downloaded; if it fails, another release is tried automatically.
-4. **Nothing known** → your indexers are searched first.
-
-Once the download finishes and is imported, playback starts automatically. If no release can be found at all, you can retry the search manually or go back.
-
-!!! tip
-    Leaving the status screen does not cancel anything — the download keeps running on the server, and the title becomes playable once it is imported.
-
-## Next Steps
-
-- [Shows in Detail](shows.md) — seasons, episodes, and show resume
-- [Streaming & Playback](streaming.md) — how the player works
-- [Lists & Collections](lists.md) — organize media into lists
-- [Watch Parties](watch-parties.md) — watch together
+A server download adds a movie to the shared library. To keep a copy on your phone or desktop, use the [device download](devices.md#offline-downloads) action once the movie is available.

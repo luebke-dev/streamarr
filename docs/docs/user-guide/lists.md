@@ -55,11 +55,11 @@ From the **list page** itself:
 2. Search for media in the dialog
 3. Select **Add** next to a result. Items already in the list are marked **In list**.
 
-To remove a title, open its poster menu and choose **Remove from list**. In list view, use the remove button at the end of the row. Only the list owner or an administrator can add and remove items.
+To remove a title, open its poster menu and choose **Remove from list**. In list view, use the remove button at the end of the row. Editing controls appear when you can change the list.
 
 ## Viewing Your Lists
 
-Your lists appear in the side menu under **My Lists**. Filter tabs above the list — **All** plus one tab per enabled media type — narrow it down to lists containing that type.
+Find **My Lists** in the side menu or open **Library** on your phone. In the side menu, use **All** or a media icon to filter lists by type.
 
 The header shows the collection's cover, visibility and any tags. Public lists also show the owner when available.
 
@@ -78,7 +78,7 @@ To delete a list, select **Delete List** in the same menu and confirm. Your favo
 | Visibility | Who can see it |
 |------------|----------------|
 | **Private** | Only you |
-| **Unlisted** | Anyone you give the link to |
+| **Unlisted** | People with access to the server who have the link |
 | **Public** | Everyone on the server |
 
 - Public lists show up in [search results](search.md) in their own **Lists** section, and display a *by &lt;user&gt;* chip so people know who curated them.
@@ -92,21 +92,8 @@ To delete a list, select **Delete List** in the same menu and confirm. Your favo
 
 Open a playlist and select **Play** to start its queue.
 
-- If the playlist contains **only music**, all tracks are loaded into the persistent [music player](music.md) queue.
+- If the playlist contains **only music**, the [music player](music.md#the-audio-player) builds a queue. Albums and artists expand into available tracks.
 - For **video or mixed content**, playback starts with the first item, and the player's next/previous buttons step through the playlist in order.
 
 !!! note
     The **+** button under *My Lists* creates regular lists, not playlists — there is no dedicated "New playlist" button in the app yet.
-
-## List Ideas
-
-- **Watchlist**: movies and shows you still want to watch
-- **Favorite genre**: "Best Sci-Fi Movies", "Horror Classics"
-- **Theme night**: "Movie Night Selection", "Sunday Shows"
-- **Game backlog**: "Backlog", "Completed", "Currently Playing"
-
-## Next Steps
-
-- [Favorites](favorites.md) — quick access to favorite media without extra lists
-- [Search](search.md) — find media and public lists
-- [Music](music.md) — the audio player and its queue

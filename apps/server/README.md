@@ -9,7 +9,7 @@ The FastAPI REST API and background worker power Streamarr’s media library, pl
 - **Redis** — task queue, caching, WebSocket pub/sub
 - **Taskiq** — distributed background workers
 - **SQLAlchemy 2.0** — async ORM with Alembic migrations
-- **Docker** — FFmpeg transcoding containers launched on demand
+- **Docker or Kubernetes** for server-side media processing when configured
 
 ## Source layout
 
@@ -25,7 +25,7 @@ API (FastAPI)
   ├── Auth         JWT + OIDC, invite system, user groups
   ├── Media        Unified model for movies, shows, games, music, books
   ├── Libraries    Plugin-based: each type has its own scoring, naming, import logic
-  ├── Search       Provider-first (TMDB, IGDB, Spotify) with local Elasticsearch fallback
+  ├── Search       Local catalog, optional Elasticsearch and metadata providers
   ├── Play         On-demand transcoding (HLS), codec negotiation, trickplay sprites
   ├── Stream       HLS segment serving with token auth
   ├── Downloads    Built-in and external downloaders, routed by media type
@@ -36,46 +36,35 @@ API (FastAPI)
 
 Worker (Taskiq)
   ├── Library scanning    Scheduled reconciliation, safe removals, probe queueing
-  ├── Metadata import    TMDB, IGDB, Spotify → unified media items
+  ├── Metadata import    TMDB, IGDB, Open Library, MusicBrainz and optional Spotify
   ├── Release search     Sonarr-inspired matching, quality scoring, language filtering
   ├── Download handling  Queue, monitor, import completed downloads
   ├── Trending           Periodic list updates with release availability checks
   └── Transcoding        FFmpeg container lifecycle, trickplay generation
 ```
 
-## Quick Start
+## Quick start
 
-```bash
-uv sync
-cp .env.example .env  # configure SECRET_KEY, DATABASE_URL, REDIS_URL
-
-# Dev server
-uv run uvicorn streamarr.runtime.api:app --reload --port 8000
-
-# Worker
-uv run python -m streamarr.runtime.worker
-
-# Migrations
-uv run alembic upgrade head
-```
+See the [development guide](../../docs/docs/developer-guide/overview.md#working-on-a-single-component) for the API, worker and scheduler. From `apps/server` use Python 3.13 and `uv sync --locked --all-groups`. Prepare a dedicated development database, Redis and signing key before starting the API. The [development Compose configuration](../../compose.dev.yaml) provides the supporting services for a full stack.
 
 ## Testing
 
+The test suite uses in-memory SQLite and clears the selected Redis database before each test. Set `PYTEST_REDIS_URL` to a **disposable Redis 7 instance**. Push and device tests use Redis Lua scripts.
+
 ```bash
-uv run pytest                              # all tests (SQLite in-memory)
-uv run pytest tests/acquisition/test_release_parser.py # single file
-uv run pytest -k "search" -v              # by keyword
-uv run pytest --cov=streamarr                 # with coverage
+: "${PYTEST_REDIS_URL:?Set a disposable test Redis URL}"
+uv run --locked pytest tests/acquisition/test_release_parser.py
+uv run --locked pytest -k search
+uv run --locked pytest --cov=streamarr
 ```
 
 ## Key Design Decisions
 
 - **Unified media model** — movies, shows, episodes, games, albums, songs share one `MediaItem` table with `media_type` enum and parent/child hierarchy
 - **Plugin system** — library types (movies, shows, music, games, books) register via plugins that define media types, scoring rules, naming templates, and import logic
-- **Release scoring** — configurable per-library weights for resolution, source, codec, language, release groups. Releases with disallowed languages are hard-rejected (score 0)
-- **Tier-based indexer search** — ID-first (TVDB/IMDB), title fallback if no results, with year mismatch rejection and pagination limits (max 1000 results)
-- **On-demand everything** — media files are downloaded and transcoded only when a user hits play, not eagerly
+- **Release scoring** uses library preferences, languages, quality and matching rules. See [indexers](../../docs/docs/administration/indexers.md) for the search paths by media type.
+- **Acquisition** can start on demand, require approval or run through monitoring and automation. Users need the appropriate permissions. See [requests and reports](../../docs/docs/administration/acquisition.md).
 
 ## License
 
-MIT — see [LICENSE](../LICENSE).
+[MIT](../../LICENSE).

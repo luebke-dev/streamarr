@@ -1,109 +1,40 @@
 ---
-description: Set up optional Stripe memberships and control subscriber access on your Streamarr server.
+description: Connect Streamarr membership packages to groups, check payment configuration and issue individual or batch vouchers.
 ---
 
-# Membership & Vouchers
+# Packages and vouchers
 
-streamarr.media includes an optional, Stripe-backed membership system: you define **subscription packages** (paid plans), and users either subscribe with a credit card or redeem a **voucher** code. Everything a member is entitled to — libraries, stream quality, concurrent streams — comes from the [group](user-management.md) linked to their package.
+Memberships are optional. Enable **Administration → Settings → General → Subscriptions** to show the membership pages. Normal library and permission checks still apply with subscriptions off.
 
-!!! note "Memberships are optional"
-    Subscriptions are disabled by default. When disabled, all users have unrestricted access and all membership UI is hidden. Enable them under **Admin** -> **Settings** -> **Subscriptions & Payments** -> **Enable Subscriptions**.
+A **group** defines access. A **package** links a plan to that group. A **voucher** grants membership for a fixed number of days. This server feature is separate from [Streamarr Link](link.md).
 
-## How it fits together
+## Configure a package
 
-| Piece | What it does |
-|-------|--------------|
-| **Package** | A plan with a name, description, and monthly price |
-| **Group** | Carries the actual entitlements (allowed libraries, max video/audio quality, max concurrent streams); members of a package automatically receive its group |
-| **Stripe** | Handles recurring card payments, invoices, and payment methods |
-| **Voucher** | A redeemable code that grants a package for a fixed number of days — no card required |
+1. Create a [group](user-management.md#permissions) with the intended library, playback and download limits.
+2. Open **Subscription Packages → Create Package**. Check the payment provider status before entering details.
+3. Enter the plan name, description and monthly price, select the group and review **Active**. Review the price and currency before saving. A connected provider can create a product and recurring price.
+4. Verify the group and provider status on the package list. Use a test account to check [Membership](../user-guide/membership.md) and effective access.
 
-Users manage their plan, payment methods, and billing history on the [Membership page](../user-guide/membership.md).
+!!! note "Create is disabled"
+    The current package editor disables creation when the public payment configuration is missing, even though its warning refers to local packages. The admin API supports local packages. Existing packages can still be used with vouchers.
 
-## Configuring Stripe
+## Payment configuration
 
-Stripe credentials are stored in the server settings store under the `payment.*` keys:
+The subscription feature switch and the payment provider configuration are separate. The package editor has no field for Stripe secrets. Authorized administrators can supply the server settings through a protected [settings transfer](system-configuration.md#backups).
 
-| Key | Value |
-|-----|-------|
-| `payment.enabled` | `true` to activate the payment provider |
-| `payment.stripe_secret_key` | Your Stripe secret key (`sk_...`) |
-| `payment.stripe_publishable_key` | Your Stripe publishable key (`pk_...`) |
-| `payment.stripe_webhook_secret` | The webhook signing secret (`whsec_...`) |
+| Server setting | Use |
+| --- | --- |
+| `payment.enabled` | Enable payment processing. |
+| `payment.stripe_publishable_key` | Public key used by the client. |
+| `payment.stripe_secret_key` | Server credential. Keep private. |
+| `payment.stripe_webhook_secret` | Verify signed events for this endpoint. Keep private. |
 
-!!! warning "No settings form yet"
-    There is currently no admin UI form for entering Stripe keys. Insert them as rows in the `settings` database table (one key per row, JSON values). Settings are loaded at startup, so restart the backend and workers after inserting them directly.
-
-While Stripe is not configured, the packages pages show a warning banner ("Stripe is not configured…"), users see no payment UI, and new packages cannot be created.
-
-### Webhook
-
-Payment confirmations, failed payments, and subscription changes reach the server via a Stripe webhook. In the Stripe dashboard, create a webhook endpoint pointing at:
-
-```
-https://<your-server>/api/subscriptions/webhooks/stripe
-```
-
-Subscribe it to these events:
-
-- `invoice.payment_succeeded`
-- `invoice.payment_failed`
-- `customer.subscription.updated`
-- `customer.subscription.deleted`
-
-Copy the endpoint's signing secret into `payment.stripe_webhook_secret` — webhook requests are rejected until it is set.
-
-## Subscription packages
-
-Navigate to **Admin** -> **Subscription Packages**. The table lists each package with its price, linked group, Stripe sync status, and active state.
-
-To create a package, click **Create Package** and fill in:
-
-- **Name** and **Description** — shown to users on the plan picker
-- **Price (monthly)** — in the main currency unit, e.g. `9.99` (default currency EUR)
-- **Group** — members of this package automatically receive this group
-- **Active** toggle
-
-Saving syncs the package to Stripe as a product with a monthly recurring price; the Stripe column shows a green check once linked.
-
-!!! note "Deleting deactivates"
-    The delete action deactivates a package instead of erasing it. Deactivated plans disappear from the user-facing plan picker but stay visible in the admin table (and existing subscriptions keep working).
+The Streamarr callback is `/api/subscriptions/webhooks/stripe` on the public HTTPS server. The payment integration handles invoice payment success and failure and subscription changes. Keep test and live credentials separate. The API reads payment configuration at startup. Verify with a test configuration before offering plans to users.
 
 ## Vouchers
 
-Navigate to **Admin** -> **Vouchers** to manage redeemable membership codes — useful for gifts, promotions, trials, or running memberships without card payments entirely.
+Open **Vouchers → Create Code**. Choose a package, **Duration (days)** and maximum **Uses**. **Valid until** controls the deadline for redemption. It is separate from the membership duration. Leave **Custom code** empty for a generated code. **Note** is for administrators.
 
-=== "Single code"
+Use **Batch Generate** for multiple codes. Set the number of codes and an optional prefix. Treat **Export CSV** as sensitive because it can contain redeemable codes.
 
-    Click **Create Code** and set:
-
-    - **Package** — the plan the code grants
-    - **Duration (days)** — how many days of membership when redeemed
-    - **Uses** — maximum number of redemptions per code
-    - **Valid until** — optional redemption deadline; leave empty for unlimited
-    - **Custom code** — optional; leave empty for automatic generation
-    - **Note** — internal note, optional
-
-=== "Batch generation"
-
-    Click **Batch Generate** to create many codes at once. In addition to the fields above, set:
-
-    - **Count** — how many codes to generate
-    - **Prefix** — optional, prepended to all codes, e.g. `PROMO-`
-
-Generated codes are 12 characters from an unambiguous alphabet (no `0/O/1/I/L`); custom codes are stored uppercase.
-
-Each row in the voucher table shows redemption progress (**Uses**, e.g. `3 / 10`) and an active **Status** toggle — switch it off to block further redemptions without deleting the code.
-
-!!! tip "CSV export"
-    **Export CSV** downloads all vouchers (code, package, duration, uses, expiry, status, note) — handy for mail merges or handing codes to a reseller.
-
-### Redemption behavior
-
-Users redeem codes in the **Redeem Voucher** section of their [Membership page](../user-guide/membership.md). On redemption:
-
-- With no active membership, a new one starts immediately and runs for the voucher's duration; the user is also added to the package's group.
-- With an active membership of the **same** package, the expiry date is extended by the voucher's duration.
-- With an active membership of a **different** package, redemption is rejected.
-
-Expired, deactivated, or fully used codes cannot be redeemed; multi-use codes count down atomically, so a code can never be over-redeemed.
+A user enters the code under **Membership → Redeem Voucher**. If the account already has an incompatible plan, check the conflict before issuing another code.

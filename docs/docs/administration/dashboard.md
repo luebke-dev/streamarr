@@ -1,36 +1,31 @@
 ---
-description: Check server activity and view the status of your Streamarr installation from the administration dashboard.
+description: Inspect active video, music and game sessions, review active downloads and compare the Streamarr media catalog with files on disk.
 ---
 
-# Admin Dashboard
+# Dashboard and sessions
 
-Open **User Menu** → **Administration** with a superuser account.
+Open **Administration → Dashboard**. The first counters show users online and active playbacks. A connected device may be idle, and one user can have more than one playback.
 
-## Library overview
+## Active playbacks
 
-Compare the number of catalog entries with the number that have files on the server. Check storage use per library before adding more content.
+The dashboard combines direct playback, direct streams, transcodes and games. Use **View All** or **Active Sessions** to inspect the full list and playback history. Device logins are under **Devices** and in the user’s details.
 
-## Active streams
+1. Match the user, title and device. An episode can include both the show and episode title.
+2. Check the playback type. For a transcode, review [conversion settings](transcoding.md). For a game, look for recent client statistics.
+3. If you need to stop a session, check who is connected first. Ending a shared game disconnects all participants and can lose unsaved progress.
 
-The dashboard combines direct playback, transcoding and games in one list. Open **Active Sessions** to inspect or end a session. Device sign-ins appear under **Devices** and in the user's details.
-
-For shared games, the latest reporting device supplies the stream measurements. Samples expire after 15 seconds and disappear on disconnect. Monitoring requires the updated Lightrays server. It grants no access to join a game or view its screen.
+For shared games, the last reporting device supplies the measurements. Samples expire after 15 seconds and disappear on disconnect. An empty value can mean no client has reported recently. Viewing these metrics gives no access to the game screen.
 
 ## Active downloads
 
-The downloads panel shows transfers in progress. Open the download manager to review queued or completed items.
+This panel contains active transfers ordered by progress. Open [Downloads](downloaders.md#monitoring-the-download-queue) to see queued or paused transfers and speed controls. An empty dashboard panel does not imply an empty queue.
 
-## System health
+## Media catalog
 
-Open [System health](monitoring.md) for recent resource usage and service checks. Use **Tasks** to inspect running jobs, their duration and any reported failures.
+Compare the library total with the number of items that have files. For music the count is in tracks. A catalog match can have a poster and details before a file exists.
 
-## Storage (Sidebar)
+Expand **Analyze disk usage** for the storage breakdown. Library, download and transcode directories can share a filesystem. Avoid adding their free-space readings together. A warning here is a reason to check [System health](monitoring.md) and [storage maintenance](maintenance.md) before starting more downloads.
 
-Disk usage overview:
+## System information
 
-- **Per library**: space consumed by each library directory, with bars showing the relative share
-- **Downloads**: size of the download directory, plus the usage percentage of the underlying disk
-- **Transcodes**: temporary transcode files, plus the usage percentage of the underlying disk
-
-!!! tip
-    If the transcode directory keeps growing, review your session cleanup settings under [Transcoding](transcoding.md) and the storage-cleanup task in [Maintenance & Backups](maintenance.md).
+Use the links to inspect indexers, downloaders and library configuration. If data appears stale, select **Refresh** and check **Tasks** for a failed or delayed scan.

@@ -1,0 +1,5 @@
+{% for network in config.extra.social %}
+  <a class="doc-social md-icon" href="{{ network.link }}" aria-label="{{ network.name }}" title="{{ network.name }}">
+    {% include ".icons/" ~ network.icon ~ ".svg" %}
+  </a>
+{% endfor %}

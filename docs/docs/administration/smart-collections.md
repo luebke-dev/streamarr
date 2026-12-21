@@ -4,23 +4,30 @@ description: Build automatic Streamarr collections using library rules and exter
 
 # Smart Collections & Overlays
 
-streamarr.media ships a Kometa-style automation toolkit for keeping your catalogue curated without manual work: **Smart Collections** populate lists from external charts or your own library on a schedule, **Poster Overlays** stamp conditional badges (4K, HEVC, …) onto artwork, and **Mass Operations** apply rule-based bulk edits to metadata. All three live in the admin area and run as background worker tasks.
+Use **Smart Collections** to populate lists, **Poster Overlays** to add badges to artwork and **Mass Operations** to edit matching metadata. These actions have different scopes. Start with a narrow filter and review a preview or dry run when available.
 
 ## Smart Collections
 
-Navigate to **Admin** -> **Smart Collections**. Each rule fetches items from a *builder*, filters them, and syncs the result into a **public system list** (created automatically on the first run). Those lists show up like any other list — browseable by users (see [Lists & Collections](../user-guide/lists.md)) and usable as **List** sections in [Page Layouts](page-layouts.md).
+Choose **Administration → Smart Collections → Add rule**. A rule reads a source, matches titles to your catalog and updates a list. You can show the list in a [layout section](page-layouts.md#add-sections).
+
+### A list of local movies from the 1990s
+
+1. Name the rule, set **Media type** to `MOVIE` and choose `library_filter` as the **Builder**. This source reads your own catalog and needs no external API key.
+2. Expand **Builder config (JSON)**. Set **Decade** to `1990` and **Sort** to `release_date`. This includes 1990 through 1999. A decade overrides separate year limits.
+3. In **Filters (JSON)** enable **Require files**. Leave **Automatically import and monitor missing movies** off.
+4. Choose `SYNC`, set a schedule and save. Use **Run now** to queue the first run. Open **History** to check the result, then look for your list under **Administration → Lists**.
 
 ### Rule anatomy
 
-| Field | Description |
-|-------|-------------|
-| **Media type** | `MOVIE` or `SHOW` |
-| **Builder** | The item source (see below) |
-| **Builder config** | Source-specific settings, e.g. which chart or list to pull |
-| **Filters** | Post-fetch filtering: min/max rating, year range, parental-age range, availability, original language, genre include/exclude, `require_files` |
-| **Sync mode** | `SYNC` mirrors the source exactly (removes items that dropped out); `APPEND` only ever adds new items |
-| **Max items** | Cap on list size (default 80, up to 2000) |
-| **Cron** | Standard cron expression, e.g. `0 6 * * *`; due rules are picked up within a minute |
+| Field | What it controls |
+|-------|------------------|
+| **Media type** | Match only movies (`MOVIE`) or only shows (`SHOW`). |
+| **Builder** | Select an external source or the local library. |
+| **Builder config (JSON)** | Choose what to fetch. The form changes with the builder. |
+| **Filters (JSON)** | Narrow the matches by rating, release year, age, availability, original language, genres or files. Some sources omit ratings or language. |
+| **Sync mode** | `SYNC` removes titles that leave the results. `APPEND` keeps old entries and adds new matches. |
+| **Max items** | Limit the number of candidates before filtering. The form starts at 80 and accepts 1 through 2000. An appended list can grow across runs. |
+| **Cron** | Specify a schedule in UTC. The form starts with `0 */6 * * *` for every six hours. The scheduler checks for due rules once a minute. |
 
 ### Builders
 
@@ -34,30 +41,27 @@ Navigate to **Admin** -> **Smart Collections**. Each rule fetches items from a *
 | `mal` / `anilist` | MyAnimeList / AniList anime charts, seasonal and genre listings | None |
 | `library_filter` | Your own catalogue (year/decade ranges, genre, sorting) — no external calls | None |
 
-!!! note "API keys"
-    The builder picker tells you whether a source needs a key. Keys are stored in the server settings table under `smart_collections.api_keys`, keyed by builder slug (e.g. `tmdb`, `trakt`, `mdblist`) — there is no dedicated settings form for this yet. Keyless sources work out of the box.
+The builder picker indicates when a key is required. The worker reads `smart_collections.api_keys` by builder name, such as `tmdb`, `trakt` or `mdblist`. There is no dedicated form for those keys. If your server has no key for a source, start with `library_filter`.
 
-Fetched items are matched against your catalogue by external IDs (with a title+year fallback). Items you don't have locally are counted as **unresolved** and skipped — the per-rule **History** dialog shows added/removed/unresolved counts and errors for each run. **Run now** queues an immediate run; results also appear in the activity log (see [Maintenance & Backups](maintenance.md)).
+### When a title is missing
 
-### Bundled default rules
+Streamarr matches by media type and external ID. If a source provides a title and year, a unique match can also resolve it. **History** shows how many titles were added, removed or left unresolved, along with any errors.
 
-A fresh install seeds dozens of ready-made rules — TMDB/Trakt/IMDb movie and show charts, per-streaming-service collections (Netflix, Disney+, …) via TMDB discover, and by-decade library collections. All ship **disabled** so a new server doesn't hammer external APIs; toggle on the ones you want.
+For custom movie rules, **Automatically import and monitor missing movies** can import up to 25 unresolved TMDB movies per run when the Movies library exists. This happens before the final filters. The worker checks the matches again, leaves unresolved titles out of the list and enables monitoring for matching movies that have no monitoring source. Adding a catalog entry does not guarantee a playable file. Check [acquisition rules](acquisition.md) for what happens next.
 
-!!! tip "Check the region on streaming collections"
-    The streaming-service defaults query TMDB with `watch_region: US`. Edit the builder config if your server serves another region.
+### Built-in rules
 
-!!! warning "System rules are protected"
-    Rules marked as system (the bundled defaults) can't be deleted, and only their cron and enabled toggle are editable.
+Check the existing rules before creating a new one. Some streaming-service rules use `watch_region: US`. Check the source region and create a custom rule when the built-in settings do not fit your catalog. System rules restrict editing and deletion. Check the last run and history before enabling a schedule.
 
 ## Poster Overlays
 
-Navigate to **Admin** -> **Poster Overlays**. A template composites text or image **elements** onto poster or backdrop artwork for movies, shows, or both. Multiple matching templates stack by **z-order**.
+Open **Administration → Poster Overlays → Add Template**. Pick a poster or backdrop, choose movies, shows or both, then place text or images on the artwork. Use the z-order to control how matching templates stack.
 
-An optional **condition** decides per item whether the overlay renders — a tree of *all*/*any* groups over fields like `resolution.height`, `resolution.label`, `media_type`, `year`, `title`, `availability`, `min_age`, `genres`, and `codecs.video`/`codecs.audio`. Without a condition, the overlay applies to every in-scope item. The edit dialog includes a **live preview**: paste a media item GUID to see the rendered result.
+Use a condition to limit where a badge appears. Group conditions with *all* or *any*. For example, check `resolution.height` for a resolution badge or `codecs.video` for a codec label. You can also filter by title, media type, year, availability, minimum age, genre and audio codec. Without a condition, the template applies to every item in scope.
 
-Rendering happens entirely in the background — after import and file probing, via a periodic sweep for missing renders, and on demand. The app serves posters through an overlay-aware route that falls back to the original artwork until a render is cached, so overlays never slow browsing down. After editing a template, use **Re-render all items** to queue a bulk re-render.
+Paste a media item GUID into the preview before saving. To update existing artwork, choose **Re-render all items**. The worker renders artwork after imports and file probes, on request and during scheduled checks. Streamarr can show the original image until the render is ready.
 
-Bundled (disabled) defaults include 4K/1080p/720p resolution badges, an HEVC badge, a "downloadable" marker, and a family-safe badge.
+Bundled templates include resolution, HEVC, download and family badges. They start disabled.
 
 ### Artwork and metadata caching
 
@@ -69,7 +73,7 @@ The local metadata cache uses IndexedDB and separates servers, accounts and inte
 
 ## Mass Operations
 
-Navigate to **Admin** -> **Mass Operations** for rule-based bulk metadata edits. A rule pairs a **target filter** (same style as smart-collection filters: media type, year/age ranges, availability, genres, `require_files`) with one **action**:
+Open **Administration → Mass Operations → Add rule**. Select a narrow set of items by type, year, age, availability, genre or file presence. Each rule applies one change.
 
 | Action | Effect |
 |--------|--------|
@@ -79,11 +83,8 @@ Navigate to **Admin** -> **Mass Operations** for rule-based bulk metadata edits.
 | Set description / poster URL | Override the field |
 | Clear a field | Blank description, tagline, artwork paths, content rating, or `min_age` |
 
-Rules can run on a cron schedule (leave it empty for manual-only) or immediately via **Run now**.
-
-!!! tip "Always dry-run first"
-    The **Dry run** action reports how many items would match, be updated, or be skipped — plus a sample of affected item GUIDs — without changing anything. You can apply directly from the dry-run result.
+Leave the schedule empty for manual runs or enter a cron schedule. Use **Dry run** first. Review the counts and sample item GUIDs, then apply from the result or choose **Run now** when ready.
 
 ## All Lists
 
-**Admin** -> **Lists** gives an overview of every list on the server — system and user lists alike — filterable by type and visibility, with item/like counts. From here you can open any list or delete it; the target lists created by smart collections are managed here too.
+Open **Administration → Lists** to see **All Lists**, including system lists and lists owned by users. Filter by type or visibility. Check the owner and counts before deleting a list. If a smart collection manages a list, review its rule first.

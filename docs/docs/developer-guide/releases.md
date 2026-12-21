@@ -40,21 +40,13 @@ The image workflow builds a candidate for each component on GHCR. Both installat
 - **dev** follows tested pushes to main. The old `main` alias remains available for existing deployments.
 - A full version selects one release. `sha-<commit>` identifies a source revision. Use a digest to pin exact image content.
 
-GitHub creates release notes from changes and attaches the production Compose file, environment example, maintenance script and transcoding override. Betas are marked as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
+GitHub creates release notes from changes and attaches the production Compose file, environment example, maintenance script, GPU probe and transcoding override. Betas are marked as prereleases. Older maintenance lines keep their own month tags without moving the default channel backwards.
 
 ## Upgrade notes and migrations
 
-- Migrations are forward-only and run as their own step (`alembic upgrade head`,
-  the compose `migrate` service, or the chart's pre-upgrade hook) before any app
-  process starts.
-- Every release that adds a migration says so under **Upgrade notes** in the
-  CHANGELOG, because an operator reading a list of fixes will not guess it.
-- Enum and column drift between the plugin-generated models and PostgreSQL is
-  caught by a test (`apps/server/tests/migrations/test_mediatype_enum_migrations.py`) rather than
-  by a 500 on a live instance: a `mediatype` value that no migration adds is the
-  exact failure that produced three broken endpoints.
-- A release never requires a manual data fix. If a change cannot be expressed as a
-  migration, it is not ready to ship.
+Treat schema changes as forward migrations. Run `alembic upgrade head` before starting the new application processes. Compose runs its `migrate` service once. Helm uses a [migration hook](../deployment/overview.md#migrations-secrets-elasticsearch).
+
+Record each migration and any operator actions under **Upgrade notes** in `CHANGELOG.md`. Include the data changes in the migration. When extending the media type enum, run `apps/server/tests/migrations/test_mediatype_enum_migrations.py` and verify the upgrade on PostgreSQL.
 
 ## Native apps and rollback
 

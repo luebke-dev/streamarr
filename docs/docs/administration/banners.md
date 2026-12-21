@@ -1,83 +1,23 @@
 ---
-description: Publish server-wide announcements and schedule banners for users signed in to Streamarr.
+description: Add a notice to the Streamarr library and administration pages, schedule a maintenance message and understand dismissal.
 ---
 
-# Banner Management
+# Banners
 
-Banners are system-wide announcements shown to every signed-in user. They appear as a full-width bar at the top of the page content — on the regular app pages and in the admin area alike. Use them for maintenance announcements, feature news, or anything the whole server should know about.
+Use a banner for a notice that signed-in users should see in Streamarr, such as a maintenance window. To feature a film, album or game, use a hero section in [Page Layouts](page-layouts.md).
 
-Banners are managed under **Admin** → **Banners** (the page is titled **System Banners**). Only administrators can create, edit, or delete banners.
+## Schedule a notice
 
-## The banner list
+1. Open **Administration → Banners → Create Banner**.
+2. Enter a **Title** of up to 200 characters and a **Message** of up to 2,000 characters. URLs in the message can become clickable links. Avoid personal details, private addresses and tokens.
+3. Choose **Information**, **Warning**, **Error** or **Success**. Include the action users should take in the text, so the message makes sense without its color.
+4. Set **Start Date** and **End Date** if needed. Leave the start empty to show an active banner immediately. An empty end keeps it active until you turn it off.
+5. Check **Preview**, set **Active** and choose **Save**.
 
-The list shows all banners — active, inactive, and scheduled — with the following columns:
+For example, give the time zone, expected interruption and a reminder to save a running game before a restart.
 
-| Column | Description |
-|--------|-------------|
-| **Title** | The banner headline |
-| **Type** | Information, Warning, Error, or Success |
-| **Active** | Inline toggle — flip it to show or hide the banner without opening the editor |
-| **Created At** | When the banner was created |
-| **Actions** | Edit and Delete buttons |
+## Check visibility
 
-!!! warning "Deleting is permanent"
-    Deleting a banner asks for confirmation and cannot be undone. If you just want to retire a banner temporarily, switch off its **Active** toggle instead.
+The library and administration layouts share the banner area. The editor has no audience or placement selector. To hide a notice for everyone, turn it off in **Banners**.
 
-## Creating a banner
-
-1. Go to **Admin** → **Banners** and click **Create Banner**.
-2. Fill in the form:
-
-| Field | Description |
-|-------|-------------|
-| **Title** | Required headline, up to 200 characters |
-| **Message** | Required body text, up to 2000 characters. URLs in the message are automatically turned into clickable links that open in a new tab |
-| **Type** | Visual style — see the table below |
-| **Active** | Whether the banner is currently shown |
-| **Start Date** | Optional — the banner is shown from this time (empty = immediately) |
-| **End Date** | Optional — the banner is shown until this time (empty = unlimited) |
-
-3. Check the live **Preview** at the bottom of the form — it renders the banner exactly as users will see it.
-4. Click **Save**.
-
-## Banner types
-
-| Type | Color | Use case |
-|------|-------|----------|
-| **Information** | Blue | General announcements, new features |
-| **Warning** | Amber | Upcoming maintenance, known issues |
-| **Error** | Red | Service disruptions, critical issues |
-| **Success** | Green | Resolved issues, positive updates |
-
-Each type also gets a matching icon in front of the title.
-
-## Visibility and scheduling
-
-A banner is visible to users when **all** of the following hold:
-
-- Its **Active** toggle is on,
-- The current time is after the **Start Date** (or none is set),
-- The current time is before the **End Date** (or none is set).
-
-Leave both dates empty for a banner that stays up until you deactivate or delete it. Combining a start and end date lets you prepare announcements ahead of time — for example, schedule a maintenance warning for the weekend and it will appear and disappear on its own. See [Maintenance & Backups](maintenance.md) for planning maintenance windows.
-
-## Dismissal
-
-Every banner has a close button. When a user dismisses a banner:
-
-- The dismissal is stored on the server per user, so the banner stays gone for that user on all of their devices and sessions.
-- Other users continue to see the banner until they dismiss it themselves.
-
-!!! tip "Re-announcing something"
-    Editing an existing banner does **not** reset dismissals — users who already closed it will not see the updated text. If the change matters, create a new banner instead.
-
-## Targeting and placement
-
-Banners are deliberately simple:
-
-- **Audience**: all signed-in users. There is no per-user, per-group, or per-library targeting.
-- **Placement**: always the full-width bar at the top of the page, on every page. There are no placement options.
-
-## Banners vs. page layouts
-
-Banners are not part of the page layout system. [Page Layouts](page-layouts.md) control *content* — which sections (hero carousel, continue watching, genres, and so on) appear on the home and browse pages and in what order. Banners sit *above* whatever layout is active and are meant for transient announcements, not curation. If you want to promote media items visually, use a hero section in a page layout; if you want to tell users something, use a banner.
+When the close action is available, dismissal is stored per user. Editing the existing notice can leave it hidden for people who dismissed it. Use a new banner for a separate maintenance window.

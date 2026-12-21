@@ -1,112 +1,87 @@
 ---
-description: Compare Streamarr deployment options and plan storage and services for your self-hosted installation.
+description: Compare Streamarr Compose profiles, Helm and Podman units. Plan a safe database migration, storage, network access and recovery before upgrading.
 ---
 
-# Choose a Streamarr deployment option
+# Deployment options
 
-For a single Linux host, follow the [Docker Compose installation guide](../getting-started/installation.md). The downloadable Compose file and the optional Linux installer use the same production definition from `deployment/docker/docker-compose.yml`. The repository root Compose file is for development.
+Use [Docker Compose on Linux](../getting-started/installation.md) for a first installation. The repository's `compose.yaml` includes the same production file as the standalone download. [`compose.dev.yaml`](../developer-guide/overview.md#running-the-full-stack) is the source-build stack.
 
-Use the Helm chart for Kubernetes or the quadlet units for a Podman deployment managed by systemd.
-
-### Upgrading an existing Compose installation
-
-Remove `monitoring` from `COMPOSE_PROFILES` if you enabled it previously. The updated files no longer manage coturn, Prometheus or Grafana. Existing containers and volumes may remain. Before removing any orphaned containers, verify that remote clients can use an external TURN relay and that any monitoring data you want to keep is backed up.
-
-## Kubernetes (Helm)
-
-From a repository checkout, prepare a values file with the image repositories and tags available to your cluster. Install the local chart with Helm.
-
-```bash
-helm install streamarr ./deployment/helm/streamarr -f my-values.yaml \
-  --namespace streamarr --create-namespace \
-  --set secrets.postgresPassword=$(openssl rand -hex 32) \
-  --set secrets.secretKey=$(openssl rand -hex 32) \
-  --set secrets.lightraysJwtSecret=$(openssl rand -hex 32) \
-  --set secrets.downloaderWebhookSecret=$(openssl rand -hex 32)
-```
-
-Production options in `values.yaml`:
-
-- **External PostgreSQL** — set `postgres.enabled: false` and point `postgres.external` at a CloudNativePG cluster (`existingSecret` supported).
-- **Persistence** — `persistence.mode: pvc` (default; needs RWX-capable storage such as NFS, CephFS, or Longhorn-RWX) or `hostPath`, mounting `<hostPath.base>/data/{key}` off the node filesystem.
-- **Ingress/TLS** — optional single-host Ingress with separate paths for frontend, backend, and Lightrays.
-- **GPU & node pools** — `lightrays.gpu.enabled`, plus `nodeSelector`s to pin app, gaming, and transcode workloads to dedicated pools.
-
-The backend auto-detects Kubernetes and runs FFmpeg, ffprobe, chromaprint, and trickplay work as **per-task Job pods**. The chart provisions the required ServiceAccount and Role (jobs, pods, pods/log) and forwards `transcoding.nodeSelector`/`tolerations` to every spawned Job.
-
-!!! warning "Known caveats"
-    - **Lightrays has no Kubernetes session provider yet** — it mounts the host Docker socket, so schedule it on a node running Docker as the container runtime, not pure containerd.
-    - **`hostPath` persistence is required** when transcode Job pods must see the same files as the app pods; pin both to the same node pool.
-    - **The Rust usenet downloader runs off-cluster** in the Helm model and is reached via `downloaders.usenetRemote.url` or an rclone-mounted download share.
-
-## Podman quadlets
-
-The leanest single-host option: systemd `.container` units with SABnzbd as the **only** downloader — no Rust downloader services and no nginx backend proxy (the backend unit publishes port 8000 directly). Secrets come from `EnvironmentFile=/etc/streamarr/streamarr.env` (`root:root`, mode `0600`); without it the units start with empty passwords and paths.
-
-### The shared network
-
-The units address each other by container name (`streamarr-postgres`, `streamarr-redis`, `streamarr-elasticsearch`, `streamarr-lightrays`). That lookup only works on a network with the built-in DNS server enabled, and Podman's default network ships with DNS **off**. Left on the default network, every unit resolves nothing and the stack fails at startup on the first database connection.
-
-The `streamarr.network` unit in `deployment/quadlets/` defines such a network, and each container unit joins it with `Network=streamarr.network`. Install the `.network` file alongside the `.container` files, otherwise the units cannot start.
-
-The subnet is `10.89.0.0/24`. Change it in `streamarr.network` if that range is already in use.
-
-### Podman's socket
-
-Two units need the container runtime socket, because they start other containers:
-
-| Unit | Why |
-|------|-----|
-| `streamarr-backend` | Spawns FFmpeg transcode containers |
-| `streamarr-lightrays` | Spawns the per-session game containers |
-
-Both units ship mounting `/var/run/docker.sock`, which is the Docker path. Podman listens elsewhere, so on a Podman host point the bind at Podman's socket instead. Because the socket still lands on `/var/run/docker.sock` inside the container, nothing else changes:
-
-```ini
-# Rootful Podman
-Volume=/run/podman/podman.sock:/var/run/docker.sock:rw,z
-
-# Rootless Podman (root's own socket)
-Volume=/run/user/0/podman/podman.sock:/var/run/docker.sock:rw,z
-```
-
-!!! warning "Enable the socket service first"
-    The socket file only exists once `podman.socket` is running, otherwise the unit starts with an empty mount and container spawning fails at runtime:
-
-    ```bash
-    sudo systemctl enable --now podman.socket
-    ```
-
-    If Podman rejects the `:z` SELinux label on a socket, drop it. Sockets are never relabelled.
-
-Podman's API is Docker-compatible, and the pieces Streamarr needs were checked against a Podman 5.4 socket: create, start, inspect, logs, exec and the network list all behave as expected, and the Docker API version prefix is accepted. Two behaviours differ from Docker and are worth knowing: a `logs?follow=true` request does not return its HTTP response until the first line arrives, and the Docker socket does not exist at all unless the compatibility shim (`podman-docker`) is installed. That is exactly why the bind above is needed.
-
-The backend's **Docker Host** setting (Admin → Computing) also accepts a Podman URL, for the case where the socket is mounted somewhere other than `/var/run/docker.sock`.
-
-## Migrations, secrets, Elasticsearch
-
-Database migrations run as a dedicated **one-shot step** before any app process starts — app containers never race to apply DDL:
-
-=== "Compose"
-    A `migrate` service runs `alembic upgrade head` once; backend, worker, and scheduler declare `depends_on: migrate (service_completed_successfully)`.
-
-=== "Helm"
-    A `pre-install,pre-upgrade` hook Job applies migrations once per release before the Deployments roll out (`migrations.enabled`, default `true`).
-
-=== "Quadlets"
-    `streamarr-migrate.container` is a `Type=oneshot` unit; the app units order themselves `After=`/`Requires=` it.
-
-Production Compose generates keys under `DATA_DIR/secrets` on first start. Back up that directory together with your database. Helm reads `secrets` or `secrets.existingSecret`. Quadlets use the systemd EnvironmentFile above.
-
-!!! note "Elasticsearch is pinned to 9.2.0"
-    The backend's Python client requires 9.x and refuses the handshake against an 8.x server. Every model pins **Elasticsearch 9.2.0** (`ES_IMAGE_TAG` in Compose, `elasticsearch.image.tag` in Helm, hardcoded in the quadlet).
+| Deployment | Best fit | Before you start |
+| --- | --- | --- |
+| Compose | One Linux server | Choose a persistent data directory. Enable extra services only when needed. |
+| Helm | A managed Kubernetes environment | Supply images, credentials, storage and an accessible database for the migration hook. |
+| Podman Quadlet | A manually managed systemd host | Adapt the unit files, network, mounts and published ports to the host. |
 
 ## Service topology and ports
 
-The production frontend listens on `127.0.0.1:3000` and proxies API and WebSocket requests. PostgreSQL, Redis, the backend, worker and scheduler stay on the internal network. Use `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming or downloaders. Lightrays uses the host network.
+The production Compose frontend publishes `127.0.0.1:3000` and proxies API and WebSocket traffic. The backend, PostgreSQL, Redis, worker and scheduler stay on the internal network. Set `FRONTEND_BIND` and `FRONTEND_PORT` to change the published address. For a remote reverse proxy, forward WebSocket upgrades as well as HTTP requests.
+
+The [optional profiles](../getting-started/installation.md#optional-services) add search, gaming, a Link gateway or downloaders. The `gaming` profile uses host networking. Review the [runner's network requirements](../administration/game-streaming.md) before exposing any ports.
+
+Upgrading an older stack? Remove `monitoring` from the profile list. Compose no longer manages coturn, Prometheus or Grafana. Confirm external relay connectivity and preserve monitoring data before retiring any older services.
+
+## Kubernetes (Helm)
+
+Use the [local chart](https://github.com/luebke-dev/streamarr/tree/main/deployment/helm/streamarr) and check the values for your release. Compose image names do not map directly to all chart defaults. Review the rendered image references, pull secrets, ingress and storage before installation.
+
+!!! warning "Prepare the database before the first migration"
+    The migration Job is a **pre-install** and **pre-upgrade** hook. A new database and Secret created as regular resources by the same release cannot be assumed to exist when it runs. For a first installation, pre-provision a reachable database and the referenced Secrets, or manage migrations separately before starting application workloads.
+
+A minimal **rendering example** for an existing PostgreSQL database follows. Replace the sample host and Secret names. Configure your images and storage separately.
+
+```yaml title="my-values.yaml"
+secrets:
+  existingSecret: streamarr-keys
+postgres:
+  enabled: false
+  external:
+    host: database.example.org
+    port: 5432
+    database: streamarr
+    user: streamarr
+    existingSecret:
+      name: streamarr-database
+      passwordKey: password
+downloaders:
+  torrent:
+    service:
+      dhtNodePort: 0
+```
+
+```bash
+helm lint ./deployment/helm/streamarr -f my-values.yaml
+helm template streamarr ./deployment/helm/streamarr \
+  --namespace streamarr -f my-values.yaml
+```
+
+The application Secret needs `secret-key`, `lightrays-jwt-secret` and `downloader-webhook-secret`. The example uses a separate database password Secret. For chart-managed PostgreSQL, also supply `postgres-password` in the application Secret.
+
+- **Storage**. Choose RWX-capable volumes for shared claims. With `hostPath`, place the application and its FFmpeg Jobs on nodes with the same files at the same paths.
+- **Compute**. Check the compute ServiceAccount and RBAC for Jobs, pods and logs. Review `transcoding.nodeSelector` and tolerations.
+- **Gaming**. Lightrays is optional. Its Kubernetes runtime starts game pods using the session namespace and RBAC. Keep them on the node with the compositor sockets. Docker mode needs a trusted Docker host and socket.
+- **Transfers**. The chart supports an in-cluster Usenet worker with a provider Secret and persistent state. Configure its image explicitly. Review the torrent DHT NodePort against your cluster's allowed range. Setting it to zero disables this NodePort.
+
+## Podman quadlets
+
+The [systemd units](https://github.com/luebke-dev/streamarr/tree/main/deployment/quadlets) supply SABnzbd as their downloader. Review them as templates before use. They have their own image references and port bindings, including direct access to the backend.
+
+1. Choose reachable images and prepare `/etc/streamarr/streamarr.env`, readable only by the service administrator. Check the resolved credentials and absolute paths for each unit.
+2. Install both `*.container` and `streamarr.network` under `/etc/containers/systemd/`. Check the subnet for overlaps. The units resolve each other by container name.
+3. Review published ports, privileges and the container socket mounts. A service with runtime socket access can control the host's containers.
+4. Reload systemd, inspect the generated units and start the database, Redis and search dependencies first. Verify the migration unit succeeds before starting the API, worker, scheduler and frontend.
+
+See the [deployment notes](https://github.com/luebke-dev/streamarr/blob/main/deployment/README.md) for unit names and diagnostics.
+
+## Migrations, secrets, Elasticsearch
+
+| Platform | Migration owner | Secret source |
+| --- | --- | --- |
+| Compose | `migrate` runs Alembic after database readiness. API, worker and scheduler wait for success. | `DATA_DIR/secrets` |
+| Helm | Migration Job when `migrations.enabled` is true | Kubernetes Secrets |
+| Quadlet | `streamarr-migrate.service` | Environment file and unit configuration |
+
+With production Compose, PostgreSQL serves search unless you enable `search`. The optional Elasticsearch service defaults to 9.2.0. Check compatibility before overriding `ES_IMAGE_TAG`.
 
 ## Observability and disaster recovery
 
-Use external monitoring services if you need longer retention. Compose ships no monitoring servers or TURN relay. See [Monitoring](../administration/monitoring.md) and [Compose updates and recovery](../getting-started/installation.md#updates-and-recovery).
-
-Disaster recovery is a `pg_dump --format=custom` archive, and Streamarr produces them itself: the backend image ships the Postgres client tools, the nightly `scheduled_database_backup` task writes one into `STREAMARR_BACKUP_DIR` (default `/backups`, mounted from `<data>/backups` in every compose variant and a dedicated PVC in the chart), and `POST /api/backups/disaster-recovery/pg-dump` does it on demand (`GET /api/backups/disaster-recovery/status` reports availability). Restore with `pg_restore`, run the migrations, and reindex — Elasticsearch holds nothing that is not rebuildable from PostgreSQL, so it needs no separate backup. Media files are best handled by whatever your host already does (snapshots, restic, rclone), since they dwarf everything else and change slowly. This is deliberately separate from the in-app settings export described in [Maintenance & Backups](../administration/maintenance.md). For first-time setup, start with [Installation](../getting-started/installation.md).
+[Monitoring](../administration/monitoring.md) covers the built-in tools and external metrics. Keep a [deployment snapshot](../getting-started/installation.md#updates-and-recovery) with the database and keys. Include media, game state, user files and any custom mounts in a separate backup. A [Link backup](../administration/link.md#backups-via-link) contains a database dump only.

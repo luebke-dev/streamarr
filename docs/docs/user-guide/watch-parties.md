@@ -6,9 +6,11 @@ description: Host or join a Streamarr watch party, invite friends with a code an
 
 Watch parties let you watch the same movie or episode together with friends — playback stays synchronized in real time for everyone, no matter where they are.
 
-Everything happens through the **Party** button (the people icon) in the top toolbar. It is available on every page and shows a badge with the member count while you are in a party.
+The **Party** button in the main toolbar shows the member count when you are in a party.
 
 ## Creating a party
+
+Open the group icon in the toolbar or the party control in the video player. On Android and desktop, the control opens over the player.
 
 [![The Create tab of the Party dialog with an optional name field and a switch for guest playback controls](../assets/screenshots/previews/party-800.webp)](../assets/screenshots/party.jpg)
 
@@ -59,7 +61,7 @@ There are two ways to join:
 
 - Play, pause, position, and playback speed are pushed to all members in real time
 - Small timing differences (under a couple of seconds) are tolerated; if you drift further, your player jumps back to the shared position
-- The host's position is re-broadcast periodically, so anyone joining late lands at the right spot
+- The host sends a position update every ten seconds. Joining an active party requests a fresh update.
 - When you join a party mid-playback, the party position is used for resume — not your personal viewing history
 
 Each participant streams the title with their own account and their own quality settings, so one member's slow connection does not degrade the picture for everyone else. See [Streaming & Playback](streaming.md) for how playback itself works.

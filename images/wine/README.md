@@ -1,14 +1,8 @@
 # streamarr-wine
 
-Image #1 of the **streamarr game-container** library: a lean, self-built
-Wine + gamescope runtime for streaming Windows games through
-[lightrays](../../lightrays). Deliberately **not** based on
-games-on-whales — no s6 supervision, no `/opt/gow` launch scaffolding, no
-desktop. Just gamescope, Wine, DXVK and the Intel Vulkan/GL userspace, with
-one small entrypoint script.
+This image runs a Windows game through Wine, DXVK and gamescope on a Wayland display provided by [Lightrays](../../services/lightrays). It includes Intel Vulkan and OpenGL libraries. See [game profiles](../../docs/docs/administration/game-streaming.md#pc-games-and-launch-profiles) to configure individual launchers.
 
-Tag: `ghcr.io/luebke-dev/streamarr-wine:latest` (built locally; **not pushed** —
-the `ghcr.io` prefix only exists to satisfy lightrays' registry allowlist).
+Build `ghcr.io/luebke-dev/streamarr-wine:latest` locally on the game host. The tag matches the runner's registry allowlist. The release workflow excludes this image from publication.
 
 ## Why Arch Linux
 
@@ -73,18 +67,15 @@ bind-mounts it read-write at launch and points `GAME_EXE` at it.
 
 ## Build
 
-```sh
-docker build -t ghcr.io/luebke-dev/streamarr-wine:latest images/wine/
-```
+Run the following command at the repository root.
 
-Do **not** push — a local image with the `ghcr.io` tag satisfies lightrays'
-registry allowlist and is never pulled.
+```sh
+docker build -f images/wine/Containerfile -t ghcr.io/luebke-dev/streamarr-wine:latest images/wine/
+```
 
 ## Smoke check
 
-The build sandbox has no GPU and no parent compositor, so the actual stream
-and game launch can't be exercised here — only tool presence + prefix/DXVK
-setup:
+Check the installed tools without starting a game. The Vulkan probe needs the appropriate device access for a useful result.
 
 ```sh
 docker run --rm --entrypoint bash ghcr.io/luebke-dev/streamarr-wine:latest -c '
@@ -93,15 +84,9 @@ docker run --rm --entrypoint bash ghcr.io/luebke-dev/streamarr-wine:latest -c '
   command -v setup_dxvk; vulkaninfo --summary 2>&1 | head'
 ```
 
-## Needs real-launch verification (can't be tested here)
+## Check on a game host
 
-- gamescope actually connecting to the parent compositor via `$WAYLAND_DISPLAY`
-  and presenting a surface (needs lightrays' `gst-wayland-display`).
-- Vulkan on the real Intel render node (`vulkaninfo` can't create an instance
-  without `/dev/dri`; the Intel ICD manifest is present but unexercised).
-- Audio reaching `PULSE_SERVER`, and input via `/dev/uinput`.
-- DXVK D3D9 rendering WoW 3.3.5 end-to-end (prefix creation + DLL install are
-  verified; on-GPU rendering is not).
-- Whether running Wine as root (current default) is acceptable in production
-  or a drop to an unprivileged uid is preferred (device access relies on the
-  container being privileged).
+1. Confirm that gamescope connects to the parent compositor through `WAYLAND_DISPLAY` and presents a surface.
+2. Check Vulkan and the selected render node inside the game container.
+3. Check audio through `PULSE_SERVER` and input through the devices assigned to the session.
+4. Launch a test title using the configured Wine prefix. Verify rendering, then close and reopen the game to test persistence. Review device access and permissions before granting access to other users.

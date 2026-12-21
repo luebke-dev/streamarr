@@ -1,79 +1,59 @@
 ---
-description: Manage background tasks, back up your Streamarr database and restore a server after a failure.
+description: Inspect Taskiq runs, export server settings, distinguish JSON transfers from PostgreSQL backups and prepare a Streamarr recovery test.
 ---
 
-# Maintenance & Backups
+# Maintenance and backups
 
-Day-to-day operations: triggering background tasks, exporting and restoring configuration, reading logs, and keeping temporary storage under control.
+## Background tasks
 
-!!! note "Superuser only"
-    Everything on this page requires superuser privileges. See [Users & Groups](user-management.md).
+Open **Administration → Tasks**. Check **Running tasks** before starting another job. Open **Run History** to find the start time, status, duration and message for a run. Review the details of failed scans before retrying.
 
-## Background Tasks
-
-Navigate to **Admin** → **Tasks** to manually trigger background jobs. Tasks are grouped into four categories — **Downloads**, **Metadata**, **Cleanup**, and **Search** — each shown as a card with a description and a **Run** button.
-
-| Task | Category | What it does |
-|------|----------|--------------|
-| Refresh Downloads | Downloads | Polls all active downloads for status updates from the configured download clients |
-| Trending Movies / Shows / Games / Music Refresh | Metadata | Updates the trending lists from TMDB, IGDB, and Spotify Charts |
-| Backfill Age Ratings | Metadata | Fetches TMDB certifications for movies/shows missing an age rating |
-| Clean Orphaned Temp Files | Cleanup | Removes orphaned transcoding temp files (`.ts`, `.m3u8`) older than 2 hours |
-| Clean Stale Transcoding Sessions | Cleanup | Removes Redis sessions whose transcode containers are no longer running |
-| Full Storage Cleanup | Cleanup | Temp files, old download records, orphaned media files, and duplicates |
-| Reindex All / Movies / Shows (Elasticsearch) | Search | Rebuilds the search index |
-
-Most of these also run automatically on a schedule (see [Storage Cleanup](#storage-cleanup) below); triggering them manually just runs them immediately.
-
-### Run History
-
-Below the task cards, **Run History** lists recent runs with a status filter (**All** / **Queued** / **Completed** / **Failed**). Clicking a row opens **Run Details** with the run's lifecycle — when it was queued, completed, or failed, including the error message. Task events are also written to the [activity log](#logs).
+If a task stays queued, check the worker and queue services. If scheduled runs never appear, check the scheduler. For a live playback issue, start with [Active Sessions](dashboard.md#active-playbacks) and [Logs](monitoring.md#logs).
 
 ## Backups
 
-Navigate to **Admin** → **Settings**, section **Backup and Restore**.
+Choose a backup based on what you need to recover.
 
-!!! warning "This is config migration, not disaster recovery"
-    The JSON export/restore here serializes settings and database rows so you can move configuration between installs or diff it. Exports are truncated per table, secrets are redacted by default, and the restore has no transactional integrity guarantee. For real disaster recovery use the `pg_dump` endpoint described under [Deployment → Observability and disaster recovery](../deployment/overview.md#observability-and-disaster-recovery).
+| Goal | Use | Keep separately |
+| --- | --- | --- |
+| Move server preferences | **Settings → Backups → Export settings** | Credentials and files |
+| Transfer selected database records | **Export database** and the database preview | A complete database backup |
+| Recover PostgreSQL after data loss | A verified PostgreSQL dump or a consistent database snapshot | Server secrets, deployment configuration and file storage |
+| Recover the whole installation | A tested [Compose backup](../getting-started/installation.md#updates-and-recovery) including persistent data | Media and other mounts outside that data directory |
 
-=== "Export"
+### Transfer settings or records
 
-    - **Export Settings** — all database-backed settings as JSON.
-    - **Export Database** — table rows as JSON, with per-table counts and a list of truncated tables.
+1. Open **Administration → Settings → Backups**. Export settings or database records and save the JSON privately. Check row counts, redactions and any truncated tables.
+2. On the destination, take a backup first. Paste the JSON into **Paste backup JSON**. Leave **Skip redacted credentials** on.
+3. For database records, leave **Check database only** on and choose **Check database**. Review errors and planned changes. Turn the check off only when ready to apply a verified import.
+4. For settings, review the keys before selecting **Apply settings**. This action writes immediately. Re-enter credentials omitted by the export and test the affected services.
 
-    Sensitive values (API keys, secrets, tokens, passwords) are replaced with `[redacted]` in both exports. Copy the resulting **Backup JSON** somewhere safe.
+!!! warning "Destructive synchronization"
+    **Delete missing rows** can delete destination data absent from the source. Keep it off for a normal transfer, especially if a table was truncated. A JSON import can partially succeed. Test it on an isolated copy first.
 
-=== "Restore"
+### PostgreSQL archives
 
-    Paste a backup JSON into **Backup JSON to restore**, then choose:
+The scheduled database task runs at `02:00` on the scheduler’s clock. Confirm a successful task and a recent file on disk. A configured [Link backup](link.md#backups-via-link) can also use this archive.
 
-    - **Dry run** — validates the payload and reports the planned row changes without writing anything.
-    - **Skip redacted secrets** — leaves existing secrets untouched instead of overwriting them with `[redacted]`.
-    - **Delete missing rows** — optionally deletes rows that are absent from the backup, but only from the tables you list under **Tables allowed to delete from**, and only after typing `DELETE_MISSING_ROWS` into the confirmation field.
+| Administrator endpoint | Purpose |
+| --- | --- |
+| `GET /api/backups/disaster-recovery/status` | Check the availability of `pg_dump` and the configured destination. |
+| `POST /api/backups/disaster-recovery/pg-dump` | Request a custom-format PostgreSQL archive on the server. |
+| `GET /api/backups/media-manifest` | Export a file inventory. This contains paths and metadata, not media bytes. |
 
-    **Restore Database** upserts rows by primary key; **Restore Settings** applies a settings export. A summary and any warnings are shown afterwards.
+The default output directory is `/backups` inside the container. Standard Compose mounts it from `DATA_DIR/backups`. Copy archives to protected storage outside the host. A database dump can contain sensitive account information.
 
-!!! tip "Always dry-run first"
-    Restores default to dry-run for a reason — review the reported row counts and warnings before applying.
+### Test a restore
 
-For file-level backups, the API additionally offers a media manifest export (`GET /api/backups/media-manifest`) listing every known media file with path and size, and `GET /api/backups/disaster-recovery/status` reports whether a server-side `pg_dump` is available, and `POST /api/backups/disaster-recovery/pg-dump` writes an archive into `STREAMARR_BACKUP_DIR`; a nightly task does the same unattended.
+Use a separate project, storage directory and database. Do not mount live writable paths in the test stack. Keep outgoing integrations, scheduled jobs and downloads disabled while verifying a copy.
 
-## Logs
+- Check the archive with `pg_restore --list`, then test a full restore into an empty compatible PostgreSQL database.
+- Restore the matching server secrets, configuration and media paths. Start the matching application version before testing an upgrade.
+- Confirm sign-in, library counts and a known file. Test a saved position and an existing list. Rebuild the external search index if needed.
+- Record the working restore procedure and the date of the last successful test.
 
-Navigate to **Admin** → **Logs**. The page has two parts:
+## Storage cleanup
 
-- **Transcoding session logs** — pick a running or stopped transcoding session, choose how many lines to tail, and **Load** the FFmpeg container output; an **Auto** toggle refreshes continuously. Useful when debugging playback, together with [Transcoding](transcoding.md) and [Monitoring](monitoring.md).
-- **Activity Logs** — a filterable audit table of server events (task runs, backup exports/restores, and other admin actions) with **Event Type**, **Severity**, **Entity Type**, and date-range filters.
+Check **Dashboard → Media catalog → Analyze disk usage** and [System health](monitoring.md). Look at free space on the actual disk behind each path.
 
-Signed-in client apps can also push their own log messages to the server (`POST /api/client-logs`). These entries are written into the backend's log stream (logger `streamarr.client`), so they show up in your container logs (e.g. `docker compose logs backend`), not in the admin UI.
-
-## Storage Cleanup
-
-Cleanup runs automatically: orphaned transcode temp files every 15 minutes, stale transcoding sessions every 6 hours, and the **Full Storage Cleanup** every 6 hours. The full cleanup removes expired transcode temp files, prunes old download records (30 days by default), and — when enabled — orphaned media files and duplicates.
-
-Cleanup behaviour is tunable via the storage settings API (`GET`/`PUT /api/settings/storage`): `temp_max_age_hours`, `temp_max_size_gb`, `download_record_max_age_days`, `cleanup_orphaned_files`, and `cleanup_duplicates`.
-
-!!! tip "Protecting favorites"
-    Enable **Protect Favorites from Cleanup** in [System Settings](system-configuration.md) to make automatic library cleanup skip any media favorited by at least one user.
-
-Current disk usage per area (library, downloads, transcodes) is shown on the [admin dashboard](dashboard.md).
+The worker schedules temporary-file cleanup every 15 minutes and storage cleanup every six hours. Before starting a manual cleanup, check for active transcodes, pending imports and downloaded files [registered in place](acquisition.md#inspect-and-recover-files). Keep a recovery copy before removing library files, clearing trash or changing retention rules.

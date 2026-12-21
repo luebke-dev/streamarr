@@ -55,25 +55,14 @@ If you set filters without typing a search term, the page switches to browse mod
 - **Genre tiles** on the home and library pages open the results page filtered by that genre.
 - **Platform tiles** (games) open the results page filtered by that platform.
 
-### People
+### Open a profile
 
-Click a cast member on any detail page to open their **person page**, with photo, biography, and full filmography split into movies and TV shows. If the filmography is not complete yet, it is imported in the background — use the **Refresh** button to reload it.
+Select a matching person or choose a cast member on a detail page. The profile groups film and TV credits separately. A title in a filmography may still need a file before you can play it.
 
 ## Finding Media You Don't Have Yet
 
-Search can return local items alongside catalog matches from TMDB for movies and shows, IGDB for games and OpenLibrary for books. The **Music** filter includes local artists, albums and songs. MusicBrainz can supply additional results. Spotify is an optional metadata source.
+Search can return local items alongside catalog matches from TMDB for movies and shows, IGDB for games and Open Library for books. The **Music** filter includes local artists, albums and songs. MusicBrainz can supply additional results. Spotify is an optional metadata source.
 
 For music, an administrator can select the artist, album or song to import. Other newly discovered items can be queued for import automatically, and the results update live as soon as an item has been added to the library. Clicking a result that is already in the library opens its detail page right away.
 
-!!! note "Importing on click"
-    Opening a result that has not been imported yet fetches its metadata on the fly — this instant import requires administrator rights. Other users can open discovered items as soon as the automatic background import has picked them up.
-
-!!! info "Search index"
-    Local results are served by a fast full-text index with typo-tolerant matching and relevance ranking, kept in sync in the background.
-
-## Next Steps
-
-- [Movies & Shows](movies.md) — what you'll find on the detail pages
-- [Music](music.md) and [Books](books.md) — the other library types in your results
-- [Lists & Collections](lists.md) — organize what you found
-- [Dashboard & Home](dashboard.md) — genre and platform sections on the home page
+If you see a title but cannot play it, open its detail page. [Smart Play](streaming.md#smart-play) explains the difference between downloading a release, requesting it and waiting for availability.

@@ -12,12 +12,12 @@ The Streamarr API, Taskiq worker and scheduler must run the same code and use th
 
 The Android debug workflow tests and builds the direct APK on pull requests. On `main` it also builds the Firebase APK. Set the GitHub Actions secret `ANDROID_GOOGLE_SERVICES_JSON` to the raw Android client JSON for `dev.luebke.streamarr`. The workflow passes it through a BuildKit secret mount. The resulting app includes the client configuration. Keep the Firebase service account on the bridge host only.
 
-Both workflow artifacts are debug builds. For production, sign both variants with the same Android release key. The debug workflow has no access to a release keystore.
+Pull request and branch builds use debug signing. When the [release workflow](releases.md#native-apps-and-rollback) calls the Android build on a version tag, it collects two unsigned release APKs. A separate job signs them with the same release key.
 
 From the repository root, build and extract the direct APK.
 
 ```sh
-podman build -t streamarr-direct -f apps/client/Containerfile.android frontend
+podman build -t streamarr-direct -f apps/client/Containerfile.android apps/client
 mkdir -p dist/apks
 podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-direct
 ```
@@ -27,14 +27,21 @@ For the Firebase build, register the Android app ID in Firebase. Download the An
 ```sh
 podman build -t streamarr-firebase -f apps/client/Containerfile.android \
   --build-arg STREAMARR_PUSH=firebase \
-  --secret id=google_services,src="$HOME/.config/streamarr/google-services.json" frontend
+  --secret id=google_services,src="$HOME/.config/streamarr/google-services.json" apps/client
 mkdir -p dist/apks
 podman run --rm -v "$PWD/dist/apks:/out:Z" streamarr-firebase
 ```
 
-For native development after the Capacitor sync, use `./gradlew -PstreamarrPush=direct :app:assembleDebug` or `./gradlew -PstreamarrPush=firebase :app:assembleDebug`. The latter needs the matching client configuration in the generated Android app directory for delivery. Without it, the debug build can exercise the fallback only.
+For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/android), run the Capacitor build from `apps/client`. In `apps/client/src-capacitor/android` use `./gradlew -PstreamarrPush=direct :app:assembleDebug` or `./gradlew -PstreamarrPush=firebase :app:assembleDebug`. The latter needs the matching client configuration in the generated Android app directory for delivery. Without it, the debug build can exercise the fallback only.
 
-## Self-hosted Streamarr servers
+## Verify delivery
+
+1. Install one variant on a test device, [sign in](../user-guide/android.md#connect-your-phone) and allow Android notifications. Use an account with gaming access for the game test.
+2. Play a movie or episode on a second device using the same account. Confirm that the Android media controls refer to that device. Pause and resume, then stop playback. Check that the card clears.
+3. Start a game on the other device. Look for its separate game session notification. A game should never replace a song or video on the media card.
+4. For a Direct build, check that the WebSocket reconnects after a network change. For Firebase, check background delivery with the app installed and signed in.
+
+## WebSocket and Firebase bridge { #self-hosted-streamarr-servers }
 
 For direct push, proxy the WebSocket upgrade and Authorization header for `/api/lightrays/sessions/push/ws`. Use HTTPS for the server. No Streamarr Link account or additional app is required.
 

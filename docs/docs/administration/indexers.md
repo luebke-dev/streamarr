@@ -4,7 +4,7 @@ description: Connect Newznab and Torznab indexers to Streamarr for automated rel
 
 # Indexers
 
-Indexers are the search services streamarr.media queries to find **releases** — downloadable copies of movies, episodes, music, games, and books. Every automation feature that acquires media (Smart Play, [favorites](../user-guide/favorites.md) auto-download, quality upgrades, RSS sync) searches through the indexers configured here. The releases they return are downloaded by a [download client](downloaders.md).
+Indexers are the search services Streamarr queries to find **releases** — downloadable copies of movies, episodes, music, games, and books. Every automation feature that acquires media (Smart Play, [favorites](../user-guide/favorites.md) auto-download, quality upgrades, RSS sync) searches through the indexers configured here. The releases they return are downloaded by a [download client](downloaders.md).
 
 ## Supported types
 
@@ -15,7 +15,7 @@ Indexers are the search services streamarr.media queries to find **releases** �
 
 ## Adding an indexer
 
-Navigate to **Admin → Indexers** and click **Add Indexer**. A two-step wizard opens.
+Navigate to **Administration → Indexers** and click **Add Indexer**. A two-step wizard opens.
 
 ### Step 1: Connection
 
@@ -52,21 +52,9 @@ Select the categories you want to search from the tree the indexer reported. For
 
 ## How a search works
 
-Searches fan out concurrently to every enabled indexer whose categories match the media type, using a tiered, ID-first strategy (Sonarr/Radarr-style):
+Streamarr chooses enabled indexers with categories matching the library. It can search movies and episodes by external ID, fall back to text and combine results across sources. Search behavior depends on the indexer’s advertised capabilities. Episode searches can include season packs.
 
-=== "Movies"
-    1. **Tier 0** — IMDb-ID search, no query text
-    2. **Tier 1** — title search, only if tier 0 returned nothing
-
-=== "TV shows"
-    1. **Tier 0** — TVDB/IMDb-ID search with season/episode parameters
-    2. **Tier 1** — title search fallback
-
-=== "Music / Books"
-    1. **Tier 0** — structured search (artist + album / author + title)
-    2. **Tier 1** — combined text query fallback
-
-Results are de-duplicated across tiers and indexers. Transient network errors are retried; a rate-limited indexer (HTTP 429) fails that search rather than hammering the service.
+If a search is empty, check the selected categories, the protocol, indexer errors and [System health](monitoring.md). Try a title whose metadata and identifiers you can verify.
 
 ### Music searches
 
@@ -78,20 +66,10 @@ If two networks offer the same release, Streamarr keeps both download options an
 
 ## Release matching and scoring
 
-Returned releases go through a strict pipeline before anything is grabbed:
-
-1. **Rejection filters** — video releases under 50 MB (samples), raw disc images (ISO/BDMV/VIDEO_TS), multi-season packs when a single episode is wanted, and releases published before the media's release date are dropped.
-2. **Title matching** — releases are matched against the media item by external ID first, then exact, normalized, title+year, and finally fuzzy title similarity.
-3. **Quality/language scoring** — each surviving release is scored using the library's **Download Scoring Rules** (per-library, under [Libraries](libraries.md) → library settings): weights for resolution, source, video and audio codec, trusted release groups (bonus) and blocked release groups (always scored 0), plus a language match bonus. Releases whose language is outside the library's allowed languages are rejected. Fresh releases get a small age bonus, very old ones a penalty.
-4. The highest-scoring release is dispatched to a matching [download client](downloaders.md) and imported after completion.
+The server checks whether a result matches the title, media type, season or episode and release policy. It filters unsuitable results, then ranks candidates by the [library profile and scoring rules](libraries.md). A matching release still needs a compatible [downloader](downloaders.md). Open **Acquisition** on a supported detail page to inspect the decision.
 
 ## RSS sync
 
-RSS sync periodically polls the latest-releases feed of every indexer with the **RSS sync** toggle enabled, so new releases of monitored favorites are grabbed minutes after they appear instead of waiting for the next scheduled search.
+Enable **RSS sync** on each indexer you want to poll. Under **Administration → Settings → Automation**, enable **Check indexers for new releases via RSS** and set the interval in minutes. This is separate from searching for a specific title.
 
-- Enable it globally in **Admin → Settings** under **Favorites Automation** (*"RSS sync (poll indexers for new releases)"*), and set the poll interval (default 15 minutes).
-- Enable it per indexer in the indexer's connection step. Indexers are polled in priority order.
-- Feed items are matched against monitored favorites by title. A match only *triggers* the normal search-match-score pipeline above — raw feed items are never downloaded directly, so a noisy feed cannot cause a false grab.
-
-!!! note
-    RSS sync only results in downloads when favorites auto-download is also enabled in **Favorites Automation**. See [System Settings](system-configuration.md) for the surrounding automation switches.
+For monitored favorites, check the server and account permissions and the [favorites automation switches](system-configuration.md#automation). A successful RSS poll alone does not guarantee a download.

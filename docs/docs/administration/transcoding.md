@@ -4,34 +4,20 @@ description: Set up FFmpeg transcoding for Streamarr, select codecs and configur
 
 # Transcoding
 
-Transcoding converts media on the fly into a stream the client can actually play, delivered as HLS. streamarr.media never runs FFmpeg inside the backend — every transcode, probe, and trickplay job runs in its own **disposable container**.
+Open **Administration → Transcoding** for media conversion settings. A compatible source can play directly without a server GPU. [Game streaming](game-streaming.md) uses a separate encoder and settings.
 
-The runtime is auto-detected and shown as a chip next to the page title under **Admin → Transcoding**:
+## Direct play and transcoding
 
-=== "Docker (single host)"
+The server considers the client’s capabilities, source file, selected tracks and playback limits. A compatible file can play directly. The server can also repackage a compatible stream or convert incompatible tracks with FFmpeg.
 
-    FFmpeg runs as a *sibling* container via the host Docker socket. Because mounts are resolved by the host Docker daemon, the `PROJECT_ROOT` variable in your `.env` must be the **absolute host path** of the installation — a container path will break the volume mounts.
+Check the runtime before enabling conversion.
 
-=== "Kubernetes"
+- **Docker Compose** uses separate FFmpeg containers. Follow the [transcoding override instructions](../getting-started/installation.md#transcoding) for the Docker socket, group and absolute host paths. The base Compose installation does not grant this access.
+- **Kubernetes** uses short-lived Jobs. Check the [Helm deployment](../deployment/overview.md#kubernetes-helm), service account permissions, mounted volumes and resource requests.
 
-    FFmpeg runs as short-lived **Jobs** using a dedicated ServiceAccount (created by the Helm chart's RBAC). The chart's `transcoding.*` values control the Job namespace, TTL, node selector, tolerations, and an optional GPU request (`transcoding.gpuLimit`). See the [Deployment Overview](../deployment/overview.md).
-
-!!! tip "The bundled FFmpeg image"
-    The **FFmpeg Docker Image** setting accepts any image with `ffmpeg`/`ffprobe` on its PATH (default: `lscr.io/linuxserver/ffmpeg:latest`). streamarr.media also ships its own image based on **jellyfin-ffmpeg** (`images/ffmpeg/Containerfile`) with VA-API, Vulkan, and OpenCL libraries plus chromaprint for audio fingerprinting.
-
-## Direct play vs. transcoding
-
-Transcoding is a fallback, not the default. When a user presses play:
-
-1. The client reports its capabilities — the web player detects supported codecs itself, cast targets and registered devices use a **playback profile**.
-2. The server compares them with the source file. If codecs, container, resolution, and bitrate all fit, the file is **direct-played** untouched.
-3. Otherwise an FFmpeg container is started and the player receives an HLS stream. Seeking starts a fresh transcode from the new position.
-
-Built-in playback profiles exist for `browser`, `chromecast`, and `dlna_generic`; custom profiles (codecs, containers, max resolution/bitrate, direct-play flags) can be managed via `GET`/`PUT /api/play/profiles`. Users can see whether they are transcoding — and why — in the player's **Stream Info** dialog (see [Streaming & Playback](../user-guide/streaming.md)).
+Use an FFmpeg image supported by your runtime. Verify that `ffmpeg` and `ffprobe` are available and the selected encoder is included.
 
 ## Settings
-
-Navigate to **Admin → Transcoding**.
 
 | Section | Setting | Notes |
 |---------|---------|-------|
@@ -53,32 +39,28 @@ Per-user and per-group limits — **Max Concurrent Streams**, **Max Concurrent T
 
 ## Hardware acceleration
 
-When enabled, the backend looks for GPU render nodes (`/dev/dri/renderD128`, `/dev/dri/card0`) and passes them into each FFmpeg container, using Intel QuickSync (QSV) encoders when found. You can pin a specific device path in the **Hardware Device** field.
+Turn on **Enable hardware acceleration** and check the device setting. Choose a GPU that the runtime can access and that supports the target codec. Linux render nodes can be used for VA-API or QSV. An NVIDIA worker needs access to its NVIDIA devices and a compatible encoder. Setting `ENABLE_HARDWARE_ACCEL=false` disables the Docker acceleration path.
 
-!!! warning "The GPU must be visible to the backend"
-    On Docker, `/dev/dri` has to be passed through to the apps/server/worker containers for detection to work, and `ENABLE_HARDWARE_ACCEL` must not be `false` in the environment. On Kubernetes, request GPUs for transcode Jobs via `transcoding.gpuLimit` and a matching device plugin.
+Test with a file that actually needs conversion. Check the encoder used under **Active Sessions** and **Logs**. A file that direct plays does not exercise the hardware encoder.
 
 ## Trickplay
 
-Timeline scrubbing thumbnails are generated automatically alongside every video transcode session: a second FFmpeg container extracts one frame every 10 seconds and tiles them into 10×10 WebP sprite sheets in the temp directory. The player picks them up as soon as the first sheet is ready — no library-scan job is required.
+Timeline thumbnails are available for both movies and episodes. The server can start generation for a direct playback or a transcode. Completed sheets are cached by source file so subsequent sessions can reuse them. A partial set from an interrupted job is generated again.
+
+If the [player](../user-guide/streaming.md#player-controls) can seek but shows no thumbnails, check that the runtime can start the thumbnail job and read the source path, then check cache space and permissions. Video playback can work before preview generation finishes.
 
 ## Monitoring sessions and logs
 
-- **Admin → Active Sessions** lists running transcoding sessions (user, content, codecs, duration, progress, status) plus device sessions, with per-session **View Details** and **Terminate**, plus **Terminate All** and a **Cleanup** action for orphaned temp files and stale sessions.
-- **Admin → Logs** streams the live FFmpeg container log of any transcoding session, with selectable line count and auto-refresh.
-- Scheduled cleanup ("Clean Orphaned Temp Files", "Clean Stale Transcoding Sessions") runs from **Admin → Tasks** — see [Maintenance & Backups](maintenance.md). Stream counts and transcode storage appear on the [Dashboard](dashboard.md) and in [Monitoring](monitoring.md).
-
-!!! tip
-    Start in CRF mode and only pin a bitrate if you must cap bandwidth. If streams buffer, lower the maximum resolution or raise the CRF value — and watch the temp directory, active streams can consume several GB.
+Use [Active Sessions](dashboard.md#active-playbacks) for playback details and [Logs](monitoring.md#logs) for a specific FFmpeg session. Check running sessions before [cleaning temporary files](maintenance.md#storage-cleanup).
 
 ## Automatic intro detection
 
-The worker uses a separate Chromaprint container to compare the first ten minutes of episodes within a season. Set `CHROMAPRINT_IMAGE` on the worker to override `ghcr.io/luebke-dev/streamarr-fingerprint:stable`. On Kubernetes, publish this image to a registry accessible to the job pods.
+Episode analysis can compare audio fingerprints across a season. Movie credits and episode markers are separate from chapter and thumbnail generation. The [player settings](../user-guide/settings.md#playback) determine how a detected segment is used. Missing markers can reflect insufficient matching material or an analysis failure.
 
-To build it locally on the Docker host, run the following command from the repository root.
+The worker uses a fingerprint image for Chromaprint. A custom installation can set `CHROMAPRINT_IMAGE` on the worker. From the repository root, you can build a local image.
 
-```sh
-docker build --target fingerprint -f images/ffmpeg/Containerfile -t ghcr.io/luebke-dev/streamarr-fingerprint:stable images/ffmpeg
+```bash
+docker build --target fingerprint -f images/ffmpeg/Containerfile -t streamarr-fingerprint:local images/ffmpeg
 ```
 
-For existing seasons, the admin endpoint `POST /api/media/seasons/{season_id}/detect-markers` queues analysis and fills missing fingerprints. Check the detected times before enabling automatic skipping.
+Make the image available to the worker’s runtime and point `CHROMAPRINT_IMAGE` at that tag. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.

@@ -2,27 +2,11 @@
 description: Manage signed-in devices, control playback remotely, cast to another screen and download media for offline use in Streamarr.
 ---
 
-# Devices, Casting & Offline
+# Devices, casting and offline playback
 
-Every browser, desktop app, or Android app you sign in with is registered as a **device** on your account. Devices are more than a login list: they are the targets for remote control and casting, and each one keeps its own set of offline downloads.
+Open **Settings → My Devices**. Choose a device to see its details and the last time it contacted the server. Select **Rename** to give it a recognizable name, such as “Living room”. To add a device, [sign in on it](account.md#sign-in-with-a-qr-code).
 
-## My Devices
-
-Open **Settings → My Devices** (see [User Settings](settings.md)) to manage the devices tied to your account. Each device card shows:
-
-- The device **name** — automatically the browser/app name, or a custom name you set
-- **Platform** and **Last Seen** timestamp, plus the last IP address it connected from
-- A green **Current Device** badge on the device you are using right now
-
-From the card you can:
-
-| Action | What it does |
-|--------|--------------|
-| **Edit** | Give the device a custom name for easier identification (e.g. "Living-room TV") |
-| **Delete** | Removes the device — you are logged out on that device |
-
-!!! warning "Removing the current device"
-    Deleting the device you are currently using signs you out immediately.
+**Remove Device** revokes that device’s access. Removing your current device signs you out. If you only want to stop sending playback to a different screen, disconnect the remote target instead.
 
 ## Remote control
 
@@ -37,7 +21,7 @@ You can also pick up a movie, episode or music track from another device on your
 
 The menu doubles as a remote:
 
-=== "streamarr devices"
+=== "Streamarr devices"
 
     - **Play/Pause**, **skip ±10 seconds**, and **Previous/Next** when the target supports a play queue
     - **Volume** slider and **mute** where the target supports it
@@ -51,45 +35,26 @@ The menu doubles as a remote:
     - The server automatically prepares the stream in a format the cast device can play
 
 !!! tip "No targets found?"
-    Open streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.
+    Open Streamarr on another device — it appears in the list as soon as it is connected. Cast targets are discovered by the *server* on its network, so the server must be able to reach your Chromecast/TV; your administrator can also register cast targets manually.
 
 ## Notifications
 
-Open the bell in the toolbar to see your personal notification history and unread count. Open an entry to read it, mark all as read or delete individual entries. For your active games you can join a session with a free slot or confirm that you want to end it. An old idle reminder cannot reopen a finished session.
+The web app has a bell in the toolbar for recent notifications. Android and the desktop app use system notifications. Check the operating system's notification settings if alerts are missing.
+
+On [Android](android.md), media controls can also show playback from another device on your account. Game sessions use separate notifications. Opening an old reminder does not restart an ended game.
 
 ## Offline downloads
 
-streamarr can prepare **offline copies per device**, so a device can play an item without streaming — subtitles included. Whether offline downloads are available to you, and how many items you can keep, depends on your permissions or [membership plan](membership.md) (look for the *Offline downloads* feature).
+1. In the Android or desktop app, open the detail page for a movie, an individual episode or a supported book. Select the download icon. A missing action can mean your account lacks [offline access](membership.md) or the client cannot store a copy.
+2. Keep the app connected until the copy is **Ready**. Open **Settings → My Devices**, expand this device and check **Offline sync** for progress or errors.
+3. For video, use the usual play button. The player prefers a ready local copy even when the network is available. Use the same server, account and device.
 
-Each item on a device moves through these statuses:
-
-| Status | Meaning |
-|--------|---------|
-| **Queued** | Requested, waiting to be prepared |
-| **Downloading** | Being transferred — a progress bar shows the percentage |
-| **Ready** | Available for offline playback on that device |
-| **Failed** | Something went wrong — the error message is shown on the item |
+**Queued** means the request is waiting. **Downloading** shows transfer progress. For a **Failed** item, check the error, free space and connection before retrying. Check the expiry if an earlier copy no longer plays.
 
 ### Automatically download the next episode on Android
 
-Open **Downloads** and enable **Download the next episode**. The switch is off by default and is specific to the current account, server and device. It appears when the account can download media.
+Open **Settings → Playback** and enable **Download upcoming episodes on unmetered Wi-Fi**. The switch is off by default and is specific to the current account, server and device. It appears when the account can download media.
 
 After 15 seconds on an episode, the app checks for the next one and skips files already on the device. Transfers use unmetered Wi-Fi. Switching to mobile data does not move the transfer to that connection. Choose how many episodes to keep ahead (1, 2, 3 or 5) and a storage budget (2, 5, 10, 20 or 50 GB). The defaults are one episode and 10 GB. Automatic transfers require a known file size and leave at least 1 GB free. Existing offline copies count towards the budget. Server limits still apply.
 
 Optionally enable automatic cleanup to remove automatically downloaded episodes after playback ends. Manual downloads are excluded from cleanup.
-
-### Managing offline items
-
-Everything lives in **Settings → My Devices**: every device card has an **Offline sync** panel with status counters and the full item list — progress while downloading, an expiry date if the copy is time-limited, and how many subtitle tracks are bundled. Use the refresh button to update the state.
-
-Once an item is **Ready**, the player falls back to the offline copy automatically when the device has no network connection. Items with an expiry date stop being playable offline once they expire.
-
-!!! note "Per device, not per account"
-    Offline items belong to one specific device. Downloading a movie on your phone does not make it offline on your laptop.
-
-## Related pages
-
-- [Streaming & Playback](streaming.md) — the player itself, quality, subtitles
-- [Watch Parties](watch-parties.md) — synchronized playback with friends
-- [User Settings](settings.md) — everything else on the settings page
-- [Membership](membership.md) — plans and the features they unlock

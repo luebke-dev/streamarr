@@ -2,54 +2,56 @@
 description: Play local files or download missing titles with Smart Play. Learn about direct play, transcoding, subtitles, chapters and playback controls in Streamarr.
 ---
 
-# Streaming & Playback
+# Streaming and playback
 
-streamarr.media plays movies, shows, and more directly in your browser or app. Pressing **Play** always does the right thing — whether the file is already on the server or still has to be fetched first.
+Open a [movie](movies.md) or an [episode](shows.md) and choose **Watch**. On a device with a ready [offline copy](devices.md#offline-downloads), the same button can play it locally.
 
 ## Smart Play
 
-When you press Play, the server checks availability and reacts automatically:
+A poster or a search result tells you the server knows the title. **Smart Play** checks whether it has something it can play.
 
-| What you see | What is happening |
-|--------------|-------------------|
-| "Checking availability..." | The server looks for a playable file |
-| Progress bar with **Speed** and **Remaining** | No file yet — the best matching release is being downloaded |
-| "Download complete, importing…" | The download finished and is being added to the library |
-| "No release found" | Nothing suitable was found — use **Search Releases** to pick one manually |
-| Error message | Something went wrong — **Retry** or **Go Back** |
+| State | What to do |
+| --- | --- |
+| A file is available | Wait for the player to open. |
+| A download is active | Leave the waiting screen open to start playback after import. A completed transfer still needs to be matched to the title. |
+| The file is missing | If your account has instant download access, the server can search its configured indexers and send a suitable release to a downloader. |
+| A request or notification is offered | Follow the prompt. A request may need approval. Following a title for notifications only alerts you when it becomes available. |
+| No matching release or a playback error | Retry, choose a release if you have permission, or report the title to your administrator. |
 
-The waiting screen shows the poster and title of what you picked, and playback starts by itself as soon as the file is ready. You can press **Cancel** at any time.
+Administrators can trace the decision in [Acquisition](../administration/acquisition.md) and check [downloaders](../administration/downloaders.md). Streamarr provides no media or indexer accounts.
 
 ## Direct play or transcode
 
-The player detects which video and audio formats your device can play. Compatible files are **direct played** in original quality; everything else is **transcoded** on the server in real time. This is fully automatic — you never have to choose.
+The server considers the file, the tracks you choose and the formats the client reports. **Direct play** keeps the original file. **Direct stream** can change the container without encoding the video again. **Transcoding** converts incompatible tracks when the server supports it. Seeking beyond the buffered range can take longer during conversion.
 
-!!! note "Seeking"
-    Jumping to a part of the video that has not been transcoded yet can take a few seconds while the stream restarts at the new position. Positions you already buffered are instant.
+If only one combination fails, try another audio or subtitle track. Administrators can check the active playback on the [dashboard](../administration/dashboard.md).
+
+### HDR playback
+
+A compatible player and display can show HDR when the original video plays directly. For H.264 transcoding, Streamarr can convert PQ or HLG video to SDR. A 10-bit file alone does not trigger conversion.
+
+The embedded Linux desktop player tone-maps HDR to SDR. If a film looks washed out, check the selected file and ask an administrator to inspect [how the server is playing it](../administration/dashboard.md#active-playbacks). [Game streaming](games.md#availability-and-limits) uses a separate video path.
 
 ## Player controls
 
 [![Sintel playing with a gold intro, white chapter ticks and a purple outro on the timeline](../assets/screenshots/previews/player-800.webp)](../assets/screenshots/player.jpg)
 
-The top bar shows a back button, the title (for episodes: show name, season/episode number, and episode title) and the time the video will end ("Ends at …"). The bottom bar contains:
+In the web player, move the pointer or tap the video to show the controls. The top bar shows the back button, title and estimated end time. Episodes also show the series, season and episode. [Android](android.md) and [desktop](desktop.md#playing-media) use native players with slightly different controls.
 
-- **Play/Pause** — also by clicking the video, plus 10-second skip buttons in both directions
-- **Previous / Next Episode** — for shows and playlists, with a small preview of the episode
-- **Volume** — slider and mute button (on phones, use the hardware volume keys)
-- **Timeline** — click or drag to seek; hovering shows the target time, and where the server has generated trickplay previews you also get thumbnail images while scrubbing
-- **Audio Track**, **Subtitles**, **Quality** — see below
-- **Picture-in-Picture** — keep watching in a floating window (if your browser supports it)
-- **Fullscreen**
-
-A heart button marks the title as a favorite; on small screens the secondary actions move into a **⋮** menu.
+- Use **Play** or **Pause**, or skip ten seconds in either direction. On a phone, use the hardware volume buttons.
+- Use **Previous Episode** or **Next Episode** to move through a series or playlist. An unavailable direction can appear disabled.
+- Select a time on the progress bar or drag to seek. Hover for the target time and a thumbnail when available.
+- Use the heart to save a favorite. Smaller screens group secondary actions such as [Identify Song](music.md#whats-that-song) and **Report Problem** in the **⋮** menu.
+- Choose **Fullscreen** to fill the screen. **Mini player** keeps the video in Streamarr as you browse. **Picture-in-Picture** opens a floating window in compatible browsers.
+- Use **Transfer playback** to continue on another signed-in device. Transfers and the mini player are unavailable during a [watch party](watch-parties.md).
 
 ### Quality
 
-The **Quality** menu lists every version the server knows about: the file you are watching, other **Downloaded** files, lower **Transcode** resolutions generated on the fly, and better releases that are not on disk yet (greyed out, badged **Download required**).
+Open **Quality** to check the current file. Other local files can appear as **Downloaded**. **Transcode** offers server-generated versions. A release marked **Download required** needs a file before you can play it. Choices depend on the title and your server.
 
 ### Audio tracks & subtitles
 
-Pick any embedded audio track from the **Audio Track** menu — switching may briefly restart the stream. The **Subtitles** menu lists all available subtitle tracks plus **Off**. Your audio and subtitle choices are remembered per title and reused the next time you play it.
+Choose a language or commentary under **Audio Track**. Switching tracks can briefly restart playback. Select a track under **Subtitles**, or choose **Off**. Your [playback settings](settings.md#playback) control defaults.
 
 ### Skip intro, outro & credits
 
@@ -85,14 +87,13 @@ For episodes, the previous/next buttons walk through the show, and when an episo
 
 ## Resume
 
-Your position is saved automatically while you watch. Unfinished titles appear in **Continue Watching** on the home page and resume exactly where you left off; if you stopped right at the end, the title counts as watched and starts from the beginning next time. See [Viewing History](history.md).
+Your account keeps playback progress. Open [Continue](dashboard.md#continue) on another signed-in device, or find the title in [Viewing History](history.md). A completed episode may be replaced by the next one on Home.
+
+If the desktop player loses its connection, it can retry from the last position. Allow it to reconnect. If that fails, check server reachability and reopen the same title.
 
 ## Reporting a problem
 
-If the file itself is bad — wrong content, wrong language, poor video or audio, or a broken file — click the flag icon and submit **Report & Request New Download**. The file is flagged and a replacement is requested automatically.
-
-!!! note "Stream Info"
-    Administrators additionally see a **Stream Info** button with technical details: source file, codecs, resolution, and why (or whether) the stream is being transcoded.
+Choose **Report Problem** in the player for a wrong file, language, picture or sound problem. Include the episode and playback time. The report goes to [Requests and reports](../administration/acquisition.md) for review. Your administrator can investigate without removing the current file. For a desktop app fault, use the [diagnostic report](desktop.md#reporting-a-problem).
 
 ## Watching somewhere else
 

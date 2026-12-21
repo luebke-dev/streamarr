@@ -1,97 +1,65 @@
 ---
-description: Configure Streamarr’s built-in Usenet and BitTorrent downloaders, or connect external download clients and manage the queue.
+description: Configure Streamarr Usenet and Torrent services, enter NNTP credentials, connect external clients and check imports and download progress.
 ---
 
-# Download Clients
+# Downloaders
 
-Download clients fetch releases found by your [indexers](indexers.md). Streamarr includes Usenet and BitTorrent services. You can also connect an existing SABnzbd or Deluge installation.
-
-## Supported client types
-
-| Type | Protocol | What it is |
-|------|----------|------------|
-| **SABnzbd** | Usenet | External SABnzbd instance, authenticated with its API key |
-| **Deluge** | BitTorrent | External Deluge instance, via its Web UI password |
-| **Torrent service** (`torrent_downloader`) | BitTorrent | Built-in service using the librqbit engine |
-| **Usenet service** (`usenet_downloader`) | Usenet | Built-in NNTP service with multi-server failover |
-
-Streamarr selects a client by link type. NZBs go to the built-in Usenet downloader when configured. Magnet and torrent links prefer the built-in torrent downloader. If a built-in client fails, the worker retries within that client type. SABnzbd and Deluge are optional integrations for installations that explicitly configure them without the corresponding built-in downloader.
-
-## Managing downloaders
-
-Navigate to **Admin → Downloaders** to see all configured download clients, with their **Label**, **Host**, **Type**, **SSL**/**Verify SSL** flags, and creation date. Each row can be edited or deleted.
-
-Click **Add Downloader**, give the client a descriptive **Label**, and pick the **Downloader Type**. Each downloader record stores a host URL and, where needed, a credential:
-
-| Type | Host | Credential |
-|------|------|-----------|
-| SABnzbd | Base URL of the instance, e.g. `http://sabnzbd:8080` | SABnzbd API key (Config → General in SABnzbd) |
-| Deluge | Base URL of the Deluge Web UI, e.g. `http://deluge:8112` | Web UI password (stored in the API-key field) |
-| Built-in services | Base URL of the service, e.g. `http://torrent-downloader:3000` | None |
-
-Select **Streamarr Usenet** or **Streamarr Torrent** for a built-in service. You can also let the setup assistant detect services enabled in Compose.
-
-Saved API keys are never sent back to the browser; when editing, leave the field empty to keep the existing key. A downloader that is temporarily unreachable is retried with backoff and skipped for the current poll rather than failing your downloads outright.
+An [indexer](indexers.md) finds releases. A downloader transfers the selected files. You can scan and play your own library without configuring either.
 
 ## The built-in downloader services
 
-Enable the `usenet` or `torrent` profiles in [Docker Compose](../getting-started/installation.md#optional-services). To enable both, set `COMPOSE_PROFILES=usenet,torrent` in `.env` and run `docker compose up -d`. Configure and register each service in Streamarr.
+Enable the `usenet` or `torrent` [Compose profile](../getting-started/installation.md#optional-services) before opening the **Extensions** step of setup. Use both profiles if you want both protocols. Use **Check again** after a service starts.
 
-=== "Torrent"
+| Service | Address inside the standard Compose network | Accepts |
+| --- | --- | --- |
+| Streamarr Usenet | `http://usenet-downloader:3000` | NZB releases. Requires an NNTP provider. |
+| Streamarr Torrent | `http://torrent-downloader:3000` | Torrent links and magnet URIs. |
 
-    Accepts magnet URIs and `.torrent` URLs via librqbit. DHT peer discovery can be toggled (`ENABLE_DHT`), concurrency is capped by `MAX_CONCURRENT_DOWNLOADS` (default 5), and finished downloads keep **seeding** until the configured `SEED_RATIO` is reached (`0` = no seeding).
+The service addresses are for the server containers. Keep them private. You can use these services without SABnzbd or Deluge.
 
-=== "Usenet"
+### Usenet provider
 
-    A full NNTP client: multi-connection downloads over TLS, yEnc decoding with CRC32 checks, **PAR2 verify and repair** (recovery volumes are only fetched when actually needed), and **Direct Unpack** — archives are extracted with unrar while later volumes are still downloading, including password-protected releases. The primary server is set via `USENET_HOST`, `USENET_PORT`, `USENET_USERNAME`, `USENET_PASSWORD`, and `USENET_CONNECTIONS`; up to five prioritized backup servers (`BACKUP_SERVER_1_HOST`, …) provide **failover**, each with its own connection count and retention window. An optional global speed cap is available via `SPEED_LIMIT_KBPS`.
+1. During setup, expand **Usenet provider (NNTP)** in **Extensions**.
+2. Enter the NNTP host as a hostname, the provider’s port and TLS setting, your username and password, and the number of connections allowed by your plan.
+3. Save and check the provider status. An indexer API key belongs on [Indexers](indexers.md). It cannot authenticate to the NNTP server.
 
-### Webhook callbacks
+After setup, the downloader editor manages the service URL. The NNTP form is currently part of setup. To change the provider later, use the administrator API on the same server.
 
-The built-in services report finished or failed jobs back to the backend via webhooks (`/api/webhooks/torrent`, `/api/webhooks/usenet`), authenticated with a shared secret sent in the `X-Webhook-Secret` header. Both sides read it from the same environment variable:
+| Operation | Purpose |
+| --- | --- |
+| `GET /api/downloaders/internal/usenet` | Read the host, port, TLS flag, username and connection count. The password is omitted. |
+| `PUT /api/downloaders/internal/usenet` | Supply `host`, `port`, `tls`, `username` and `connections`. Supply `password` on first setup and when changing host, port, TLS or username. |
 
-- Backend: `DOWNLOADER_WEBHOOK_SECRET`
-- Downloader containers: `WEBHOOK_SECRET` (plus `WEBHOOK_URL`)
+Use an authenticated, protected connection. A provider directory error means the API cannot access its configuration mount. In Compose, the API writes to `/run/streamarr-nntp` and the Usenet service reads that directory. Protect the backing directory when taking backups.
 
-!!! warning "The secret is mandatory"
-    The webhook endpoints fail closed: if `DOWNLOADER_WEBHOOK_SECRET` is not set on the backend, callbacks are rejected and completed downloads will never be imported. The standard compose files wire this up for you.
+### Paths and callbacks
 
-When a job fails, the backend automatically tries an alternative link for the same release, and if none is left it blacklists the release and queues the next candidate.
+The default stack shares each completed-download folder with the server.
 
-### Volume and path mapping
+| Service | Service path | Server and worker path |
+| --- | --- | --- |
+| Usenet | `/downloads` | `/usenet-downloads` |
+| Torrent | `/downloads` | `/torrent-downloads` |
 
-Downloaders and backend share files through bind-mounted volumes, and a downloader reports paths *as seen inside its own container*. The backend translates them using a mount map, overridable with the `DOWNLOADER_MOUNT_MAP` environment variable (JSON: `{"<name>": ["<remote_prefix>", "<local_prefix>"]}`). The defaults mirror the standard compose mounts:
+The services send status callbacks to `/api/webhooks/usenet` and `/api/webhooks/torrent`. Standard Compose provisions the shared webhook secret. A custom deployment must supply the same secret to the API and downloader. Keep the ports and callbacks inside the service network.
 
-| Downloader | Path in downloader | Path in backend |
-|------------|--------------------|-----------------|
-| `torrent` | `/downloads` | `/torrent-downloads` |
-| `usenet` | `/downloads` | `/downloads` |
+## Managing downloaders
 
-Only override this if you change the volume layout — a wrong mapping makes imports fail even though downloads complete.
+Open **Administration → Downloaders**. Check existing entries first. If a service is missing, choose **Add Downloader**, enter a label, select **Downloader Type** and fill in the fields for that type. Use the internal URL above for a built-in service.
+
+External clients are optional. For SABnzbd use its base URL and API key. For Deluge use the Web UI URL and password. Use URLs that the API and worker can reach. A container's `localhost` points to that container. Make the finished files readable by the worker.
 
 ## Monitoring the download queue
 
-Navigate to **Admin → Downloads** to watch the live queue. The table shows media type, title (linked to the media item), status, downloader, progress, speed, creation time, and which user started the download, with a free-text search and a status filter (*Pending, Queued, Downloading, Paused, Completed, Failed, Imported*). The status column also surfaces detail phases such as *"Searching for releases"*, *"Trying another release"*, and *"Importing into library"*.
+**Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** shows the queue and refreshes it regularly. Check the title, progress, speed and error before retrying.
 
-Active downloads can be **paused**, **resumed**, or **deleted** from the actions column. Progress is refreshed by polling the clients every few seconds; the built-in torrent and Usenet services also report completions via webhook.
+- **Pause all** and **Resume all** affect the configured queue across clients.
+- **Limit (KB/s)** sets a rate limit on clients that support it. Use `0` to remove the cap.
+- For a single job, use the available actions on its row. Check what will happen to the files before removing a transfer.
 
-### Pausing everything and capping the rate
+## A completed download still will not play
 
-The control card above the table works on the *queue*, not on a single item:
-
-- **Pause all / Resume all** stop or restart every configured downloader at once — useful before maintenance, or when the line is needed for something else. The card shows the resulting state (*Queue paused* / *Queue running*) and survives a page reload because it is read back from the downloader.
-- **Limit (KB/s)** caps the download rate; `0` removes the cap. Only downloaders that support a rate limit accept it — SABnzbd and the built-in usenet downloader do, Deluge reports "not supported".
-- The chips next to the buttons show the **live aggregate rate**, how many downloads are **active** and how many are **queued**, plus a progress bar per running job with percentage, speed and transferred bytes.
-
-All three actions are available over the API for scripted maintenance:
-
-```bash
-curl -X POST https://streamarr.example.com/api/downloads/control/pause -H "Authorization: Bearer $TOKEN"
-curl -X POST https://streamarr.example.com/api/downloads/control/resume -H "Authorization: Bearer $TOKEN"
-curl -X POST https://streamarr.example.com/api/downloads/control/speedlimit \
-     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"kbps": 5000}'
-curl https://streamarr.example.com/api/downloads/overview -H "Authorization: Bearer $TOKEN"
-```
-
-A downloader that is unreachable does not break the page: it is reported per downloader (`reachable: false` plus the error) while the remaining queues stay visible.
-
-The [admin dashboard](dashboard.md) also shows active download activity at a glance, and download metrics are exported for [monitoring](monitoring.md).
+1. Check that the selected [indexer categories](indexers.md) match the release and its protocol has a configured client.
+2. For Usenet, check provider access, verification and extraction. A transfer can reach 100% before processing is complete.
+3. Check the worker can read the finished file through its container path. Review webhook errors and [Tasks and Logs](monitoring.md).
+4. Confirm the import matched the intended movie, episode, album or book. Review [import mode and recovery](acquisition.md#inspect-and-recover-files) before deleting the download copy.

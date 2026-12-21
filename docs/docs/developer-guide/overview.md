@@ -2,18 +2,18 @@
 description: Explore the Streamarr codebase and set up a development environment for the backend and client applications.
 ---
 
-# Set up a Streamarr development environment
+# Development setup { #set-up-a-streamarr-development-environment }
 
-streamarr.media is a monorepo: a Python backend, a Quasar/Vue frontend, several Rust services, and everything needed to deploy and observe the stack. This page orients you in the repository and gets a development environment running. For running the stack in production, see the [Deployment Overview](../deployment/overview.md).
+Choose a component below or run the development stack on a dedicated Linux machine. If you want to run a media server, start with the [installation guide](../getting-started/installation.md).
 
 ## Monorepo layout
 
 | Path | Contents |
 |------|----------|
 | `apps/server/` | FastAPI REST API + TaskIQ workers (Python 3.13, SQLModel/SQLAlchemy async, Alembic) |
-| `apps/client/` | Quasar 2 / Vue 3 SPA — web, Tauri 2 desktop, Capacitor 7 Android |
+| `apps/client/` | Quasar 2 and Vue 3 for web, Tauri 2 desktop and Capacitor 7 mobile clients |
 | `services/lightrays/` | WebRTC game-streaming server (Rust, GStreamer) |
-| `services/downloaders/` | `torrent/` and `usenet/` — standalone Rust downloader services |
+| `services/downloaders/` | `torrent/` and `usenet/` Rust downloader services |
 | `deployment/` | Docker Compose, Helm chart, Podman quadlets, installer, backup tooling |
 | `images/` | FFmpeg, proxy configuration, Wine and RetroArch |
 | `tests/` | Browser and deployment tests across applications |
@@ -21,8 +21,9 @@ streamarr.media is a monorepo: a Python backend, a Quasar/Vue frontend, several 
 | `deployment/monitoring/` | Example configuration for external monitoring |
 | `docs/` | This MkDocs Material site |
 
-Each component has its own README with deeper development notes. How the project
-is numbered and released is described in [Versioning and Releases](releases.md). The backend serves the API under `/api` and a WebSocket at `/api/ws`; data lives in PostgreSQL 16, Redis 7 (queue/cache/pub-sub), and Elasticsearch 9.2 (search index).
+The API serves HTTP under `/api` and WebSockets under `/api/ws` and feature-specific routes. The development stack uses PostgreSQL for application data, Redis for tasks, caching and messaging, and Elasticsearch for search.
+
+The [Apple targets](https://github.com/luebke-dev/streamarr/tree/main/apps/client/native/apple) are in development. iOS reuses the Quasar UI through Capacitor. macOS and tvOS share a SwiftUI application. For supported packages, see [versioning and releases](releases.md).
 
 ## Server modules
 
@@ -42,99 +43,115 @@ and import checks in `apps/server/tests/architecture/`. Run Alembic from
 
 ## Running the full stack
 
-The default `compose.yaml` loads the installer's production stack from
-`deployment/docker/docker-compose.yml`. It uses published images. For local builds
-select the development file explicitly. Keep the two projects and their data separate.
+`compose.yaml` starts the production stack with published images. For local builds, use `compose.dev.yaml` in a clean, separate checkout. Its API, worker and game server have privileged host access, including the Docker socket. Several ports listen on all interfaces. Use an isolated development machine with Docker Compose and `/dev/dri`.
 
-The development file `compose.dev.yaml` builds all images locally and starts the complete stack — nginx backend proxy, API, worker, scheduler, frontend, Lightrays, both downloaders, PostgreSQL, Redis and Elasticsearch. Create a `.env` in the repo root first (at minimum `SECRET_KEY`, `DATABASE_URL`, `REDIS_URL`), then:
+Run the following once at the repository root in a fresh shell. It creates private development credentials and paths in a new `.env`. It stops if the file already exists. Environment variables exported in your shell take precedence over this file, so keep deployment credentials out of the shell.
+
+```bash
+python3 - <<'PY'
+from pathlib import Path
+from secrets import token_hex
+
+data = Path.cwd() / "data" / "development"
+with Path(".env").open("x") as env:
+    Path(".env").chmod(0o600)
+    print("COMPOSE_PROJECT_NAME=streamarr-dev", file=env)
+    for name in ("POSTGRES_PASSWORD", "SECRET_KEY",
+                 "LIGHTRAYS_JWT_SECRET", "DOWNLOADER_WEBHOOK_SECRET"):
+        print(f"{name}={token_hex(32)}", file=env)
+    for name, folder in (("DATA_DIR", data),
+                         ("LIGHTRAYS_HOST_STATE_DIR", data / "state"),
+                         ("LIGHTRAYS_HOST_XDG_RUNTIME_DIR", data / "runtime")):
+        folder.mkdir(parents=True, mode=0o700, exist_ok=True)
+        print(f"{name}={folder}", file=env)
+PY
+docker compose -f compose.dev.yaml config -q
+```
+
+Compose generates the container database and Redis URLs. To build and start the services, run the following from the same directory.
 
 ```bash
 docker compose -f compose.dev.yaml up -d --build
+docker compose -f compose.dev.yaml ps -a
+docker compose -f compose.dev.yaml logs --tail=80 migrate backend-python
 ```
 
-!!! note "Migrations run as a one-shot service"
-    The `migrate` service runs `alembic upgrade head` once; API, worker, and scheduler wait for it to complete. You never race migrations by scaling workers.
+The `migrate` service runs `alembic upgrade head` before the API, worker and scheduler start. An exit code of zero is expected. Open `http://localhost:3001` and follow the [first-run guide](../getting-started/quick-start.md). Use `docker compose -f compose.dev.yaml down` to stop the stack. The bind-mounted data and named volumes remain.
 
 ## Working on a single component
 
-=== "Backend (uv)"
+Run each example from the repository root.
 
-    The backend uses [uv](https://docs.astral.sh/uv/) — not pip or Poetry — and requires Python ≥ 3.13.
+=== "Backend"
+
+    Install Python 3.13 and [uv](https://docs.astral.sh/uv/). For a host process, configure a development `DATABASE_URL`, `REDIS_URL` and `SECRET_KEY` in your environment. Use the same values for all three processes. The Compose Redis service is internal. Keep your test Redis separate.
 
     ```bash
     cd apps/server
-    uv sync
-
-    # API with hot reload
-    uv run uvicorn streamarr.runtime.api:app --reload --port 8000
-
-    # Background worker and cron scheduler
-    uv run python -m streamarr.runtime.worker
-    uv run taskiq scheduler streamarr.runtime.tasks:scheduler
-
-    # Database migrations
-    uv run alembic upgrade head
+    uv sync --locked --all-groups
+    uv run --locked alembic upgrade head
+    uv run --locked python -m streamarr.runtime.server --reload
     ```
 
-    See [Server modules](#server-modules) for the source layout.
+    In two more terminals inside `apps/server`, start the worker and scheduler.
 
-=== "Frontend (yarn)"
+    ```bash
+    uv run --locked python -m streamarr.runtime.worker
+    ```
 
-    Node 20+ and Yarn. The dev server runs on **:9000** and proxies `/api` to the backend on **:8000** (and `/api/lightrays-ws` to Lightrays on **:8009**), so run it against a local or compose-started backend.
+    ```bash
+    uv run --locked taskiq scheduler streamarr.runtime.tasks:scheduler
+    ```
+
+=== "Web and desktop"
+
+    Use Node 22 and Yarn Classic. Quasar listens on port 9000. It forwards `/api` to port 8000 and `/api/lightrays-ws` to port 8009.
 
     ```bash
     cd apps/client
-    yarn install
-    yarn dev          # dev server on :9000 with hot reload
-    yarn dev:tauri    # desktop shell against the same dev server
-    yarn build        # production SPA build
+    yarn install --frozen-lockfile
+    yarn dev
     ```
+
+    For the desktop shell, run `yarn dev:tauri` in place of `yarn dev`. See [desktop builds](desktop-release.md) and [Android builds](android-push.md) for native packaging.
 
 === "Rust services"
 
-    Each downloader is a standard Cargo project:
+    Check both downloader crates with Cargo. For Lightrays, the Compose build supplies GStreamer and its development libraries. Rebuild the image when changing Rust code.
 
     ```bash
-    cd services/downloaders/torrent   # or usenet/
-    cargo build --release
-    ./target/release/torrent-downloader
-    ```
-
-    Lightrays needs GStreamer and (for hardware encoding) a VA-API GPU, so it is easiest to develop through its compose override, which disables auth and bind-mounts the source:
-
-    ```bash
-    cd services/lightrays/docker
-    docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+    cargo check --locked --manifest-path services/downloaders/torrent/Cargo.toml
+    cargo check --locked --manifest-path services/downloaders/usenet/Cargo.toml
+    docker compose -f compose.dev.yaml up -d --build lightrays
     ```
 
 === "Docs"
 
-    The docs site is uv-managed too:
+    The docs use MkDocs Material. Open [the local documentation](http://127.0.0.1:8000/docs/) after starting the development server. The separate product website supplies `/`, `/apps/` and `/link/` in the public build.
 
     ```bash
     cd docs
-    uv sync
-    uv run mkdocs serve
+    uv run --locked mkdocs build --strict
+    uv run --locked mkdocs serve
     ```
 
 ## Testing and linting
 
-```bash
-# Backend — tests run against in-memory SQLite
-cd apps/server
-uv run pytest
-uv run pytest -k "search" -v
-uv run pytest --cov=streamarr
+!!! warning "Use disposable Redis data"
+    Backend tests use in-memory SQLite. The test fixture clears the selected Redis database before each test. Set `PYTEST_REDIS_URL` to an isolated Redis 7 test instance. Some tests use Redis Lua scripts. Otherwise the fixture falls back to `REDIS_URL` or the local test database.
 
-# Frontend — Vitest + happy-dom
-cd apps/client
-yarn test:unit        # single run
-yarn test             # watch mode
-yarn lint             # ESLint
-yarn format           # Prettier
+After installing dependencies, run the required checks from the repository root.
+
+```bash
+(cd apps/server && uv run --locked ruff check src tests migrations)
+(cd apps/server && uv run --locked mypy @mypy-core.txt)
+(cd apps/server && : "${PYTEST_REDIS_URL:?Set a disposable test Redis URL}" && uv run --locked pytest)
+yarn --cwd apps/client test:unit
+yarn --cwd apps/client lint
+bash tests/installation/test-installer.sh
 ```
 
-Backend linting and typing use **ruff** and **mypy** (see `[dependency-groups] dev` in `apps/server/pyproject.toml`).
+For faster feedback, use `uv run --locked pytest -k search` in `apps/server` or `yarn test:unit:watch` in `apps/client`. The frontend `format` command rewrites files.
 
 ## Git hooks
 
@@ -145,10 +162,10 @@ uv sync --directory apps/server --locked --all-groups
 yarn --cwd apps/client install --frozen-lockfile
 go install github.com/zricethezav/gitleaks/v8@v8.24.3
 export PATH="$(go env GOPATH)/bin:$PATH"
-uvx prek==0.5.0 install
+apps/server/.venv/bin/prek install
 ```
 
-Run `prek install` again after changing the installed stages. The hooks read files without rewriting them.
+Run the installed `prek` binary from `apps/server/.venv/bin/`. Repeat `prek install` after changing the installed stages. The hooks read files without rewriting them.
 
 - **Pre-commit** checks staged content for conflicts, private keys, secrets and new files over 5 MiB. It validates TOML, YAML (excluding Helm templates), release versions and applicable Ruff and ESLint rules. Ruff format, Prettier and rustfmt require new and previously formatted files to stay formatted. Files already failing formatting at HEAD can be cleaned up separately.
 - **Pre-push** runs the repository unit tests. Changes to the backend trigger the same mypy scope used by CI. Frontend changes trigger focused Vitest tests. Deployment changes trigger Compose validation without starting containers.
@@ -166,7 +183,7 @@ The Commit checks workflow validates new non-merge commits on pull requests and 
 
 ## Key ports
 
-| Service | Port (root compose) | Notes |
+| Service | Port (`compose.dev.yaml`) | Notes |
 |---------|--------------------|-------|
 | Backend (nginx proxy) | 8000 | Proxies to the FastAPI container |
 | Frontend | 3001 | `yarn dev` uses **9000** instead |
@@ -174,5 +191,4 @@ The Commit checks workflow validates new non-merge commits on pull requests and 
 | Torrent / usenet downloader | 3002 / 3003 | Each listens on 3000 internally |
 | PostgreSQL / Elasticsearch | 5432 / 9200 | Bound to localhost only |
 
-!!! tip
-    Trigger background jobs (scans, index sync, refreshes) from the admin **Tasks** page rather than the CLI — see the [Administration Overview](../administration/overview.md) and [Maintenance & Backups](../administration/maintenance.md).
+See [administration](../administration/overview.md) for manual tasks and [maintenance and backups](../administration/maintenance.md) for recovery.

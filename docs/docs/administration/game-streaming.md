@@ -1,16 +1,56 @@
 ---
-description: Set up RetroArch game streaming in Streamarr, organize ROMs and BIOS files and troubleshoot games that fail to start.
+description: Set up Lightrays game runtimes, assign a launcher and saved state, configure WebRTC and session limits, and check RetroArch systems and firmware.
 ---
 
-# Retro Game Streaming
+# Game streaming
 
-The **retro** container profile runs cartridge and disc-based consoles in the browser through RetroArch and a curated set of libretro cores. This page covers the administrator side: how ROMs are laid out, which systems need a BIOS, and how to troubleshoot a game that will not start.
+Lightrays runs games for the [Android, desktop and browser players](../user-guide/games.md). Streamarr manages access, library entries and launch profiles. A game needs a working executable, launcher or supported ROM before it can stream.
 
-For the player-facing experience, see [Games](../user-guide/games.md).
+## Prepare the host
+
+1. Enable the [gaming profile](../getting-started/installation.md#optional-services) or configure the [Helm runtime](../deployment/overview.md#kubernetes-helm). Standard Compose requires an absolute `DATA_DIR`, a compatible GPU setup and access to the Docker socket. Its privileged runtime uses host networking. Use a trusted host and restrict access to its management port.
+2. Open **Administration → Libraries → Games**. Enable the library, check the mounted path and choose any platform filters.
+3. Open **Administration → Game Runtimes**. Refresh the **Lightrays** inventory. Verify the runtime, compositor, available images and private bindings before creating a new profile.
+4. Test one game on the local network with a regular user. Check the [active session](dashboard.md#active-playbacks), input and sound. Save in the game and test a second launch before relying on its save directory.
+
+## PC games and launch profiles
+
+Use an existing runtime if it already supplies the launcher and storage you want. To add one, select **New Runtime**. Give it a unique name, a kind, an image allowed by the server and a runtime profile.
+
+| Runtime profile | Intended use |
+| --- | --- |
+| `gow-app` | A generic application launcher. The image must support the supplied environment and launch target. |
+| `gow-steam` | Steam Big Picture. Use the built-in Steam profile when appropriate. |
+| `none` | A raw container that provides its own startup behavior. |
+
+**Per game** keeps state separate between titles. **Per user** lets several games using the same profile share that user's environment. This is useful for a collection with one launcher or a shared store login. Changing the state scope can change where a game looks for saves. Preserve the existing data first.
+
+### Assign a game
+
+1. Open a game’s detail page as an administrator. Choose **Manage media** in the actions menu, then find **Game Streaming**.
+2. Set **Runtime**. Enter the **Launch target** expected by the profile, for example a Steam application ID. A runtime can use `{app_ref}` in its environment values to substitute that target.
+3. Leave image and resource overrides empty to inherit the profile defaults. Save and launch a new session.
+4. To expose multiple entries for one launcher, repeat this on each title with the shared profile. The launcher must understand each target to start different games directly.
+
+Private bindings belong to the game server. Creating a profile from a listed image does not copy the existing mounts, account details or assignments.
+
+## Network and server limits
+
+Expand **Network and server limits** under **Game Runtimes**. Use **Refresh** if another administrator has changed the settings. Save the defaults here for the running Lightrays service.
+
+- **WebRTC connections** controls STUN and an optional [custom TURN relay](../getting-started/installation.md#your-own-turn-server). Test a new connection from the intended network. [Streamarr Link](link.md) is optional.
+- **Sessions and disconnections** limits total and per-user sessions. Zero means unlimited for a session count. For a reconnect or broadcast grace period, zero means stop when the last device disconnects. Check idle timeout and ticket lifetime separately.
+- **Game launch defaults** controls the built-in Steam image and compositor for new launches. If offered, **Prefer Vulkan Video (experimental)** lets Lightrays test the selected GPU before launch and fall back when necessary.
+
+**Notify on Android after inactivity** sends a reminder after the configured minutes without input. Input from any attached device counts. This notification leaves the game running.
+
+## RetroArch
+
+The retro profile runs supported ROMs using the cores bundled in the [RetroArch image](https://github.com/luebke-dev/streamarr/tree/main/images/retroarch). Supply your own game files and any required firmware.
 
 ## Library layout
 
-The games library is scanned for ROM files. One directory per system is the expected layout, and the directory name is what decides the platform:
+Organize ROMs into system directories under the mounted Games library. Streamarr uses unambiguous file extensions directly. For shared extensions such as `.bin`, the nearest recognized system directory helps select the core.
 
 ```
 games/
@@ -29,12 +69,9 @@ games/
 └── <PC game directories>
 ```
 
-!!! tip "Why the directory decides, not the extension"
-    Several systems share one file extension. A `.bin` is an Atari 2600 ROM, a Mega Drive ROM, and a raw PlayStation track. Game Gear sets are commonly named `.sms`, the same extension as Master System. The ROM-set directory is the only reliable signal, so it wins over the extension. A file with an unambiguous extension (`.z64`, `.nes`, `.sfc`) still resolves correctly even from the wrong folder.
-
 ## Supported systems
 
-The bundled retro image ships these cores. A system without a core here cannot be played, and its ROMs are not imported (see [Not yet supported](#not-yet-supported)).
+These are the default platform mappings. The first column describes the system, the second lists example folder names and the third identifies the selected core.
 
 | System | ROM-set folder | Core |
 |--------|----------------|------|
@@ -60,12 +97,11 @@ The bundled retro image ships these cores. A system without a core here cannot b
 | Sega 32X | `sega32x` | picodrive |
 | Virtual Boy | `virtualboy` | mednafen_vb |
 
-!!! warning "Not every descriptive folder name is recognised"
-    The folder has to match a known platform alias exactly. `mastersystem`, `pcengine`, and `segacd` are **not** aliases: a ROM in a folder with one of those names and an ambiguous extension (`.bin`, `.iso`, `.chd`) silently resolves to the wrong platform. Use the names in the table above. A `.sms` file in `mastersystem/` still works because the extension itself is unambiguous, but do not rely on that.
+Use a recognized folder name from the table. For example, use `sms`, `pce` or `megacd` for the corresponding platforms.
 
 ## BIOS files
 
-Cartridge systems boot straight from the ROM and need nothing else. Five systems cannot start without a firmware image, and the core looks it up **by bare filename** in RetroArch's system directory. That is why each system's BIOS files live in their own folder and are mounted flat for the session.
+Some systems require specific firmware for particular games or regions. The server maps the folders below to the system directory inside RetroArch. Check your selected core’s firmware requirements.
 
 Put them here, one folder per system, using the **exact filenames** in the tables below:
 
@@ -148,44 +184,9 @@ Only **directory** names count, so a game legitimately called `System.nes` is no
 
 ## Controllers
 
-Two things have to hold for a controller to work: the browser must be able to
-read it, and RetroArch must receive it.
+Focus the game and press a controller button. In a browser, the Gamepad API supplies the input. Lightrays can send RetroPad input over the session network. Make sure the game container is reachable from Lightrays. In a custom Docker deployment with several networks, `LIGHTRAYS_SESSION_NETWORK` can select the session network.
 
-### Browser gamepad
-
-The browser reads the pad with the Gamepad API and forwards its state to
-lightrays, which turns it into RetroArch *remote gamepad* packets. This path
-carries real analog stick values and needs no device access.
-
-**Why not `/dev/uinput`?** Virtual-device creation would be the obvious route,
-but it needs `uinput`/`uhid` on the host, and under a nesting container runtime
-(for example Proxmox LXC with the default AppArmor profile) opening
-`/dev/uinput` fails with `EPERM` even in a `--privileged` child. The remote
-gamepad path sidesteps device access entirely, so it works in that setup.
-
-For this to work, lightrays and the game container must share a Docker network:
-the packets are UDP, and a container on the plain `bridge` network is
-unreachable from the compose network. lightrays detects its own network
-automatically. Set `LIGHTRAYS_SESSION_NETWORK` only if it runs on several
-networks and the automatic choice is wrong.
-
-The pad must be connected **after** the stream starts, or picked up on the next
-frame. Button layout follows the W3C "standard gamepad" mapping; lightrays
-translates it to RetroPad ids in one place (`services/lightrays/src/input.rs`).
-
-### Deadzone and D-pad
-
-Per-user settings live in **User settings → Gaming**:
-
-| Setting | Effect |
-|---------|--------|
-| Analog stick deadzone | Values inside this range snap to 0, the rest is rescaled. Applied by lightrays to browser gamepads, and written to RetroArch as `input_analog_deadzone` for a locally attached pad |
-| D-pad mode | Whether the D-pad acts as itself or as an analog stick (`input_playerN_analog_dpad_mode`) |
-
-The deadzone is applied at the browser gamepad path by lightrays and at the
-local-pad path by RetroArch, so it is never applied twice to one input. The
-D-pad mode likewise only affects RetroArch's own input drivers: a browser
-gamepad sends RetroPad D-pad ids directly, so its D-pad stays a D-pad.
+Check the client settings under **Settings → Cloud Gaming → Controls → Controller**. Test the D-pad and analog sticks separately. See [desktop gamepads](../user-guide/desktop.md#gamepads) and [touch controls](../user-guide/games.md#controller-and-touch-input).
 
 ## Disc-based games
 
@@ -200,85 +201,29 @@ Mega-CD, PlayStation, and 3DO titles are disc images. Multi-track games should u
 
     Extract 3DO and arcade ROMs to `.iso`, `.cue`, or `.bin` and keep `.zip` only where the core supports it (FBNeo reads zipped arcade sets directly).
 
-## Not yet supported
+## Unsupported systems
 
-These systems have no core in the bundled image. There are two distinct cases, and only the first is truly unsupported.
+A catalog match or recognized platform does not guarantee a playable core. The bundled mapping has no retro core for Saturn, Dreamcast, DS, 3DS, GameCube, Wii, Wii U, modern PlayStation or Xbox systems, or Switch. A separate PC runtime can still run a supported PC edition.
 
-**No alias at all.** The ROMs are not imported: they never appear in the library, so nothing is shown for them and no scan warning is raised. The ROM collection carries empty folders for every system Batocera knows about, so a folder existing under `roms/` does not mean the system is supported.
-
-| ROM-set folder | System |
-|----------------|--------|
-| `c64` | Commodore 64 |
-| `atari800` | Atari 8-bit computers |
-| `msx1`, `msx2` | MSX |
-| `amiga500`, `amiga1200` | Amiga |
-| `pc98`, `x68000` | Japanese home computers |
-
-**Registered, but no core.** These have a platform alias, so a release tagged with them is recognised and the item is imported, but there is no core to run it, so the game cannot start. They appear in the library as platform names without playback:
-
-| Platform | Slug |
-|----------|------|
-| Sega Saturn | `saturn` |
-| Dreamcast | `dreamcast` |
-| Nintendo DS / 3DS | `ds`, `3ds` |
-| PlayStation 2 and newer | `ps2` … `ps5` |
-| GameCube / Wii / Wii U | `gamecube`, `wii`, `wiiu` |
-| Xbox family | `xbox` |
-| Nintendo Switch | `switch` |
-
-Neo Geo sets are the exception that works: `neogeo` resolves to `arcade` and runs on FBNeo, provided the `neogeo.zip` BIOS is present.
-
-Adding a system is a code change: register the platform and its aliases, map its ROM extensions, add the core to the retro image, and add a BIOS folder to `_BIOS_DIRS` if the core requires firmware. See `apps/server/src/streamarr/modules/gaming/services/game_platforms.py` and `images/retroarch/Containerfile`.
-
-Two things are easy to get wrong when doing so:
-
-- **Core names must exist on the buildbot.** The image fails the build when a core `.so` is missing, and it fails when the matching `.info` is empty. Both checks were added because the `.info` step used a URL that returned 404 for every core, leaving 19 empty metadata files that RetroArch silently tolerated.
-- **Aliases are matched with word boundaries.** A broad alias can be swallowed by an existing one: registering `genesis 32x` would make "Sonic 32X" and any `genesis 32x` folder resolve to Mega Drive. The 32X therefore matches `sega32x` and `32x` only.
-
-Also note that a platform resolving does not imply its BIOS is optional. Gearcoleco requires its OS-7 image, while PicoDrive has an HLE fallback for 32X and needs none; check the core's `.info` (`firmware0_opt`) rather than assuming.
+To check a platform, compare [the platform registry](https://github.com/luebke-dev/streamarr/blob/main/apps/server/src/streamarr/modules/gaming/services/game_platforms.py) with the cores in the deployed image.
 
 ## Troubleshooting
 
-Start here when a game will not launch. The per-session container log shows what the backend decided and what the core reported.
+| Symptom | What to check |
+| --- | --- |
+| Runtime inventory is missing | Check that Lightrays is running, its API is reachable by the server and both services use the matching signing secret. |
+| A launcher opens instead of the game | Check the title's runtime, launch target and image. Some launchers require a separate sign-in. |
+| Session opens without video | Test the same game locally, inspect diagnostics for received frames and codec, then test a new remote connection. Check ICE and TURN when only remote playback fails. |
+| RetroArch exits immediately | Check the session container logs for the resolved ROM and core. Verify the file path, firmware mount at `/system` and archive format. |
+| A second player cannot start | Check global, per-user and permission limits and any exclusive private binding. |
 
-**The session starts and immediately stops.** Check which core and ROM were used:
-
-```bash
-docker logs lightrays-<session-id> | grep 'streamarr-retro'
-```
-
-You should see the resolved core and ROM:
-
-```
-[streamarr-retro] core=/cores/pcsx_rearmed_libretro.so
-[streamarr-retro] rom=/rom/Vib-Ribbon.pbp
-```
-
-**A wrong core is picked.** The backend resolves the core from the ROM's path, so a mis-resolved platform means the ROM is in the wrong folder. Move it into the correct `<system>` directory and rescan.
-
-**The game starts but shows a BIOS screen or a black screen.** The BIOS is missing or misnamed. Confirm the mount happened:
-
-```bash
-docker inspect lightrays-<session-id> --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
-```
-
-A disc-based session shows a `/system` mount, pointing at the BIOS folder on the host:
-
-```
-<host games path>/roms/bios/psx -> /system (ro)
-```
-
-No `/system` line means the platform needs a BIOS but the folder was not found. Check the path and the folder name against the tables above.
-
-**Content fails to extract.** The ROM is a `.7z` archive for a core that needs uncompressed input. See the note above.
+Inspect session logs locally. Remove session IDs, private paths and credentials before sharing any output.
 
 ## Twitch account linking
 
-1. Register a **Public** application in the [Twitch developer console](https://dev.twitch.tv/console/apps). Streamarr uses [device authorization](https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/#device-code-grant-flow). If registration requires a redirect URL, use `http://localhost:3000`. The device flow does not use a callback.
-2. As a server admin, open **Settings → Gaming → Twitch → Public Twitch client ID**. Save the client ID for this installation. A client secret is unnecessary.
-3. Each broadcaster selects **Connect with Twitch** and approves the displayed code on Twitch. Streamarr requests `channel:read:stream_key` for publishing and `channel:manage:broadcast` for title, category and tags.
+For direct Twitch broadcasting, an administrator can save the **Public Twitch client ID** under **Settings → Cloud Gaming → Broadcast and session → Twitch**. Register a public application in the [Twitch developer console](https://dev.twitch.tv/console/apps). Use the public client ID for this device authorization flow. Each broadcaster approves their own account.
 
-Keep the Streamarr server secret stable. It protects the encrypted credentials in the database. Redis holds short-lived encrypted sign-in requests. Changing the application ID requires users to reconnect. Stop any other publisher using the same Twitch channel before starting a broadcast.
+Keep the server secret stable to preserve access to encrypted credentials. If the panel shows ContentCreatorr, publication is controlled by the connected studio. See [Broadcast a game](../user-guide/games.md#broadcast-a-game).
 
 ## Related
 

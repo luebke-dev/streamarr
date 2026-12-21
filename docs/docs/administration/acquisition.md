@@ -4,11 +4,13 @@ description: Manage indexers, download queues and media requests from the Stream
 
 # Requests and acquisition
 
-Open **Requests and reports** in the library drawer. Everyone can see their own conversations and the calendar for their libraries. Administrators can review all conversations, see missing titles and potential upgrades, restore archived files and configure rules.
+Open **Administration → Requests and reports**. Use **Inbox** and **Calendar** to follow activity. **Missing**, **Upgrades**, **Trash** and **Rules** require administrator access.
+
+Other users can reach their own requests and reports from the corresponding media detail actions, or open `/acquisition`. They see only the conversations and calendars available to their account.
 
 ## Choose a playback policy
 
-Set **On-demand downloads** in the existing library settings. The switch applies to the whole library. A series uses the setting for shows.
+Set **Enable On-Demand Downloads** under [Movies, Shows or Music](libraries.md). The switch applies to the whole library. Check account limits as well. A series uses the setting for Shows.
 
 | When someone presses Play | Result |
 | --- | --- |
@@ -40,6 +42,12 @@ The calendar covers 31 days from the selected date. Missing media excludes activ
 
 For manual import, open the exact movie or episode, select **Acquisition**, and enter a server file path under a configured storage root. The video must pass the media probe. The file stays at its current location.
 
-The default automated import mode registers files in place. Library mode moves files after copying. Hardlink mode preserves the source and falls back to copying across filesystems. It applies to video imports, including files still needed for seeding.
+Choose the import mode under **Rules** before changing download retention.
+
+| Mode | What happens to a video file |
+| --- | --- |
+| `register` (default) | Register the existing path. Removing the completed download can remove the playable file. |
+| `library` | Copy to the library under the configured name, then remove the source after a successful transfer. |
+| `hardlink` | Preserve the source for seeding. Use a hardlink where possible and copy across filesystems. |
 
 On upgrade, Streamarr keeps a recoverable old file beside its original path. Restore refuses to overwrite a file. Shared multi-episode files are protected from removal while another episode references them. The trash consumes storage and depends on the underlying directory remaining available.

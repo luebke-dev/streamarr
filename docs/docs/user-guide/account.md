@@ -1,117 +1,35 @@
 ---
-description: Sign in to Streamarr, create an account with an invitation and manage your account and active sessions.
+description: Connect to your Streamarr server, sign in with a password or single sign-on, and approve a second device using a QR code.
 ---
 
-# Account & Login
+# Sign in to Streamarr
 
-Everything about signing in, creating an account, and managing your profile in streamarr.media.
+Use the address and account for **your server**. If you are setting up an empty server, start with the [setup assistant](../getting-started/quick-start.md) to create the first administrator.
 
-## First-Run Setup
+## Choose a server
 
-On a brand-new server, opening the app takes you to a short **setup wizard**:
+In a browser, open the address your administrator gave you. In the [Android](android.md) or [desktop app](desktop.md), enter the same server address, including `https://` and any port. If the wrong login screen opens, select **Use another server**. A local address only works on networks that can reach it.
 
-1. **Administrator Account** — name, email address, and password for the first user
-2. **System Configuration** — site name and default language
-3. **Confirmation** — review your settings and complete the setup
+## Sign in
 
-Afterwards you sign in with the administrator credentials you just created. See the [Quick Start](../getting-started/quick-start.md) for the full walkthrough.
+- **Email and password**. Enter your Streamarr credentials and choose **Sign In**. Use **Forgot Password** to request a reset email if your server sends mail.
+- **Sign In with OIDC**. If your server offers single sign-on, complete the sign-in at your identity provider and return to Streamarr. Manage that password at the provider.
+- **Sign in with QR code**. Use a phone that is already signed in to the same server. This works for accounts using either of the sign-in methods above.
 
-## Signing In
+## Sign in with a QR code
 
-=== "Local account"
+1. On the new device, open **Sign in with QR code** on the login screen. Leave that page open.
+2. On the signed-in phone, open **Settings → My Devices → Sign in a device with QR**. Allow camera access and aim at the code.
+3. Compare the six digits on the two screens. Only choose **Allow sign-in** if they match and you have the new device in front of you.
+4. Wait for the new device to open Streamarr. The phone confirms approval first. The new device still needs to finish signing in with your server.
 
-    1. Open streamarr.media in your browser or app
-    2. Enter your **Email** and **Password**
-    3. Click **Sign In**
+!!! tip "The login screen is still open"
+    Check that both devices use the same server and can reach it. Check HTTPS and connectivity to the Streamarr Link service. If the code expires, choose **Create a new code** on the new device and scan it again.
 
-=== "Single sign-on (OIDC)"
+To end access later, open [My Devices](devices.md) and sign out that device.
 
-    If your administrator has connected an external identity provider (e.g. Keycloak or Authentik):
+## Create an account with an invitation
 
-    1. Click **Sign In with OIDC**
-    2. You are redirected to the identity provider — sign in there
-    3. You are sent back to streamarr.media, already signed in
+Open the invitation you received, or choose **Register** and supply the invitation details. Fill in your name, email and password. A username is optional. If Streamarr asks you to check your email, follow the verification link before signing in. The confirmation screen lets you request another email.
 
-    On your first OIDC sign-in an account can be created for you automatically, so no separate registration is needed.
-
-!!! note
-    Depending on how your server is configured, only one of the two methods may be offered — the administrator can disable local login or skip OIDC entirely.
-
-### Server Address
-
-The web app detects the server automatically when it is served from the same address as the backend. On the desktop and Android apps — or when connecting to a different instance — you can enter the **Server Address** yourself; use **Use another server** to change a saved one.
-
-### Sign in with a QR code
-
-1. Choose **Sign in with QR** on the new device. The code expires after two minutes.
-2. On a device already signed in through a local account or OIDC, open **Settings → Devices → Sign in a device with QR**. Allow camera access and scan the code in Streamarr.
-3. Compare the six digits on both screens. Only approve a device in front of you. Never approve a QR code someone sent you.
-4. If Android asks you to confirm a new server, check its HTTPS address. On the web and desktop, select the same server before pairing.
-
-The camera processes frames on the scanning device. Streamarr Link relays a short-lived encrypted approval. The receiving device exchanges it directly with your server using a secret that never leaves that device until redemption. No Link account is required. The relay can see network metadata such as an IP address and browser origin. Sign in normally if Link or HTTPS is unavailable.
-
-!!! tip "Login page background"
-    The login screen shows rotating backdrop images from the server's media library, including the title they belong to — a small preview of what's inside.
-
-## Creating an Account
-
-New accounts are created **by invitation**. You receive an invite link from an existing user or the administrator (see [Friends & Invites](friends.md)); opening it takes you to the registration page, which shows who invited you and how long the invite is valid.
-
-Fill out the form:
-
-| Field | Notes |
-|-------|-------|
-| First / Last Name | Required |
-| Email Address | Used to sign in and for verification |
-| Username | Optional — used as your display name |
-| Password | At least 8 characters, entered twice |
-| Interface Language | English or German |
-| Preferred Audio Languages | Multiple, ordered by priority |
-| Preferred Subtitle Language | Optional — leave empty to disable subtitles by default |
-
-Click **Create Account** — you are signed in immediately and taken to the home page. You and the person who invited you are automatically connected as friends.
-
-!!! warning "Verify your email"
-    Without a valid invite link, the registration page cannot be used. And don't skip the verification email (below) — you won't be able to sign in again until your address is confirmed.
-
-## Email Verification
-
-After registration you receive a verification email:
-
-1. Click the link in the email
-2. The app confirms your address with **Email verified!**
-3. Continue with **Go to Login**
-
-Local sign-in is refused until the address is verified. Accounts created through OIDC are considered verified by the identity provider.
-
-## Forgot Password
-
-1. Click **Forgot password** on the login page
-2. Enter your email address and click **Send Reset Link**
-3. Open the link in the email and enter a new password (at least 8 characters, twice)
-4. Sign in with the new password
-
-If the link has expired, simply request a new one.
-
-!!! info "Security note"
-    The same success message is shown whether or not the email address exists, so nobody can probe which addresses are registered. Reset requests are also rate-limited.
-
-## Managing Your Profile
-
-Open **Settings** from the user menu to manage your account:
-
-- **Personal Information** — first/last name, email address, and username (display name). OIDC accounts cannot change their email here; it comes from the identity provider.
-- **Account Information** — your user ID, account status, sign-in method, and registration date.
-- **Language** — interface language, preferred audio languages, and subtitle language.
-- **Change Password** — enter your current password and a new one. For OIDC accounts the password is managed by the identity provider instead.
-- **Danger Zone** — permanently delete your account. This cannot be undone.
-
-The same page also holds playback, parental-control, gaming, and device preferences — see [User Settings](settings.md) and [Devices, Casting & Offline](devices.md).
-
-To sign out, choose **Logout** from the user menu and confirm.
-
-## Next Steps
-
-- [Dashboard & Home](dashboard.md) — get to know the app
-- [User Settings](settings.md) — fine-tune playback and languages
-- [Friends & Invites](friends.md) — invite others to your server
+If you have no invitation, ask the server administrator about [access](../administration/user-management.md). After signing in, use [Settings](settings.md) to choose languages, playback options and your Home layout.

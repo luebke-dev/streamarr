@@ -1,85 +1,51 @@
 ---
-description: Invite users to Streamarr and manage groups, library permissions, parental controls and streaming limits.
+description: Add users, invite people, set library and streaming limits, verify effective permissions and manage registered devices.
 ---
 
-# Users & Groups
+# Users and groups
 
-streamarr.media has one user system shared by streaming, downloads, and gaming. Everything in this chapter lives in the admin area: **Users**, **Groups**, **Invites**, and **Devices** in the sidebar's Users section, plus **Active Sessions** under Monitoring & Queues.
+Use **Administration → Users** for individual accounts, **Groups** for shared access and **Invites** for registration links. Test permission changes with a regular account. Superusers have administrative access.
 
-## Roles
+## Add an account
 
-There are exactly two roles. **Superusers** (the **Administrator** toggle on a user) get full access to the admin area. Regular users browse and play media within their permissions.
+1. Choose **Users → Add User**. Enter the first name, last name and email address.
+2. Set a password for local sign-in or leave it empty for an OIDC-only account. Check [sign-in settings](system-configuration.md#sign-in) first.
+3. Choose whether the account is active. Only select **Administrator** for a person who should manage the server.
+4. Save, then open the user’s details. Check the user’s groups and edit the account to review **Effective Permissions**.
 
-!!! note
-    Groups and permissions control what users can see, play, and download — they never grant admin access.
-
-## Managing users
-
-**Admin → Users** lists all accounts with first/last name, email, active status, role, and creation date, plus edit and delete actions.
-
-- **Create**: **Add User** asks for first/last name, email, and a password (leave empty for OIDC-only users), with **Active User** and **Administrator** toggles.
-- **Edit**: besides the basic fields, the edit page covers language preferences (interface language, prioritized audio languages, subtitle language), per-user playback preferences (skip intro/outro/credits: show button, skip automatically, or disabled), **Permission Overrides**, and a read-only **Effective Permissions** card showing the resolved result. Entering a password here sets a new one for the user.
-- **Detail page**: click a user to see account info (groups, locale), authentication (local or OIDC, OIDC subject, last login), activity statistics, and the user's invites, devices, and lists.
-
-!!! warning
-    Deleting a user also deletes their lists, favorites, viewing history, devices, invites, and API keys.
-
-Accounts for **OIDC** users are created automatically on first SSO login; they have no local password — password changes happen at the identity provider.
+When editing a user, leave the password blank to keep it. The editor also has language and playback preferences. Deactivate an account to suspend access while you investigate a problem. Deleting the account can remove its history, lists and device associations.
 
 ## Permissions
 
-Permissions resolve through three layers:
+| Layer | Where to change it | What to check |
+| --- | --- | --- |
+| Server | **Settings → Permissions** | Upper limits for libraries, streams, game streams, transcodes and quality. |
+| Group | **Groups → Create Group** or edit a group | The rules shared by group members. Multiple memberships can affect the result. |
+| User | **Users → Edit → Permission Overrides** | Set individual values within the server limits. An empty field inherits the group or server setting. |
 
-| Layer | Where | Behavior |
-|-------|-------|----------|
-| Global defaults | **Admin → Settings → Global Permission Defaults** | Hard caps for everyone — group and user permissions cannot exceed them |
-| Groups | **Admin → Groups** | Shared permission profiles |
-| User overrides | **Admin → Users → Edit** | Highest priority; empty fields inherit from group or global defaults |
+Check **Effective Permissions** after saving. Use **Reset all to inherit** to clear individual overrides when that is the intended change.
 
-Groups and user overrides configure the same set of controls:
+### Common access problems
 
-| Section | Settings |
-|---------|----------|
-| Library Access | **Allowed Libraries** — which library types (movies, shows, music, games, books) can be browsed and played |
-| Streaming Limits | Max concurrent streams, max game streams |
-| Quality Limits | Maximum video quality; maximum audio quality (compressed vs. lossless) |
-| Transcoding | Max concurrent transcodings (`0` = no transcoding allowed) |
-| Rate limits | Offline, prefetch, and on-demand downloads; indexer API requests and downloads; playbacks — each as a count per period (minute to month), empty = unlimited |
-| Favorites | Protect favorites from library cleanup |
+- **Missing library**. Check the [library](libraries.md) is enabled, then compare **Allowed Libraries** at all three levels. An age limit can still restrict individual movies or shows.
+- **Direct playback works but conversion fails**. Check **Max Concurrent Transcodings**. A value of zero disables transcoding. Also check [Transcoding](transcoding.md).
+- **Game will not start**. Check **Max Game Streams**, existing sessions and the [runner](game-streaming.md).
+- **Download action missing or limited**. Offline, prefetch and on-demand downloads have separate limits and periods. Check the indexer and playback limits too.
 
-!!! tip "Group membership"
-    Users are placed into groups automatically by the membership package they subscribe to — see [Membership & Vouchers](membership.md). Direct assignment is also possible via the API (`POST /api/groups/assign`). The groups list shows each group's member count.
-
-## Parental controls
-
-Each user has a maximum age rating: media rated above it is hidden and blocked, while unrated media stays visible. Users set their own threshold under **User Settings → Parental control** (No limit, 0+, 6+, 12+, 16+, 18+ — see [User Settings](../user-guide/settings.md)). Administrators can override it for any account via `PUT /api/users/{user_guid}/parental-control`.
-
-!!! tip
-    For child accounts, combine an age-rating limit with a restricted **Allowed Libraries** list.
+Users can adjust their own age rating under **Settings → Playback → Parental control**. Titles without a rating remain visible.
 
 ## Invites
 
-The invite system can be switched on or off under **Admin → Settings → Invite System**. **Admin → Invites** shows every invite in the system — including those users create themselves via [Friends & Invites](../user-guide/friends.md) — with creator, who used it, expiry, usage count vs. max uses, and active state.
+Turn on **Invitations** under **Settings → General**. Open **Invites → Create Invite**. Enter a description, expiry and maximum uses. Blank limits allow invitations without expiry or without a use count. Prefer a short expiry and one use for a personal invitation.
 
-Creating an invite takes an optional description, an expiry date (empty = never expires), and a max-use count (empty = unlimited). The copy action puts the registration link (`/register?invite=<token>`) on the clipboard, and **Cleanup Expired** removes stale invites in bulk.
+Use the invite list to check usage and **Cleanup Expired** for expired entries. The separate [Invite Friends](../user-guide/friends.md) flow creates a personal invitation.
 
-## Active sessions
+## Devices and sessions
 
-**Admin → Active Sessions** shows two live tables:
+Open **Devices** for device name, owner, last activity, address and connection status. **Show inactive** includes older devices. The user detail page shows one account’s devices. Users can also [remove their own devices](../user-guide/devices.md).
 
-- **Transcoding sessions** — user, content, codecs, resolution, progress, and status, with per-session **Terminate** and a global **Terminate All**. **Cleanup** removes orphaned temp files and stale sessions.
-- **Device sessions** — devices with an active WebSocket connection, what they are playing, and their playback state and queue.
-
-See [Monitoring](monitoring.md) for stream metrics over time.
-
-## Devices
-
-**Admin → Devices** lists every registered device across all users with browser/platform, owner, playback status, last activity, IP address, and online state (a **Show inactive** toggle includes dormant ones). You can rename a device, inspect its live session, or remove it — optionally permanently. Users manage their own devices as described in [Devices, Casting & Offline](../user-guide/devices.md).
+Use **Active Sessions** to inspect and stop [active playbacks](dashboard.md#active-playbacks), including shared games. Ending playback and removing device access are separate actions.
 
 ## API keys
 
-API keys allow scripts and integrations to call the REST API as a specific user. There is no admin UI yet — superusers manage them via the API:
-
-- `POST /api/api-keys` with a name (and optional `user_guid`) returns the key **once**; it starts with `pmak_` and is stored only as a hash.
-- Send it as a Bearer token: `Authorization: Bearer pmak_...`.
-- `GET /api/api-keys` lists keys with prefix and last-used time; keys can be revoked or deleted.
+For a read-only assistant, use [MCP access](mcp.md) on the user edit page. General REST integrations use a different key scope. Administrators can manage general keys at `/api/api-keys`. Store each new key immediately in a secret store and revoke it when the integration is removed.

@@ -23,44 +23,21 @@ Select a name or portrait in the cast list to explore the person’s filmography
 !!! note "Season 0 (Specials)"
     Bonus content and special episodes are grouped into a "Season 0". Administrators can hide specials for everyone with the **Hide Season 0 (Specials)** switch in the show library settings.
 
-## Watch — smart resume
+## Which episode will play?
 
-Pressing **Watch** on a show always picks the right episode for you:
+Open the show and check the episode next to **Watch**. If you have an unfinished episode, resume it. After a completed episode, Streamarr can offer the next one in [Continue](dashboard.md#continue). To play a specific episode, open its season and select the episode directly.
 
-1. **Resume** — an episode you started but did not finish continues where you left off
-2. **Next** — otherwise, the episode after the last one you completed
-3. **Start** — if you have not watched anything yet, the first episode
-4. **Replay** — if you finished everything, the show starts over from the first episode
+## During playback
 
-On a season page the same logic applies, limited to that season.
+The player shows the series name, episode number and title. **Previous Episode** and **Next Episode** move within the series. A disabled button means there is no episode in that direction. At the end of an episode, the player can advance automatically.
 
-Shows you are in the middle of also appear in **Continue Watching** on the home page — see [Viewing History](history.md).
+**Skip Intro** and **Skip Credits** depend on timing markers. Credits includes the outro. Choose whether to skip automatically in [Playback settings](settings.md#playback).
 
-## Binge-friendly playback
+## Missing episodes
 
-While an episode plays, the top bar shows the show name, season/episode number, and episode title. The player adds **Previous Episode** / **Next Episode** buttons with a small preview, and when an episode ends the next one starts automatically. Where markers exist, **Skip Intro**, **Skip Outro**, and **Skip Credits** buttons appear at the right moments — see [Streaming & Playback](streaming.md) for all player features.
-
-!!! tip "Prefetch"
-    Administrators can enable **Prefetch Downloads** in the show library settings. The server then downloads the next episode in the background while you are still watching the current one, so it is ready the moment you need it.
-
-## When an episode isn't there yet
-
-- **Smart Play** handles missing files: press play, and the episode is searched on the configured indexers, downloaded, and streamed as soon as it is ready ([Streaming & Playback](streaming.md)).
-- Opening a show, season, or episode with nothing to play quietly triggers a release search in the background — repeated at most once per day per item.
-- If nothing playable is found, the play button turns into a bell: **Notify when available**. Click it and you will be notified once the title becomes watchable (the button then reads **Watching**).
-
-## Auto-download for favorite shows
-
-Marking a show as a favorite (heart icon) does more than bookmark it — the show with all of its seasons and episodes becomes **monitored**:
-
-- Missing episodes are searched and downloaded automatically
-- Newly aired episodes are picked up as they appear (the server re-checks every few hours)
-- Existing files can be upgraded when better-quality releases show up
-
-On the [Favorites](favorites.md) page, monitored shows carry a badge with the tooltip *"Monitored — auto-downloading & upgrading"*. Removing the favorite stops the monitoring — files that were already downloaded are never deleted.
-
-!!! note
-    Automatic downloading for favorites is a server-wide option that your administrator has to enable. Until then, favoriting a show only marks it as monitored without starting downloads.
+- On the server, [Smart Play](streaming.md#smart-play) checks available files and the download policy. **Notify when available** lets you follow an unavailable title.
+- Adding a show to [Favorites](favorites.md#monitored-favorites) can enable monitoring when your administrator permits it.
+- On Android, you can separately [save upcoming episodes](devices.md#automatically-download-the-next-episode-on-android) to the phone while you watch over unmetered Wi-Fi.
 
 ## Metadata & external links
 
@@ -69,6 +46,6 @@ Show, season, and episode metadata — titles, descriptions, artwork, air dates,
 ## Next Steps
 
 - [Streaming & Playback](streaming.md) — Smart Play and all player controls
-- [Viewing History](history.md) — Continue Watching and your watch history
+- [Viewing History](history.md) — Continue and your watch history
 - [Favorites](favorites.md) — managing favorites
 - [Watch Parties](watch-parties.md) — watch episodes together

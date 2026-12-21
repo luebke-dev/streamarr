@@ -1,104 +1,69 @@
 ---
-description: Monitor your Streamarr server with application metrics, Prometheus and Grafana.
+description: Diagnose Streamarr activity and service health in the admin interface. Inspect logs and collect API and worker metrics from a separate monitoring stack.
 ---
 
 # Monitoring
 
-Use the admin area to check current activity and recent resource usage. You can also collect metrics with an external Prometheus installation.
+## System health
 
-## Monitoring in the admin UI
+Open **Administration → System health**. The page refreshes while visible. Use **Refresh** for a fresh snapshot. A new installation may show **Waiting for samples**.
 
-- The **[Admin Dashboard](dashboard.md)** shows system health, active streams, downloads, user counts, and storage at a glance.
-- **Admin** → **Active Sessions** lists active media playback and games. Device sign-ins are listed under **Devices** and in each user's details.
-- **Admin** → **System health** (`/admin/monitor`) shows recent CPU, memory, GPU, video memory, network and storage measurements when available. Redis holds up to 120 samples. At a 30-second interval this covers about an hour. Network rates reflect the API container's network interfaces. GPU measurements require access to the device or a compatible Lightrays server.
-- **System health** also shows service checks. Indexer status reflects recent searches and RSS requests. Opening the page does not trigger a new search.
-- **Tasks** shows running jobs and their history. Library scans and supported reindex jobs can stop between work units. Other jobs display progress only when the worker reports it.
-- **Admin** → **Parties** shows all active watch parties: stat cards for **Active Parties**, **Connected Users**, and **Total Members**, and a table with name, owner, media, members, guest control, created/expires times. Admins can end a party, which disconnects all members.
+| Panel | How to read it |
+| --- | --- |
+| Resources | CPU and memory describe the host. Network traffic covers the API. |
+| Disk usage | Multiple directories can share one disk. Check free space before starting a large job. |
+| Services | Review database, Redis, search and configured download integrations. An indexer with no search or RSS sample in the past 24 hours can appear as **Unknown**. |
 
-### Logs
+For a current session, open [Active Sessions](dashboard.md#active-playbacks). For an individual download, open [Downloads](downloaders.md#monitoring-the-download-queue). **Parties** lists shared video sessions and participants. **Devices** lists registered clients.
 
-**Admin** → **Logs** combines two views:
+## Logs
 
-**Transcoding session logs** — pick a transcoding session (each option shows title, user, and video/audio codec, with a green marker for running sessions), choose how many lines to tail (50–1000), and press **Load**. The **Auto** toggle re-fetches the log every few seconds for live monitoring.
+- In **Administration → Logs**, choose a transcoding session and select **Load**. **Auto** refreshes its log. Direct playback does not need a video transcode container.
+- Filter **Activity Logs** by event type, severity, entity type and date. Compare the timestamp with **Tasks → Run History**.
+- From the production Compose directory, use the commands below for process logs. Redact credentials, personal information, signed URLs and file paths before sharing output.
 
-**Activity Logs** — a filterable table of application events with columns **Created**, **Severity**, **Event Type**, **Entity Type**, and **Message**. Filter by event type, severity (`info` / `warning` / `error`), entity type, and date range.
-
-!!! tip
-    Full process logs go to the container's stdout — use `docker compose logs backend-python` (or `kubectl logs`). Set `LOG_LEVEL` and `LOG_FORMAT=json` on the apps/server/worker for structured log shipping; every API request is logged with a request ID that is also returned in the `X-Request-ID` response header.
+```bash
+docker compose ps -a
+docker compose logs --tail=100 backend worker
+```
 
 ## Health endpoints
 
-The backend serves two unauthenticated probes at the application root (not under `/api`), intended for Docker healthchecks, Kubernetes probes, and load balancers:
+These paths belong to the backend HTTP service on port 8000, outside the `/api` prefix. Test them from the service network. A frontend proxy may serve a different response for these paths.
 
-| Endpoint | Purpose | Behavior |
-|----------|---------|----------|
-| `/healthz` | Liveness | Cheap, no external I/O — answers whether the process serves HTTP |
-| `/readyz` | Readiness | Checks PostgreSQL, Redis, and Elasticsearch; returns **503** with per-check `up`/`down` status when any dependency is down |
+| Endpoint | Interpretation |
+| --- | --- |
+| `GET /healthz` | Liveness. The HTTP process can answer. |
+| `GET /readyz` | Readiness. Checks PostgreSQL, Redis and Elasticsearch. Returns HTTP 503 with failed checks if any are unavailable. |
+
+**Optional search matters here.** The current readiness handler checks Elasticsearch even on an installation without the optional `search` profile. If only that check is down, compare the deployment profiles with the individual checks before restarting the API. A liveness probe should use `/healthz`.
 
 ## Prometheus metrics
 
-**Backend** — the API exposes `/metrics` on port 8000: standard HTTP metrics (request counts, latency histograms, in-progress requests) plus `streamarr_*` domain metrics such as `streamarr_media_items_total`, `streamarr_downloads_total`, `streamarr_websocket_connections`, `streamarr_service_health`, and `streamarr_storage_bytes`. Database-backed gauges are refreshed by a sampler every 30 seconds (`STREAMARR_METRICS_SAMPLE_INTERVAL_SECONDS`).
+The standard Compose stack does not start Prometheus or Grafana. If you already operate a monitoring stack, run the scraper on a network that can reach the services below. Keep metrics private.
 
-!!! warning "Metrics are fail-closed"
-    `/metrics` returns **404** until you set the `METRICS_TOKEN` environment variable on the backend, and then requires `Authorization: Bearer <token>`. The endpoint reveals route names, user counts, and latency data — keep it off the public internet even with a token.
+- **API**. The internal `/metrics` endpoint returns 404 when `METRICS_TOKEN` is unset and 403 for a missing or incorrect bearer token. Standard Compose generates a token. Mount only the metrics token read-only into the scraper, for example as `/run/secrets/streamarr_metrics`.
+- **Worker**. The worker serves metrics separately on port 9100 by default. It aggregates the Taskiq processes in one container. Discover replicas separately to keep counters distinct.
 
-**Worker** — each worker container uses `python -m streamarr.runtime.worker` to aggregate Taskiq process metrics on port `9100` (`WORKER_METRICS_PORT`): task throughput and failures (`streamarr_worker_task_events_total`), indexer and download counters, and a `streamarr_worker_up` gauge that reads 1 when any worker is ready. Counter files are private to each run. This port is unauthenticated, so expose it only on the internal container network.
+For the production service names, adapt this example to your network and secret mount.
 
 ```yaml
 scrape_configs:
-  - job_name: streamarr-backend
+  - job_name: streamarr-api
     metrics_path: /metrics
     authorization:
-      credentials: <METRICS_TOKEN value>
+      credentials_file: /run/secrets/streamarr_metrics
     static_configs:
-      - targets: ["backend-python:8000"]
-  - job_name: streamarr-worker
-    static_configs:
-      - targets: ["worker:9100"]
+      - targets: ["backend:8000"]
+  - job_name: streamarr-workers
+    dns_sd_configs:
+      - names: [worker]
+        type: A
+        port: 9100
 ```
 
-!!! note
-    With multiple worker replicas behind one Compose DNS name, scrapes round-robin across replicas. Counter rates summed across the job stay correct; for per-replica accuracy use per-instance discovery (e.g. Kubernetes pod discovery).
+The development stack uses `backend-python` for its API. Check the [deployment options](../deployment/overview.md) for other service names.
 
 ## Grafana dashboard
 
-Run Prometheus and Grafana separately if you want external monitoring. Use `backend:8000` for production Compose and `backend-python:8000` for the development stack. Import `deployment/monitoring/grafana/dashboards/pyrate-overview.json` into your own Grafana instance.
-
-| Panel group | Panels |
-|-------------|--------|
-| API traffic | Request rate, error rate, latency percentiles, requests by status, top-10 slowest API handlers |
-| Library & users | Media items, media files, missing artwork, user/device/favorite/list signals |
-| Downloads | Active downloads, status transitions & retries, downloader client jobs, indexer searches |
-| Caches & rendering | Artwork cache files/size/events, rendered layout cache events and render p95 |
-| Workers & realtime | Worker task events by category and status, WebSocket connections |
-| Health & storage | Per-component service health, downloader client health, storage used per path |
-
-## Postgres query statistics
-
-The development Compose file and the Helm chart provision PostgreSQL with `pg_stat_statements` (tracking all statements) and slow-query logging: any statement over **500 ms** is written to the Postgres log. On other deployments, add the same server flags to get identical visibility.
-
-```sql
-SELECT calls, round(mean_exec_time) AS avg_ms, query
-FROM pg_stat_statements
-ORDER BY mean_exec_time DESC
-LIMIT 10;
-```
-
-## Backlog fill
-
-Monitoring a title does not download it. New releases are picked up by the RSS
-sync, but a title that is monitored and has no file only moves when something
-asks for it — either a favourites sweep or the bounded backlog fill:
-
-| Setting | Meaning |
-|---------|---------|
-| `automation.backfill_max_per_run` | How many non-favourite missing leaves one sweep may search and grab. `0` (default) leaves the backlog untouched; the sweep then only handles favourites. |
-| `automation.rss_max_grabs_per_tick` | Cap per RSS tick (default `3`). |
-| `automation.favorites_autodownload_enabled` | Master switch for both the favourites sweep and the backlog fill. |
-
-The sweep runs every six hours and takes the least recently searched items first,
-so repeated runs walk through the backlog instead of retrying the same titles.
-Without the cap a single sweep queued 285 downloads totalling 2.6 TB — the cap is
-what turns "the whole library at once" into a controllable trickle.
-
-For database backups and storage cleanup, see [Maintenance & Backups](maintenance.md).
+Import the [dashboard from the repository](https://github.com/luebke-dev/streamarr/blob/main/deployment/monitoring/grafana/dashboards/pyrate-overview.json) and select the Prometheus data source. Check the targets are up before interpreting empty panels. The dashboard covers API traffic, workers, downloads, the media catalog, caches and storage.

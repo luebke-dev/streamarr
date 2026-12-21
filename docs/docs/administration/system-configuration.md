@@ -1,97 +1,55 @@
 ---
-description: Configure server-wide settings in Streamarr, including public access, storage and scheduled cleanup.
+description: Set the Streamarr server address, configure OpenID Connect, review access limits, enable automation and transfer settings safely.
 ---
 
-# System Settings
+# System settings
 
-Server-wide configuration lives in **Admin → Settings** (`/admin/settings`). Almost everything is stored in the database and edited at runtime — environment variables are only used for connection-level settings such as `DATABASE_URL`, `REDIS_URL`, and `SECRET_KEY` (see the [Installation Guide](../getting-started/installation.md)).
+Open **Administration → Settings**. This page affects the whole server. Personal language, playback and controller options are in [your account settings](../user-guide/settings.md).
 
-!!! note "Superusers only"
-    The admin area requires superuser privileges — see the [Administration Overview](overview.md).
+## General
 
-## The Settings page
+- **Site name** appears in the application toolbar.
+- **Server address** is the origin used for sign-in and invitations. Include the scheme and any nonstandard port. Omit the path. For example, use `https://media.example.org`. Save and try the address from a second device.
+- **Invitations**, **Friends** and **Subscriptions** enable the corresponding features for users.
+- **Keep favorites** protects favorites during automatic cleanup. Automatic downloads have separate switches under **Automation**.
 
-Use the tabs at the top or the section selector on a phone. You can switch sections without losing unsaved changes. Save each form before leaving the page.
+## Sign-in
 
-| Section | What it configures |
-|---------|--------------------|
-| **General** | Site name, public URL, [invitations and friends](../user-guide/friends.md), [subscriptions](membership.md) and protection of favorites during cleanup |
-| **Sign-in** | OpenID Connect, local sign-in, user creation, discovery URL, redirect URIs, scopes and client credentials. An empty secret field keeps the existing secret. |
-| **Permissions** | Allowed libraries and server-wide limits for playback, game sessions, transcodes, video and audio quality |
-| **Automation** | Favorites downloads, upgrades, RSS sync, intervals, batch sizes and concurrency |
-| **Backups** | [Export and restore](maintenance.md) settings or database snapshots |
+Local sign-in and OpenID Connect (OIDC) can coexist. Keep a working administrator session open while testing a new provider.
 
-!!! tip "Feature toggles hide UI"
-    Disabling subscriptions gives all users unrestricted access and hides membership UI; disabling invites or friends hides those pages entirely.
+1. At your identity provider, register the Streamarr application. For a server at `https://media.example.org`, use `https://media.example.org/api/auth/callback` as the redirect URI. Register the intended post-logout URI too.
+2. Open **Sign-in**. Fill in the client ID, secret, discovery URL, redirect URI and post-logout URI. Use the exact values registered at the provider. Scopes are space-separated, for example `openid profile email`.
+3. Decide whether to **Create an account on first sign-in**. Enable OpenID Connect and keep **Allow local sign-in** enabled during the test.
+4. Choose **Save sign-in settings** and try **Sign In with OIDC** in a private browser window. Check that the resulting account has the intended permissions.
 
-The automation switches are all **off by default** and require "Protect Favorites from Cleanup" plus the per-user "keep favorites" permission; RSS sync is additionally enabled per indexer → [Indexers](indexers.md). Group- and user-level permissions can never exceed the Global Permission Defaults → [Users & Groups](user-management.md).
+If the provider accepts the login but the browser returns to the wrong host, compare the server address, callback and reverse proxy settings. Use the browser-facing HTTPS host for the redirect.
 
-## Localization and public URL
+## Permissions
 
-- **System locale** (`de-DE` or `en-US`) is chosen in the setup wizard and controls the default metadata language (localized titles and descriptions). It can be changed later via `PUT /api/settings/system`.
-- **UI language** is a per-user preference (English/German) → [User Settings](../user-guide/settings.md).
-- **Public app URL** is the base for links in outbound emails and OIDC redirects. Set it under **General**. The saved URL takes priority over `APP_URL`. If neither is set, the server falls back to the first CORS origin and logs a warning at startup.
+Set **Allowed Libraries**, streaming limits and video and audio quality limits. **Max Concurrent Streams**, **Max Game Streams** and **Max Concurrent Transcodings** control different resources. Check [user and group permissions](user-management.md) before raising a server limit for one person.
 
-## Branding and theming
+## Automation
 
-Branding is server-driven and applied on every client at app start. There is currently **no admin page** for it — superusers configure it through the REST API:
+Changes here save automatically. Enable only the jobs you need.
 
-=== "Configuration — `GET`/`PUT /api/branding/configuration`"
+| Setting | Also check |
+| --- | --- |
+| **Download favorites automatically** | Enable **Keep favorites** on the server and in user permissions. Configure [indexers](indexers.md) and [downloaders](downloaders.md). |
+| **Download better versions of favorites** | Review each library’s quality profile, titles per search and concurrent upgrades. |
+| **Check indexers for new releases via RSS** | Enable RSS on the individual indexers too. The interval is in minutes. |
+| **Monitor library folders in real time** | Keep a scheduled scan for changes the filesystem watcher could miss. The scan interval is in hours. |
 
-    | Field | Purpose |
-    |-------|---------|
-    | `server_name` | Branding display name (default `streamarr.media`) |
-    | `login_disclaimer` | Text shown on the login page |
-    | `logo_url` | Custom logo URL |
-    | `custom_css` | Global CSS injected into every client |
-    | `splashscreen_enabled` | Toggle the splash screen |
-    | `active_theme_id` | Which theme is active |
+For a specific title, use [Requests and reports](acquisition.md). For naming rules, paths and on-demand settings, open the relevant [library](libraries.md).
 
-=== "Themes — `GET`/`PUT /api/branding/themes`"
+## Backups
 
-    Up to 50 themes, each with `id`, `name`, `enabled`, a **`dark`** flag (switches the client into dark or light mode), **`colors`** (Quasar color tokens, applied as `--q-*` CSS variables — e.g. `primary`, `secondary`), **`variables`** (custom `--streamarr-*` CSS variables), and per-theme `custom_css`. Activate one with `PUT /api/branding/themes/active`.
+**Export settings** and **Export database** produce JSON for transferring settings or selected records. Keep exports private. For complete recovery, see [Maintenance and backups](maintenance.md).
 
-## Notifications
+!!! warning "Choose the correct restore action"
+    **Check database only** previews database changes. **Apply settings** saves immediately. Leave **Skip redacted credentials** selected and **Delete missing rows** off for a routine transfer. Make a separate backup before writing to a live server.
 
-Users receive **in-app notifications** (bell icon). Admins can create them for one user (`POST /api/notifications/admin/send`) or many (`POST /api/notifications/bulk`), optionally with an email copy.
+## Other configuration
 
-**Outbound providers** forward server events (e.g. `task.failed`, `task.completed`, `library.scan`, `activity.created`) to external services. Supported types: **Webhook**, **Slack**, **Discord**, and **Email**. Providers and their event subscriptions are managed via `GET`/`PUT /api/notifications/admin/settings`; `POST /api/notifications/admin/dispatch-event` sends a test event.
-
-### Email delivery (SMTP)
-
-Verification, password-reset, and notification emails are sent through SMTP, configured by the `email.*` settings keys: `enabled` (default off), `smtp_host`, `smtp_port` (587), `smtp_user`, `smtp_password`, `smtp_use_tls` (on), `smtp_use_ssl` (off), `from_email`, `from_name`, `reply_to`.
-
-!!! warning "No dedicated email settings page"
-    Write these keys with the **Restore Settings** box on the Settings page (paste a JSON object such as `{"email.enabled": true, "email.smtp_host": "mail.example.com"}`) or via `POST /api/backups/settings/restore`. Email settings are loaded at startup — restart the backend and worker afterwards.
-
-## Network
-
-Network settings (`GET`/`PUT /api/settings/network`) cover public hostname, bind host/port, HTTPS certificate/key paths, and a remote-access flag; `GET /api/settings/network/runtime` reports the effective configuration and whether a restart is pending. They are API-only — in the standard deployments TLS and external access are handled by the bundled reverse proxy instead → [Deployment Overview](../deployment/overview.md).
-
-## Game runtimes
-
-Open **Admin → Game Runtimes** to inspect the images reported by your Lightrays host. Select an installed image to prepare a runner. If its repository matches exactly one built-in runner, Streamarr suggests the kind, launch profile and state scope even if the image tag differs. Choose these fields manually for a private mirror or an ambiguous match. Environment variables and mounts are never copied by this shortcut.
-
-Use **Per game** for isolated installations. Use **Per user** for games that share a launcher and the same user data. Check the image tag, host paths and any CPU or memory limits before saving. Test a new runner on one game before assigning the rest of the library.
-
-### Vulkan Video
-
-In **Admin → Game Runtimes → Game launch defaults**, enable **Prefer Vulkan Video (experimental)** to try GPU capture and encoding through Vulkan. Save the settings and start a new game. Current sessions keep their original capture path. You can switch back in the same place without restarting the runner.
-
-The list of codecs comes from the runner. At launch, Lightrays verifies the selected GPU, output size and encoders with actual frames. If the check fails, it retries with the existing capture settings before starting the game. Expand a session under **Active playback** to check its capture path.
-
-Try this first at the resolution and frame rate you use. Vulkan can be slower than CUDA on NVIDIA cards, especially on ultrawide displays. The native path currently uses 8-bit SDR. The Vulkan AV1 encoder supports widths up to 4096 pixels. Additional viewers, resized streams and broadcasts use a shared copy in system memory.
-
-## Storage cleanup
-
-A scheduled cleanup job runs **every 6 hours** and removes stale transcode temp files, old download records, orphaned media files, and duplicates. Tune it via `GET`/`PUT /api/settings/storage`:
-
-| Setting | Default | Effect |
-|---------|---------|--------|
-| `temp_max_age_hours` | 2 | Delete transcode temp files older than this |
-| `temp_max_size_gb` | unset | Optional size cap for the temp directory |
-| `download_record_max_age_days` | 30 | Prune old download records |
-| `cleanup_orphaned_files` | on | Remove media files no longer referenced by the library |
-| `cleanup_duplicates` | on | Remove duplicate media files |
-
-Run it on demand as **Full Storage Cleanup** in **Admin → Tasks** (smaller tasks exist for temp files and stale transcoding sessions) → [Maintenance & Backups](maintenance.md). Disk usage per library, downloads, and temp space is shown on the [Dashboard](dashboard.md). Enable **Protect Favorites from Cleanup** on the Settings page to keep favorited media safe from cleanup.
+- Configure [metadata providers](plugins.md), [transcoding](transcoding.md), [game launch defaults and TURN](game-streaming.md) and [Streamarr Link](link.md) on their own pages.
+- Browser alerts use the toolbar bell. Native apps use [system notifications](../user-guide/devices.md#notifications). See [Android push](../developer-guide/android-push.md) for transport options.
+- Mail delivery requires an SMTP service. The server settings include `email.enabled`, `email.smtp_host`, `email.smtp_port`, `email.smtp_user`, `email.smtp_password`, `email.smtp_use_tls`, `email.smtp_use_ssl` and `email.from_email`. These are server settings keys. Use a protected settings transfer and verify password-reset delivery with a test account.
