@@ -43,7 +43,9 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let streaming_port = config.streaming_port;
     let metrics_port = config.metrics_port;
 
+    let gaming = crate::games_enabled();
     let runtime: Option<Arc<dyn Runtime>> = match config.runtime_backend {
+        _ if !gaming => None,
         RuntimeBackend::Docker => match DockerRunner::new() {
             Ok(d) => {
                 log::info!("Container runtime: Docker");
@@ -86,9 +88,13 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
             log::warn!("Startup reconciliation removed {removed} orphaned lightrays container(s)");
         }
     }
-    let orphan_sinks = pulse::reconcile_orphans(&empty_active).await;
-    if orphan_sinks > 0 {
-        log::warn!("Startup reconciliation unloaded {orphan_sinks} orphaned PulseAudio sink(s)");
+    if gaming {
+        let orphan_sinks = pulse::reconcile_orphans(&empty_active).await;
+        if orphan_sinks > 0 {
+            log::warn!(
+                "Startup reconciliation unloaded {orphan_sinks} orphaned PulseAudio sink(s)"
+            );
+        }
     }
 
     // Build CORS layer from config
@@ -117,8 +123,14 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
 
     // ── API router (management + WebSocket on same port) ──────────────
     let api_app = Router::new()
-        .route("/api/launch", post(handle_launch))
-        .route("/api/relay/:session_id", post(handle_relay))
+        .merge(crate::media::routes(&state).await)
+        .merge(if gaming {
+            Router::new()
+                .route("/api/launch", post(handle_launch))
+                .route("/api/relay/:session_id", post(handle_relay))
+        } else {
+            Router::new()
+        })
         .route("/api/stop", post(handle_stop))
         .route("/api/sessions", get(handle_sessions))
         .route("/api/runner-inventory", get(handle_runner_inventory))
@@ -149,11 +161,13 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
         state.config.api_bind_addr,
         api_port
     );
-    log::info!(
-        "Streaming server on http://{}:{}",
-        state.config.streaming_bind_addr,
-        streaming_port
-    );
+    if gaming {
+        log::info!(
+            "Streaming server on http://{}:{}",
+            state.config.streaming_bind_addr,
+            streaming_port
+        );
+    }
     log::info!(
         "Metrics server   on http://{}:{}",
         state.config.metrics_bind_addr,
@@ -162,11 +176,17 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
 
     let api_listener =
         tokio::net::TcpListener::bind(format!("{}:{api_port}", state.config.api_bind_addr)).await?;
-    let streaming_listener = tokio::net::TcpListener::bind(format!(
-        "{}:{streaming_port}",
-        state.config.streaming_bind_addr
-    ))
-    .await?;
+    let streaming_listener = if gaming {
+        Some(
+            tokio::net::TcpListener::bind(format!(
+                "{}:{streaming_port}",
+                state.config.streaming_bind_addr
+            ))
+            .await?,
+        )
+    } else {
+        None
+    };
     let metrics_listener =
         tokio::net::TcpListener::bind(format!("{}:{metrics_port}", state.config.metrics_bind_addr))
             .await?;
@@ -178,7 +198,9 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
     let n3 = notify.clone();
 
     // Keep sweeping orphans even if idle expiry is disabled at runtime.
-    tokio::spawn(session_timeout_reaper(state.clone()));
+    if gaming {
+        tokio::spawn(session_timeout_reaper(state.clone()));
+    }
 
     // Drive shutdown notification from the signal
     tokio::spawn({
@@ -191,8 +213,14 @@ pub async fn run_server(config: ServerConfig) -> Result<()> {
 
     let api_server = axum::serve(api_listener, api_app)
         .with_graceful_shutdown(async move { n1.notified().await });
-    let streaming_server = axum::serve(streaming_listener, streaming_app)
-        .with_graceful_shutdown(async move { n2.notified().await });
+    let streaming_server = async move {
+        if let Some(listener) = streaming_listener {
+            axum::serve(listener, streaming_app)
+                .with_graceful_shutdown(async move { n2.notified().await })
+                .await?;
+        }
+        Ok::<(), std::io::Error>(())
+    };
     let metrics_server = axum::serve(metrics_listener, metrics_app)
         .with_graceful_shutdown(async move { n3.notified().await });
 
@@ -455,7 +483,7 @@ async fn handle_relay(
 async fn handle_launch(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(req): Json<LaunchRequest>,
+    Json(mut req): Json<LaunchRequest>,
 ) -> impl IntoResponse {
     let principal = match auth::verify_bearer(
         &headers,
@@ -465,6 +493,25 @@ async fn handle_launch(
         Ok(principal) => principal,
         Err(e) => return e.into_response(),
     };
+    let choice = req
+        .render_node
+        .take()
+        .or_else(|| std::env::var("LIGHTRAYS_RENDER_NODE").ok())
+        .unwrap_or_else(|| "auto".into());
+    let card = tokio::task::spawn_blocking(move || {
+        let cards = crate::media::gpu::discover(std::path::Path::new("/"));
+        crate::media::gpu::game_device(&choice, &cards)
+    })
+    .await;
+    let card = match card {
+        Ok(Ok(card)) => card,
+        _ => return crate::launch::bad_request("Selected GPU is unavailable").into_response(),
+    };
+    req.render_node = Some(
+        card.as_ref()
+            .and_then(|g| g.render.clone())
+            .unwrap_or_else(|| "software".into()),
+    );
     let launch = match validate_launch_request(&req) {
         Ok(launch) => launch,
         Err(e) => return e.into_response(),
@@ -512,7 +559,7 @@ async fn handle_launch(
     }
 
     let runner = state.config.runner.get();
-    let container_config = match build_container_config(
+    let mut container_config = match build_container_config(
         &runner,
         &state.config.allowed_mount_prefixes,
         &launch,
@@ -521,6 +568,17 @@ async fn handle_launch(
         Ok(config) => config,
         Err(e) => return e.into_response(),
     };
+
+    if let Some(app) = &mut container_config {
+        if state.runtime.is_none() {
+            return (
+                axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                "Game containers unavailable",
+            )
+                .into_response();
+        }
+        app.gpu = card;
+    }
 
     // Reserve capacity before stopping a previous copy. A rejected relaunch
     // must not kill the existing game if a new limit is lower than current use.
@@ -828,12 +886,16 @@ async fn handle_launch(
                 metrics::CONTAINER_LAST_EXIT_CODE
                     .with_label_values(&[&runtime_profile])
                     .set(exit_code);
-                // Capture workload logs before cleanup destroys them. An
-                // `exit_code == 0` is still a launch failure when it
-                // happens seconds after start (GOW entrypoints often exit
-                // clean when they can't find a display / devices / mounts),
-                // so always dump the tail.
-                runtime.dump_logs(&name, 80).await;
+                // Check at exit so disabling diagnostics takes effect immediately.
+                if state_clone
+                    .config
+                    .runner
+                    .get()
+                    .dump_container_logs
+                    .unwrap_or(false)
+                {
+                    runtime.dump_logs(&name, 80).await;
+                }
                 let _ = container_dead_tx.send(Some(exit_code));
                 // Give the WebSocket handler a moment to send the notification
                 tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
@@ -944,12 +1006,17 @@ async fn handle_runner_inventory(
         vec![]
     };
     let (memory, cpu, _) = crate::docker::resource_limits();
-    let vulkan = tokio::task::spawn_blocking(crate::pipeline::vulkan::inventory)
-        .await
-        .unwrap_or_default();
+    let vulkan = if state.runtime.is_some() {
+        tokio::task::spawn_blocking(crate::pipeline::vulkan::inventory)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     Json(serde_json::json!({
         "vulkan_encoders": vulkan,
         "runtime": format!("{:?}", cfg.runtime_backend),
+        "runtime_available": state.runtime.is_some(),
         "compositor": runner.gow_compositor,
         "settings": runner.public(),
         "memory_mb": memory.map(|n| n / 1048576),
@@ -1126,7 +1193,7 @@ async fn handle_container_stats(
     match runtime.stats(&container_name).await {
         Ok(stats) => {
             let mut data = serde_json::json!(stats);
-            if let Some(percent) = server_gpu_percent().await {
+            if let Some(percent) = server_gpu_percent(&session.stream.render_node()).await {
                 data["gpu_percent"] = percent.into();
             }
             Json(data).into_response()
@@ -1366,7 +1433,9 @@ async fn handle_websocket(
         .unwrap_or(session.bitrate_kbps);
     let gcc = query.gcc.unwrap_or(false);
     let motion = query.motion.unwrap_or(false);
-    let busy = server_gpu_percent().await.is_some_and(|p| p >= 90);
+    let busy = server_gpu_percent(&session.stream.render_node())
+        .await
+        .is_some_and(|p| p >= 90);
     let runner = state.config.runner.get();
     let stun_server = runner.stun_server.clone();
     let turn_server = session

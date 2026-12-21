@@ -12,12 +12,14 @@ path = "src/main.rs"
 [dependencies]
 evdev = "0.13.2"
 libc = "0.2.191"
+libloading = "0.8.9"
 # Async runtime
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time", "process", "fs", "io-util"] }
+sha2 = "0.10"
 
 # Web framework
 axum = { version = "0.7", features = ["ws"] }
-tower-http = { version = "0.5", features = ["cors"] }
+tower-http = { version = "0.5", features = ["cors", "fs"] }
 
 # GStreamer
 gstreamer = "0.23"
@@ -53,7 +55,7 @@ jsonwebtoken = "9.3.1"
 
 # Utilities
 percent-encoding = "2.3.2"
-uuid = { version = "1.29.3", features = ["v4"] }
+uuid = { version = "1.29.3", features = ["v4", "serde"] }
 futures = "0.3.34"
 anyhow = "1.0.105"
 parking_lot = "0.12"

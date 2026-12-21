@@ -18,7 +18,6 @@ use bollard::models::{DeviceMapping, HostConfig};
 use bollard::Docker;
 use futures::StreamExt;
 use std::collections::{HashMap, HashSet};
-use std::os::unix::fs::FileTypeExt;
 
 /// Reserved name prefix for every container Lightrays spawns
 /// (`lightrays-<session_id>`). The reconciliation sweep only ever touches
@@ -72,6 +71,7 @@ pub struct DockerRunner {
 /// Server-side container configuration resolved from an allowlisted runtime
 /// profile. This must not contain raw host config supplied by a browser.
 pub struct ContainerConfig {
+    pub gpu: Option<crate::media::gpu::Gpu>,
     pub runner_limits: crate::launch::RunnerLimits,
     pub title: String,
     pub image: String,
@@ -103,6 +103,37 @@ pub struct ContainerSession {
     pub audio_sink: Option<String>,
 }
 
+/// In host network mode Docker may set HOSTNAME to the physical host.
+/// Inspect only our own container and use the same result for games and HLS.
+pub(crate) async fn inspect_self(
+    docker: &Docker,
+) -> Result<bollard::models::ContainerInspectResponse> {
+    let name = std::env::var("HOSTNAME").unwrap_or_default();
+    if !name.is_empty() {
+        if let Ok(info) = docker.inspect_container(&name, None).await {
+            return Ok(info);
+        }
+    }
+    let entries = tokio::fs::read_to_string("/proc/self/mountinfo").await?;
+    let id = entries
+        .lines()
+        .find_map(|s| {
+            let mut fields = s.split_ascii_whitespace();
+            let mount = fields.nth(3)?;
+            if fields.next()? != "/etc/hostname" {
+                return None;
+            }
+            let (prefix, tail) = mount.rsplit_once("/containers/")?;
+            let ident = tail.strip_suffix("/hostname")?;
+            (prefix.starts_with('/')
+                && ident.len() == 64
+                && ident.bytes().all(|c| c.is_ascii_hexdigit()))
+            .then_some(ident)
+        })
+        .context("Cannot identify Docker container")?;
+    Ok(docker.inspect_container(id, None).await?)
+}
+
 /// Docker network a session container should join, or `None` for Docker's
 /// default (`bridge`).
 ///
@@ -128,15 +159,14 @@ async fn session_network(docker: &Docker) -> Option<String> {
         }
     }
 
-    let hostname = std::env::var("HOSTNAME").ok().filter(|h| !h.is_empty())?;
-    match docker.inspect_container(&hostname, None).await {
+    match inspect_self(docker).await {
         Ok(info) => {
             let networks = info.network_settings.and_then(|ns| ns.networks);
             let network = pick_session_network(networks.as_ref());
             match network {
                 Some(ref n) => log::info!("Sessions will join Docker network '{n}'"),
                 None => log::warn!(
-                    "Could not determine a session network from container '{hostname}'; \
+                    "Could not determine a session network for this container; \
                      remote gamepad input will not reach the game container. \
                      Set LIGHTRAYS_SESSION_NETWORK to override."
                 ),
@@ -145,7 +175,7 @@ async fn session_network(docker: &Docker) -> Option<String> {
         }
         Err(e) => {
             log::warn!(
-                "Could not inspect own container '{hostname}' to detect the session \
+                "Could not inspect own container to detect the session \
                  network ({e}); remote gamepad input may not arrive. \
                  Set LIGHTRAYS_SESSION_NETWORK to override."
             );
@@ -177,11 +207,22 @@ fn pick_session_network(
 
 impl DockerRunner {
     pub fn new() -> Result<Self> {
+        Ok(Self {
+            docker: Self::connect()?,
+        })
+    }
+
+    pub(crate) fn connect() -> Result<Docker> {
         let socket = std::env::var("LIGHTRAYS_DOCKER_SOCKET")
             .unwrap_or_else(|_| "/var/run/docker.sock".to_string());
+        use std::os::unix::fs::FileTypeExt;
+        // The client constructor alone does not ensure the socket is mounted.
+        if !std::fs::metadata(&socket).is_ok_and(|m| m.file_type().is_socket()) {
+            anyhow::bail!("Docker socket unavailable");
+        }
         let docker = Docker::connect_with_unix(&socket, 120, bollard::API_DEFAULT_VERSION)
             .context("Failed to connect to Docker")?;
-        Ok(Self { docker })
+        Ok(docker)
     }
 
     /// Start an application container with Wayland, PulseAudio, and GPU passthrough.
@@ -267,7 +308,7 @@ impl DockerRunner {
             binds.push(format!("{host_xdg}/udev:/run/udev:ro"));
             mappings.extend(session.pad_devices.iter().map(|p| format!("{p}:{p}:rw")));
         }
-        let devices = build_device_mappings(&mappings);
+        let devices = build_device_mappings(&mappings, app.gpu.as_ref());
         let (cap_add, security_opt, device_cgroup_rules, ipc_mode) =
             parse_host_config_overrides(&app.base_create_json);
 
@@ -346,7 +387,11 @@ impl DockerRunner {
 
         // Create and start
         let host_config = HostConfig {
-            runtime: nvidia_enabled().then(|| "nvidia".to_string()),
+            device_requests: app
+                .gpu
+                .as_ref()
+                .and_then(|g| g.request())
+                .map(|request| vec![request]),
             network_mode: network_name.clone(),
             binds: Some(binds),
             devices: if devices.is_empty() {
@@ -477,17 +522,6 @@ impl DockerRunner {
 
     /// Capture and log the last N lines from a container's logs.
     pub async fn dump_container_logs(&self, container_name: &str, tail_lines: usize) {
-        let enabled = std::env::var("LIGHTRAYS_DUMP_CONTAINER_LOGS")
-            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-            .unwrap_or(false);
-        if !enabled {
-            log::warn!(
-                "Container {} exited; log dump suppressed (set LIGHTRAYS_DUMP_CONTAINER_LOGS=true to enable)",
-                container_name
-            );
-            return;
-        }
-
         let options = LogsOptions::<String> {
             stdout: true,
             stderr: true,
@@ -694,6 +728,10 @@ pub struct ContainerStats {
 
 #[async_trait]
 impl Runtime for DockerRunner {
+    fn docker_client(&self) -> Option<Docker> {
+        Some(self.docker.clone())
+    }
+
     async fn ping(&self) -> Result<()> {
         self.docker.ping().await.context("Docker ping failed")?;
         Ok(())
@@ -796,10 +834,6 @@ pub(crate) fn sanitize_title(title: &str) -> String {
         .collect()
 }
 
-fn nvidia_enabled() -> bool {
-    std::env::var("LIGHTRAYS_NVIDIA").as_deref() == Ok("1")
-}
-
 /// Build the container environment variables map.
 pub(crate) fn build_container_env(
     app: &ContainerConfig,
@@ -813,9 +847,20 @@ pub(crate) fn build_container_env(
         }
     }
 
-    if nvidia_enabled() {
-        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), "all".into());
+    if let Some(id) = app.gpu.as_ref().and_then(|g| g.nvidia_id()) {
+        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), id.to_owned());
         environment.insert("NVIDIA_DRIVER_CAPABILITIES".into(), "all".into());
+    } else {
+        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), "void".into());
+    }
+    if let Some(render) = app.gpu.as_ref().and_then(|g| g.render.as_deref()) {
+        environment.insert(
+            "GOW_REQUIRED_DEVICES".into(),
+            format!("{render} /dev/nvidia*"),
+        );
+    } else {
+        environment.insert("GOW_REQUIRED_DEVICES".into(), String::new());
+        environment.insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
     }
     environment.insert("XDG_RUNTIME_DIR".into(), container_xdg.into());
     environment.insert("PUID".into(), "1000".into());
@@ -952,46 +997,50 @@ fn build_volume_binds(
     binds
 }
 
-/// Build device mappings from user config + auto-detect /dev/dri devices.
-///
-/// By default only render nodes (`renderD*`) are passed through — the
-/// `card*` modesetting nodes are withheld (S-M4). Set
-/// `LIGHTRAYS_ALLOW_CARD_NODES=true` if a GOW feature needs `card*`.
-fn build_device_mappings(user_devices: &[String]) -> Vec<DeviceMapping> {
-    let mut devices = Vec::new();
-    for dev_str in user_devices {
-        if let Some(dm) = parse_device_mapping(dev_str) {
-            devices.push(dm);
+/// Never expose the other host GPUs in a game container.
+fn build_device_mappings(
+    user_devices: &[String],
+    gpu: Option<&crate::media::gpu::Gpu>,
+) -> Vec<DeviceMapping> {
+    let mut devices: Vec<_> = user_devices
+        .iter()
+        .filter_map(|s| parse_device_mapping(s))
+        .collect();
+    let Some(node) = gpu.and_then(|g| g.render.as_deref()) else {
+        return devices;
+    };
+    let mut paths = vec![node.to_owned()];
+    if std::env::var("LIGHTRAYS_ALLOW_CARD_NODES")
+        .is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1")
+    {
+        let render = std::path::Path::new(node).file_name().unwrap_or_default();
+        let sys = std::path::Path::new("/sys/class/drm")
+            .join(render)
+            .join("device/drm");
+        for entry in std::fs::read_dir(sys).into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if name
+                .strip_prefix("card")
+                .is_some_and(|s| !s.is_empty() && s.bytes().all(|v| v.is_ascii_digit()))
+            {
+                let path = format!("/dev/dri/{name}");
+                if std::fs::OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .open(&path)
+                    .is_ok()
+                {
+                    paths.push(path);
+                }
+            }
         }
     }
-
-    let allow_card_nodes = std::env::var("LIGHTRAYS_ALLOW_CARD_NODES")
-        .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-        .unwrap_or(false);
-
-    // Auto-add /dev/dri render nodes (and card* only when explicitly enabled)
-    if let Ok(entries) = std::fs::read_dir("/dev/dri") {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let file_name = entry.file_name();
-            let name = file_name.to_string_lossy();
-            let is_render = name.starts_with("renderD");
-            if !is_render && !allow_card_nodes {
-                continue;
-            }
-            if path
-                .metadata()
-                .map(|m| m.file_type().is_char_device())
-                .unwrap_or(false)
-            {
-                let p = path.to_string_lossy().to_string();
-                devices.push(DeviceMapping {
-                    path_on_host: Some(p.clone()),
-                    path_in_container: Some(p),
-                    cgroup_permissions: Some("rwm".into()),
-                });
-            }
-        }
+    for path in paths {
+        devices.push(DeviceMapping {
+            path_on_host: Some(path.clone()),
+            path_in_container: Some(path),
+            cgroup_permissions: Some("rw".into()),
+        });
     }
     devices
 }

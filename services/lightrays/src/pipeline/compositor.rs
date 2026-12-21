@@ -49,12 +49,12 @@ pub fn cleanup_stale_sockets(xdg_runtime_dir: &str) {
     }
 }
 
-fn cuda_device() -> Option<u32> {
+fn cuda_device(ordinal: Option<u32>) -> Option<u32> {
     let id = std::env::var("LIGHTRAYS_CUDA_DEVICE")
         .ok()?
         .parse::<u32>()
         .ok()?;
-    if id > i32::MAX as u32 {
+    if Some(id) != ordinal {
         return None;
     }
     static AVAILABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -72,11 +72,14 @@ fn cuda_device() -> Option<u32> {
     .then_some(id)
 }
 
-pub fn gpu_capture() -> bool {
+pub fn gpu_capture(ordinal: Option<u32>) -> bool {
+    if ordinal.is_none() {
+        return false;
+    }
     let available = |name: &str| gst::ElementFactory::find(name).is_some();
     available("cudaconvertscale")
         && available("cudadownload")
-        && (cuda_device().is_some()
+        && (cuda_device(ordinal).is_some()
             || (std::env::var("LIGHTRAYS_DMABUF").as_deref() == Ok("1")
                 && available("glupload")
                 && available("glcolorconvert")
@@ -106,9 +109,10 @@ pub fn start(
     prefer_vulkan: bool,
     frames: &super::bridge::Frames,
 ) -> anyhow::Result<(Compositor, String)> {
+    let adapter = frames.select_adapter(node);
     let run = |options: Vec<super::vulkan::Encoder>| {
         let vulkan = !options.is_empty();
-        let (compositor, display) = launch(xdg, node, size.0, size.1, fps, vulkan)?;
+        let (compositor, display) = launch(xdg, node, size.0, size.1, fps, vulkan, adapter)?;
         let prepare = || -> anyhow::Result<()> {
             let source = compositor
                 .element
@@ -161,7 +165,9 @@ fn launch(
     height: u32,
     fps: u32,
     vulkan: bool,
+    adapter: &super::adapter::Adapter,
 ) -> anyhow::Result<(Compositor, String)> {
+    let ordinal = adapter.cuda;
     std::fs::create_dir_all(xdg_runtime_dir).ok();
     cleanup_stale_sockets(xdg_runtime_dir);
 
@@ -175,7 +181,7 @@ fn launch(
     let cuda = if vulkan {
         None
     } else {
-        cuda_device().filter(|_| gpu_capture())
+        cuda_device(ordinal).filter(|_| gpu_capture(ordinal))
     };
     let device = if vulkan {
         "vulkan=true".into()
@@ -196,7 +202,7 @@ fn launch(
         } else {
             ("video/x-raw(memory:CUDAMemory),format=BGRA", "")
         }
-    } else if gpu_capture() {
+    } else if gpu_capture(ordinal) {
         // Force GL to render into a regular texture before CUDA import.
         // Passing through the external AB24 texture yields corrupt frames on NVIDIA.
         log::info!("DMA-BUF capture via EGL and CUDA");
@@ -225,6 +231,7 @@ fn launch(
         .downcast::<gst::Pipeline>()
         .map_err(|_| anyhow::anyhow!("Not a Pipeline"))?;
 
+    adapter.bind(&pipeline);
     let bus = pipeline
         .bus()
         .ok_or_else(|| anyhow::anyhow!("No bus on compositor pipeline"))?;

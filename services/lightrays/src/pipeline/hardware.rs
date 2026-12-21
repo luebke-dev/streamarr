@@ -150,7 +150,8 @@ impl Receiver {
             .bind(&pipe.0, &src, plan.direct.is_some())
             .unwrap();
         let timing = Arc::new(Mutex::new(Timing::default()));
-        let encoder = super::video::tunable_encoder(&pipe.0).unwrap();
+        let encoder =
+            super::video::encoder_element(&pipe.0, &plan.encoder_name).expect("encoder present");
         Timing::watch_encoder(&timing, &encoder);
         let capture = timing.clone();
         src.static_pad("src")
@@ -198,9 +199,7 @@ fn check_broadcast(session: &StreamSession) {
     let sink = "flvdemux name=demux \
                 demux.video ! queue ! h264parse ! appsink name=picture max-buffers=2 drop=true sync=false \
                 demux.audio ! queue ! aacparse ! appsink name=sound max-buffers=2 drop=true sync=false";
-    let gpu = session.frames.cuda_capture();
-    let nv = gst::ElementFactory::find("nvh264enc").is_some();
-    let graph = crate::twitch::graph(gpu, nv, sink)
+    let graph = crate::twitch::graph(&session.frames, sink)
         .replace("pulsesrc name=audio", "audiotestsrc is-live=true");
     assert!(!graph.contains("pulsesrc"));
     let pipe = Playing::new(&graph);
@@ -290,6 +289,10 @@ fn check_session(xdg: &str, request: bool, overlap: bool) {
         preference == VideoPreference::Hevc
     );
     assert_eq!(video.direct.is_some(), direct);
+    if let Ok(expected) = std::env::var("TEST_ENCODER") {
+        assert_eq!(video.encoder_name, expected);
+    }
+    let tunable = video.tunable;
     let primary = Receiver::new(&session, video, samples == 0);
     for _ in 0..fps / 2 {
         primary.pull();
@@ -318,9 +321,11 @@ fn check_session(xdg: &str, request: bool, overlap: bool) {
         );
     } else {
         assert_bars(&primary.pull(), size);
-        let encoder = super::video::tunable_encoder(&primary.pipe.0).unwrap();
-        encoder.set_property("bitrate", 12_000_u32);
-        assert_eq!(encoder.property::<u32>("bitrate"), 12_000);
+        if tunable {
+            let encoder = super::video::tunable_encoder(&primary.pipe.0).unwrap();
+            encoder.set_property("bitrate", 12_000_u32);
+            assert_eq!(encoder.property::<u32>("bitrate"), 12_000);
+        }
         assert!(session.preview(320).is_some_and(|jpeg| jpeg.len() > 1000));
         let secondary = Plan::new(
             &session.frames,

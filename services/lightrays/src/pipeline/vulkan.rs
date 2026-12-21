@@ -106,20 +106,8 @@ impl Drop for Direct {
 }
 
 pub(super) fn candidates(node: &str) -> Vec<Encoder> {
-    let Some(card) = std::path::Path::new(node)
-        .file_name()
-        .and_then(|p| p.to_str())
-    else {
+    let Some((vendor, _)) = crate::media::gpu::render_device(node) else {
         return vec![];
-    };
-    let vendor = match std::fs::read_to_string(format!("/sys/class/drm/{card}/device/vendor"))
-        .unwrap_or_default()
-        .trim()
-    {
-        "0x10de" => "NVIDIA",
-        "0x1002" => "AMD",
-        "0x8086" => "Intel",
-        _ => return vec![],
     };
     if gst::ElementFactory::find("vulkandownload").is_none()
         || !super::compositor::nv12_available("memory:VulkanImage")

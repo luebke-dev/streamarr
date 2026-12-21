@@ -11,10 +11,10 @@
 use gstreamer as gst;
 
 // ── H.264 encoders (max ~4096px width for VA-API) ──
-const H264_ENCODERS: &[&str] = &["vah264enc", "vaapih264enc", "nvh264enc", "x264enc"];
+const H264_ENCODERS: &[&str] = &["vah264enc", "vah264lpenc", "nvh264enc", "x264enc"];
 
 // ── H.265/HEVC encoders (supports up to 8192px width) ──
-const H265_ENCODERS: &[&str] = &["vah265enc", "vaapih265enc", "nvh265enc", "x265enc"];
+const H265_ENCODERS: &[&str] = &["vah265enc", "nvh265enc", "x265enc"];
 
 /// Maximum width supported by H.264 hardware encoders (VA-API / NVENC).
 pub const H264_MAX_WIDTH: u32 = 4096;
@@ -108,20 +108,29 @@ impl VideoPreference {
         Self::H264
     }
 
-    pub fn select(self, width: u32) -> (String, Codec) {
-        if self == Self::Av1 && Codec::Av1.nv_available(|n| gst::ElementFactory::find(n).is_some())
-        {
+    pub fn select(self, width: u32, available: impl Fn(&str) -> bool) -> (String, Codec) {
+        if self == Self::Av1 && Codec::Av1.nv_available(&available) {
             return ("nvav1enc".into(), Codec::Av1);
         }
-        if self == Self::Hevc444 && gst::ElementFactory::find("nvh265enc").is_some() {
+        if self == Self::Hevc444 && available("nvh265enc") {
             return ("nvh265enc".into(), Codec::Hevc);
         }
         if self != Self::H264 && (self != Self::Auto || width > H264_MAX_WIDTH) {
-            if let Some(name) = detect_h265_encoder().filter(|n| n != "x265enc") {
-                return (name, Codec::Hevc);
+            if let Some(&name) = H265_ENCODERS
+                .iter()
+                .find(|&&n| n != "x265enc" && available(n))
+            {
+                return (name.to_owned(), Codec::Hevc);
             }
         }
-        (select_encoder(width), Codec::H264)
+        (
+            H264_ENCODERS
+                .iter()
+                .find(|&&n| available(n))
+                .unwrap_or(&"x264enc")
+                .to_string(),
+            Codec::H264,
+        )
     }
 }
 
@@ -181,19 +190,6 @@ pub fn nv_video(
 /// only behind flags), so we always use H.264 for maximum compatibility.
 /// When the width exceeds the H.264 limit the video is scaled down by a
 /// `videoscale` element added by the caller.
-fn select_encoder(width: u32) -> String {
-    if width > H264_MAX_WIDTH {
-        log::warn!(
-            "Width {} exceeds H.264 limit ({}) — video will be scaled to {}px wide \
-             (H.265 not used because browsers lack WebRTC support for it)",
-            width,
-            H264_MAX_WIDTH,
-            H264_MAX_WIDTH
-        );
-    }
-    detect_h264_encoder().unwrap_or_else(|| "x264enc".to_string())
-}
-
 /// Build the pre-processing + encoder GStreamer fragment.
 pub fn build_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32, is_h265: bool) -> String {
     if is_h265 {
@@ -206,7 +202,7 @@ pub fn build_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32, is_h265: bo
              ref-frames=1 b-frames=0 target-usage=7 ! \
              video/x-h264,profile=constrained-baseline ! "
         ),
-        "vaapih264enc" => format!(
+        "vah264lpenc" => format!(
             // Intel low-power H.264 encoder on UHD 770 only exposes CQP rate
             // control (no CBR/VBR). Without explicit QPs the encoder default
             // produces uncontrolled bitrate spikes at higher resolutions —
@@ -238,13 +234,6 @@ fn build_h265_encoder_pipeline(encoder: &str, bitrate: u32, fps: u32) -> String 
             "vapostproc ! \
              vah265enc rate-control=cbr bitrate={bitrate} key-int-max={fps} \
              ref-frames=1 b-frames=0 target-usage=7 ! \
-             video/x-h265,profile=main ! "
-        ),
-        "vaapih265enc" => format!(
-            "videoconvert n-threads=4 ! video/x-raw,format=NV12 ! \
-             vapostproc ! \
-             vaapih265enc keyframe-period={fps} \
-             rate-control=cqp init-qp=26 quality-level=4 ! \
              video/x-h265,profile=main ! "
         ),
         "nvh265enc" => nv_pipeline(encoder, bitrate, fps, false),
@@ -288,10 +277,10 @@ mod tests {
     }
 
     #[test]
-    fn vaapih264enc_fragment_drops_bitrate_for_cqp() {
+    fn vah264lpenc_fragment_drops_bitrate_for_cqp() {
         // The Intel low-power encoder uses CQP — passing a bitrate to it
         // would silently be ignored; the fragment must not include one.
-        let frag = build_encoder_pipeline("vaapih264enc", 5000, 60, false);
+        let frag = build_encoder_pipeline("vah264lpenc", 5000, 60, false);
         assert!(frag.contains("vah264lpenc"));
         assert!(frag.contains("rate-control=cqp"));
         assert!(!frag.contains("bitrate=5000"));
@@ -305,11 +294,26 @@ mod tests {
     }
 
     #[test]
+    fn restrict_selection_to_the_requested_adapter() {
+        let nvidia = |n: &str| n.starts_with("nv") || n == "av1parse" || n == "rtpav1pay";
+        assert_eq!(VideoPreference::H264.select(1920, nvidia).0, "nvh264enc");
+        assert_eq!(VideoPreference::Av1.select(1920, nvidia).0, "nvav1enc");
+        assert_eq!(
+            VideoPreference::Hevc.select(1920, |n| n == "vah265enc").0,
+            "vah265enc"
+        );
+        assert_eq!(
+            VideoPreference::Auto.select(5120, |n| n == "x264enc").0,
+            "x264enc"
+        );
+    }
+
+    #[test]
     fn select_encoder_falls_back_to_software_when_nothing_detected() {
         // In the test environment GStreamer factories aren't usually
         // registered; the function must still produce a usable name.
-        let (name, codec) = VideoPreference::H264.select(1920);
-        assert!(!name.is_empty());
+        let (name, codec) = VideoPreference::H264.select(1920, |_| false);
+        assert_eq!(name, "x264enc");
         assert_eq!(codec, Codec::H264);
     }
 }

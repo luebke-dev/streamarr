@@ -26,7 +26,7 @@ impl Plan {
         let (encoder_name, codec) = if let Some(vk) = direct.as_ref() {
             (vk.name(), vk.codec())
         } else {
-            preference.select(width)
+            preference.select(width, |n| frames.adapter().available(n))
         };
         let full = preference == VideoPreference::Hevc444 && encoder_name == "nvh265enc";
         // A fixed downstream size absorbs transient caps during resolution
@@ -86,11 +86,12 @@ impl Plan {
         } else {
             &encoder_fragment
         };
+        let adapter = frames.adapter();
         Self {
-            encoder_name,
+            encoder_name: adapter.factory(&encoder_name).to_owned(),
             codec,
             size: (out_w, out_h),
-            fragment: format!("{scale_fragment}{encoder_fragment}"),
+            fragment: adapter.map_pipeline(format!("{scale_fragment}{encoder_fragment}")),
             tunable: nv || direct.is_some(),
             direct,
         }
@@ -101,6 +102,21 @@ pub fn tunable_encoder(pipeline: &gst::Pipeline) -> Option<gst::Element> {
     pipeline
         .by_name("streamarr_nvenc")
         .or_else(|| pipeline.by_name("streamarr_vulkan"))
+}
+
+/// Locate the encoder for timing measurements, including fixed bitrate and software paths.
+pub fn encoder_element(pipeline: &gst::Pipeline, encoder_name: &str) -> Option<gst::Element> {
+    tunable_encoder(pipeline).or_else(|| {
+        pipeline
+            .iterate_elements()
+            .into_iter()
+            .flatten()
+            .find(|element| {
+                element
+                    .factory()
+                    .is_some_and(|factory| factory.name() == encoder_name)
+            })
+    })
 }
 
 /// Keep the wire format identical for native and scaled receivers.

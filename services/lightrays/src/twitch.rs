@@ -194,13 +194,19 @@ pub async fn control(
     Ok(Json(result))
 }
 
-pub(crate) fn graph(gpu: bool, nv: bool, sink: &str) -> String {
+pub(crate) fn graph(frames: &Frames, sink: &str) -> String {
+    let gpu = frames.cuda_capture();
+    let adapter = frames.adapter();
+    let nv = adapter.available("nvh264enc")
+        && (gpu || (adapter.available("cudaupload") && adapter.available("cudaconvertscale")));
     let convert = if nv {
         if gpu {
             "cudaconvertscale add-borders=true ! video/x-raw(memory:CUDAMemory),format=NV12"
         } else {
             "cudaupload ! cudaconvertscale add-borders=true ! video/x-raw(memory:CUDAMemory),format=NV12"
         }
+    } else if gpu {
+        "cudadownload ! video/x-raw ! videoconvertscale add-borders=true ! video/x-raw,format=I420"
     } else {
         "videoconvertscale add-borders=true ! video/x-raw,format=I420"
     };
@@ -209,12 +215,12 @@ pub(crate) fn graph(gpu: bool, nv: bool, sink: &str) -> String {
     } else {
         "x264enc bitrate=6000 key-int-max=120 speed-preset=veryfast tune=zerolatency"
     };
-    format!("appsrc name=frames is-live=true do-timestamp=true format=time max-buffers=2 block=false leaky-type=downstream \
+    adapter.map_pipeline(format!("appsrc name=frames is-live=true do-timestamp=true format=time max-buffers=2 block=false leaky-type=downstream \
         ! videorate ! video/x-raw(ANY),framerate=60/1 ! {convert},width=1920,height=1080,pixel-aspect-ratio=1/1 \
         ! {encoder} ! h264parse config-interval=-1 ! video/x-h264,stream-format=avc,alignment=au ! queue ! mux.video \
         pulsesrc name=audio ! audioconvert ! audioresample ! audio/x-raw,channels=2,rate=48000 \
         ! voaacenc bitrate=160000 ! aacparse ! audio/mpeg,mpegversion=4,stream-format=raw ! queue ! mux.audio \
-        flvmux name=mux streamable=true ! {sink}")
+        flvmux name=mux streamable=true ! {sink}"))
 }
 
 fn publish(
@@ -226,13 +232,12 @@ fn publish(
     started: &OnceLock<Instant>,
     connected: impl Fn() -> bool,
 ) -> anyhow::Result<()> {
-    let gpu = frames.cuda_capture();
-    let nv = gpu
-        || ["nvh264enc", "cudaupload", "cudaconvertscale"]
-            .iter()
-            .all(|n| gst::ElementFactory::find(n).is_some());
-    let pipeline=gst::parse::launch(&graph(gpu,nv,"rtmp2sink name=out sync=false async=false timeout=10 location=rtmps://live.twitch.tv:443/app/placeholder"))?
-        .downcast::<gst::Pipeline>().map_err(|_|anyhow::anyhow!("pipeline"))?;
+    let pipeline = gst::parse::launch(&graph(
+        &frames,
+        "rtmp2sink name=out sync=false async=false timeout=10 location=rtmps://live.twitch.tv:443/app/placeholder",
+    ))?
+    .downcast::<gst::Pipeline>()
+    .map_err(|_| anyhow::anyhow!("pipeline"))?;
     let get = |name| {
         pipeline
             .by_name(name)
@@ -354,7 +359,7 @@ mod tests {
         .iter()
         .all(|n| gst::ElementFactory::find(n).is_some())
         {
-            gst::parse::launch(&graph(false, false, "fakesink")).unwrap();
+            gst::parse::launch(&graph(&Frames::default(), "fakesink")).unwrap();
         }
     }
 }

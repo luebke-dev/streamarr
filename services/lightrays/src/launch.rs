@@ -579,6 +579,7 @@ fn build_gow_container_config(
     env_set(&mut env, compositor_key, "1");
 
     ContainerConfig {
+        gpu: None,
         runner_limits: launch.runner_limits,
         title: launch.title.clone(),
         image: launch

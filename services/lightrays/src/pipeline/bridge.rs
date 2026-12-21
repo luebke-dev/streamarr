@@ -15,6 +15,7 @@ pub struct Frames(Arc<Shared>);
 
 #[derive(Default)]
 struct Shared {
+    adapter: OnceLock<super::adapter::Adapter>,
     outputs: Mutex<Vec<(app::AppSrc, bool)>>,
     cuda: OnceLock<gst::Context>,
     vulkan: OnceLock<vulkan::Device>,
@@ -29,8 +30,20 @@ struct Snapshot {
 }
 
 impl Frames {
+    pub(super) fn select_adapter(&self, node: &str) -> &super::adapter::Adapter {
+        self.0
+            .adapter
+            .get_or_init(|| super::adapter::Adapter::detect(node))
+    }
+
+    pub(crate) fn adapter(&self) -> &super::adapter::Adapter {
+        static SOFTWARE: std::sync::LazyLock<super::adapter::Adapter> =
+            std::sync::LazyLock::new(Default::default);
+        self.0.adapter.get().unwrap_or(&SOFTWARE)
+    }
+
     pub fn cuda_capture(&self) -> bool {
-        self.0.vulkan.get().is_none() && super::compositor::gpu_capture()
+        self.0.vulkan.get().is_none() && super::compositor::gpu_capture(self.adapter().cuda)
     }
 
     pub fn vulkan_capture(&self) -> bool {
@@ -48,7 +61,10 @@ impl Frames {
     }
 
     pub fn available(&self, codec: Codec) -> bool {
-        codec.nv_available(|name| gst::ElementFactory::find(name).is_some())
+        codec.nv_available(|name| self.adapter().available(name))
+            || (codec == Codec::Hevc
+                && self.adapter().available("vah265enc")
+                && codec.rtp_available(|n| self.adapter().available(n)))
             || self.0.vulkan.get().is_some_and(|v| v.supports(codec))
     }
 
@@ -107,6 +123,7 @@ impl Frames {
     // appsink/appsrc separates the pipelines, so normal context queries
     // cannot reach the compositor. Bind before NULL → READY.
     pub fn bind(&self, pipeline: &gst::Pipeline, src: &app::AppSrc, direct: bool) -> Result<()> {
+        self.adapter().bind(pipeline);
         if direct {
             self.0
                 .vulkan

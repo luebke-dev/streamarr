@@ -15,6 +15,11 @@ use std::sync::{Arc, Mutex, RwLock};
 #[serde(deny_unknown_fields)]
 pub struct RunnerSettings {
     pub revision: u64,
+    // Optional on the wire so an older API can save without resetting them.
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default)]
+    pub dump_container_logs: Option<bool>,
     pub stun_server: String,
     pub turn_server: String,
     pub turn_username: String,
@@ -42,6 +47,13 @@ impl RunnerSettings {
         };
         Self {
             revision: 0,
+            hostname: Some(
+                std::env::var("LIGHTRAYS_HOSTNAME").unwrap_or_else(|_| "Lightrays".into()),
+            ),
+            dump_container_logs: Some(
+                std::env::var("LIGHTRAYS_DUMP_CONTAINER_LOGS")
+                    .is_ok_and(|v| v.eq_ignore_ascii_case("true") || v == "1"),
+            ),
             stun_server: std::env::var("LIGHTRAYS_STUN_SERVER")
                 .unwrap_or_else(|_| "stun://stun.l.google.com:19302".into()),
             turn_server: std::env::var("LIGHTRAYS_TURN_SERVER").unwrap_or_default(),
@@ -63,6 +75,19 @@ impl RunnerSettings {
         }
     }
 
+    pub fn hostname(&self) -> &str {
+        self.hostname.as_deref().unwrap_or("Lightrays")
+    }
+
+    fn inherit_host_options(&mut self, current: &Self) {
+        if self.hostname.is_none() {
+            self.hostname.clone_from(&current.hostname);
+        }
+        if self.dump_container_logs.is_none() {
+            self.dump_container_logs = current.dump_container_logs;
+        }
+    }
+
     pub fn prefer_vulkan(&self) -> bool {
         self.prefer_vulkan.unwrap_or(false)
     }
@@ -70,6 +95,8 @@ impl RunnerSettings {
     pub fn public(&self) -> Value {
         json!({
             "revision": self.revision,
+            "hostname": self.hostname(),
+            "dump_container_logs": self.dump_container_logs.unwrap_or(false),
             "stun_server": self.stun_server,
             "turn_server": self.turn_server,
             "turn_username": self.turn_username,
@@ -87,6 +114,15 @@ impl RunnerSettings {
     }
 
     fn validate(&mut self, allowed: &[String]) -> Result<()> {
+        if let Some(name) = &mut self.hostname {
+            if name.trim().is_empty()
+                || name.chars().count() > 80
+                || name.chars().any(char::is_control)
+            {
+                bail!("invalid_hostname");
+            }
+            *name = name.trim().to_owned();
+        }
         self.stun_server = ice_address(&self.stun_server, false).context("invalid_stun")?;
         self.turn_server = ice_address(&self.turn_server, true).context("invalid_turn")?;
         if self.turn_username.len() > 256
@@ -230,8 +266,12 @@ impl RunnerStore {
     pub fn open(path: &Path, fallback: RunnerSettings, allowed: &[String]) -> Result<Self> {
         let file = path.join("runner-settings.json");
         let mut settings: RunnerSettings = match std::fs::read(&file) {
-            Ok(raw) => serde_json::from_slice(&raw)
-                .map_err(|_| anyhow::anyhow!("Unreadable runner settings"))?,
+            Ok(raw) => {
+                let mut saved: RunnerSettings = serde_json::from_slice(&raw)
+                    .map_err(|_| anyhow::anyhow!("Unreadable runner settings"))?;
+                saved.inherit_host_options(&fallback);
+                saved
+            }
             Err(e) if e.kind() == ErrorKind::NotFound => {
                 // Older deployments set individual timeouts independently. The
                 // shorter of them was always the effective upper bound.
@@ -272,6 +312,7 @@ impl RunnerStore {
             return Err(SaveFailure::Stale);
         }
         // An older API can edit the timeouts without knowing this preference.
+        next.inherit_host_options(&old);
         next.prefer_vulkan
             .get_or_insert_with(|| old.prefer_vulkan());
         if next.turn_server.trim().is_empty() {
@@ -317,6 +358,8 @@ impl RunnerStore {
 pub(crate) fn test_config() -> RunnerSettings {
     RunnerSettings {
         revision: 0,
+        hostname: None,
+        dump_container_logs: None,
         stun_server: String::new(),
         turn_server: String::new(),
         turn_username: String::new(),
@@ -360,6 +403,48 @@ mod tests {
             stun_server: "stun:Relay.Example.org:3478".into(),
             ..test_config()
         }
+    }
+
+    #[test]
+    fn host_options_apply_live_and_survive_legacy_saves() {
+        let scratch = Scratch::new();
+        let fallback = RunnerSettings {
+            hostname: Some("Games".into()),
+            dump_container_logs: Some(false),
+            ..test_config()
+        };
+        fs::create_dir_all(&scratch.0).unwrap();
+        let file = scratch.0.join("runner-settings.json");
+        let mut old = serde_json::to_value(test_config()).unwrap();
+        old.as_object_mut().unwrap().remove("hostname");
+        old.as_object_mut().unwrap().remove("dump_container_logs");
+        fs::write(file, serde_json::to_vec(&old).unwrap()).unwrap();
+        let store = RunnerStore::open(&scratch.0, fallback.clone(), &[]).unwrap();
+        assert_eq!(store.get().hostname(), "Games");
+        assert_eq!(store.get().dump_container_logs, Some(false));
+        for name in ["  ", "one\ntwo"] {
+            let bad = RunnerSettings {
+                hostname: Some(name.into()),
+                ..test_config()
+            };
+            assert_eq!(store.save(bad, &[]), Err(SaveFailure::Invalid));
+        }
+        let update = RunnerSettings {
+            hostname: Some("  Studio  ".into()),
+            dump_container_logs: Some(true),
+            ..test_config()
+        };
+        store.save(update, &[]).unwrap();
+        assert_eq!(store.get().hostname(), "Studio");
+        assert_eq!(store.get().dump_container_logs, Some(true));
+        let legacy = RunnerSettings {
+            revision: 1,
+            ..test_config()
+        };
+        store.save(legacy, &[]).unwrap();
+        let saved = RunnerStore::open(&scratch.0, fallback, &[]).unwrap().get();
+        assert_eq!(saved.public()["hostname"], "Studio");
+        assert_eq!(saved.public()["dump_container_logs"], true);
     }
 
     #[test]

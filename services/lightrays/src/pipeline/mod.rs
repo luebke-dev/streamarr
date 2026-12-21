@@ -1,5 +1,6 @@
 //! GStreamer pipeline pieces split by responsibility.
 
+pub(crate) mod adapter;
 pub mod bridge;
 pub mod compositor;
 #[cfg(test)]

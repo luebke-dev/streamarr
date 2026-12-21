@@ -22,7 +22,6 @@ pub struct ServerConfig {
     /// so users can drop in vendor-specific keys like
     /// `nvidia.com/gpu.product`).
     pub k8s_session_node_selector: String,
-    pub hostname: String,
     /// Bind address for the management API and WebSocket endpoint.
     pub api_bind_addr: String,
     /// Port for the management API (`/api/launch`, `/api/stop`).
@@ -131,7 +130,6 @@ impl ServerConfig {
                 .unwrap_or_else(|_| "lightrays-sessions".into()),
             k8s_session_node_selector: std::env::var("LIGHTRAYS_K8S_SESSION_NODE_SELECTOR")
                 .unwrap_or_default(),
-            hostname: std::env::var("LIGHTRAYS_HOSTNAME").unwrap_or_else(|_| "Lightrays".into()),
             api_bind_addr: std::env::var("LIGHTRAYS_API_BIND_ADDR")
                 .unwrap_or_else(|_| "0.0.0.0".into()),
             api_port: std::env::var("LIGHTRAYS_API_PORT")

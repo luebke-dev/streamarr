@@ -363,6 +363,10 @@ impl StreamSession {
 
     // ── Compositor ──────────────────────────────────────────────────────
 
+    pub fn render_node(&self) -> String {
+        self.inner.lock().render_node.clone()
+    }
+
     /// Start the waylanddisplaysrc compositor pipeline.
     /// Returns the WAYLAND_DISPLAY socket name.
     pub fn start_compositor(&self, prefer_vulkan: bool) -> anyhow::Result<String> {
@@ -580,22 +584,7 @@ impl StreamSession {
         crate::webrtc::setup_signals(&webrtcbin, &pipeline, &self.inner);
 
         // Pad probes to measure framerate at various pipeline stages
-        let encoder = video::tunable_encoder(&pipeline)
-            .or_else(|| pipeline.by_name("vaapiencodeh264-0"))
-            .or_else(|| pipeline.by_name("vaapiencodeh265-0"))
-            .or_else(|| pipeline.by_name("vah264lpenc0"))
-            .or_else(|| pipeline.by_name("vah265lpenc0"))
-            .or_else(|| {
-                pipeline
-                    .iterate_elements()
-                    .into_iter()
-                    .flatten()
-                    .find(|element| {
-                        element
-                            .factory()
-                            .is_some_and(|factory| factory.name() == encoder_name.as_str())
-                    })
-            });
+        let encoder = video::encoder_element(&pipeline, &encoder_name);
         *self.timing.lock() = Default::default();
         if let Some(encoder) = encoder {
             crate::pipeline::timing::Timing::watch_encoder(&self.timing, &encoder);

@@ -1,6 +1,16 @@
 #!/bin/bash
 set -e
 
+# Standalone workers use a Docker secret. Keep it out of Compose inspection.
+if [[ -n "${LIGHTRAYS_JWT_SECRET_FILE:-}" ]]; then
+    LIGHTRAYS_JWT_SECRET="$(cat -- "$LIGHTRAYS_JWT_SECRET_FILE")"
+    if (( ${#LIGHTRAYS_JWT_SECRET} < 32 )); then
+        echo 'A Lightrays signing key must contain at least 32 characters.' >&2
+        exit 1
+    fi
+    export LIGHTRAYS_JWT_SECRET
+fi
+
 # Ensure runtime directories exist
 STATE_DIR="${LIGHTRAYS_STATE_DIR:-/etc/lightrays}"
 mkdir -p "$STATE_DIR"
@@ -10,6 +20,12 @@ echo "☀️  Lightrays starting..."
 echo "   State dir:   $STATE_DIR"
 echo "   HTTP port:   ${LIGHTRAYS_HTTP_PORT:-8080}"
 echo "   Log level:   ${RUST_LOG:-info}"
+
+# The bundled media runner can operate on a CPU-only host. Avoid creating a
+# PulseAudio daemon or performing WebRTC plugin discovery there.
+if [[ "${LIGHTRAYS_GAME_CONTAINERS:-}" == 0 && "${LIGHTRAYS_MEDIA_ENABLED:-}" == 1 ]]; then
+    exec lightrays "$@"
+fi
 
 # ── Verify GStreamer ─────────────────────────────────────────────────────────
 if command -v gst-inspect-1.0 &>/dev/null; then

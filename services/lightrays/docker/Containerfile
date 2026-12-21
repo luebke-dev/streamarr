@@ -65,7 +65,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
         # GStreamer runtime + plugins (including webrtcbin in plugins-bad)
-        python3 wl-clipboard \
+        python3 wl-clipboard ffmpeg libchromaprint-tools pci.ids \
         gstreamer1.0-tools \
         gstreamer1.0-plugins-base \
         gstreamer1.0-plugins-good \

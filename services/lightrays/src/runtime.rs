@@ -24,6 +24,11 @@ use crate::docker::{ContainerConfig, ContainerSession, ContainerStats};
 
 #[async_trait]
 pub trait Runtime: Send + Sync {
+    /// Reuse the configured daemon for isolated, server-defined FFmpeg jobs.
+    fn docker_client(&self) -> Option<bollard::Docker> {
+        None
+    }
+
     /// Health check — returns `Ok(())` if the backend is reachable.
     async fn ping(&self) -> Result<()>;
 

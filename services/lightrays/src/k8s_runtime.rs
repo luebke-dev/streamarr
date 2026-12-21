@@ -38,15 +38,7 @@ const SESSION_CAPABILITIES: &[&str] = &[
     "NET_ADMIN",
 ];
 
-/// Pre-K8s gow image binds `/dev/dri` from the host; the matching cgroup
-/// rules go on the Pod via the device plugin or hostPath. We use hostPath
-/// for parity with the Docker setup since production deployments are
-/// already pinning to a GPU node.
-///
-/// S-H3: the physical host `/dev/input` is intentionally NOT mounted —
-/// GOW injects input by *creating* virtual devices through `/dev/uinput`,
-/// so we expose only that node and never the host's real input devices.
-const HOST_DRI_PATH: &str = "/dev/dri";
+/// GOW creates virtual devices via uinput. It never needs physical inputs.
 const HOST_UINPUT_PATH: &str = "/dev/uinput";
 
 #[derive(Clone)]
@@ -131,7 +123,7 @@ impl KubernetesRunner {
             })
             .collect();
 
-        let volumes = vec![
+        let mut volumes = vec![
             // Wayland sockets — shared with the lightrays pod via hostPath.
             // Requires the pods to co-locate on the same node; the chart
             // pins both via nodeSelector.
@@ -151,14 +143,6 @@ impl KubernetesRunner {
                 }),
                 ..Default::default()
             },
-            Volume {
-                name: "dri".into(),
-                host_path: Some(HostPathVolumeSource {
-                    path: HOST_DRI_PATH.into(),
-                    type_: Some("Directory".into()),
-                }),
-                ..Default::default()
-            },
             // uinput lets GOW create its own virtual input devices without
             // exposing the host's physical /dev/input (S-H3).
             Volume {
@@ -171,7 +155,7 @@ impl KubernetesRunner {
             },
         ];
 
-        let volume_mounts = vec![
+        let mut volume_mounts = vec![
             VolumeMount {
                 name: "wayland".into(),
                 mount_path: container_xdg.into(),
@@ -183,16 +167,27 @@ impl KubernetesRunner {
                 ..Default::default()
             },
             VolumeMount {
-                name: "dri".into(),
-                mount_path: HOST_DRI_PATH.into(),
-                ..Default::default()
-            },
-            VolumeMount {
                 name: "uinput".into(),
                 mount_path: HOST_UINPUT_PATH.into(),
                 ..Default::default()
             },
         ];
+
+        if let Some(device) = app.gpu.as_ref().and_then(|g| g.render.clone()) {
+            volumes.push(Volume {
+                name: "dri".into(),
+                host_path: Some(HostPathVolumeSource {
+                    path: device.clone(),
+                    type_: Some("CharDevice".into()),
+                }),
+                ..Default::default()
+            });
+            volume_mounts.push(VolumeMount {
+                name: "dri".into(),
+                mount_path: device,
+                ..Default::default()
+            });
+        }
 
         let security_context = SecurityContext {
             capabilities: Some(Capabilities {
@@ -351,17 +346,6 @@ impl Runtime for KubernetesRunner {
     }
 
     async fn dump_logs(&self, name: &str, tail_lines: usize) {
-        let enabled = std::env::var("LIGHTRAYS_DUMP_CONTAINER_LOGS")
-            .map(|v| v.eq_ignore_ascii_case("true") || v == "1")
-            .unwrap_or(false);
-        if !enabled {
-            log::info!(
-                "Pod {} exited; log dump suppressed (set LIGHTRAYS_DUMP_CONTAINER_LOGS=true to enable)",
-                name
-            );
-            return;
-        }
-
         let params = LogParams {
             tail_lines: Some(tail_lines as i64),
             ..Default::default()

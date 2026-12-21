@@ -2,6 +2,15 @@
 
 WebRTC desktop streaming server written in Rust. Lightrays streams a virtual Wayland compositor through GStreamer using VA-API, NVENC or experimental Vulkan Video. It can launch games as Docker containers or Kubernetes pods. [Games on Whales](https://games-on-whales.github.io/) images are supported. See [server setup](../../docs/docs/administration/game-streaming.md) and [player controls](../../docs/docs/user-guide/games.md).
 
+## Media service
+
+Streamarr Compose includes one Lightrays host. With `LIGHTRAYS_MEDIA_ENABLED=1`
+it serves authorized byte ranges, runs FFmpeg and FFprobe, and extracts
+Chromaprint fingerprints. Media-only installations use
+`LIGHTRAYS_GAME_CONTAINERS=0` and need no Docker socket. Keep the API
+private. Use a separate signing key per host. The [host guide](../../docs/docs/administration/lightrays.md)
+covers mounts, GPU detection, host roles and optional Docker isolation.
+
 ## Features
 
 - **WebRTC streaming** with H.264, HEVC and optional AV1 encoding
@@ -105,7 +114,7 @@ already included in the pinned compositor revision.
 
 ### Vulkan Video
 
-Enable **Prefer Vulkan Video (experimental)** in **Admin → Game Runtimes → Game launch defaults**. This changes capture and encoding for new games. Games can still use their own graphics API. Existing installations retain their capture settings by default.
+Enable **Prefer Vulkan Video (experimental)** in **Admin → Lightrays → Game launch defaults**. This changes capture and encoding for new games. Games can still use their own graphics API. Existing installations retain their capture settings by default.
 
 The runner needs access to a render node, a working Vulkan ICD for that GPU and a driver with Vulkan Video encode support. For NVIDIA containers, make the graphics and video driver libraries and the vendor ICD available via the NVIDIA runtime. Check `gst-inspect-1.0 vulkandownload` and the Vulkan encoder factories inside the container. A software Vulkan device alone is insufficient.
 
@@ -253,7 +262,7 @@ The independent output uses H.264 at 1080p60 and 6 Mbps with stereo AAC at 160 k
 
 ## Quick Start
 
-For a normal Streamarr server, use the [gaming profile](../../docs/docs/getting-started/installation.md#optional-services) in the production Compose stack. It reads a generated service key and uses port 8009 for the management API by default. Keep the host paths absolute. Enable and configure games in [Administration](../../docs/docs/administration/game-streaming.md).
+For a normal Streamarr server, use the [gaming override](../../docs/docs/getting-started/installation.md#game-containers) in the production Compose stack. It reads a generated service key and uses port 8009 for the management API by default. Keep the host paths absolute. Enable and configure games in [Administration](../../docs/docs/administration/game-streaming.md).
 
 For standalone service development, work from `services/lightrays/docker`. Combine the base file with **one** override. Check the mounts, host networking, capabilities, Docker socket and device access in the rendered configuration first. The development override disables authentication and grants callers administrative access. Use it only on an isolated test host.
 
@@ -273,7 +282,7 @@ The standalone service provides an API. Check `GET /health` and `GET /ready` on 
 
 ## Configuration
 
-Open **Administration → Game Runtimes → Network and server limits** in Streamarr to manage the default game image, compositor, WebRTC servers, session limits and timers while Lightrays is running. See [relay setup and upgrades](../../docs/docs/getting-started/installation.md#your-own-turn-server). The admin API returns a flag indicating whether a TURN password exists. WebRTC clients receive credentials to use the relay.
+Open **Administration → Lightrays → Network and server limits** in Streamarr to manage the default game image, compositor, WebRTC servers, session limits and timers while Lightrays is running. See [relay setup and upgrades](../../docs/docs/getting-started/installation.md#your-own-turn-server). The admin API returns a flag indicating whether a TURN password exists. WebRTC clients receive credentials to use the relay.
 
 Keep `LIGHTRAYS_STATE_DIR` writable and persistent. The first save creates `runner-settings.json` with mode `0600`. Treat it as a secret. Saving checks the configuration revision to prevent concurrent overwrites. Reload the form if another administrator saved first.
 

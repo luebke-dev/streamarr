@@ -1,3 +1,4 @@
+use crate::media::gpu::{discover, Gpu};
 use std::time::{Duration, Instant};
 use tokio::sync::Mutex;
 
@@ -9,26 +10,55 @@ fn gpu_percent(output: &str) -> Option<u8> {
 
 #[derive(Clone, serde::Serialize)]
 pub(super) struct GpuSample {
+    #[serde(skip)]
+    render: Option<String>,
     name: String,
     busy: Option<u8>,
     used: Option<u64>,
     total: Option<u64>,
 }
 
-fn parse_gpu_samples(text: &str) -> Vec<GpuSample> {
+fn parse_gpu_samples(text: &str, devices: &[Gpu]) -> Vec<GpuSample> {
     text.lines()
         .filter_map(|line| {
-            let mut fields = line.rsplitn(4, ',').map(str::trim);
+            let (uuid, stats) = line.split_once(',')?;
+            // NVML can expose metrics for GPUs that Docker did not grant to this runner.
+            let card = devices
+                .iter()
+                .find(|d| d.nvidia_uuid.as_deref() == Some(uuid.trim()))?;
+            let mut fields = stats.rsplitn(4, ',').map(str::trim);
             let bytes = |s: &str| s.parse::<u64>().ok()?.checked_mul(1024 * 1024);
             let total = bytes(fields.next()?);
             let used = bytes(fields.next()?);
             let busy = gpu_percent(fields.next()?);
             let name = fields.next()?.to_owned();
             Some(GpuSample {
+                render: card.render.clone(),
                 name,
                 busy,
                 used,
                 total,
+            })
+        })
+        .collect()
+}
+
+fn drm_samples(root: &std::path::Path, devices: &[Gpu]) -> Vec<GpuSample> {
+    devices
+        .iter()
+        .filter(|d| d.vendor != "NVIDIA")
+        .filter_map(|g| {
+            let path = root
+                .join("sys/class/drm")
+                .join(std::path::Path::new(g.render.as_deref()?).file_name()?)
+                .join("device");
+            let read = |key| std::fs::read_to_string(path.join(key)).unwrap_or_default();
+            Some(GpuSample {
+                render: g.render.clone(),
+                name: g.name.clone(),
+                busy: gpu_percent(&read("gpu_busy_percent")),
+                used: read("mem_info_vram_used").trim().parse().ok(),
+                total: read("mem_info_vram_total").trim().parse().ok(),
             })
         })
         .collect()
@@ -42,36 +72,73 @@ pub(super) async fn gpu_samples() -> Vec<GpuSample> {
             return value.clone();
         }
     }
-    let value = tokio::time::timeout(
-        Duration::from_millis(800),
-        tokio::process::Command::new("nvidia-smi")
-            .args([
-                "--query-gpu=name,utilization.gpu,memory.used,memory.total",
-                "--format=csv,noheader,nounits",
-            ])
-            .kill_on_drop(true)
-            .output(),
-    )
+    let (cards, mut value) = tokio::task::spawn_blocking(|| {
+        let root = std::path::Path::new("/");
+        let cards = discover(root);
+        let samples = drm_samples(root, &cards);
+        (cards, samples)
+    })
     .await
-    .ok()
-    .and_then(Result::ok)
-    .filter(|r| r.status.success())
-    .map(|r| parse_gpu_samples(&String::from_utf8_lossy(&r.stdout)))
     .unwrap_or_default();
+    if cards.iter().any(|d| d.nvidia_uuid.is_some()) {
+        let samples = tokio::time::timeout(
+            Duration::from_millis(800),
+            tokio::process::Command::new("nvidia-smi")
+                .args([
+                    "--query-gpu=uuid,name,utilization.gpu,memory.used,memory.total",
+                    "--format=csv,noheader,nounits",
+                ])
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .filter(|r| r.status.success())
+        .map(|r| parse_gpu_samples(&String::from_utf8_lossy(&r.stdout), &cards))
+        .unwrap_or_default();
+        value.extend(samples);
+    }
     *cache = Some((Instant::now(), value.clone()));
     value
 }
 
-pub(super) async fn server_gpu_percent() -> Option<u8> {
-    match gpu_samples().await.as_slice() {
-        [gpu] => gpu.busy,
-        _ => None,
+fn load_for_render_node(samples: &[GpuSample], render: &str) -> Option<u8> {
+    samples
+        .iter()
+        .find(|s| s.render.as_deref() == Some(render))?
+        .busy
+}
+
+pub(super) async fn server_gpu_percent(render: &str) -> Option<u8> {
+    if render == "software" {
+        return None;
     }
+    load_for_render_node(&gpu_samples().await, render)
 }
 
 #[test]
 fn gpu_memory_and_load_are_separate_for_each_card() {
-    let rows = parse_gpu_samples("Card A, 74, 512, 2048\nCard B, N/A, 0, 4096\n");
+    let card = |id: &str, render: &str| {
+        let mut gpu = Gpu::new("NVIDIA", id, "Card".into());
+        gpu.nvidia_uuid = Some(id.into());
+        gpu.render = Some(render.into());
+        gpu
+    };
+    let allowed = [
+        card("GPU-b", "/dev/dri/renderD129"),
+        card("GPU-a", "/dev/dri/renderD128"),
+    ];
+    let rows = parse_gpu_samples(
+        "GPU-other, Card, 100, 1, 2\nGPU-a, Card, 74, 512, 2048\nGPU-b, Card, N/A, 0, 4096\n",
+        &allowed,
+    );
+    assert_eq!(load_for_render_node(&rows, "/dev/dri/renderD128"), Some(74));
+    assert_eq!(load_for_render_node(&rows, "/dev/dri/renderD129"), None);
+    assert_eq!(load_for_render_node(&rows, "/dev/dri/renderD130"), None);
+    assert_eq!(load_for_render_node(&rows, "software"), None);
+    let response = serde_json::to_string(&rows).unwrap();
+    assert!(!response.contains("renderD") && !response.contains("GPU-"));
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].busy, Some(74));
     assert_eq!(rows[0].used, Some(512 * 1024 * 1024));
