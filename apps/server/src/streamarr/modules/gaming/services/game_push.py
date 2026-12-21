@@ -11,6 +11,7 @@ from base64 import urlsafe_b64decode, urlsafe_b64encode
 from urllib.parse import urlsplit
 
 import httpx
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from pydantic import BaseModel, Field
 
@@ -63,7 +64,50 @@ def _cipher() -> AESGCM:
     )
 
 
-async def register(owner: str, device: str, firebase: str | None, *, games: bool = True, media: bool = False, login_device: str | None = None) -> str:
+def _firebase_token(key: str, ciphertext: str) -> bytes:
+    data = urlsafe_b64decode(ciphertext)
+    return _cipher().decrypt(data[:12], data[12:], key.encode())
+
+
+async def _registrations(redis, owner: str, names: list[str]):
+    """Read the bounded set in two batches, including any dangling slots."""
+    if not names:
+        return []
+    refs = [PREFIX + owner + ":" + name for name in names]
+    keys = await redis.mget(refs)
+    present = [key for key in keys if key]
+    rows = dict(zip(present, await redis.mget(present), strict=True)) if present else {}
+    return [
+        (name, ref, key, json.loads(rows[key]) if rows.get(key) else None)
+        for name, ref, key in zip(names, refs, keys, strict=True)
+    ]
+
+
+def _same_installation(
+    key: str, record: list, login_device: str | None, firebase: str | None
+) -> bool:
+    if login_device and len(record) > 5 and record[5] == login_device:
+        return True
+    if firebase and record[3]:
+        try:
+            return secrets.compare_digest(
+                _firebase_token(key, record[3]), firebase.encode()
+            )
+        except (InvalidTag, ValueError):
+            # A legacy token that cannot be decrypted does not establish identity.
+            return False
+    return False
+
+
+async def register(
+    owner: str,
+    device: str,
+    firebase: str | None,
+    *,
+    games: bool = True,
+    media: bool = False,
+    login_device: str | None = None,
+) -> str:
     redis = await get_redis()
     ttl = jwt_handler.refresh_token_expire_days * 86400
     now = time.time()
@@ -82,12 +126,30 @@ async def register(owner: str, device: str, firebase: str | None, *, games: bool
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
         await redis.zremrangebyscore(devices, "-inf", now)
         ref = PREFIX + owner + ":" + device
-        previous = await redis.get(ref)
-        if not previous and await redis.zcard(devices) >= 16:
-            raise ValueError("Too many active Android devices")
+        names = await redis.zrange(devices, 0, -1)
         pipe = redis.pipeline()
-        if previous:
-            pipe.delete(previous)
+        retained = 0
+        # Older clients generated a new installation UUID on every LAN/Link switch.
+        # Match only within this account. Never collapse two unknown installations.
+        for name, old_ref, previous, record in await _registrations(
+            redis, owner, names
+        ):
+            if record and record[:2] != [owner, name]:
+                retained += 1
+                continue
+            if (
+                record
+                and name != device
+                and not _same_installation(previous, record, login_device, firebase)
+            ):
+                retained += 1
+                continue
+            if previous:
+                pipe.delete(previous, previous + ":logins")
+            pipe.delete(old_ref)
+            pipe.zrem(devices, name)
+        if retained >= 16:
+            raise ValueError("Too many active Android devices")
         pipe.set(key, json.dumps([owner, device, now, encrypted, {"games": games, "media": media}, login_device]), ex=ttl)
         pipe.set(ref, key, ex=ttl)
         pipe.zadd(devices, {device: now + ttl})
@@ -135,11 +197,14 @@ async def revoke_owner(owner: str) -> None:
 
 
 async def unregister(token: str) -> None:
-    redis = await get_redis()
-    key = credential_key(token)
+    await _unregister_key(await get_redis(), credential_key(token))
+
+
+async def _unregister_key(redis, key: str) -> None:
     raw = await redis.getdel(key)
     if raw:
         owner, device, *_ = json.loads(raw)
+        await redis.delete(key + ":logins")
         await redis.execute_command(
             "EVAL",
             "if redis.call('get',KEYS[1]) == ARGV[1] then redis.call('del',KEYS[1]); "
@@ -193,13 +258,10 @@ async def device_changed(owner: str, login_device: str, guid: str, removed: bool
         return
     wake = False
     async with redis.lock(PREFIX + "enroll:" + owner, timeout=5, blocking_timeout=2):
-        for name in await redis.zrangebyscore(devices, time.time(), "+inf"):
-            ref = PREFIX + owner + ":" + name
-            key = await redis.get(ref)
-            raw = await redis.get(key) if key else None
-            if not raw:
+        names = await redis.zrangebyscore(devices, time.time(), "+inf")
+        for name, ref, key, record in await _registrations(redis, owner, names):
+            if not record or record[:2] != [owner, name]:
                 continue
-            record = json.loads(raw)
             if len(record) > 5 and record[5] == login_device:
                 if removed:
                     await redis.delete(key, ref, key + ":logins")
@@ -265,18 +327,11 @@ async def _deliver(owner: str, redis, scope: str = "games") -> bool:
     )
     if not devices:
         return True
-    refs = await redis.mget([PREFIX + owner + ":" + device for device in devices])
-    keys = [key for key in refs if key]
-    if not keys:
-        return True
     async with httpx.AsyncClient(timeout=5) as client:
         calls = []
-        for key, raw in zip(keys, await redis.mget(keys), strict=True):
-            if raw:
-                record = json.loads(raw)
-                user, _, _, ciphertext = record[:4]
-                if owner == user and ciphertext and _scopes(record).get(scope):
-                    calls.append(_wake_device(redis, client, key, ciphertext))
+        for name, _, key, record in await _registrations(redis, owner, devices):
+            if record and record[:2] == [owner, name] and record[3] and _scopes(record).get(scope):
+                calls.append(_wake_device(redis, client, key, record[3]))
         return all(await asyncio.gather(*calls))
 
 
@@ -284,8 +339,7 @@ async def _wake_device(
     redis, client: httpx.AsyncClient, key: str, ciphertext: str
 ) -> bool:
     try:
-        data = urlsafe_b64decode(ciphertext)
-        token = _cipher().decrypt(data[:12], data[12:], key.encode()).decode()
+        token = _firebase_token(key, ciphertext).decode()
         cooldown = PREFIX + "cooldown:" + hashlib.sha256(token.encode()).hexdigest()
         if await redis.exists(cooldown):
             return False
@@ -298,7 +352,7 @@ async def _wake_device(
             await redis.set(cooldown, "1", ex=max(1, min(86400, retry)))
             return False
         if response.status_code == 410:
-            await redis.delete(key)
+            await _unregister_key(redis, key)
             return True
         return response.status_code == 204
     except Exception:

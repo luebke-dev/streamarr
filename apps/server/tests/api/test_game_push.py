@@ -5,10 +5,63 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from streamarr.modules.gaming.services import game_push as push
 from streamarr.infrastructure.cache.redis_client import get_redis
+from streamarr.modules.gaming.services import game_push as push
 
 PATH = "/api/lightrays/sessions/push"
+
+
+@pytest.mark.asyncio
+async def test_reconnect_replaces_only_the_same_installation_even_at_capacity():
+    redis = await get_redis()
+    owner = str(uuid4())
+    slots = push.PREFIX + "devices:" + owner
+    clear = "firebase-rotation-" * 8
+    other_user = await push.register(str(uuid4()), str(uuid4()), clear)
+    legacy = await push.register(owner, str(uuid4()), clear)
+    others = [await push.register(owner, str(uuid4()), None) for _ in range(15)]
+    with pytest.raises(ValueError, match="Too many"):
+        await push.register(owner, str(uuid4()), None)
+    linked = await push.register(owner, str(uuid4()), clear, login_device="pixel")
+    assert not await push.resolve(legacy)
+    assert await push.resolve(other_user)
+    local = await push.register(
+        owner, str(uuid4()), None, login_device="pixel", media=True
+    )
+    assert not await push.resolve(linked)
+    assert await push.scopes(local) == {"games": True, "media": True}
+    assert await redis.zcard(slots) == 16
+    for token in others:
+        assert await push.resolve(token)
+
+
+@pytest.mark.asyncio
+async def test_gone_and_missing_credentials_free_their_slots(monkeypatch):
+    redis = await get_redis()
+    owner = str(uuid4())
+    slots = push.PREFIX + "devices:" + owner
+    monkeypatch.setenv("STREAMARR_PUSH_BRIDGE_URL", "https://bridge.example")
+    token = await push.register(owner, str(uuid4()), "firebase" * 10, media=True)
+    with patch.object(httpx.AsyncClient, "post", return_value=httpx.Response(410)):
+        assert await push._deliver(owner, redis, "media")
+    assert not await push.resolve(token)
+    assert await redis.zcard(slots) == 0
+    assert await redis.zscore(push.OWNERS, owner) is None
+    stale = await push.register(owner, str(uuid4()), None)
+    await redis.delete(push.credential_key(stale))
+    await push.register(owner, str(uuid4()), None)
+    assert await redis.zcard(slots) == 1
+
+
+@pytest.mark.asyncio
+async def test_late_gone_response_cannot_revoke_a_fresh_registration():
+    redis = await get_redis()
+    owner, device = str(uuid4()), str(uuid4())
+    old = await push.register(owner, device, None)
+    fresh = await push.register(owner, device, None)
+    await push._unregister_key(redis, push.credential_key(old))
+    assert await push.resolve(fresh)
+    assert await redis.zcard(push.PREFIX + "devices:" + owner) == 1
 
 
 @pytest.mark.asyncio
@@ -107,7 +160,6 @@ async def test_state_changes_only_wake_owners(monkeypatch):
 async def test_live_socket_uses_redis_owner_channel(
     client, user_headers, test_user, test_db_engine
 ):
-    import asyncio
     import socket
     from contextlib import asynccontextmanager
 
@@ -137,7 +189,14 @@ async def test_live_socket_uses_redis_owner_channel(
     ):
         sock.bind(("127.0.0.1", 0))
         url = f"ws://127.0.0.1:{sock.getsockname()[1]}{PATH}/ws"
-        server = uvicorn.Server(
+        ready = asyncio.Event()
+
+        class TestServer(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                ready.set()
+
+        server = TestServer(
             uvicorn.Config(
                 app, lifespan="off", log_level="error", ws="websockets-sansio"
             )
@@ -145,8 +204,7 @@ async def test_live_socket_uses_redis_owner_channel(
         task = asyncio.create_task(server.serve(sockets=[sock]))
         try:
             async with asyncio.timeout(7):
-                while not server.started:
-                    await asyncio.sleep(0.01)
+                await ready.wait()
                 async with websockets.connect(
                     url, additional_headers=headers, proxy=None
                 ) as ws:
