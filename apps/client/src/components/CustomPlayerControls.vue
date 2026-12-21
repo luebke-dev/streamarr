@@ -76,7 +76,11 @@
       <div class="controls-row">
         <!-- Left: Play/Pause, Skip buttons -->
         <div class="controls-left">
-          <q-btn flat round dense color="white" data-tv-default @click="togglePlayPause">
+          <q-btn
+            flat round dense color="white" data-tv-default
+            :aria-label="t(isPlaying ? 'common.pause' : 'common.play')"
+            @click="togglePlayPause"
+          >
             <q-icon :name="isPlaying ? 'mdi-pause' : 'mdi-play'" :size="iconSizeLg" />
           </q-btn>
           <!-- Previous Episode (for shows) -->

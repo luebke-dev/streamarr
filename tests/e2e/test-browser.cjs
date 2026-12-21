@@ -86,11 +86,42 @@ async function checkFirstPlayback(page) {
   ])
   assert.ok([200, 206].includes(file.status()))
   assert.match(file.headers()['content-type'], /^video\/webm/)
-  await page.waitForFunction(() => Array.from(document.querySelectorAll('video')).some(video =>
-    !video.paused && video.readyState >= 2 && video.currentTime > 1 &&
-    video.videoWidth === 320 && video.videoHeight === 180 &&
-    Math.abs(video.duration - 63) < 1 && video.getVideoPlaybackQuality().totalVideoFrames > 0,
-  ))
+  // Chromium can require a second user gesture after a slow first media
+  // probe. Use the same control a viewer would use, keeping autoplay policy on.
+  const player = page.locator('.player-wrapper')
+  const video = player.locator('video')
+  const controls = player.locator('.custom-controls-overlay')
+  const play = controls.getByRole('button', { name: /^(Abspielen|Play)$/ })
+  const pause = controls.getByRole('button', { name: /^(Pausieren|Pause)$/ })
+  const playing = async (after) => page.waitForFunction(position => {
+    const v = document.querySelector('.player-wrapper video')
+    return v && !v.paused && v.readyState >= 2 && v.currentTime > position &&
+      v.videoWidth === 320 && v.videoHeight === 180 &&
+      Math.abs(v.duration - 63) < 1 && v.getVideoPlaybackQuality().totalVideoFrames > 0
+  }, after)
+  try {
+    await page.waitForFunction(() => document.querySelector('.player-wrapper video')?.readyState >= 2)
+    if (await video.evaluate(v => v.paused)) {
+      await controls.hover()
+      await play.click()
+    }
+    await playing(1)
+    await controls.hover()
+    await pause.click()
+    await play.waitFor()
+    const position = await video.evaluate(v => v.paused ? v.currentTime : null)
+    assert.ok(position > 0)
+    await play.click()
+    await playing(position + 0.25)
+  } catch (error) {
+    // Keep signed media URLs out of public CI logs.
+    console.error('First playback state', await video.evaluateAll(elements => elements.map(v => ({
+      paused: v.paused, ready: v.readyState, network: v.networkState, code: v.error?.code,
+      size: [v.videoWidth, v.videoHeight], time: v.currentTime, duration: v.duration,
+      frames: v.getVideoPlaybackQuality().totalVideoFrames,
+    }))))
+    throw error
+  }
   console.log('Direct Play decoded the generated WebM in Chromium')
   await page.goto(scan)
   await open('Damaged Clip')
