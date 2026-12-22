@@ -6,7 +6,12 @@ import Monitor from 'src/pages/admin/SystemMonitorPage.vue'
 import SystemResources from 'src/pages/admin/SystemResources.vue'
 import { resourceGroups } from 'src/pages/admin/systemResources'
 import Tasks from 'src/pages/admin/TasksPage.vue'
-import { getSystemMonitor, getRunningTasks } from 'src/services/systemAdminService'
+import {
+  getSystemMonitor,
+  getRunningTasks,
+  getTasks,
+  getTaskHistory,
+} from 'src/services/systemAdminService'
 
 vi.mock('src/services/systemAdminService', () => ({
   getSystemMonitor: vi.fn(),
@@ -134,6 +139,37 @@ it('can render before the first sample', async () => {
     await flushPromises()
     expect(wrapper.text()).toContain('Noch keine Messwerte')
     expect(wrapper.text()).not.toContain('NaN')
+  } finally {
+    wrapper.unmount()
+  }
+})
+it('shows a localized scan in the task list and history, including a busy scan', async () => {
+  const id = 'scan_media_libraries'
+  getTasks.mockResolvedValueOnce([{ id, category: 'library', name: 'Scan Media Libraries' }])
+  getRunningTasks.mockResolvedValueOnce([])
+  getTaskHistory.mockResolvedValueOnce({
+    items: [
+      {
+        event_type: 'task.failed',
+        message: 'Failed worker task scan_media_libraries',
+        extra_data: JSON.stringify({
+          task_id: id,
+          error: 'library_scan_already_running',
+          status: 'failed',
+        }),
+      },
+    ],
+  })
+  const wrapper = show(Tasks)
+  try {
+    await flushPromises()
+    expect(wrapper.text()).toContain('Bibliotheken durchsuchen')
+    expect(wrapper.text()).not.toContain('Scan Media Libraries')
+    const [row] = wrapper.vm.historyRows
+    expect(row.message).toBe('Bibliotheken durchsuchen')
+    expect(row.statusLabel).toBe('Fehlgeschlagen')
+    expect(row.error).toContain('Ein anderer Scan läuft bereits')
+    expect(row.task.id).toBe(id)
   } finally {
     wrapper.unmount()
   }

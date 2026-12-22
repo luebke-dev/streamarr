@@ -4,6 +4,10 @@ import { runTask } from 'src/services/systemAdminService'
 
 export const libraryScanTask = 'scan_media_libraries'
 
+export function scanErrorState(error) {
+  return error === 'library_scan_already_running' ? 'scanBusy' : 'scanFailed'
+}
+
 export function useLibraryScan() {
   const router = useRouter()
   const scanning = ref(false)

@@ -44,7 +44,7 @@ import { useI18n } from 'vue-i18n'
 import { getTaskRun } from 'src/services/systemAdminService'
 import { listMediaItems } from 'src/composables/useUnifiedMedia'
 import { invalidateApiCache } from 'src/composables/useApiResponseCache'
-import { libraryScanTask } from 'src/composables/useLibraryScan'
+import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
 import LibraryEmptyState from 'src/components/LibraryEmptyState.vue'
 
 const props = defineProps({ runId: { type: String, required: true } })
@@ -65,7 +65,7 @@ async function check() {
     if (job.task_id !== libraryScanTask) {
       state.value = 'scanUnknown'
     } else if (job.status === 'failed') {
-      state.value = job.error === 'library_scan_already_running' ? 'scanBusy' : 'scanFailed'
+      state.value = scanErrorState(job.error)
     } else if (job.status === 'cancelled') {
       state.value = 'scanCancelled'
     } else if (job.status === 'completed') {

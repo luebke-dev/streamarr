@@ -113,7 +113,7 @@
         </div>
       </q-card-section>
       <q-table
-        :rows="taskHistory"
+        :rows="historyRows"
         :columns="historyColumns"
         row-key="guid"
         :loading="historyLoading"
@@ -125,16 +125,16 @@
         <template #body-cell-message="props">
           <q-td :props="props" style="white-space: normal; overflow-wrap: anywhere">
             <div>{{ props.row.message }}</div>
-            <div class="text-negative">{{ taskEventExtra(props.row).error }}</div>
+            <div v-if="props.row.error" class="text-negative">{{ props.row.error }}</div>
             <q-btn
-              v-if="props.row.event_type === 'task.failed' && retryTask(props.row)"
+              v-if="props.row.event_type === 'task.failed' && props.row.task"
               flat
               no-caps
               dense
               icon="mdi-replay"
-              :disable="!!runningTask || isRunning(retryTask(props.row))"
+              :disable="!!runningTask || isRunning(props.row.task)"
               :label="t('adminTasks.retry')"
-              @click="runTask(retryTask(props.row))"
+              @click="runTask(props.row.task)"
             />
           </q-td>
         </template>
@@ -142,9 +142,9 @@
           <q-td :props="props">
             <q-chip
               size="sm"
-              :color="historyStatusColor(taskEventExtra(props.row).status)"
+              :color="historyStatusColor(props.row.status)"
               text-color="white"
-              :label="taskEventExtra(props.row).status || props.row.event_type"
+              :label="props.row.statusLabel"
             />
           </q-td>
         </template>
@@ -155,8 +155,8 @@
               dense
               no-caps
               color="primary"
-              :label="shortRunId(taskEventExtra(props.row).run_id)"
-              @click="loadTaskRun(taskEventExtra(props.row).run_id)"
+              :label="shortRunId(props.row.runId)"
+              @click="loadTaskRun(props.row.runId)"
             />
           </q-td>
         </template>
@@ -174,11 +174,14 @@
         </q-card-section>
         <q-card-section v-if="selectedRun">
           <q-list dense bordered separator>
-            <q-item v-for="event in selectedRun.events" :key="event.guid">
+            <q-item v-for="event in runEvents" :key="event.guid">
               <q-item-section>
                 <q-item-label>{{ event.message }}</q-item-label>
+                <q-item-label v-if="event.error" class="text-negative">{{
+                  event.error
+                }}</q-item-label>
                 <q-item-label caption>
-                  {{ formatDateTime(event.created_at) }} · {{ event.event_type }}
+                  {{ formatDateTime(event.created_at) }} · {{ event.statusLabel }}
                 </q-item-label>
               </q-item-section>
             </q-item>
@@ -195,6 +198,7 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import { Dialog, Notify } from 'quasar'
+import { libraryScanTask, scanErrorState } from 'src/composables/useLibraryScan'
 import { useInterval } from 'src/composables/useInterval'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { useI18n } from 'vue-i18n'
@@ -227,7 +231,6 @@ const liveLoading = ref(false)
 const liveFailed = ref(false)
 const knownTask = (row) => tasks.value?.find((task) => task.id === row.task_id)
 const isRunning = (task) => live.value.some((row) => row.task_id === task.id)
-const retryTask = (entry) => knownTask(taskEventExtra(entry))
 async function loadLive() {
   if (liveLoading.value || document.hidden) return
   liveLoading.value = true
@@ -298,7 +301,7 @@ const historyColumns = computed(() => [
   {
     name: 'duration',
     label: t('adminTasks.duration'),
-    field: (entry) => taskEventExtra(entry).duration_seconds,
+    field: 'duration',
     format: (v) => (v == null ? '–' : v < 1 ? '< 1 s' : formatTime(Math.floor(v))),
     align: 'left',
   },
@@ -328,6 +331,7 @@ function tasksByCategory(category) {
 
 function categoryLabel(category) {
   const map = {
+    library: t('adminTasks.categoryLibrary'),
     downloads: t('adminTasks.categoryDownloads'),
     metadata: t('adminTasks.categoryMetadata'),
     cleanup: t('adminTasks.categoryCleanup'),
@@ -338,6 +342,7 @@ function categoryLabel(category) {
 
 function categoryIcon(category) {
   const map = {
+    library: 'mdi-bookshelf',
     downloads: 'mdi-download',
     metadata: 'mdi-database-refresh',
     cleanup: 'mdi-broom',
@@ -348,6 +353,7 @@ function categoryIcon(category) {
 
 function categoryColor(category) {
   const map = {
+    library: 'primary',
     downloads: 'primary',
     metadata: 'secondary',
     cleanup: 'warning',
@@ -385,11 +391,32 @@ async function runTask(task) {
 function taskEventExtra(entry) {
   if (!entry?.extra_data) return {}
   try {
-    return JSON.parse(entry.extra_data)
+    return JSON.parse(entry.extra_data) || {}
   } catch {
     return {}
   }
 }
+
+function formatEvent(entry) {
+  const extra = taskEventExtra(entry)
+  const task = knownTask(extra)
+  const status = extra.status || entry.event_type?.replace(/^task\./, '')
+  const statusLabel = historyStatusOptions.value.find((option) => option.value === status)?.label
+  const scanFailed = extra.task_id === libraryScanTask && status === 'failed'
+  return {
+    ...entry,
+    task,
+    status,
+    statusLabel: statusLabel || status,
+    runId: extra.run_id,
+    duration: extra.duration_seconds,
+    message: task ? taskName(task) : entry.message,
+    error: scanFailed ? t('setupGuide.' + scanErrorState(extra.error)) : extra.error,
+  }
+}
+
+const historyRows = computed(() => taskHistory.value.map(formatEvent))
+const runEvents = computed(() => (selectedRun.value?.events || []).map(formatEvent))
 
 function shortRunId(runId) {
   return runId ? runId.slice(0, 8) : '-'

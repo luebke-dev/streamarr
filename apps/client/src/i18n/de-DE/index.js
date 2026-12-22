@@ -4387,6 +4387,22 @@ export default {
     status: 'Status',
     runId: 'Lauf',
     message: 'Nachricht',
+    categoryLibrary: 'Bibliotheken',
+    scan_media_libraries_name: 'Bibliotheken durchsuchen',
+    scan_media_libraries_desc: 'Dateien in allen aktiven Bibliotheken mit dem Katalog abgleichen.',
+    import_trending_music_name: 'Beliebte Alben aktualisieren',
+    import_trending_music_desc:
+      'Aktuelle Alben abrufen und die Liste der Musiktrends aktualisieren.',
+    retry_stuck_downloads_name: 'Ausstehende Downloads erneut starten',
+    retry_stuck_downloads_desc:
+      'Aufträge erneut übergeben, die der Downloader noch nicht angenommen hat.',
+    cleanup_trickplay_cache_name: 'Vorschaubilder bereinigen',
+    cleanup_trickplay_cache_desc: 'Vorschaubilder für aus der Bibliothek entfernte Videos löschen.',
+    audit_game_library_name: 'Spielebibliothek prüfen',
+    audit_game_library_desc:
+      'Spieldateien, Installationen und BIOS-Dateien prüfen, ohne sie zu ändern.',
+    backfill_age_ratings_name: 'Altersfreigaben ergänzen',
+    backfill_age_ratings_desc: 'Fehlende Altersfreigaben für Filme und Serien bei TMDB abrufen.',
     refresh_downloads_name: 'Refresh Downloads',
     refresh_downloads_desc:
       'Alle aktiven Downloads auf Statusaktualisierungen von den konfigurierten Download-Clients prüfen.',
