@@ -60,11 +60,15 @@ class Download(Base):
         index=True,
     )
     status: Mapped[str] = mapped_column(index=True)
-    dispatch_started_at: Mapped[datetime | None] = mapped_column(nullable=True)
+    dispatch_started_at: Mapped[datetime | None] = mapped_column(
+        types.DateTime(timezone=False), nullable=True
+    )
     import_receipt: Mapped[dict | None] = mapped_column(
         types.JSON(none_as_null=True), nullable=True
     )
-    import_due_at: Mapped[datetime | None] = mapped_column(index=True, nullable=True)
+    import_due_at: Mapped[datetime | None] = mapped_column(
+        types.DateTime(timezone=False), index=True, nullable=True
+    )
     external_id: Mapped[str | None] = mapped_column(index=True, nullable=True)
     progress: Mapped[float | None] = mapped_column(nullable=True)
     # Live download speed in bytes/sec, polled from the downloader.

@@ -76,6 +76,12 @@ If a Usenet provider temporarily stops responding, the downloader keeps the same
 - **Limit (KB/s)** sets a rate limit on clients that support it. Use `0` to remove the cap.
 - For a single job, use the available actions on its row. Check what will happen to the files before removing a transfer.
 
+## Recovering an interrupted import
+
+Update the API, worker and both built-in downloaders together. Each built-in download keeps its job ID across retries. If a third-party client loses the reply to a submission, check its queue before retrying manually. Streamarr leaves an uncertain submission pending to avoid fetching the same release twice.
+
+After a transfer finishes, Streamarr saves the import path and file list. If the library mount is temporarily unavailable, restore the mount and let the worker retry. A missing mount does not blacklist the release. The worker stops after seven deliveries. Check storage and worker logs before reimporting.
+
 ## A completed download still will not play
 
 1. Check that the selected [indexer categories](indexers.md) match the release and its protocol has a configured client.
