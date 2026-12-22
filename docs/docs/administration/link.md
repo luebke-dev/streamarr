@@ -4,11 +4,13 @@ description: Pair your Streamarr server with Link, check its connection, enable 
 
 # Streamarr Link
 
-Link provides optional remote access, a game relay and encrypted database backups. It is free for everyone during the pilot. Self-hosting works independently of Link. You can use any combination of the three services.
+Streamarr is free to self-host. Link is optional. Every existing and new Link account automatically gets the full Streamarr Link plan for free until we end the pilot. Its normal feature and usage rules apply. Public registration is closed until email verification is available.
+
+When the pilot ends, accounts switch to **Link Base** for free unless their owners choose a paid plan. Base includes Easy Login for Streamarr apps, Android push notifications and 50 GB of combined relay traffic per registered server per UTC month. The paid **Streamarr Link** plan adds encrypted database backups. Its relay allowance will be announced after the pilot. [Compare plans](https://streamarr.luebke.dev/link/#pricing).
 
 ## Server owner account
 
-The administrator who connects a server needs a [Streamarr Link account](https://api.streamarr.luebke.dev/account). Public sign-up is currently closed. Existing account holders can sign in. People watching or playing on that server continue to use their usual local or OpenID Connect login.
+The administrator who connects a server needs a [Streamarr Link account](https://account.streamarr.luebke.dev/). Choose **Link login** in the website menu to manage it. The account page redirects you to `login.streamarr.luebke.dev` for sign-in. Public sign-up is currently closed.
 
 Each Link account can have one server. Link identifies the owner by the sign-in provider and the unique account ID it issues. Matching email addresses alone never grant access to a server.
 
@@ -23,13 +25,21 @@ The default service address is `https://api.streamarr.luebke.dev`. Only operator
 
 ## Check or disconnect your server
 
-Open **Administration → Streamarr Link → Manage Link account**. If the local server is unavailable, you can still open the [account page](https://api.streamarr.luebke.dev/account) in a browser. Installations using a different Link provider should open `/account` at that provider’s HTTPS origin.
+Open **Administration → Streamarr Link → Manage Link account**. If the local server is unavailable, you can still open the [account page](https://account.streamarr.luebke.dev/) in a browser. Installations using a different Link provider should open `/account` at that provider’s HTTPS origin.
 
 Compare the displayed fingerprint with the one in **Connection diagnostics**. To remove the connection, expand **Disconnect this server**, select the confirmation box and choose **Disconnect server**. Reopen the account page if the form has been open for more than ten minutes.
 
-Disconnecting stops Link remote access and prevents new relay credentials. Existing relay credentials can remain valid until they expire. Your local users, media and account history stay on the server.
+Disconnecting stops Link remote access, QR sign-in, delivery through the official push bridge and new game relay credentials. Existing credentials can remain valid until they expire. Local users, media and account history stay on the server.
+
+## Easy Login for Streamarr apps
+
+Registering the server enables [QR sign-in](../user-guide/account.md#sign-in-with-a-qr-code) for its local and OpenID Connect users. They do not need individual Link accounts. Remote access and the game relay can stay off. The Link account administration site has its own sign-in and does not accept app QR codes.
+
+The phone approves a short-lived sign-in on your server. Link checks the server registration and can forward an encrypted, single-use message to the new device. Your server checks registration again before issuing a session. If Link is unavailable, users can still sign in directly with the methods configured on the server.
 
 ## Remote access
+
+Use the assigned HTTPS address to stream movies, episodes, music and audiobooks. Link relays the encrypted connection back to your server, including playback controls and seeking. Your server still enforces the user's library and playback permissions. Devices that use the local address stay on the local network.
 
 The current Compose stack starts the local gateway automatically. It listens internally on `link-gateway:443`. Set `STREAMARR_LINK_GATEWAY` only to override that destination.
 
@@ -37,13 +47,25 @@ Select **Allow access over the internet** and confirm. When the status reads **T
 
 If the tunnel stays pending, check **Connection diagnostics**, the health of the `link-gateway` container, the server's remote access policy and name resolution. If you restrict `ALLOWED_HOSTS`, include the assigned hostname. The gateway requests a certificate on the first visit.
 
+## Android push notifications
+
+The [Firebase app](../user-guide/android.md) can receive session updates through the official push bridge once the server is linked. This works even if you leave both relays off. Only the server owner needs a Link account. The Direct Android app uses your server's WebSocket and works independently of Link.
+
 ## Relay for games
 
 Enable **Allow the Link relay for games** when a direct game connection fails across networks. Your [own TURN server](../getting-started/installation.md#your-own-turn-server) takes precedence. Direct connections remain available.
 
-**Monthly relay usage (UTC)** shows measured outbound Link relay traffic. A dash means measurements are missing. Check the timestamp before relying on an estimate. Traffic on your local network or a private relay does not count towards this graph.
+## Monthly relay usage
+
+**Monthly relay usage (UTC)** shows six months of outgoing traffic for this server. **HTTPS** includes encrypted media streams and other app traffic over Link. **Games** counts data sent by Link's TURN servers. The total excludes direct connections and your own TURN server. Link stores monthly counters without media titles or individual viewing histories.
+
+A dash means no measurements are available. Counters update in batches. The timestamp shows when a measurement was recorded. Delayed reports can appear in the next month.
+
+After the pilot, Base will pause both relay paths when the total reaches 50 GB (50,000,000,000 bytes). They become available again at 00:00 UTC on the first day of the next month. QR sign-in, push notifications and direct connections remain available throughout.
 
 ## Backups via Link
+
+New backups are included during the pilot and will require the paid plan afterwards. You can still retrieve or delete existing backups on Base.
 
 Open the full administration page after finishing setup. Select **Generate key**, then **Save key as file**. Keep the recovery key outside the server. Anyone restoring a backup needs the matching key.
 
@@ -51,4 +73,4 @@ Open the full administration page after finishing setup. Select **Generate key**
 - **Enable daily backups** lets the scheduled backup job use a locally stored key. Stopping daily backups removes that local key.
 - **Retrieve backup** decrypts the selected dump to the server's backup directory. Protect the downloaded file. Retrieval does not overwrite your running database.
 
-Link keeps the three most recent completed backups, up to 2 GiB per dump. Maintain a separate [deployment snapshot](../getting-started/installation.md#updates-and-recovery), including your installation keys, and separate copies of your media and game data. For a replacement host, follow the [recovery procedure](../getting-started/installation.md#streamarr-link).
+Link keeps the three most recent completed backups, up to 2 GiB per dump. Maintain a separate [deployment snapshot](updates.md), including your installation keys, and separate copies of your media and game data. For a replacement host, follow the [recovery procedure](../getting-started/installation.md#streamarr-link).

@@ -18,20 +18,7 @@ Open **Music** to browse the albums on your server. Tap a cover to see the track
 
 If albums are missing, an administrator can use **Refresh Metadata** on the artist page. Streamarr looks up the linked artist and updates the list of albums, EPs and singles. A failed lookup leaves the existing list intact. Select a release to import its tracklist.
 
-## Organize files
-
-Use one folder per artist, then one per album. For a compilation, set the same album artist on all tracks and tag each track with its own performer. Track and disc numbers keep multi-disc albums in order. Streamarr looks for folder artwork such as `cover.jpg` and can also read a cover embedded in the audio file.
-
-```text
-Music/
-  Artist/
-    Album/
-      cover.jpg
-      CD 1/
-        01 - Opening.flac
-      CD 2/
-        01 - Finale.flac
-```
+If an album is split across several entries, ask the server administrator to [check its artist and disc tags](../administration/libraries.md#music){ #organize-files }.
 
 [![Enter the Wu-Tang (36 Chambers) with C.R.E.A.M. playing from the track list](../assets/screenshots/previews/audio-800.webp)](../assets/screenshots/audio.jpg)
 
@@ -80,9 +67,7 @@ The mini player stays above the navigation bar. Tap the cover to expand it. Open
 
 ## Local lyrics
 
-Put a UTF-8 file named `01 - Opening.lrc` next to `01 - Opening.flac` in your music library. Each timed line starts with a timestamp such as `[00:18.75]`. Open **Lyrics** in the player and select a line to jump to that part of the song.
-
-Streamarr checks for a text saved by an administrator first, then the matching `.lrc` file, then the lyrics tag from the most recent audio scan. Use the refresh button in the lyrics panel after editing a sidecar. A tag change requires a file scan.
+Open **Lyrics** to follow a song. With timed lyrics, select a line to jump to that part of the track. If the panel is empty, the server administrator can [add lyrics alongside the music](../administration/libraries.md#lyrics).
 
 ## Playing missing songs
 

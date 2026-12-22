@@ -87,7 +87,6 @@
   .md-nav--primary .md-nav__link:is(:focus, :hover) { background: var(--surface); color: var(--md-typeset-a-color) }
   .md-nav--primary .md-nav__link.md-nav__link--active { color: var(--md-typeset-a-color); background: var(--selected); font-weight: 660 }
   .md-nav--primary .md-nav .md-nav__list { margin: .12rem 0 .6rem .62rem; padding-left: .35rem; border-left: 1px solid var(--edge) }
-  .md-nav--primary > .md-nav__list > li:last-child { border-top: 1px solid var(--edge); margin-top: .75rem; padding-top: .6rem }
   .md-content__inner { margin-inline: 1.8rem }
 }
 .md-typeset { font-size: .834rem; line-height: 1.72; overflow-wrap: anywhere }
@@ -128,9 +127,13 @@
 .start > div > p:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: .58rem; font-size: .92em; margin: 1.18rem 0 0 }
 .start > p { margin: 0 }
 .start img { width: 100%; box-shadow: 0 1.15rem 2.7rem #04091426 }
-.md-typeset .topics ul { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: .84rem; padding: 0; margin: 1.15rem 0 0 }
-.md-typeset .topics ul li { list-style: none; margin: 0; padding: 1rem; font-size: .885em; background: var(--surface); border-radius: .8rem; border: 1px solid var(--edge) }
+.md-typeset .topics ul { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .84rem; padding: 0; margin: 1.15rem 0 0 }
+.md-typeset .topics ul li { position: relative; list-style: none; margin: 0; padding: 1rem; font-size: .91em; background: var(--surface); border-radius: .8rem; border: 1px solid var(--edge) }
+.topics li:is(:focus-within, :hover) { border-color: var(--md-typeset-a-color) }
+.topics li > a:first-child::after { content: ""; position: absolute; inset: 0 }
+.topics li > a:not(:first-child) { position: relative }
 .topics li > a:first-child { display: flex; align-items: center; gap: .58rem; font-size: 1.18em; margin-bottom: .38rem; color: var(--md-default-fg-color) }
+.topics li > a:first-child:is(:hover, :focus-visible) { color: var(--md-typeset-a-color) }
 .topics .twemoji { color: var(--md-typeset-a-color); font-size: 1.18em }
 @media (max-width: 76.234375em) {
   /* Material translates closed drawers and submenus off screen. Keep their links out of the tab order. */
@@ -160,9 +163,6 @@
   .md-nav--primary .md-nav__item .md-nav__link { color: var(--md-default-fg-color) }
   .md-nav--primary .md-nav__item .md-nav__link--active { color: var(--md-typeset-a-color) }
 }
-@media (max-width: 62em) {
-  .md-typeset .topics ul { grid-template-columns: repeat(2, minmax(0, 1fr)) }
-}
 @media (max-width: 59.99em) {
   .md-header__inner { min-height: 3rem; gap: .5rem }
   .md-header__button { min-width: 2.2rem; min-height: 2.2rem }
@@ -173,7 +173,8 @@
 }
 @media (max-width: 47em) {
   .start { grid-template-columns: 1fr; gap: 1.25rem; padding-top: .15rem }
-  .start > p { max-width: 29rem }
+  .start > p { display: none }
+  .start > div > p:last-child { margin-bottom: 0 }
   .md-typeset { font-size: .81rem }
   .md-typeset .topics ul { grid-template-columns: 1fr; gap: .55rem }
   .md-typeset .topics ul li { padding: .7rem .85rem }

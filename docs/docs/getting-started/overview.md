@@ -8,8 +8,7 @@ description: Choose a Streamarr server or client, see which services you need fo
 
 Ask for the **server address** and either an account or an invitation. Open the address in a browser or enter it in an app. A Streamarr Link account is optional for the administrator. It is separate from the account you use to watch or play.
 
-[Sign in](../user-guide/account.md){ .md-button .md-button--primary }
-[Find your way around](../user-guide/dashboard.md){ .md-button }
+The user guide explains [how to sign in](../user-guide/account.md) and [where to find your library](../user-guide/dashboard.md).
 
 ## Run your own server
 
@@ -18,8 +17,8 @@ Start with [Docker Compose on Linux](installation.md) and [one local file](quick
 | I want to… | What to set up |
 | --- | --- |
 | Watch a movie or episode | Enable **Movies** or **Shows**, scan the corresponding folder and open a compatible file. Add [transcoding](../administration/transcoding.md) for clients that need it. |
-| Listen to music | Scan tagged audio files under **Music**. [Album and artist tags](../user-guide/music.md#organize-files) help keep tracks together. |
-| Read or listen to a book | Enable **Books** and follow [Books and audiobooks](../user-guide/books.md). |
+| Listen to music | Scan tagged audio files under **Music**. [Album and artist tags](../administration/libraries.md#music) help keep tracks together. |
+| Read or listen to a book | Enable **Books** and follow [Books and audiobooks](../administration/libraries.md#books-and-audiobooks). |
 | Play a game | Enable **Games**, start [Lightrays](../administration/game-streaming.md) and configure a runner for your game. |
 | Find missing media | Configure your [indexers](../administration/indexers.md), [downloaders](../administration/downloaders.md) and [acquisition rules](../administration/acquisition.md). |
 | Connect from outside home | Use [Streamarr Link](../administration/link.md) or an HTTPS reverse proxy. |

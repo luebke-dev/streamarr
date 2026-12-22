@@ -1,6 +1,6 @@
 ---
 title: Documentation
-description: Install Streamarr, connect your first device, find a title or troubleshoot playback. Follow guides for viewers, server owners and developers.
+description: Install Streamarr, administer a server, use the apps or contribute to development. Choose the guide that fits what you need to do.
 hide:
   - toc
   - footer
@@ -12,10 +12,9 @@ hide:
 
 # Streamarr docs
 
-Start with a Linux server and a folder of media. If someone has already set up your server, all you need is its address and an account.
+Start with Docker Compose and your own media. Already have a server? The user guide covers the apps, playback and your library.
 
-[Install Streamarr :material-arrow-right:](getting-started/installation.md){ .md-button .md-button--primary }
-[Sign in](user-guide/account.md){ .md-button }
+[Installation guide :material-arrow-right:](getting-started/installation.md){ .md-button .md-button--primary }
 
 </div>
 
@@ -23,36 +22,25 @@ Start with a Linux server and a folder of media. If someone has already set up y
 
 </div>
 
-## Explore your library { #explore-the-library }
-
 <div class="topics" markdown="1">
 
-- [:material-television-play: **Watch**](user-guide/streaming.md)
-  [Movies](user-guide/movies.md) · [Shows](user-guide/shows.md) · [Watch parties](user-guide/watch-parties.md)
-- [:material-music-note: **Listen**](user-guide/music.md)
-  [Queue and lyrics](user-guide/music.md#the-audio-player) · [Audiobooks](user-guide/books.md#audiobooks)
-- [:material-controller-classic-outline: **Play**](user-guide/games.md)
-  [Game controls](user-guide/games.md#controls-during-a-session) · [Server setup](administration/game-streaming.md)
-- [:material-book-open-page-variant: **Read**](user-guide/books.md)
-  [EPUB reader](user-guide/books.md#the-epub-reader) · [Reading history](user-guide/history.md)
-- [:material-monitor-cellphone: **Connect devices**](user-guide/devices.md)
-  [Android](user-guide/android.md) · [Desktop](user-guide/desktop.md) · [Remote access](administration/link.md)
-- [:material-play-box-multiple-outline: **Organize**](user-guide/lists.md)
-  [Favorites](user-guide/favorites.md) · [Search](user-guide/search.md) · [Layouts](administration/page-layouts.md)
+- [:material-rocket-launch-outline: **Get started**](getting-started/overview.md)
+  Install Streamarr, create the first administrator and play a file.<br>
+  [Linux installation](getting-started/installation.md) · [First library](getting-started/quick-start.md)
+- [:material-server: **Administration**](administration/overview.md){ #run-a-server }
+  Manage users, connect services and keep the server running.<br>
+  [Libraries](administration/libraries.md){ #automate-your-library } · [Link](administration/link.md) · [Updates](administration/updates.md)
+- [:material-play-box-multiple-outline: **User guide**](user-guide/dashboard.md){ #explore-the-library }
+  Find something to watch, listen to, read or play on your devices.<br>
+  [Playback](user-guide/streaming.md) · [Music](user-guide/music.md) · [Games](user-guide/games.md)
+- [:material-code-tags: **Development**](developer-guide/overview.md)
+  Run the code locally, test a change or build a release.<br>
+  [Testing](developer-guide/overview.md#testing-and-linting) · [Lightrays](developer-guide/lightrays.md) · [Releases](developer-guide/releases.md)
 
 </div>
 
-## Automate your library
+## Need help?
 
-Streamarr comes without media, indexers or provider accounts. For existing files, [enable a library and scan its folder](getting-started/quick-start.md). For on-demand playback, connect your own [indexers](administration/indexers.md) and [downloader](administration/downloaders.md). Choose [when to start a download or ask for approval](administration/acquisition.md).
+Ask on [Discord](https://discord.gg/q2fNSBRNFC) or [report an issue](https://github.com/luebke-dev/streamarr/issues). Include your app and server versions. Remove private addresses, access tokens and account details from logs and screenshots.
 
-## Run a server
-
-- [Set permissions](administration/user-management.md) and [send invitations](user-guide/friends.md).
-- [Inspect an active stream](administration/dashboard.md) or [troubleshoot transcoding](administration/transcoding.md).
-- [Back up the server](administration/maintenance.md) before [updating](getting-started/installation.md#updates-and-recovery).
-- [Compare deployments](deployment/overview.md) or [build from source](developer-guide/overview.md).
-
-For help, join the [Streamarr Discord](https://discord.gg/q2fNSBRNFC) or [report an issue](https://github.com/luebke-dev/streamarr/issues). Include your app and server versions. Remove private addresses, access tokens and account details from logs and screenshots.
-
-Meet the [projects and communities that made Streamarr possible](acknowledgements.md).
+[Acknowledgements](acknowledgements.md) · [Screenshot credits](assets/screenshots/credits.md)

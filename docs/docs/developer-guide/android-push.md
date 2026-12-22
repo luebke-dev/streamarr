@@ -47,6 +47,8 @@ The Android client requests `GET /api/lightrays/sessions/push/media?local_device
 
 For direct push, proxy the WebSocket upgrade and Authorization header for `/api/lightrays/sessions/push/ws`. Use HTTPS for the server. No Streamarr Link account or additional app is required.
 
-The Firebase build uses `https://api.streamarr.luebke.dev/push` by default. The official bridge is designed for all self-hosted users without a Link account, subscription or Google service-account key. The limit is 500 messages accepted by FCM per registration token per UTC day. Short burst limits apply separately. The direct WebSocket path uses no bridge quota.
+The Firebase build uses `https://api.streamarr.luebke.dev/push` by default. The official bridge requires a [server linked to its owner's account](../administration/link.md). It works with Link Base, including when relay traffic is paused. Household members need no individual Link accounts or Google service-account keys. The limit is 500 messages accepted by FCM per registration token per UTC day. Short burst limits apply separately. The direct WebSocket path requires no Link account and uses no bridge quota.
+
+For each wake the server signs a fresh request bound to the destination token. The bridge checks the binding, verifies server registration through Link and rejects reused requests. The Link registration check receives a one-time digest with the installation proof. The FCM token is sent to the bridge and Firebase only. The phone loads session details directly from Streamarr.
 
 Override `STREAMARR_PUSH_BRIDGE_URL` in Compose or `global.pushBridgeUrl` in Helm to use another bridge authorised for the APK's Firebase project. Set it explicitly to an empty string to disable forwarding. Restart the backend and worker after changes.

@@ -70,9 +70,53 @@ All five libraries have a **Standard** profile. Set **Favorites** for a differen
 
 Order allowed qualities from lowest at the top to highest at the bottom. The choices depend on the media type. For example, music can use MP3 and lossless options. To look for better files after a download, enable **Allow upgrades to better releases** and set the cutoff. Upgrades stop when the file reaches that quality.
 
+## Organize files on disk
+
+### Music
+
+Use one folder per artist, then one per album. For a compilation, set the same album artist on all tracks and tag each track with its own performer. Track and disc numbers keep multi-disc albums in order. Streamarr looks for folder artwork such as `cover.jpg` and can also read a cover embedded in the audio file.
+
+```text
+Music/
+  Artist/
+    Album/
+      cover.jpg
+      CD 1/
+        01 - Opening.flac
+      CD 2/
+        01 - Finale.flac
+```
+
+#### Lyrics
+
+Put a UTF-8 file named `01 - Opening.lrc` next to `01 - Opening.flac`. Start each timed line with a timestamp such as `[00:18.75]`.
+
+Streamarr checks for lyrics saved by an administrator first, then the matching `.lrc` file, then the lyrics tag from the most recent audio scan. Refresh the [lyrics panel](../user-guide/music.md#local-lyrics) after editing a sidecar. Scan the files again after changing tags.
+
+### Books and audiobooks
+
+The scanner groups files by their parent folder. Give each title its own folder and keep the audio and ebook editions separate. A folder containing audio files is classified as an audiobook.
+
+With the default Docker Compose paths, a library could look like this.
+
+```text
+data/library/books/
+├── The Time Machine/
+│   └── The Time Machine.epub
+├── The Time Machine (Audio)/
+│   └── The Time Machine.m4b
+└── The Secret Garden/
+    ├── 01.mp3
+    └── 02.mp3
+```
+
+Use `/library/books` in the Books library settings and run a scan. The path must be visible inside the server container.
+
+Number audio files in playback order. Each file becomes a track in the [audiobook queue](../user-guide/books.md#audiobooks).
+
 ## Scanning and metadata refresh
 
-1. Check that the **worker** sees the same mounted path as the API. In Compose, use paths such as `/library/movies`, [`/library/music`](../user-guide/music.md#organize-files) and [`/library/books`](../user-guide/books.md#audiobooks).
+1. Check that the **worker** sees the same mounted path as the API. In Compose, use paths such as `/library/movies`, [`/library/music`](#music) and [`/library/books`](#books-and-audiobooks).
 2. Run the initial scan from the [setup review](../getting-started/quick-start.md), or open **Tasks** for library scans after setup. An administrator can also start a scan with `POST /api/libraries/{library_guid}/scan`. Use the library GUID, not its name.
 3. Check the [dashboard](dashboard.md#media-catalog) for items with files. If a file is present but its artwork or cast is missing, check [Metadata](plugins.md) and try the title’s **Refresh Metadata** action where available.
 

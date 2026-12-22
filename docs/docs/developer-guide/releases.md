@@ -54,4 +54,4 @@ The image workflow calls the existing Android and desktop builds on version tags
 
 Review the tagged workflow and candidate before approving the environment. The signing job runs after installation tests and client builds. It verifies the APK package and version, signs with apksigner and checks the signatures. Desktop packages use detached Sigstore bundles with GitHub Actions identity. See [desktop verification](../user-guide/desktop.md#installation). Release assets include these files and SHA-256 checksums. Automatic desktop installation requires a separate updater feed and signing key.
 
-Before rolling back, check migrations and restore the matching database and keys if necessary. See [Compose recovery](../getting-started/installation.md#updates-and-recovery).
+Before rolling back, check migrations and restore the matching database and keys if necessary. See [Compose recovery](../administration/updates.md).

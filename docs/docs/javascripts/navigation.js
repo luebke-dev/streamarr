@@ -7,7 +7,7 @@
   if (!drawer || !trigger || !menu) return
 
   const narrow = matchMedia('(max-width: 76.234375em)')
-const outside = document.querySelectorAll(
+  const outside = document.querySelectorAll(
     '.md-header, .md-content, .md-footer, .md-top, .md-sidebar--secondary, [data-md-component="skip"]'
   )
   const links = menu.querySelectorAll('a, label[for]')

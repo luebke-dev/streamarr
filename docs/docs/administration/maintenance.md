@@ -19,7 +19,7 @@ Choose a backup based on what you need to recover.
 | Move server preferences | **Settings → Backups → Export settings** | Credentials and files |
 | Transfer selected database records | **Export database** and the database preview | A complete database backup |
 | Recover PostgreSQL after data loss | A verified PostgreSQL dump or a consistent database snapshot | Server secrets, deployment configuration and file storage |
-| Recover the whole installation | A tested [Compose backup](../getting-started/installation.md#updates-and-recovery) including persistent data | Media and other mounts outside that data directory |
+| Recover the whole installation | A tested [Compose backup](updates.md) including persistent data | Media and other mounts outside that data directory |
 
 ### Transfer settings or records
 

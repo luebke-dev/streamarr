@@ -79,72 +79,82 @@ markdown_extensions:
   - pymdownx.mark
   - pymdownx.tilde
 
+# Project references are linked from the docs home, outside task navigation.
+not_in_nav: |
+  /acknowledgements.md
+  /assets/screenshots/credits.md
+
 nav:
   - Documentation: docs.md
   - Get started:
     - Choose your setup: getting-started/overview.md
     - Install the server: getting-started/installation.md
-    - First library: getting-started/quick-start.md
-    - Sign in: user-guide/account.md
-  - Your library:
-    - Home and navigation: user-guide/dashboard.md
-    - Search: user-guide/search.md
-    - Movies: user-guide/movies.md
-    - Shows and episodes: user-guide/shows.md
-    - Music: user-guide/music.md
-    - Books and audiobooks: user-guide/books.md
-    - Games: user-guide/games.md
-    - Favorites and ratings: user-guide/favorites.md
-    - Lists and playlists: user-guide/lists.md
-    - Viewing history: user-guide/history.md
-  - Playback and apps:
-    - Video player: user-guide/streaming.md
-    - Devices and offline files: user-guide/devices.md
-    - Android: user-guide/android.md
-    - Desktop: user-guide/desktop.md
-    - Personal settings: user-guide/settings.md
-  - Sharing:
-    - Friends and invites: user-guide/friends.md
-    - Watch parties: user-guide/watch-parties.md
-    - Membership: user-guide/membership.md
-  - Manage the server:
-    - Admin navigation: administration/overview.md
+    - First-time setup: getting-started/quick-start.md
+  - Administration:
+    - Overview: administration/overview.md
     - Dashboard and sessions: administration/dashboard.md
-    - System settings: administration/system-configuration.md
-    - Users and groups: administration/user-management.md
-    - Packages and vouchers: administration/membership.md
-    - Streamarr Link: administration/link.md
-    - Lightrays hosts: administration/lightrays.md
-    - Game save snapshots: administration/lightrays-saves.md
-    - Transcoding: administration/transcoding.md
-    - Game streaming: administration/game-streaming.md
-    - MCP access: administration/mcp.md
-  - Manage libraries:
-    - Libraries: administration/libraries.md
-    - Metadata providers: administration/plugins.md
-    - Indexers: administration/indexers.md
-    - Downloaders: administration/downloaders.md
-    - Requests and reports: administration/acquisition.md
-    - Collections and overlays: administration/smart-collections.md
-    - Page layouts: administration/page-layouts.md
-    - Banners: administration/banners.md
-  - Operations:
-    - Deployment options: deployment/overview.md
-    - Maintenance and backups: administration/maintenance.md
-    - Monitoring: administration/monitoring.md
+    - Settings and access:
+      - System settings: administration/system-configuration.md
+      - Users and groups: administration/user-management.md
+      - Packages and vouchers: administration/membership.md
+      - Streamarr Link: administration/link.md
+      - MCP access: administration/mcp.md
+    - Libraries:
+      - Folders and scans: administration/libraries.md
+      - Metadata providers: administration/plugins.md
+      - Collections and overlays: administration/smart-collections.md
+      - Page layouts: administration/page-layouts.md
+      - Banners: administration/banners.md
+    - Downloads:
+      - Indexers: administration/indexers.md
+      - Downloaders: administration/downloaders.md
+      - Requests and reports: administration/acquisition.md
+    - Playback and gaming:
+      - Lightrays hosts: administration/lightrays.md
+      - Transcoding: administration/transcoding.md
+      - Game streaming: administration/game-streaming.md
+      - Game save snapshots: administration/lightrays-saves.md
+    - Server operations:
+      - Deployment options: deployment/overview.md
+      - Updates and recovery: administration/updates.md
+      - Maintenance and backups: administration/maintenance.md
+      - Monitoring: administration/monitoring.md
+  - User guide:
+    - Signing in: user-guide/account.md
+    - Home and navigation: user-guide/dashboard.md
+    - Your library:
+      - Search: user-guide/search.md
+      - Favorites and ratings: user-guide/favorites.md
+      - Lists and playlists: user-guide/lists.md
+      - Viewing history: user-guide/history.md
+    - Media and games:
+      - Movies: user-guide/movies.md
+      - Shows and episodes: user-guide/shows.md
+      - Music: user-guide/music.md
+      - Books and audiobooks: user-guide/books.md
+      - Games: user-guide/games.md
+    - Playback and apps:
+      - Video player: user-guide/streaming.md
+      - Devices and offline files: user-guide/devices.md
+      - Android: user-guide/android.md
+      - Desktop: user-guide/desktop.md
+    - Account and sharing:
+      - Personal settings: user-guide/settings.md
+      - Friends and invites: user-guide/friends.md
+      - Watch parties: user-guide/watch-parties.md
+      - Membership: user-guide/membership.md
   - Development:
     - Development environment: developer-guide/overview.md
     - Versions and releases: developer-guide/releases.md
+    - Apps:
+      - Android push: developer-guide/android-push.md
+      - Desktop playback: developer-guide/desktop-playback.md
+      - Desktop releases: developer-guide/desktop-release.md
     - Lightrays:
       - Standalone runner: developer-guide/lightrays.md
       - API and metrics: developer-guide/lightrays-api.md
       - Streaming clients: developer-guide/lightrays-streaming.md
       - GPU encoding: developer-guide/lightrays-encoding.md
-    - Android push: developer-guide/android-push.md
-    - Desktop releases: developer-guide/desktop-release.md
-    - Desktop playback: developer-guide/desktop-playback.md
-  - Acknowledgements: acknowledgements.md
-  - Screenshot credits: assets/screenshots/credits.md
 
 extra:
   homepage: /docs/

@@ -18,24 +18,7 @@ In [search](search.md), enter a title or author and select **Books** to see only
 
 ### Audiobooks
 
-Use the same **Books** library for ebooks and audiobooks. The scanner groups files by their parent folder. Give each title its own folder and keep the audio and ebook editions separate. A folder containing audio files is classified as an audiobook.
-
-With the default Docker Compose paths, a library could look like this.
-
-```text
-data/library/books/
-├── The Time Machine/
-│   └── The Time Machine.epub
-├── The Time Machine (Audio)/
-│   └── The Time Machine.m4b
-└── The Secret Garden/
-    ├── 01.mp3
-    └── 02.mp3
-```
-
-Use `/library/books` in the [Books library settings](../administration/libraries.md) and run a scan. The path must be visible inside the server container.
-
-Open the audiobook and start playback. Its audio files become an ordered queue in the [audio player](music.md#the-audio-player). Use numbered filenames to make the order clear. The queue represents files, so a single M4B appears as one track.
+Find audiobooks alongside ebooks in **Books**. Open the audiobook and start playback. Its audio files become an ordered queue in the [audio player](music.md#the-audio-player). A single M4B file appears as one track. If chapters play out of order, ask the server administrator to [check the audio filenames](../administration/libraries.md#books-and-audiobooks).
 
 ### Metadata
 

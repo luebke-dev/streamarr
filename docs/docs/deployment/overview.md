@@ -71,4 +71,4 @@ With production Compose, PostgreSQL serves search unless you enable `search`. Th
 
 ## Observability and disaster recovery
 
-[Monitoring](../administration/monitoring.md) covers the built-in tools and external metrics. Keep a [deployment snapshot](../getting-started/installation.md#updates-and-recovery) with the database and keys. Include media, game state, user files and any custom mounts in a separate backup. A [Link backup](../administration/link.md#backups-via-link) contains a database dump only.
+[Monitoring](../administration/monitoring.md) covers the built-in tools and external metrics. Keep a [deployment snapshot](../administration/updates.md) with the database and keys. Include media, game state, user files and any custom mounts in a separate backup. A [Link backup](../administration/link.md#backups-via-link) contains a database dump only.

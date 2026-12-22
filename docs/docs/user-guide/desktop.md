@@ -65,7 +65,7 @@ On Windows, video uses a separate mpv process. The Linux and Windows players can
 ## First start
 
 1. Enter your Streamarr server address, including the scheme and any port. Use the same address you use in a browser.
-2. [Sign in](account.md). You can approve a QR code from a phone that is already signed in.
+2. [Sign in](account.md). If your server is registered with Link, you can approve a QR code from a phone that is already signed in.
 3. Start a known local movie or episode. Check sound, subtitles, seek and resume before testing an on-demand download.
 
 To change servers, use **Settings → Server Connection → Save & Reconnect**. Reopen [My Devices](devices.md) to name the computer for remote control.

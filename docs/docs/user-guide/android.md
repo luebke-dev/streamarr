@@ -14,7 +14,7 @@ Open [Streamarr releases](https://github.com/luebke-dev/streamarr/releases) and 
 
 | Build | How it receives session updates |
 | --- | --- |
-| **Firebase** | Uses Firebase Cloud Messaging on devices with Google services. The default Streamarr push bridge is available to self-hosted servers. |
+| **Firebase** | Uses Firebase Cloud Messaging on devices with Google services. The official push bridge is free when the administrator [registers the server with Link](../administration/link.md). You do not need a personal Link account. |
 | **Direct** | Connects to your Streamarr server over a WebSocket. Use it without Google services. Your server must be reachable from the phone. |
 
 Install a newer build over the existing app to preserve its data. Android requires the same signing identity and a compatible version code. Opening Streamarr in a browser on the phone uses the web player.
@@ -24,7 +24,7 @@ Install a newer build over the existing app to preserve its data. Android requir
 1. Enter the address of **your server** including `https://` and the port if required. On your phone, `localhost` points to the phone itself.
 2. [Sign in](account.md) with the method offered by your server. Allow notifications when Android prompts you.
 3. Open **Library** in the bottom bar for your libraries, lists and **Viewing History**. Use **Search** for a title across libraries.
-4. To sign in on a second screen, open **Settings → My Devices → Sign in a device with QR** on the phone. Scan the code displayed on that screen and compare the numbers before approving.
+4. If your server is registered with Link, use [Easy Login](account.md#sign-in-with-a-qr-code) on a second screen. Open **Settings → My Devices → Sign in a device with QR** on the phone and compare the numbers before approving.
 
 ## Control playback from Android
 

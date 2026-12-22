@@ -18,6 +18,8 @@ In a browser, open the address your administrator gave you. In the [Android](and
 
 ## Sign in with a QR code
 
+**Easy Login** works in Streamarr apps when your administrator has [registered the server with Link](../administration/link.md#connect-a-server). Use your regular Streamarr profile on the phone. The **Link login** button on the public website is for the server owner to manage Link.
+
 1. On the new device, open **Sign in with QR code** on the login screen. Leave that page open.
 2. On the signed-in phone, open **Settings → My Devices → Sign in a device with QR**. Allow camera access and aim at the code.
 3. Compare the six digits on the two screens. Only choose **Allow sign-in** if they match and you have the new device in front of you.
