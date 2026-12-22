@@ -3,7 +3,12 @@
 //! Manages GOW (Games on Whales) application containers using the bollard
 //! Docker API.
 
-use crate::runtime::Runtime;
+use super::sockets::SESSION_DIR;
+use super::workload::{
+    build_container_env, sanitize_title, session_limits, ContainerConfig, ContainerSession,
+    ContainerStats,
+};
+use super::Runtime;
 
 use anyhow::{Context, Result};
 use async_trait::async_trait;
@@ -68,41 +73,6 @@ pub struct DockerRunner {
     docker: Docker,
 }
 
-/// Server-side container configuration resolved from an allowlisted runtime
-/// profile. This must not contain raw host config supplied by a browser.
-pub struct ContainerConfig {
-    pub gpu: Option<crate::media::gpu::Gpu>,
-    pub runner_limits: crate::launch::RunnerLimits,
-    pub title: String,
-    pub image: String,
-    pub env: Vec<String>,
-    pub devices: Vec<String>,
-    pub mounts: Vec<String>,
-    pub base_create_json: String,
-    /// Optional stable identifier used to derive per-app persistent state
-    /// (`apps_state/<owner>/<app_id>`). Falls back to `sanitize_title(title)`
-    /// when unset. Callers use this to scope state per user (e.g.
-    /// `<user_guid>-<game_guid>`) so concurrent users don't share
-    /// `/home/retro` between sessions.
-    pub app_id: Option<String>,
-    /// Authenticated owner subject. The persistent state directory is
-    /// namespaced under this so user A can never mount user B's
-    /// `/home/retro` by guessing an `app_id`/title (S-M1).
-    pub owner_sub: String,
-}
-
-/// Information needed by the Docker runner to set up a container.
-pub struct ContainerSession {
-    pub pad_devices: Vec<String>,
-    pub session_id: String,
-    pub width: u32,
-    pub height: u32,
-    pub fps: u32,
-    pub wayland_display: Option<String>,
-    pub xdg_runtime_dir: String,
-    pub audio_sink: Option<String>,
-}
-
 /// In host network mode Docker may set HOSTNAME to the physical host.
 /// Inspect only our own container and use the same result for games and HLS.
 pub(crate) async fn inspect_self(
@@ -137,7 +107,7 @@ pub(crate) async fn inspect_self(
 /// Docker network a session container should join, or `None` for Docker's
 /// default (`bridge`).
 ///
-/// Remote-gamepad input (see [`crate::gamepad`]) is UDP from Lightrays to the
+/// Remote-gamepad input (see [`crate::input::gamepad`]) is UDP from Lightrays to the
 /// game container, so the two have to share a network. Lightrays cannot reach
 /// a container on the plain `bridge` network from the compose network, so
 /// sessions are attached to Lightrays' own network instead.
@@ -296,7 +266,7 @@ impl DockerRunner {
             let _ = tokio::fs::remove_file(&lock).await;
         }
 
-        let local = crate::local_apps::resolve(app)?;
+        let local = crate::runtime::local_apps::resolve(app)?;
         if let Some(profile) = &local {
             host_app_state.clone_from(&profile.home);
         }
@@ -715,17 +685,6 @@ impl DockerRunner {
     }
 }
 
-/// Snapshot of container resource usage.
-#[derive(serde::Serialize)]
-pub struct ContainerStats {
-    /// CPU usage as a percentage (e.g. 25.3 means 25.3% of all cores).
-    pub cpu_percent: f64,
-    /// Memory currently used in bytes (excluding cache).
-    pub mem_used: u64,
-    /// Memory limit in bytes.
-    pub mem_limit: u64,
-}
-
 #[async_trait]
 impl Runtime for DockerRunner {
     fn docker_client(&self) -> Option<Docker> {
@@ -820,90 +779,6 @@ impl Runtime for DockerRunner {
     }
 }
 
-/// Sanitize a title for use as a filesystem directory name.
-pub(crate) fn sanitize_title(title: &str) -> String {
-    title
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '-' || c == '_' {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect()
-}
-
-/// Build the container environment variables map.
-pub(crate) fn build_container_env(
-    app: &ContainerConfig,
-    session: &ContainerSession,
-    container_xdg: &str,
-) -> Vec<String> {
-    let mut environment: HashMap<String, String> = HashMap::new();
-    for item in &app.env {
-        if let Some((k, v)) = item.split_once('=') {
-            environment.insert(k.to_string(), v.to_string());
-        }
-    }
-
-    if let Some(id) = app.gpu.as_ref().and_then(|g| g.nvidia_id()) {
-        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), id.to_owned());
-        environment.insert("NVIDIA_DRIVER_CAPABILITIES".into(), "all".into());
-    } else {
-        environment.insert("NVIDIA_VISIBLE_DEVICES".into(), "void".into());
-    }
-    if let Some(render) = app.gpu.as_ref().and_then(|g| g.render.as_deref()) {
-        environment.insert(
-            "GOW_REQUIRED_DEVICES".into(),
-            format!("{render} /dev/nvidia*"),
-        );
-    } else {
-        environment.insert("GOW_REQUIRED_DEVICES".into(), String::new());
-        environment.insert("LIBGL_ALWAYS_SOFTWARE".into(), "1".into());
-    }
-    environment.insert("XDG_RUNTIME_DIR".into(), container_xdg.into());
-    environment.insert("PUID".into(), "1000".into());
-    environment.insert("PGID".into(), "1000".into());
-
-    if let Some(ref wl) = session.wayland_display {
-        environment.insert("WAYLAND_DISPLAY".into(), wl.clone());
-        environment.insert("REAL_WAYLAND_DISPLAY".into(), wl.clone());
-    }
-
-    environment.insert("GAMESCOPE_WIDTH".into(), session.width.to_string());
-    environment.insert("GAMESCOPE_HEIGHT".into(), session.height.to_string());
-    environment.insert("GAMESCOPE_REFRESH".into(), session.fps.to_string());
-
-    environment
-        .entry("DISPLAY".into())
-        .or_insert_with(|| ":99".into());
-    environment.insert(
-        "RESOLUTION".into(),
-        format!("{}x{}x24", session.width, session.height),
-    );
-    environment
-        .entry("VNC_PORT".into())
-        .or_insert_with(|| "5900".into());
-
-    if let Some(ref audio_sink) = session.audio_sink {
-        environment.insert("PULSE_SINK".into(), audio_sink.clone());
-        environment.insert("PULSE_SOURCE".into(), format!("{}.monitor", audio_sink));
-        let pulse_server = std::env::var("LIGHTRAYS_PULSE_SERVER").unwrap_or_default();
-        if !pulse_server.is_empty() {
-            environment.insert(
-                "PULSE_SERVER".into(),
-                format!("unix:{}/pulse/native", container_xdg),
-            );
-        }
-    }
-
-    environment
-        .iter()
-        .map(|(k, v)| format!("{k}={v}"))
-        .collect()
-}
-
 fn redact_log_line(line: &str) -> String {
     let mut redacted = Vec::new();
     for token in line.split_whitespace() {
@@ -924,61 +799,6 @@ fn redact_log_line(line: &str) -> String {
         }
     }
     redacted.join(" ")
-}
-
-/// Build volume bind mount strings.
-/// Subdirectory (under the base runtime dir) that holds each session's
-/// isolated socket directory. Kept in sync between the mount path in
-/// `start_container` and [`provision_session_socket_dir`].
-const SESSION_DIR: &str = "sessions";
-
-/// Provision an isolated socket directory for a session under the base
-/// runtime dir. The container mounts only this directory as its
-/// `XDG_RUNTIME_DIR`, so its own sockets stay private; the compositor's
-/// Wayland socket and the shared PulseAudio socket are hard-linked in — they
-/// live in the base because `waylanddisplaysrc`/PulseAudio write there and
-/// can't be redirected per session, and a hard link lets the isolated
-/// container still reach them (verified: connecting through a hard link to a
-/// unix socket works). `base` is Lightrays' own view of the runtime dir,
-/// which maps to the same host directory the mount uses, so links created
-/// here are visible to the mounted container.
-pub fn provision_session_socket_dir(
-    base: &str,
-    session_id: &str,
-    wayland_display: Option<&str>,
-) -> std::io::Result<()> {
-    use std::os::unix::fs::PermissionsExt;
-    let base = base.trim_end_matches('/');
-    let dir = format!("{base}/{SESSION_DIR}/{session_id}");
-    std::fs::create_dir_all(&dir)?;
-    // Lightrays runs as root but the session container writes its own sockets
-    // here as an unprivileged user, so the dir must be world-writable (it is
-    // per-session and isolated, so this exposes nothing to other sessions).
-    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777))?;
-    if let Some(wl) = wayland_display {
-        hard_link_socket(&format!("{base}/{wl}"), &format!("{dir}/{wl}"))?;
-    }
-    let pulse_src = format!("{base}/pulse/native");
-    if std::path::Path::new(&pulse_src).exists() {
-        let pulse_dir = format!("{dir}/pulse");
-        std::fs::create_dir_all(&pulse_dir)?;
-        std::fs::set_permissions(&pulse_dir, std::fs::Permissions::from_mode(0o777))?;
-        hard_link_socket(&pulse_src, &format!("{dir}/pulse/native"))?;
-    }
-    Ok(())
-}
-
-fn hard_link_socket(src: &str, dst: &str) -> std::io::Result<()> {
-    let _ = std::fs::remove_file(dst);
-    std::fs::hard_link(src, dst)
-}
-
-/// Remove a session's isolated socket directory (best-effort). The hard
-/// links are just extra names for the base sockets, so unlinking them never
-/// touches the live originals.
-pub fn cleanup_session_socket_dir(base: &str, session_id: &str) {
-    let dir = format!("{}/{SESSION_DIR}/{session_id}", base.trim_end_matches('/'));
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 fn build_volume_binds(
@@ -1043,50 +863,6 @@ fn build_device_mappings(
         });
     }
     devices
-}
-
-fn stricter(server: Option<i64>, profile: Option<i64>) -> Option<i64> {
-    server.into_iter().chain(profile).min()
-}
-
-pub(crate) fn session_limits(
-    limits: crate::launch::RunnerLimits,
-) -> (Option<i64>, Option<i64>, Option<i64>) {
-    let (memory, cpu, pids) = resource_limits();
-    (
-        stricter(memory, limits.memory_mb.map(|v| i64::from(v) * 1024 * 1024)),
-        stricter(cpu, limits.cpu_millis.map(|v| i64::from(v) * 1_000_000)),
-        pids,
-    )
-}
-
-#[test]
-fn runner_cannot_raise_host_limits() {
-    assert_eq!(stricter(Some(2), Some(4)), Some(2));
-    assert_eq!(stricter(Some(4), Some(2)), Some(2));
-    assert_eq!(stricter(None, Some(4)), Some(4));
-    assert_eq!(stricter(None, None), None);
-}
-
-/// Resolve optional per-session resource limits from the environment.
-/// Returns `(memory_bytes, nano_cpus, pids_limit)` where a `None` leaves
-/// Docker's default (unlimited). (S-H4)
-pub(crate) fn resource_limits() -> (Option<i64>, Option<i64>, Option<i64>) {
-    let memory = std::env::var("LIGHTRAYS_SESSION_MEMORY_MB")
-        .ok()
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .filter(|&mb| mb > 0)
-        .map(|mb| mb * 1024 * 1024);
-    let nano_cpus = std::env::var("LIGHTRAYS_SESSION_CPUS")
-        .ok()
-        .and_then(|v| v.trim().parse::<f64>().ok())
-        .filter(|&c| c > 0.0)
-        .map(|c| (c * 1_000_000_000.0) as i64);
-    let pids_limit = std::env::var("LIGHTRAYS_SESSION_PIDS_LIMIT")
-        .ok()
-        .and_then(|v| v.trim().parse::<i64>().ok())
-        .filter(|&p| p > 0);
-    (memory, nano_cpus, pids_limit)
 }
 
 /// Parse HostConfig overrides from base_create_json.

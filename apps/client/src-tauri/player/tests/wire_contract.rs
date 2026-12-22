@@ -70,8 +70,8 @@ fn assert_server_reads(source: &str, file: &str, field: &str) {
 
 #[test]
 fn input_fields_are_read_by_the_server() {
-    let Some(input_rs) = read("services/lightrays/src/input.rs") else {
-        eprintln!("skipping: services/lightrays/src/input.rs not available");
+    let Some(input_rs) = read("services/lightrays/src/input/mod.rs") else {
+        eprintln!("skipping: services/lightrays/src/input/mod.rs not available");
         return;
     };
 
@@ -126,8 +126,8 @@ fn input_fields_are_read_by_the_server() {
 
 #[test]
 fn signalling_fields_match_the_server() {
-    let Some(server_rs) = read("services/lightrays/src/server.rs") else {
-        eprintln!("skipping: services/lightrays/src/server.rs not available");
+    let Some(server_rs) = read("services/lightrays/src/server/signaling.rs") else {
+        eprintln!("skipping: services/lightrays/src/server/signaling.rs not available");
         return;
     };
 
@@ -141,17 +141,17 @@ fn signalling_fields_match_the_server() {
         "candidate",
         "sdpMLineIndex",
     ] {
-        assert_server_reads(&server_rs, "server.rs", field);
+        assert_server_reads(&server_rs, "server/signaling.rs", field);
     }
     for field in ["width", "height"] {
-        assert_server_reads(&server_rs, "server.rs", field);
+        assert_server_reads(&server_rs, "server/signaling.rs", field);
     }
 
     // Server → client: message types the server emits, and every one we parse.
     for kind in ["offer", "ice", "container_died", "pipeline_error"] {
         assert!(
             server_rs.contains(&format!("\"{kind}\"")),
-            "server.rs no longer emits {kind:?}"
+            "server/signaling.rs no longer emits {kind:?}"
         );
     }
 
@@ -172,8 +172,8 @@ fn signalling_fields_match_the_server() {
 
 #[test]
 fn input_channel_label_matches_the_server() {
-    let Some(webrtc_rs) = read("services/lightrays/src/webrtc.rs") else {
-        eprintln!("skipping: services/lightrays/src/webrtc.rs not available");
+    let Some(webrtc_rs) = read("services/lightrays/src/stream/webrtc.rs") else {
+        eprintln!("skipping: services/lightrays/src/stream/webrtc.rs not available");
         return;
     };
     // The server creates/expects a data channel for input; the label is part of
@@ -186,8 +186,8 @@ fn input_channel_label_matches_the_server() {
 
 #[test]
 fn resize_limits_match_the_server() {
-    let Some(launch_rs) = read("services/lightrays/src/launch.rs") else {
-        eprintln!("skipping: services/lightrays/src/launch.rs not available");
+    let Some(launch_rs) = read("services/lightrays/src/runtime/launch.rs") else {
+        eprintln!("skipping: services/lightrays/src/runtime/launch.rs not available");
         return;
     };
     use streamarr_desktop_player::protocol as p;
@@ -211,7 +211,7 @@ fn resize_limits_match_the_server() {
         );
         assert!(
             launch_rs.contains(&plain) || launch_rs.contains(&underscored),
-            "services/lightrays/src/launch.rs no longer defines {name} = {value} — the \
+            "services/lightrays/src/runtime/launch.rs no longer defines {name} = {value} — the \
              client clamps against a stale limit"
         );
     }
@@ -528,11 +528,13 @@ fn the_server_sources_are_readable_in_this_repository() {
         return;
     }
     let required = [
-        "services/lightrays/src/input.rs",
-        "services/lightrays/src/stream.rs",
-        "services/lightrays/src/webrtc.rs",
-        "services/lightrays/src/encoder.rs",
-        "services/lightrays/src/gamepad.rs",
+        "services/lightrays/src/server/signaling.rs",
+        "services/lightrays/src/runtime/launch.rs",
+        "services/lightrays/src/input/mod.rs",
+        "services/lightrays/src/stream/mod.rs",
+        "services/lightrays/src/stream/webrtc.rs",
+        "services/lightrays/src/pipeline/encoder.rs",
+        "services/lightrays/src/input/gamepad.rs",
         "apps/server/src/streamarr/modules/auth/security/cookies.py",
         "apps/server/src/streamarr/modules/auth/security/token_revocation.py",
         "apps/server/src/streamarr/modules/auth/routes/auth.py",
@@ -781,7 +783,7 @@ fn server_key_table(source: &str) -> Vec<(u32, String)> {
 /// `js_code_to_linux` returns `None` and the event is dropped without a message.
 #[test]
 fn the_key_table_is_the_inverse_of_the_servers() {
-    let Some(source) = read("services/lightrays/src/input.rs") else {
+    let Some(source) = read("services/lightrays/src/input/mod.rs") else {
         return;
     };
     let server = server_key_table(&source);
@@ -826,7 +828,7 @@ fn the_key_table_is_the_inverse_of_the_servers() {
 /// and the comparison would pass.
 #[test]
 fn every_client_key_resolves_on_the_server() {
-    let Some(source) = read("services/lightrays/src/input.rs") else {
+    let Some(source) = read("services/lightrays/src/input/mod.rs") else {
         return;
     };
     let server = server_key_table(&source);

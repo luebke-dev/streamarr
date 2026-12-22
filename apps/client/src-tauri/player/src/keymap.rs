@@ -2,7 +2,7 @@
 //!
 //! # Why a translation is needed at all
 //!
-//! `services/lightrays/src/input.rs` accepts key events only as **browser** codes — the
+//! `services/lightrays/src/input/mod.rs` accepts key events only as **browser** codes — the
 //! `KeyboardEvent.code` values, `KeyA`, `ArrowLeft`, `ShiftLeft` — and runs them
 //! through `js_code_to_linux`. A native client sees *evdev* key codes instead
 //! (`KEY_A` = 30, `KEY_ESC` = 1). Sending the evdev number where a browser code
@@ -14,7 +14,7 @@
 //!
 //! The mapping below is the exact inverse of the server's own table, and the
 //! golden test in `tests/wire_contract.rs` re-derives it from
-//! `services/lightrays/src/input.rs` on every run. If the server adds, removes or
+//! `services/lightrays/src/input/mod.rs` on every run. If the server adds, removes or
 //! reassigns a key, that test fails here rather than leaving one key dead in
 //! play. There is no point in a mapping that is merely *believed* to match.
 //!
@@ -41,7 +41,7 @@ pub const X11_KEYCODE_OFFSET: u32 = 8;
 
 /// evdev key code → browser `KeyboardEvent.code`, sorted by key code.
 ///
-/// Exactly the inverse of `services/lightrays/src/input.rs::js_code_to_linux`; the golden
+/// Exactly the inverse of `services/lightrays/src/input/mod.rs::js_code_to_linux`; the golden
 /// test derives the server's table and compares against this one.
 pub const EVDEV_TO_BROWSER_CODE: &[(u32, &str)] = &[
     (1, "Escape"),

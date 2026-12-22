@@ -1,6 +1,11 @@
 //! Browser keycode → Linux scancode mapping and GStreamer input dispatch.
 
-use crate::gamepad::{self, GamepadEvent, RetroPadButton};
+pub(crate) mod clipboard;
+pub(crate) mod gamepad;
+pub(crate) mod peers;
+pub(crate) mod virtual_pad;
+
+use gamepad::{GamepadEvent, RetroPadButton};
 
 use gstreamer as gst;
 use gstreamer::prelude::*;

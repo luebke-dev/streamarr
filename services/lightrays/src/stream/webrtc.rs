@@ -424,7 +424,7 @@ pub fn setup_data_channel(
     webrtcbin: &gst::Element,
     receive: impl Fn(&str) + Send + Sync + 'static,
     motion: bool,
-    clipboard: Option<Arc<crate::clipboard::Clipboard>>,
+    clipboard: Option<Arc<crate::input::clipboard::Clipboard>>,
 ) {
     let receive = Arc::new(receive);
     for label in ["input", "motion"] {

@@ -35,7 +35,7 @@ evdev = { version = "0.13.2", optional = true }
 # what `webrtcbin` actually returns, and `emit_by_name` then fails its
 # return-value check with the confusing "expected GstWebRTCDataChannel, got
 # GstWebRTCDataChannel". The data channel is therefore handled as a plain
-# `glib::Object`, which is also how services/lightrays/src/webrtc.rs does it.
+# `glib::Object`, which is also how services/lightrays/src/stream/webrtc.rs does it.
 gstreamer = { version = "0.23", optional = true }
 gstreamer-sdp = { version = "0.23", optional = true }
 # Two version features are needed, and neither is cosmetic:

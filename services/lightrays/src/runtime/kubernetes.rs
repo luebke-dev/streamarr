@@ -10,7 +10,7 @@
 //! does not — see the Helm chart's `lightrays.securityContext`.
 
 use crate::config::ServerConfig;
-use crate::docker::{
+use crate::runtime::workload::{
     build_container_env, sanitize_title, ContainerConfig, ContainerSession, ContainerStats,
 };
 use crate::runtime::Runtime;
@@ -197,7 +197,7 @@ impl KubernetesRunner {
             ..Default::default()
         };
 
-        let (memory, cpu, _) = crate::docker::session_limits(app.runner_limits);
+        let (memory, cpu, _) = crate::runtime::workload::session_limits(app.runner_limits);
         let mut limits = BTreeMap::new();
         use k8s_openapi::apimachinery::pkg::api::resource::Quantity;
         if let Some(bytes) = memory {

@@ -1,0 +1,282 @@
+//! Session discovery, scoped relay credentials, disconnect and idle expiry.
+
+use super::auth;
+use super::metrics;
+use super::state;
+use crate::config::runner::RunnerSettings;
+use crate::runtime::launch::{build_ice_servers, forbidden};
+use crate::server::state::{AppState, Session};
+
+use anyhow::Result;
+use axum::{
+    extract::{Path, State},
+    http::{HeaderMap, StatusCode},
+    response::IntoResponse,
+    Json,
+};
+use serde::Deserialize;
+use std::collections::HashSet;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+/// Minimum age a `lightrays-*` container must have before the periodic
+/// reaper sweep will treat it as an orphan. Comfortably longer than a
+/// launch takes to register the container in the session map, so a
+/// just-created container is never mistaken for an orphan mid-launch.
+const ORPHAN_SWEEP_MIN_AGE_SECS: i64 = 120;
+
+/// Background task that reaps sessions idle longer than the configured
+/// timeout, and — as a standing safety net — reconciles the actually
+/// running `lightrays-*` containers against the in-memory session map so a
+/// workload the map has lost track of (e.g. after a partial failure) can't
+/// leak indefinitely.
+pub(super) async fn session_timeout_reaper(state: Arc<AppState>) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        let timeout_secs = state.config.runner.get().session_timeout_secs;
+        let timeout = Duration::from_secs(timeout_secs);
+        let expired: Vec<String> = if timeout_secs == 0 {
+            Vec::new()
+        } else {
+            let sessions: Vec<(String, Arc<Session>)> = state
+                .sessions
+                .lock()
+                .await
+                .iter()
+                .map(|(id, session)| (id.clone(), session.clone()))
+                .collect();
+            let mut expired = Vec::new();
+            for (id, session) in sessions {
+                // R-H1: never reap a session with a live WebRTC connection —
+                // an actively-played session sends input over the data
+                // channel (not the signalling WS), so WS-only activity
+                // tracking would falsely time it out.
+                let mut peers = session.peers.lock().await;
+                if peers.len() > 0 {
+                    continue;
+                }
+                let last_activity = *session.last_activity_at.lock().await;
+                let input_idle = session.stream.seconds_since_input();
+                if last_activity.elapsed() > timeout && input_idle as u64 > timeout_secs {
+                    peers.close();
+                    expired.push(id);
+                }
+            }
+            expired
+        };
+        for sid in expired {
+            log::info!(
+                "Session {} idle-timed out after {}s — stopping",
+                sid,
+                timeout_secs
+            );
+            metrics::SESSIONS_IDLE_TIMEOUT_TOTAL.inc();
+            state::stop_session(&state, &sid).await;
+        }
+
+        // Safety-net sweep: kill orphaned containers no live session owns.
+        // The active set is rebuilt from the map *after* expiry handling so
+        // just-stopped sessions aren't counted as active. `min_age` skips
+        // containers younger than a launch window to avoid racing an
+        // in-flight launch that hasn't registered its container yet.
+        if let Some(runtime) = state.runtime.as_ref() {
+            let active: HashSet<String> = state
+                .sessions
+                .lock()
+                .await
+                .values()
+                .filter_map(|s| s.container_name.clone())
+                .collect();
+            let removed = runtime
+                .reconcile_orphans(&active, ORPHAN_SWEEP_MIN_AGE_SECS)
+                .await;
+            if removed > 0 {
+                log::warn!(
+                    "Reaper reconciliation removed {removed} orphaned lightrays container(s)"
+                );
+            }
+        }
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct Relay {
+    urls: String,
+    username: String,
+    credential: String,
+    expires_at: u64,
+}
+
+pub(super) async fn handle_relay(
+    State(state): State<Arc<AppState>>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+    Json(relay): Json<Option<Relay>>,
+) -> Result<Json<serde_json::Value>, StatusCode> {
+    let owner = auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    )
+    .map_err(|_| StatusCode::UNAUTHORIZED)?;
+    if state.config.jwt_secret.is_empty() || !owner.has_scope(&format!("lightrays:relay:{id}")) {
+        return Err(StatusCode::FORBIDDEN);
+    }
+    let session = state
+        .sessions
+        .lock()
+        .await
+        .get(&id)
+        .cloned()
+        .ok_or(StatusCode::NOT_FOUND)?;
+    if session.owner_sub != owner.subject {
+        return Err(StatusCode::NOT_FOUND);
+    }
+    let mut ice = build_ice_servers(&state.config.runner.get());
+    if let Some(relay) = relay {
+        let endpoint = relay
+            .urls
+            .strip_prefix("turn:")
+            .ok_or(StatusCode::BAD_REQUEST)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let ttl = relay.expires_at.saturating_sub(now);
+        if !(1..=3660).contains(&ttl)
+            || !endpoint.split_once(':').is_some_and(|(host, port)| {
+                !host.is_empty()
+                    && host
+                        .bytes()
+                        .all(|c| c.is_ascii_alphanumeric() || b".-".contains(&c))
+                    && port.parse::<u16>().is_ok_and(|p| p > 0)
+            })
+            || relay.username.is_empty()
+            || relay.credential.is_empty()
+        {
+            return Err(StatusCode::BAD_REQUEST);
+        }
+        let uri = RunnerSettings::relay_uri("turn", endpoint, &relay.username, &relay.credential);
+        *session.cloud_relay.lock().await = Some((Instant::now() + Duration::from_secs(ttl), uri));
+        // A scoped lease replaces the LAN relay for this connection only.
+        ice.retain(|entry| {
+            entry["urls"]
+                .as_str()
+                .is_some_and(|url| url.starts_with("stun:"))
+        });
+        ice.push(serde_json::json!({"urls":relay.urls,"username":relay.username,"credential":relay.credential}));
+    } else {
+        // A reconnect starts with the local configuration. Never reuse
+        // an earlier Cloud lease after opt-out or disconnect.
+        *session.cloud_relay.lock().await = None;
+    }
+    Ok(Json(serde_json::json!({"ice_servers":ice})))
+}
+
+fn listed_for(principal: &auth::Principal, owner: &str) -> bool {
+    principal.has_scope("lightrays:monitor")
+        || (principal.has_scope("lightrays:list") && principal.subject == owner)
+}
+
+#[test]
+fn monitoring_is_read_only_and_normal_lists_remain_private() {
+    let mut viewer = auth::Principal {
+        subject: "sam".into(),
+        scopes: vec!["lightrays:list".into(), "lightrays:preview".into()],
+    };
+    assert!(listed_for(&viewer, "sam"));
+    assert!(!listed_for(&viewer, "other"));
+    viewer.scopes = vec!["lightrays:monitor".into()];
+    assert!(listed_for(&viewer, "other"));
+    assert!(!viewer.can_access("other"));
+}
+
+pub(super) async fn handle_sessions(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> impl IntoResponse {
+    let owner = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
+        Ok(p) if p.has_scope("lightrays:list") || p.has_scope("lightrays:monitor") => p,
+        Ok(_) => return forbidden("Missing session list scope").into_response(),
+        Err(e) => return e.into_response(),
+    };
+    let monitor = owner.has_scope("lightrays:monitor");
+    let visible: Vec<_> = state
+        .sessions
+        .lock()
+        .await
+        .iter()
+        .filter(|(_, s)| listed_for(&owner, &s.owner_sub))
+        .map(|(id, s)| (id.clone(), s.clone()))
+        .collect();
+    let mut sessions = Vec::new();
+    for (id, s) in visible {
+        let devices = s.peers.lock().await.len();
+        let mut row = serde_json::json!({
+            "session_id": id, "media_id": s.media_id, "title": s.title, "devices": devices,
+            "input_idle_seconds": s.stream.seconds_since_input(),
+        });
+        if monitor {
+            row["user_id"] = s.owner_sub.clone().into();
+            row["target_kbps"] = s.bitrate_kbps.into();
+            row["capture"] = s.stream.frames.capture_name().into();
+        } else if owner.has_scope("lightrays:preview") {
+            if let Some(image) = super::preview::preview_frame(&s, false).await {
+                row["preview"] = serde_json::Value::String(glib::base64_encode(&image).to_string());
+            }
+        }
+        sessions.push(row);
+    }
+    if monitor {
+        return Json(serde_json::json!({"sessions":sessions})).into_response();
+    }
+    Json(serde_json::json!({"sessions":sessions,"ice_servers":build_ice_servers(&state.config.runner.get())}))
+        .into_response()
+}
+
+#[derive(Deserialize)]
+pub(super) struct StopRequest {
+    session_id: String,
+}
+
+pub(super) async fn handle_stop(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(req): Json<StopRequest>,
+) -> impl IntoResponse {
+    let principal = match auth::verify_bearer(
+        &headers,
+        &state.config.jwt_secret,
+        &state.config.jwt_audience,
+    ) {
+        Ok(principal) => principal,
+        Err(e) => return e.into_response(),
+    };
+
+    let session = { state.sessions.lock().await.get(&req.session_id).cloned() };
+    let Some(session) = session else {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({"error": "Session not found"})),
+        )
+            .into_response();
+    };
+    if !principal.can_access(&session.owner_sub) {
+        return forbidden("Not authorized for this session").into_response();
+    }
+
+    {
+        let mut peers = session.peers.lock().await;
+        // A previous client may still POST /stop when its socket closes.
+        if peers.shared && !principal.has_scope("lightrays:end") {
+            return Json(serde_json::json!({"status":"detached"})).into_response();
+        }
+        peers.close();
+    }
+    state::stop_session(&state, &req.session_id).await;
+    Json(serde_json::json!({"status": "stopped"})).into_response()
+}

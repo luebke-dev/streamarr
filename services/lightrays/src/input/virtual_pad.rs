@@ -1,5 +1,5 @@
 //! One kernel Xbox-compatible controller per player. Only pass its own nodes to Docker.
-use crate::gamepad::{GamepadEvent, RetroPadButton as B};
+use crate::input::gamepad::{GamepadEvent, RetroPadButton as B};
 use evdev::{
     uinput::VirtualDevice, AbsInfo, AbsoluteAxisCode as A, AttributeSet, BusType, InputEvent,
     InputId, KeyCode as K, UinputAbsSetup,

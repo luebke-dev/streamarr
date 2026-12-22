@@ -6,8 +6,12 @@
 //! All Python/PyO3 code has been removed — callbacks go through
 //! `tokio::sync::mpsc` channels instead of Python callables.
 
-use crate::encoder::VideoPreference;
+pub(crate) mod broadcast;
+pub(crate) mod pulse;
+pub(crate) mod webrtc;
+
 use crate::input;
+use crate::pipeline::encoder::VideoPreference;
 
 use glib::prelude::*;
 use gstreamer as gst;
@@ -154,7 +158,7 @@ pub(crate) struct SessionInner {
     /// the data channel is never idle-reaped (R-H1).
     pub(crate) input_activity: Arc<AtomicI64>,
 
-    /// Remote-gamepad channel for player 1 (see [`crate::gamepad`]).
+    /// Remote-gamepad channel for player 1 (see [`crate::input::gamepad`]).
     /// `None` until `configure_gamepad` enables it, which only happens for a
     /// retro container. Sessions without it drop gamepad messages and never
     /// open a UDP socket.
@@ -166,8 +170,8 @@ pub(crate) struct SessionInner {
     last_keyframe: Option<Instant>,
     packet_size: u32,
     audio_channels: u32,
-    virtual_pad: Vec<crate::virtual_pad::Pad>,
-    pub(crate) gamepad: Option<crate::gamepad::RemoteGamepad>,
+    virtual_pad: Vec<crate::input::virtual_pad::Pad>,
+    pub(crate) gamepad: Option<crate::input::gamepad::RemoteGamepad>,
     /// Analog deadzone from the player's gaming preferences, applied to
     /// every incoming axis value before it is sent to the container.
     pub(crate) gamepad_deadzone: f64,
@@ -284,9 +288,9 @@ pub struct StreamSession {
     timing: Arc<Mutex<crate::pipeline::timing::Timing>>,
     fps_limit: Arc<AtomicU64>,
     pub(crate) frames: crate::pipeline::bridge::Frames,
-    routes: Arc<Mutex<crate::peer_inputs::Inputs>>,
+    routes: Arc<Mutex<crate::input::peers::Inputs>>,
     input_id: u64,
-    clipboard: Option<Arc<crate::clipboard::Clipboard>>,
+    clipboard: Option<Arc<crate::input::clipboard::Clipboard>>,
     inputs: Option<Arc<Mutex<SessionInner>>>,
     lifecycle: Arc<Mutex<()>>,
     inner: Arc<Mutex<SessionInner>>,
@@ -407,7 +411,7 @@ impl StreamSession {
         inner.compositor = Some(compositor);
         inner.phase = Phase::CompositorRunning;
         if let Some(bus) = watch_bus {
-            crate::webrtc::spawn_bus_watch(
+            crate::stream::webrtc::spawn_bus_watch(
                 bus,
                 Arc::clone(&inner.compositor_watch_stop),
                 Arc::downgrade(&self.inner),
@@ -557,7 +561,7 @@ impl StreamSession {
             .ok_or_else(|| anyhow::anyhow!("webrtcbin not found in pipeline"))?;
 
         if gcc {
-            crate::webrtc::enable_gcc(&webrtcbin, bitrate_kbps, signaling_tx);
+            crate::stream::webrtc::enable_gcc(&webrtcbin, bitrate_kbps, signaling_tx);
         }
 
         // Video is linked first by parse_launch. Offer retransmissions before
@@ -573,7 +577,7 @@ impl StreamSession {
         }
 
         // Configure ICE servers
-        crate::webrtc::configure_ice(
+        crate::stream::webrtc::configure_ice(
             &webrtcbin,
             &inner.webrtc_stun_server,
             &inner.webrtc_turn_server,
@@ -581,7 +585,7 @@ impl StreamSession {
         );
 
         // Setup signal handlers (negotiation, ICE, state changes, bus)
-        crate::webrtc::setup_signals(&webrtcbin, &pipeline, &self.inner);
+        crate::stream::webrtc::setup_signals(&webrtcbin, &pipeline, &self.inner);
 
         // Pad probes to measure framerate at various pipeline stages
         let encoder = video::encoder_element(&pipeline, &encoder_name);
@@ -642,7 +646,7 @@ impl StreamSession {
         }
 
         // Create data channel for input events
-        crate::webrtc::setup_data_channel(
+        crate::stream::webrtc::setup_data_channel(
             &webrtcbin,
             self.receiver(),
             inner.motion,
@@ -654,7 +658,7 @@ impl StreamSession {
         // bridge_stop doubles as the watch's stop flag: stop_webrtc sets it
         // before tearing the pipeline down, so the watch exits cleanly.
         if let Some(bus) = pipeline.bus() {
-            crate::webrtc::spawn_bus_watch(
+            crate::stream::webrtc::spawn_bus_watch(
                 bus,
                 Arc::clone(&inner.bridge_stop),
                 Arc::downgrade(&self.inner),
@@ -762,7 +766,7 @@ impl StreamSession {
         let dir = std::path::Path::new(&root.lock().xdg_runtime_dir)
             .join("sessions")
             .join(session_id);
-        self.clipboard = Some(Arc::new(crate::clipboard::Clipboard::new(
+        self.clipboard = Some(Arc::new(crate::input::clipboard::Clipboard::new(
             dir,
             move |code| {
                 let routes = routes.lock();
@@ -824,7 +828,7 @@ impl StreamSession {
             .collect()
     }
 
-    pub fn set_pad(&self, pad: crate::virtual_pad::Pad) {
+    pub fn set_pad(&self, pad: crate::input::virtual_pad::Pad) {
         self.inner.lock().virtual_pad.push(pad);
     }
 
@@ -845,11 +849,11 @@ impl StreamSession {
         let Some(container_name) = remote else {
             return;
         };
-        inner.gamepad = Some(crate::gamepad::RemoteGamepad::new(container_name, 0));
+        inner.gamepad = Some(crate::input::gamepad::RemoteGamepad::new(container_name, 0));
         log::info!(
             "Gamepad enabled for session (target {}:{}, deadzone {:.2})",
             container_name,
-            crate::gamepad::DEFAULT_REMOTE_GAMEPAD_PORT,
+            crate::input::gamepad::DEFAULT_REMOTE_GAMEPAD_PORT,
             inner.gamepad_deadzone,
         );
     }
@@ -938,7 +942,10 @@ impl StreamSession {
                 .and_then(|w| video::tunable_encoder(&w.pipeline))
             {
                 if encoder.find_property("vbv-buffer-size").is_some() {
-                    encoder.set_property("vbv-buffer-size", crate::encoder::vbv(bitrate, fps));
+                    encoder.set_property(
+                        "vbv-buffer-size",
+                        crate::pipeline::encoder::vbv(bitrate, fps),
+                    );
                 }
                 encoder.set_property("bitrate", bitrate);
                 inner.webrtc_bitrate_kbps = bitrate;
@@ -985,8 +992,8 @@ impl StreamSession {
 
         if let Some(webrtc) = webrtc {
             drop(webrtc.subscription);
-            if !crate::webrtc::close_relays(&webrtc.webrtcbin) {
-                crate::metrics::ICE_CLOSE_FAILURES_TOTAL.inc();
+            if !crate::stream::webrtc::close_relays(&webrtc.webrtcbin) {
+                crate::server::metrics::ICE_CLOSE_FAILURES_TOTAL.inc();
                 log::warn!("ICE agent unavailable or TURN release timed out");
             }
             let _ = webrtc.pipeline.set_state(gst::State::Null);

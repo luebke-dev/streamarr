@@ -174,7 +174,7 @@ jobs:
           - image: lightrays
             name: streamarr-lightrays
             context: services/lightrays
-            file: services/lightrays/docker/Containerfile
+            file: services/lightrays/Containerfile
           - image: downloaders/torrent
             name: streamarr-torrent
             context: services/downloaders

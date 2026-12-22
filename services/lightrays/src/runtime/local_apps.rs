@@ -1,6 +1,6 @@
 //! Optional host-managed application homes. Only the operator's read-only
 //! manifest can grant these binds, never a request or library metadata.
-use crate::docker::ContainerConfig;
+use crate::runtime::workload::ContainerConfig;
 use anyhow::{ensure, Result};
 use serde::Deserialize;
 use std::collections::HashMap;

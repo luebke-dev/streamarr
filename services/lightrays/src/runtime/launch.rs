@@ -1,15 +1,15 @@
 //! Launch request validation, runtime-profile resolution, and ICE-server
 //! assembly.
 //!
-//! The HTTP handler in `server.rs` deserialises an untrusted
+//! The HTTP handler in `server/launch.rs` deserialises an untrusted
 //! `LaunchRequest` from the client, hands it to [`validate_launch_request`]
 //! to produce a typed [`ValidatedLaunch`], and then asks
 //! [`build_container_config`] for a server-resolved container spec. None
 //! of the host-sensitive Docker fields (image, mounts, devices, …) flow
 //! through the client; they're decided here from the runtime profile.
 
-use crate::docker::ContainerConfig;
-use crate::runner_settings::RunnerSettings;
+use crate::config::runner::RunnerSettings;
+use crate::runtime::workload::ContainerConfig;
 
 use std::collections::HashMap;
 
@@ -73,7 +73,7 @@ pub struct LaunchRequest {
     /// structured [`AppMount`] that is strictly re-validated (allowed host
     /// prefix, no `..` traversal, protected container paths) before it is
     /// turned into a Docker bind. Requires the `lightrays:image` or
-    /// `lightrays:admin` scope (enforced in `server.rs`), and is only honoured
+    /// `lightrays:admin` scope (enforced in `server/launch.rs`), and is only honoured
     /// for the `gow-app` runtime profile. (S-C1)
     pub app_mounts: Option<Vec<AppMount>>,
     // Deprecated unsafe raw Docker fields. They are still deserialized so the
@@ -237,7 +237,7 @@ pub fn validate_launch_request(req: &LaunchRequest) -> Result<ValidatedLaunch, J
     // security validation (allowed host prefix, `..` traversal, protected
     // container paths, fail-closed empty allow-list) runs in
     // `build_container_config`, which has access to the server config's
-    // allow-list. The server.rs scope gate only needs to know whether any
+    // allow-list. The server/launch.rs scope gate only needs to know whether any
     // mounts were requested at all.
     let app_mounts = req.app_mounts.clone().unwrap_or_default();
 
@@ -661,7 +661,7 @@ pub fn build_ice_servers(config: &RunnerSettings) -> Vec<serde_json::Value> {
 mod tests {
     use super::*;
 
-    use crate::runner_settings::test_config;
+    use crate::config::runner::test_config;
 
     fn base_launch() -> LaunchRequest {
         LaunchRequest {

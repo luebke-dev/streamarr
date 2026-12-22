@@ -44,7 +44,8 @@ pub struct Plan {
 fn image_allowed(image: &str) -> bool {
     // The operator, not the web client, decides which repositories may execute.
     let repo = image.split([':', '@']).next().unwrap_or("");
-    repo == "lscr.io/linuxserver/ffmpeg" && crate::launch::validate_docker_image(image).is_ok()
+    repo == "lscr.io/linuxserver/ffmpeg"
+        && crate::runtime::launch::validate_docker_image(image).is_ok()
 }
 
 fn mount(source: &str, target: &str, ro: bool) -> Mount {
@@ -58,7 +59,7 @@ fn mount(source: &str, target: &str, ro: bool) -> Mount {
 }
 
 impl DockerMedia {
-    pub async fn configured(state: &crate::session_store::AppState) -> Option<Self> {
+    pub async fn configured(state: &crate::server::state::AppState) -> Option<Self> {
         if !required() {
             return None;
         }
@@ -67,9 +68,9 @@ impl DockerMedia {
         } else {
             // Access for isolated transcodes alone never enables game creation
             // or sweeps existing game containers during reconciliation.
-            crate::docker::DockerRunner::connect().ok()?
+            crate::runtime::docker::DockerRunner::connect().ok()?
         };
-        let info = crate::docker::inspect_self(&docker).await.ok()?;
+        let info = crate::runtime::docker::inspect_self(&docker).await.ok()?;
         let roots: Vec<_> = info
             .mounts?
             .into_iter()

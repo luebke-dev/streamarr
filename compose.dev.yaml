@@ -217,7 +217,7 @@ services:
   lightrays:
     build:
       context: ./services/lightrays
-      dockerfile: docker/Containerfile
+      dockerfile: Containerfile
     restart: unless-stopped
     environment:
       - LIGHTRAYS_HOSTNAME=${LIGHTRAYS_HOSTNAME:-lightrays}

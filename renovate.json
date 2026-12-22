@@ -197,7 +197,7 @@
       "customType": "regex",
       "description": "Track the gst-wayland-display commit the lightrays compositor is pinned to. The ARG holds a SHA, so it is matched as a digest: currentValue tracks the branch it came from and Renovate proposes the latest commit on it.",
       "managerFilePatterns": [
-        "/services/lightrays/docker/[Cc]ontainerfile[^/]*$/"
+        "/services/lightrays/[Cc]ontainerfile[^/]*$/"
       ],
       "matchStrings": [
         "ARG GST_WAYLAND_DISPLAY_REV=(?<currentDigest>[a-f0-9]{7,40})\\s"

@@ -17,7 +17,7 @@
 # retro container gets no /dev/input and virtual-device creation is not
 # available under a nesting container runtime. Instead lightrays forwards the
 # browser's Gamepad API state as UDP packets to RetroArch's remote-gamepad
-# listener (see services/lightrays/src/gamepad.rs), which the kiosk config enables via
+# listener (see services/lightrays/src/input/gamepad.rs), which the kiosk config enables via
 # network_remote_*.
 #
 # Our launch env (set by the container profile / per-game app_env):

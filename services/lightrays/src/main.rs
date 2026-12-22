@@ -1,28 +1,12 @@
 //! Lightrays — WebRTC desktop streaming server.
 
-mod auth;
-mod clipboard;
 mod config;
-mod docker;
-mod encoder;
-mod gamepad;
 mod input;
-mod k8s_runtime;
-mod launch;
-mod local_apps;
 mod media;
-mod metrics;
-mod peer_inputs;
 mod pipeline;
-mod pulse;
-mod runner_settings;
 mod runtime;
 mod server;
-mod session_store;
 mod stream;
-mod twitch;
-mod virtual_pad;
-mod webrtc;
 
 use anyhow::{bail, Result};
 
@@ -36,16 +20,16 @@ async fn main() -> Result<()> {
 
     log::info!("=== Lightrays v{} ===", env!("CARGO_PKG_VERSION"));
 
-    docker::configure_instance()?;
+    crate::runtime::docker::configure_instance()?;
     if games_enabled() {
-        webrtc::configure_lan_ports()?;
+        crate::stream::webrtc::configure_lan_ports()?;
 
         // Initialize GStreamer
         gstreamer::init()?;
         log::info!("GStreamer initialized ({})", gstreamer::version_string());
 
         // Detect video encoders
-        match encoder::detect_h264_encoder() {
+        match crate::pipeline::encoder::detect_h264_encoder() {
             Some(name) => log::info!("H.264 encoder: {}", name),
             None => {
                 bail!(
@@ -56,7 +40,7 @@ async fn main() -> Result<()> {
                 );
             }
         }
-        match encoder::detect_h265_encoder() {
+        match crate::pipeline::encoder::detect_h265_encoder() {
             Some(name) => log::info!(
                 "H.265/HEVC encoder: {} (ultra-wide / >4096px support)",
                 name
@@ -83,7 +67,7 @@ async fn main() -> Result<()> {
     std::fs::create_dir_all(&xdg_runtime)?;
 
     // Register Prometheus metrics
-    metrics::register_metrics();
+    server::metrics::register_metrics();
     log::info!("Prometheus metrics registered (GET /metrics)");
 
     // Start server

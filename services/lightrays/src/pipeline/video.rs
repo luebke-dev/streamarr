@@ -1,6 +1,6 @@
 //! Select capture, scaling and the video encoder once per peer.
 use super::{bridge::Frames, vulkan::Direct};
-use crate::encoder::{build_encoder_pipeline, Codec, VideoPreference, H264_MAX_WIDTH};
+use crate::pipeline::encoder::{build_encoder_pipeline, Codec, VideoPreference, H264_MAX_WIDTH};
 use gst::prelude::*;
 use gstreamer as gst;
 
@@ -68,7 +68,7 @@ impl Plan {
         let encoder_fragment = if let Some(vk) = direct.as_ref() {
             vk.fragment(bitrate_kbps, fps)
         } else if nv {
-            crate::encoder::nv_video(
+            crate::pipeline::encoder::nv_video(
                 &encoder_name,
                 bitrate_kbps,
                 fps,

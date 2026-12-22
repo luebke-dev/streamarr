@@ -150,7 +150,7 @@ impl MaxResolution {
     /// The largest tier a display of this width can show.
     ///
     /// Anything at or above 4K is reported as 4K at most: the server's own
-    /// encoder caps H.264 at 4096 wide (`services/lightrays/src/encoder.rs`), and 8K
+    /// encoder caps H.264 at 4096 wide (`services/lightrays/src/pipeline/encoder.rs`), and 8K
     /// sources are vanishingly rare, so claiming 8K buys nothing but risk.
     ///
     /// The width alone decides, deliberately. An ultrawide panel (measured here:

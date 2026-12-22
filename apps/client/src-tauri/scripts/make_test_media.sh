@@ -24,7 +24,7 @@ fi
 
 # test.mkv: was die meisten Tests brauchen.
 #
-#   * H.264 — das Format, das der Server laut services/lightrays/src/encoder.rs immer wählt
+#   * H.264 — das Format, das der Server laut services/lightrays/src/pipeline/encoder.rs immer wählt
 #   * ZWEI Audiospuren in verschiedenen Sprachen (eng/ger), damit der
 #     Sprachwechsel und die Spurauswahl überhaupt prüfbar sind. Die deutsche Spur
 #     trägt bewusst die bibliografische Form `ger` statt `de`, weil die

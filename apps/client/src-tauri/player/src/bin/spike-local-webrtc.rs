@@ -60,12 +60,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     //
     // Built as a `parse::launch` string with the encoder linked straight into
     // webrtcbin, which is exactly how Lightrays assembles its pipeline
-    // (`services/lightrays/src/stream.rs`). Requesting the sink pad by hand *before* the
+    // (`services/lightrays/src/stream/mod.rs`). Requesting the sink pad by hand *before* the
     // element is running produced an offer with no media line (82 bytes) and no
     // frames: webrtcbin never learned a direction for the transceiver.
     //
     // `vah264enc` is the encoder the server selects on AMD
-    // (services/lightrays/src/encoder.rs), so the bytes decoded here are produced the way
+    // (services/lightrays/src/pipeline/encoder.rs), so the bytes decoded here are produced the way
     // a real session produces them.
     // Windows CI has no hardware encoder. Replay a deterministic encoded
     // fixture in real time through the same payloader, ICE and decoder.
@@ -219,7 +219,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     send.sync_state_with_parent()?;
 
     // Offer creation is triggered by `on-negotiation-needed`, which is what
-    // Lightrays relies on (`services/lightrays/src/webrtc.rs::setup_signals`). Calling
+    // Lightrays relies on (`services/lightrays/src/stream/webrtc.rs::setup_signals`). Calling
     // create-offer directly after set_state produced a well-formed 546-byte offer
     // with a media line, yet no RTP ever flowed — consistent with the element not
     // having been ready. The promise is shared with that callback, so both paths

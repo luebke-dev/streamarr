@@ -660,7 +660,7 @@ mod gst_impl {
     ///
     /// # The client never creates this channel
     ///
-    /// The **server** creates it (`services/lightrays/src/stream.rs::setup_data_channel`),
+    /// The **server** creates it (`services/lightrays/src/stream/mod.rs::setup_data_channel`),
     /// exactly as the browser client expects: `useLightraysStreaming.js` only
     /// listens on `pc.ondatachannel` and never calls `createDataChannel`.
     /// Creating one here too produced a second, conflicting channel description:
@@ -868,7 +868,7 @@ mod gst_impl {
     /// Creates a `webrtcbin` configured the way Lightrays expects.
     ///
     /// `bundle-policy=max-bundle` matches what the server does
-    /// (`services/lightrays/src/stream.rs`); without it the two sides can end up with different
+    /// (`services/lightrays/src/stream/mod.rs`); without it the two sides can end up with different
     /// numbers of transceivers and the offer is answered with a mismatch.
     pub fn make_webrtcbin(name: &str) -> Result<gst::Element, BranchError> {
         make_webrtcbin_with_ice(name, &IceConfig::default())
@@ -888,7 +888,7 @@ mod gst_impl {
         // one buffer and then stalled — no ICE event, no RTP pad, zero decoded frames. An
         // empty STUN server is not the same as no STUN server.
         //
-        // `bundle-policy=max-bundle` matches the server (`services/lightrays/src/stream.rs`).
+        // `bundle-policy=max-bundle` matches the server (`services/lightrays/src/stream/mod.rs`).
         let mut builder = gst::ElementFactory::make("webrtcbin")
             .name(name)
             .property_from_str("bundle-policy", "max-bundle");

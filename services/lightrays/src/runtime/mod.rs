@@ -3,9 +3,9 @@
 //!
 //! Two implementations live alongside this module:
 //!
-//! * [`crate::docker`] uses bollard to talk to a local Docker daemon.
+//! * [`crate::runtime::docker`] uses bollard to talk to a local Docker daemon.
 //!   This is the developer-laptop and local-host path.
-//! * [`crate::k8s_runtime`] uses the kube crate to spawn Kubernetes Pods
+//! * [`crate::runtime::kubernetes`] uses the kube crate to spawn Kubernetes Pods
 //!   in a namespace it has been granted RBAC access to. This is the
 //!   production path; Lightrays does not need ambient privileges on the
 //!   host because the cluster API enforces the boundary.
@@ -17,10 +17,16 @@
 //! inside its own filesystem, but that lives in the runtime config,
 //! not in Lightrays' own pod.
 
+pub(crate) mod docker;
+pub(crate) mod kubernetes;
+pub(crate) mod launch;
+pub(crate) mod local_apps;
+pub(crate) mod sockets;
+pub(crate) mod workload;
+
 use anyhow::Result;
 use async_trait::async_trait;
-
-use crate::docker::{ContainerConfig, ContainerSession, ContainerStats};
+use workload::{ContainerConfig, ContainerSession, ContainerStats};
 
 #[async_trait]
 pub trait Runtime: Send + Sync {

@@ -8,6 +8,28 @@ Lightrays is the Rust service in [services/lightrays](https://github.com/luebke-
 The [host guide](../administration/lightrays.md) covers media files, FFmpeg jobs and multiple hosts.
 The following examples focus on the game runtime.
 
+## Source layout
+
+Start at `src/main.rs` for service startup and `src/server/mod.rs` for the HTTP routes.
+
+| Directory | Responsibility |
+| --- | --- |
+| `src/config` | Deployment constraints and live runner settings |
+| `src/server` | Authentication, requests, session state, monitoring and signaling |
+| `src/runtime` | Game profiles, shared workload limits, session sockets and Docker or Kubernetes launchers |
+| `src/stream` | Peer connections, game audio and broadcasting |
+| `src/input` | Keyboard, pointer, gamepads and clipboard |
+| `src/pipeline` | Compositor, GPU frame handling, encoders and timing |
+| `src/media` | File access, device probes, media jobs and recipes |
+| `wayland` | GStreamer plugin build scripts, patches and hardware checks |
+| `container` | Image entrypoint and game save utilities |
+| `compose` | Standalone game runner examples |
+
+The service image builds from `services/lightrays/Containerfile`. Game images live under
+`images/` at the repository root. Run `cargo test --locked` in the service directory and
+`cargo test --locked --test wire_contract` in `apps/client/src-tauri/player` after
+changing signaling or input.
+
 ## How a game session works
 
 ```
@@ -32,18 +54,18 @@ The runtime supports [Games on Whales](https://games-on-whales.github.io/) image
 
 ## Standalone build
 
-For standalone service development, work from `services/lightrays/docker`. Combine the base file with **one** override. Check the mounts, host networking, capabilities, Docker socket and device access in the rendered configuration first. The development override disables authentication and grants callers administrative access. Use it only on an isolated test host.
+For standalone service development, work from `services/lightrays/compose`. Combine the base file with **one** override. Check the mounts, host networking, capabilities, Docker socket and device access in the rendered configuration first. The development override disables authentication and grants callers administrative access. Use it only on an isolated test host.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+docker compose -f compose.yaml -f dev.yaml config -q
+docker compose -f compose.yaml -f dev.yaml up --build
 ```
 
 For the production override, supply a persistent `LIGHTRAYS_JWT_SECRET` shared with the trusted backend and restrict `LIGHTRAYS_CORS_ORIGINS` to your client origins. Keep both out of version control.
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
-docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build
+docker compose -f compose.yaml -f prod.yaml config -q
+docker compose -f compose.yaml -f prod.yaml up -d --build
 ```
 
 The standalone service provides an API. Check `GET /health` and `GET /ready` on its configured API port, then use a Streamarr client to play. A source bind mount alone does not recompile the server.

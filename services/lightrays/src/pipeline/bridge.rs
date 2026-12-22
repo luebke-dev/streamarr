@@ -1,7 +1,7 @@
 //! One compositor sink, independently paced encoders. A slow or disconnected
 //! receiver must never stall the compositor or steal frames from another peer.
 use super::vulkan::{self, Direct};
-use crate::encoder::{Codec, VideoPreference};
+use crate::pipeline::encoder::{Codec, VideoPreference};
 use anyhow::{Context, Result};
 use gst::prelude::*;
 use gstreamer as gst;

@@ -1,6 +1,6 @@
 //! JWT verification, principal extraction, and WebSocket ticket minting.
 //!
-//! The HTTP layer in `server.rs` calls into this module; auth has no
+//! The HTTP layer in `server/mod.rs` calls into this module; auth has no
 //! dependency on `AppState` or `Session` so it can be unit-tested in
 //! isolation.
 

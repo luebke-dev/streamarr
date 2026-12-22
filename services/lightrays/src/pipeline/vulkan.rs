@@ -1,7 +1,7 @@
 //! Native Wayland NV12 → Vulkan Video. The compositor owns the VkDevice.
 //! A pipeline using the same physical GPU but a second VkDevice cannot use
 //! these images. Check a real frame before handing a display to a game.
-use crate::encoder::{Codec, VideoPreference, H264_MAX_WIDTH};
+use crate::pipeline::encoder::{Codec, VideoPreference, H264_MAX_WIDTH};
 use anyhow::{anyhow, ensure, Context, Result};
 use gst::prelude::*;
 use gstreamer as gst;

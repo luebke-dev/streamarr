@@ -11,7 +11,7 @@
 //!
 //! ## Direction of negotiation
 //!
-//! The server is **always the offerer**. `services/lightrays/src/server.rs` dispatches
+//! The server is **always the offerer**. `services/lightrays/src/server/signaling.rs` dispatches
 //! only `answer`, `ice`, `keyframe` and `resize` from a client — there is no
 //! handler for a client offer. This mirrors the browser client, where
 //! `useLightraysStreaming.js` waits for `{"type":"offer"}` and replies with an
@@ -22,7 +22,7 @@
 //! `webrtcbin` is driven through **signals**, not typed methods: `create-answer`
 //! and `set-remote-description` are emitted with `emit_by_name` and a
 //! `gst::Promise` carries the asynchronous reply. The pattern follows
-//! `services/lightrays/src/webrtc.rs`, which is the one implementation in this repository
+//! `services/lightrays/src/stream/webrtc.rs`, which is the one implementation in this repository
 //! known to work against the same GStreamer version.
 //!
 //! Usage:
@@ -167,7 +167,7 @@ fn run() -> Result<(), BoxError> {
     // ── Input data channel ──
     //
     // The client does NOT create this channel: the *server* creates it
-    // (`services/lightrays/src/stream.rs` calls `setup_data_channel`), exactly as the
+    // (`services/lightrays/src/stream/mod.rs` calls `setup_data_channel`), exactly as the
     // browser client expects — `useLightraysStreaming.js` only listens on
     // `pc.ondatachannel` and never calls `createDataChannel`.
     //
@@ -287,7 +287,7 @@ fn attach_video_branch(
 
     // Selected from the negotiated encoding, so the same branch serves H.265
     // once the server starts sending it. Today it always sends H.264 — see
-    // services/lightrays/src/encoder.rs::select_encoder.
+    // services/lightrays/src/pipeline/encoder.rs::select_encoder.
     let (depay_name, parse_name, hw_decoder, sw_decoder) = match encoding.as_str() {
         "H264" => ("rtph264depay", "h264parse", "vah264dec", "avdec_h264"),
         "H265" => ("rtph265depay", "h265parse", "vah265dec", "avdec_h265"),
@@ -364,7 +364,7 @@ async fn signalling_loop(
     let mut request = url.clone().into_client_request()?;
     {
         let headers = request.headers_mut();
-        // services/lightrays/src/auth.rs accepts the ticket either as the second
+        // services/lightrays/src/server/auth.rs accepts the ticket either as the second
         // Sec-WebSocket-Protocol value or as a Bearer token; send both so the
         // spike survives either server configuration.
         headers.insert(
@@ -472,7 +472,7 @@ fn handle_server_message(
 ///
 /// `create-answer` is a `webrtcbin` signal, not a method: it is emitted with a
 /// `gst::Promise` and the reply arrives as a `gst::Structure` carrying an
-/// `answer` field. This mirrors how `services/lightrays/src/webrtc.rs` obtains the offer
+/// `answer` field. This mirrors how `services/lightrays/src/stream/webrtc.rs` obtains the offer
 /// on the server side.
 fn answer_offer(shared: &Arc<Shared>, offer_sdp: &str) -> Result<String, BoxError> {
     let webrtc = shared

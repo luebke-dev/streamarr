@@ -3,7 +3,7 @@
 use super::timing::Timing;
 use super::{bridge::Subscription, video::Plan};
 use crate::{
-    encoder::{Codec, VideoPreference},
+    pipeline::encoder::{Codec, VideoPreference},
     stream::StreamSession,
 };
 use gst::prelude::*;
@@ -199,7 +199,7 @@ fn check_broadcast(session: &StreamSession) {
     let sink = "flvdemux name=demux \
                 demux.video ! queue ! h264parse ! appsink name=picture max-buffers=2 drop=true sync=false \
                 demux.audio ! queue ! aacparse ! appsink name=sound max-buffers=2 drop=true sync=false";
-    let graph = crate::twitch::graph(&session.frames, sink)
+    let graph = crate::stream::broadcast::graph(&session.frames, sink)
         .replace("pulsesrc name=audio", "audiotestsrc is-live=true");
     assert!(!graph.contains("pulsesrc"));
     let pipe = Playing::new(&graph);

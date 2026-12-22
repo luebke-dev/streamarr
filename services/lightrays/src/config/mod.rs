@@ -1,5 +1,7 @@
 //! Deployment constraints and startup configuration for Lightrays.
-use crate::runner_settings::{RunnerSettings, RunnerStore};
+pub(crate) mod runner;
+
+use crate::config::runner::{RunnerSettings, RunnerStore};
 
 use anyhow::{bail, Result};
 
@@ -110,7 +112,11 @@ impl ServerConfig {
                     .filter(|s| !s.is_empty())
                     .collect()
             })
-            .unwrap_or_else(|| vec![crate::launch::image_registry_host(&defaults.gow_image)]);
+            .unwrap_or_else(|| {
+                vec![crate::runtime::launch::image_registry_host(
+                    &defaults.gow_image,
+                )]
+            });
 
         // Host-path prefixes that admin-gated app_mounts may bind from. Empty
         // (the default) keeps the feature off — fail-closed.

@@ -1,6 +1,6 @@
 //! Live defaults for one runner. The deployment still owns its signing key,
 //! bind addresses, permitted image registries and allowed host mount roots.
-use crate::launch::{validate_docker_image, validate_image_registry};
+use crate::runtime::launch::{validate_docker_image, validate_image_registry};
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -486,7 +486,7 @@ mod tests {
             settings.turn_gstreamer_url(),
             "turns://stream%3Auser:s%40fe%2Bonly%2Ftest@relay.example.org:5349?transport=tcp"
         );
-        let ice = crate::launch::build_ice_servers(&settings);
+        let ice = crate::runtime::launch::build_ice_servers(&settings);
         assert_eq!(ice[0]["urls"], "stun:relay.example.org:3478");
         assert_eq!(ice[1]["urls"], "turns:relay.example.org:5349?transport=tcp");
         assert_eq!(ice[1]["credential"], settings.turn_password);
@@ -555,7 +555,10 @@ mod tests {
         assert_eq!(cleared["turn_username"], "");
         assert!(store.get().turn_ice_url().is_none());
         assert_eq!(store.get().turn_gstreamer_url(), "");
-        assert_eq!(crate::launch::build_ice_servers(&store.get()).len(), 1);
+        assert_eq!(
+            crate::runtime::launch::build_ice_servers(&store.get()).len(),
+            1
+        );
     }
 
     #[test]

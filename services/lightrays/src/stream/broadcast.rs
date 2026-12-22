@@ -1,6 +1,6 @@
 //! An independent, bounded subscriber to the game's compositor and Pulse sink.
 //! No player UI, microphone, companion media or WebRTC packets enter the mux.
-use crate::{auth, pipeline::bridge::Frames, session_store::AppState};
+use crate::{pipeline::bridge::Frames, server::auth, server::state::AppState};
 use axum::{
     extract::{Path, State},
     http::{HeaderMap, StatusCode},

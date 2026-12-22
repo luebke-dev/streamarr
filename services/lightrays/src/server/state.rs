@@ -6,9 +6,9 @@
 //! stop or idle timeout.
 
 use crate::config::ServerConfig;
-use crate::metrics;
-use crate::pulse;
 use crate::runtime::Runtime;
+use crate::server::metrics;
+use crate::stream::pulse;
 use crate::stream::StreamSession;
 
 use std::collections::{HashMap, HashSet};
@@ -46,7 +46,7 @@ impl Launches {
         app_id: Option<&str>,
         title: &str,
         (global, per_user): (usize, usize),
-        limits: &crate::runner_settings::RunnerSettings,
+        limits: &crate::config::runner::RunnerSettings,
     ) -> Result<LaunchSlot<'_>, &'static str> {
         let key = (
             user.to_owned(),
@@ -89,7 +89,7 @@ type CachedPreview = (Instant, u32, Option<Vec<u8>>);
 pub struct Session {
     /// A later admin change only affects newly launched games.
     pub uses_sway: bool,
-    pub twitch: Mutex<Option<crate::twitch::Broadcast>>,
+    pub twitch: Mutex<Option<crate::stream::broadcast::Broadcast>>,
     /// Temporary URI for future peers only. Never written to the session listing.
     pub cloud_relay: Mutex<Option<(Instant, String)>>,
     pub stream: StreamSession,
@@ -261,7 +261,7 @@ async fn cleanup_session(session_id: &str, session: &Session, runtime: Option<&d
     }
     // Remove this session's isolated socket directory (the hard links in it
     // are extra names, so this never touches the live base sockets).
-    crate::docker::cleanup_session_socket_dir(
+    crate::runtime::sockets::cleanup_session_socket_dir(
         &std::env::var("XDG_RUNTIME_DIR").unwrap_or_else(|_| "/tmp/lightrays-runtime".into()),
         session_id,
     );
@@ -333,7 +333,7 @@ mod tests {
 #[test]
 fn reservations_cover_launches_in_progress_and_release_on_cancel() {
     let launching = Launches::default();
-    let mut limits = crate::runner_settings::test_config();
+    let mut limits = crate::config::runner::test_config();
     limits.max_sessions_per_user = 1;
     limits.max_sessions_global = 2;
     let first = launching

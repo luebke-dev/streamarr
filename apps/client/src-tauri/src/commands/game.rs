@@ -452,7 +452,7 @@ impl Default for GameOptions {
 
 /// The launch request the UI sends.
 ///
-/// Mirrors `services/lightrays/src/launch.rs` — and `clamp_launch` from the core is
+/// Mirrors `services/lightrays/src/runtime/launch.rs` — and `clamp_launch` from the core is
 /// applied before it goes out, so the server never sees a value it would reject.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]

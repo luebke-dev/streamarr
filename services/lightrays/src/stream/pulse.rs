@@ -3,7 +3,7 @@
 //! Each Lightrays session gets a dedicated `module-null-sink` so the
 //! app's audio output can be captured into the WebRTC pipeline without
 //! cross-talking with other sessions. The module is created on launch,
-//! tracked on the [`crate::session_store::Session`], and unloaded on
+//! tracked on the [`crate::server::state::Session`], and unloaded on
 //! stop / shutdown / launch failure.
 //!
 //! This module is independent of the container runtime — every backend

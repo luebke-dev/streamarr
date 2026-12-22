@@ -23,7 +23,7 @@ use crate::protocol::{ServerMessage, WS_SUBPROTOCOL};
 
 /// The `Sec-WebSocket-Protocol` header value: the protocol name, then the ticket.
 ///
-/// `services/lightrays/src/auth.rs` reads the ticket out of this header, and the browser
+/// `services/lightrays/src/server/auth.rs` reads the ticket out of this header, and the browser
 /// sends it the same way — `new WebSocket(url, ['lightrays', ticket])`. The
 /// order matters, and so does the separator: the header is a comma-separated
 /// list, and sending the ticket alone makes the server reject the handshake
@@ -34,7 +34,7 @@ pub fn subprotocol_header(ticket: &str) -> String {
 
 /// The `Authorization` header, sent alongside the subprotocol.
 ///
-/// `services/lightrays/src/auth.rs` accepts the ticket as *either* the second subprotocol
+/// `services/lightrays/src/server/auth.rs` accepts the ticket as *either* the second subprotocol
 /// value or a bearer token. Both are sent because the two are not equivalent on
 /// the wire: some proxies rewrite `Sec-WebSocket-Protocol`, and the header is
 /// the one a plain HTTP client can always set. The spike used both and connected;
