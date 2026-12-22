@@ -5,12 +5,13 @@
 <h1 align="center">Streamarr</h1>
 <p align="center"><strong>One server. Endless entertainment.</strong></p>
 <p align="center">
-  <a href="https://github.com/luebke-dev/streamarr/releases"><img src="https://img.shields.io/github/v/release/luebke-dev/streamarr?include_prereleases&amp;sort=date&amp;color=1976d2" alt="Latest release including betas" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/releases"><img src="https://img.shields.io/github/v/release/luebke-dev/streamarr?include_prereleases&amp;sort=date&amp;color=1976d2&amp;label=&amp;logo=github&amp;logoColor=white" alt="Latest release including betas" /></a>
   <a href="https://github.com/luebke-dev/streamarr/actions/workflows/backend.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/backend.yml?branch=main&amp;label=backend" alt="Backend CI" /></a>
   <a href="https://github.com/luebke-dev/streamarr/actions/workflows/backend.yml?query=branch%3Amain"><img src="https://raw.githubusercontent.com/luebke-dev/streamarr/badges/backend-coverage.svg" alt="Backend test coverage" /></a>
   <a href="https://github.com/luebke-dev/streamarr/actions/workflows/frontend.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/frontend.yml?branch=main&amp;label=frontend" alt="Frontend CI" /></a>
   <a href="https://github.com/luebke-dev/streamarr/actions/workflows/rust.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/rust.yml?branch=main&amp;label=Rust" alt="Rust CI" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/luebke-dev/streamarr?color=1976d2" alt="MIT license" /></a>
+  <a href="https://github.com/luebke-dev/streamarr"><img src="https://img.shields.io/github/stars/luebke-dev/streamarr?style=flat&amp;label=Stars&amp;color=1976d2" alt="GitHub stars" /></a>
 </p>
 
 <p align="center">
@@ -20,7 +21,6 @@
   <a href="#screenshots"><img src="https://img.shields.io/badge/Screenshots-374151" alt="Screenshots" /></a>
   <a href="https://streamarr.luebke.dev/"><img src="https://img.shields.io/badge/Website-374151" alt="Streamarr website" /></a>
   <a href="https://github.com/luebke-dev/streamarr/issues"><img src="https://img.shields.io/badge/Issues-374151?logo=github&amp;logoColor=white" alt="Report an issue" /></a>
-  <a href="https://github.com/luebke-dev/streamarr"><img src="https://img.shields.io/github/stars/luebke-dev/streamarr?style=flat&amp;label=Stars&amp;color=1976d2" alt="GitHub stars" /></a>
   <a href="https://discord.gg/q2fNSBRNFC"><img src="https://img.shields.io/badge/Discord-5865f2?logo=discord&amp;logoColor=white" alt="Join our Discord" /></a>
   <a href="https://github.com/sponsors/luebke-dev"><img src="https://img.shields.io/badge/Sponsor-bc246d?logo=githubsponsors&amp;logoColor=white" alt="Sponsor Streamarr" /></a>
 </p>
