@@ -129,12 +129,12 @@ impl ReconnectPolicy {
     ///
     /// `attempt` is the number of connections already tried, so the first drop
     /// after one connection is attempt 2.
-    pub fn decide(&self, session: &GameSession, attempt: u32, dropped: bool) -> ReconnectDecision {
+    pub fn decide(&self, state: &SessionState, attempt: u32, dropped: bool) -> ReconnectDecision {
         // The session's state is the authority on whether anything is left to
         // reconnect to. A container that exited, or a stream the user stopped,
         // is not coming back — and in the container case a retry would launch a
         // second game, which is worse than doing nothing.
-        match session.state {
+        match state {
             SessionState::Ended { .. } => {
                 return ReconnectDecision::GiveUp(GiveUpReason::ContainerGone)
             }
@@ -283,7 +283,7 @@ mod tests {
         let policy = ReconnectPolicy::default();
         let session = session();
         // First drop, one connection tried.
-        match policy.decide(&session, 1, true) {
+        match policy.decide(&session.state, 1, true) {
             ReconnectDecision::Retry { attempt, after } => {
                 assert_eq!(attempt, 2);
                 assert_eq!(after, Duration::from_millis(500));
@@ -292,12 +292,12 @@ mod tests {
         }
         // Last allowed retry.
         assert!(matches!(
-            policy.decide(&session, 2, true),
+            policy.decide(&session.state, 2, true),
             ReconnectDecision::Retry { attempt: 3, .. }
         ));
         // Attempts exhausted at the limit.
         assert_eq!(
-            policy.decide(&session, 3, true),
+            policy.decide(&session.state, 3, true),
             ReconnectDecision::GiveUp(GiveUpReason::AttemptsExhausted)
         );
     }
@@ -310,7 +310,7 @@ mod tests {
         let mut session = session();
         session.on_message(&ServerMessage::ContainerDied { exit_code: Some(0) });
         assert_eq!(
-            policy.decide(&session, 1, true),
+            policy.decide(&session.state, 1, true),
             ReconnectDecision::GiveUp(GiveUpReason::ContainerGone)
         );
     }
@@ -321,7 +321,7 @@ mod tests {
         let mut session = session();
         session.stopped();
         assert_eq!(
-            policy.decide(&session, 1, true),
+            policy.decide(&session.state, 1, true),
             ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser)
         );
     }
@@ -332,7 +332,7 @@ mod tests {
         let mut session = session();
         session.failed("kaputt");
         assert_eq!(
-            policy.decide(&session, 1, true),
+            policy.decide(&session.state, 1, true),
             ReconnectDecision::GiveUp(GiveUpReason::Failed)
         );
     }
@@ -344,7 +344,7 @@ mod tests {
         let policy = ReconnectPolicy::default();
         let session = session();
         assert!(matches!(
-            policy.decide(&session, 1, false),
+            policy.decide(&session.state, 1, false),
             ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser)
         ));
     }
@@ -480,7 +480,7 @@ pub fn dial_target(url: &str, pin: Option<&str>) -> Option<DialTarget> {
     // only inputs are a `ws(s)://` URL the server itself sent, and pulling in a
     // full URL parser for this would be more surface than the problem needs.
     let (scheme, rest) = url.split_once("://")?;
-    if scheme != "ws" && scheme != "wss" {
+    if scheme != "wss" {
         return None;
     }
     let (authority, _path) = match rest.find('/') {
@@ -492,7 +492,7 @@ pub fn dial_target(url: &str, pin: Option<&str>) -> Option<DialTarget> {
     if authority.is_empty() || authority.contains('@') {
         return None;
     }
-    let default_port = if scheme == "wss" { 443 } else { 80 };
+    let default_port = 443;
     let (host, port) = match authority.rsplit_once(':') {
         Some((host, port)) => (host, port.parse::<u16>().ok()?),
         None => (authority, default_port),
@@ -552,9 +552,8 @@ mod dial_tests {
     }
 
     #[test]
-    fn an_unencrypted_url_defaults_to_port_80() {
-        let target = dial_target("ws://localhost/ws", None).expect("Ziel");
-        assert_eq!(target.connect_to, "localhost:80");
+    fn an_unencrypted_url_is_rejected() {
+        assert!(dial_target("ws://localhost/ws", None).is_none());
     }
 
     #[test]

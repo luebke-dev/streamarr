@@ -12,8 +12,10 @@ if [ -z "$package" ] || [ ! -f "$activity" ]; then
 fi
 cp "$assets/network_security_config.xml" "$res/xml/"
 if ! grep -q 'android:networkSecurityConfig=' "$main/AndroidManifest.xml"; then
-  sed -i 's|<application|<application android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="true"|' "$main/AndroidManifest.xml"
+  sed -i 's|<application|<application android:networkSecurityConfig="@xml/network_security_config" android:usesCleartextTraffic="false"|' "$main/AndroidManifest.xml"
 fi
+# Upgrade already-generated platforms as well.
+sed -i 's/android:usesCleartextTraffic="true"/android:usesCleartextTraffic="false"/g' "$main/AndroidManifest.xml"
 sed -i 's/>streamarr.media</>Streamarr</g' "$res/values/strings.xml"
 cp "$2" "$res/drawable/streamarr.png"
 sed -i 's/#FFFFFF/#081329/' "$res/values/ic_launcher_background.xml"

@@ -1,6 +1,7 @@
+import { isServerAddress } from 'src/utils/serverAddress'
 import { invoke } from '@tauri-apps/api/core'
 import { isDesktopApp } from 'src/utils/desktopPlatform'
-import { setServerUrl } from 'src/utils/authStorage'
+import { clearAuthTokens, setServerUrl } from 'src/utils/authStorage'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 import { DEVICE_ID_KEY } from 'src/utils/deviceIdentity'
 
@@ -11,11 +12,12 @@ export function desktopOfflineOwner() {
 export async function synchronizeDesktopConnection() {
   if (!isDesktopApp()) return null
   const connection = await invoke('desktop_connection')
-  const url = new URL(connection.server_url)
+  if (!isServerAddress(connection.server_url)) {
+    offlineIdentity = null
+    setServerUrl('')
+    throw new Error('Desktop server requires HTTPS')
+  }
   if (
-    !['http:', 'https:'].includes(url.protocol) ||
-    url.username ||
-    url.password ||
     typeof connection.device_id !== 'string' ||
     !connection.device_id ||
     connection.device_id.length > 128
@@ -30,6 +32,7 @@ export async function synchronizeDesktopConnection() {
 
 // A scanned address never changes the server or TLS settings of a saved profile.
 export async function selectPairingProfile(server) {
+  if (!isServerAddress(server)) throw new Error('Desktop server requires HTTPS')
   const profiles = await invoke('list_profiles')
   const previous = profiles.find((p) => p.is_active)
   const existing = profiles.find((p) => p.server_url.replace(/\/+$/, '') === server)
@@ -41,12 +44,14 @@ export async function selectPairingProfile(server) {
       serverUrl: server,
     }))
   async function rollback() {
-    if (previous) await invoke('set_active_profile', { id: previous.id })
+    if (previous && isServerAddress(previous.server_url))
+      await invoke('set_active_profile', { id: previous.id })
     if (!existing) await invoke('delete_profile', { id: target.id })
-    if (previous) await synchronizeDesktopConnection()
+    if (previous && isServerAddress(previous.server_url)) await synchronizeDesktopConnection()
   }
   try {
     await invoke('set_active_profile', { id: target.id })
+    clearAuthTokens()
     const connection = await synchronizeDesktopConnection()
     if (connection?.server_url.replace(/\/+$/, '') !== server) throw new Error('Server mismatch')
     return rollback

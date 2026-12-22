@@ -111,8 +111,20 @@ export default defineBoot(async ({ app, router }) => {
       // Always re-read baseURL from localStorage so changes (e.g. after login or
       // settings update) take effect immediately without a full page reload.
       config.baseURL = getBaseURL()
+      if (isNative || usesShellTransport) {
+        const server = new URL(config.baseURL)
+        const target = new URL(config.url, server)
+        if (
+          target.protocol !== 'https:' ||
+          target.origin !== server.origin ||
+          target.username ||
+          target.password
+        ) {
+          throw new Error('Request outside selected HTTPS server')
+        }
+      }
       if (retryRoute) config._routeOwner = authStore.user?.guid
-      // Get token from localStorage directly to ensure it's always current
+      // Read the current token after checking the destination.
       // Don't overwrite if a custom Authorization header is already set (e.g. play tokens for stream API)
       const token = getAccessToken()
       if (token && !config.headers.Authorization && !config.url?.includes('/auth/qr/exchange')) {
@@ -194,7 +206,8 @@ export default defineBoot(async ({ app, router }) => {
           }
         } catch (refreshError) {
           logger.error('Token refresh failed:', refreshError)
-          if (![401, 403].includes(refreshError.response?.status)) return Promise.reject(refreshError)
+          if (![401, 403].includes(refreshError.response?.status))
+            return Promise.reject(refreshError)
           if (authStore) {
             authStore.logout()
           }

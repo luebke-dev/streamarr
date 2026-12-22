@@ -14,7 +14,7 @@ const bridge = vi.hoisted(() => ({
   get: vi.fn(),
   post: vi.fn(async () => ({ data: {} })),
 }))
-vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke }))
+vi.mock('@tauri-apps/api/core', () => ({ invoke: bridge.invoke, isTauri: () => true }))
 vi.mock('@tauri-apps/api/event', () => ({ listen: bridge.listen }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
 vi.mock('src/services/lightraysService', () => ({

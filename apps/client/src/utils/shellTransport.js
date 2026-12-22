@@ -138,6 +138,7 @@ async function shellFetch(input, init = {}) {
     return nativeFetch(input, init)
   }
 
+  if (/^http:/i.test(rawUrl.trim())) throw new TypeError('Desktop connections require HTTPS')
   const method = (init.method || (input instanceof Request ? input.method : 'GET')).toUpperCase()
 
   // Headers, from both the Request and the init, since either may carry them.

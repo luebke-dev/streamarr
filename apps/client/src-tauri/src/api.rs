@@ -322,6 +322,7 @@ pub fn pinned_client(server: &ServerAddress) -> Result<reqwest::Client, ApiError
         .map_err(|e| ApiError::BadAddress(e.to_string()))?;
 
     let mut builder = reqwest::Client::builder()
+        .https_only(true)
         .connect_timeout(CONNECT_TIMEOUT)
         .timeout(REQUEST_TIMEOUT)
         // The API is same-origin in spirit; no other host is contacted.

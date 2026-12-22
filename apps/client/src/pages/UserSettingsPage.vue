@@ -400,7 +400,8 @@
                     v-model="desktopServerUrl"
                     :label="$t('settings.serverUrl')"
                     outlined
-                    placeholder="http://localhost:8000"
+                    placeholder="https://streamarr.example.com"
+                    :rules="[(value) => isServerAddress(value) || $t('auth.serverAddressInvalid')]"
                     class="q-mb-md"
                   >
                     <template v-slot:prepend>
@@ -411,6 +412,7 @@
                     color="primary"
                     icon="mdi-content-save"
                     :label="$t('settings.saveAndReconnect')"
+                    :disable="!isServerAddress(desktopServerUrl)"
                     @click="saveDesktopServerUrl"
                   />
                 </q-card-section>
@@ -484,7 +486,9 @@ import { useAuthStore } from 'src/stores/auth'
 import { useSettingsStore } from 'src/stores/settings'
 import * as settingsService from 'src/services/settingsService'
 import { deleteUser } from 'src/services/userMediaService'
-import { getServerUrl, setServerUrl } from 'src/utils/authStorage'
+import { getServerUrl } from 'src/utils/authStorage'
+import { isServerAddress } from 'src/utils/serverAddress'
+import { selectPairingProfile } from 'src/utils/desktopConnection'
 import { isDesktopApp, reloadDesktopWindow } from 'src/utils/desktopPlatform'
 import { logger } from 'src/utils/logger'
 import FormBanner from 'src/components/FormBanner.vue'
@@ -506,7 +510,7 @@ const isDesktop = isDesktopApp()
 // The report dialog's visibility. Only reachable on the desktop; the section
 // that opens it is behind the same flag.
 const showDesktopReport = ref(false)
-const desktopServerUrl = ref(isDesktop ? getServerUrl('http://localhost:8000') : '')
+const desktopServerUrl = ref(isDesktop ? getServerUrl() : '')
 
 // State
 const userInfo = ref({})
@@ -745,13 +749,15 @@ onMounted(() => {
   loadUserInfo()
 })
 
-function saveDesktopServerUrl() {
-  const url = desktopServerUrl.value.replace(/\/$/, '')
-  if (!url.startsWith('http://') && !url.startsWith('https://')) {
-    return
+async function saveDesktopServerUrl() {
+  const url = desktopServerUrl.value.trim().replace(/\/+$/, '')
+  if (!isServerAddress(url)) return
+  try {
+    await selectPairingProfile(url)
+    reloadDesktopWindow()
+  } catch {
+    Notify.create({ type: 'negative', message: t('auth.serverAddressInvalid') })
   }
-  setServerUrl(url)
-  reloadDesktopWindow()
 }
 </script>
 

@@ -97,3 +97,9 @@ describe('Tauris Kommandokanal geht nicht durch den Adapter', () => {
     expect(calls).toHaveLength(0)
   })
 })
+
+it('rejects HTTP before forwarding a request through the desktop bridge', async () => {
+  const { shellFetch } = await load()
+  await expect(shellFetch('http://library.example/api/auth/status')).rejects.toThrow('HTTPS')
+  expect(calls).toHaveLength(0)
+})

@@ -13,7 +13,10 @@ vi.mock('src/composables/useNativeGameStream', () => ({
   useNativeGameStream: () => native,
   usesNativeGameStream: () => native.enabled,
 }))
-vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => true }))
+vi.mock('src/utils/desktopPlatform', () => ({
+  isAndroidApp: () => true,
+  isDesktopApp: () => false,
+}))
 vi.mock('src/utils/logger', () => ({ logger: { error: vi.fn() } }))
 
 let scope, game, state

@@ -225,7 +225,6 @@ pub fn run() {
         // Deep links last before setup: the scheme must be registered before a link can
         // arrive, and `setup` below reads the link that may have started this process.
         .plugin(tauri_plugin_deep_link::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_window_state::Builder::default()
                 .with_state_flags(
@@ -305,7 +304,6 @@ pub fn run() {
             commands::bridge::api_request,
             commands::bridge::frontend_log,
             commands::bridge::store_tokens,
-            commands::bridge::stored_access_token,
             commands::bridge::forget_tokens,
             commands::playback::play_media,
             commands::playback::cancel_preload,

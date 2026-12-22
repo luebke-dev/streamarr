@@ -13,11 +13,12 @@ export default defineConfig((ctx) => {
 
   // Packaged clients load their UI from a local origin. HTML audio and
   // video use the selected server directly, outside the Axios transport.
-  const mediaServers =
-    isTauri || ctx.mode.capacitor ? (ctx.targetName === 'ios' ? ' https:' : ' https: http:') : ''
+  const packaged = isTauri || ctx.mode.capacitor
+  const mediaServers = packaged ? ' https:' : ''
+  const devConnections = packaged ? '' : ' http: ws:'
 
   return {
-    htmlVariables: { mediaServers },
+    htmlVariables: { mediaServers, devConnections },
     // https://v2.quasar.dev/quasar-cli-vite/prefetch-feature
     // preFetch: true,
 

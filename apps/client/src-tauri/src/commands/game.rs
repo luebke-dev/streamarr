@@ -1196,7 +1196,7 @@ mod reconnect_tests {
         // the user sees a frozen picture and has to start the game again.
         let policy = ReconnectPolicy::default();
         let session = session();
-        match policy.decide(&session, 1, true) {
+        match policy.decide(&session.state, 1, true) {
             ReconnectDecision::Retry { after, attempt } => {
                 assert_eq!(attempt, 2);
                 assert!(after.as_millis() > 0, "die Verzögerung muss wachsen");
@@ -1214,7 +1214,7 @@ mod reconnect_tests {
         session.on_message(&ServerMessage::ContainerDied { exit_code: Some(0) });
         assert!(session.state.is_terminal());
         assert_eq!(
-            ReconnectPolicy::default().decide(&session, 1, true),
+            ReconnectPolicy::default().decide(&session.state, 1, true),
             ReconnectDecision::GiveUp(GiveUpReason::ContainerGone)
         );
     }
@@ -1224,7 +1224,7 @@ mod reconnect_tests {
         let mut session = session();
         session.stopped();
         assert_eq!(
-            ReconnectPolicy::default().decide(&session, 1, true),
+            ReconnectPolicy::default().decide(&session.state, 1, true),
             ReconnectDecision::GiveUp(GiveUpReason::StoppedByUser)
         );
     }

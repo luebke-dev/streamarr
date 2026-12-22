@@ -201,7 +201,6 @@ pub(super) async fn signaling_loop(
     restart: Arc<tokio::sync::Notify>,
     warming: Option<Arc<std::sync::atomic::AtomicBool>>,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    use streamarr_desktop_player::game_session::{GameSession, LaunchResponse};
     use streamarr_desktop_player::signaling::{ReconnectDecision, ReconnectPolicy};
 
     let SignalingSession {
@@ -212,25 +211,6 @@ pub(super) async fn signaling_loop(
     } = session;
     let url = endpoint.url;
     let ticket = endpoint.ticket.unwrap_or_default();
-    // The policy needs a session, because "is anything left to reconnect to"
-    // is a question about the session's state and nothing else can answer it.
-    let launch = LaunchResponse {
-        session_id: access
-            .as_ref()
-            .map(|a| a.session_id.clone())
-            .unwrap_or_else(|| {
-                url.split('?')
-                    .next()
-                    .unwrap_or_default()
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .to_owned()
-            }),
-        websocket_url: url.clone(),
-        ws_ticket: ticket.clone(),
-        ice_servers: Vec::new(),
-    };
     let policy = ReconnectPolicy::default();
     let mut attempt = 1u32;
 
@@ -306,14 +286,14 @@ pub(super) async fn signaling_loop(
         {
             return Ok(());
         }
-        // The stream ended for a reason of its own — the server said so, or
-        // the user stopped it. Nothing left to retry.
-        if state.lock().map(|s| s.is_terminal()).unwrap_or(true) {
-            return Ok(());
-        }
-
-        let session = GameSession::from_launch(&url, &launch).map_err(|e| e.to_string())?;
-        match policy.decide(&session, attempt, dropped.is_some()) {
+        // Reuse the live session state. The endpoint was already validated at launch.
+        let decision = {
+            let Ok(current) = state.lock() else {
+                return Ok(());
+            };
+            policy.decide(&current, attempt, dropped.is_some())
+        };
+        match decision {
             ReconnectDecision::Retry {
                 after,
                 attempt: next,

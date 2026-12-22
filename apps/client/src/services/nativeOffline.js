@@ -61,7 +61,7 @@ export async function startNativeDownload({ mediaGuid, url, headers, wifiOnly, l
 
   const server = getServerUrl()
   const target = new URL(url, server || undefined)
-  if (!['http:', 'https:'].includes(target.protocol)) throw new Error('Ungültige Download-Adresse.')
+  if (target.protocol !== 'https:') throw new Error('Ungültige Download-Adresse.')
   // The manifest normally contains an authenticated, server-relative media URL.
   // Never send the account token to an external signed URL.
   const sameServer = server && target.origin === new URL(server).origin

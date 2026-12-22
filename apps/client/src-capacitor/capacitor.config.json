@@ -11,7 +11,7 @@
     }
   },
   "android": {
-    "allowMixedContent": true,
+    "allowMixedContent": false,
     "adjustMarginsForEdgeToEdge": "force"
   }
 }

@@ -45,7 +45,10 @@ export async function openExternalUrl(value) {
     return false
   }
 
-  if (!EXTERNAL_PROTOCOLS.has(url.protocol)) {
+  if (
+    !EXTERNAL_PROTOCOLS.has(url.protocol) ||
+    (url.protocol === 'http:' && (isDesktopApp() || isAndroidApp() || isIosApp()))
+  ) {
     return false
   }
 

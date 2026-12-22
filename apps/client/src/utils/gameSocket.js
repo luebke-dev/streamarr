@@ -3,6 +3,11 @@ import { getServerUrl } from 'src/utils/authStorage'
 export function resolveWebSocketUrl(websocketUrl, sid, android = false) {
   const fallbackPath = `/api/lightrays-ws/${sid}`
   let value = websocketUrl || fallbackPath
+  if (android || getServerUrl()?.startsWith('https://') || location.protocol === 'https:') {
+    if (/^(http|ws):/i.test(value.trim()) || /^[/\\]{2}/.test(value)) {
+      throw new Error('Game connections require HTTPS and WSS')
+    }
+  }
   if (android && getServerUrl() && /^(https?|wss?):/.test(value)) {
     const endpoint = new URL(value)
     if (endpoint.pathname === fallbackPath) value = endpoint.pathname + endpoint.search
@@ -21,6 +26,7 @@ export function resolveWebSocketUrl(websocketUrl, sid, android = false) {
       .replace(/^http:/, 'ws:')
       .replace(/^https:/, 'wss:')
   }
+  if (android) throw new Error('No HTTPS game server selected')
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
   const path = value.startsWith('/') ? value : `/${value}`
   return `${proto}//${location.host}${path}`

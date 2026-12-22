@@ -1,3 +1,4 @@
+import { isServerAddress } from 'src/utils/serverAddress'
 import { exchangePairingEnvelope as exchange } from 'src/utils/shellTransport'
 
 // Streamarr Link only forwards fixed-size ciphertext. Never use the authenticated
@@ -9,9 +10,8 @@ const hash = async (value) => new Uint8Array(await crypto.subtle.digest('SHA-256
 const ttl = 120000
 
 export function pairingServer(value) {
+  if (!isServerAddress(value)) throw new Error('Invalid server')
   const url = new URL(value)
-  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash)
-    throw new Error('Invalid server')
   return url.href.replace(/\/+$/, '')
 }
 

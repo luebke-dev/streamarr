@@ -117,6 +117,7 @@ pub async fn fetch_release(endpoint: &str) -> Result<Option<Release>, ApiError> 
     // user's credentials there would leak them to a third party, and applying the profile's
     // `resolve_override` would be meaningless for a public host.
     let response = reqwest::Client::builder()
+        .https_only(true)
         .timeout(std::time::Duration::from_secs(20))
         .user_agent(concat!("Streamarr-Desktop/", env!("CARGO_PKG_VERSION")))
         .build()

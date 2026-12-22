@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use streamarr_desktop_player::profile::{suggest_id, Profile, ServerAddress};
+use streamarr_desktop_player::session::TokenStore;
 use tauri::State;
 
 use crate::AppState;
@@ -135,6 +136,12 @@ pub fn save_profile(
     }
     profile.validate().map_err(|e| e.to_string())?;
 
+    let changing_server = store.active().is_some_and(|active| {
+        active.id == id && active.server.base_url() != profile.server.base_url()
+    });
+    if changing_server {
+        state.tokens.lock().unwrap().clear()?;
+    }
     // Replace in place, or append.
     match store.profiles.iter_mut().find(|p| p.id == id) {
         Some(slot) => *slot = profile.clone(),
@@ -147,6 +154,8 @@ pub fn save_profile(
         .map_err(|e| e.to_string())?;
 
     let active = store.active_id.clone();
+    drop(store);
+    state.invalidate_api();
     Ok(view(&profile, &root, active.as_deref()))
 }
 
@@ -154,6 +163,15 @@ pub fn save_profile(
 pub fn set_active_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let root = state.config_root.clone();
     let mut store = state.profiles.lock().unwrap();
+    if store.active_id.as_deref() != Some(id.as_str()) {
+        store
+            .get(&id)
+            .ok_or("Profil nicht gefunden")?
+            .validate()
+            .map_err(|e| e.to_string())?;
+        // Never send the previous profile's login to a different server.
+        state.tokens.lock().unwrap().clear()?;
+    }
     store.set_active(&id).map_err(|e| e.to_string())?;
     store.save(&root).map_err(|e| e.to_string())?;
     drop(store);
@@ -166,6 +184,9 @@ pub fn set_active_profile(state: State<'_, AppState>, id: String) -> Result<(), 
 pub fn delete_profile(state: State<'_, AppState>, id: String) -> Result<(), String> {
     let root = state.config_root.clone();
     let mut store = state.profiles.lock().unwrap();
+    if store.active_id.as_deref() == Some(id.as_str()) {
+        state.tokens.lock().unwrap().clear()?;
+    }
     let removed = store.remove(&id).map_err(|e| e.to_string())?;
     store.save(&root).map_err(|e| e.to_string())?;
     drop(store);

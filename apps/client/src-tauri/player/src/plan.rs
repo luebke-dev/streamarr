@@ -98,6 +98,7 @@ impl PlaybackPlan {
 /// Why a plan could not be made.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PlanError {
+    InvalidServer,
     /// The response named no playable URL — normally a transcode without a session.
     NoUrl(String),
 }
@@ -105,6 +106,9 @@ pub enum PlanError {
 impl std::fmt::Display for PlanError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::InvalidServer => {
+                f.write_str("Der Medienserver benötigt eine gültige HTTPS-Adresse.")
+            }
             Self::NoUrl(method) => write!(
                 f,
                 "Für diese Wiedergabe gibt es keine abspielbare Adresse \
@@ -133,6 +137,7 @@ pub fn plan_playback(
     already_played: bool,
     hdr: HdrMode,
 ) -> Result<PlaybackPlan, PlanError> {
+    server.validate().map_err(|_| PlanError::InvalidServer)?;
     let base = server.base_url();
     let url = response
         .url_for_player(&base)

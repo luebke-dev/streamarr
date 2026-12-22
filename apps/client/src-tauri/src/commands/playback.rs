@@ -609,6 +609,17 @@ fn start_player(
     // observers, so this uses the same tested path as the integration tests instead of a
     // second way of launching mpv.
     let mut options: PlayerOptions = plan.options.clone();
+    if plan.url.contains("://") {
+        if !plan.url.starts_with("https://") {
+            return Err("Für die Wiedergabe ist HTTPS erforderlich.".into());
+        }
+        // Keep a redirect or nested playlist from falling back to plain HTTP.
+        options.extra_args.extend([
+            "--tls-verify=yes".into(),
+            "--demuxer-lavf-o-append=protocol_blacklist=http".into(),
+            "--stream-lavf-o-append=protocol_blacklist=http".into(),
+        ]);
+    }
     // A game overlay uses the game mixer. Restore the regular player's level
     // before loadfile so the first samples are already at the correct volume.
     let audio_profile = (!overlay).then(|| plan.profile_id.clone());

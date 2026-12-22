@@ -9,23 +9,15 @@ import android.util.Base64
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.security.keystore.KeyGenParameterSpec
-import android.security.keystore.KeyProperties
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.getcapacitor.JSObject
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.security.KeyStore
 import java.util.UUID
 import java.util.concurrent.Executors
-import javax.crypto.Cipher
-import javax.crypto.KeyGenerator
-import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 /** Serialises account changes, push registration and session snapshots. */
 internal object GameSessions {
@@ -41,38 +33,14 @@ internal object GameSessions {
     var onUnauthorized: ((String) -> Unit)? = null
     private var polling: Runnable? = null
 
-    private fun key(): SecretKey {
-        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        return store.getKey(channel, null) as? SecretKey ?: KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-            init(KeyGenParameterSpec.Builder(channel, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
-            generateKey()
-        }
-    }
-
-    private fun file(c: Context) = File(c.noBackupFilesDir, channel)
-    private fun read(c: Context): JSONObject {
-        val bytes = file(c).readBytes()
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, bytes, 0, 12))
-        return JSONObject(String(cipher.doFinal(bytes, 12, bytes.size - 12)))
-    }
-
-    private fun save(c: Context, data: JSONObject) {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, key())
-        val target = file(c)
-        val temp = File(target.parentFile, "$channel.new")
-        temp.writeBytes(cipher.iv + cipher.doFinal(data.toString().toByteArray()))
-        check(temp.renameTo(target))
-    }
+    private val sessionFile = EncryptedSessionFile(channel)
 
     // Use the existing encrypted account and serial worker even when the WebView sleeps.
     fun remote(c: Context, owner: String, device: String, command: String, seconds: Long?) {
         val version = generation
         worker.execute {
             runCatching {
-                val data = read(c)
+                val data = sessionFile.read(c)
                 if (version != generation || owner != data.optString("owner")) return@execute
                 val base = GamePush.sessionsUrl(c, data).removeSuffix("/lightrays/sessions")
                 val url = URL(base + "/devices/by-id/" + android.net.Uri.encode(device) + "/commands")
@@ -99,7 +67,7 @@ internal object GameSessions {
     fun readPush(c: Context, callback: (JSONObject?) -> Unit) {
         val version = generation
         worker.execute {
-            val data = runCatching { read(c) }.getOrNull()?.takeIf(GamePush::active)
+            val data = runCatching { sessionFile.read(c) }.getOrNull()?.takeIf(GamePush::active)
             main.post { callback(data.takeIf { version == generation }) }
         }
     }
@@ -107,13 +75,13 @@ internal object GameSessions {
     private fun renew(c: Context, old: JSONObject): JSONObject {
         val next = JSONObject(old.toString()).put("renew", true)
         GamePush.configure(c, old, next)
-        save(c, next)
+        sessionFile.save(c, next)
         return next
     }
 
     fun renewPush(c: Context) {
         worker.execute {
-            val old = runCatching { read(c) }.getOrNull() ?: return@execute
+            val old = runCatching { sessionFile.read(c) }.getOrNull() ?: return@execute
             if (!old.optBoolean("push")) return@execute
             runCatching { renew(c, old) }
         }
@@ -139,13 +107,13 @@ internal object GameSessions {
         val next = if (enabled) JSONObject(data.toString()) else null
         if (next?.optBoolean("push") != true) PushTransport.stop(c)
         worker.execute {
-            val old = runCatching { read(c) }.getOrNull()
+            val old = runCatching { sessionFile.read(c) }.getOrNull()
             if (next == null || !GamePush.sameAccount(old, next)) {
-                file(c).delete()
+                sessionFile.clear(c)
                 runCatching { InboxNotifications.clear(c) }
             }
             runCatching { GamePush.configure(c, old, next) }
-            val ready = next != null && runCatching { save(c, next) }.isSuccess && GamePush.active(next)
+            val ready = next != null && runCatching { sessionFile.save(c, next) }.isSuccess && GamePush.active(next)
             main.post {
                 if (version == generation) {
                     if (ready) PushTransport.start(c) else PushTransport.stop(c)
@@ -183,7 +151,7 @@ internal object GameSessions {
             var card: JSONObject? = null
             val pictures = mutableMapOf<String, Bitmap>()
             val result = runCatching {
-                val saved = read(c)
+                val saved = sessionFile.read(c)
                 val data = if (version == generation && GamePush.registrationDue(saved)) {
                     renew(c, saved).also { registration ->
                         if (GamePush.active(registration)) main.post {
@@ -214,7 +182,7 @@ internal object GameSessions {
                                 }
                                 401 -> {
                                     data.remove("pushToken")
-                                    save(c, data)
+                                    sessionFile.save(c, data)
                                     expiredOwner = data.getString("owner")
                                 }
                                 403 -> card = JSONObject()
@@ -237,7 +205,7 @@ internal object GameSessions {
                         401 -> {
                             if (push) {
                                 data.remove("pushToken")
-                                save(c, data)
+                                sessionFile.save(c, data)
                             }
                             expiredOwner = data.getString("owner")
                             null
@@ -263,7 +231,7 @@ internal object GameSessions {
                 if (version == generation) {
                     card?.let {
                         RemoteMedia.update(c, it, background = true)
-                        val owner = read(c).optString("owner")
+                        val owner = sessionFile.read(c).optString("owner")
                         val signIns = it.optJSONArray("sign_ins")
                         if (owner.isNotBlank() && signIns != null && expiredOwner == null) {
                             for (i in 0 until signIns.length()) {

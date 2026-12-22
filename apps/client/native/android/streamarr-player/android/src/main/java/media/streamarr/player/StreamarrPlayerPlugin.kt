@@ -45,6 +45,51 @@ import com.getcapacitor.annotation.CapacitorPlugin
  */
 @CapacitorPlugin(name = "StreamarrPlayer")
 class StreamarrPlayerPlugin : Plugin() {
+    private val login = EncryptedSessionFile("streamarr_login")
+
+    @PluginMethod
+    fun readSession(call: PluginCall) {
+        val server = call.getString("server")
+        val stored = try {
+            login.read(context)
+        } catch (_: java.io.FileNotFoundException) {
+            return call.resolve(JSObject())
+        } catch (_: Exception) {
+            return call.reject("Session unavailable")
+        }
+        if (server?.startsWith("https://") != true || stored.optString("server") != server) {
+            return call.resolve(JSObject())
+        }
+        call.resolve(JSObject(stored.toString()))
+    }
+
+    @PluginMethod
+    fun saveSession(call: PluginCall) {
+        val server = call.getString("server")
+        val access = call.getString("access")
+        val refresh = call.getString("refresh")
+        if (server?.startsWith("https://") != true || access.isNullOrBlank() || refresh.isNullOrBlank()) {
+            return call.reject("Invalid session")
+        }
+        try {
+            login.save(context, org.json.JSONObject().put("server", server)
+                .put("access", access).put("refresh", refresh))
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("Cannot save session")
+        }
+    }
+
+    @PluginMethod
+    fun clearSession(call: PluginCall) {
+        try {
+            login.clear(context)
+            call.resolve()
+        } catch (_: Exception) {
+            call.reject("Cannot clear session")
+        }
+    }
+
 
     private var asked = false
     private var localAudio: AudioSessionPlayer? = null

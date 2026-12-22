@@ -739,6 +739,9 @@ const loadSavedTrackPreferences = async () => {
 }
 
 const resolveDirectStreamUrl = (url, token, directPlay) => {
+  if (url && /^http:/i.test(url.trim()) && (isDesktopApp() || isAndroidApp())) {
+    throw new Error(t('auth.serverAddressInvalid'))
+  }
   if (url?.startsWith('blob:') || url?.startsWith('http://') || url?.startsWith('https://')) {
     return url
   }

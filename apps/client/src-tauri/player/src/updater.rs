@@ -277,7 +277,7 @@ pub fn is_configured(endpoint: Option<&str>, pubkey: Option<&str>) -> bool {
     let endpoint = endpoint.unwrap_or("").trim();
     let pubkey = pubkey.unwrap_or("").trim();
 
-    !endpoint.is_empty()
+    endpoint.starts_with("https://")
         && !pubkey.is_empty()
         && pubkey != PUBKEY_PLACEHOLDER
         // A key that is still half-replaced is not a key. Checked because the failure mode

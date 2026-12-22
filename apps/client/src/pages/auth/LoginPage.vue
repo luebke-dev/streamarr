@@ -171,7 +171,8 @@ import { useAuthStore } from 'src/stores/auth'
 import { useI18n } from 'vue-i18n'
 import axios from 'axios'
 import { getConfiguredServerUrl, isNativePlatform, setServerUrl } from 'src/utils/authStorage'
-import { isDesktopApp, isIosApp } from 'src/utils/desktopPlatform'
+import { isServerAddress } from 'src/utils/serverAddress'
+import { isDesktopApp } from 'src/utils/desktopPlatform'
 import { selectPairingProfile } from 'src/utils/desktopConnection'
 import PairingCode from 'src/components/PairingCode.vue'
 import { logger } from 'src/utils/logger'
@@ -217,15 +218,8 @@ export default defineComponent({
       setServerUrl(normalized)
     }
 
-    const isValidUrl = (val, { requireHttps = false } = {}) => {
-      try {
-        const url = new URL(val)
-        if (url.username || url.password || url.search || url.hash) return false
-        if (requireHttps || isIosApp()) return url.protocol === 'https:'
-        return url.protocol === 'https:' || url.protocol === 'http:'
-      } catch {
-        return false
-      }
+    const isValidUrl = (value) => {
+      return isServerAddress(value, { requireHttps: isNativePlatform() || isDesktopApp() })
     }
 
     const handleLocalLogin = async () => {
@@ -235,7 +229,7 @@ export default defineComponent({
         error.value = ''
 
         if (!isValidUrl(serverUrl.value)) throw new Error(t('auth.serverAddressInvalid'))
-        // Save server URL – axios interceptor picks it up automatically on the next request
+        if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
         lockServerUrl(serverUrl.value)
 
         await authStore.localLogin(email.value, password.value)
@@ -256,6 +250,11 @@ export default defineComponent({
         oidcLoading.value = true
         error.value = ''
 
+        if (isDesktopApp() || isNativePlatform()) {
+          if (!isValidUrl(serverUrl.value)) throw new Error(t('auth.serverAddressInvalid'))
+          if (isDesktopApp()) await selectPairingProfile(serverUrl.value.replace(/\/+$/, ''))
+          lockServerUrl(serverUrl.value)
+        }
         await authStore.login(route.query.redirect || '/')
       } catch (err) {
         logger.error('OIDC login error:', err)

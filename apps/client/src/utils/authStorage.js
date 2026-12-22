@@ -1,4 +1,5 @@
-import { isIosApp } from 'src/utils/desktopPlatform'
+import { isServerAddress } from 'src/utils/serverAddress'
+import { isDesktopApp, isIosApp } from 'src/utils/desktopPlatform'
 import { shallowRef } from 'vue'
 import { setLocalStorageItem } from 'src/utils/storageQuota'
 
@@ -14,95 +15,97 @@ export const SERVER_URL_KEY = 'streamarr-server-url'
 //    module-local variable (memory), never persisted. A page reload drops the
 //    in-memory access token and the app silently mints a new one from the
 //    cookie at startup (see auth store initialize()).
-//  • iOS uses the device Keychain. Android keeps the current Capacitor
-//    localStorage path. A browser tab on either device is still the web build.
+//  • Android and iOS bind the login to its HTTPS server in native secure storage.
+//    A browser tab on either device is still the web build.
 //  • The Tauri shell manages its own keyring through shellTransport.
 //
 // The X-Client-Platform header in boot/axios.js selects cookie or body.
 
 export function isNativePlatform() {
-  return Boolean(
-    typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.(),
-  )
+  return Boolean(typeof window !== 'undefined' && window.Capacitor?.isNativePlatform?.())
 }
 
 // In-memory access token for the web build (not persisted).
 let memoryAccessToken = null
-let appleSession = null
+let nativeSession = null
 let revision = 0
 
-// Never fall back to Web Storage if a native build is missing its Keychain bridge.
-function iosStore() {
-  const bridge = window.Capacitor?.Plugins?.StreamarrSession
-  if (!bridge) throw new Error('Streamarr Keychain unavailable')
-  return bridge
+function nativeStore() {
+  const plugins = window.Capacitor?.Plugins
+  if (isIosApp()) {
+    if (!plugins?.StreamarrSession) throw new Error('Streamarr Keychain unavailable')
+    return plugins.StreamarrSession
+  }
+  const android = plugins?.StreamarrPlayer
+  if (!android?.readSession || !android.saveSession || !android.clearSession)
+    throw new Error('Streamarr Keystore unavailable')
+  return {
+    read: (args) => android.readSession(args),
+    save: (args) => android.saveSession(args),
+    clear: () => android.clearSession(),
+  }
 }
 
-function currentAppleSession() {
-  return appleSession?.server === getConfiguredServerUrl() ? appleSession : null
+function currentNativeSession() {
+  return nativeSession?.server === getConfiguredServerUrl() ? nativeSession : null
+}
+
+function clearLegacyTokens() {
+  localStorage.removeItem(ACCESS_TOKEN_KEY)
+  localStorage.removeItem(REFRESH_TOKEN_KEY)
 }
 
 export async function restoreNativeSession() {
-  if (!isIosApp()) return
+  if (!isNativePlatform()) return
   const server = getConfiguredServerUrl()
-  if (!server || !server.startsWith('https://')) return
+  if (!server) return
   const pending = ++revision
-  const stored = await iosStore().read({ server })
+  const store = nativeStore()
+  // Upgrade a legacy Android login once, on its original HTTPS server only.
+  const access = localStorage.getItem(ACCESS_TOKEN_KEY)
+  const refresh = localStorage.getItem(REFRESH_TOKEN_KEY)
+  clearLegacyTokens()
+  const stored = await store.read({ server })
   if (revision !== pending || getConfiguredServerUrl() !== server) return
-  appleSession = stored?.server === server && stored.access && stored.refresh ? stored : null
+  nativeSession = stored?.server === server && stored.access && stored.refresh ? stored : null
+  if (!nativeSession && !isIosApp() && access && refresh) {
+    await saveAuthTokens(access, refresh)
+  }
 }
 
 export function getAccessToken() {
-  if (isIosApp()) return currentAppleSession()?.access || null
-  if (isNativePlatform()) {
-    return localStorage.getItem(ACCESS_TOKEN_KEY)
-  }
-  return memoryAccessToken
+  return isNativePlatform() ? currentNativeSession()?.access || null : memoryAccessToken
 }
 
 export function getRefreshToken() {
-  if (isIosApp()) return currentAppleSession()?.refresh || null
-  // Web: the refresh token is an httpOnly cookie, not reachable from JS.
-  if (isNativePlatform()) {
-    return localStorage.getItem(REFRESH_TOKEN_KEY)
-  }
-  return null
+  return isNativePlatform() ? currentNativeSession()?.refresh || null : null
 }
 
 export function saveAuthTokens(accessToken, refreshToken) {
-  if (isIosApp()) {
-    const next = { server: getConfiguredServerUrl(), access: accessToken, refresh: refreshToken }
-    const pending = ++revision
-    return iosStore().save(next).then(() => {
-      if (revision !== pending || next.server !== getConfiguredServerUrl()) {
-        throw new Error('Session superseded')
-      }
-      appleSession = next
-    })
-  }
   if (isNativePlatform()) {
-    try {
-      setLocalStorageItem(ACCESS_TOKEN_KEY, accessToken)
-      setLocalStorageItem(REFRESH_TOKEN_KEY, refreshToken)
-    } catch (error) {
-      clearAuthTokens()
-      throw error
-    }
-    return
+    const next = { server: getConfiguredServerUrl(), access: accessToken, refresh: refreshToken }
+    if (!next.server) throw new Error('HTTPS required')
+    const pending = ++revision
+    clearLegacyTokens()
+    return nativeStore()
+      .save(next)
+      .then(() => {
+        if (revision !== pending || next.server !== getConfiguredServerUrl()) {
+          throw new Error('Session superseded')
+        }
+        nativeSession = next
+      })
   }
-  // Web: keep only the access token, in memory. The refresh token (if any) is
-  // ignored here because it is delivered as an httpOnly cookie by the backend.
   memoryAccessToken = accessToken || null
 }
 
 export function clearAuthTokens() {
   memoryAccessToken = null
-  localStorage.removeItem(ACCESS_TOKEN_KEY)
-  localStorage.removeItem(REFRESH_TOKEN_KEY)
-  if (isIosApp()) {
+  clearLegacyTokens()
+  if (isNativePlatform()) {
     revision++
-    appleSession = null
-    return iosStore().clear()
+    nativeSession = null
+    return nativeStore().clear()
   }
 }
 
@@ -111,11 +114,21 @@ export const linkRoute = shallowRef(null)
 
 export function getServerUrl(fallback = '') {
   const local = getConfiguredServerUrl(fallback)
-  return linkRoute.value?.local === local ? linkRoute.value.remote : local
+  const remote = linkRoute.value?.local === local && linkRoute.value.remote
+  return isServerAddress(remote) ? remote : local
 }
 
 export function getConfiguredServerUrl(fallback = '') {
-  return localStorage.getItem(SERVER_URL_KEY) || fallback
+  const stored = localStorage.getItem(SERVER_URL_KEY)
+  if (isNativePlatform() || isDesktopApp()) {
+    if (stored && !isServerAddress(stored)) {
+      clearLegacyTokens()
+      localStorage.removeItem(SERVER_URL_KEY)
+      return ''
+    }
+    return stored || (isServerAddress(fallback) ? fallback : '')
+  }
+  return stored || fallback
 }
 
 // The bundled UI origin does not host an API. Wait for login or QR setup.
@@ -124,8 +137,15 @@ export function needsServerAddress() {
 }
 
 export function setServerUrl(url) {
-  if (url !== getConfiguredServerUrl()) linkRoute.value = null
-  setLocalStorageItem(SERVER_URL_KEY, url)
+  if (url && !isServerAddress(url, { requireHttps: isNativePlatform() || isDesktopApp() })) {
+    throw new Error('Invalid server address. HTTPS required.')
+  }
+  if (url !== getConfiguredServerUrl()) {
+    linkRoute.value = null
+    if (isNativePlatform()) clearLegacyTokens()
+  }
+  if (url) setLocalStorageItem(SERVER_URL_KEY, url)
+  else localStorage.removeItem(SERVER_URL_KEY)
 }
 
 // Shared backend-URL builder used by both the auth store (OIDC login) and the

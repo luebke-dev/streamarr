@@ -356,6 +356,10 @@ pub fn begin_browser_login(
             .ok_or_else(|| "Es ist kein Profil eingerichtet.".to_string())?
     };
 
+    profile
+        .server
+        .validate()
+        .map_err(|error| error.to_string())?;
     if state_value.trim().is_empty() {
         return Err("Der Anmeldestatus darf nicht leer sein.".to_string());
     }

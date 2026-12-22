@@ -301,16 +301,6 @@ pub fn store_tokens(state: State<'_, AppState>, tokens: serde_json::Value) -> Re
     }
 }
 
-/// Handing the access token back to the page, for its own header building.
-///
-/// Deliberately only the *access* token, which is short-lived and which the page needs
-/// for its in-memory state. The refresh token stays in the shell: it is the long-lived
-/// credential, and it is the one worth protecting.
-#[tauri::command]
-pub fn stored_access_token(state: State<'_, AppState>) -> Result<Option<String>, String> {
-    current_access_token(&state)
-}
-
 /// Removes the stored tokens, for a logout initiated by the page.
 #[tauri::command]
 pub fn forget_tokens(state: State<'_, AppState>) -> Result<(), String> {

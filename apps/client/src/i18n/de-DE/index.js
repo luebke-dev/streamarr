@@ -1782,8 +1782,7 @@ export default {
     qrClose: 'Schließen',
     serverAddressLabel: 'Server-Adresse',
     serverAddressRequired: 'Server-Adresse ist erforderlich',
-    serverAddressInvalid:
-      'Bitte geben Sie eine gültige URL ein (z.B. https://streamarr.example.com)',
+    serverAddressInvalid: 'Gib eine gültige HTTPS-Adresse ein, etwa https://streamarr.example.com',
     serverAddressDetectedOrigin: 'Server an aktueller Adresse erkannt',
     serverAddressDetectedQr: 'Server via QR-Code erkannt',
     emailLabel: 'E-Mail',

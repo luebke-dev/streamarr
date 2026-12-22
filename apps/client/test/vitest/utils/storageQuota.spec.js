@@ -5,7 +5,12 @@ import {
   isQuotaExceededError,
   setLocalStorageItem,
 } from 'src/utils/storageQuota'
-import { saveAuthTokens, clearAuthTokens, getAccessToken, getRefreshToken } from 'src/utils/authStorage'
+import {
+  saveAuthTokens,
+  clearAuthTokens,
+  getAccessToken,
+  getRefreshToken,
+} from 'src/utils/authStorage'
 
 const originalLocalStorage = globalThis.localStorage
 
@@ -111,24 +116,27 @@ describe('setLocalStorageItem', () => {
     expect(storage.setItem).not.toHaveBeenCalled()
   })
 
-  it('lets native auth token storage recover from stale API cache entries', () => {
-    vi.stubGlobal('Capacitor', { isNativePlatform: () => true })
-    let calls = 0
-    const { store } = installLocalStorage(
-      {
-        [`${API_CACHE_STORAGE_PREFIX}v2:old`]: 'cached',
-      },
-      (backingStore, key, value) => {
-        calls += 1
-        if (calls === 1) throw quotaError()
-        backingStore.set(String(key), String(value))
+  it('keeps native tokens out of Web Storage even under quota pressure', async () => {
+    const saveSession = vi.fn().mockResolvedValue()
+    vi.stubGlobal('Capacitor', {
+      isNativePlatform: () => true,
+      getPlatform: () => 'android',
+      Plugins: { StreamarrPlayer: { readSession: vi.fn(), saveSession, clearSession: vi.fn() } },
+    })
+    const { storage } = installLocalStorage(
+      { 'streamarr-server-url': 'https://server.example' },
+      () => {
+        throw quotaError()
       },
     )
-
-    saveAuthTokens('access', 'refresh')
-
-    expect(store.has(`${API_CACHE_STORAGE_PREFIX}v2:old`)).toBe(false)
-    expect(store.get('access_token')).toBe('access')
-    expect(store.get('refresh_token')).toBe('refresh')
+    await saveAuthTokens('access', 'refresh')
+    expect(saveSession).toHaveBeenCalledWith({
+      server: 'https://server.example',
+      access: 'access',
+      refresh: 'refresh',
+    })
+    expect(getAccessToken()).toBe('access')
+    expect(getRefreshToken()).toBe('refresh')
+    expect(storage.setItem).not.toHaveBeenCalled()
   })
 })

@@ -21,6 +21,8 @@ Install a newer build over the existing app to preserve its data. Android requir
 
 ## Connect your phone
 
+Android requires HTTPS and a certificate trusted by the system. The app rejects plain HTTP and user-installed certificate authorities. If you previously used HTTP, enter your server’s HTTPS address and sign in again. The app protects saved sessions using Android Keystore.
+
 1. Enter the address of **your server** including `https://` and the port if required. On your phone, `localhost` points to the phone itself.
 2. [Sign in](account.md) with the method offered by your server. Allow notifications when Android prompts you.
 3. Open **Library** in the bottom bar for your libraries, lists and **Viewing History**. Use **Search** for a title across libraries.

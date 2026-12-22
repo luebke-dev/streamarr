@@ -78,27 +78,21 @@ impl ResolvedEndpoint {
         }
 
         let base = base_url.trim().trim_end_matches('/');
-        if base.is_empty() {
-            return Err(SessionError::NoEndpoint);
-        }
-
-        let url = if raw.starts_with("ws://") || raw.starts_with("wss://") {
-            // Already absolute. Left exactly as it is: the server may deliberately point at
-            // a different host (a relay), and "correcting" that would break it.
+        crate::profile::ServerAddress::new(base)
+            .validate()
+            .map_err(|_| SessionError::NoEndpoint)?;
+        // A Link relay can name a different origin, but tickets must always use TLS.
+        let url = if raw.starts_with("wss://") {
             raw.to_string()
-        } else if raw.starts_with("http://") || raw.starts_with("https://") {
-            // An `http(s)` URL where a websocket one belongs. The scheme is upgraded rather
-            // than rejected: the host is right, and only the transport differs.
-            upgrade_scheme(raw)
+        } else if let Some(endpoint) = raw.strip_prefix("https://") {
+            format!("wss://{endpoint}")
+        } else if raw.contains("://") || raw.starts_with("//") {
+            return Err(SessionError::NoEndpoint);
         } else {
-            // Relative. Resolved against the server, keeping the path intact.
-            let (scheme, host) = split_origin(base).ok_or(SessionError::NoEndpoint)?;
-            let path = if raw.starts_with('/') {
-                raw.to_string()
-            } else {
-                format!("/{raw}")
-            };
-            format!("{scheme}://{host}{path}")
+            let host = base
+                .strip_prefix("https://")
+                .ok_or(SessionError::NoEndpoint)?;
+            format!("wss://{host}/{}", raw.trim_start_matches('/'))
         };
 
         Ok(Self {
@@ -112,28 +106,6 @@ impl ResolvedEndpoint {
                 }
             },
         })
-    }
-}
-
-/// Turns an `http(s)` URL into its websocket equivalent.
-fn upgrade_scheme(url: &str) -> String {
-    if let Some(rest) = url.strip_prefix("https://") {
-        format!("wss://{rest}")
-    } else if let Some(rest) = url.strip_prefix("http://") {
-        format!("ws://{rest}")
-    } else {
-        url.to_string()
-    }
-}
-
-/// Splits an origin into its websocket scheme and authority.
-fn split_origin(base: &str) -> Option<(&'static str, &str)> {
-    if let Some(rest) = base.strip_prefix("https://") {
-        Some(("wss", rest))
-    } else if let Some(rest) = base.strip_prefix("http://") {
-        Some(("ws", rest))
-    } else {
-        None
     }
 }
 
@@ -478,12 +450,13 @@ mod tests {
     }
 
     #[test]
-    fn http_becomes_ws_and_https_becomes_wss() {
-        // A plaintext server must not be upgraded to `wss`: there is no certificate, and
-        // the handshake would fail with a confusing TLS error.
-        let plain = ResolvedEndpoint::from_launch("http://host.test", &launch("/ws")).unwrap();
-        assert_eq!(plain.url, "ws://host.test/ws");
-
+    fn rejects_cleartext_even_when_a_relay_is_supplied() {
+        for endpoint in ["/ws", "wss://other.example/ws"] {
+            assert!(ResolvedEndpoint::from_launch("http://host.test", &launch(endpoint)).is_err());
+        }
+        for endpoint in ["http://host.test/ws", "ws://host.test/ws", "//host.test/ws"] {
+            assert!(ResolvedEndpoint::from_launch("https://host.test", &launch(endpoint)).is_err());
+        }
         let secure = ResolvedEndpoint::from_launch("https://host.test", &launch("/ws")).unwrap();
         assert_eq!(secure.url, "wss://host.test/ws");
     }

@@ -29,7 +29,7 @@ pub const PROFILES_FILE: &str = "profiles.json";
 pub const MPV_CONFIG_FILE: &str = "mpv.conf";
 
 /// The default server address, used when a profile has none.
-pub const DEFAULT_SERVER_URL: &str = "http://localhost:3000";
+pub const DEFAULT_SERVER_URL: &str = "https://localhost:3000";
 
 /// A server address, optionally pinned to an IP address.
 ///
@@ -82,10 +82,16 @@ impl ServerAddress {
         let Some(parts) = split_url(&self.url) else {
             return Err(ProfileError::InvalidServerUrl(self.url.clone()));
         };
-        if parts.scheme != "http" && parts.scheme != "https" {
+        if parts.scheme != "https" {
             return Err(ProfileError::InvalidServerUrl(self.url.clone()));
         }
-        if parts.host.is_empty() {
+        if parts.host.is_empty()
+            || self
+                .url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            || self.url.contains(['?', '#', '\\'])
+        {
             return Err(ProfileError::InvalidServerUrl(self.url.clone()));
         }
         if let Some(pin) = &self.resolve_override {
@@ -134,7 +140,6 @@ fn split_url(url: &str) -> Option<UrlParts<'_>> {
     }
     let default_port = match scheme {
         "https" => 443,
-        "http" => 80,
         _ => return None,
     };
     // IPv6 literals are bracketed: [::1]:8443
@@ -348,8 +353,11 @@ pub enum ProfileError {
 impl fmt::Display for ProfileError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::InvalidServerUrl(url) => {
-                write!(f, "`{url}` ist keine gültige Server-Adresse")
+            Self::InvalidServerUrl(_) => {
+                write!(
+                    f,
+                    "Bitte eine gültige HTTPS-Adresse ohne Zugangsdaten eingeben."
+                )
             }
             Self::InvalidResolveOverride(pin) => {
                 write!(f, "`{pin}` ist keine gültige IP-Angabe (erwartet ip:port)")
@@ -438,9 +446,9 @@ impl ProfileStore {
 
     /// Selects a profile, if it exists.
     pub fn set_active(&mut self, id: &str) -> Result<(), ProfileError> {
-        if !self.profiles.iter().any(|p| p.id == id) {
-            return Err(ProfileError::NotFound(id.to_string()));
-        }
+        self.get(id)
+            .ok_or_else(|| ProfileError::NotFound(id.to_string()))?
+            .validate()?;
         self.active_id = Some(id.to_string());
         Ok(())
     }
@@ -459,9 +467,11 @@ impl ProfileStore {
     /// Callers that need a profile should not have to handle `None` by inventing a
     /// fallback server, which is how a request ends up at the wrong host.
     pub fn require_active(&self) -> Result<&Profile, ProfileError> {
-        self.active().ok_or_else(|| {
+        let profile = self.active().ok_or_else(|| {
             ProfileError::NotFound(self.active_id.clone().unwrap_or_else(|| "—".to_string()))
-        })
+        })?;
+        profile.validate()?;
+        Ok(profile)
     }
 
     /// Ensures the per-profile directory and mpv.conf exist.
@@ -533,15 +543,15 @@ mod tests {
     }
 
     #[test]
-    fn https_defaults_to_443_and_http_to_80() {
+    fn only_https_has_an_accepted_default_port() {
         assert_eq!(ServerAddress::new("https://host").port(), Some(443));
-        assert_eq!(ServerAddress::new("http://host").port(), Some(80));
+        assert_eq!(ServerAddress::new("http://host").port(), None);
     }
 
     #[test]
     fn explicit_ports_are_respected() {
         assert_eq!(ServerAddress::new("https://host:8443").port(), Some(8443));
-        assert_eq!(ServerAddress::new("http://host:8080").port(), Some(8080));
+        assert_eq!(ServerAddress::new("https://host:8080").port(), Some(8080));
     }
 
     #[test]
@@ -564,10 +574,14 @@ mod tests {
         for bad in [
             "",
             "streamarr.example.test", // no scheme
-            "ftp://host",             // wrong scheme
-            "https://",               // no host
-            "https://user:pw@host",   // userinfo is not supported
-            "https://host:notaport",  // bad port
+            "http://host",
+            "http://localhost:3000",
+            "https://host?key=value",
+            "https://host#fragment",
+            "ftp://host",            // wrong scheme
+            "https://",              // no host
+            "https://user:pw@host",  // userinfo is not supported
+            "https://host:notaport", // bad port
         ] {
             let addr = ServerAddress::new(bad);
             assert!(
