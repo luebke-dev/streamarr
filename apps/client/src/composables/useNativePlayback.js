@@ -205,6 +205,14 @@ export function useNativePlayback({
       }
       return
     }
+    // The native thread can fail before the start acknowledgement reaches JS.
+    // Only an explicit new start resets that error for the same item.
+    if (
+      name === 'player:started' &&
+      state.value.error &&
+      (!payload?.item_guid || state.value.itemGuid === payload.item_guid)
+    )
+      return
     state.value = reducePlayerEvent(state.value, name, payload)
     if (name === 'player:state' && typeof onProgress === 'function') {
       const { position, duration } = state.value
@@ -271,6 +279,17 @@ export function useNativePlayback({
   let qualityHeight = null
   let restarting = false
   let stopping = null
+  async function acceptStart(result) {
+    summary.value = result
+    if (state.value.error) {
+      const error = new Error(state.value.error)
+      await stop()
+      throw error
+    }
+    state.value = reducePlayerEvent(state.value, 'player:started', result)
+    return result
+  }
+
   async function start(itemGuid, startOverride = null, height = null, offlineKey = null) {
     // A previous episode may still occupy the last server transcode slot.
     if (stopping) await stopping
@@ -299,9 +318,7 @@ export function useNativePlayback({
         state.value = { ...state.value, active: false }
         return result
       }
-      summary.value = result
-      state.value = reducePlayerEvent(state.value, 'player:started', result)
-      return result
+      return await acceptStart(result)
     } catch (error) {
       // The message comes from the shell and already says what to do about it (the
       // diagnosis is produced where the failure is known).
@@ -329,11 +346,7 @@ export function useNativePlayback({
     lastReported = 0
     try {
       const result = await requirePlayer().open(stream)
-      summary.value = result
-      // The plugin answers with the same summary keys the desktop shell uses, so a shell
-      // that reports "resuming" and "transcoding" looks identical in the interface.
-      state.value = reducePlayerEvent(state.value, 'player:started', result)
-      return result
+      return await acceptStart(result)
     } catch (error) {
       state.value = { ...state.value, active: false, error: String(error?.message || error) }
       throw error

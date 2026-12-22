@@ -208,6 +208,16 @@ impl Default for PlayerOptions {
 }
 
 impl PlayerOptions {
+    /// Apply to network playback after user preferences. The embedded player
+    /// expects the complete option name, without command-line list modifiers.
+    pub fn require_https(&mut self) {
+        self.extra_args.extend([
+            "--tls-verify=yes".into(),
+            "--demuxer-lavf-o=protocol_blacklist=http".into(),
+            "--stream-lavf-o=protocol_blacklist=http".into(),
+        ]);
+    }
+
     /// The full argument list, without the URL.
     ///
     /// Pure so it can be tested without mpv. `--idle=yes` is what lets one process

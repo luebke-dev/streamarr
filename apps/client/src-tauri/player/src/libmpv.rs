@@ -347,6 +347,23 @@ mod handle_tests {
     // No GTK in a test binary, so `mpv_create` works — the ordering constraint that bites
     // in the app does not apply here, which is exactly why this test can exist at all.
     #[test]
+    fn embedded_player_accepts_the_network_policy_on_every_start() {
+        let mpv = Libmpv::create().unwrap();
+        let mut options = PlayerOptions::default();
+        options.require_https();
+        for _ in 0..2 {
+            mpv.apply_options(&option_pairs(&options)).unwrap();
+            assert_eq!(mpv.property_string("tls-verify").as_deref(), Some("yes"));
+            for key in ["demuxer-lavf-o", "stream-lavf-o"] {
+                assert!(mpv
+                    .property_string(key)
+                    .unwrap()
+                    .contains("protocol_blacklist=http"));
+            }
+        }
+    }
+
+    #[test]
     fn an_instance_takes_the_translated_options() {
         let mpv = Libmpv::create().expect("libmpv anlegbar");
 

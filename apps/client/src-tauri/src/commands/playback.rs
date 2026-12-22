@@ -614,11 +614,7 @@ fn start_player(
             return Err("Für die Wiedergabe ist HTTPS erforderlich.".into());
         }
         // Keep a redirect or nested playlist from falling back to plain HTTP.
-        options.extra_args.extend([
-            "--tls-verify=yes".into(),
-            "--demuxer-lavf-o-append=protocol_blacklist=http".into(),
-            "--stream-lavf-o-append=protocol_blacklist=http".into(),
-        ]);
+        options.require_https();
     }
     // A game overlay uses the game mixer. Restore the regular player's level
     // before loadfile so the first samples are already at the correct volume.
