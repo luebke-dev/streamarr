@@ -69,8 +69,7 @@
     {
       "matchManagers": [
         "helm-values",
-        "docker-compose",
-        "quadlet"
+        "docker-compose"
       ],
       "groupName": "service images"
     },

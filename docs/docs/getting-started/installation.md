@@ -183,14 +183,9 @@ Before moving to the new preview, check the following items.
 
 API port 8000 is internal. Point reverse proxies at port 3000. Existing development deployments with source mounts require a separate migration. Keep only one production Compose file in the project directory.
 
-
 ## Kubernetes (Helm)
 
 See the [Helm prerequisites and rendering example](../deployment/overview.md#kubernetes-helm). In particular, prepare access to the database before the first migration hook.
-
-## Podman quadlets
-
-The [Quadlet units](../deployment/overview.md#podman-quadlets) need their network file, an environment file and host-specific image and mount settings.
 
 ## Database migrations
 

@@ -14,7 +14,7 @@ Choose a component below or run the development stack on a dedicated Linux machi
 | `apps/client/` | Quasar 2 and Vue 3 for web, Tauri 2 desktop and Capacitor 7 mobile clients |
 | `services/lightrays/` | WebRTC game-streaming server (Rust, GStreamer) |
 | `services/downloaders/` | `torrent/` and `usenet/` Rust downloader services |
-| `deployment/` | Docker Compose, Helm chart, Podman quadlets, installer, backup tooling |
+| `deployment/` | Docker Compose, Helm chart, installer, backup tooling |
 | `images/` | FFmpeg, proxy configuration, Wine and RetroArch |
 | `tests/` | Browser and deployment tests across applications |
 | `tools/` | Release versioning and repository quality checks |
