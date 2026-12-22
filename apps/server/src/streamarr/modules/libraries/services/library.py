@@ -872,6 +872,13 @@ class LibraryService:
         library_guid: uuid.UUID,
     ):
         """Discover and reconcile one library, returning files and counters."""
+        from streamarr.modules.libraries.services.library_scanner import (
+            LibraryReconcileResult,
+            LibraryScanner,
+            claim_library_scan,
+        )
+
+        await claim_library_scan(self.db, library_guid)
         library = await self.get_library(library_guid)
         if not library:
             raise ValueError(f"Library not found: {library_guid}")
@@ -879,11 +886,6 @@ class LibraryService:
         plugin = self.get_plugin(library.type)
         if not plugin:
             raise ValueError(f"No plugin found for library type: {library.type}")
-
-        from streamarr.modules.libraries.services.library_scanner import (
-            LibraryReconcileResult,
-            LibraryScanner,
-        )
 
         discovered_files: list[dict[str, Any]] = []
         combined = LibraryReconcileResult()

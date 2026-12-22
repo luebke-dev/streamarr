@@ -422,6 +422,8 @@ class MediaFile(Base):
 
     __table_args__ = (
         Index("ix_media_file_library_identity", "library_guid", "identity_key"),
+        # Several episodes can share a file. Legacy, unclaimed rows have no library.
+        Index("uq_media_file_library_item_path", "library_guid", "media_item_guid", "file_path", unique=True),
     )
 
 

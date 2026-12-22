@@ -67,11 +67,11 @@ async def tick_media_library_scans() -> dict:
 )
 async def scan_changed_library(library_guid: str) -> dict:
     """Reconcile one watcher-affected library with a distributed lock."""
-    from streamarr.infrastructure.messaging.tick_lock import tick_lock
     from streamarr.modules.libraries.services.library_post_scan import (
         PostScanEnqueuers,
         dispatch_post_scan,
     )
+    from streamarr.modules.libraries.services.library_scanner import LibraryScanBusy
     from streamarr.modules.media.tasks import probe_media_file
     from streamarr.modules.metadata.tasks import (
         download_missing_subtitles,
@@ -80,31 +80,30 @@ async def scan_changed_library(library_guid: str) -> dict:
     )
 
     library_id = uuid.UUID(library_guid)
-    lock_key = f"library_scan:library:{library_id}:lock"
-    async with tick_lock(lock_key, ttl=3600, raise_on_error=True) as acquired:
-        if not acquired:
-            return {"status": "already_running"}
-        async with sessionmanager.session() as db:
-            service = LibraryService(db)
-            library = await service.get_library(library_id)
-            if not library or not library.enabled:
-                return {"status": "skipped"}
+    async with sessionmanager.session() as db:
+        service = LibraryService(db)
+        library = await service.get_library(library_id)
+        if not library or not library.enabled:
+            return {"status": "skipped"}
+        try:
             _files, result = await service.scan_library_with_result(library.guid)
-            await db.commit()
-            await dispatch_post_scan(
-                library,
-                result,
-                PostScanEnqueuers(
-                    probe=probe_media_file.kiq,
-                    identify=identify_scanned_media.kiq,
-                    metadata=refresh_media_item_metadata.kiq,
-                    subtitles=download_missing_subtitles.kiq,
-                    search_index=search_index_worker.reindex_media_item.kiq,
-                ),
-            )
-            return {
-                "status": "completed",
-                "added": result.added,
-                "updated": result.updated,
-                "removed": result.removed,
-            }
+        except LibraryScanBusy:
+            return {"status": "already_running"}
+        await db.commit()
+        await dispatch_post_scan(
+            library,
+            result,
+            PostScanEnqueuers(
+                probe=probe_media_file.kiq,
+                identify=identify_scanned_media.kiq,
+                metadata=refresh_media_item_metadata.kiq,
+                subtitles=download_missing_subtitles.kiq,
+                search_index=search_index_worker.reindex_media_item.kiq,
+            ),
+        )
+        return {
+            "status": "completed",
+            "added": result.added,
+            "updated": result.updated,
+            "removed": result.removed,
+        }

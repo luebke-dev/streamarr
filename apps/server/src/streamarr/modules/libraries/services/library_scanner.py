@@ -14,11 +14,13 @@ import uuid
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from itertools import batched
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import and_, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from streamarr.modules.artwork.services.artwork_storage import store_local_artwork
 from streamarr.modules.libraries.models.library import Library
@@ -56,6 +58,21 @@ class LibraryReconcileResult:
 
 class LibraryScanIncompleteError(RuntimeError):
     """Discovery did not produce a trustworthy complete snapshot."""
+
+
+class LibraryScanBusy(LibraryScanIncompleteError):
+    """Another scan owns the library snapshot until commit or rollback."""
+
+
+async def claim_library_scan(db: AsyncSession, library_guid: uuid.UUID) -> None:
+    """API, watcher and scheduled scans share the transaction that updates the library."""
+    if db.get_bind().dialect.name == "postgresql":
+        acquired = await db.scalar(
+            text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 0))"),
+            {"resource": f"streamarr.library_scan:{library_guid}"},
+        )
+        if not acquired:
+            raise LibraryScanBusy("A scan for this library is already running")
 
 
 def _key(value: object) -> str:
@@ -122,30 +139,27 @@ class LibraryScanner:
         resolved_paths = await asyncio.to_thread(
             self._check_discovery, root, [row.file_path for row in existing_files], bool(safe_entries)
         )
-        by_path = dict(zip(map(str, resolved_paths), existing_files, strict=True))
+        by_path = {}
+        for path, existing in zip(map(str, resolved_paths), existing_files, strict=True):
+            # Prefer an existing claim to an unassigned import of the same file.
+            if path not in by_path or existing.library_guid == library.guid:
+                by_path[path] = existing
         by_identity = self._rename_candidates(existing_files, current_paths)
         music = library.type.upper() == "MUSIC"
         if music:
             self.music = MusicCollection(self.db)
             track_files = Counter(row.media_item_guid for row in existing_files)
 
-        processed = set()
-        for entry, file, resolved in safe_entries:
-            if library.type.upper() == "GAMES":
-                if resolved in processed:
-                    result.skipped += 1
-                    continue
-                processed.add(resolved)
-            row = by_path.get(str(resolved))
-            if row is None:
-                row = by_identity.pop(file["identity_key"], None)
+        async for entry, file, resolved, row, item in self._match_files(
+            safe_entries, by_path, by_identity, result
+        ):
             if music:
                 entry = await inspect_track(entry, file, resolved, row)
                 entry["shared"] = bool(row and track_files[row.media_item_guid] > 1)
             if row is None:
                 await self._register_file(library, root, scan_id, result, entry, file, resolved)
             else:
-                await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row)
+                await self._refresh_file(library, root, scan_id, result, entry, file, resolved, row, item)
         if music:
             await self.music.media.set_missing_genres(self.music.genres)
         for row, original in zip(existing_files, resolved_paths, strict=True):
@@ -159,6 +173,35 @@ class LibraryScanner:
         # reconciliation together with its ActivityLog entry.
         await self.db.flush()
         return result
+
+    async def _match_files(self, entries, by_path, by_identity, result):
+        # Keep parent chains in the identity map only for this batch. File rows
+        # can outnumber titles by orders of magnitude in a long-lived library.
+        processed = set()
+        for batch in batched(entries, 256, strict=False):
+            matches = []
+            for entry, file, resolved in batch:
+                # A double episode may deliberately point at one physical file.
+                key = (resolved, entry.get("season"), entry.get("episode"))
+                if key in processed:
+                    result.skipped += 1
+                    continue
+                processed.add(key)
+                row = by_path.get(str(resolved))
+                if row is None:
+                    row = by_identity.pop(file["identity_key"], None)
+                matches.append((entry, file, resolved, row))
+            ids = {row.media_item_guid for *_, row in matches if row is not None}
+            items = {}
+            if ids:
+                rows = await self.db.scalars(
+                    select(MediaItem).where(MediaItem.guid.in_(ids)).options(
+                        selectinload(MediaItem.parent).selectinload(MediaItem.parent)
+                    )
+                )
+                items = {item.guid: item for item in rows}
+            for entry, file, resolved, row in matches:
+                yield entry, file, resolved, row, items.get(row.media_item_guid) if row else None
 
     @staticmethod
     def _discover(root, discovered, result):
@@ -240,7 +283,7 @@ class LibraryScanner:
                 )
         return [Path(path).resolve(strict=False) for path in paths]
 
-    async def _refresh_file(self, library, root, scan_id, result, entry, file, resolved, row):
+    async def _refresh_file(self, library, root, scan_id, result, entry, file, resolved, row, item):
         renamed = row.file_path != str(resolved)
         if renamed:
             row.file_path = str(resolved)
@@ -249,7 +292,6 @@ class LibraryScanner:
         row.library_root = str(root)
         row.last_seen_scan_id = scan_id
         changed = self._update_file(row, file) or renamed
-        item = await self.db.get(MediaItem, row.media_item_guid)
         if item:
             info = await asyncio.to_thread(self._enrich_local, entry, resolved, library.type)
             if library.type.upper() == "MUSIC" and item.media_type == MediaType.SONGS:
@@ -282,7 +324,7 @@ class LibraryScanner:
         path = str(resolved)
         item = await self._resolve_item(library.type, entry, Path(path))
 
-        # One row per path. `by_path` only holds rows this library already
+        # One row per library, media item and path. `by_path` only holds rows this library already
         # claims, so a file that appeared while an import was still moving it
         # in - or a row that another code path created for the same bytes -
         # could otherwise be registered a second time.

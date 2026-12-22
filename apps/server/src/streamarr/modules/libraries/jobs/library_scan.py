@@ -24,6 +24,7 @@ from streamarr.modules.libraries.services.library_post_scan import (
     PostScanEnqueuers,
     dispatch_post_scan,
 )
+from streamarr.modules.libraries.services.library_scanner import LibraryScanBusy
 from streamarr.modules.settings.services.store import SettingsService
 
 logger = logging.getLogger(__name__)
@@ -180,6 +181,8 @@ async def scan_libraries_impl(
                         logger.debug(
                             "Artwork warmup after scan failed", exc_info=True
                         )
+                except LibraryScanBusy:
+                    totals["libraries_skipped"] += 1
                 except Exception as exc:
                     await db.rollback()
                     totals["failed"] += 1
