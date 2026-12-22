@@ -3,9 +3,7 @@
 from __future__ import annotations
 
 import platform
-import re
 from datetime import UTC, datetime
-from importlib.metadata import PackageNotFoundError, version
 from ipaddress import ip_address
 
 from fastapi import APIRouter, Query, Request, Response
@@ -18,6 +16,7 @@ from streamarr.api.dependencies import (
     UserPermissionsDep,
 )
 from streamarr.core.config import connection_settings
+from streamarr.core.version import app_version
 from streamarr.infrastructure.cache.control import (
     artwork_cache_stats,
     cleanup_artwork_cache,
@@ -93,13 +92,6 @@ def _is_private_or_local(address: str | None) -> tuple[bool, bool]:
     return parsed.is_loopback, parsed.is_loopback or parsed.is_private
 
 
-def _app_version() -> str:
-    try:
-        return re.sub(r"(?<=\d)b(\d+)$", r"-beta.\1", version("streamarr"))
-    except PackageNotFoundError:
-        return "unknown"
-
-
 @router.get("/link-route")
 async def link_route(
     response: Response, user: CurrentUser, permissions: UserPermissionsDep
@@ -172,7 +164,7 @@ async def get_system_info(db: DatabaseSession, current_user: CurrentSuperuser):
     system_settings = await SettingsSections(db).get_system_settings()
     return {
         **_public_system_info(system_settings),
-        "version": _app_version(),
+        "version": app_version(),
         "app_url": system_settings["app_url"],
         "python_version": platform.python_version(),
         "platform": platform.platform(),
@@ -196,7 +188,7 @@ async def get_system_diagnostics(
     return SystemDiagnosticsResponse(
         generated_at=datetime.now(UTC),
         product_name="Streamarr",
-        version=_app_version(),
+        version=app_version(),
         python_version=platform.python_version(),
         platform=platform.platform(),
         database_configured=bool(connection_settings.database_url),

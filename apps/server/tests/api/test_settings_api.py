@@ -1,12 +1,8 @@
 """Tests for the Settings API endpoints (/api/settings/*)."""
 
-import pytest
 from httpx import AsyncClient
 
 from streamarr.modules.users.models.user import User
-
-from .conftest import auth_headers
-
 
 # ============================================================================
 # LIBRARIES SETTINGS
@@ -506,6 +502,26 @@ class TestSystemSettings:
         data = resp.json()
         assert "site_name" in data
         assert "locale" in data
+
+    async def test_desktop_update_policy_follows_installed_version(
+        self, client: AsyncClient, user_headers, admin_headers, monkeypatch
+    ):
+        from streamarr.core import version
+
+        monkeypatch.setattr(version, "version", lambda _: "2027.1.0b3")
+        expected = {"minimum": "2026.12.0-beta.2", "recommended": "2027.1.0-beta.3"}
+        response = await client.get("/api/settings/system", headers=user_headers)
+        assert response.json()["desktop_update"] == expected
+        # The recommendation and the download origin are never writable settings.
+        response = await client.put(
+            "/api/settings/system",
+            headers=admin_headers,
+            json={"site_name": "Library", "desktop_update": {"recommended": "2027.4.0"}},
+        )
+        assert response.json()["desktop_update"] == expected
+        monkeypatch.setattr(version, "version", lambda _: "2027.1.0")
+        response = await client.get("/api/settings/system", headers=user_headers)
+        assert response.json()["desktop_update"]["recommended"] == "2027.1.0"
 
     async def test_update_system_forbidden_for_user(
         self, client: AsyncClient, test_user: User, user_headers

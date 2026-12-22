@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
+from streamarr.core.version import app_version
 from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
 
 
@@ -208,10 +209,17 @@ class LyricsSettingsUpdate(BaseModel):
 
 
 # System settings
+class DesktopUpdatePolicy(BaseModel):
+    # Raise this floor only when a release breaks the desktop protocol.
+    minimum: str = "2026.12.0-beta.2"
+    recommended: str = Field(default_factory=app_version)
+
+
 class SystemSettingsResponse(BaseModel):
     site_name: str
     locale: str
     app_url: str = ""
+    desktop_update: DesktopUpdatePolicy = Field(default_factory=DesktopUpdatePolicy)
 
 
 class SystemSettingsUpdate(BaseModel):

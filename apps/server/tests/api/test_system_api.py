@@ -2,14 +2,14 @@
 
 from httpx import AsyncClient
 
-from streamarr.modules.admin.routes import system
+from streamarr.core import version as product
 from streamarr.modules.users.models.user import User
 
 
 def test_product_version_keeps_calver_beta_spelling(monkeypatch):
     for package, display in [("2026.12.0b10", "2026.12.0-beta.10"), ("2026.12.1", "2026.12.1")]:
-        monkeypatch.setattr(system, "version", lambda _name, value=package: value)
-        assert system._app_version() == display
+        monkeypatch.setattr(product, "version", lambda _name, value=package: value)
+        assert product.app_version() == display
 
 
 class TestSystemHealth:
@@ -47,6 +47,7 @@ class TestPublicSystemInfo:
         data = resp.json()
         assert data["product_name"] == "Streamarr"
         assert "version" not in data
+        assert "desktop_update" not in data
         assert "app_url" not in data
         assert data["site_name"] == "Streamarr"
         assert data["locale"]
