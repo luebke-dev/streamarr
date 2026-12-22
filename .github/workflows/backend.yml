@@ -11,6 +11,7 @@ on:
       - "services/downloaders/common/**"
       - "services/downloaders/usenet/**"
       - ".github/workflows/backend.yml"
+      - "codecov.yml"
   pull_request:
     paths:
       - "apps/server/**"
@@ -18,6 +19,7 @@ on:
       - "services/downloaders/common/**"
       - "services/downloaders/usenet/**"
       - ".github/workflows/backend.yml"
+      - "codecov.yml"
   workflow_dispatch:
 
 permissions:
@@ -127,8 +129,9 @@ jobs:
 
   test:
     name: pytest
-    outputs:
-      coverage: ${{ steps.coverage.outputs.percent }}
+    permissions:
+      contents: read
+      id-token: write
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -150,6 +153,8 @@ jobs:
           --health-retries 5
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           enable-cache: true
@@ -188,59 +193,12 @@ jobs:
           SECRET_KEY: github-actions-throwaway-secret-not-used-for-anything
           PYTEST_REDIS_URL: redis://localhost:6379/15
         run: uv run pytest -q --cov=streamarr --cov-precision=2 --cov-report=xml --cov-fail-under=80
-      - name: Read backend line coverage
-        id: coverage
-        run: |
-          percent=$(uv run --no-sync coverage report --format=total --precision=2)
-          echo "percent=$percent" >> "$GITHUB_OUTPUT"
-          echo "Backend line coverage **$percent%**" >> "$GITHUB_STEP_SUMMARY"
-
-  coverage:
-    name: Publish coverage badge
-    needs: [lint, test]
-    if: github.repository == 'luebke-dev/streamarr' && github.event_name == 'push' && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: read
-      contents: write
-    steps:
-      # No checkout or test code runs with the write token. Only publish the measured percentage.
-      - name: Update the badge on the badges branch
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PERCENT: ${{ needs.test.outputs.coverage }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$PERCENT" =~ ^([0-9]{1,2}\.[0-9]{2}|100\.00)$ ]]
-          api="repos/$GITHUB_REPOSITORY"
-          latest=$(gh api "$api/actions/workflows/backend.yml/runs?branch=main&event=push&per_page=1" --jq '.workflow_runs[0].id')
-          if [[ "$latest" != "$GITHUB_RUN_ID" ]]; then
-            echo "A newer backend run exists."
-            exit 0
-          fi
-
-          cat > badge.svg <<EOF
-          <svg xmlns="http://www.w3.org/2000/svg" width="158" height="20" role="img" aria-label="Backend coverage: $PERCENT%">
-            <title>Backend coverage: $PERCENT%</title>
-            <clipPath id="corners"><rect width="158" height="20" rx="3"/></clipPath>
-            <g clip-path="url(#corners)">
-              <rect width="106" height="20" fill="#555"/>
-              <rect x="106" width="52" height="20" fill="#168246"/>
-            </g>
-            <g fill="#fff" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11" text-anchor="middle">
-              <text x="53" y="14">backend coverage</text>
-              <text x="132" y="14">$PERCENT%</text>
-            </g>
-          </svg>
-          EOF
-
-          path="$api/contents/backend-coverage.svg"
-          current=$(gh api "$path?ref=badges" --jq '.sha')
-          if [[ "$current" == "$(git hash-object badge.svg)" ]]; then
-            echo "Coverage is unchanged."
-            exit 0
-          fi
-          gh api --silent --method PUT "$path" -f branch=badges -f sha="$current" \
-            -f message="ci: update backend coverage to $PERCENT%" -f content="$(base64 -w0 badge.svg)"
+      - name: Upload backend coverage to Codecov
+        if: github.repository == 'luebke-dev/streamarr'
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        with:
+          use_oidc: true
+          files: apps/server/coverage.xml
+          disable_search: true
+          disable_file_fixes: true
+          flags: backend
