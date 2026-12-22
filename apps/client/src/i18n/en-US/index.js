@@ -3270,7 +3270,6 @@ export default {
     downloaderUrl: 'Enter an HTTP or HTTPS address without credentials.',
     adopt: 'Use service',
     serviceUnavailable: 'Service unavailable',
-    internalServices: 'Built-in downloaders',
     advancedUsenet: 'Advanced settings',
     pipeline_requests: 'Requests per connection',
     max_concurrent_jobs: 'Simultaneous downloads',
@@ -3642,7 +3641,14 @@ export default {
   // Admin Downloaders Page
   adminDownloaders: {
     title: 'Downloaders',
-    subtitle: 'Manage and configure download clients',
+    subtitle: 'Set up Usenet and torrents or connect other download clients.',
+    nntpHost: 'NNTP host',
+    discoveryError: 'Could not check the built-in services.',
+    unknown: 'Configuration status unknown',
+    sort: 'Sort downloaders',
+    noResults: 'No downloaders match your search.',
+    verified: 'TLS with certificate verification',
+    unverified: 'TLS without certificate verification',
     addDownloader: 'Add Downloader',
     editDownloader: 'Edit Downloader',
 

@@ -8,7 +8,9 @@ An [indexer](indexers.md) finds releases. A downloader transfers the selected fi
 
 ## The built-in downloader services
 
-The current [Compose installation](../getting-started/installation.md#included-services) starts both services on its private network. Open **Administration → Downloaders** or **Extensions** during setup. Select **Check again** to refresh detection, then **Use service** to review and save a client. A detected service can wait for configuration without receiving any jobs.
+The [Compose installation](../getting-started/installation.md#included-services) starts both services on its private network. **Administration → Downloaders** and the **Extensions** step during setup show discovered and configured downloaders in one list. A configured client replaces the matching suggestion. Another client of the same type at a different address has its own entry.
+
+Use the refresh button to check availability. Select **Use service** to review and save a detected client. For a service you already use, open its actions menu to edit or remove it. Search and sorting appear for lists of four or more downloaders.
 
 | Service | Address inside the standard Compose network | Accepts |
 | --- | --- | --- |
@@ -19,7 +21,7 @@ The service addresses are for the server containers. Keep them private. You can 
 
 ### Usenet provider
 
-1. Expand **Usenet provider (NNTP)** in **Administration → Downloaders** or in **Extensions** during setup.
+1. In the **Streamarr Usenet** entry, expand **Usenet provider (NNTP)**. The client loads the provider settings when you open this form.
 2. Enter the NNTP host as a hostname, the provider’s port and TLS setting, your username and password, and the number of connections allowed by your plan.
 3. Under **Advanced settings**, choose the number of requests per connection and simultaneous downloads (1–16 each). Leave early extraction off if your archives need repair before extraction.
 4. Save and check the provider status. An indexer API key belongs on [Indexers](indexers.md). It cannot authenticate to the NNTP server.

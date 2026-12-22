@@ -1,6 +1,6 @@
 <template>
   <q-dialog v-model="showAddDialog" persistent>
-    <q-card dark style="width: 540px; max-width: 94vw">
+    <q-card flat bordered dark class="admin-card downloader-dialog">
       <q-card-section>
         <div class="text-h6">
           {{
@@ -10,7 +10,7 @@
       </q-card-section>
 
       <q-card-section class="q-pt-none">
-        <q-form ref="form" @submit="saveDownloader" class="q-gutter-md">
+        <q-form ref="form" @submit="saveDownloader" class="client-form">
           <!-- Label Field (always present) -->
           <q-input
             outlined
@@ -60,7 +60,7 @@
           </q-select>
 
           <!-- Dynamic Configuration Fields based on selected type's schema -->
-          <div v-if="selectedDownloaderType && currentConfigSchema">
+          <div v-if="selectedDownloaderType && currentConfigSchema" class="client-form">
             <div
               v-for="(fieldSchema, fieldName) in currentConfigSchema.properties"
               :key="fieldName"
@@ -139,15 +139,18 @@
         </q-form>
       </q-card-section>
 
-      <q-card-actions align="right" class="text-primary">
+      <q-card-actions align="right" class="q-pa-md">
         <q-btn
           flat
+          no-caps
           :label="$t('adminDownloaders.fields.cancel')"
           :disable="saving"
           @click="cancelEdit"
         />
         <q-btn
-          flat
+          unelevated
+          color="primary"
+          no-caps
           :label="$t('adminDownloaders.fields.save')"
           @click="form.submit()"
           :loading="saving"
@@ -394,3 +397,27 @@ async function saveDownloader() {
   }
 }
 </script>
+<style scoped lang="scss">
+.downloader-dialog {
+  width: 540px;
+  max-width: 94vw;
+  overflow-wrap: anywhere;
+  background: #101010;
+  :deep(.q-field__control),
+  .q-btn {
+    border-radius: 9px;
+  }
+  :deep(.q-field__bottom) {
+    position: static;
+    padding: 6px 2px 0;
+  }
+  :deep(.q-field--with-bottom) {
+    padding-bottom: 0;
+  }
+}
+.client-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+</style>

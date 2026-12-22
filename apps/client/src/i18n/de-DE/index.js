@@ -2920,7 +2920,6 @@ export default {
     downloaderUrl: 'Gib eine HTTP- oder HTTPS-Adresse ohne Zugangsdaten ein.',
     adopt: 'Übernehmen',
     serviceUnavailable: 'Dienst nicht erreichbar',
-    internalServices: 'Integrierte Downloader',
     advancedUsenet: 'Erweiterte Einstellungen',
     pipeline_requests: 'Anfragen pro Verbindung',
     max_concurrent_jobs: 'Gleichzeitige Downloads',
@@ -3666,7 +3665,14 @@ export default {
   // Admin Downloaders Page
   adminDownloaders: {
     title: 'Downloader',
-    subtitle: 'Download-Clients verwalten und konfigurieren',
+    subtitle: 'Richte Usenet und Torrents ein oder verbinde weitere Downloader.',
+    nntpHost: 'NNTP-Server',
+    discoveryError: 'Die integrierten Dienste konnten nicht geprüft werden.',
+    unknown: 'Einrichtungsstatus unbekannt',
+    sort: 'Downloader sortieren',
+    noResults: 'Kein Downloader passt zur Suche.',
+    verified: 'TLS mit Zertifikatsprüfung',
+    unverified: 'TLS ohne Zertifikatsprüfung',
     addDownloader: 'Downloader hinzufügen',
     editDownloader: 'Downloader bearbeiten',
 

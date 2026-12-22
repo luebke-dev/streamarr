@@ -69,7 +69,21 @@ export function useAdminCrudList({
     tableRef.value?.requestServerInteraction()
   }
 
-  // ---- Delete flow ----
+  return {
+    // table
+    tableRef,
+    rows,
+    filter,
+    loading,
+    pagination,
+    onRequest,
+    refresh,
+    ...useAdminDelete({ deleteItem, errorContext, refresh }),
+  }
+}
+
+/** Share confirmation and request state with responsive lists without a table. */
+export function useAdminDelete({ deleteItem, errorContext, refresh, onError }) {
   const showDeleteDialog = ref(false)
   const itemToDelete = ref(null)
   const deleting = ref(false)
@@ -80,7 +94,7 @@ export function useAdminCrudList({
   }
 
   async function performDelete() {
-    if (!itemToDelete.value || !deleteItem) return
+    if (deleting.value || !itemToDelete.value || !deleteItem) return
     deleting.value = true
     try {
       await deleteItem(itemToDelete.value)
@@ -88,36 +102,22 @@ export function useAdminCrudList({
       itemToDelete.value = null
       refresh()
     } catch (error) {
+      onError?.()
       logger.error(`Error deleting ${errorContext} item:`, error)
     } finally {
       deleting.value = false
     }
   }
 
-  return {
-    // table
-    tableRef,
-    rows,
-    filter,
-    loading,
-    pagination,
-    onRequest,
-    refresh,
-    // delete
-    showDeleteDialog,
-    itemToDelete,
-    deleting,
-    confirmDelete,
-    performDelete,
-  }
+  return { showDeleteDialog, itemToDelete, deleting, confirmDelete, performDelete }
 }
 
 /** Local lists have all rows available and need no server-side pagination. */
-export function useAdminNameFilter(rows) {
+export function useAdminNameFilter(rows, text = (row) => row.name) {
   const filter = ref('')
   const filteredRows = computed(() => {
     const query = filter.value?.toLowerCase()
-    return query ? rows.value.filter((row) => row.name.toLowerCase().includes(query)) : rows.value
+    return query ? rows.value.filter((row) => text(row).toLowerCase().includes(query)) : rows.value
   })
   return { filter, filteredRows }
 }

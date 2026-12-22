@@ -1,45 +1,132 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, it, expect, vi } from 'vitest'
-import InternalDownloaders from 'src/components/admin/InternalDownloaders.vue'
+import DownloadersPage from 'src/pages/admin/DownloadersPage.vue'
+import UsenetProvider from 'src/components/admin/UsenetProvider.vue'
 
 const svc = vi.hoisted(() => ({
   discoverInternalDownloaders: vi.fn(),
   getUsenetProvider: vi.fn(),
   saveUsenetProvider: vi.fn(),
+  listDownloaders: vi.fn(),
+  deleteDownloader: vi.fn(),
 }))
 vi.mock('src/services/acquisitionAdminService', () => svc)
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: vi.fn() }),
 }))
-vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key }) }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'en-US' } }) }))
 const torrent = {
   type: 'torrent_downloader',
+  label: 'Streamarr Torrent',
   host: 'http://torrent-downloader:3000',
   detected: true,
   ready: true,
 }
+const usenet = {
+  type: 'usenet_downloader',
+  label: 'Streamarr Usenet',
+  host: 'http://usenet-downloader:3000',
+  detected: true,
+  ready: true,
+}
 const account = { host: 'news.example.org', port: 563, tls: true, username: 'test', connections: 8 }
+const client = { ...usenet, host: usenet.host + '/', guid: 'registered' }
+const remote = { ...usenet, host: 'https://remote.example.org', label: 'Other', guid: 'remote' }
 
 beforeEach(() => {
   vi.resetAllMocks()
-  svc.discoverInternalDownloaders.mockResolvedValue([torrent])
+  svc.discoverInternalDownloaders.mockResolvedValue([usenet, torrent])
   svc.getUsenetProvider.mockResolvedValue(account)
+  svc.listDownloaders.mockResolvedValue([client])
 })
 
-it('shares discovery with setup and recognizes clients even when the table page is filtered', async () => {
-  const page = mount(InternalDownloaders, { props: { downloaders: [] } })
+async function list(embedded = true) {
+  const page = mount(DownloadersPage, {
+    props: { embedded },
+    global: {
+      stubs: {
+        QPage: { template: '<main><slot /></main>' },
+        DownloaderDialog: true,
+        ConfirmDeleteDialog: true,
+      },
+    },
+  })
   await flushPromises()
-  expect(page.vm.status(torrent)).toBe('setupGuide.detected')
-  await page.setProps({ downloaders: [{ ...torrent, host: torrent.host + '/' }] })
-  expect(page.vm.status(torrent)).toBe('setupGuide.connected')
-  expect(page.vm.status({ ...torrent, detected: false })).toBe('setupGuide.serviceUnavailable')
-  expect(page.vm.status({ ...torrent, ready: false })).toBe('setupGuide.providerSetup')
+  return page
+}
+
+it.each([true, false])(
+  'lists the configured service once and keeps other hosts of that type (setup %s)',
+  async (embedded) => {
+    svc.listDownloaders.mockResolvedValue([client, remote])
+    const page = await list(embedded)
+    expect(page.vm.rows).toHaveLength(3)
+    expect(page.findAll('.clients')).toHaveLength(1)
+    expect(page.findAll('.service-entry')).toHaveLength(3)
+    const [first, second] = page.vm.rows
+    expect(first.entry.guid).toBe(client.guid)
+    expect(page.vm.status(first.service, first.entry)).toBe('setupGuide.connected')
+    expect(page.vm.status(second.service, second.entry)).toBe('setupGuide.detected')
+    expect(page.vm.status({ ...torrent, detected: false })).toBe('setupGuide.serviceUnavailable')
+    expect(page.vm.status({ ...torrent, ready: false })).toBe('setupGuide.providerSetup')
+    expect(page.vm.rows[2].entry.guid).toBe(remote.guid)
+    expect(svc.listDownloaders).toHaveBeenCalledTimes(1)
+    expect(svc.getUsenetProvider).not.toHaveBeenCalled()
+    expect(page.find('table').exists()).toBe(false)
+    page.unmount()
+  },
+)
+
+it('keeps internal entries stable while sorting and searching other clients', async () => {
+  svc.listDownloaders.mockResolvedValue([
+    client,
+    remote,
+    { ...remote, host: remote.host + '-2', guid: 'remote2', label: 'Beta' },
+  ])
+  const page = await list()
+  page.vm.sort('label')
+  expect(page.vm.rows.map((r) => r.label)).toEqual([
+    'Beta',
+    'Other',
+    'Streamarr Torrent',
+    'Streamarr Usenet',
+  ])
+  page.vm.filter = 'BETA'
+  expect([...page.vm.matches]).toEqual(['remote2'])
+  page.vm.filter = 'Streamarr'
+  expect(page.vm.matches.size).toBe(2)
+  expect(page.vm.rows.find((r) => r.provider).entry.guid).toBe('registered')
+  page.unmount()
+})
+
+it('allows editing stored clients if discovery fails and never offers duplicate adoption on list failure', async () => {
+  svc.discoverInternalDownloaders.mockRejectedValueOnce(new Error('offline'))
+  const page = await list()
+  expect(page.vm.rows[0].entry.guid).toBe('registered')
+  svc.listDownloaders.mockRejectedValueOnce(new Error('offline'))
+  await page.vm.refreshServices()
+  expect(page.vm.configError).toBe(true)
+  expect(page.vm.status(torrent)).toBe('adminDownloaders.unknown')
+  expect(page.find('.adopt').exists()).toBe(false)
+  page.unmount()
+})
+
+it('rechecks service availability after removal without changing the provider', async () => {
+  const page = await list(false)
+  page.vm.confirmDelete(client)
+  svc.listDownloaders.mockResolvedValue([])
+  await page.vm.performDelete()
+  await flushPromises()
+  expect(svc.deleteDownloader).toHaveBeenCalledWith(client.guid)
+  expect(page.vm.rows[0].entry).toBeNull()
+  expect(svc.discoverInternalDownloaders).toHaveBeenCalledTimes(2)
+  expect(svc.saveUsenetProvider).not.toHaveBeenCalled()
   page.unmount()
 })
 
 it('can keep a saved password for tuning and clears a newly entered password after saving', async () => {
-  const page = mount(InternalDownloaders, { props: { downloaders: [] } })
+  const page = mount(UsenetProvider)
   await flushPromises()
   const vm = page.vm
   expect(vm.needsPassword).toBe(false)
@@ -49,10 +136,12 @@ it('can keep a saved password for tuning and clears a newly entered password aft
   expect(vm.form.port).toBe(119)
   expect(vm.needsPassword).toBe(true)
   vm.changeTls(true)
+  expect(vm.form.port).toBe(563)
   expect(vm.needsPassword).toBe(false)
   vm.form.username = 'changed'
   expect(vm.needsPassword).toBe(true)
   vm.form.password = 'temporary'
+
   svc.saveUsenetProvider.mockResolvedValue({
     ...account,
     username: 'changed',
@@ -65,17 +154,48 @@ it('can keep a saved password for tuning and clears a newly entered password aft
   expect(vm.form.password).toBe('')
   expect(vm.needsPassword).toBe(false)
   expect(vm.saveFailed).toBe(false)
-  expect(svc.discoverInternalDownloaders).toHaveBeenCalledTimes(2)
+  expect(page.emitted('saved')).toHaveLength(1)
   page.unmount()
 })
 
 it('keeps discovery available when the provider directory is missing and can retry', async () => {
   svc.getUsenetProvider.mockRejectedValueOnce(new Error('unmounted'))
-  const page = mount(InternalDownloaders, { props: { downloaders: [] } })
+  const page = await list()
+  expect(page.vm.rows).toHaveLength(2)
+  page.vm.providerOpen = true
   await flushPromises()
-  expect(page.vm.services).toEqual([torrent])
-  expect(page.vm.available).toBe(false)
-  await page.vm.refresh()
-  expect(page.vm.available).toBe(true)
+  const form = page.findComponent(UsenetProvider)
+  expect(form.vm.available).toBe(false)
+  await form.vm.refresh()
+  expect(form.vm.available).toBe(true)
+  page.unmount()
+})
+
+it('keeps unsaved credentials on service refresh and clears them when closing the inline editor', async () => {
+  const page = await list()
+  page.vm.providerOpen = true
+  await flushPromises()
+  const form = page.findComponent(UsenetProvider)
+  form.vm.form.password = 'temporary'
+  await page.vm.refreshServices()
+  expect(svc.getUsenetProvider).toHaveBeenCalledTimes(1)
+  expect(form.vm.form.password).toBe('temporary')
+  form.vm.$emit('close')
+  await flushPromises()
+  expect(page.findComponent(UsenetProvider).exists()).toBe(false)
+  page.vm.providerOpen = true
+  await flushPromises()
+  expect(page.findComponent(UsenetProvider).vm.form.password).toBe('')
+  page.unmount()
+})
+
+it('matches normalized service addresses but keeps a separate URL path distinct', async () => {
+  svc.listDownloaders.mockResolvedValue([
+    { ...client, host: 'HTTP://USENET-DOWNLOADER:3000/' },
+    { ...remote, host: usenet.host + '/other' },
+  ])
+  const page = await list(false)
+  expect(page.vm.rows.map((r) => r.entry?.guid)).toEqual(['registered', undefined, 'remote'])
+  expect(page.vm.rows.filter((r) => r.provider)).toHaveLength(1)
   page.unmount()
 })

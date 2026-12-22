@@ -28,21 +28,10 @@ export function useCachedClientPagination({ loadAll, matchFilter }) {
     return cache.filter((row) => matchFilter(row, needle))
   }
 
-  function applySort(arr, sortBy, descending) {
-    if (!sortBy) return arr
-    return [...arr].sort((a, b) => {
-      const av = a[sortBy]
-      const bv = b[sortBy]
-      if (av < bv) return descending ? 1 : -1
-      if (av > bv) return descending ? -1 : 1
-      return 0
-    })
-  }
-
   async function paginate({ page, rowsPerPage, sortBy, descending, filter }) {
     await ensureLoaded()
     const filtered = applyFilter(filter)
-    const sorted = applySort(filtered, sortBy, descending)
+    const sorted = sortClientRows(filtered, sortBy, descending)
     const start = (page - 1) * rowsPerPage
     const count = rowsPerPage === 0 ? sorted.length : rowsPerPage
     return {
@@ -57,4 +46,15 @@ export function useCachedClientPagination({ loadAll, matchFilter }) {
   }
 
   return { paginate, invalidate }
+}
+
+export function sortClientRows(arr, sortBy, descending) {
+  if (!sortBy) return arr
+  return [...arr].sort((a, b) => {
+    const av = a[sortBy]
+    const bv = b[sortBy]
+    if (av < bv) return descending ? 1 : -1
+    if (av > bv) return descending ? -1 : 1
+    return 0
+  })
 }
