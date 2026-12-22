@@ -16,10 +16,14 @@ from sqlalchemy import select
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.cache.redis_client import get_redis as _get_redis
 from streamarr.infrastructure.http.rate_limiter import check_and_record
+from streamarr.modules.computing.services.runners import (
+    Unavailable as RunnerUnavailable,
+)
 from streamarr.modules.devices.models.device import Device
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.media.services.media_access import require_media_play_access
+from streamarr.modules.playback.schemas.media_marker import PlayerMarker
 from streamarr.modules.playback.schemas.play_token import PlayTokenCreate, PlayTokenRead
 from streamarr.modules.playback.services.decision import (
     CodecNegotiationResult,
@@ -46,6 +50,12 @@ from streamarr.modules.playback.services.play import (
 )
 from streamarr.modules.playback.services.tokens import get_play_token_service
 from streamarr.modules.settings.services.sections import SettingsSections
+from streamarr.modules.transcoding.formats import (
+    TranscodingDisallowedError,
+    capped_resolution,
+    output_dimensions,
+    validate_codecs,
+)
 from streamarr.modules.transcoding.services.transcoding_session import (
     get_transcoding_session_service,
 )
@@ -351,20 +361,15 @@ async def _enqueue_episode_analysis(season_id: UUID, episode_id: UUID) -> None:
         raise
 
 
-def schedule_episode_analysis(item, markers: dict) -> None:
+def schedule_episode_analysis(item, markers: list[PlayerMarker]) -> None:
     if item.media_type != MediaType.EPISODES or not item.parent_guid:
         return
-    if markers.get("intro_start") is not None and markers.get("outro_start") is not None:
+    if {"intro", "outro"}.issubset(marker.marker_type for marker in markers):
         return
     _supervise_background_task(
         _enqueue_episode_analysis(item.parent_guid, item.guid),
         name="episode_marker_analysis",
     )
-
-
-async def _load_media_markers(db, media_id: UUID) -> dict:
-    markers = await MediaMarkerService(db).get_effective_markers(media_id)
-    return markers.model_dump()
 
 
 def _select_playback_streams(
@@ -498,7 +503,7 @@ class PlaybackSessionService:
         )
 
         if result.get("status") == "ready":
-            schedule_episode_analysis(media_item, result.get("markers") or {})
+            schedule_episode_analysis(media_item, result.get("markers") or [])
         return result
 
     async def _stream_playback_response(
@@ -715,7 +720,9 @@ class PlaybackSessionService:
             "height": 0,
             "audio_only": True,
             "message": "Ready to play",
-            "markers": await _load_media_markers(self.db, media_id),
+            "markers": await MediaMarkerService(self.db).get_effective_markers(
+                media_id
+            ),
         }
 
     async def _create_direct_play_token(
@@ -871,7 +878,9 @@ class PlaybackSessionService:
             "subtitle_stream_index": request.requested_subtitle_stream_index,
             "message": "Ready to play directly",
             "stream_info": decision.stream_info,
-            "markers": await _load_media_markers(self.db, media_id),
+            "markers": await MediaMarkerService(self.db).get_effective_markers(
+                media_id
+            ),
         }
 
     @staticmethod
@@ -1030,28 +1039,41 @@ class PlaybackSessionService:
         preferred_host: str | None = None,
     ) -> None:
         """Map both initial playback and seek decisions to the same HLS job."""
-        await start_transcode_container(
-            preferred_host=preferred_host,
-            db=self.db,
-            input_path=file.file_path,
-            hdr_source=_is_hdr_video(probe),
-            session_id=session_id,
-            start_position=position,
-            video_codec=codecs.video_codec,
-            audio_codec=codecs.audio_codec,
-            video_bitrate=video_bitrate,
-            audio_bitrate=audio_bitrate,
-            resolution=codecs.resolution,
-            audio_stream_index=selection.audio_stream_index,
-            subtitle_stream_index=selection.subtitle_stream_index,
-            burn_subtitles=selection.burn_subtitles,
-            user_guid=str(current_user.guid) if current_user else None,
-            user_name=self._user_display_name(current_user),
-            content_type=content_type,
-            content_id=str(media_id),
-            content_title=title,
-            audio_only=audio_only,
-        )
+        source_size = None
+        if not audio_only:
+            info = extract_source_info(probe, file)
+            source_size = output_dimensions(f"{info['width']}x{info['height']}")
+        try:
+            await start_transcode_container(
+                preferred_host=preferred_host,
+                source_size=source_size,
+                db=self.db,
+                input_path=file.file_path,
+                hdr_source=_is_hdr_video(probe),
+                session_id=session_id,
+                start_position=position,
+                video_codec=codecs.video_codec,
+                audio_codec=codecs.audio_codec,
+                video_bitrate=video_bitrate,
+                audio_bitrate=audio_bitrate,
+                resolution=codecs.resolution,
+                audio_stream_index=selection.audio_stream_index,
+                subtitle_stream_index=selection.subtitle_stream_index,
+                burn_subtitles=selection.burn_subtitles,
+                user_guid=str(current_user.guid) if current_user else None,
+                user_name=self._user_display_name(current_user),
+                content_type=content_type,
+                content_id=str(media_id),
+                content_title=title,
+                audio_only=audio_only,
+            )
+        except TranscodingDisallowedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except RunnerUnavailable as exc:
+            raise HTTPException(
+                status_code=503,
+                detail="No Lightrays host is available for this output format. Check host roles, codecs, resolution and capacity.",
+            ) from exc
 
     @staticmethod
     def _start_playback_background_tasks(
@@ -1095,7 +1117,9 @@ class PlaybackSessionService:
             "profile_id": request.profile_id,
             "device_guid": str(request.device.guid) if request.device else None,
             "device_id": request.device.device_id if request.device else None,
-            "playback_method": "transcode" if request.needs_transcode else "direct_stream",
+            "playback_method": "transcode"
+            if request.needs_transcode
+            else "direct_stream",
             "direct_stream": not request.needs_transcode,
             "duration": file.duration or 0,
             "start_position": request.start_position or 0,
@@ -1106,7 +1130,9 @@ class PlaybackSessionService:
             "subtitle_stream_index": selection.subtitle_stream_index,
             "message": "Ready to play",
             "stream_info": self._stream_info(request),
-            "markers": await _load_media_markers(self.db, request.media_id),
+            "markers": await MediaMarkerService(self.db).get_effective_markers(
+                request.media_id
+            ),
         }
 
     @staticmethod
@@ -1202,7 +1228,9 @@ class PlaybackSessionService:
         )
         if not audio_quality_result.audio_permitted:
             raise HTTPException(status_code=403, detail=audio_quality_result.denial_reason)
-        resolution = quality_result.client_max_resolution if request.resolution else None
+        resolution = capped_resolution(
+            request.resolution, quality_result.client_max_resolution
+        )
         return resolution, audio_quality_result.audio_codec or request.audio_codec, audio_quality_result.audio_bitrate
 
     async def _enforce_seek_policy(
@@ -1217,7 +1245,12 @@ class PlaybackSessionService:
                 detail="Transcoding is disabled by the administrator; seek requires it.",
             )
         await self._enforce_seek_quarantine(media_id)
-        self._enforce_allowed_seek_codecs(request, context.transcoding_settings)
+        try:
+            validate_codecs(
+                context.transcoding_settings, request.video_codec, request.audio_codec
+            )
+        except TranscodingDisallowedError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         needs_transcode = (
             request.video_codec not in ("copy", None)
             or request.audio_codec not in ("copy", None)
@@ -1242,32 +1275,6 @@ class PlaybackSessionService:
                     "Transcoding for this title is temporarily blocked "
                     f"({quarantine_reason}). Please try again in a few minutes."
                 ),
-            )
-
-    @staticmethod
-    def _enforce_allowed_seek_codecs(
-        request: SeekMediaRequest,
-        transcoding_settings: dict,
-    ) -> None:
-        allowed_video = transcoding_settings.get("allowed_video_codecs") or []
-        allowed_audio = transcoding_settings.get("allowed_audio_codecs") or []
-        if (
-            request.video_codec not in ("copy", None)
-            and allowed_video
-            and request.video_codec not in allowed_video
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail=f"Video codec '{request.video_codec}' is not allowed by the server.",
-            )
-        if (
-            request.audio_codec not in ("copy", None)
-            and allowed_audio
-            and request.audio_codec not in allowed_audio
-        ):
-            raise HTTPException(
-                status_code=403,
-                detail=f"Audio codec '{request.audio_codec}' is not allowed by the server.",
             )
 
     @staticmethod

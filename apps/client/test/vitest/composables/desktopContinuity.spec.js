@@ -29,7 +29,7 @@ function playback(recoveryHeight) {
     useDesktopContinuity({
       recoveryHeight,
       guid: ref('a'),
-      markers: ref({ credits_start: 1350 }),
+      markers: ref([{ marker_type: 'credits', start: 1350 }]),
       next: () => 'b',
       enabled: () => true,
       player,
@@ -44,7 +44,10 @@ function playback(recoveryHeight) {
 }
 describe('desktop episode continuity', () => {
   it('starts before each potentially skippable marker and falls back to the end', () => {
-    const m = { outro_start: 1000, credits_start: 1200 }
+    const m = [
+      { marker_type: 'outro', start: 1000 },
+      { marker_type: 'credits', start: 1200 },
+    ]
     expect(preloadWindow(1500, 974, m)).toBe(false)
     expect(preloadWindow(1500, 975, m)).toBe(true)
     expect(preloadWindow(1500, 1175, m)).toBe(true)

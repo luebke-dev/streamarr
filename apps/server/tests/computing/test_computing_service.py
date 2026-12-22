@@ -11,6 +11,9 @@ from jose import jwt
 from pydantic import ValidationError
 
 from streamarr.modules.computing.services import computing, runners
+from streamarr.modules.transcoding.formats import TranscodingDisallowedError
+from streamarr.modules.transcoding.jobs.playback import TranscodeMonitorWorker
+from streamarr.modules.transcoding.schemas.transcoding import TranscodingSession
 from streamarr.modules.transcoding.services import transcoding_session as sessions
 from tests.computing.fixtures import capabilities, gpu, node
 
@@ -71,6 +74,31 @@ def test_endpoint_normalization(name):
 def test_policy_is_scoped_and_typed(bad):
     with pytest.raises(ValidationError):
         runners.Policy(id="default", **bad)
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        {"thread_count": -1},
+        {"thread_count": 129},
+        {"thread_count": False},
+        {"hls_segment_duration": 1},
+        {"hls_segment_duration": 61},
+        {"default_crf": 52},
+        {"default_crf": -1},
+        {"max_resolution": "1920x1080"},
+        {"allowed_video_codecs": []},
+        {"allowed_video_codecs": ["unknown"]},
+        {"allowed_audio_codecs": ["aac", "aac"]},
+        {"ffmpeg_image": "lscr.io/linuxserver/ffmpeg-foreign:latest"},
+        {"ffmpeg_image": "lscr.io/linuxserver/ffmpeg:bad..tag"},
+        {"ffmpeg_image": "lscr.io/linuxserver/ffmpeg@sha256:123"},
+        {"extra_flags": "extra"},
+    ],
+)
+def test_invalid_transcoding_policy(values):
+    with pytest.raises(ValidationError):
+        node(transcoding=values)
 
 
 def test_secrets_and_tickets_are_bound_to_node_and_scope():
@@ -166,6 +194,96 @@ async def test_rejection_before_start_can_be_reassigned(
 
 
 @pytest.mark.asyncio
+async def test_tuning_is_isolated_across_retries(runner_pool, monkeypatch):
+    image = "lscr.io/linuxserver/ffmpeg:7"
+    first = runner_pool(
+        node(transcoding={"thread_count": 0, "default_crf": 0, "ffmpeg_image": image}),
+        capabilities(),
+    )
+    standby = runner_pool(
+        node("b", transcoding={"hls_segment_duration": 2}), capabilities()
+    )
+    request = AsyncMock(side_effect=[http_error(429), httpx.Response(201)])
+    monkeypatch.setattr(runners.Host, "request", request)
+    hls = {"thread_count": 10, "hls_time": 6, "default_crf": 21}
+    default_image = "lscr.io/linuxserver/ffmpeg:latest"
+    body = {"image": default_image, "hls": hls.copy()}
+    host, _ = await runners.dispatch("video", "jobs", body, preferred=first.id)
+    assert host is standby
+    a, b = [call.kwargs["json"] for call in request.await_args_list]
+    assert a["hls"] == hls | {"thread_count": 0, "default_crf": 0}
+    assert a["image"] == image
+    assert b["hls"] == hls | {"hls_time": 2}
+    assert b["image"] == default_image
+    assert body == {"image": default_image, "hls": hls}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("video", "audio", "output", "source", "accepted"),
+    [
+        ("hevc", "aac", "1920x1080", (3840, 2160), True),
+        ("hevc", "copy", "1080p", None, True),
+        ("hevc", "aac", None, (1080, 1920), True),
+        ("hevc", "aac", None, (3840, 2160), False),
+        ("hevc", "aac", None, None, False),
+        ("hevc", "aac", "2560x1080", None, False),
+        ("hevc", "aac", "1440p", (1920, 1080), False),
+        ("hevc", "aac", "bad", (1920, 1080), False),
+        ("av1", "aac", "1280x720", None, False),
+        ("hevc", "opus", "1280x720", None, False),
+        ("copy", "aac", None, (3840, 2160), True),
+        ("copy", "mp3", None, None, False),
+    ],
+)
+async def test_preferred_host_respects_real_encoder_output(
+    runner_pool, monkeypatch, video, audio, output, source, accepted
+):
+    preferred = runner_pool(
+        node(
+            transcoding={
+                "allowed_video_codecs": ["h265"],
+                "allowed_audio_codecs": ["aac"],
+                "max_resolution": "1080p",
+            }
+        ),
+        capabilities(),
+    )
+    alternate = runner_pool(node("b"), capabilities())
+    request = AsyncMock(return_value=httpx.Response(201))
+    monkeypatch.setattr(runners.Host, "request", request)
+    hls = {"video_codec": video, "audio_codec": audio, "resolution": output}
+    host, _ = await runners.dispatch(
+        "video",
+        "jobs",
+        {"hls": hls},
+        preferred=preferred.id,
+        codec=video,
+        source_size=source,
+    )
+    assert host is (preferred if accepted else alternate)
+    request.assert_awaited_once()
+    assert request.await_args.kwargs["json"]["hls"] == hls
+
+
+@pytest.mark.asyncio
+async def test_no_matching_runner_never_submits_or_affects_file_delivery(
+    runner_pool, monkeypatch
+):
+    host = runner_pool(
+        node(transcoding={"allowed_video_codecs": ["av1"]}), capabilities()
+    )
+    request = AsyncMock(return_value=httpx.Response(200))
+    monkeypatch.setattr(runners.Host, "request", request)
+    assert not await runners.candidates("video", codec="hevc")
+    with pytest.raises(runners.Unavailable):
+        await runners.dispatch("video", "jobs", {"hls": {"video_codec": "h264"}})
+    request.assert_not_called()
+    assert (await runners.dispatch("files", "files", {}))[0] is host
+    assert request.await_args.kwargs["json"] == {}
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "error",
     [httpx.ReadTimeout("unknown"), http_error(409), httpx.WriteError("uncertain")],
@@ -234,6 +352,73 @@ def launch_spec():
         "burn_subtitles": True,
         "hdr_source": True,
     }
+
+
+@pytest.mark.asyncio
+async def test_recovery_checks_original_dimensions_and_reapplies_the_new_hosts_policy(
+    runner_pool, monkeypatch, launch_spec
+):
+    a = runner_pool(
+        node(transcoding={"thread_count": 4, "max_resolution": "1080p"}), capabilities()
+    )
+    b = runner_pool(
+        node("b", transcoding={"default_crf": 18, "max_resolution": "4k"}),
+        capabilities(),
+    )
+    monkeypatch.setattr(
+        computing.SettingsSections,
+        "get_transcoding_settings",
+        AsyncMock(return_value={"thread_count": 8, "default_crf": 24}),
+    )
+    request = AsyncMock(
+        side_effect=[
+            httpx.Response(201, json={"task_id": uuid.uuid4().hex}) for _ in range(2)
+        ]
+    )
+    monkeypatch.setattr(runners.Host, "request", request)
+    record = AsyncMock()
+    with patch.object(sessions, "get_transcoding_session_service", return_value=record):
+        async with computing.ComputingService(object()) as worker:
+            await worker.start_transcoding(
+                **(
+                    launch_spec
+                    | {
+                        "resolution": None,
+                        "video_bitrate": None,
+                        "source_size": (1920, 1080),
+                        "preferred_host": a.id,
+                    }
+                )
+            )
+        session = TranscodingSession.model_validate(
+            record.create_session.await_args.args[0].model_dump(mode="json")
+        )
+        assert session.runner_id == a.id
+        assert session.source_size == (1920, 1080)
+        a.policy.transcoding.max_resolution = "720p"
+        await TranscodeMonitorWorker._restart_fn(object())(session)
+    assert record.create_session.await_args.args[0].runner_id == b.id
+    before, after = [call.kwargs["json"]["hls"] for call in request.await_args_list]
+    assert before["thread_count"] == 4 and before["default_crf"] == 24
+    assert after["thread_count"] == 8 and after["default_crf"] == 18
+    assert "source_size" not in after
+
+
+@pytest.mark.asyncio
+async def test_subtitle_burn_cannot_expand_server_codec_permissions(
+    monkeypatch, launch_spec
+):
+    monkeypatch.setattr(
+        computing.SettingsSections,
+        "get_transcoding_settings",
+        AsyncMock(return_value={"allowed_video_codecs": ["h265"]}),
+    )
+    dispatch = AsyncMock()
+    monkeypatch.setattr(runners, "dispatch", dispatch)
+    async with computing.ComputingService(object()) as worker:
+        with pytest.raises(TranscodingDisallowedError):
+            await worker.start_transcoding(**(launch_spec | {"video_codec": "copy"}))
+    dispatch.assert_not_called()
 
 
 @pytest.mark.asyncio

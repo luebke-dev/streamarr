@@ -2,6 +2,7 @@ import { onScopeDispose, ref, watch } from 'vue'
 import { getNativePlayer } from 'src/services/nativePlayer'
 
 import { playbackRetryDelays as desktopRetryDelays } from './usePlaybackRetry'
+import { seekRegions } from './useSeekTimeline'
 export { desktopRetryDelays }
 
 // Own exactly one pending episode. Rust removes it on consumption, so an
@@ -9,8 +10,10 @@ export { desktopRetryDelays }
 export function preloadWindow(duration, position, markers, rate = 1) {
   if (!(duration > position) || !(position >= 0)) return false
   const lead = 25 * Math.max(1, rate)
-  return [duration, markers?.outro_start, markers?.credits_start].some(
-    (start) => start > 0 && start <= duration && position >= start - lead && position <= start + 5,
+  const near = (start) => start > 0 && position >= start - lead && position <= start + 5
+  return (
+    near(duration) ||
+    seekRegions(markers, duration).some(({ type, start }) => type !== 'intro' && near(start))
   )
 }
 export function useDesktopContinuity({

@@ -186,11 +186,6 @@ const groups = [
   {
     key: 'adminMenu.playbackStreaming',
     items: [
-      {
-        to: '/admin/transcoding',
-        label: 'adminMenu.transcoding',
-        icon: 'mdi-file-arrow-left-right',
-      },
       { to: '/admin/lightrays', label: 'adminMenu.lightrays', icon: 'mdi-server-network' },
       {
         to: '/admin/game-profiles',

@@ -453,7 +453,7 @@ const {
     contentType.value === 'episode' ? contentInfo.value?.show_guid || uuid.value : uuid.value
   return { typePrefix, guid: guidToUse }
 })
-const markers = ref(null) // { intro_start, intro_end, outro_start, outro_end, credits_start, credits_end }
+const markers = ref(null)
 const playbackPrefs = ref(null) // { skip_intro_mode, skip_outro_mode, skip_credits_mode }
 
 const { activeIntroMarker, showSkipIntro, creditsTarget, skipAction, skipToPosition } =

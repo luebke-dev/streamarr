@@ -1,8 +1,10 @@
 """Pydantic schemas for Settings API."""
 
-from pydantic import BaseModel, Field
+from typing import Literal
 
-from streamarr.infrastructure.storage import HLS_ROOT
+from pydantic import BaseModel, Field, field_validator
+
+from streamarr.modules.transcoding.formats import VIDEO_SIZES, resolution_name
 
 
 # Subscription settings
@@ -109,8 +111,6 @@ class OIDCSettingsUpdate(BaseModel):
 class TranscodingSettingsResponse(BaseModel):
     enabled: bool
     max_resolution: str
-    hardware_acceleration: bool
-    hardware_acceleration_device: str | None
     ffmpeg_image: str
     allowed_video_codecs: list[str]
     allowed_audio_codecs: list[str]
@@ -119,27 +119,58 @@ class TranscodingSettingsResponse(BaseModel):
     default_crf: int
     hls_segment_duration: int
     thread_count: int
-    temp_path: str = str(HLS_ROOT)
     max_concurrent_transcodes: int
     prefer_compatible_codecs: bool
     #: Budget for cached seek-bar thumbnails, in GB. 0 = unlimited.
     trickplay_cache_max_gb: float
 
 
-class TranscodingSettingsUpdate(BaseModel):
-    enabled: bool | None = None
+class TranscodingOptions(BaseModel, extra="forbid"):
+    """Bounds shared by global playback defaults and individual host policies."""
+
     max_resolution: str | None = None
-    hardware_acceleration: bool | None = None
-    hardware_acceleration_device: str | None = None
-    ffmpeg_image: str | None = None
-    allowed_video_codecs: list[str] | None = None
-    allowed_audio_codecs: list[str] | None = None
+    allowed_video_codecs: list[Literal["h264", "h265", "av1", "vp9"]] | None = None
+    allowed_audio_codecs: list[Literal["aac", "opus", "mp3"]] | None = None
+    thread_count: int | None = Field(default=None, ge=0, le=128, strict=True)
+    default_crf: int | None = Field(default=None, ge=0, le=51, strict=True)
+    hls_segment_duration: int | None = Field(default=None, ge=2, le=60, strict=True)
+    # Lightrays only accepts the LinuxServer image for isolated transcodes.
+    ffmpeg_image: str | None = Field(
+        default=None,
+        max_length=255,
+        pattern=r"^lscr\.io/linuxserver/ffmpeg(:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127})?(@sha256:[0-9a-f]{64})?$",
+    )
+
+    @field_validator("ffmpeg_image")
+    @classmethod
+    def valid_image(cls, image: str | None) -> str | None:
+        if image and ".." in image:
+            raise ValueError("Invalid FFmpeg tag")
+        return image
+
+    @field_validator("max_resolution")
+    @classmethod
+    def known_size(cls, value):
+        if value is None:
+            return None
+        name = resolution_name(value)
+        if name not in VIDEO_SIZES:
+            raise ValueError("Unknown transcoding resolution")
+        return name
+
+    @field_validator("allowed_video_codecs", "allowed_audio_codecs")
+    @classmethod
+    def unique_codecs(cls, value):
+        if value is not None and len(value) != len(set(value)):
+            raise ValueError("Duplicate codec")
+        return value
+
+
+class TranscodingSettingsUpdate(TranscodingOptions):
+    enabled: bool | None = None
     default_video_bitrate: str | None = None
     default_audio_bitrate: str | None = None
-    default_crf: int | None = None
-    hls_segment_duration: int | None = None
-    thread_count: int | None = None
-    max_concurrent_transcodes: int | None = None
+    max_concurrent_transcodes: int | None = Field(default=None, ge=0, strict=True)
     prefer_compatible_codecs: bool | None = None
     trickplay_cache_max_gb: float | None = Field(default=None, ge=0, le=1000)
 

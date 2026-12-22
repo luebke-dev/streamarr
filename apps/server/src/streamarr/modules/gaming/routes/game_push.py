@@ -8,6 +8,7 @@ from uuid import UUID
 from fastapi import (
     APIRouter,
     HTTPException,
+    Query,
     Request,
     Response,
     WebSocket,
@@ -123,20 +124,17 @@ async def media_card(
     request: Request,
     session: DatabaseSession,
     response: Response,
-    local_device: str | None = None,
+    local_device: str = Query(min_length=1, max_length=255, pattern=r"\S"),
 ):
     response.headers["Cache-Control"] = "private, no-store"
     owner = await _owner(request, session, "media")
-    alerts = await game_push.pending_logins(_token(request)) if local_device else []
+    alerts = await game_push.pending_logins(_token(request))
     extra = {"sign_ins": alerts} if alerts else {}
-    online = get_websocket_manager().get_connected_device_ids_for_user(owner)
-    # Older clients understand one desktop card and cannot exclude themselves.
-    if local_device:
-        online = set(online) - {local_device}
-    else:
-        online = {key for key in online if key.startswith("desktop-")}
+    online = set(get_websocket_manager().get_connected_device_ids_for_user(owner)) - {
+        local_device
+    }
     if not online:
-        return {"sessions": [], **extra} if local_device else {}
+        return {"sessions": [], **extra}
     user = await session.get(User, UUID(owner))
     permissions = await PermissionService(session).resolve_user_permissions(user.guid)
     rows = await session.execute(
@@ -179,9 +177,7 @@ async def media_card(
                 "commands": capabilities.get("supported_commands", []),
             }
         )
-    if local_device:
-        return {"sessions": cards, **extra}
-    return cards[0] if cards else {}
+    return {"sessions": cards, **extra}
 
 
 async def _listen(websocket: WebSocket, owner: str, events):

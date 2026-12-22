@@ -297,8 +297,8 @@ class TestTranscodingSettings:
 
         assert result["enabled"] is False
         assert result["max_resolution"] == "1080p"
-        assert result["hardware_acceleration"] is False
-        assert result["hardware_acceleration_device"] is None
+        assert "hardware_acceleration" not in result
+        assert "hardware_acceleration_device" not in result
         assert result["ffmpeg_image"] == "lscr.io/linuxserver/ffmpeg:latest"
 
     @pytest.mark.asyncio
@@ -309,16 +309,12 @@ class TestTranscodingSettings:
         result = await system_settings.update_transcoding_settings(
             enabled=True,
             max_resolution="4k",
-            hardware_acceleration=True,
-            hardware_acceleration_device="/dev/dri/renderD128",
-            ffmpeg_image="custom/ffmpeg:7.0",
+            ffmpeg_image="lscr.io/linuxserver/ffmpeg:7.0",
         )
 
         assert result["enabled"] is True
         assert result["max_resolution"] == "4k"
-        assert result["hardware_acceleration"] is True
-        assert result["hardware_acceleration_device"] == "/dev/dri/renderD128"
-        assert result["ffmpeg_image"] == "custom/ffmpeg:7.0"
+        assert result["ffmpeg_image"] == "lscr.io/linuxserver/ffmpeg:7.0"
 
 
 class TestInviteSettings:

@@ -4,18 +4,26 @@ import { ref, nextTick } from 'vue'
 import { useSkipMarkers } from 'src/composables/useSkipMarkers'
 
 function player(mode = 'auto') {
-  const playbackPrefs = ref(mode && {
-    skip_intro_mode: mode, skip_outro_mode: mode, skip_credits_mode: mode,
-  })
+  const playbackPrefs = ref(
+    mode && {
+      skip_intro_mode: mode,
+      skip_outro_mode: mode,
+      skip_credits_mode: mode,
+    },
+  )
   const streamPosition = ref(0)
-  const markers = ref({
-    markers: [{ marker_type: 'intro', start: 121.2, end: 152.3 }],
-    outro_start: 2611.1, outro_end: 2650.1,
-  })
+  const markers = ref([
+    { marker_type: 'intro', start: 121.2, end: 152.3 },
+    { marker_type: 'outro', start: 2611.1, end: 2650.1 },
+  ])
   const onSkip = vi.fn()
   const controls = useSkipMarkers({
-    markers, playbackPrefs, streamPosition, onSkip,
-    transcodeStartPosition: ref(0), videoDuration: ref(2650.112),
+    markers,
+    playbackPrefs,
+    streamPosition,
+    onSkip,
+    transcodeStartPosition: ref(0),
+    videoDuration: ref(2650.112),
   })
   return { ...controls, markers, streamPosition, playbackPrefs, onSkip }
 }
@@ -41,7 +49,7 @@ describe('automatic playback skips', () => {
 
   it('skips a movie credits marker without an episode outro', async () => {
     const p = player()
-    p.markers.value = { credits_start: 2500, credits_end: 2650.1 }
+    p.markers.value = [{ marker_type: 'credits', start: 2500, end: 2650.1 }]
     p.streamPosition.value = 2501
     await nextTick()
     expect(p.onSkip.mock.calls).toEqual([[2650.112]])
@@ -49,7 +57,7 @@ describe('automatic playback skips', () => {
 
   it('skips movie credits only once even with an overlapping outro', async () => {
     const p = player()
-    p.markers.value.credits_start = 2611.1
+    p.markers.value.push({ marker_type: 'credits', start: 2611.1 })
     p.streamPosition.value = 2612
     await nextTick()
     expect(p.onSkip.mock.calls).toEqual([[2650.112]])
@@ -57,13 +65,13 @@ describe('automatic playback skips', () => {
 
   it('preserves a scene following a short outro', async () => {
     const p = player()
-    p.markers.value.outro_end = 2630
+    p.markers.value[1].end = 2630
     p.streamPosition.value = 2612
     await nextTick()
     expect(p.onSkip).toHaveBeenCalledWith(2630)
   })
 
-  it.each(['button', 'disabled'])('does not seek in %s mode', async mode => {
+  it.each(['button', 'disabled'])('does not seek in %s mode', async (mode) => {
     const p = player(mode)
     p.streamPosition.value = 130
     await nextTick()
@@ -74,7 +82,11 @@ describe('automatic playback skips', () => {
 
 describe('shared credits controls', () => {
   it('keeps different legacy settings until the user selects a shared value', () => {
-    const old = { skip_intro_mode: 'auto', skip_credits_mode: 'button', skip_outro_mode: 'disabled' }
+    const old = {
+      skip_intro_mode: 'auto',
+      skip_credits_mode: 'button',
+      skip_outro_mode: 'disabled',
+    }
     expect(creditsMode(old)).toBeNull()
     const updated = withCreditsMode(old, 'auto')
     expect(creditsMode(updated)).toBe('auto')
@@ -86,9 +98,9 @@ describe('shared credits controls', () => {
     const p = player('button')
     p.streamPosition.value = 2612
     expect(p.creditsTarget.value).toBe(2650.112)
-    p.markers.value = { credits_start: 2600, credits_end: 2650.1 }
+    p.markers.value = [{ marker_type: 'credits', start: 2600, end: 2650.1 }]
     expect(p.creditsTarget.value).toBe(2650.112)
-    p.markers.value.credits_end = 2630
+    p.markers.value[0].end = 2630
     expect(p.creditsTarget.value).toBe(2630)
     p.streamPosition.value = 2631
     expect(p.creditsTarget.value).toBeNull()

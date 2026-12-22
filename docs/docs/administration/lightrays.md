@@ -12,7 +12,7 @@ Streamarr authorizes the user and tracks playback. The web proxy retrieves each 
 
 With one host, its settings open directly. With several, select a host at the top. The overview shows reachability, the server address and active jobs. Use the pencil by the name to set a display name.
 
-Under **Tasks**, enable the work this host should handle. Choose the GPU next to **Gaming** and **Transcoding** and set a limit for concurrent conversions. Select **Save** before switching hosts. Changes apply to new work. Existing sessions stay on their current host.
+Under **Tasks**, enable the work this host should handle. Choose the GPU next to **Gaming** and **Transcoding** and set a limit for concurrent conversions. Expand **Host rules and FFmpeg** to [limit the output formats and tune this host](transcoding.md#rules-for-one-host). Select **Save** before switching hosts. Changes apply to new work. Existing sessions stay on their current host.
 
 | Task | Work assigned to this host |
 | --- | --- |

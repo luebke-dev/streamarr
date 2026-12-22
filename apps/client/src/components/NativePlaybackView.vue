@@ -319,7 +319,11 @@
             @pointermove="hoverTimeline"
             @pointerleave="hoverTime = null"
             :aria-label="$t('common.progress')"
-            :aria-valuetext="[formatTime(displayPosition), describe(displayPosition, $t)].filter(Boolean).join(' · ')"
+            :aria-valuetext="
+              [formatTime(displayPosition), describe(displayPosition, $t)]
+                .filter(Boolean)
+                .join(' · ')
+            "
             min="0"
             :max="duration || 0"
             step="any"
@@ -479,7 +483,7 @@ import { useControlsAutoHide } from 'src/composables/useControlsAutoHide'
  */
 const DesktopHandoff = defineAsyncComponent(() => import('./DesktopHandoff.vue'))
 const props = defineProps({
-  markers: Object,
+  markers: Array,
   bufferedSeconds: { type: Number, default: 0 },
   desktop: Boolean,
   itemGuid: String,
@@ -643,7 +647,10 @@ const hoverLeft = ref('50%')
 const cell = computed(() => trickplayCell(props.trickplay, hoverTime.value))
 const sheetUrl = computed(() => cell.value?.url)
 const sheets = reactive(new Map())
-watch(() => props.itemGuid, () => sheets.clear())
+watch(
+  () => props.itemGuid,
+  () => sheets.clear(),
+)
 watch(sheetUrl, async (url, _, cleanup) => {
   if (!props.trickplay?.viaShell || !url || sheets.has(url)) return
   const controller = new AbortController()
@@ -878,7 +885,9 @@ watch(
   { immediate: true },
 )
 const { chapters, regions, ticks, describe } = useSeekTimeline(
-  props, () => props.duration, () => metrics.value.chapters || [],
+  props,
+  () => props.duration,
+  () => metrics.value.chapters || [],
 )
 const timeline = computed(() => {
   if (chapters.value.length) return chapters.value
@@ -1060,14 +1069,25 @@ footer {
 [aria-expanded='true'] {
   color: #64b6ff;
 }
-.seek-track { position: relative; }
-.seek-track input[type='range'] {
-  background-image: linear-gradient(to right,
-    #2997ff var(--played), #ffffffa6 var(--played),
-    #ffffffa6 var(--buffered), #ffffff42 var(--buffered));
+.seek-track {
+  position: relative;
 }
-.seek-track .seek-markers { inset-inline: 7.5px; }
-.seek-track input::-webkit-slider-thumb { position: relative; z-index: 1; }
+.seek-track input[type='range'] {
+  background-image: linear-gradient(
+    to right,
+    #2997ff var(--played),
+    #ffffffa6 var(--played),
+    #ffffffa6 var(--buffered),
+    #ffffff42 var(--buffered)
+  );
+}
+.seek-track .seek-markers {
+  inset-inline: 7.5px;
+}
+.seek-track input::-webkit-slider-thumb {
+  position: relative;
+  z-index: 1;
+}
 .thumbnail span {
   display: block;
   max-width: 168px;

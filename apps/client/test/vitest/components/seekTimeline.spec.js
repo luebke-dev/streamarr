@@ -7,18 +7,14 @@ const get = vi.hoisted(() => vi.fn())
 vi.mock('src/boot/axios', () => ({ api: { get } }))
 
 it('renders all intros only once, clips ends and ignores invalid ranges', () => {
-  const markers = {
-    intro_start: 0,
-    intro_end: 10,
-    markers: [
-      { marker_type: 'intro', start: 0, end: 10 },
-      { marker_type: 'intro', start: 15, end: 18 },
-      { marker_type: 'intro', start: 45, end: 30 },
-      { marker_type: 'intro', start: null, end: 35 },
-    ],
-    outro_start: 80,
-    outro_end: 110,
-  }
+  const markers = [
+    { marker_type: 'intro', start: 0, end: 10 },
+    { marker_type: 'intro', start: 15, end: 18 },
+    { marker_type: 'intro', start: 45, end: 30 },
+    { marker_type: 'intro', start: null, end: 35 },
+    { marker_type: 'outro', start: 80, end: 110 },
+    { marker_type: 'song', start: 80, end: 90 },
+  ]
   expect(seekRegions(markers, 0)).toEqual([])
   expect(seekRegions(markers, 100)).toEqual([
     { type: 'intro', start: 0, end: 10 },
@@ -50,7 +46,11 @@ it('displays chapters before opening any panel and drops old results across epis
       duration: 100,
       position: 56,
       loaded: true,
-      markers: { intro_start: 0, intro_end: 5, outro_start: 55, outro_end: 75, credits_start: 90 },
+      markers: [
+        { marker_type: 'intro', start: 0, end: 5 },
+        { marker_type: 'outro', start: 55, end: 75 },
+        { marker_type: 'credits', start: 90 },
+      ],
     },
     global: { stubs: { 'q-btn': true }, mocks: { $t: (key) => key } },
   })
@@ -81,7 +81,7 @@ it('uses the entire movie timeline for web seeks even after a transcode offset',
     props: {
       itemGuid: 'movie',
       playerState: { totalDuration: 200, transcodeStartPosition: 60 },
-      markers: { intro_start: 10, intro_end: 20 },
+      markers: [{ marker_type: 'intro', start: 10, end: 20 }],
     },
     global: {
       plugins: [createPinia(), createI18n({ legacy: false, missingWarn: false })],

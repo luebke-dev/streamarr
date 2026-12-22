@@ -109,7 +109,7 @@ Both Lightrays and the player must be able to reach the listener and the adverti
 
 ### Transcoding
 
-The included Lightrays service runs FFmpeg directly. CPU and [GPU transcoding](../administration/lightrays.md#give-docker-access-to-a-gpu) work without access to the Docker socket. Choose codecs and playback limits in [Administration → Transcoding](../administration/transcoding.md).
+The included Lightrays service runs FFmpeg directly. CPU and [GPU transcoding](../administration/lightrays.md#give-docker-access-to-a-gpu) work without access to the Docker socket. Choose codecs and playback limits in [Administration → Lightrays → Transcoding defaults](../administration/transcoding.md#transcoding-defaults).
 
 For a separate container per conversion, review the [optional override](https://github.com/luebke-dev/streamarr/blob/main/deployment/docker/transcoding.yaml). It grants Lightrays control of the Docker host. Use it only on a trusted host. The Linux installer supplies the file. For the preview, you can also download it.
 

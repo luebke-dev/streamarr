@@ -326,7 +326,10 @@ async def test_media_only_scope_and_transitions(client, user_headers, test_user)
     response = await client.post(PATH, headers=user_headers, json=device)
     auth = {"Authorization": "Push " + response.json()["token"]}
     assert (await client.get(PATH, headers=auth)).status_code == 403
-    assert (await client.get(PATH + "/media", headers=auth)).json() == {}
+    media_url = f"{PATH}/media?local_device={device['device']}"
+    media = await client.get(media_url, headers=auth)
+    assert media.status_code == 200
+    assert media.json() == {"sessions": []}
     with patch.object(
         httpx.AsyncClient, "post", return_value=httpx.Response(204)
     ) as send:
@@ -352,7 +355,7 @@ async def test_media_only_scope_and_transitions(client, user_headers, test_user)
     device.update(games=True, media=False)
     response = await client.post(PATH, headers=user_headers, json=device)
     auth = {"Authorization": "Push " + response.json()["token"]}
-    assert (await client.get(PATH + "/media", headers=auth)).status_code == 403
+    assert (await client.get(media_url, headers=auth)).status_code == 403
 
 
 @pytest.mark.asyncio

@@ -14,15 +14,15 @@ from streamarr.modules.media.services.media_access import get_visible_media_item
 from streamarr.modules.playback.schemas.media_marker import (
     MediaMarkerCreate,
     MediaMarkerRead,
-    MediaMarkersForPlayer,
     MediaMarkerUpdate,
+    PlayerMarker,
 )
 from streamarr.modules.playback.services.media_marker import MediaMarkerService
 
 router = APIRouter()
 
 
-@router.get("/{media_id}/markers", response_model=MediaMarkersForPlayer)
+@router.get("/{media_id}/markers", response_model=list[PlayerMarker])
 async def get_markers_for_player(
     media_id: uuid.UUID,
     db: DatabaseSession,
@@ -30,7 +30,7 @@ async def get_markers_for_player(
     permissions: UserPermissionsDep,
     analyze: bool = False,
 ):
-    """Get effective markers for the player (best per type)."""
+    """Return the same marker list as the play response."""
     item = await get_visible_media_item(db, media_id, current_user, permissions)
     markers = await MediaMarkerService(db).get_effective_markers(media_id)
     if analyze:
@@ -39,7 +39,7 @@ async def get_markers_for_player(
             schedule_episode_analysis,
         )
 
-        schedule_episode_analysis(item, markers.model_dump())
+        schedule_episode_analysis(item, markers)
     return markers
 
 

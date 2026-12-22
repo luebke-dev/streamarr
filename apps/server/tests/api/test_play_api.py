@@ -132,6 +132,48 @@ class _FakePlayAction:
 
 
 class TestPlayMedia:
+    async def test_complete_episode_markers_prevent_repeat_analysis(
+        self, client, db_session, user_headers
+    ):
+        from streamarr.modules.playback.models.media_marker import MediaMarker
+
+        season = await _create_media_item(db_session, media_type=MediaType.SEASONS)
+        item = await _create_media_item(
+            db_session, media_type=MediaType.EPISODES, parent_guid=season.guid
+        )
+        path = f"/api/media/{item.guid}/markers?analyze=true"
+        for kind, source, start, end in [
+            ("intro", "manual", 0, 10),
+            ("intro", "chromaprint", 30, 42),
+            ("outro", "manual", 700, 780),
+            ("outro", "silence", 685, 805),
+            ("credits", "silence", 790, 820),
+        ]:
+            db_session.add(
+                MediaMarker(
+                    media_item_guid=item.guid,
+                    marker_type=kind,
+                    source=source,
+                    start_seconds=start,
+                    end_seconds=end,
+                )
+            )
+        await db_session.commit()
+        with patch(
+            "streamarr.modules.playback.services.session._supervise_background_task"
+        ) as task:
+            response = await client.get(path, headers=user_headers)
+            assert response.status_code == 200
+            markers = response.json()
+            assert {
+                row["start"] for row in markers if row["marker_type"] == "intro"
+            } == {0, 30}
+            assert [
+                row["start"] for row in markers if row["marker_type"] == "outro"
+            ] == [700]
+            assert len(markers) == 4
+            task.assert_not_called()
+
     async def test_unauthenticated(self, client: AsyncClient):
         resp = await client.post(f"/api/play/{uuid.uuid4()}")
         assert resp.status_code == 401
@@ -205,8 +247,19 @@ class TestPlayMedia:
         user_headers,
     ):
         """When a file is ready, endpoint starts transcoding and returns token."""
+        from streamarr.modules.playback.models.media_marker import MediaMarker
+
         item = await _create_media_item(db_session)
         file = await _create_media_file(db_session, item.guid)
+        db_session.add(
+            MediaMarker(
+                media_item_guid=item.guid,
+                marker_type="credits",
+                start_seconds=1800,
+                end_seconds=1900,
+            )
+        )
+        await db_session.commit()
 
         probe = json.loads(file.probe_data)
         mock_resolve.return_value = _FakePlayAction(
@@ -234,6 +287,14 @@ class TestPlayMedia:
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "ready"
+        refresh = await client.get(
+            f"/api/media/{item.guid}/markers", headers=user_headers
+        )
+        assert (
+            data["markers"]
+            == refresh.json()
+            == [{"marker_type": "credits", "start": 1800, "end": 1900, "label": None}]
+        )
         assert "token" in data
         assert "session_id" in data
         assert data["media_source_id"] == str(file.guid)

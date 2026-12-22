@@ -1,6 +1,10 @@
 <template>
   <q-page class="admin-config">
-    <RunnerHosts ref="hosts" @use-image="createProfile" />
+    <RunnerHosts
+      ref="hosts"
+      :show-defaults="$route.query.setup === 'playback'"
+      @use-image="createProfile"
+    />
   </q-page>
 </template>
 

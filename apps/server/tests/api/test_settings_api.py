@@ -413,6 +413,22 @@ class TestInviteSettings:
 
 
 class TestTranscodingSettings:
+    async def test_unset_rate_is_preserved_and_null_restores_constant_quality(
+        self, client: AsyncClient, admin_headers
+    ):
+        async def update(**payload):
+            return await client.put(
+                "/api/settings/transcoding", json=payload, headers=admin_headers
+            )
+
+        assert (await update(default_video_bitrate="5000k")).status_code == 200
+        assert (await update(enabled=True)).json()["default_video_bitrate"] == "5000k"
+        cleared = await update(default_video_bitrate=None, default_crf=19)
+        assert cleared.json()["default_video_bitrate"] is None
+        assert cleared.json()["default_crf"] == 19
+        assert (await update(ffmpeg_image="example.org/foreign:1")).status_code == 422
+        assert (await update(hardware_acceleration=True)).status_code == 422
+
     async def test_get_transcoding_unauthenticated(self, client: AsyncClient):
         resp = await client.get("/api/settings/transcoding")
         assert resp.status_code == 401
@@ -431,7 +447,11 @@ class TestTranscodingSettings:
         data = resp.json()
         assert "enabled" in data
         assert "max_resolution" in data
-        assert "hardware_acceleration" in data
+        assert {
+            "hardware_acceleration",
+            "hardware_acceleration_device",
+            "temp_path",
+        }.isdisjoint(data)
         assert "allowed_video_codecs" in data
 
     async def test_update_transcoding_forbidden_for_user(

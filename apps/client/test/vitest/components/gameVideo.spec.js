@@ -52,7 +52,7 @@ it('resumes an episode and releases only the video session on close', async () =
     session_id: 'series-session',
     token: 'token',
     start_position: 91,
-    markers: { markers: [{ marker_type: 'intro', start: 100, end: 120 }] },
+    markers: [{ marker_type: 'intro', start: 100, end: 120 }],
   })
   const view = mount(GameVideo, {
     global: {
@@ -210,7 +210,7 @@ it('uses the shell for desktop PiP and routes game-window controls to the same e
     { episode_guid: 'first', progress_seconds: 91, show_title: 'Series' },
   ])
   player.start = vi.fn(async () => ({
-    markers: { markers: [{ marker_type: 'intro', start: 100, end: 120 }] },
+    markers: [{ marker_type: 'intro', start: 100, end: 120 }],
   }))
   player.setTrackProperty = vi.fn()
   player.state.value = { active: true, position: 105, duration: 1000, loaded: true }

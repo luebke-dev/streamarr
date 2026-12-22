@@ -209,6 +209,7 @@ async def start_transcode_container(
     hdr_source: bool = False,
     preferred_host: str | None = None,
     replacing: str | None = None,
+    source_size: tuple[int, int] | None = None,
 ) -> str:
     """Dispatch an HLS job without passing paths for output or executable options."""
     if session_id is None:
@@ -235,6 +236,7 @@ async def start_transcode_container(
             content_title=content_title,
             preferred_host=preferred_host,
             replacing=replacing,
+            source_size=source_size,
             audio_only=audio_only,
             hdr_source=hdr_source,
         )

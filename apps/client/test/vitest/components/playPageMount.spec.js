@@ -64,7 +64,7 @@ it('advances at an automatic outro marker before the final 25 seconds', async ()
   page.loading = false
   page.nextEpisodeData = { guid: 'next', title: 'Second episode' }
   page.nativePlayer.fetchTracks = vi.fn().mockResolvedValue([])
-  page.markers = { outro_start: 1300, outro_end: 1500 }
+  page.markers = [{ marker_type: 'outro', start: 1300, end: 1500 }]
   page.playbackPrefs = { skip_outro_mode: 'auto' }
   page.videoDuration = 1500
   await flushPromises()

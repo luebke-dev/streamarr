@@ -142,6 +142,50 @@ async def test_drain_before_delete(client, admin_headers, registration, monkeypa
     assert (await client.delete(url, headers=admin_headers)).status_code == 404
 
 
+async def test_transcoding_is_revisioned_per_host_and_can_return_to_defaults(
+    client, db_session, admin_headers, monkeypatch, registration
+):
+    sample = AsyncMock(return_value=capabilities())
+    monkeypatch.setattr(runners.Host, "sample", sample)
+    remote = await client.post(URL, headers=admin_headers, json=registration)
+    ident = remote.json()["id"]
+    url = f"{URL}/{ident}"
+    policy = {
+        "id": ident,
+        "roles": ["video"],
+        "video_gpu": "cpu",
+        "max_transcodes": 2,
+        "transcoding": {
+            "thread_count": 0,
+            "hls_segment_duration": 3,
+            "default_crf": 18,
+            "ffmpeg_image": "lscr.io/linuxserver/ffmpeg:7.1",
+            "allowed_video_codecs": ["h264", "h265"],
+            "allowed_audio_codecs": ["aac"],
+            "max_resolution": "1440p",
+        },
+    }
+    saved = await client.put(url, headers=admin_headers, json=policy)
+    assert saved.status_code == 200
+    assert saved.json()["transcoding"] == policy["transcoding"]
+    assert (
+        await client.put(url, headers=admin_headers, json=policy)
+    ).status_code == 409
+    hosts = await runners.hosts(db_session)
+    assert hosts[0].policy.transcoding.max_resolution is None
+    assert hosts[1].policy.transcoding.thread_count == 0
+    assert hosts[1].policy.transcoding.max_resolution == "1440p"
+    assert hosts[1].secret == registration["secret"]
+    assert registration["secret"] not in saved.text
+    sample.return_value = None
+    reset = await client.put(
+        url, headers=admin_headers, json=policy | {"revision": 1, "transcoding": {}}
+    )
+    assert reset.status_code == 200 and reset.json()["max_transcodes"] == 2
+    assert all(value is None for value in reset.json()["transcoding"].values())
+    assert (await runners.hosts(db_session))[1].policy.transcoding.thread_count is None
+
+
 @pytest.mark.parametrize("preview", [False, True])
 async def test_websocket_routing_requires_owner_runner_and_scoped_session_ticket(
     client, monkeypatch, preview

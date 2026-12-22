@@ -144,7 +144,7 @@
             v-if="transcoding !== null"
             :model-value="transcoding"
             :disable="busy || (!transcoding && !checks.graphics?.video_ready)"
-            :label="t('transcodingPage.enableTranscoding')"
+            :label="t('transcoding.enable')"
             @update:model-value="toggleTranscoding"
           />
           <p v-if="!checks.graphics?.video_ready" class="text-grey-5">
@@ -156,7 +156,7 @@
           no-caps
           icon="mdi-video"
           :label="t('setupGuide.playback')"
-          to="/admin/transcoding?setup=playback"
+          to="/admin/lightrays?setup=playback"
         />
       </template>
       <template v-if="step === 'extensions'">

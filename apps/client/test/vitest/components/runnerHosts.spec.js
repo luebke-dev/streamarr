@@ -1,6 +1,9 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, expect, it, vi } from 'vitest'
 import RunnerHosts from 'src/components/admin/RunnerHosts.vue'
+import RunnerTranscodingDefaults from 'src/components/admin/RunnerTranscodingDefaults.vue'
+import TranscodingOptions from 'src/components/admin/TranscodingOptions.vue'
+import { formatSummary } from 'src/components/admin/transcoding'
 import SetupGraphics from 'src/components/SetupGraphics.vue'
 import { gpuChoices, gpuLabel } from 'src/components/gpuChoices'
 
@@ -9,8 +12,11 @@ const api = vi.hoisted(() => ({
   addRunnerHost: vi.fn(),
   updateRunnerHost: vi.fn(),
   removeRunnerHost: vi.fn(),
+  getTranscodingSettings: vi.fn(),
+  saveTranscodingSettings: vi.fn(),
 }))
 vi.mock('src/services/gameRuntimesService', () => api)
+vi.mock('src/services/libraryAdminService', () => api)
 vi.mock('quasar', async (original) => ({
   ...(await original()),
   useQuasar: () => ({ notify: vi.fn() }),
@@ -26,6 +32,18 @@ const gpu = {
   encoders: ['h264'],
 }
 const other = { ...gpu, roles: ['gaming'], id: 'b'.repeat(16) }
+const defaults = {
+  enabled: true,
+  max_resolution: '1080p',
+  thread_count: 0,
+  hls_segment_duration: 6,
+  default_crf: 23,
+  max_concurrent_transcodes: 0,
+  default_video_bitrate: '5000k',
+  trickplay_cache_max_gb: 5,
+  allowed_video_codecs: ['h264', 'h265'],
+  allowed_audio_codecs: ['aac'],
+}
 const create = (overrides = {}) => ({
   id: 'default',
   builtin: true,
@@ -34,6 +52,7 @@ const create = (overrides = {}) => ({
   url: 'http://lightrays:8009',
   roles: ['gaming', 'video', 'analysis', 'files'],
   max_transcodes: 0,
+  transcoding: {},
   gaming_gpu: 'auto',
   video_gpu: 'auto',
   capabilities: {
@@ -55,6 +74,7 @@ const page = async () => {
 beforeEach(() => {
   vi.resetAllMocks()
   api.listRunnerHosts.mockResolvedValue([create()])
+  api.getTranscodingSettings.mockResolvedValue(defaults)
 })
 
 it('shares the same device names, roles and real codec results with setup', async () => {
@@ -106,7 +126,8 @@ it('skips the picker for one host and keeps the GPU assignment inside its task',
   expect(view.findAll('.device')).toHaveLength(2)
   expect(view.get('[data-role="gaming"]').findAll('.q-select')).toHaveLength(1)
   const video = view.get('[data-role="video"]')
-  expect(video.findAll('.q-select')).toHaveLength(1)
+  expect(video.findAll('.gpu-policy .q-select')).toHaveLength(1)
+  expect(video.findAll('.host-transcoding .q-select')).toHaveLength(3)
   await video.get('input[type="number"]').setValue('')
   expect(view.vm.valid).toBe(false)
   await video.get('.q-toggle').trigger('click')
@@ -166,6 +187,7 @@ it('sends only an independent revisioned policy, never a secret or the inventory
     gaming_gpu: 'auto',
     video_gpu: gpu.id,
     max_transcodes: 2,
+    transcoding: {},
   })
   expect(vm.current.revision).toBe(4)
   expect(vm.dirty).toBe(false)
@@ -174,6 +196,87 @@ it('sends only an independent revisioned policy, never a secret or the inventory
   await vm.save()
   expect(vm.issue).toBe('stale')
   expect(vm.current.name).toBe('Home')
+  view.unmount()
+})
+
+it('sends only explicit overrides, keeps zero, and resets without editing other hosts', async () => {
+  api.listRunnerHosts.mockResolvedValue([
+    create({ transcoding: { allowed_video_codecs: ['h264'], thread_count: null } }),
+    create({ id: 'other', builtin: false, transcoding: { thread_count: 4 } }),
+  ])
+  api.updateRunnerHost.mockImplementation(async (policy) =>
+    create({ ...policy, revision: policy.revision + 1 }),
+  )
+  const view = await page()
+  const vm = view.vm
+  expect(vm.dirty).toBe(false)
+  expect(vm.profileSummary).toContain('1080p · H.264 · AAC')
+  vm.draft.transcoding.allowed_video_codecs.push('h265')
+  expect(vm.current.transcoding.allowed_video_codecs).toEqual(['h264'])
+  vm.draft.transcoding.default_crf = 53
+  await vm.save()
+  expect(api.updateRunnerHost).not.toHaveBeenCalled()
+  vm.draft.transcoding = {
+    thread_count: 0,
+    default_crf: 0,
+    max_resolution: '720p',
+    hls_segment_duration: 2,
+  }
+  await vm.save()
+  expect(api.updateRunnerHost.mock.calls[0][0].transcoding).toEqual(vm.draft.transcoding)
+  expect(api.saveTranscodingSettings).not.toHaveBeenCalled()
+  vm.draft.transcoding = {}
+  await vm.save()
+  expect(api.updateRunnerHost.mock.calls[1][0].transcoding).toEqual({})
+  vm.switchHost(vm.rows[1])
+  expect(vm.draft.transcoding).toEqual({ thread_count: 4 })
+  expect(api.getTranscodingSettings).toHaveBeenCalledTimes(1)
+  view.unmount()
+})
+
+it('shows the intersection of server and host settings and flags disjoint selections', () => {
+  expect(
+    formatSummary(
+      {
+        max_resolution: '4k',
+        allowed_video_codecs: ['h265', 'vp9'],
+        allowed_audio_codecs: ['opus'],
+      },
+      defaults,
+      'none',
+    ),
+  ).toBe('1080p · H.265 · none')
+  expect(formatSummary({ max_resolution: '480p' }, defaults, 'none')).toBe(
+    '480p · H.264, H.265 · AAC',
+  )
+})
+
+it('clears individual overrides and keeps numeric zero distinct from inheritance', () => {
+  const view = mount(TranscodingOptions, {
+    props: { modelValue: { thread_count: 3 }, local: true, defaults },
+  })
+  view.vm.set('thread_count', 0)
+  view.vm.set('thread_count', null)
+  expect(view.emitted('update:modelValue')).toEqual([[{ thread_count: 0 }], [{}]])
+  view.unmount()
+})
+
+it('guards global changes and only updates changed fields, including a cleared bitrate', async () => {
+  const view = await page()
+  const form = view.findComponent(RunnerTranscodingDefaults).vm
+  form.draft.default_video_bitrate = null
+  expect(view.vm.hasChanges).toBe(true)
+  await view.vm.load()
+  expect(api.listRunnerHosts).toHaveBeenCalledTimes(1)
+  api.saveTranscodingSettings.mockRejectedValueOnce({ response: { status: 422 } })
+  await form.save()
+  expect(form.error).toBe('transcoding.invalid')
+  expect(view.vm.hasChanges).toBe(true)
+  api.saveTranscodingSettings.mockResolvedValue({ ...defaults, default_video_bitrate: null })
+  await form.save()
+  expect(api.saveTranscodingSettings).toHaveBeenLastCalledWith({ default_video_bitrate: null })
+  expect(view.vm.hasChanges).toBe(false)
+  expect(api.updateRunnerHost).not.toHaveBeenCalled()
   view.unmount()
 })
 

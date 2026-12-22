@@ -46,7 +46,11 @@ async def test_seek_preserves_initial_transcode_parameters():
         media_id=uuid4(),
         content_type="movie",
         file=SimpleNamespace(
-            file_path="/movie.mkv", width=3840, probe_data=json.dumps(probe)
+            file_path="/movie.mkv",
+            width=3840,
+            height=2160,
+            codec="hevc",
+            probe_data=json.dumps(probe),
         ),
         video_bitrate="5M",
         audio_bitrate="128k",
@@ -78,6 +82,7 @@ async def test_seek_preserves_initial_transcode_parameters():
         )
     initial, seek = [call.kwargs for call in launch.await_args_list]
     assert initial["hdr_source"] and initial["burn_subtitles"]
+    assert initial["source_size"] == (3840, 2160)
     assert (initial["audio_stream_index"], initial["subtitle_stream_index"]) == (2, 1)
     assert seek == {
         **initial,
@@ -108,3 +113,20 @@ def test_client_budget_and_hevc_aliases():
     )
     assert negotiate_codecs(**options).video_codec == "copy"
     assert negotiate_codecs(**options, requested_resolution="1280x720").video_codec == "h265"
+
+
+def test_resolution_limits_preserve_smaller_requests_and_map_admin_presets():
+    from streamarr.modules.playback.services.decision import apply_quality_restrictions
+    from streamarr.modules.transcoding.formats import capped_resolution, ffmpeg_size
+
+    def effective(limit):
+        return apply_quality_restrictions(
+            max_video_quality="uhd",
+            client_max_resolution="4k",
+            transcoding_max_resolution=limit,
+        ).client_max_resolution
+
+    assert ffmpeg_size(effective("2160p")) == "3840x2160"
+    assert ffmpeg_size(effective("1440p")) == "2560x1440"
+    assert capped_resolution("1280x720", effective("1440p")) == "1280x720"
+    assert capped_resolution("3840x2160", effective("1440p")) == "2560x1440"

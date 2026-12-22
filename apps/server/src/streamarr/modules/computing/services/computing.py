@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.computing.services import runners
 from streamarr.modules.settings.services.sections import SettingsSections
+from streamarr.modules.transcoding.formats import ffmpeg_size, validate_codecs
 
 logger = logging.getLogger(__name__)
 _JOB = re.compile(r"lr:(default|[a-f0-9]{32}):([a-f0-9]{32})")
@@ -130,6 +131,7 @@ class ComputingService:
         hdr_source: bool = False,
         preferred_host: str | None = None,
         replacing: str | None = None,
+        source_size: tuple[int, int] | None = None,
     ) -> str:
         from streamarr.modules.transcoding.schemas.transcoding import (
             TranscodingSessionCreate,
@@ -139,6 +141,7 @@ class ComputingService:
         )
 
         prefs = await SettingsSections(self.db).get_transcoding_settings()
+        resolution = ffmpeg_size(resolution)
         codec = (
             "copy"
             if audio_only
@@ -151,6 +154,9 @@ class ComputingService:
             and subtitle_stream_index is not None
         ):
             codec = "h264"
+        # A client fallback or a subtitle burn can change the negotiated
+        # encoder. Host rules can narrow the permitted set but never expand it.
+        validate_codecs(prefs, codec, audio_codec or "aac")
         audio_stream_index = max(0, audio_stream_index or 0)
         if subtitle_stream_index is not None and subtitle_stream_index < 0:
             subtitle_stream_index = None
@@ -185,6 +191,7 @@ class ComputingService:
             video_bitrate=video_bitrate,
             audio_bitrate=audio_bitrate or "128k",
             resolution=resolution,
+            source_size=source_size,
             start_position=start_position,
             input_path=str(input_path),
             hdr_source=hdr_source,
@@ -205,6 +212,7 @@ class ComputingService:
             },
             db=self.db,
             codec=codec,
+            source_size=session.source_size,
             preferred=preferred_host,
             timeout_seconds=120,
         )

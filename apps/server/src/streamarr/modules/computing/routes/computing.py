@@ -78,7 +78,9 @@ async def _for_update(db):
 
 
 async def _save(db, rows):
-    await SettingsService(db).set(runners.STORAGE_KEY, [r.model_dump() for r in rows])
+    await SettingsService(db).set(
+        runners.STORAGE_KEY, [r.model_dump(exclude_none=True) for r in rows]
+    )
 
 
 @router.get("/status", response_model=ComputingStatus)
@@ -147,15 +149,16 @@ async def update_host(
         raise HTTPException(404, "Unknown runner")
     if row.revision != body.revision:
         raise HTTPException(409, "Reload the runner settings")
+    updated = runners.Stored(**body.model_dump(), url=row.url, sealed=row.sealed)
+    updated.revision += 1
     caps = await runners.host(row).sample(fresh=True)
-    if not caps and not set(body.roles).issubset(row.roles):
+    if not caps and not set(updated.roles).issubset(row.roles):
         raise HTTPException(409, "Cannot enable new roles on an offline host")
-    for role, key in (("gaming", body.gaming_gpu), ("video", body.video_gpu)):
+    for role, key in (("gaming", updated.gaming_gpu), ("video", updated.video_gpu)):
         if key in ("auto", "cpu") or key == getattr(row, role + "_gpu"):
             continue
         if not caps or not any(g.id == key and role in g.roles for g in caps.devices):
             raise HTTPException(422, "Incompatible or unavailable GPU")
-    updated = row.model_copy(update={**body.model_dump(), "revision": row.revision + 1})
     rows[rows.index(row)] = updated
     await _save(db, rows)
     return _info(updated, caps)

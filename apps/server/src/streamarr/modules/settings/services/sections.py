@@ -22,10 +22,16 @@ class SettingsSections:
         self.session = session
         self._settings_service = SettingsService(session)
 
-    async def _set_section(self, section: str, **values: Any) -> None:
-        await self._settings_service.set_many({
-            f"{section}.{key}": value for key, value in values.items() if value is not None
-        })
+    async def _set_section(
+        self, section: str, *, nullable: tuple[str, ...] = (), **values: Any
+    ) -> None:
+        await self._settings_service.set_many(
+            {
+                f"{section}.{key}": value
+                for key, value in values.items()
+                if value is not None or key in nullable
+            }
+        )
 
     # ==================== Dynamic Library Settings ====================
 
@@ -263,10 +269,6 @@ class SettingsSections:
             "default_crf": 23,
             "hls_segment_duration": 6,
             "thread_count": 0,
-            # Legacy response fields are still consumed by older clients.
-            # The runner registry reads only explicit pre-upgrade GPU choices.
-            "hardware_acceleration": False,
-            "hardware_acceleration_device": None,
             "max_concurrent_transcodes": 0,
             "prefer_compatible_codecs": False,
             "trickplay_cache_max_gb": trickplay.DEFAULT_MAX_CACHE_GB,
@@ -282,7 +284,13 @@ class SettingsSections:
     async def update_transcoding_settings(self, **changes: Any) -> dict[str, Any]:
         """Validate all fields before committing the change as one transaction."""
         update = TranscodingSettingsUpdate.model_validate(changes)
-        await self._set_section("transcoding", **update.model_dump())
+        # An explicit null restores constant quality. An omitted bitrate (e.g.
+        # from setup) must leave a previously configured fixed rate alone.
+        await self._set_section(
+            "transcoding",
+            nullable=("default_video_bitrate",),
+            **update.model_dump(exclude_unset=True),
+        )
         return await self.get_transcoding_settings()
 
     # Subtitle settings helpers

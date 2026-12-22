@@ -43,6 +43,8 @@ For [native development](https://github.com/luebke-dev/streamarr/tree/main/apps/
 
 ## WebSocket and Firebase bridge { #self-hosted-streamarr-servers }
 
+The Android client requests `GET /api/lightrays/sessions/push/media?local_device={device_id}` with its push authorization. Send the requesting device ID on every request. The response has a `sessions` array of media playing on the owner's other connected devices. It can also contain `sign_ins` alerts. Games use their separate notification.
+
 For direct push, proxy the WebSocket upgrade and Authorization header for `/api/lightrays/sessions/push/ws`. Use HTTPS for the server. No Streamarr Link account or additional app is required.
 
 The Firebase build uses `https://api.streamarr.luebke.dev/push` by default. The official bridge is designed for all self-hosted users without a Link account, subscription or Google service-account key. The limit is 500 messages accepted by FCM per registration token per UTC day. Short burst limits apply separately. The direct WebSocket path uses no bridge quota.

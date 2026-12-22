@@ -37,6 +37,7 @@ from pydantic import (
 from streamarr.core.credentials import credential_cipher
 from streamarr.core.database import sessionmanager
 from streamarr.infrastructure.http.http import get_pinned_async_client
+from streamarr.modules.computing.services.transcoding import HostTranscoding
 from streamarr.modules.settings.services.store import SettingsService
 
 PRIMARY = "default"
@@ -120,6 +121,7 @@ class Policy(BaseModel):
     gaming_gpu: str = Field(default="auto", pattern=_ACCEL)
     video_gpu: str = Field(default="auto", pattern=_ACCEL)
     max_transcodes: int = Field(default=0, ge=0, le=64, strict=True)
+    transcoding: HostTranscoding = Field(default_factory=HostTranscoding)
 
     @field_validator("roles")
     @classmethod
@@ -463,7 +465,14 @@ def _rank(
 
 
 async def _available(
-    role: Role, db, preferred: str | None, codec: str | None, fresh: bool
+    role: Role,
+    db,
+    preferred: str | None,
+    codec: str | None,
+    fresh: bool,
+    *,
+    hls: dict | None = None,
+    source_size: tuple[int, int] | None = None,
 ) -> AsyncGenerator[Host]:
     """On shared storage, the first available file host can immediately serve a range.
 
@@ -471,6 +480,12 @@ async def _available(
     ties and never send a job, file grant or play token speculatively.
     """
     options = [item for item in await hosts(db) if role in item.policy.roles]
+    if role == "video":
+        options = [
+            item
+            for item in options
+            if item.policy.transcoding.accepts(codec, hls, source_size)
+        ]
     if not options:
         return
     offset = next(_selection) % len(options)
@@ -530,18 +545,28 @@ async def dispatch(
     db=None,
     preferred: str | None = None,
     codec: str | None = None,
+    source_size: tuple[int, int] | None = None,
     timeout_seconds: float = 10,
 ) -> tuple[Host, httpx.Response]:
     """Never replay an ambiguous POST. A timed-out job may already be running."""
     missing = None
     async with aclosing(
-        _available(role, db, preferred, codec, role == "video")
+        _available(
+            role,
+            db,
+            preferred,
+            codec,
+            role == "video",
+            hls=body.get("hls"),
+            source_size=source_size,
+        )
     ) as choices:
         async for node in choices:
             payload = dict(body)
             if role == "video":
                 payload["gpu"] = node.policy.video_gpu
                 payload["limit"] = node.policy.max_transcodes
+                node.policy.transcoding.apply(payload)
             try:
                 return node, await node.request(
                     "POST", action, json=payload, timeout_seconds=timeout_seconds

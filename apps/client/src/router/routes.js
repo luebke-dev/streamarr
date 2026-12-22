@@ -191,17 +191,9 @@ const routes = [
         component: () => import('src/pages/admin/MetadataPage.vue'),
       },
       {
-        path: 'libraries/create',
-        redirect: '/admin/libraries/movies',
-      },
-      {
         path: 'libraries/:id',
         component: () => import('src/pages/admin/LibrarySettingsPage.vue'),
         props: (route) => ({ libraryId: route.params.id }),
-      },
-      {
-        path: 'transcoding',
-        component: () => import('src/pages/admin/TranscodingPage.vue'),
       },
       {
         path: 'logs',
@@ -298,7 +290,6 @@ const routes = [
       },
       {
         path: 'link',
-        alias: '/admin/cloud',
         component: () => import('src/pages/admin/CloudPage.vue'),
       },
       {
@@ -342,8 +333,6 @@ const routes = [
         name: 'admin-lightrays',
         component: () => import('src/pages/admin/LightraysPage.vue'),
       },
-      // Old host bookmarks, including the return step of the setup wizard.
-      { path: 'game-runtimes', redirect: { name: 'admin-lightrays' } },
       {
         path: 'game-profiles',
         name: 'admin-game-profiles',

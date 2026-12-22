@@ -10,6 +10,17 @@ from typing import Any
 from uuid import UUID
 
 from streamarr.modules.media.models.media import MediaFile, MediaItem, MediaType
+from streamarr.modules.transcoding.formats import (
+    RESOLUTION_HEIGHTS,
+    TranscodingDisallowedError,
+    capped_resolution,
+    ffmpeg_size,
+    resolution_name,
+    validate_codecs,
+)
+from streamarr.modules.transcoding.formats import (
+    video_name as _video_name,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -33,14 +44,7 @@ QUALITY_TO_RESOLUTION: dict[str, str] = {
     "uhd": "4k",
 }
 
-RESOLUTION_HEIGHTS = {"4k": 2160, "1080p": 1080, "720p": 720, "480p": 480}
-
-RESOLUTION_ORDER: dict[str, int] = {
-    "480p": 1,
-    "720p": 2,
-    "1080p": 3,
-    "4k": 4,
-}
+RESOLUTION_ORDER = {label: rank for rank, label in enumerate(RESOLUTION_HEIGHTS, 1)}
 
 # Audio codecs that retain the original samples bit-for-bit. ``copy`` of any
 # of these counts as lossless playback. Anything else (aac/opus/mp3/vorbis/
@@ -89,10 +93,6 @@ class AudioQualityRestrictionResult:
     requires_lossy_encode: bool = False
 
 
-class TranscodingDisallowedError(Exception):
-    """Raised when a requested codec/option is forbidden by transcoding settings."""
-
-
 # ---------------------------------------------------------------------------
 # Quality restrictions (permission-based quality capping)
 # ---------------------------------------------------------------------------
@@ -133,10 +133,9 @@ def apply_quality_restrictions(
     candidates: list[str] = []
     if permission_max_res:
         candidates.append(permission_max_res)
-    if transcoding_max_resolution and transcoding_max_resolution in RESOLUTION_ORDER:
-        candidates.append(transcoding_max_resolution)
-    if client_max_resolution and client_max_resolution in RESOLUTION_ORDER:
-        candidates.append(client_max_resolution)
+    for label in (transcoding_max_resolution, client_max_resolution):
+        if label and resolution_name(label) in RESOLUTION_ORDER:
+            candidates.append(resolution_name(label))
 
     if not candidates:
         return QualityRestrictionResult(
@@ -144,7 +143,7 @@ def apply_quality_restrictions(
             video_permitted=True,
         )
 
-    effective = min(candidates, key=lambda r: RESOLUTION_ORDER.get(r, 4))
+    effective = min(candidates, key=RESOLUTION_ORDER.__getitem__)
 
     return QualityRestrictionResult(
         client_max_resolution=effective,
@@ -223,11 +222,6 @@ def apply_audio_quality_restrictions(
 # Codec negotiation
 # ---------------------------------------------------------------------------
 
-def _video_name(codec: str) -> str:
-    name = codec.strip().lower()
-    return {"hevc": "h265", "avc": "h264"}.get(name, name)
-
-
 def _video_codec_names(codecs: str) -> list[str]:
     return [_video_name(name) for name in codecs.split(",")]
 
@@ -275,35 +269,33 @@ def _negotiate_audio(source_info, supported_audio_codecs, requested_audio_codec)
     return "aac" if "aac" in supported else requested_audio_codec
 
 
-def _validate_codec_requests(settings, video, audio):
-    for kind, requested in (("video", video), ("audio", audio)):
-        allowed = settings.get(f"allowed_{kind}_codecs")
-        if requested and requested != "copy" and allowed and requested not in allowed:
-            raise TranscodingDisallowedError(
-                f"{kind.title()} codec '{requested}' is not allowed by the "
-                f"server. Allowed: {', '.join(allowed)}"
-            )
-
-
-_VIDEO_SIZES = {
-    "4k": "3840x2160", "1080p": "1920x1080", "720p": "1280x720", "480p": "854x480",
-}
 _VIDEO_PRIORITY = ("h265", "h264", "vp9", "av1")
 
 
 def _negotiate_video(source, supported, limit, height, requested, resolution):
+    resolution = capped_resolution(resolution, limit)
     if supported:
         codecs = _video_codec_names(supported)
         codec = _video_name(source)
         if codec in _VIDEO_PRIORITY and codec in codecs:
-            if limit and height and height > RESOLUTION_HEIGHTS.get(limit, 9999):
-                return codec, _VIDEO_SIZES.get(limit, resolution)
+            if (
+                not resolution
+                and limit
+                and height
+                and height > RESOLUTION_HEIGHTS.get(limit, 9999)
+            ):
+                return codec, ffmpeg_size(limit)
             return (codec if resolution else "copy"), resolution
         requested = next((name for name in _VIDEO_PRIORITY if name in codecs), "h264")
 
-    if limit and limit != "4k" and not resolution and requested != "copy":
-        if not height or height >= RESOLUTION_HEIGHTS.get(limit, 0):
-            resolution = _VIDEO_SIZES.get(limit, resolution)
+    if (
+        limit in RESOLUTION_HEIGHTS
+        and limit != "4k"
+        and not resolution
+        and requested != "copy"
+    ):
+        if not height or height >= RESOLUTION_HEIGHTS[limit]:
+            resolution = ffmpeg_size(limit)
     return requested, resolution
 
 
@@ -335,7 +327,9 @@ def negotiate_codecs(
     Returns:
         CodecNegotiationResult with effective codecs and resolution
     """
-    _validate_codec_requests(transcoding_settings or {}, requested_video_codec, requested_audio_codec)
+    validate_codecs(
+        transcoding_settings or {}, requested_video_codec, requested_audio_codec
+    )
     source = source_info.get("video_codec")
     effective_audio_codec = requested_audio_codec
     if probe_data and supported_audio_codecs:

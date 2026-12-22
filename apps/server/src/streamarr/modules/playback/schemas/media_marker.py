@@ -38,22 +38,8 @@ class MediaMarkerRead(BaseSchema):
 
 class PlayerMarker(BaseModel):
     """Single marker for the player."""
+
     marker_type: str
     start: float
     end: float
     label: str | None = None
-
-
-class MediaMarkersForPlayer(BaseModel):
-    """Marker data for the player — list-based to support arbitrary types."""
-
-    # Legacy fields for backwards compatibility with existing player code
-    intro_start: float | None = None
-    intro_end: float | None = None
-    outro_start: float | None = None
-    outro_end: float | None = None
-    credits_start: float | None = None
-    credits_end: float | None = None
-
-    # Full marker list for new player features
-    markers: list[PlayerMarker] = []

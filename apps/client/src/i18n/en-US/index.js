@@ -661,7 +661,6 @@ export default {
     activeSessions: 'Active Sessions',
     home: 'Home',
     playbackStreaming: 'Playback & Streaming',
-    transcoding: 'Transcoding',
     content: 'Content',
     downloads: 'Downloads',
     indexers: 'Indexers',
@@ -2472,63 +2471,43 @@ export default {
   },
 
   // Transcoding Page
-  transcodingPage: {
-    title: 'Transcoding',
-    subtitle: 'Configure transcoding settings for video streaming',
-    // Sections
-    generalSection: 'General',
-    videoSection: 'Video',
-    audioSection: 'Audio',
-    performanceSection: 'Performance',
-    // General
-    enableTranscoding: 'Enable transcoding',
-    enableTranscodingHint:
-      'Enables real-time transcoding for video streaming. When disabled, only directly compatible files can be played.',
-    ffmpegImage: 'FFmpeg Docker Image',
-    ffmpegImageHint:
-      'For isolated Docker jobs, use lscr.io/linuxserver/ffmpeg with a tag or digest.',
-    // Video
-    allowedVideoCodecs: 'Allowed Video Codecs',
-    allowedVideoCodecsHint:
-      'Allowed codecs for video transcoding. The actual codec is negotiated with the client. H.264 offers the best compatibility.',
-    maxResolution: 'Maximum Resolution',
-    maxResolutionHint:
-      'Maximum resolution for transcoded videos. Higher resolutions require more CPU/GPU power.',
-    defaultVideoBitrate: 'Default Video Bitrate',
-    defaultVideoBitrateHint:
-      'Fixed bitrate for video transcoding. Leave empty for CRF mode (variable bitrate with constant quality).',
-    defaultCrf: 'CRF Value (Constant Rate Factor)',
-    defaultCrfHint:
-      'Quality level for variable bitrate. Lower values = better quality, larger file size. Recommended: 18-28. Ignored when a fixed bitrate is set.',
-    // Audio
-    allowedAudioCodecs: 'Allowed Audio Codecs',
-    allowedAudioCodecsHint:
-      'Allowed codecs for audio transcoding. The actual codec is negotiated with the client. AAC offers the best compatibility.',
-    defaultAudioBitrate: 'Default Audio Bitrate',
-    defaultAudioBitrateHint:
-      'Bitrate for audio transcoding. 128k is sufficient for most content, 256k+ recommended for music.',
-    // Performance
-    threadCount: 'Threads',
-    threadCountHint:
-      'Number of CPU threads for transcoding. 0 = automatic (FFmpeg decides based on available cores).',
-    auto: 'Auto',
-    hlsSegmentDuration: 'HLS Segment Duration',
-    hlsSegmentDurationHint:
-      'Duration of each HLS segment in seconds. Shorter segments allow faster seeking but create more overhead. Recommended: 4-10 seconds.',
-    // Actions
-    loadError: 'Failed to load transcoding settings',
-    saveSuccess: 'Transcoding settings saved successfully',
-    saveError: 'Failed to save transcoding settings',
-    resetSuccess: 'Settings reset to last saved values',
-    // Download Codec Preference
-    preferCompatibleCodecs: 'Prefer compatible codecs for downloads',
-    preferCompatibleCodecsHint:
-      'When enabled, the automatic download selection considers codecs that users can play natively. When disabled, downloads are selected purely by quality and transcoded if needed.',
-
-    trickplayCacheMax: 'Thumbnail preview cache',
-    trickplayCacheMaxHint:
-      'Maximum size of the trickplay cache (seek-bar preview thumbnails). Roughly 2 MB per hour of runtime, so a 3-hour film takes ~6 MB. Once the limit is exceeded, the least recently played entries are evicted — never one that is being watched. 0 = no limit.',
-    gigabytes: 'GB',
+  transcoding: {
+    defaults: 'Transcoding defaults',
+    enable: 'Enable transcoding',
+    off: 'Transcoding is off for all hosts.',
+    policy: 'Host rules and FFmpeg',
+    custom: 'Custom',
+    default: 'Default',
+    inherit: 'Default · {value}',
+    reset: 'Reset host to defaults',
+    total: 'Total concurrent transcodes',
+    totalHint: '0 removes the shared limit.',
+    output: 'Output formats',
+    outputHint: 'These settings limit the formats players can request across all hosts.',
+    hostHint:
+      'Only matching jobs run here. Clear a field to inherit the default. Copied tracks are unaffected.',
+    maxResolution: 'Max resolution',
+    allowed_video_codecs: 'Video codecs',
+    allowed_audio_codecs: 'Audio codecs',
+    videoRate: 'Video bitrate',
+    variable: 'Variable (CRF)',
+    audioRate: 'Audio bitrate',
+    qualityHint:
+      'Use 0 threads to let FFmpeg decide. With variable bitrate, a lower CRF means higher quality.',
+    thread_count: 'CPU threads',
+    default_crf: 'Quality (CRF)',
+    hls_segment_duration: 'HLS segment length',
+    range: 'Whole number from {min} to {max}',
+    image: 'Docker image for FFmpeg',
+    imageHint: 'Use lscr.io/linuxserver/ffmpeg with an optional tag or digest.',
+    compatible: 'Prefer compatible codecs when downloading',
+    cache: 'Shared preview cache',
+    cacheHint: '0 allows unlimited space for timeline thumbnails.',
+    noDefaults: 'Defaults currently unavailable',
+    none: 'No matching codecs',
+    incompatible: 'No codec matches the global settings. This host can only copy that track.',
+    invalid: 'Check the values and the FFmpeg image.',
+    loadError: 'Could not load transcoding defaults.',
   },
 
   // Episode Play Page

@@ -1572,19 +1572,23 @@ async def test_media_push_snapshot_only_connected_owned_non_game(client, db_sess
     auth = {"Authorization": "Push " + response.json()["token"]}
     online = {"desktop-other"}
     monkeypatch.setattr(get_websocket_manager(), "get_connected_device_ids_for_user", lambda _: online)
-    assert (await client.get(path + "/media", headers=auth)).json() == {}
+    url = path + "/media?local_device=phone"
+    assert (await client.get(path + "/media", headers=auth)).status_code == 422
+    assert (
+        await client.get(path + "/media?local_device=", headers=auth)
+    ).status_code == 422
+    assert (await client.get(url, headers=auth)).json() == {"sessions": []}
     online.add("desktop-pc")
-    assert (await client.get(path + "/media", headers=auth)).json()["device"] == "desktop-pc"
+    (card,) = (await client.get(url, headers=auth)).json()["sessions"]
+    assert card["device"] == "desktop-pc"
     for key in ("browser", "tablet", "phone"):
         row = await _create_device(db_session, test_user, key)
         row.current_media_guid = video.guid
         row.current_media_type = "episode"
         online.add(key)
     await db_session.commit()
-    url = path + "/media?local_device=phone"
     cards = (await client.get(url, headers=auth)).json()["sessions"]
     assert {card["device"] for card in cards} == {"desktop-pc", "browser", "tablet"}
     video.media_type = MediaType.GAMES
     await db_session.commit()
     assert (await client.get(url, headers=auth)).json() == {"sessions": []}
-    assert (await client.get(path + "/media", headers=auth)).json() == {}

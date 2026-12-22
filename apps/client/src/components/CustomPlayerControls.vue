@@ -77,7 +77,11 @@
         <!-- Left: Play/Pause, Skip buttons -->
         <div class="controls-left">
           <q-btn
-            flat round dense color="white" data-tv-default
+            flat
+            round
+            dense
+            color="white"
+            data-tv-default
             :aria-label="t(isPlaying ? 'common.pause' : 'common.play')"
             @click="togglePlayPause"
           >
@@ -269,7 +273,7 @@
 <script setup>
 import SeekMarkers from 'src/components/SeekMarkers.vue'
 import { useSeekTimeline } from 'src/composables/useSeekTimeline'
-import {formatEndTime as formatEnd} from 'src/composables/useMediaFormatters'
+import { formatEndTime as formatEnd } from 'src/composables/useMediaFormatters'
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { useQuasar } from 'quasar'
 import { useI18n } from 'vue-i18n'
@@ -307,7 +311,7 @@ const iconSize = computed(() => (isMobile.value ? '20px' : '24px'))
 const iconSizeLg = computed(() => (isMobile.value ? '24px' : '28px'))
 
 const props = defineProps({
-  markers: Object,
+  markers: Array,
   itemGuid: String,
   offline: Boolean,
   playerState: {
@@ -436,7 +440,7 @@ const volumeIcon = computed(() => {
 })
 
 // Methods
-const formatEndTime = () => formatEnd(totalDuration.value-realCurrentTime.value,locale.value)
+const formatEndTime = () => formatEnd(totalDuration.value - realCurrentTime.value, locale.value)
 
 const handleOverlayClick = (e) => {
   // Only toggle play/pause if clicking on the overlay itself, not on controls

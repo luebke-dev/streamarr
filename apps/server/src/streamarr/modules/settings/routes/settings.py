@@ -317,7 +317,7 @@ async def update_transcoding_settings(
     """Update transcoding settings (admin only)"""
     service = SettingsSections(session)
     settings = await service.update_transcoding_settings(
-        **transcoding_settings.model_dump(exclude_none=True)
+        **transcoding_settings.model_dump(exclude_unset=True)
     )
     logger.info("Admin %s updated transcoding settings", current_user.guid)
     return TranscodingSettingsResponse(**settings)

@@ -665,7 +665,6 @@ export default {
     activeSessions: 'Aktive Sitzungen',
     home: 'Startseite',
     playbackStreaming: 'Wiedergabe & Streaming',
-    transcoding: 'Transcodierung',
     content: 'Inhalte',
     downloads: 'Downloads',
     indexers: 'Indexer',
@@ -3330,63 +3329,45 @@ export default {
   },
 
   // Transcoding Page
-  transcodingPage: {
-    title: 'Transcodierung',
-    subtitle: 'Konfiguriere Transcodierungseinstellungen für Video-Streaming',
-    // Sections
-    generalSection: 'Allgemein',
-    videoSection: 'Video',
-    audioSection: 'Audio',
-    performanceSection: 'Leistung',
-    // General
-    enableTranscoding: 'Transcodierung aktivieren',
-    enableTranscodingHint:
-      'Aktiviert die Echtzeit-Transcodierung für Video-Streaming. Wenn deaktiviert, können nur direkt kompatible Dateien abgespielt werden.',
-    ffmpegImage: 'FFmpeg Docker Image',
-    ffmpegImageHint:
-      'Für separate Docker-Container ist nur lscr.io/linuxserver/ffmpeg mit Tag oder Digest zulässig.',
-    // Video
-    allowedVideoCodecs: 'Erlaubte Video-Codecs',
-    allowedVideoCodecsHint:
-      'Erlaubte Codecs für Video-Transcodierung. Der tatsächliche Codec wird mit dem Client ausgehandelt. H.264 bietet die beste Kompatibilität.',
-    maxResolution: 'Maximale Auflösung',
-    maxResolutionHint:
-      'Maximale Auflösung für transcodierte Videos. Höhere Auflösungen benötigen mehr CPU/GPU-Leistung.',
-    defaultVideoBitrate: 'Standard-Video-Bitrate',
-    defaultVideoBitrateHint:
-      'Feste Bitrate für Video-Transcodierung. Leer lassen für CRF-Modus (variable Bitrate mit konstanter Qualität).',
-    defaultCrf: 'CRF-Wert (Constant Rate Factor)',
-    defaultCrfHint:
-      'Qualitätsstufe bei variabler Bitrate. Niedrigere Werte = bessere Qualität, höhere Dateigröße. Empfohlen: 18-28. Wird ignoriert wenn eine feste Bitrate gesetzt ist.',
-    // Audio
-    allowedAudioCodecs: 'Erlaubte Audio-Codecs',
-    allowedAudioCodecsHint:
-      'Erlaubte Codecs für Audio-Transcodierung. Der tatsächliche Codec wird mit dem Client ausgehandelt. AAC bietet die beste Kompatibilität.',
-    defaultAudioBitrate: 'Standard-Audio-Bitrate',
-    defaultAudioBitrateHint:
-      'Bitrate für Audio-Transcodierung. 128k ist für die meisten Inhalte ausreichend, 256k+ für Musik empfohlen.',
-    // Performance
-    threadCount: 'Threads',
-    threadCountHint:
-      'Anzahl der CPU-Threads für die Transcodierung. 0 = automatisch (FFmpeg entscheidet basierend auf verfügbaren Kernen).',
-    auto: 'Auto',
-    hlsSegmentDuration: 'HLS-Segmentdauer',
-    hlsSegmentDurationHint:
-      'Dauer jedes HLS-Segments in Sekunden. Kürzere Segmente ermöglichen schnelleres Seeking, erzeugen aber mehr Overhead. Empfohlen: 4-10 Sekunden.',
-    // Actions
-    loadError: 'Fehler beim Laden der Transcodierung-Einstellungen',
-    saveSuccess: 'Transcodierung-Einstellungen erfolgreich gespeichert',
-    saveError: 'Fehler beim Speichern der Transcodierung-Einstellungen',
-    resetSuccess: 'Einstellungen auf letzte gespeicherte Werte zurückgesetzt',
-    // Download Codec Preference
-    preferCompatibleCodecs: 'Kompatible Codecs beim Download bevorzugen',
-    preferCompatibleCodecsHint:
-      'Wenn aktiviert, berücksichtigt die automatische Download-Auswahl Codecs, die Nutzer nativ abspielen können. Wenn deaktiviert, werden Downloads rein nach Qualität ausgewählt und bei Bedarf transcodiert.',
-
-    trickplayCacheMax: 'Cache für Vorschaubilder',
-    trickplayCacheMaxHint:
-      'Maximale Größe des Trickplay-Caches (Vorschaubilder in der Zeitleiste). Etwa 2 MB pro Stunde Laufzeit; ein 3-Stunden-Film belegt ~6 MB. Wird das Limit überschritten, werden die am längsten ungenutzten Einträge entfernt — laufende Wiedergaben nie. 0 = kein Limit.',
-    gigabytes: 'GB',
+  transcoding: {
+    defaults: 'Transcoding-Standards',
+    enable: 'Transcoding aktivieren',
+    off: 'Transcoding ist für alle Hosts deaktiviert.',
+    policy: 'Host-Regeln und FFmpeg',
+    custom: 'Angepasst',
+    default: 'Standard',
+    inherit: 'Standard · {value}',
+    reset: 'Host auf Standards zurücksetzen',
+    total: 'Parallel auf allen Hosts',
+    totalHint: '0 hebt das gemeinsame Limit auf.',
+    output: 'Ausgabeformate',
+    outputHint:
+      'Diese Vorgaben gelten für alle Hosts. Sie begrenzen die Formate, die der Player anfordern kann.',
+    hostHint:
+      'Dieser Host übernimmt nur passende Aufträge. Leere Felder übernehmen den Standard. Kopierte Spuren bleiben unberührt.',
+    maxResolution: 'Max. Auflösung',
+    allowed_video_codecs: 'Video-Codecs',
+    allowed_audio_codecs: 'Audio-Codecs',
+    videoRate: 'Video-Bitrate',
+    variable: 'Variabel (CRF)',
+    audioRate: 'Audio-Bitrate',
+    qualityHint:
+      '0 Threads lässt FFmpeg entscheiden. Bei variabler Bitrate bedeutet ein niedrigerer CRF-Wert bessere Bildqualität.',
+    thread_count: 'CPU-Threads',
+    default_crf: 'Bildqualität (CRF)',
+    hls_segment_duration: 'HLS-Segmentdauer',
+    range: 'Ganze Zahl von {min} bis {max}',
+    image: 'FFmpeg-Image für Docker',
+    imageHint: 'Nur lscr.io/linuxserver/ffmpeg mit optionalem Tag oder Digest.',
+    compatible: 'Beim Download kompatible Codecs bevorzugen',
+    cache: 'Gemeinsamer Cache für Vorschaubilder',
+    cacheHint: '0 erlaubt unbegrenzten Speicher für die Zeitachsen-Vorschau.',
+    noDefaults: 'Standards derzeit nicht verfügbar',
+    none: 'Keine passenden Codecs',
+    incompatible:
+      'Die Auswahl und die globalen Freigaben haben keinen gemeinsamen Codec. Der Host kann diese Spur nur kopieren.',
+    invalid: 'Prüfe die Eingaben und das FFmpeg-Image.',
+    loadError: 'Transcoding-Standards konnten nicht geladen werden.',
   },
 
   // Admin Create User Page

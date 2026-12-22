@@ -29,6 +29,14 @@
       </div>
     </header>
 
+    <RunnerTranscodingDefaults
+      ref="defaults"
+      :initially-open="showDefaults"
+      :containers="rows.some((row) => row.capabilities?.containers)"
+      :disabled="Boolean(action || dirty || editingDefaults)"
+      @saved="showSaved"
+    />
+
     <q-banner v-if="issue === 'loadError'" rounded class="bg-grey-10 text-warning" role="alert">
       {{ t('hosts.loadError') }}
       <template #action>
@@ -75,7 +83,11 @@
         </q-item>
       </q-list>
 
-      <q-form class="host-form" @submit.prevent="save">
+      <q-form
+        class="host-form"
+        :inert="defaults?.hasChanges || defaults?.saving"
+        @submit.prevent="save"
+      >
         <section class="admin-card overview">
           <div class="identity">
             <q-icon class="host-icon" name="mdi-server-network" size="24px" />
@@ -203,10 +215,26 @@
                 :label="t('hosts.limit')"
                 :hint="t('hosts.limitHint')"
                 :disable="busy"
-                :error="!valid"
+                :error="!validLimit"
                 :error-message="t('hosts.limitRange')"
               />
             </div>
+            <q-expansion-item
+              v-if="role === 'video' && draft.roles.includes(role)"
+              :key="current.id"
+              dark
+              class="host-transcoding"
+              :label="t('transcoding.policy')"
+              :caption="profileSummary"
+              :disable="busy"
+            >
+              <TranscodingOptions
+                v-model="draft.transcoding"
+                local
+                :containers="Boolean(caps?.containers)"
+                :defaults="defaults?.settings"
+              />
+            </q-expansion-item>
           </div>
           <div v-if="!draft.roles.length" class="notice">{{ t('hosts.drainHint') }}</div>
           <div
@@ -214,7 +242,7 @@
             class="save-bar"
           >
             <p v-if="issue && !dialog && issue !== 'loadError'" role="alert" class="text-warning">
-              {{ t('hosts.' + issue) }}
+              {{ issue === 'invalid' ? t('transcoding.invalid') : t('hosts.' + issue) }}
             </p>
             <span v-else-if="dirty" role="status">{{ t('hosts.unsaved') }}</span>
             <q-btn
@@ -251,7 +279,7 @@
       </q-form>
       <RunnerInventory
         v-if="caps"
-        :inert="busy"
+        :inert="busy || defaults?.hasChanges"
         :host="current.id"
         :gaming="current.roles.includes('gaming') || caps.games > 0"
         :key="current.id + ':' + inventoryVersion"
@@ -346,7 +374,11 @@ import {
 } from 'src/services/gameRuntimesService'
 import RunnerInventory from './RunnerInventory.vue'
 import RunnerGraphics from './RunnerGraphics.vue'
+import RunnerTranscodingDefaults from './RunnerTranscodingDefaults.vue'
+import TranscodingOptions from './TranscodingOptions.vue'
+import { formatSummary, hostTranscoding, validTuning } from './transcoding'
 import { gpuChoices, useGpuRefresh } from '../gpuChoices'
+defineProps({ showDefaults: Boolean })
 const emit = defineEmits(['use-image'])
 const { t } = useI18n()
 const $q = useQuasar()
@@ -356,7 +388,8 @@ const draft = ref(null)
 const dialog = ref('')
 const issue = ref('')
 const action = ref('')
-const busy = computed(() => Boolean(action.value))
+const defaults = ref(null)
+const busy = computed(() => Boolean(action.value || defaults.value?.saving))
 const inventoryVersion = ref(0)
 const renaming = ref(false)
 const editingDefaults = ref(false)
@@ -375,12 +408,21 @@ const loadItems = [
   { key: 'games', icon: 'mdi-controller' },
 ]
 const caps = computed(() => current.value?.capabilities)
-const valid = computed(
+const validLimit = computed(
   () =>
     Number.isInteger(draft.value?.max_transcodes) &&
     draft.value.max_transcodes >= 0 &&
     draft.value.max_transcodes <= 64,
 )
+const valid = computed(() => validLimit.value && validTuning(draft.value.transcoding, true))
+const profileSummary = computed(() => {
+  const overrides = draft.value.transcoding
+  const base = defaults.value?.settings
+  if (!base) return t('transcoding.noDefaults')
+  if (!base.enabled) return t('transcoding.off')
+  const mode = t(Object.keys(overrides).length ? 'transcoding.custom' : 'transcoding.default')
+  return mode + ' · ' + formatSummary(overrides, base, t('transcoding.none'))
+})
 const canRemove = computed(
   () =>
     current.value &&
@@ -397,6 +439,7 @@ function policy(item) {
     gaming_gpu,
     video_gpu,
     max_transcodes,
+    transcoding: hostTranscoding(item.transcoding),
     revision,
   }
 }
@@ -404,9 +447,13 @@ const dirty = computed(
   () =>
     current.value && JSON.stringify(policy(current.value)) !== JSON.stringify(policy(draft.value)),
 )
-const hasChanges = computed(() => Boolean(dirty.value || editingDefaults.value))
+const hasChanges = computed(() =>
+  Boolean(dirty.value || editingDefaults.value || defaults.value?.hasChanges),
+)
 const saving = computed(() =>
-  Boolean((action.value && action.value !== 'load') || savingDefaults.value),
+  Boolean(
+    (action.value && action.value !== 'load') || savingDefaults.value || defaults.value?.saving,
+  ),
 )
 defineExpose({ hasChanges, saving })
 
@@ -433,8 +480,11 @@ function choices(role) {
 }
 function setRoles(roles) {
   // A hidden invalid limit must not prevent disabling transcoding.
-  if (!roles.includes('video') && !valid.value) {
-    draft.value.max_transcodes = current.value.max_transcodes
+  if (!roles.includes('video')) {
+    if (!validLimit.value) draft.value.max_transcodes = current.value.max_transcodes
+    if (!validTuning(draft.value.transcoding, true)) {
+      draft.value.transcoding = hostTranscoding(current.value.transcoding)
+    }
   }
   draft.value.roles = roles
 }
@@ -477,6 +527,7 @@ async function load() {
   if (busy.value || hasChanges.value) return
   action.value = 'load'
   issue.value = ''
+  defaults.value?.load()
   try {
     rows.value = await listRunnerHosts()
     inventoryVersion.value++
@@ -501,7 +552,8 @@ async function save() {
     select(updated)
     showSaved()
   } catch (e) {
-    issue.value = e.response?.status === 409 ? 'stale' : 'saveError'
+    const status = e.response?.status
+    issue.value = status === 409 ? 'stale' : status === 422 ? 'invalid' : 'saveError'
   } finally {
     action.value = ''
   }
@@ -770,7 +822,25 @@ onMounted(load)
   color: #eab75d;
   padding: 0 var(--space) var(--space);
 }
-.save-bar {
+.host-transcoding {
+  margin: 14px 0 0 33px;
+  background: #ffffff06;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  :deep(.q-item) {
+    padding: 12px 14px;
+  }
+  :deep(.q-item__label--caption) {
+    color: var(--muted);
+    overflow-wrap: anywhere;
+    line-height: 1.45 !important;
+  }
+  .transcode-options {
+    padding: 14px;
+    border-top: 1px solid var(--line);
+  }
+}
+.runner-pool :deep(.save-bar) {
   position: sticky;
   bottom: 0;
   z-index: 1;
@@ -835,7 +905,8 @@ onMounted(load)
   }
 }
 @container tasks (max-width: 460px) {
-  .gpu-policy {
+  .gpu-policy,
+  .host-transcoding {
     margin-left: 0;
   }
 }

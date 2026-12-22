@@ -11,7 +11,10 @@ it('resumes when online, aborts old episodes and stops polling after both marker
   const offline = ref(true)
   const uuid = ref('old')
   const markers = ref(null)
-  const complete = { intro_start: 0, outro_start: 2000 }
+  const complete = [
+    { marker_type: 'intro', start: 0, end: 60 },
+    { marker_type: 'outro', start: 2000, end: 2100 },
+  ]
   let finish
   playerMarkers
     .mockImplementationOnce(
@@ -44,7 +47,7 @@ it('resumes when online, aborts old episodes and stops polling after both marker
     await nextTick()
     expect(signal.aborted).toBe(true)
     await vi.advanceTimersByTimeAsync(1)
-    finish({ intro_start: 90 })
+    finish([{ marker_type: 'intro', start: 90, end: 120 }])
     await vi.advanceTimersByTimeAsync(30000)
     expect(playerMarkers).toHaveBeenCalledTimes(2)
     expect(markers.value).toEqual(complete)

@@ -15,7 +15,6 @@ from streamarr.modules.playback.models.media_marker import (
 )
 from streamarr.modules.playback.schemas.media_marker import (
     MediaMarkerCreate,
-    MediaMarkersForPlayer,
     MediaMarkerUpdate,
     PlayerMarker,
 )
@@ -47,27 +46,19 @@ class MediaMarkerService:
         )
         return list(result.scalars().all())
 
-    async def get_effective_markers(self, media_item_guid: uuid.UUID) -> MediaMarkersForPlayer:
-        """Get effective markers for the player.
-
-        For unique types (intro/outro/credits): best source wins (manual > chromaprint > silence).
-        For repeatable types (song/ad): all markers are returned.
-        """
+    async def get_effective_markers(
+        self, media_item_guid: uuid.UUID
+    ) -> list[PlayerMarker]:
+        """Return all intro, song and ad regions and the best outro and credits."""
         all_markers = await self.get_all_markers(media_item_guid)
 
-        result = MediaMarkersForPlayer()
         seen_unique: set[str] = set()
         player_markers: list[PlayerMarker] = []
 
         for marker in all_markers:
-            is_unique = marker.marker_type in UNIQUE_MARKER_TYPES
-
-            # Intros can have multiple entries - skip uniqueness for them
-            if marker.marker_type == MarkerType.INTRO:
-                pass  # always include
-            elif is_unique and marker.marker_type in seen_unique:
-                continue
-            elif is_unique:
+            if marker.marker_type in (MarkerType.OUTRO, MarkerType.CREDITS):
+                if marker.marker_type in seen_unique:
+                    continue
                 seen_unique.add(marker.marker_type)
 
             player_markers.append(PlayerMarker(
@@ -77,19 +68,7 @@ class MediaMarkerService:
                 label=marker.label,
             ))
 
-            # Legacy fields (first intro only for backward compat)
-            if marker.marker_type == MarkerType.INTRO and result.intro_start is None:
-                result.intro_start = marker.start_seconds
-                result.intro_end = marker.end_seconds
-            elif marker.marker_type == MarkerType.OUTRO:
-                result.outro_start = marker.start_seconds
-                result.outro_end = marker.end_seconds
-            elif marker.marker_type == MarkerType.CREDITS:
-                result.credits_start = marker.start_seconds
-                result.credits_end = marker.end_seconds
-
-        result.markers = player_markers
-        return result
+        return player_markers
 
     async def create_marker(
         self, media_item_guid: uuid.UUID, data: MediaMarkerCreate

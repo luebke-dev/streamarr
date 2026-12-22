@@ -4,7 +4,7 @@ description: Set up FFmpeg transcoding for Streamarr, select codecs and configur
 
 # Transcoding
 
-Open **Administration → Transcoding** for media conversion settings. A compatible source can play directly without a server GPU. [Game streaming](game-streaming.md) uses a separate encoder and settings.
+Open **Administration → Lightrays**. Set defaults for all hosts, then select a host to adjust its **Transcoding** task. A compatible source can play directly without a server GPU. [Game streaming](game-streaming.md) uses a separate encoder and settings.
 
 ## Direct play and transcoding
 
@@ -12,23 +12,35 @@ The server considers the client’s capabilities, source file, selected tracks a
 
 [Lightrays](lightrays.md) runs FFmpeg and FFprobe in the included service on Docker Compose and Kubernetes. Keep at least one reachable host enabled for transcoding and one for file delivery. Media analysis can use another host with the same storage. For [isolated FFmpeg containers](../getting-started/installation.md#transcoding) give only that runner the Docker socket.
 
-## Settings
+## Transcoding defaults
 
-| Section | Setting | Notes |
-|---------|---------|-------|
-| General | **Enable transcoding** | Master switch. When off, only directly compatible files can be played. |
-| General | **FFmpeg Docker Image** | Shown for isolated conversions. Choose a supported LinuxServer FFmpeg image. The runner uses its own tools for analysis. |
-| Video | **Allowed Video Codecs** | H.264, H.265/HEVC, AV1, VP9. The actual codec is negotiated with the client. H.264 is the compatibility baseline. |
-| Video | **Maximum Resolution** | 480p up to 2160p (4K). |
-| Video | **Default Video Bitrate** | Leave empty for CRF mode. |
-| Video | **CRF Value** | 0–51, default 23. Recommended 18–28. Ignored when a bitrate is set. |
-| Audio | **Allowed Audio Codecs** | AAC, Opus, MP3. |
-| Audio | **Default Audio Bitrate** | 128k is fine for most content, 256k+ for music. |
-| Performance | **Threads** | 0 = FFmpeg decides. |
-| Performance | **Prefer compatible codecs for downloads** | Makes automatic release selection favor codecs your users can direct-play. |
-| Performance | **HLS Segment Duration** | 2–15 s, default 6. Shorter = faster seeking, more overhead. |
+Expand **Transcoding defaults** at the top of the Lightrays page. The playback step of the setup wizard opens this section directly.
 
-Per-user and per-group limits — **Max Concurrent Streams**, **Max Concurrent Transcodings** (0 = no transcoding allowed), and video/audio quality caps — are set on groups, see [Users & Groups](user-management.md). A server-wide concurrent-transcode cap also exists (`transcoding.max_concurrent_transcodes`, 0 = unlimited, settings API only); when it is reached, players show "Server transcoding capacity reached".
+- Turn on **Enable transcoding** for files that need conversion. Set **Total concurrent transcodes** to cap work across all hosts. Zero removes the shared limit.
+- Choose the video and audio codecs the server can offer, the highest output resolution and the default audio and video bitrates. Select **Variable (CRF)** for quality-based video encoding.
+- Set CPU threads, quality, HLS segment length and the Docker image here to give all hosts the same starting values.
+- **Prefer compatible codecs when downloading** influences automatic release selection. **Shared preview cache** sets one budget for the timeline images on shared storage. Zero removes this storage limit.
+
+Save the defaults before editing a host. [User and group restrictions](user-management.md) also apply. A group limit of zero concurrent transcodes blocks transcoding for that group.
+
+## Rules for one host
+
+Select a host, enable **Transcoding** under **Tasks**, then choose the GPU and the number of simultaneous conversions. Zero uses the runner's own limit. Expand **Host rules and FFmpeg**.
+
+| Setting | Effect |
+| --- | --- |
+| Max resolution | Accept output up to 480p, 720p, 1080p, 1440p or 2160p (4K). The scheduler checks both dimensions and supports portrait video. |
+| Video and audio codecs | Accept specific encoders from the server's allowed formats. H.265 includes HEVC. Copied tracks require no encoder. |
+| CPU threads | Enter 0 to let FFmpeg decide, or choose 1–128. |
+| Quality (CRF) | Choose 0–51. The default is 23. Lower values improve quality and usually increase bandwidth. A fixed bitrate takes precedence. |
+| HLS segment length | Choose 2–60 seconds. The default is 6 seconds. Shorter segments can reduce seek delays and increase request volume. |
+| Docker image for FFmpeg | For isolated conversions, use `lscr.io/linuxserver/ffmpeg` with an optional tag or SHA-256 digest. |
+
+Clear a field to follow the defaults again. Resetting the rules clears only this host's format and FFmpeg overrides. Its GPU, roles and concurrency limit stay in place. Select **Save** before switching hosts. Changes apply when a new conversion starts. A seek or recovery that starts a replacement job checks the current rules again.
+
+For example, set the shared limit to 4K. Give one CPU host a 1080p limit and allow only H.264. Leave a second GPU host available for 4K and HEVC. The CPU host can convert a 4K file to 1080p H.264. A 4K output needs the second host. If the output keeps the original size, Streamarr uses the source dimensions from the library. Unknown sizes require a host without a local resolution limit.
+
+If playback cannot find a suitable host, check the selected tracks, active jobs and each host's output rules. At least one available host must accept all tracks that need encoding. After a host declines a job, the next eligible host applies its own FFmpeg settings.
 
 ## Hardware acceleration
 
@@ -51,3 +63,5 @@ Use [Active Sessions](dashboard.md#active-playbacks) for playback details and [L
 Episode analysis can compare audio fingerprints across a season. Movie credits and episode markers are separate from chapter and thumbnail generation. The [player settings](../user-guide/settings.md#playback) determine how a detected segment is used. Missing markers can reflect insufficient matching material or an analysis failure.
 
 The worker requests audio fingerprints from a host with **Media analysis** enabled. The Lightrays image includes Chromaprint. Use `POST /api/media/seasons/{season_id}/detect-markers` to request season analysis or `POST /api/media/{media_id}/detect-credits` for movie credits as an administrator. Check task status before requesting another analysis.
+
+The play response includes a single `markers` array. The player fetches the same array from `GET /api/media/{media_id}/markers` when analysis finishes later. Each entry has a type (`marker_type`), a start and end in seconds (`start`, `end`) and an optional `label`. The timeline and skip controls use the same entries.

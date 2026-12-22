@@ -22,6 +22,7 @@ class RunnerContext[ID: (UUID, str)](BaseModel):
     video_bitrate: str | None = None
     audio_bitrate: str | None = "128k"
     resolution: str | None = None
+    source_size: tuple[int, int] | None = None
     start_position: float | None = None
     # Read older Redis sessions until they expire during an upgrade.
     job_name: str | None = None

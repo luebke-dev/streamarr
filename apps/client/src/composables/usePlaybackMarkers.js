@@ -33,7 +33,10 @@ export function usePlaybackMarkers({
       })
       let attempts = 0
       const complete = () =>
-        markers.value?.intro_start != null && markers.value?.outro_start != null
+        Array.isArray(markers.value) &&
+        ['intro', 'outro'].every((type) =>
+          markers.value.some((marker) => marker.marker_type === type),
+        )
       const refresh = async () => {
         if (controller.signal.aborted || complete() || unavailable()) return
         try {
