@@ -448,6 +448,22 @@ async def refresh_media_item_metadata(media_item_guid_str: str) -> None:
             if not item:
                 logger.warning("Media item %s not found", guid)
                 return
+            if item.media_type == MediaType.ARTISTS:
+                from streamarr.modules.libraries.services.music_collection import (
+                    children_changed,
+                )
+                from streamarr.modules.search.services.search import SearchService
+
+                service = SearchService(db)
+                updated: bool | None = False
+                try:
+                    async with asyncio.timeout(90):
+                        updated = await service.refresh_artist(item)
+                finally:
+                    await service.close()
+                    if updated is not None:
+                        await children_changed(guid, discography_updated=updated)
+                return
             metadata_plugin, provider = await _refresh_provider(db, item.media_type)
             if not metadata_plugin:
                 logger.warning("No metadata plugin for media item %s", guid)

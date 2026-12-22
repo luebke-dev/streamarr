@@ -7,7 +7,7 @@ import { getAudioFileUrl, getPlaylistUrl } from 'src/composables/usePlay'
 import { formatTime } from 'src/composables/useMediaFormatters'
 import { logger } from 'src/utils/logger'
 import { readDownloadPhase, readDownloadProgress } from 'src/utils/downloadPhase'
-import { playerTrack } from 'src/utils/musicTracks'
+import { groupAlbumTracks, localSong, playerTrack } from 'src/utils/musicTracks'
 
 export const useAudioPlayerStore = defineStore('audioPlayer', {
   state: () => ({
@@ -279,6 +279,9 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
         this._audio.playbackRate = track.bookGuid ? this.bookSpeed : 1
         if (this.currentTime) this._audio.currentTime = this.currentTime
         await this._audio.play()
+        if (track.refreshAlbum && loadId === this._loadId) {
+          void this._refreshImportedAlbum(track, loadId)
+        }
       } catch (err) {
         if (loadId !== this._loadId) return
         logger.error('Failed to play track:', err)
@@ -287,9 +290,28 @@ export const useAudioPlayerStore = defineStore('audioPlayer', {
       }
     },
 
-    /**
-     * Get audio URL for a track — polls until file is ready if still downloading
-     */
+    // A single on-demand grab may have imported a complete album. Only
+    // expand the original queue, and only with files that are now available.
+    async _refreshImportedAlbum(track, loadId) {
+      try {
+        const { invalidateChildren, loadMediaChildren } = await import('src/services/mediaService')
+        await invalidateChildren(track.refreshAlbum)
+        const songs = await loadMediaChildren(track.refreshAlbum)
+        if (loadId !== this._loadId || this.currentTrack?.guid !== track.guid ||
+          this.queue.length !== 1 || this.queueIndex !== 0) return
+        const local = groupAlbumTracks(songs).flatMap((disc) => disc.tracks)
+          .filter((song) => song.media_type === 'SONGS' && song.parent_guid === track.refreshAlbum && localSong(song))
+        const index = local.findIndex((song) => song.guid === track.guid)
+        if (index < 0 || local.length < 2) return
+        this.queue = local.map((song) => song.guid === track.guid ? track : playerTrack(song))
+        this.queueIndex = index
+        this._resetShuffle(track)
+      } catch (error) {
+        logger.debug('Imported album queue unavailable', error)
+      }
+    },
+
+    /** Poll for a playable audio source while the requested file is downloading. */
     async _getAudioUrl(mediaGuid, loadId, sourceId) {
       const maxAttempts = 120 // ~10 min at 5s intervals
       const pollInterval = 5000

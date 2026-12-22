@@ -15,7 +15,6 @@ const controls = [
   '.q-item--clickable',
   '.q-field--editable',
   '.continue-watching-card',
-  '.season-card',
   '.list-result-card',
   '.platform-card.cursor-pointer',
 ].join(',')

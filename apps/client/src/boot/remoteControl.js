@@ -13,6 +13,7 @@ import { watch } from 'vue'
 import { boot } from 'quasar/wrappers'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { useAuthStore } from 'stores/auth'
+import { usePartyStore } from 'stores/party'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { logger } from 'src/utils/logger'
 import { nativeNotice, watchNativeInbox } from 'src/services/nativeNotifications'
@@ -93,12 +94,35 @@ export default boot(({ router, app }) => {
     logger.debug('[RemoteControl Boot] Command received:', command)
 
     if (!payload) return
-    if (!/^\/(offline\/)?play\//.test(router.currentRoute?.value?.path || "")) {
-      const queue = musicQueueIds(command, payload)
-      if (queue) {
-        await playMusicQueue(audio, queue, payload.start_index || 0, payload.start_position_seconds)
-        return
+    const route = router.currentRoute?.value
+    const playerOpen = /^\/(offline\/)?play\//.test(route?.path || '')
+    const queue = musicQueueIds(command, payload)
+    if (queue) {
+      // Only an explicit confirmation for the still-open video can leave
+      // its player. A stale command must never interrupt a game or a party.
+      const owner = authStore.user.guid
+      const replacement = payload.replace_media_id
+      if (playerOpen && (
+        !replacement || route.params?.id !== replacement ||
+        !route.path.startsWith('/play/') ||
+        !['movie', 'episode', 'video'].includes(route.query?.type || 'movie') ||
+        payload.play_command !== 'play_now'
+      )) return
+      if (!playerOpen && replacement) return
+      try {
+        await playMusicQueue(audio, queue, payload.start_index ?? 0, payload.start_position_seconds, async () => {
+          if (owner !== authStore.user?.guid || router.currentRoute?.value !== route) return false
+          if (!playerOpen) return true
+          if (usePartyStore().isInParty) return false
+          const failure = await router.replace({ path: `/media/${replacement}` })
+          return !failure && owner === authStore.user?.guid
+        })
+      } catch (error) {
+        logger.warn('[RemoteControl] Music queue unavailable', error)
       }
+      return
+    }
+    if (!playerOpen) {
       if (controlMusic(audio, command, payload)) return
     }
     // The player-specific receiver only exists on PlayPage. Remote starts must

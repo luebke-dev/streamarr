@@ -54,7 +54,9 @@ export function useDetailMusic({ mediaItem, parentItem, showItem, children, getP
         return
       }
       const index = selected ? tracks.findIndex((track) => track.guid === selected.guid) : 0
-      await playTracks(tracks, index)
+      await playTracks(tracks, index, 0, (device) =>
+        $q.notify({ message: t('audioPlayer.sentToDevice', { device }), timeout: 2400 }),
+      )
     } catch (error) {
       logger.warn('Music playback failed', error)
       $q.notify({ type: 'negative', message: t('audioPlayer.unavailable') })

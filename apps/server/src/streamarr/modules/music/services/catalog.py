@@ -114,24 +114,53 @@ class MusicCatalog:
         self.collection = MusicCollection(db)
         self.media = self.collection.media
 
-    async def artist(self, artist_id: str) -> MediaItem | None:
-        data = await self.client.get_artist_details(artist_id)
+    async def artist(
+        self, artist_id: str, *, existing: MediaItem | None = None
+    ) -> MediaItem | None:
+        data = await self.client.get_artist_details(
+            artist_id, refresh=existing is not None
+        )
         if not data.get("name") or data.get("mbid") != artist_id:
             return None
         groups = [
-            row
+            {**row, "release_type": group.get("primary_type")}
             for group in data.get("release_groups", [])
             if (row := _entry(group, "album"))
         ]
-        item = await self.collection.reference(
-            MediaType.ARTISTS, ARTIST, artist_id, data["name"]
-        )
-        # These are suggestions. Do not query or import every record just
-        # because somebody opened an artist page.
-        item.extra_data = {**load_extra_data(item), "release_groups": groups}
-        if not item.description:
+        if existing is None:
+            item = await self.collection.reference(
+                MediaType.ARTISTS, ARTIST, artist_id, data["name"]
+            )
+        else:
+            # A refresh must target the original profile, even if its local
+            # name was edited. Never create or reassign a different artist.
+            if not groups or existing.media_type != MediaType.ARTISTS:
+                return None
+            owner = await self.media.get_by_external_id(
+                ARTIST, artist_id, MediaType.ARTISTS
+            )
+            if owner and owner.guid != existing.guid:
+                return None
+            if not owner:
+                if any(e.provider == ARTIST for e in existing.external_ids):
+                    return None
+                await self.media.add_external_id(
+                    existing.guid, ARTIST, artist_id, commit=False
+                )
+            item = existing
+            previous = {
+                row["musicbrainz_id"]: row.get("poster_path")
+                for row in load_extra_data(item).get("release_groups") or []
+                if isinstance(row, dict) and row.get("musicbrainz_id")
+            }
+            for group in groups:
+                if cover := previous.get(group["musicbrainz_id"]):
+                    group["poster_path"] = cover
+        if not item.description and "description" not in (
+            load_extra_data(item).get("locked_fields") or ()
+        ):
             item.description = data.get("disambiguation") or data.get("country") or None
-        await self.db.commit()
+        await self.collection.save_discography(item, groups)
         return item
 
     async def album(

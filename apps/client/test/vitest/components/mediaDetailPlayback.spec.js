@@ -9,7 +9,6 @@ vi.mock('src/services/mediaService', () => service)
 vi.mock('src/components/EpisodeListItem.vue', () => ({
   default: { props: ['episode'], template: '<span>{{ episode.title }}</span>' },
 }))
-vi.mock('src/components/MediaChildCard.vue', () => ({ default: {} }))
 const seasons = [1, 2].map((n) => ({ guid: 's' + n, sequence_number: n }))
 const setup = () => ({
   mediaItem: ref({ guid: 'a' }),

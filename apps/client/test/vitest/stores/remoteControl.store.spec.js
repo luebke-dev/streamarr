@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { nextTick, reactive } from 'vue'
 const mockWindow = vi.hoisted(() => ({ desktop: false, show: vi.fn(), setFocus: vi.fn() }))
+const mockMedia = vi.hoisted(() => ({ getMediaItem: vi.fn(), inParty: false }))
+vi.mock('src/composables/useUnifiedMedia', () => ({ getMediaItem: mockMedia.getMediaItem }))
+vi.mock('stores/party', () => ({ usePartyStore: () => ({ isInParty: mockMedia.inParty }) }))
 vi.mock('src/utils/desktopPlatform', () => ({ isAndroidApp: () => false, isDesktopApp: () => mockWindow.desktop }))
 vi.mock('@tauri-apps/api/window', () => ({ getCurrentWindow: () => mockWindow }))
 
@@ -32,12 +35,14 @@ vi.mock('quasar/wrappers', () => ({
 }))
 
 import { useRemoteControlStore } from 'src/stores/remoteControl'
+import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import bootRemoteControl from 'src/boot/remoteControl'
 
 describe('useRemoteControlStore', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockWindow.desktop = false
+    mockMedia.inParty = false
     mockWindow.show.mockResolvedValue(undefined)
     mockWindow.setFocus.mockResolvedValue(undefined)
     mockWs.isConnected.value = false
@@ -381,12 +386,64 @@ describe('useRemoteControlStore', () => {
   })
 
   describe('boot handler (remote_control)', async () => {
+    const video = 'ba9964de-92fb-4bdb-b498-c202332aff15'
+    const song = 'eaa1a398-fb67-41d9-ae75-972ed24492e3'
+
     function registerBootHandler() {
       const router = { push: vi.fn() }
       bootRemoteControl({ router, app: { config: { globalProperties: { $t: (key) => key } } } })
       const call = mockWs.on.mock.calls.find(([event]) => event === 'remote_control')
       return { router, handler: call?.[1] }
     }
+
+    function replaceVideo(type = 'episode') {
+      mockAuthStore.user = { guid: 'same' }
+      const { router, handler } = registerBootHandler()
+      router.currentRoute = { value: { path: '/play/' + video, params: { id: video }, query: { type } } }
+      router.replace = vi.fn()
+      const play = vi.spyOn(useAudioPlayerStore(), 'play').mockResolvedValue(undefined)
+      mockMedia.getMediaItem.mockResolvedValue({ media_type: 'SONGS', guid: song, title: 'Track' })
+      const command = {
+        command: 'play_command',
+        from_user_id: 'same',
+        payload: { item_ids: [song], play_command: 'play_now', media_type: 'audio', replace_media_id: video },
+      }
+      return { router, handler, play, command }
+    }
+
+    it('can leave the confirmed episode for valid music on the same account', async () => {
+      const { router, handler, play, command } = replaceVideo()
+      await handler(command)
+      expect(router.replace).toHaveBeenCalledWith({ path: '/media/' + video })
+      expect(play).toHaveBeenCalledWith(
+        expect.objectContaining({ guid: song }), expect.any(Array), undefined, 0,
+      )
+    })
+
+    it('keeps the existing video on stale, foreign or unconfirmed requests and in parties', async () => {
+      const { router, handler, play, command } = replaceVideo()
+      await handler({ ...command, from_user_id: 'different' })
+      for (const id of [undefined, 'different']) {
+        await handler({ ...command, payload: { ...command.payload, replace_media_id: id } })
+      }
+      mockMedia.getMediaItem.mockResolvedValueOnce({ title: 'Wrong', media_type: 'MOVIES' })
+      await handler(command)
+      mockMedia.inParty = true
+      await handler(command)
+      mockMedia.inParty = false
+      const pending = handler(command)
+      router.currentRoute.value = { path: '/play/different' }
+      await pending
+      expect(router.replace).not.toHaveBeenCalled()
+      expect(play).not.toHaveBeenCalled()
+    })
+
+    it('never replaces a game with music', async () => {
+      const { router, handler, play, command } = replaceVideo('game')
+      await handler(command)
+      expect(router.replace).not.toHaveBeenCalled()
+      expect(play).not.toHaveBeenCalled()
+    })
 
     it('reinstalls exactly one receiver after login without a page reload', async () => {
       mockAuthStore.isAuthenticated = false

@@ -13,6 +13,8 @@ import {
 } from 'src/utils/musicTracks'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
+const library = vi.hoisted(() => ({ loadMediaChildren: vi.fn(), invalidateChildren: vi.fn() }))
+vi.mock('src/services/mediaService', () => library)
 vi.mock('src/boot/axios', () => ({ api }))
 vi.mock('src/composables/usePlay', () => ({
   getAudioFileUrl: (token) => 'local/' + token,
@@ -21,6 +23,33 @@ vi.mock('src/composables/usePlay', () => ({
 
 const tracks = ['one', 'two', 'three', 'four'].map((guid) => ({ guid, title: guid, duration: 200 }))
 const ready = { data: { status: 'ready', audio_only: true, token: 'prepared' } }
+
+it('adds only local album songs after an on-demand import and respects edits to the queue', async () => {
+  const player = setup()
+  const track = { ...tracks[1], refreshAlbum: 'album' }
+  const songs = tracks.map((item, index) => ({
+    ...item,
+    media_type: 'SONGS',
+    parent_guid: 'album',
+    sequence_number: index + 1,
+    availability_status: index === 3 ? 'missing' : 'available',
+  }))
+  library.loadMediaChildren.mockResolvedValue([
+    ...songs.reverse(),
+    { ...songs[0], parent_guid: 'other' },
+  ])
+  player.currentTrack = track
+  player.queue = [track]
+  player.queueIndex = 0
+  await player._refreshImportedAlbum(track, player._loadId)
+  expect(library.invalidateChildren).toHaveBeenCalledWith('album')
+  expect(player.queue.map((item) => item.guid)).toEqual(['one', 'two', 'three'])
+  expect(player.queueIndex).toBe(1)
+  player.queueIndex = 0
+  player.queue = [track, tracks[3]]
+  await player._refreshImportedAlbum(track, player._loadId)
+  expect(player.queue.map((item) => item.guid)).toEqual(['two', 'four'])
+})
 
 function setup() {
   const player = useAudioPlayerStore()

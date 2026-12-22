@@ -260,6 +260,8 @@ export default {
 
   artist: {
     discography: 'Discography',
+    updated: 'Discography updated.',
+    refreshFailed: 'Could not refresh the discography. Your existing albums are still available.',
   },
 
   album: {
@@ -2977,6 +2979,11 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    listenOn: 'Listen on {device}',
+    chooseDevice: 'Where do you want to listen?',
+    currentOnDevice: '“{title}” is open on {device}.',
+    replaceVideo: 'Stop the video and start music',
+    sentToDevice: 'Music requested on {device}',
     lyricsFailed: 'Unable to load lyrics. Try refreshing.',
     reconnecting: 'Reconnecting…',
     trackCount: '{count} track | {count} tracks',

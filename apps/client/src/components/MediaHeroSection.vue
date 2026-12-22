@@ -381,6 +381,10 @@ const posterStyle = computed(() => ({
       margin: 0;
       padding-block: 26px 8px;
     }
+    // With no cover the credit is the first row below the back button.
+    .hero-body:not(:has(.hero-cover)) {
+      padding-top: 68px;
+    }
     .hero-cover {
       display: flex;
       justify-content: center;

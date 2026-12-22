@@ -152,13 +152,13 @@ class Spotify(TokenMetadataBase):
             logger.warning("Cannot remember Spotify rate limit: %s", type(exc).__name__)
 
     async def _request(
-        self, endpoint: str, params: dict | None = None
+        self, endpoint: str, params: dict | None = None, *, refresh: bool = False
     ) -> dict[str, Any]:
         """Make a request to the Spotify API with caching and retry on rate limit."""
         params = params or {}
         cache_key = _response_cache.key(endpoint, params)
         cached = _response_cache.get(cache_key)
-        if cached is not None:
+        if not refresh and cached is not None:
             return cached
 
         if await self._limited() or not await self._ensure_authenticated():
@@ -279,9 +279,9 @@ class Spotify(TokenMetadataBase):
             tracks.extend(result.get("tracks", []))
         return [t for t in tracks if t]
 
-    async def get_artist_details(self, artist_id: str) -> dict[str, Any]:
+    async def get_artist_details(self, artist_id: str, *, refresh: bool = False) -> dict[str, Any]:
         """Get detailed information about a specific artist"""
-        result = await self._request(f"artists/{artist_id}")
+        result = await self._request(f"artists/{artist_id}", refresh=refresh)
         return result if result else {}
 
     async def get_artists_batch(self, artist_ids: list[str]) -> list[dict[str, Any]]:
@@ -294,30 +294,45 @@ class Spotify(TokenMetadataBase):
         return [a for a in artists if a]
 
     async def get_artist_albums(
-        self, artist_id: str, limit: int = 20, include_groups: str = "album,single"
+        self,
+        artist_id: str,
+        limit: int | None = 20,
+        include_groups: str = "album,single",
+        *,
+        refresh: bool = False,
     ) -> list[dict[str, Any]]:
         """Respect the requested result count across Spotify's ten-item pages."""
         albums: dict[str, dict[str, Any]] = {}
         offset = 0
-        while len(albums) < limit and offset <= 1000:
+        while (limit is None or len(albums) < limit) and offset <= 1000:
             page = await self._request(
                 f"artists/{artist_id}/albums",
                 params={
-                    "limit": min(10, limit - len(albums)),
+                    "limit": 10 if limit is None else min(10, limit - len(albums)),
                     "offset": offset,
                     "market": self._market(),
                     "include_groups": include_groups,
                 },
+                refresh=refresh,
             )
+            if limit is None and not isinstance(page.get("items"), list):
+                raise ConnectionError("Incomplete Spotify discography")
             items = page.get("items") or []
             previous = len(albums)
             for album in items:
                 if album and album.get("id"):
                     albums.setdefault(album["id"], album)
-            if not page.get("next") or previous == len(albums):
+            if not page.get("next"):
+                total = page.get("total")
+                if limit is None and isinstance(total, int) and total > offset + len(items):
+                    raise ConnectionError("Incomplete Spotify discography")
+                break
+            if previous == len(albums) or offset + len(items) > 1000:
+                if limit is None:
+                    raise ConnectionError("Incomplete Spotify discography")
                 break
             offset += len(items)
-        return list(albums.values())[:max(0, limit)]
+        return list(albums.values())[:None if limit is None else max(0, limit)]
 
     async def get_trending_albums(
         self, limit: int = 50, country: str = "DE"

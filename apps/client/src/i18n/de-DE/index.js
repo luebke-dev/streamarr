@@ -261,6 +261,9 @@ export default {
 
   artist: {
     discography: 'Diskografie',
+    updated: 'Diskografie aktualisiert.',
+    refreshFailed:
+      'Diskografie konnte nicht aktualisiert werden. Die bisherigen Alben bleiben erhalten.',
   },
 
   album: {
@@ -2619,6 +2622,11 @@ export default {
 
   // Audio Player
   audioPlayer: {
+    listenOn: 'Auf {device} anhören',
+    chooseDevice: 'Wo möchtest du Musik hören?',
+    currentOnDevice: 'Auf {device} ist „{title}“ geöffnet.',
+    replaceVideo: 'Video beenden und Musik starten',
+    sentToDevice: 'Musik auf {device} angefordert',
     lyricsFailed: 'Songtext konnte nicht geladen werden. Erneut versuchen.',
     reconnecting: 'Verbindung wird wiederhergestellt …',
     trackCount: '{count} Titel',

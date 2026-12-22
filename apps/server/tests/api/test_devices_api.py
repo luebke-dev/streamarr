@@ -10,8 +10,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.infrastructure.messaging import websocket
+from streamarr.modules.media.models.media import (
+    AvailabilityStatus,
+    MediaFile,
+    MediaItem,
+    MediaType,
+)
 from streamarr.runtime.models import ActivityLog, Device, User
-from streamarr.modules.media.models.media import AvailabilityStatus, MediaFile, MediaItem, MediaType
 
 
 # ---------------------------------------------------------------------------
@@ -476,6 +481,26 @@ class TestDeviceCommands:
 
         assert resp.status_code == 422
         assert manager.calls == []
+
+    async def test_send_confirmed_music_replacement_by_device_id(
+        self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch
+    ):
+        await _create_device(db_session, test_user, "living-room")
+        manager = _FakeRemoteControlManager()
+        monkeypatch.setattr(websocket, "get_websocket_manager", lambda: manager)
+        endpoint = "/api/devices/by-id/living-room/playing"
+        data = {
+            "item_ids": [str(uuid.uuid4())],
+            "media_type": "audio",
+            "play_command": "play_now",
+            "replace_media_id": str(uuid.uuid4()),
+        }
+        response = await client.post(endpoint, json=data, headers=user_headers)
+        assert response.status_code == 200
+        assert manager.calls[0]["payload"] == data
+        invalid = await client.post(endpoint, json=data | {"replace_media_id": "*"}, headers=user_headers)
+        assert invalid.status_code == 422
+        assert len(manager.calls) == 1
 
     async def test_send_session_play_command_by_device_id(
         self, client: AsyncClient, db_session, test_user, user_headers, monkeypatch

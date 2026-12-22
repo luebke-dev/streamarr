@@ -10,6 +10,7 @@ Cover art is fetched from the Cover Art Archive (coverartarchive.org).
 
 import asyncio
 import logging
+import re
 import time
 from typing import Any
 from uuid import UUID
@@ -132,12 +133,12 @@ class MusicBrainz(MetadataBase):
         }
 
     async def _request(
-        self, endpoint: str, params: dict | None = None
+        self, endpoint: str, params: dict | None = None, *, refresh: bool = False
     ) -> dict[str, Any]:
         if self.disabled:
             return {}
         key = _response_cache.key(endpoint, params)
-        if cached := _response_cache.get(key):
+        if not refresh and (cached := _response_cache.get(key)):
             return cached
         for attempt in range(2):
             if not await _reserve_request():
@@ -274,15 +275,100 @@ class MusicBrainz(MetadataBase):
 
     # ==================== Details ====================
 
-    async def get_artist_details(self, mbid: str) -> dict[str, Any]:
+    async def artist_for_spotify(self, spotify_id: str) -> str | None:
+        """Only trust a unique, current link, never a similar artist name."""
+        if not re.fullmatch(r"[a-zA-Z0-9]{22}", spotify_id):
+            return None
+        result = await self._request(
+            "url",
+            {
+                "resource": f"https://open.spotify.com/artist/{spotify_id}",
+                "inc": "artist-rels",
+            },
+        )
+        artists = {
+            artist_id
+            for relation in result.get("relations") or []
+            if not relation.get("ended")
+            and (artist_id := valid_mbid((relation.get("artist") or {}).get("id")))
+        }
+        return artists.pop() if len(artists) == 1 else None
+
+    async def _artist_groups(self, mbid: str, *, refresh: bool) -> list[dict] | None:
+        """Browse all pages. Never publish a partial page set on provider failure."""
+        groups: dict[str, dict] = {}
+        offset = 0
+        expected = None
+        while True:
+            page = await self._request(
+                "release-group",
+                {
+                    "artist": mbid,
+                    "type": "album|ep|single",
+                    "release-group-status": "website-default",
+                    "limit": 100,
+                    "offset": offset,
+                },
+                refresh=refresh,
+            )
+            total = page.get("release-group-count")
+            rows = page.get("release-groups")
+            if (
+                not isinstance(total, int)
+                or total < 0
+                or (expected is not None and total != expected)
+                or not isinstance(rows, list)
+                or page.get("release-group-offset", offset) != offset
+            ):
+                return None
+            expected = total
+            for row in rows:
+                if (
+                    not isinstance(row, dict)
+                    or not valid_mbid(row.get("id"))
+                    or not row.get("title")
+                ):
+                    return None
+                groups[row["id"]] = row
+            offset += len(rows)
+            if offset > total or len(groups) != offset or (not rows and offset < total):
+                return None
+            if offset == total:
+                return list(groups.values())
+
+    async def get_artist_details(
+        self, mbid: str, *, refresh: bool = False
+    ) -> dict[str, Any]:
         """Get detailed artist information by MBID."""
         result = await self._request(
             f"artist/{mbid}",
             params={"inc": "tags release-groups"},
+            refresh=refresh,
         )
-        if not result or "error" in result:
+        if not result or result.get("id") != mbid:
             return {}
 
+        # MusicBrainz limits entities embedded via inc= to 25, even if the
+        # artist has hundreds of releases. Small lookups need only one call.
+        groups = result.get("release-groups") or []
+        if (
+            refresh
+            or len(groups) >= 25
+            or result.get("release-group-count", 0) > len(groups)
+        ):
+            groups = await self._artist_groups(mbid, refresh=refresh)
+            if groups is None:
+                return {}
+        groups = sorted(
+            groups, key=lambda rg: rg.get("first-release-date") or "", reverse=True
+        )
+        groups.sort(
+            key=lambda rg: (
+                rg.get("primary-type") != "Album",
+                rg.get("primary-type") == "Single",
+                bool(rg.get("secondary-types")),
+            )
+        )
         return {
             "name": result.get("name", ""),
             "mbid": result.get("id", ""),
@@ -299,7 +385,8 @@ class MusicBrainz(MetadataBase):
                     "primary_type": rg.get("primary-type", ""),
                     "first_release_date": rg.get("first-release-date", ""),
                 }
-                for rg in result.get("release-groups", [])
+                for rg in groups
+                if rg.get("primary-type") in {"Album", "EP", "Single"}
             ],
         }
 

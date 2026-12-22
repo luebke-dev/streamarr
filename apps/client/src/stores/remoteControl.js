@@ -185,6 +185,7 @@ export function createRemoteControl() {
       return {
         item_ids: payload.item_ids || [],
         ...(payload.media_type ? { media_type: payload.media_type } : {}),
+        ...(payload.replace_media_id ? { replace_media_id: payload.replace_media_id } : {}),
         play_command: payload.play_command || 'play_now',
         start_index: payload.start_index,
         start_position_seconds: payload.start_position_seconds,
@@ -300,6 +301,7 @@ export function createRemoteControl() {
     const payload = {
       item_ids: itemIds,
       ...(options.mediaType ? { media_type: options.mediaType } : {}),
+      ...(options.replaceMediaId ? { replace_media_id: options.replaceMediaId } : {}),
       play_command: options.playCommand || options.play_command || 'play_now',
       start_index: options.startIndex ?? options.start_index,
       start_position_seconds: options.startPositionSeconds ?? options.start_position_seconds,

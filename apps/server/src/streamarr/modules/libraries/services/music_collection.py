@@ -35,11 +35,17 @@ from streamarr.shared.extra_data import load_extra_data, load_json_object
 logger = logging.getLogger(__name__)
 
 
-async def children_changed(parent_guid) -> None:
+async def children_changed(
+    parent_guid, *, discography_updated: bool | None = None
+) -> None:
     """Only signal the change. Clients fetch the list with their own permissions."""
     try:
         await get_redis_event_service().publish_media_item_updated(
-            parent_guid, "children_updated", {}
+            parent_guid,
+            "children_updated",
+            {}
+            if discography_updated is None
+            else {"discography_updated": discography_updated},
         )
     except Exception as exc:
         logger.warning(
@@ -93,6 +99,15 @@ class MusicCollection:
         self.songs = {}
         self._positions = {}
         self._covered_albums = set()
+
+    async def save_discography(
+        self, artist: MediaItem, suggestions: list[dict]
+    ) -> None:
+        """Store suggestions on the artist without importing albums or tracks."""
+        extra = load_extra_data(artist)
+        artist.extra_data = {**extra, "release_groups": suggestions}
+        artist.last_metadata_updated_at = datetime.now(UTC)
+        await self.db.commit()
 
     async def reference(
         self, kind, provider, external_id, title, *, parent=None, date=None

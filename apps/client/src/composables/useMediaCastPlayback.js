@@ -57,7 +57,13 @@ async function castItem(
   })
 }
 
-export async function playRemoteMusicQueue(remoteControlStore, tracks, index = 0, seconds = 0) {
+export async function playRemoteMusicQueue(
+  remoteControlStore,
+  tracks,
+  index = 0,
+  seconds = 0,
+  replaceMediaId,
+) {
   const queue = remoteMusicQueue(tracks, index)
   if (!remoteControlStore.hasRemoteTarget || !queue) return false
   if (remoteControlStore.isNativeCastTarget(remoteControlStore.targetDevice)) {
@@ -74,6 +80,7 @@ export async function playRemoteMusicQueue(remoteControlStore, tracks, index = 0
   return remoteControlStore.sendPlayCommand(queue.ids, {
     playCommand: 'play_now',
     mediaType: 'audio',
+    ...(replaceMediaId ? { replaceMediaId } : {}),
     startIndex: queue.index,
     startPositionSeconds: seconds,
   })

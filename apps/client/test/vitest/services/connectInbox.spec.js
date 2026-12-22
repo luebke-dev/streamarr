@@ -3,7 +3,7 @@ import { ref, reactive, nextTick } from 'vue'
 import { gameNotice } from 'src/services/inbox'
 import { syncMusic, controlMusic, musicQueueIds, playMusicQueue } from 'src/services/musicConnect'
 vi.mock('src/composables/useUnifiedMedia', () => ({
-  getMediaItem: vi.fn(async () => ({ title: 'Selected' })),
+  getMediaItem: vi.fn(async () => ({ title: 'Selected', media_type: 'SONGS' })),
 }))
 vi.mock('boot/axios', () => ({ api: {} }))
 

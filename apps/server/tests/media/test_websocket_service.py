@@ -531,6 +531,19 @@ async def test_device_queue_reaches_music_receiver_with_validated_positions():
         await manager.disconnect(conn)
 
 
+def test_audio_replacement_requires_a_concrete_video_and_immediate_playback():
+    from streamarr.infrastructure.messaging.websocket import RemoteControlError
+
+    sanitize = WebSocketManager()._sanitize_remote_control_payload
+    video = "0bbd1bb3-bcbf-4d8c-a882-d09a6ccf0b74"
+    data = {"item_ids": ["one"], "replace_media_id": video, "media_type": "audio"}
+    assert sanitize("play_command", data)["replace_media_id"] == video
+    for opts in ({"play_command": "play_next"}, {"media_type": "movie"}):
+        assert "replace_media_id" not in sanitize("play_command", data | opts)
+    with pytest.raises(RemoteControlError, match="replace_media_id"):
+        sanitize("play_command", data | {"replace_media_id": "*"})
+
+
 def test_remote_command_options_are_scoped_to_playlist():
     from streamarr.infrastructure.messaging.websocket import RemoteControlError
 

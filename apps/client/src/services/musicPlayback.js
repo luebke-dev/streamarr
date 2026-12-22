@@ -1,8 +1,38 @@
 import { loadMediaChildren, loadMediaItem } from 'src/services/mediaService'
-import { groupAlbumTracks, listeningQueue, playerTrack } from 'src/utils/musicTracks'
+import { groupAlbumTracks, listeningQueue, localSong, playerTrack } from 'src/utils/musicTracks'
 import { playRemoteMusicQueue } from 'src/composables/useMediaCastPlayback'
 import { useAudioPlayerStore } from 'src/stores/audioPlayer'
 import { useRemoteControlStore } from 'src/stores/remoteControl'
+import { Dialog } from 'quasar'
+
+export function musicDeviceName(target) {
+  return target?.name || target?.browser || target?.platform || 'Streamarr'
+}
+
+async function chooseTarget(remote, target) {
+  const session = await remote.loadTargetSession(target)
+  if (remote.targetDevice?.device_id !== target.device_id) return null
+  const now = session?.now_playing || remote.targetNowPlaying
+  const type = now?.media_type || session?.device?.current_media_type
+  if (session && (!type || ['audio', 'music'].includes(type))) return 'remote'
+  const canReplace = !!now?.media_guid && ['episode', 'movie', 'video'].includes(type)
+  const { default: component } = await import('src/components/MusicTargetDialog.vue')
+  const answer = await new Promise((resolve) => {
+    Dialog.create({
+      component,
+      componentProps: {
+        device: musicDeviceName(target),
+        title: now?.media_title || session?.device?.current_media_title,
+        canReplace,
+      },
+    })
+      .onOk(resolve)
+      .onDismiss(() => resolve(null))
+  })
+  if (remote.targetDevice?.device_id !== target.device_id) return null
+  if (answer === 'local') return 'local'
+  return answer === 'remote' && canReplace ? now.media_guid : null
+}
 
 /**
  * Resolve an artist, release or song into the same queue on every page.
@@ -27,18 +57,34 @@ export async function resolveMusicSelection(
     songs = discs.flatMap((disc) => disc.tracks)
   }
   const byId = new Map(albums.map((album) => [album.guid, album]))
-  return listeningQueue(
+  const queue = listeningQueue(
     songs.filter((song) => song.media_type === 'SONGS'),
     selected,
-  ).map((song) => playerTrack(song, { album: byId.get(song.parent_guid), artist, getPosterUrl }))
+  )
+  const tracks = queue.map((song) =>
+    playerTrack(song, { album: byId.get(song.parent_guid), artist, getPosterUrl }),
+  )
+  if (!artistPage && !selected && queue.length === 1 && !localSong(queue[0])) {
+    tracks[0].refreshAlbum = item.guid
+  }
+  return tracks
 }
 
-export async function playTracks(tracks, index = 0, seconds = 0) {
+export async function playTracks(tracks, index = 0, seconds = 0, onSent) {
   if (!tracks?.[index]) return false
   const remote = useRemoteControlStore()
+  const target = remote.targetDevice
+  let replacement
+  if (target && !remote.isNativeCastTarget(target)) {
+    const choice = await chooseTarget(remote, target)
+    if (!choice) return true
+    if (choice === 'local') remote.clearTargetDevice()
+    else if (choice !== 'remote') replacement = choice
+  }
   if (remote.hasRemoteTarget) {
-    if (!(await playRemoteMusicQueue(remote, tracks, index, seconds)))
+    if (!(await playRemoteMusicQueue(remote, tracks, index, seconds, replacement)))
       throw new Error('Remote playback failed')
+    onSent?.(musicDeviceName(target))
   } else {
     await useAudioPlayerStore().play(tracks[index], tracks, seconds, index)
   }

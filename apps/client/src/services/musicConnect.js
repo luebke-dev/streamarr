@@ -17,9 +17,10 @@ export function musicQueueIds(command, payload) {
 
 // Queue metadata is reconstructed locally. Only IDs travel between devices.
 let loading = 0
-export async function playMusicQueue(player, ids, index, seconds) {
+export async function playMusicQueue(player, ids, index, seconds, beforePlay) {
   if (
     !Array.isArray(ids) ||
+    !Number.isInteger(index) ||
     !ids[index] ||
     ids.length > MAX_REMOTE_TRACKS ||
     !ids.every((id) => typeof id === 'string' && /^[a-f0-9-]{36}$/i.test(id))
@@ -34,8 +35,10 @@ export async function playMusicQueue(player, ids, index, seconds) {
     load_files: false,
     load_external_ids: false,
   })
-  if (request !== loading || previous !== player._loadId || !item?.title) return false
+  const current = () => request === loading && previous === player._loadId
+  if (!current() || !item?.title || item.media_type !== 'SONGS') return false
   queue[index] = playerTrack({ ...item, guid })
+  if (beforePlay && (!(await beforePlay(item)) || !current())) return false
   await player.play(queue[index], queue, seconds, index)
   return player.currentTrack?.guid === guid && !player.error
 }

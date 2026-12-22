@@ -369,6 +369,23 @@ class TestDetails:
         assert all(p["market"] and p["include_groups"] == "album,single" for p in params)
 
     @pytest.mark.asyncio
+    async def test_explicit_discography_refresh_follows_all_pages_or_rejects_a_partial_result(
+        self, spotify, mock_client
+    ):
+        mock_client.post.return_value = _mock_response(_auth_response())
+        pages = [
+            {"items": [{"id": str(n)} for n in range(i, min(i + 10, 23))],
+             "next": "next" if i < 20 else None, "total": 23}
+            for i in [0, 10, 20]
+        ]
+        mock_client.get.side_effect = [_mock_response(page) for page in pages]
+        result = await spotify.get_artist_albums("artist", limit=None, refresh=True)
+        assert [album["id"] for album in result] == [str(i) for i in range(23)]
+        mock_client.get.side_effect = [_mock_response(pages[0]), _mock_response({"items": [], "total": 23})]
+        with pytest.raises(ConnectionError, match="Incomplete"):
+            await spotify.get_artist_albums("artist", limit=None, refresh=True)
+
+    @pytest.mark.asyncio
     async def test_artist_albums_stop_on_repeated_page(self, spotify, mock_client):
         mock_client.post.return_value = _mock_response(_auth_response())
         mock_client.get.return_value = _mock_response({"items": [{"id": "a"}], "next": "next"})

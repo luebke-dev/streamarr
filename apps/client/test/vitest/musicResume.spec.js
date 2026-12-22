@@ -1,13 +1,21 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import { playLibraryMusic } from 'src/services/musicPlayback'
+import { playLibraryMusic, playTracks, resolveMusicSelection } from 'src/services/musicPlayback'
 
-const { play, cast, target, load, children } = vi.hoisted(() => ({
+const { play, cast, target, load, children, dialog } = vi.hoisted(() => ({
   play: vi.fn(),
   cast: vi.fn(),
-  target: { hasRemoteTarget: false },
+  target: {
+    hasRemoteTarget: false,
+    isNativeCastTarget: () => false,
+    loadTargetSession: vi.fn(),
+    clearTargetDevice: vi.fn(),
+  },
+  dialog: vi.fn(),
   load: vi.fn(),
   children: vi.fn(),
 }))
+vi.mock('quasar', () => ({ Dialog: { create: dialog } }))
+vi.mock('src/components/MusicTargetDialog.vue', () => ({ default: {} }))
 vi.mock('src/stores/audioPlayer', () => ({ useAudioPlayerStore: () => ({ play }) }))
 vi.mock('src/stores/remoteControl', () => ({ useRemoteControlStore: () => target }))
 vi.mock('src/services/mediaService', () => ({ loadMediaItem: load, loadMediaChildren: children }))
@@ -28,6 +36,81 @@ beforeEach(() => {
   load.mockResolvedValue(album[2])
   children.mockResolvedValue([...album].reverse())
   target.hasRemoteTarget = false
+  target.targetDevice = null
+  target.clearTargetDevice.mockImplementation(() => {
+    target.hasRemoteTarget = false
+    target.targetDevice = null
+  })
+  cast.mockResolvedValue(true)
+})
+
+function selectRemote(answer, mediaType = 'episode') {
+  target.hasRemoteTarget = true
+  target.targetDevice = { device_id: 'desktop', name: 'Desktop' }
+  target.loadTargetSession.mockResolvedValue({
+    now_playing: { media_type: mediaType, media_guid: 'watching', media_title: 'Video' },
+  })
+  dialog.mockImplementation(() => ({
+    onOk(ok) {
+      if (answer) ok(answer)
+      return this
+    },
+    onDismiss(dismiss) {
+      dismiss()
+    },
+  }))
+}
+
+it('offers local playback without interrupting the selected desktop video', async () => {
+  selectRemote('local')
+  await playTracks(album)
+  expect(dialog).toHaveBeenCalledWith(
+    expect.objectContaining({
+      componentProps: { device: 'Desktop', title: 'Video', canReplace: true },
+    }),
+  )
+  expect(target.clearTargetDevice).toHaveBeenCalledOnce()
+  expect(cast).not.toHaveBeenCalled()
+  expect(play).toHaveBeenCalledWith(album[0], album, 0, 0)
+})
+
+it('sends an explicit replacement for only the confirmed video', async () => {
+  selectRemote('remote')
+  const sent = vi.fn()
+  await playTracks(album, 1, 21, sent)
+  expect(cast).toHaveBeenCalledWith(target, album, 1, 21, 'watching')
+  expect(sent).toHaveBeenCalledWith('Desktop')
+  expect(play).not.toHaveBeenCalled()
+})
+
+it('cancels without sending anything on a dismissal, a game or a changed target', async () => {
+  selectRemote(null)
+  await playTracks(album)
+  selectRemote('remote', 'game')
+  await playTracks(album)
+  selectRemote('local')
+  const pending = playTracks(album)
+  target.targetDevice = { device_id: 'different' }
+  await pending
+  expect(target.clearTargetDevice).not.toHaveBeenCalled()
+  expect(cast).not.toHaveBeenCalled()
+  expect(play).not.toHaveBeenCalled()
+})
+
+it('keeps ordinary audio casting a single click', async () => {
+  selectRemote(null, 'audio')
+  await playTracks(album)
+  expect(dialog).not.toHaveBeenCalled()
+  expect(cast).toHaveBeenCalledWith(target, album, 0, 0, undefined)
+})
+
+it('requests only one track for a missing album and remembers which album to refresh', async () => {
+  const tracks = await resolveMusicSelection(
+    { media_type: 'ALBUMS', guid: 'album' },
+    { children: album.map((t) => ({ ...t, availability_status: 'missing' })) },
+  )
+  expect(tracks).toHaveLength(1)
+  expect(tracks[0]).toMatchObject({ guid: '1', refreshAlbum: 'album' })
 })
 
 it('resumes at the saved second with only local siblings in disc order', async () => {
@@ -45,7 +128,7 @@ it('resumes the same queue on the selected remote device', async () => {
   target.hasRemoteTarget = true
   cast.mockResolvedValue(true)
   await playLibraryMusic({ guid: '3' }, { resumeAt: 48 })
-  expect(cast).toHaveBeenCalledWith(target, expect.any(Array), 1, 48)
+  expect(cast).toHaveBeenCalledWith(target, expect.any(Array), 1, 48, undefined)
   expect(play).not.toHaveBeenCalled()
 })
 

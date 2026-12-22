@@ -178,7 +178,7 @@
             @toggle-favorite="toggleFavorite"
             @toggle-played="togglePlayed"
             @instant-mix="playInstantMix"
-            @refresh-metadata="refreshMetadata"
+            @refresh-metadata="refreshMetadata()"
           >
             <template #feedback>
               <MediaFeedbackButtons
@@ -347,6 +347,7 @@ import { Dialog, useQuasar } from 'quasar'
 import { useAuthStore } from 'stores/auth'
 import { useDetailMusic } from 'src/composables/useDetailMusic'
 import { playerTrack } from 'src/utils/musicTracks'
+import { musicDeviceName } from 'src/services/musicPlayback'
 import MusicQueueButton from 'src/components/MusicQueueButton.vue'
 import { useRemoteControlStore } from 'stores/remoteControl'
 import { useMediaAdminActions } from 'src/composables/useMediaAdminActions'
@@ -636,8 +637,11 @@ export default {
       if (gameSession.value) return t('viewingHistory.continuePlaying')
       if (isGame.value) return t('common.playGame')
       if (isBook.value) return t('common.read')
-      if (isMusic.value || isArtist.value || isAlbum.value || isSong.value)
-        return t('common.listen')
+      if (isMusicType.value) {
+        return remoteControlStore.hasRemoteTarget
+          ? t('audioPlayer.listenOn', { device: musicDeviceName(remoteControlStore.targetDevice) })
+          : t('common.listen')
+      }
       const resume = progress.value && (isMovie.value || isEpisode.value || isShow.value || isSeason.value)
       const action = resume ? t('mediaDetail.resume') : t('common.watch')
       return episodeCode.value ? episodeCode.value + ' · ' + action : action
@@ -739,6 +743,8 @@ export default {
       reprobeAllFiles,
       deleteFile,
       refreshMetadata,
+      ensureDiscography,
+      reloadArtist,
       clearAdminTimers,
     } = useMediaAdminActions({
       mediaItem,
@@ -747,6 +753,10 @@ export default {
       downloads,
       loadMediaItem,
       isSuperuser: computed(() => authStore.isSuperuser),
+      onDiscographyRefresh: (ok) => $q.notify({
+        type: ok ? 'positive' : 'warning',
+        message: t(ok ? 'artist.updated' : 'artist.refreshFailed'),
+      }),
     })
 
     // Load media item with all related data
@@ -784,8 +794,11 @@ export default {
         // Subscribe to WebSocket events BEFORE fetching, so we don't miss
         // events triggered by the fetch (e.g. background release search)
         websocketHandler.value = async (event, data) => {
+          if (isStale()) return
           logger.debug('[MediaDetail] WebSocket event:', event, data)
           if (event === 'children_updated') {
+            if (typeof data?.discography_updated === 'boolean' && mediaItem.value?.guid === guid)
+              return reloadArtist(data.discography_updated)
             musicChanged(guid, loadId)
           } else if (event === 'releases_updated') {
             handleReleasesUpdated(data)
@@ -849,6 +862,7 @@ export default {
 
         // For artists, load albums; for albums, load tracks
         if (data.media_type === 'ARTISTS' || data.media_type === 'ALBUMS') {
+          void ensureDiscography()
           await refreshMusicChildren(guid, loadId)
           if (isStale()) return
         }
@@ -1109,6 +1123,7 @@ export default {
     const stopReconnectListener = onReconnected(() => {
       if ((isArtist.value || isAlbum.value) && activeSubscriptionGuid.value) {
         musicChanged(activeSubscriptionGuid.value, currentLoadId)
+        if (isArtist.value) void reloadArtist()
       }
       if (mediaItem.value) {
         refreshAvailability()
@@ -1329,8 +1344,6 @@ export default {
   }
 }
 
-// Cast section, season-card, episode-* styles live in MediaCastRow,
-// MediaChildCard and EpisodeListItem components.
 
 .meta-item {
   margin-bottom: 1rem;

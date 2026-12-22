@@ -12,7 +12,7 @@ from streamarr.modules.libraries.services.music_collection import (
     MusicCollection,
     children_changed,
 )
-from streamarr.modules.media.models.media import MediaType
+from streamarr.modules.media.models.media import MediaItem, MediaType
 from streamarr.modules.settings.services.store import SettingsService
 from streamarr.shared.dates import parse_partial_date
 from streamarr.shared.extra_data import load_extra_data
@@ -50,20 +50,33 @@ class SpotifyMusicImportService:
         library = await LibraryService(self.db).get_library_by_type("MUSIC")
         return library is not None and library.enabled
 
-    async def _artist(self, artist_id, details):
-        artist = await self.collection.reference(
+    async def _artist(self, artist_id, details, existing=None):
+        artist = existing or await self.collection.reference(
             MediaType.ARTISTS, "spotify", artist_id, details["name"]
         )
-        if not artist.poster_path:
+        locks = load_extra_data(artist).get("locked_fields") or ()
+        if not artist.poster_path and "poster_path" not in locks:
             artist.poster_path = _poster(details)
-        if genres := details.get("genres"):
+        if "genres" not in locks and (genres := details.get("genres")):
             await self.media_service.set_genres(artist.guid, genres, commit=False)
         return artist
 
     async def import_artist(
-        self, spotify_id: str, *, refresh: bool = False
+        self,
+        spotify_id: str,
+        *,
+        refresh: bool = False,
+        existing: MediaItem | None = None,
     ) -> dict | None:
         """Store album suggestions. Only an explicit bulk worker job imports the entire list."""
+        if existing is not None and (
+            existing.media_type != MediaType.ARTISTS
+            or not any(
+                e.provider == "spotify" and e.external_id == spotify_id
+                for e in existing.external_ids
+            )
+        ):
+            return None
         if not refresh and await self.media_service.get_by_external_id(
             "spotify", spotify_id, MediaType.ARTISTS
         ):
@@ -73,11 +86,26 @@ class SpotifyMusicImportService:
         ):
             return None
         try:
-            details = await spotify.get_artist_details(spotify_id)
-            if not details or not details.get("name"):
+            details = await spotify.get_artist_details(spotify_id, refresh=refresh)
+            if (
+                not details
+                or not details.get("name")
+                or details.get("id", spotify_id) != spotify_id
+            ):
                 return None
-            albums = await spotify.get_artist_albums(spotify_id, limit=20) or []
-            artist = await self._artist(spotify_id, details)
+            # Only a metadata request needs the entire discography. Preserve
+            # the explicit bulk job's bounded list of album imports.
+            albums = (
+                await spotify.get_artist_albums(
+                    spotify_id,
+                    limit=None if refresh else 20,
+                    include_groups="album,single,compilation"
+                    if refresh
+                    else "album,single",
+                    refresh=refresh,
+                )
+                or []
+            )
             suggestions = [
                 {
                     "type": "music",
@@ -86,15 +114,16 @@ class SpotifyMusicImportService:
                     "title": album["name"],
                     "poster_path": _poster(album),
                     "release_date": album.get("release_date"),
+                    "release_type": (album.get("album_type") or "album").title(),
                 }
                 for album in albums
                 if album.get("id") and album.get("name")
             ]
-            artist.extra_data = {
-                **load_extra_data(artist),
-                "release_groups": suggestions,
-            }
-            await self.db.commit()
+            if refresh and not suggestions:
+                return None
+            artist = await self._artist(spotify_id, details, existing)
+            suggestions.sort(key=lambda row: row["release_type"] == "Single")
+            await self.collection.save_discography(artist, suggestions)
             return {
                 "artist_title": artist.title,
                 "album_ids": [a["id"] for a in albums if a.get("id")],

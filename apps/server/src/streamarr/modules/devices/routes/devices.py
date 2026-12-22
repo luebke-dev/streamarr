@@ -810,6 +810,12 @@ async def send_device_session_play_command(
     }
     if body.media_type:
         payload["media_type"] = body.media_type
+    if (
+        body.replace_media_id
+        and body.media_type == "audio"
+        and body.play_command == "play_now"
+    ):
+        payload["replace_media_id"] = str(body.replace_media_id)
     if start_position_seconds is not None:
         payload["start_position_seconds"] = start_position_seconds
     if body.start_position_ticks is not None:

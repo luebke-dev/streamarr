@@ -851,6 +851,11 @@ class WebSocketManager:
         sanitized_payload["play_command"] = play_command
         if payload.get("media_type") == "audio":
             sanitized_payload["media_type"] = "audio"
+            if play_command == "play_now" and payload.get("replace_media_id") is not None:
+                try:
+                    sanitized_payload["replace_media_id"] = str(UUID(str(payload["replace_media_id"])))
+                except ValueError as exc:
+                    raise RemoteControlError("Invalid replace_media_id") from exc
         start_index = payload.get("start_index")
         if isinstance(start_index, int):
             if start_index < 0 or start_index >= len(sanitized_payload["item_ids"]):

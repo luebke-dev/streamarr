@@ -134,8 +134,13 @@ export async function uploadArtwork(guid, imageType, payload) {
 
 export async function refreshMetadata(guid) {
   const response = await api.post(`/api/media/${guid}/refresh-metadata`)
-  invalidateMediaCache(guid)
+  await invalidateMediaCache(guid)
   return response.data
+}
+
+export async function reloadMediaItem(guid) {
+  await invalidateApiCache((key) => key.split('|')[3] === `/api/media/${guid}`)
+  return getMediaItem(guid, { load_files: false, load_releases: false })
 }
 
 export async function getMediaAvailability(guid) {

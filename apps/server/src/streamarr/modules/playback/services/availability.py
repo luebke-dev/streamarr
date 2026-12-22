@@ -232,7 +232,7 @@ async def _check_collection_availability(
     """Check availability for artists/albums.
 
     - Any child with files → available
-    - Any child with releases (e.g. Spotify links) → downloadable
+    - Tracks without a local file can be searched on demand when enabled
     - Otherwise → unavailable
     """
     children = await _get_children(db, item.guid)
@@ -271,6 +271,10 @@ async def _check_collection_availability(
 
     if not await instant(db, item):
         return AvailabilityResult(status="request", target_guid=leaf_guids[0])
+    # Album metadata can precede the first indexer search. Listening starts
+    # that search for one song, never a speculative grab of every track.
+    if any(track.media_type == "SONGS" for track in children + grandchildren):
+        return AvailabilityResult(status="downloadable", target_guid=item.guid)
     has_releases = (
         await db.execute(
             select(MediaRelease.media_item_guid)

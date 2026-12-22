@@ -121,6 +121,7 @@ class DeviceSessionPlayCommandCreate(BaseModel):
     """Compatible play instruction for a connected device session."""
 
     media_type: Literal["audio"] | None = None
+    replace_media_id: uuid.UUID | None = None
     item_ids: list[uuid.UUID] = Field(min_length=1, max_length=MAX_PLAY_QUEUE_ITEMS)
     play_command: DeviceSessionPlayCommand = "play_now"
     start_position_seconds: int | None = Field(default=None, ge=0)

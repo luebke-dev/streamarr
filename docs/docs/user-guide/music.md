@@ -16,6 +16,8 @@ Open **Music** to browse the albums on your server. Tap a cover to see the track
 - MusicBrainz can supply artists, release groups and tracklists. An administrator can import a selected result. Opening an artist does not import their entire discography. If a provider is busy, your local results remain available. Use **Search again** to check the missing source.
 - Spotify is an optional metadata source. Playback uses files on your server.
 
+If albums are missing, an administrator can use **Refresh Metadata** on the artist page. Streamarr looks up the linked artist and updates the list of albums, EPs and singles. A failed lookup leaves the existing list intact. Select a release to import its tracklist.
+
 ## Organize files
 
 Use one folder per artist, then one per album. For a compilation, set the same album artist on all tracks and tag each track with its own performer. Track and disc numbers keep multi-disc albums in order. Streamarr looks for folder artwork such as `cover.jpg` and can also read a cover embedded in the audio file.
@@ -81,6 +83,10 @@ Put a UTF-8 file named `01 - Opening.lrc` next to `01 - Opening.flac` in your mu
 Streamarr checks for a text saved by an administrator first, then the matching `.lrc` file, then the lyrics tag from the most recent audio scan. Use the refresh button in the lyrics panel after editing a sidecar. A tag change requires a file scan.
 
 ## Playing missing songs
+
+If a selected Streamarr device already has a video open, choose **On this device** to leave that video alone. Choose the remote device to stop that specific video and play music there. You can also cancel without changing playback.
+
+On an album without local files, **Listen** requests one song. When the server imports a full album for that request, the player adds the available tracks in disc order if you have left the queue unchanged.
 
 With on-demand access enabled, Streamarr can search your [music indexers](../administration/indexers.md#music-searches) for the song or its album. It chooses a release compatible with a configured [download client](../administration/downloaders.md). Playback can begin when the selected track has been imported. A matching catalog entry alone does not guarantee a playable file.
 

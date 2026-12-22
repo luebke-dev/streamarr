@@ -66,16 +66,25 @@
 
   <div v-if="isArtist && albums.length > 0" class="children-section full-width q-mt-lg">
     <h5 class="text-white q-mb-md">{{ $t('artist.discography') }}</h5>
-    <div class="children-grid full-width">
-      <MediaChildCard
-        v-for="album in albums"
-        :key="album.guid || album.musicbrainz_id || album.spotify_id"
-        :child="album"
-        :parent-item="mediaItem"
-        kind="album"
-        @view-child="$emit('view-child', $event)"
-      />
-    </div>
+    <SearchGrid
+      v-slot="{ item: album }"
+      class="results-grid full-width"
+      :items="albums"
+      :card-type="() => 'album'"
+    >
+      <div :key="albumKey(album)" class="album-item">
+        <PosterCard
+          type="album"
+          :media="album"
+          :title="album.title"
+          :image-url="getMediaImageUrl(album, { preferBackdrop: false, fallback: null })"
+          :subtitle="album.release_date?.slice(0, 4)"
+          :couch-id="albumKey(album)"
+          @click="$emit('view-child', album)"
+        />
+        <PosterCaption :item="album" />
+      </div>
+    </SearchGrid>
   </div>
 
   <div v-if="isAlbum && children.length > 0" class="children-section full-width q-mt-lg">
@@ -138,8 +147,10 @@
 import { ref, watch, computed } from 'vue'
 import { loadMediaChildren } from 'src/services/mediaService'
 import EpisodeListItem from 'src/components/EpisodeListItem.vue'
-import MediaChildCard from 'src/components/MediaChildCard.vue'
-
+import PosterCard from 'src/components/PosterCard.vue'
+import PosterCaption from 'src/components/PosterCaption.vue'
+import SearchGrid from 'src/components/SearchGrid.vue'
+import { getMediaImageUrl } from 'src/composables/useMediaFormatters'
 import MusicQueueButton from 'src/components/MusicQueueButton.vue'
 import { artistAlbums, localSong, musicTags } from 'src/utils/musicTracks'
 
@@ -174,6 +185,7 @@ const props = defineProps({
   },
 })
 const albums = computed(() => artistAlbums(props.mediaItem, props.children, props.canImport))
+const albumKey = (album) => album.guid || album.musicbrainz_id || album.spotify_id
 const chosen = ref(null)
 const pending = ref(false)
 const failed = ref(false)
@@ -235,10 +247,8 @@ watch(
     min-height: 48px;
   }
 }
-.children-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-  gap: 1rem;
+.album-item {
+  min-width: 0;
 }
 
 .episodes-list {

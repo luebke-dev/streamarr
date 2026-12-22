@@ -50,7 +50,10 @@ from streamarr.modules.media.models.media import (
 )
 from streamarr.modules.media.services.media import MediaService
 from streamarr.modules.metadata.services.external_ids import extract_external_ids
-from streamarr.modules.metadata.services.metadata_refresh import MetadataService
+from streamarr.modules.metadata.services.metadata_refresh import (
+    MetadataService,
+    load_refresh_item,
+)
 from streamarr.modules.music.services import catalog
 from streamarr.modules.search.schemas.search import SearchRequest, SearchType
 from streamarr.modules.search.services.local_search import (
@@ -69,6 +72,7 @@ from streamarr.modules.search.services.search_import_queue import (
     SearchImportQueueMixin,
 )
 from streamarr.modules.settings.services.store import SettingsService
+from streamarr.shared.extra_data import load_extra_data
 
 logger = logging.getLogger(__name__)
 
@@ -984,6 +988,48 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
 
     # ── Public import entry point ───────────────────────────────────────
 
+    async def refresh_artist(self, item: MediaItem) -> bool | None:
+        """Refresh one identified artist. None means another import owns the lock."""
+        if item.media_type != MediaType.ARTISTS or not await self._active_library_exists("MUSIC"):
+            return False
+        ids: dict[str, str] = {}
+        for link in item.external_ids:
+            if link.provider not in (catalog.ARTIST, "spotify"):
+                continue
+            if ids.setdefault(link.provider, link.external_id) != link.external_id:
+                return False
+        artist_id, spotify_id = ids.get(catalog.ARTIST), ids.get("spotify")
+        key = artist_id or spotify_id
+        if not key:
+            return False
+        if not await self._acquire_import_lock("ARTISTS", key):
+            return None
+        try:
+            brainz = await self._get_musicbrainz_client()
+            if brainz:
+                if not artist_id and spotify_id:
+                    artist_id = await brainz.artist_for_spotify(spotify_id)
+                if artist_id:
+                    result = await catalog.MusicCatalog(self.db, brainz).artist(
+                        artist_id, existing=item
+                    )
+                    if result:
+                        return True
+                    if ids.get(catalog.ARTIST):
+                        # Don't replace a known catalog with a fallback after
+                        # a transient failure half-way through its pages.
+                        return False
+            if spotify_id and (client := await self._get_spotify_client()):
+                from streamarr.integrations.spotify.music_import import (
+                    SpotifyMusicImportService,
+                )
+
+                service = SpotifyMusicImportService(self.db, client=client)
+                return bool(await service.import_artist(spotify_id, refresh=True, existing=item))
+            return False
+        finally:
+            await self._release_import_lock("ARTISTS", key)
+
     async def get_or_import_item(
         self,
         tmdb_id: int | None = None,
@@ -1030,9 +1076,9 @@ class SearchService(ProviderSearchMixin, SearchImportQueueMixin):
         if existing and media_type == MediaType.ARTISTS:
             # Opening the parent of an imported album can be the first time
             # this artist's discography has been requested.
-            info = await self.db.scalar(select(MediaItem.extra_data).where(MediaItem.guid == uuid.UUID(existing["guid"])))
-            if info is None or (isinstance(info, dict) and "release_groups" not in info):
-                existing = None
+            artist = await load_refresh_item(self.db, uuid.UUID(existing["guid"]))
+            if artist and not load_extra_data(artist).get("release_groups"):
+                await self.refresh_artist(artist)
         if existing:
             logger.info(
                 "%s %s already in library, returning existing item",
