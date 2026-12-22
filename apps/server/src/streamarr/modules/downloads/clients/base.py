@@ -2,9 +2,13 @@
 
 from abc import ABC, abstractmethod
 from typing import Any
+from uuid import UUID
 
 from streamarr.infrastructure.http.http import make_async_client
 from streamarr.infrastructure.storage.download_paths import map_download_path
+
+# Reserved by the internal downloaders for user-initiated playback.
+PLAY_NOW = 10
 
 
 class DownloaderBase(ABC):
@@ -109,6 +113,11 @@ class HttpDownloader(DownloaderBase):
 
     async def get_job(self, job_id: str) -> dict[str, Any]:
         return await self._request("GET", f"/api/jobs/{job_id}")
+
+    async def promote_job(self, job_id: str) -> bool:
+        """Boost the existing transfer without resuming paused jobs."""
+        job = await self._request("POST", f"/api/jobs/{UUID(str(job_id))}/promote")
+        return isinstance(job, dict) and job.get("priority") == PLAY_NOW
 
     async def get_downloads(self) -> list[dict[str, Any]]:
         jobs = await self._request("GET", "/api/jobs")

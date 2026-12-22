@@ -1,0 +1,137 @@
+"""A Play request can outlive the search and cross multiple task workers."""
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from uuid import uuid4
+
+import pytest
+
+from streamarr.modules.acquisition import tasks
+from streamarr.modules.acquisition.services import acquisition
+from streamarr.modules.downloads.clients.base import PLAY_NOW
+from streamarr.modules.downloads.clients.torrent_downloader import TorrentDownloader
+from streamarr.modules.downloads.clients.usenet_downloader import UsenetDownloader
+from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.downloads.services import download_control, download_status
+from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.playback.services import play
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture
+def priority_cache(monkeypatch):
+    keys = {}
+
+    async def put(key, value, *, ex):
+        assert 0 < ex <= 900
+        keys[key] = value
+
+    redis = SimpleNamespace(set=put, exists=AsyncMock(side_effect=keys.__contains__))
+    monkeypatch.setattr(download_status, "get_redis", AsyncMock(return_value=redis))
+    return keys
+
+
+@pytest.mark.parametrize("linked", [True, False])
+async def test_play_precedes_search_and_only_boosts_the_requested_item(
+    monkeypatch, priority_cache, linked
+):
+    media = uuid4()
+    monkeypatch.setattr(play, "local_source", AsyncMock(return_value=None))
+    monkeypatch.setattr(play, "current_download", AsyncMock(return_value=None))
+    monkeypatch.setattr(play, "release_flags", AsyncMock(return_value=(linked, linked)))
+    monkeypatch.setattr(play, "_limit_error", AsyncMock(return_value=None))
+    monkeypatch.setattr(acquisition, "instant", AsyncMock(return_value=True))
+    enqueue = AsyncMock()
+    task = (
+        tasks.auto_download_media_item if linked else tasks.search_media_item_releases
+    )
+    monkeypatch.setattr(task, "kiq", enqueue, raising=False)
+    action = await play.resolve_play_action(
+        None, SimpleNamespace(title="Record", media_type="MOVIES"), media
+    )
+    assert action.status == ("downloading" if linked else "searching")
+    enqueue.assert_awaited_once()
+    assert len(priority_cache) == 1
+    for kind in ("usenet_downloader", "torrent_downloader", "deluge", "sabnzbd"):
+        downloader = Downloader(guid=uuid4(), type=kind)
+        client = AsyncMock()
+        await DownloadService._submit(client, downloader, "background", uuid4())
+        client.add_by_url.assert_awaited_once_with("background")
+        for link in ("first", "replacement"):
+            await DownloadService._submit(client, downloader, link, media)
+            expected = {"priority": PLAY_NOW} if kind.endswith("_downloader") else {}
+            client.add_by_url.assert_awaited_with(link, **expected)
+    priority_cache.clear()
+    assert not await download_status.playback_requested(media)
+
+
+async def test_existing_job_is_promoted_once_and_never_resubmitted(
+    monkeypatch, priority_cache
+):
+    client = AsyncMock()
+    client.get_control.return_value = {"paused": False}
+    client.promote_job.return_value = True
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    media = uuid4()
+    job = SimpleNamespace(
+        status="Queued",
+        external_id=str(uuid4()),
+        downloader=Downloader(type="usenet_downloader", guid=uuid4()),
+    )
+    assert await download_control.playback_download_phase(job) == "queued"
+    assert not priority_cache
+    client.promote_job.assert_not_called()
+    for _ in range(3):
+        await download_control.prioritize_playback(media, job)
+    client.promote_job.assert_awaited_once_with(job.external_id)
+    client.add_by_url.assert_not_called()
+    client.resume_job.assert_not_called()
+    assert await download_status.playback_requested(media)
+
+
+@pytest.mark.parametrize("status", ["Paused", "Failed", "Imported", "Completed"])
+async def test_manual_pauses_and_terminal_states_are_untouched(priority_cache, status):
+    await download_control.prioritize_playback(uuid4(), SimpleNamespace(status=status))
+    assert not priority_cache
+
+
+async def test_pending_and_legacy_downloaders_are_safe(monkeypatch, priority_cache):
+    assert not priority_cache
+    job = SimpleNamespace(
+        status="pending",
+        external_id=None,
+        downloader=Downloader(type="torrent_downloader", guid=uuid4()),
+    )
+    media = uuid4()
+    client = AsyncMock()
+    client.promote_job.side_effect = TimeoutError
+    monkeypatch.setattr(DownloaderService, "get_client", lambda _: client)
+    await download_control.prioritize_playback(media, job)
+    client.promote_job.assert_not_called()
+    assert await download_status.playback_requested(media)
+    job.external_id = str(uuid4())
+    job.status = "Downloading"
+    await download_control.prioritize_playback(media, job)
+    client.close.assert_awaited_once()
+    client.add_by_url.assert_not_called()
+    client.promote_job.assert_awaited_once_with(job.external_id)
+
+
+@pytest.mark.parametrize("cls", [UsenetDownloader, TorrentDownloader])
+async def test_internal_priority_payloads(monkeypatch, cls):
+    job = str(uuid4())
+    client = cls("http://downloader.invalid")
+    request = AsyncMock(return_value={"id": job, "priority": 10})
+    monkeypatch.setattr(client, "_request", request)
+    try:
+        await client.add_by_url("https://indexer.invalid/grab/123", priority=PLAY_NOW)
+        assert request.await_args.kwargs["json"]["priority"] == 10
+        assert await client.promote_job(job)
+        request.assert_awaited_with("POST", f"/api/jobs/{job}/promote")
+        with pytest.raises(ValueError):
+            await client.promote_job("../invalid")
+        assert request.await_count == 2
+    finally:
+        await client.close()

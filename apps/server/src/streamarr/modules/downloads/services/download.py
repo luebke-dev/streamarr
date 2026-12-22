@@ -21,11 +21,13 @@ from streamarr.infrastructure.observability.metrics import (
     record_download_retry_event,
     record_download_transition,
 )
+from streamarr.modules.downloads.clients.base import PLAY_NOW
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download, DownloadStatus
 from streamarr.modules.downloads.services.download_status import (
     download_phase,
     note_retry,
+    playback_requested,
     poll_snapshot,
 )
 from streamarr.modules.downloads.services.downloader import (
@@ -434,6 +436,15 @@ class DownloadService:
 
         return external_id
 
+    @staticmethod
+    async def _submit(client, downloader: Downloader, link: str, media_id: uuid.UUID):
+        if (
+            downloader.type.lower() in WEBHOOK_DOWNLOADERS.values()
+            and await playback_requested(media_id)
+        ):
+            return await client.add_by_url(link, priority=PLAY_NOW)
+        return await client.add_by_url(link)
+
     async def add_media_download(
         self,
         release_link_guid: str | uuid.UUID,
@@ -512,7 +523,9 @@ class DownloadService:
         for downloader in compatible:
             client = self.get_downloader_client(downloader)
             try:
-                status = await client.add_by_url(release_link.link)
+                status = await self._submit(
+                    client, downloader, release_link.link, release_link.release.media_item_guid
+                )
             except Exception as exc:
                 # Repr, not str: a read timeout carries an empty message, which
                 # used to make this failure look like it had no reason at all.
@@ -963,7 +976,7 @@ class DownloadService:
 
             client = self.get_downloader_client(downloader)
             try:
-                status = await client.add_by_url(alt_link.link)
+                status = await self._submit(client, downloader, alt_link.link, release.media_item_guid)
             finally:
                 await client.close()
             external_id = await self.extract_external_id_from_response(downloader, status)

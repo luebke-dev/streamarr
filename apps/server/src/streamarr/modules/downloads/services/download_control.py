@@ -25,14 +25,60 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from streamarr.modules.downloads.models.downloader import Downloader
 from streamarr.modules.downloads.models.downloads import Download
 from streamarr.modules.downloads.services.download import DownloadService
-from streamarr.modules.downloads.services.download_status import download_phase
-from streamarr.modules.downloads.services.downloader import DownloaderService
+from streamarr.modules.downloads.services.download_status import (
+    download_phase,
+    note_playback_request,
+)
+from streamarr.modules.downloads.services.downloader import (
+    WEBHOOK_DOWNLOADERS,
+    DownloaderService,
+)
 
 logger = logging.getLogger(__name__)
 
 # Row statuses that still have work ahead of them.
 _ACTIVE_STATUSES = ("queued", "pending", "in_progress", "downloading", "paused")
 _queue_paused: TTLCache[UUID, bool] = TTLCache(maxsize=128, ttl=3)
+_promoted: TTLCache[tuple[UUID, str], bool] = TTLCache(maxsize=2048, ttl=900)
+
+
+async def prioritize_playback(media_id: UUID, download: Download | None = None) -> None:
+    """Only Play may preempt background jobs. Availability checks never do."""
+    if download is None:
+        await note_playback_request(media_id)
+        return
+    if download_phase(download.status) not in {
+        "queued",
+        "pending",
+        "downloading",
+        "in_progress",
+    }:
+        return
+    downloader = getattr(download, "downloader", None)
+    if (
+        not isinstance(downloader, Downloader)
+        or (downloader.type or "").lower() not in WEBHOOK_DOWNLOADERS.values()
+    ):
+        return
+    job = download.external_id
+    key = (downloader.guid, job)
+    if job and key in _promoted:
+        return
+    await note_playback_request(media_id)
+    if not job:
+        return
+    client = None
+    try:
+        client = DownloaderService.get_client(downloader)
+        async with asyncio.timeout(1):
+            if await client.promote_job(job):
+                _promoted[key] = True
+    except Exception:
+        # Older/offline downloaders still own the transfer. Never re-submit it.
+        logger.debug("Could not promote job on downloader %s", downloader.guid)
+    finally:
+        if client is not None:
+            await _close(client)
 
 
 async def playback_download_phase(download: Download) -> str | None:

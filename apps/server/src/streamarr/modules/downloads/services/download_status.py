@@ -9,6 +9,30 @@ from streamarr.infrastructure.cache.redis_client import get_redis
 
 logger = logging.getLogger(__name__)
 
+# Playback, release search and link retries can run in separate processes.
+# Remember only the requested item, never the user or a source URL. Once a
+# downloader has accepted it, its own queue persists the actual priority.
+_PLAY_KEY = "download:play-now:"
+
+
+async def note_playback_request(media_id) -> None:
+    try:
+        async with asyncio.timeout(0.3):
+            redis = await get_redis()
+            await redis.set(_PLAY_KEY + str(media_id), "1", ex=15 * 60)
+    except Exception:
+        logger.debug("Could not save playback priority", exc_info=True)
+
+
+async def playback_requested(media_id) -> bool:
+    try:
+        async with asyncio.timeout(0.3):
+            redis = await get_redis()
+            return bool(await redis.exists(_PLAY_KEY + str(media_id)))
+    except Exception:
+        logger.debug("Playback priority unavailable", exc_info=True)
+        return False
+
 
 def download_status_value(status: object | None) -> str | None:
     """Return a lower-case string value for raw strings or enum-like statuses."""

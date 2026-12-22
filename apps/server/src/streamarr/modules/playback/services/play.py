@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from streamarr.modules.downloads.services.download_control import (
     playback_download_phase,
+    prioritize_playback,
 )
 from streamarr.modules.media.models.media import MediaFile
 from streamarr.modules.playback.queries import (
@@ -263,6 +264,8 @@ async def resolve_play_action(
         return await _local_play_action(file)
     download = await current_download(db, media_id)
     if download:
+        if await instant(db, media_item):
+            await prioritize_playback(media_id, download)
         return await _download_action(download)
     if not await instant(db, media_item):
         return PlayAction(status="request", message="Media request required")
@@ -274,6 +277,7 @@ async def resolve_play_action(
     error = await _limit_error(db, user_guid, has_links)
     if error:
         return error
+    await prioritize_playback(media_id)
     if has_links:
         await auto_download_media_item.kiq(str(media_id), None, str(user_guid) if user_guid else None)
         return PlayAction(

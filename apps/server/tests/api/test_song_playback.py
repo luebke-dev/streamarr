@@ -10,6 +10,8 @@ from streamarr.modules.acquisition import tasks
 from streamarr.modules.acquisition.services.auto_download import AutoDownloadService
 from streamarr.modules.acquisition.services.release_search import ReleaseSearchService
 from streamarr.modules.downloads.models.downloader import Downloader
+from streamarr.modules.downloads.services.download import DownloadService
+from streamarr.modules.downloads.services.download_status import playback_requested
 from streamarr.modules.downloads.services.downloader import DownloaderService
 from streamarr.modules.downloads.tasks import add_music_download
 from streamarr.modules.media.models.media import (
@@ -24,7 +26,6 @@ from tests.api.test_download_control_api import StubClient
 from tests.music.test_album_import import audio, import_files, requires_probe
 from tests.music.test_local_collection import collection
 from tests.music.test_music_releases import configured_indexer, feed_client
-
 
 pytestmark = pytest.mark.usefixtures("media_runner")
 
@@ -84,6 +85,8 @@ async def test_song_acquisition_pause_and_direct_audio(
         "streamarr.modules.indexers.services.indexer.record_indexer", AsyncMock()
     )
     queue = StubClient(paused=True)
+    queue.add_by_url = AsyncMock(return_value={"job_id": str(uuid4())})
+    queue.promote_job = AsyncMock(return_value=True)
     monkeypatch.setattr(DownloaderService, "get_client", staticmethod(lambda _: queue))
     for job in (
         tasks.search_media_item_releases,
@@ -107,7 +110,15 @@ async def test_song_acquisition_pause_and_direct_audio(
         assert result.status_code == 200
         return result.json()
 
+    for collection_id in (artist.guid, album.guid):
+        response = await client.get(
+            f"/api/media/{collection_id}/availability", headers=user_headers
+        )
+        assert response.status_code == 200
+        assert response.json()["status"] == "downloadable"
+    assert not await playback_requested(song_id)
     assert (await play())["status"] == "searching"
+    assert await playback_requested(song_id)
     search = tasks.search_media_item_releases.kiq
     search.assert_awaited_once()
     service = ReleaseSearchService(db)
@@ -125,6 +136,17 @@ async def test_song_acquisition_pause_and_direct_audio(
     assert (await availability())["download_phase"] == "paused"
     assert (await play())["download_phase"] == "paused"
     acquire.assert_awaited_once()
+    assert not queue.calls
+    submitted = await DownloadService(db).add_media_download(
+        job.media_release_link_guid, [downloader], "music"
+    )
+    assert submitted.guid == job.guid
+    queue.add_by_url.assert_awaited_once_with(
+        "https://newznab.example/pack.nzb", priority=10
+    )
+    assert (await play())["download_phase"] == "paused"
+    queue.promote_job.assert_awaited_once_with(submitted.external_id)
+    queue.add_by_url.assert_awaited_once()
     assert not queue.calls
 
     path = audio(

@@ -56,6 +56,10 @@ External clients are optional. For SABnzbd use its base URL and API key. For Del
 
 ## Monitoring the download queue
 
+When someone presses **Play** for a missing title, the built-in downloader gives that request priority. It can promote a queued or running job in place. Background transfers on that downloader yield at the next checkpoint and resume automatically once playback downloads finish. Explicit pauses and speed limits stay in effect. Browsing a library or checking availability leaves priorities unchanged.
+
+If a Usenet provider temporarily stops responding, the downloader keeps the same jobs and their saved progress. It retries when the provider is available again. Check the provider settings if the queue stays idle.
+
 **Dashboard → Active Downloads** shows transfers in progress. **Administration → Downloads** shows the queue and refreshes it regularly. Check the title, progress, speed and error before retrying.
 
 - **Pause all** and **Resume all** affect the configured queue across clients.
