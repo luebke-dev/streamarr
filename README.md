@@ -5,17 +5,24 @@
 <h1 align="center">Streamarr</h1>
 <p align="center"><strong>One server. Endless entertainment.</strong></p>
 <p align="center">
-  <a href="https://streamarr.luebke.dev/getting-started/quick-start/">Quick start</a> ·
-  <a href="#screenshots">Screenshots</a> ·
-  <a href="#playing-on-android">Android gameplay</a> ·
-  <a href="https://streamarr.luebke.dev/">Website</a> ·
-  <a href="https://github.com/luebke-dev/streamarr-website">Website source</a> ·
-  <a href="https://streamarr.luebke.dev/apps/">Apps</a> ·
-  <a href="https://streamarr.luebke.dev/docs/">Documentation</a> ·
-  <a href="https://discord.gg/q2fNSBRNFC">Join our Discord</a> ·
-  <a href="https://github.com/sponsors/luebke-dev">Sponsor Streamarr</a> ·
-  <a href="https://github.com/luebke-dev/streamarr/issues">Report an issue</a> ·
-  <a href="LICENSE">MIT license</a>
+  <a href="https://github.com/luebke-dev/streamarr/releases"><img src="https://img.shields.io/github/v/release/luebke-dev/streamarr?include_prereleases&amp;sort=date&amp;color=1976d2" alt="Latest release including betas" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/actions/workflows/backend.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/backend.yml?branch=main&amp;label=backend" alt="Backend CI" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/actions/workflows/backend.yml?query=branch%3Amain"><img src="https://raw.githubusercontent.com/luebke-dev/streamarr/badges/backend-coverage.svg" alt="Backend test coverage" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/actions/workflows/frontend.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/frontend.yml?branch=main&amp;label=frontend" alt="Frontend CI" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/actions/workflows/rust.yml?query=branch%3Amain"><img src="https://img.shields.io/github/actions/workflow/status/luebke-dev/streamarr/rust.yml?branch=main&amp;label=Rust" alt="Rust CI" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/luebke-dev/streamarr?color=1976d2" alt="MIT license" /></a>
+</p>
+
+<p align="center">
+  <a href="https://streamarr.luebke.dev/getting-started/quick-start/"><img src="https://img.shields.io/badge/Quick_start-1976d2?logo=docker&amp;logoColor=white" alt="Quick start" /></a>
+  <a href="https://streamarr.luebke.dev/apps/"><img src="https://img.shields.io/badge/Apps-1976d2" alt="Download apps" /></a>
+  <a href="https://streamarr.luebke.dev/docs/"><img src="https://img.shields.io/badge/Docs-1976d2?logo=materialformkdocs&amp;logoColor=white" alt="Documentation" /></a>
+  <a href="#screenshots"><img src="https://img.shields.io/badge/Screenshots-374151" alt="Screenshots" /></a>
+  <a href="https://streamarr.luebke.dev/"><img src="https://img.shields.io/badge/Website-374151" alt="Streamarr website" /></a>
+  <a href="https://github.com/luebke-dev/streamarr/issues"><img src="https://img.shields.io/badge/Issues-374151?logo=github&amp;logoColor=white" alt="Report an issue" /></a>
+  <a href="https://github.com/luebke-dev/streamarr"><img src="https://img.shields.io/github/stars/luebke-dev/streamarr?style=flat&amp;label=Stars&amp;color=1976d2" alt="GitHub stars" /></a>
+  <a href="https://discord.gg/q2fNSBRNFC"><img src="https://img.shields.io/badge/Discord-5865f2?logo=discord&amp;logoColor=white" alt="Join our Discord" /></a>
+  <a href="https://github.com/sponsors/luebke-dev"><img src="https://img.shields.io/badge/Sponsor-bc246d?logo=githubsponsors&amp;logoColor=white" alt="Sponsor Streamarr" /></a>
 </p>
 
 Bring **movies, TV series, music, games, books and audiobooks** together on your own server. Play a game on your phone while a series runs in picture-in-picture. Queue an album while you browse, or open an EPUB right in your browser.
@@ -132,7 +139,7 @@ docker compose -f compose.dev.yaml config -q
 docker compose -f compose.dev.yaml up -d --build
 ```
 
-The [repository layout](docs/docs/developer-guide/overview.md#monorepo-layout) separates the [server](apps/server/), [client](apps/client/), [Rust services](services/) and [deployment files](deployment/).
+The [repository layout](docs/docs/developer-guide/overview.md#monorepo-layout) separates the [server](apps/server/), [client](apps/client/), [Rust services](services/) and [deployment files](deployment/). The [project website](https://github.com/luebke-dev/streamarr-website) has its own repository.
 
 Backend is Python (FastAPI) with background workers, frontend is Vue/Quasar, and the downloader and game-streaming services are Rust. The [developer guide](https://streamarr.luebke.dev/developer-guide/overview/) covers running the parts individually, the monorepo layout, tests, and linting.
 
