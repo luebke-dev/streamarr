@@ -130,13 +130,18 @@ impl DockerJobs {
     fn config(&self, work: &Work) -> Result<Config<String>> {
         // Only re-use trusted root mounts from our own container. Input paths
         // never appear in a Docker bind source, including after a symlink swap.
+        let selected = work.mounts(self.roots.iter().filter_map(|m| m.target.as_deref()))?;
         let mounts: Vec<_> = self
             .roots
             .iter()
-            .filter(|mount| mount.target.as_deref().is_some_and(|t| work.needs(t)))
+            .filter(|mount| {
+                mount
+                    .target
+                    .as_deref()
+                    .is_some_and(|t| selected.contains(&t))
+            })
             .cloned()
             .collect();
-        work.validate_mounts(mounts.iter().filter_map(|m| m.target.as_deref()))?;
         let mut host = HostConfig {
             mounts: Some(mounts),
             network_mode: Some("none".into()),

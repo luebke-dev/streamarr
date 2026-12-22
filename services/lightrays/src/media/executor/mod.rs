@@ -6,6 +6,7 @@ mod result;
 
 use super::{files, gpu::Gpu};
 use crate::runtime::Connection;
+use anyhow::Context;
 use anyhow::Result;
 use async_trait::async_trait;
 use axum::http::StatusCode;
@@ -156,15 +157,26 @@ impl Work {
         Ok(args)
     }
 
-    fn validate_mounts<'a>(&self, mounts: impl Iterator<Item = &'a str>) -> Result<()> {
-        let granted: Vec<_> = mounts.collect();
-        for path in files::INPUTS.iter().copied().chain(["/temp", "/cache"]) {
-            anyhow::ensure!(
-                !self.needs(path) || granted.contains(&path),
-                "Missing {path} media mount"
-            );
+    // A library can be one volume or a set of independently mounted subtrees.
+    // Forward only the most specific declared source, never its siblings.
+    fn mounts<'a>(&self, available: impl Iterator<Item = &'a str>) -> Result<Vec<&'a str>> {
+        let granted: Vec<_> = available.filter(|p| self.needs(p)).collect();
+        let mut selected = Vec::new();
+        for path in ["/temp", "/cache"] {
+            if self.needs(path) {
+                anyhow::ensure!(granted.contains(&path), "Missing {path} media mount");
+                selected.push(path);
+            }
         }
-        Ok(())
+        if self.source.is_some() {
+            let mount = granted
+                .into_iter()
+                .filter(|p| read_only(p))
+                .max_by_key(|p| Path::new(p).components().count())
+                .context("Missing media mount for the source file")?;
+            selected.push(mount);
+        }
+        Ok(selected)
     }
 
     fn needs(&self, mount: &str) -> bool {
@@ -172,7 +184,7 @@ impl Work {
             "/temp" => true,
             "/cache" => self.sprites,
             _ => {
-                files::INPUTS.contains(&mount)
+                read_only(mount)
                     && self
                         .source
                         .as_ref()
@@ -187,7 +199,7 @@ fn media_root(mount: &str) -> bool {
 }
 
 fn read_only(mount: &str) -> bool {
-    files::INPUTS.contains(&mount)
+    files::INPUTS.contains(&mount) || files::input_path(Path::new(mount))
 }
 
 fn image_allowed(image: &str) -> bool {
@@ -335,6 +347,33 @@ mod tests {
         assert!(!image_allowed(
             "lscr.io/linuxserver/ffmpeg:latest --privileged"
         ));
+    }
+
+    #[test]
+    fn workers_use_only_the_deepest_configured_media_volume() {
+        let mut work = Work::new("ffprobe", vec![], Capture::Stdout, 10);
+        work.source = Some(Source {
+            path: "/library/shows/series/episode.mkv".into(),
+            file: File::open("/dev/null").unwrap(),
+        });
+        let mounts = |paths: &[&'static str]| work.mounts(paths.iter().copied());
+        assert_eq!(
+            mounts(&["/temp", "/library/movies", "/library/shows"]).unwrap(),
+            ["/temp", "/library/shows"]
+        );
+        assert_eq!(
+            mounts(&["/temp", "/library", "/library/shows", "/cache"]).unwrap(),
+            ["/temp", "/library/shows"]
+        );
+        assert_eq!(
+            mounts(&["/temp", "/library"]).unwrap(),
+            ["/temp", "/library"]
+        );
+        assert!(mounts(&["/temp", "/library/show", "/library/shows2"]).is_err());
+        assert!(mounts(&["/library/shows"]).is_err());
+        assert!(read_only("/library/shows"));
+        assert!(!read_only("/library/../keys"));
+        assert!(!read_only("/library-other"));
     }
 
     #[test]

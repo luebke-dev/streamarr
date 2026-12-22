@@ -92,15 +92,15 @@ impl Template {
         let mut sources =
             vec![json!({"name":"media-scratch","emptyDir":{"medium":"Memory","sizeLimit":"64Mi"}})];
         let mut mounts = vec![json!({"name":"media-scratch","mountPath":"/tmp"})];
+        let selected = work.mounts(self.volumes.iter().map(|(_, m)| m.mount_path.as_str()))?;
         for (volume, mount) in &self.volumes {
-            if work.needs(&mount.mount_path) {
+            if selected.contains(&mount.mount_path.as_str()) {
                 if !sources.iter().any(|v| v["name"] == volume.name) {
                     sources.push(json!(volume));
                 }
                 mounts.push(json!(mount));
             }
         }
-        work.validate_mounts(mounts.iter().filter_map(|m| m["mountPath"].as_str()))?;
         let mut groups = Vec::new();
         let mut limits = json!({});
         let mut env = vec![json!({"name":"HOME","value":"/tmp"})];
