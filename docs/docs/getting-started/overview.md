@@ -12,7 +12,7 @@ The user guide explains [how to sign in](../user-guide/account.md) and [where to
 
 ## Run your own server
 
-Start with [Docker Compose on Linux](installation.md) and [one local file](quick-start.md). The base installation includes the web interface, API, database and background services. Supply your own files and any third-party accounts. You can add services later.
+Check the [hardware guide](hardware.md) if you are choosing a server. Start with [Docker Compose on Linux](installation.md) and [one local file](quick-start.md). The base installation includes the web interface, API, database and background services. Supply your own files and any third-party accounts. You can add services later.
 
 | I want to… | What to set up |
 | --- | --- |

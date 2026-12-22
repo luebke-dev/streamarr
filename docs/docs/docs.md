@@ -26,7 +26,7 @@ Start with Docker Compose and your own media. Already have a server? The user gu
 
 - [:material-rocket-launch-outline: **Get started**](getting-started/overview.md)
   Install Streamarr, create the first administrator and play a file.<br>
-  [Linux installation](getting-started/installation.md) · [First library](getting-started/quick-start.md)
+  [Hardware](getting-started/hardware.md) · [Installation](getting-started/installation.md) · [First library](getting-started/quick-start.md)
 - [:material-server: **Administration**](administration/overview.md){ #run-a-server }
   Manage users, connect services and keep the server running.<br>
   [Libraries](administration/libraries.md){ #automate-your-library } · [Link](administration/link.md) · [Updates](administration/updates.md)

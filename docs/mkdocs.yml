@@ -88,6 +88,7 @@ nav:
   - Documentation: docs.md
   - Get started:
     - Choose your setup: getting-started/overview.md
+    - Hardware guide: getting-started/hardware.md
     - Install the server: getting-started/installation.md
     - First-time setup: getting-started/quick-start.md
   - Administration:

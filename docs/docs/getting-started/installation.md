@@ -6,6 +6,8 @@ search:
 
 # Server installation { #installation }
 
+Choosing a machine or checking an existing NAS? See the [hardware guide](hardware.md) for CPU, memory, graphics, storage and network recommendations.
+
 The commands below track the `main` image channel. For a public beta, download the matching Compose file and set the image version as described below. On a Linux host with Docker Engine and Compose 2.24 or newer, create a dedicated directory and download the production file.
 
 ## Docker Compose
