@@ -78,6 +78,15 @@
                 {{ t('cloud.' + state.plan) }}
               </div>
               <q-btn
+                v-if="!inSetup && state.endpoint"
+                class="q-mt-sm q-mr-sm"
+                outline
+                no-caps
+                icon-right="mdi-open-in-new"
+                :label="t('cloud.manageAccount')"
+                @click="openExternalUrl(state.endpoint + '/account')"
+              />
+              <q-btn
                 v-if="!inSetup && state.billing_url"
                 class="q-mt-sm"
                 outline
@@ -333,11 +342,9 @@ function unlink() {
 }
 let timer
 function resume() {
-  if (
-    !document.hidden &&
-    (state.value?.billing_url || (state.value?.url && !state.value.connected))
-  )
+  if (!document.hidden && (state.value?.url || (!props.inSetup && state.value?.connected))) {
     void load()
+  }
 }
 onMounted(() => {
   void load()

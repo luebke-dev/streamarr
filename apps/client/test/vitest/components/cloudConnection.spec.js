@@ -6,8 +6,10 @@ const svc = vi.hoisted(() => ({
   cloudConnection: vi.fn(),
   cloudUsage: vi.fn(),
   cloudBackup: vi.fn(),
+  openExternalUrl: vi.fn(),
 }))
 vi.mock('src/services/cloudService', () => svc)
+vi.mock('src/utils/desktopPlatform', () => ({ openExternalUrl: svc.openExternalUrl }))
 vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key) => key, locale: { value: 'de-DE' } }) }))
 vi.mock('quasar', async (original) => ({
   ...(await original()),
@@ -45,6 +47,28 @@ it('requires confirmation before linking, shows usage and clears it on disconnec
 function renderPage() {
   return mount(LinkSettings)
 }
+
+it('opens the configured Link account without a key and refreshes after revocation', async () => {
+  const endpoint = 'https://link.example.org'
+  svc.cloudConnection
+    .mockReset()
+    .mockResolvedValueOnce({ configured: true, connected: true, endpoint, plan: 'pilot' })
+    .mockResolvedValueOnce({ configured: true, connected: false, endpoint })
+  svc.cloudUsage.mockResolvedValueOnce(null)
+  const page = renderPage()
+  try {
+    await flushPromises()
+    const manage = page.findAll('button').find((btn) => btn.text().includes('cloud.manageAccount'))
+    await manage.trigger('click')
+    expect(svc.openExternalUrl).toHaveBeenLastCalledWith(endpoint + '/account')
+    window.dispatchEvent(new Event('focus'))
+    await flushPromises()
+    expect(page.text()).not.toContain('cloud.manageAccount')
+    expect(page.text()).toContain('cloud.start')
+  } finally {
+    page.unmount()
+  }
+})
 
 it('reuses pairing in setup and leaves relaying, remote access and backups opt-in', async () => {
   const pending = {
@@ -90,6 +114,7 @@ it('reuses pairing in setup and leaves relaying, remote access and backups opt-i
     expect(page.text()).toContain('cloud.relay')
     expect(page.text()).toContain('cloud.allowRemote')
     expect(page.text()).not.toContain('cloud.diagnostics')
+    expect(page.text()).not.toContain('cloud.manageAccount')
     expect(page.text()).not.toContain('cloud.limited')
     expect(svc.cloudUsage).not.toHaveBeenCalled()
     expect(svc.cloudBackup).not.toHaveBeenCalled()

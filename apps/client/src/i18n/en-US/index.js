@@ -729,6 +729,7 @@ export default {
     subtitle: 'Server connection, services and usage',
     learn: 'About Streamarr Link',
     account: 'Account and plan',
+    manageAccount: 'Manage Link account',
     monthly: 'Monthly subscription active',
     yearly: 'Annual subscription active',
     inactive: 'No active Link subscription',

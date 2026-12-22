@@ -734,6 +734,7 @@ export default {
     subtitle: 'Serververbindung, Dienste und Verbrauch',
     learn: 'Mehr über Streamarr Link',
     account: 'Konto und Tarif',
+    manageAccount: 'Link-Konto verwalten',
     monthly: 'Monatsabo aktiv',
     yearly: 'Jahresabo aktiv',
     inactive: 'Kein aktives Link-Abo',
