@@ -4,7 +4,6 @@
     :key="id"
     class="custom-action"
     :data-move="id"
-    :data-aura="active?.id === id ? state : undefined"
     :aria-label="action.name || caption(action.items[0])"
     :style="gamePosition(action)"
     :class="{ held: pressed(id) || running.has(id), repeating: running.has(id) }"
@@ -18,8 +17,7 @@
     @lostpointercapture="end"
     @contextmenu.prevent
   >
-    <small v-if="active?.id === id">{{ $t('playPage.aura.' + state) }}</small>
-    <small v-else-if="running.has(id)">
+    <small v-if="running.has(id)">
       <i class="mdi mdi-stop-circle-outline" />
       {{ action.script ? action.items.length + '×' : intervalLabel(running.get(id).entry) }}
     </small>
@@ -27,32 +25,18 @@
     <small v-else-if="!isWheel(action) && repeatDelay(action.items[0])"
       ><i class="mdi mdi-repeat" /> {{ intervalLabel(action.items[0]) }}</small
     >
-    <strong v-if="active?.id === id">{{ caption(active.entry) }}</strong>
     <i
-      v-else-if="actionIcons.includes(action.icon)"
+      v-if="actionIcons.includes(action.icon)"
       class="mdi custom-icon"
       :class="'mdi-' + action.icon"
     />
     <i v-else-if="isWheel(action) && !running.has(id)" class="mdi mdi-chart-donut" />
-    <span
-      v-if="
-        active?.id !== id && (!action.icon || action.name || (running.has(id) && isWheel(action)))
-      "
-      >{{
-        running.has(id) && isWheel(action)
-          ? caption(running.get(id).entry)
-          : action.name || caption(action.items[0])
-      }}</span
-    >
+    <span v-if="!action.icon || action.name || (running.has(id) && isWheel(action))">{{
+      running.has(id) && isWheel(action)
+        ? caption(running.get(id).entry)
+        : action.name || caption(action.items[0])
+    }}</span>
   </button>
-  <div v-if="pending" class="aura-prompt" role="dialog" @pointerdown.stop @pointerup.stop>
-    <div>
-      <strong>{{ caption(pending.entry) }}</strong>
-      <p>{{ $t('playPage.aura.confirm') }}</p>
-      <button @click.stop="stopAura">{{ $t('playPage.profileCancel') }}</button>
-      <button @click.stop="accept">{{ $t('playPage.aura.enable') }}</button>
-    </div>
-  </div>
   <div
     v-if="wheel"
     class="wheel"
@@ -62,9 +46,7 @@
       v-for="(entry, i) in wheel.items"
       :key="i"
       :class="{ chosen: wheel.index === i }"
-      :style="
-        slot(wheel.directions ? wheel.directions[i] : i, wheel.directions ? 4 : wheel.items.length)
-      "
+      :style="slot(i, wheel.items.length)"
     >
       <i v-if="repeatDelay(entry)" class="mdi mdi-repeat" /> {{ caption(entry) }}
     </div>
@@ -74,7 +56,6 @@
 <script setup>
 import { computed, ref, shallowReactive, onBeforeUnmount, watch } from 'vue'
 import { createActionQueue } from 'src/utils/touchActionQueue'
-import { useAuraWatch } from 'src/composables/useAuraWatch'
 import { gamePosition } from 'src/composables/useGameLayout'
 import {
   actionEntries,
@@ -198,16 +179,8 @@ function startRepeat(id, entries) {
     gapSeconds: entries.length > 1 ? props.positions[id].gapSeconds : undefined,
   })
 }
-const {
-  active,
-  pending,
-  state,
-  stop: stopAura,
-  select,
-  accept,
-} = useAuraWatch(blocked, (job, once) => queue.enqueue(job, [job.entry], { once }))
 function down(e, id, action) {
-  if (props.blocked || pending.value) return
+  if (props.blocked) return
   if (running.has(id)) return stopRepeat(id)
   if (pressed(id) || fingers.has(e.pointerId)) return
   const radial = isWheel(action)
@@ -228,16 +201,7 @@ function down(e, id, action) {
   const clamp = (n, max) => Math.max(radius, Math.min(max - radius, n))
   const cx = clamp(e.clientX - r.left, r.width)
   const cy = clamp(e.clientY - r.top, r.height)
-  const directions = action.items.map((entry) =>
-    ['Pad12', 'Pad15', 'Pad13', 'Pad14'].indexOf(entry.code),
-  )
   wheel.value = {
-    directions:
-      action.items.every((entry) => entry.aura) &&
-      !directions.includes(-1) &&
-      new Set(directions).size === directions.length
-        ? directions
-        : null,
     pointer: e.pointerId,
     items: action.items,
     index: -1,
@@ -257,8 +221,7 @@ function move(e) {
   w.index =
     Math.hypot(e.clientX - w.x, e.clientY - w.y) < 12
       ? -1
-      : sector(e.clientX - w.centerX, e.clientY - w.centerY, w.directions ? 4 : w.items.length)
-  if (w.directions) w.index = w.directions.indexOf(w.index)
+      : sector(e.clientX - w.centerX, e.clientY - w.centerY, w.items.length)
 }
 function end(e) {
   const p = fingers.get(e.pointerId)
@@ -272,10 +235,8 @@ function end(e) {
   if (e.type === 'pointerup') move(e)
   const w = wheel.value
   wheel.value = null
-  if (active.value?.id === p.id && e.type === 'pointerup') stopAura()
   if (!props.preview && e.type === 'pointerup' && w?.index >= 0) {
     const entry = w.items[w.index]
-    if (entry.aura && !entry.auraDisabled) return select(p.id, entry, w.items)
     if (repeatDelay(entry)) return startRepeat(p.id, [entry])
     const keys = chord(entry)
     if (padCodes.includes(entry.code)) return press(keys, true)
@@ -289,7 +250,6 @@ function slot(i, n) {
 }
 function reset() {
   queue.clear()
-  stopAura()
   wheel.value = null
   fingers.clear()
   for (const id of running.keys()) stopRepeat(id)
@@ -326,39 +286,6 @@ defineExpose({ reset })
   text-shadow: 0 1px 3px #000;
   padding: 2px 6px;
   z-index: 1;
-}
-.aura-prompt {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  pointer-events: auto;
-  background: #0009;
-  z-index: 10;
-  font: 15px/1.4 system-ui;
-}
-.aura-prompt div {
-  background: #121924;
-  color: white;
-  border-radius: 16px;
-  padding: 16px;
-  width: min(90vw, 410px);
-}
-.aura-prompt button {
-  color: white;
-  background: #225080;
-  border: 0;
-  border-radius: 10px;
-  padding: 10px;
-  margin-right: 8px;
-}
-.custom-action[data-aura='present'] {
-  border-color: #52df98;
-}
-.custom-action[data-aura='missing'],
-.custom-action[data-aura='paused'] {
-  border-color: #ffbe50;
-  background: #402904dc;
 }
 .custom-icon {
   font-size: 1.35em;

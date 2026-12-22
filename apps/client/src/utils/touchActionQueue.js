@@ -19,7 +19,7 @@ export function createActionQueue({ press, blocked, gcdSeconds }) {
     clearTimeout(timer)
     current?.release?.(true)
   }
-  function enqueue(owner, entries, { gapSeconds, once } = {}) {
+  function enqueue(owner, entries, { gapSeconds } = {}) {
     const start = performance.now()
     const spaced = Number.isFinite(gapSeconds) && gapSeconds >= 0.03 && gapSeconds <= 60
     const steps = entries.map((entry) => {
@@ -30,12 +30,11 @@ export function createActionQueue({ press, blocked, gcdSeconds }) {
         keys,
         lead,
         period: repeatDelay(entry),
-        due: once ? start : Math.max(start, cooldowns.get(entry) ?? start),
+        due: Math.max(start, cooldowns.get(entry) ?? start),
       }
     })
-    jobs.set(owner, { steps, once, spaced, pause: spaced ? Math.ceil(gapSeconds * 1000) : 30 })
+    jobs.set(owner, { steps, spaced, pause: spaced ? Math.ceil(gapSeconds * 1000) : 30 })
     schedule()
-    return () => cancel(owner)
   }
   function schedule() {
     clearTimeout(timer)
@@ -67,28 +66,17 @@ export function createActionQueue({ press, blocked, gcdSeconds }) {
       return
     }
     const { job, plan, step } = chosen
-    const { once } = plan
-    if (once && !once.valid()) {
-      jobs.delete(job)
-      once.expired()
-      return schedule()
-    }
     current = chosen
     chosen.release = press(
       step.keys,
       true,
       () => {
         current = null
-        if (once) jobs.delete(job)
-        else pauses.set(job.items, performance.now() + plan.pause)
+        pauses.set(job.items, performance.now() + plan.pause)
         schedule()
       },
       () => {
         lastMain = performance.now()
-        if (once) {
-          once.sent()
-          return
-        }
         // Draw only at dispatch. A toggle or a wait in the queue must not reroll the cooldown.
         const min = repeatDelay({ repeatSeconds: step.entry.repeatMinSeconds })
         if (min && min < step.period)

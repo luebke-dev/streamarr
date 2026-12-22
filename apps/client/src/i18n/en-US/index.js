@@ -2835,16 +2835,6 @@ export default {
     removePadKey: 'Remove {key}',
     actionHint:
       'Choose a key or use “+ Key” to combine controller buttons. Lift your finger to release.',
-    aura: {
-      checking: 'Checking…',
-      present: 'Active',
-      missing: 'Missing',
-      paused: 'Paused',
-      watch: 'Watch blessing',
-      confirm:
-        'Automatically send the assigned combination if the selected blessing is missing? This applies to both blessings in this wheel on this device. Automated input can put your WoW account at risk. Tap the center of the wheel to stop.',
-      enable: 'Enable for this wheel',
-    },
     wheelHint:
       '2 to 12 actions, clockwise from the top. Drag and release, or return to the center to cancel.',
     wheelName: 'Menu',

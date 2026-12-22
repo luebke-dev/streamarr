@@ -1531,10 +1531,6 @@ async fn handle_websocket(
     let ready_timeout = tokio::time::sleep(Duration::from_secs(30));
     tokio::pin!(ready_timeout);
     let mut waiting = shared || handoff;
-    let (aura_tx, mut aura_rx) = tokio::sync::mpsc::channel(1);
-    let mut last_aura = None::<Instant>;
-    let mut aura_busy = false;
-    let mut aura_pts = None;
     // Message loop: multiplex between browser→server, GStreamer→browser, and container death
     loop {
         tokio::select! {
@@ -1549,32 +1545,6 @@ async fn handle_websocket(
             msg = ws_rx.next() => {
                 match msg {
                     Some(Ok(Message::Text(text))) => {
-                        if text.starts_with(r#"{"type":"aura","#) {
-                            if !waiting && !aura_busy && text.len() <= 1024
-                                && !last_aura.is_some_and(|t| t.elapsed() < Duration::from_millis(190))
-                            {
-                                if let Ok(req) = serde_json::from_str::<crate::aura::Request>(&text) {
-                                    if req.icon.len() == 144 {
-                                        last_aura = Some(Instant::now());
-                                        aura_busy = true;
-                                        let tx = aura_tx.clone();
-                                        let stream = session.stream.clone();
-                                        tokio::task::spawn_blocking(move || {
-                                            // A Vulkan preview can wait for the next frame. Keep the
-                                            // signalling loop responsive and discard repeated PTS.
-                                            let result = stream.latest_frame().and_then(|frame| {
-                                                let pts = frame.buffer()?.pts()?;
-                                                if Some(pts) == aura_pts { return None; }
-                                                let present = crate::aura::inspect(&frame, &req.icon);
-                                                Some((pts,serde_json::json!({"type":"aura","id":req.id,"present":present}).to_string()))
-                                            });
-                                            let _ = tx.try_send(result);
-                                        });
-                                    }
-                                }
-                            }
-                            continue;
-                        }
                         *session.last_activity_at.lock().await = Instant::now();
                         if text.starts_with(r#"{"type":"idle_limits","#) {
                             if let Ok(value) = serde_json::from_str::<IdleLimits>(&text) {
@@ -1625,13 +1595,6 @@ async fn handle_websocket(
             _ = feedback.tick() => {
                 for msg in session.stream.feedback() {
                     if ws_tx.send(Message::Text(msg)).await.is_err() { break; }
-                }
-            }
-            Some(result) = aura_rx.recv() => {
-                aura_busy = false;
-                if let Some((pts, message)) = result {
-                    aura_pts = Some(pts);
-                    if ws_tx.send(Message::Text(message)).await.is_err() { break; }
                 }
             }
             sig = sig_rx.recv() => {

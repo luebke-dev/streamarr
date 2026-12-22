@@ -57,21 +57,6 @@ export function useLightraysStreaming({
 
   // ── Internal refs ──
   let ws = null
-  let auraId = 0, pendingAura
-  function checkAura(icon) {
-    if (!streaming.value || ws?.readyState !== 1 || pendingAura) return Promise.resolve(null)
-    return new Promise((resolve) => {
-      const id = ++auraId
-      const finish = (value) => {
-        clearTimeout(timer)
-        pendingAura = null
-        resolve(value)
-      }
-      const timer = setTimeout(() => finish(null), 650)
-      pendingAura = { id, finish }
-      ws.send(JSON.stringify({ type: 'aura', id, icon }))
-    })
-  }
   let pc = null
   let dataChannel = null
   let pointerLocked = false
@@ -405,10 +390,6 @@ export function useLightraysStreaming({
 
   async function processMessage(event) {
     const msg = JSON.parse(event.data)
-    if (msg.type === 'aura') {
-      if (pendingAura && pendingAura.id === msg.id) pendingAura.finish(msg.present)
-      return
-    }
     if (msg.type === 'detached') {
       if (parkingSocket === ws) {
         closeTransport(true)
@@ -1446,7 +1427,6 @@ export function useLightraysStreaming({
   }
 
   function closeTransport(keepFrame = false, overlap = false) {
-    pendingAura?.finish(null)
     clearTimeout(candidateTimer)
     retireOutgoing()
     if (keepFrame && streaming.value) freezeVideo()
@@ -1884,7 +1864,6 @@ export function useLightraysStreaming({
     controllerName,
     stats,
     launchApp,
-    checkAura,
     connectWebSocket,
     retryConnection,
     keepGameActive,

@@ -142,15 +142,7 @@
             </button>
           </div>
           <div class="repeat-row">
-            <label v-if="entry.aura">
-              <input
-                type="checkbox"
-                :checked="!entry.auraDisabled"
-                @change="entry.auraDisabled = !$event.target.checked"
-              />
-              {{ t('playPage.aura.watch') }}
-            </label>
-            <label v-else-if="!script">
+            <label v-if="!script">
               <input
                 type="checkbox"
                 :checked="entry.repeatSeconds != null"
@@ -193,7 +185,7 @@
               />
               {{ t('playPage.repeatRandom') }}
             </label>
-            <label v-if="entry.repeatSeconds != null || (entry.aura && !entry.auraDisabled)">
+            <label v-if="entry.repeatSeconds != null">
               {{ t('playPage.actionPriority') }}
               <select
                 :value="entry.priority ?? 0"

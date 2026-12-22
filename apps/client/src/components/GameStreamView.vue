@@ -1193,13 +1193,12 @@ import TouchKeyboard from './TouchKeyboard.vue'
 import TouchTrackpad from './TouchTrackpad.vue'
 import { useGameLens } from 'src/composables/useGameLens'
 import { isWheel } from 'src/utils/touchActions'
-import { auraSource } from 'src/composables/useAuraWatch'
 import GameProfilePicker from './GameProfilePicker.vue'
 import TouchActionEditor from './TouchActionEditor.vue'
 import TouchGamepad from './TouchGamepad.vue'
 import { useWebSocket } from 'src/composables/useWebSocket'
 import { Notify } from 'quasar'
-import { computed, ref, onMounted, onBeforeUnmount, watch, provide } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount, watch } from 'vue'
 import { onBeforeRouteLeave } from 'vue-router'
 import { isAndroidApp } from 'src/utils/desktopPlatform'
 import {
@@ -1474,10 +1473,6 @@ const stream = useLightraysStreaming({
         ],
       })
     : null,
-})
-provide(auraSource, {
-  scope: () => auth.user?.guid && props.gameId && [auth.user.guid, props.gameId, layouts.game.value.index],
-  check: stream.checkAura,
 })
 const { status, statusText, streaming, controllerConnected, controllerName } = stream
 const localPlayer = { id: generateDeviceId(), kind: desktop ? 'desktop' : android ? 'android' : 'browser' }

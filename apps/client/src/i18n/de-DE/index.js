@@ -2497,16 +2497,6 @@ export default {
     removePadKey: '{key} entfernen',
     actionHint:
       'Taste wählen und mit „+ Taste“ weitere Controllertasten ergänzen. Beim Loslassen endet der Tastendruck.',
-    aura: {
-      checking: 'Prüfe…',
-      present: 'Aktiv',
-      missing: 'Fehlt',
-      paused: 'Pausiert',
-      watch: 'Segen beobachten',
-      confirm:
-        'Bei fehlendem Segen automatisch die zugeordnete Kombination senden? Dies gilt für beide Segen dieses Menüs auf diesem Gerät. Automatische Eingaben können dein WoW-Konto gefährden. Tippe auf die Mitte des Radialmenüs, um zu stoppen.',
-      enable: 'Für dieses Menü aktivieren',
-    },
     wheelHint:
       '2 bis 12 Aktionen, von oben im Uhrzeigersinn. Ziehen und loslassen, zum Abbrechen zurück in die Mitte.',
     wheelName: 'Menü',
